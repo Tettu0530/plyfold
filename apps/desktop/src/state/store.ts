@@ -1182,7 +1182,7 @@ export const useStore = create<State>((set, get) => ({
   loadUsage: async () => {
     if (!inTauri) return;
     try {
-      set({ usage: await api.usageSummary(30) });
+      set({ usage: await api.usageSummary({ days: 30 }) });
     } catch {
       // New sessions can start even if counting fails
     }

@@ -1,4 +1,4 @@
-import { ChevronLeft, CircleAlert, CircleCheck, Plus, TriangleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, CircleAlert, CircleCheck, Coins, Plus, RotateCw, TriangleAlert, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -6,11 +6,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { type MessageKey, useT, currentLang } from "@/i18n";
 import { api } from "@/lib/api";
-import { seconds } from "@/lib/format";
-import type { AuthKind, CheckResult, McpServerForm, McpTransport, ProfileDetail, ProfileForm, ProfileSummary } from "@/lib/types";
+import { money, seconds, tokens } from "@/lib/format";
+import { usagePeriodStart, type UsagePeriod } from "@/lib/profileUsage";
+import type { AuthKind, CheckResult, McpServerForm, McpTransport, ProfileDetail, ProfileForm, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore, isListed } from "@/state/store";
-import { agentName, ProfileOption, profileTitle, ProviderLogo } from "./icons";
+import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
 import { Keys } from "./Keys";
 import { liquidAnchor } from "./liquid/liquid";
 import { useLiquidClip, useLiquidMenu, useLiquidRevealed } from "./liquid/stage";
@@ -62,6 +63,12 @@ export function ProfilesView() {
   const [checks, setChecks] = useState<Record<string, CheckResult>>({});
   // The ACP Registry list in place of the agent's profiles
   const [registry, setRegistry] = useState(false);
+  const [usageRequest, setUsageRequest] = useState<{ period: UsagePeriod }>({ period: "today" });
+  const [usageResponse, setUsageResponse] = useState<{
+    view: NonNullable<typeof view>;
+    request: typeof usageRequest;
+    byProfile: Map<string, ProfileUsage> | null;
+  }>();
 
   useEffect(() => {
     if (!view) return;
@@ -74,7 +81,24 @@ export function ProfilesView() {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, close]);
 
+  useEffect(() => {
+    if (!view || view.closing) return;
+    let active = true;
+    void api.usageSummary({ since: usagePeriodStart(usageRequest.period) }).then(
+      (usage) => {
+        if (active) setUsageResponse({ view, request: usageRequest, byProfile: new Map(usage.map((row) => [row.profile, row])) });
+      },
+      () => {
+        if (active) setUsageResponse({ view, request: usageRequest, byProfile: null });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [view, usageRequest]);
+
   if (!view) return null;
+  const usage = usageResponse?.view === view && usageResponse.request === usageRequest ? usageResponse.byProfile : undefined;
   const visible = revealed && !view.closing;
   const rows = profiles
     .filter((p) => p.agent === agent)
@@ -161,6 +185,43 @@ export function ProfilesView() {
                   {t("profiles.add")}
                 </button>
               </div>
+              <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-4">
+                <span className="grow text-xs text-muted-foreground">{t("profiles.usage")}</span>
+                <Segmented<UsagePeriod>
+                  label={t("profiles.usagePeriod")}
+                  value={usageRequest.period}
+                  options={[
+                    { value: "today", label: t("profiles.usageToday") },
+                    { value: "week", label: t("profiles.usageWeek") },
+                    { value: "month", label: t("profiles.usageMonth") },
+                  ]}
+                  onChange={(period) => {
+                    if (period !== usageRequest.period) setUsageRequest({ period });
+                  }}
+                />
+                {usage === undefined && (
+                  <span role="status" className="flex basis-full items-center gap-1.5 text-xs text-muted-foreground">
+                    <Spinner className="size-3" aria-hidden />
+                    {t("profiles.usageLoading")}
+                  </span>
+                )}
+                {usage === null && (
+                  <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <span role="status" className="flex items-center gap-1.5 text-error">
+                      <CircleAlert className="size-3" aria-hidden />
+                      {t("profiles.usageError")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setUsageRequest({ period: usageRequest.period })}
+                      className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 hover:bg-accent"
+                    >
+                      <RotateCw className="size-3" aria-hidden />
+                      {t("profiles.usageRetry")}
+                    </button>
+                  </div>
+                )}
+              </div>
               <div role="listbox" aria-label={t("profiles.title")} className="flex min-h-0 grow flex-col gap-1 overflow-y-auto px-2 pb-2">
                 {rows.map((p) => {
                   const c = checks[p.name];
@@ -189,6 +250,7 @@ export function ProfilesView() {
                           {t("profiles.sessionCount", { count: sessionCount(p.name) })}
                         </span>
                       </span>
+                      {usage && <ProfileUsageRow usage={usage.get(p.name)} />}
                       {c && (
                         <span className={cn("flex items-center gap-1.5 text-xs", c.ok ? "text-muted-foreground" : "text-error")}>
                           {c.ok ? <CircleCheck className="size-3 text-working" aria-hidden /> : <CircleAlert className="size-3" aria-hidden />}
@@ -226,6 +288,32 @@ export function ProfilesView() {
         )}
       </div>
     </div>
+  );
+}
+
+function ProfileUsageRow({ usage }: { usage: ProfileUsage | undefined }) {
+  const t = useT();
+  if (!usage) return <span className="text-xs text-muted-foreground">{t("profiles.usageEmpty")}</span>;
+  const metrics = [
+    { icon: ArrowUp, label: t("transcript.inputTokens"), value: usage.input === null ? null : tokens(usage.input) },
+    { icon: ArrowDown, label: t("transcript.outputTokens"), value: usage.output === null ? null : tokens(usage.output) },
+    { icon: Coins, label: t("profiles.usageCost"), value: usage.cost === null || !usage.currency ? null : money(usage.cost, usage.currency) },
+  ];
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular">
+      {metrics.map(({ icon: Icon, label, value }) => (
+        <span key={label} title={label} className="flex items-center gap-1">
+          <Icon className="size-3" aria-hidden />
+          <span className="sr-only">{label} </span>
+          {value ?? (
+            <>
+              <span aria-hidden>—</span>
+              <span className="sr-only">{t("profiles.usageUnavailable")}</span>
+            </>
+          )}
+        </span>
+      ))}
+    </span>
   );
 }
 

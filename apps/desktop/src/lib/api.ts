@@ -92,7 +92,7 @@ export const api = {
   readImage: (path: string) => invoke<string>("read_image", { path }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
   completeDirs: (input: string) => invoke<DirCandidate[]>("complete_dirs", { input }),
-  usageSummary: (days: number) => invoke<ProfileUsage[]>("usage_summary", { days }),
+  usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
   prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
   cancel: (id: string) => invoke<void>("cancel", { id }),
   respondPermission: (id: string, permissionId: string, optionId: string | null) => invoke<void>("respond_permission", { id, permissionId, optionId }),

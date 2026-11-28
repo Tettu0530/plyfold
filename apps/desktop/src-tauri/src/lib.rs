@@ -350,8 +350,8 @@ fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
 }
 
 #[tauri::command]
-async fn usage_summary(state: State<'_, AppState>, days: u32) -> CmdResult<Vec<plyfold_core::ProfileUsage>> {
-    let since = plyfold_store::now_ms() - i64::from(days) * 86_400_000;
+async fn usage_summary(state: State<'_, AppState>, days: Option<u32>, since: Option<i64>) -> CmdResult<Vec<plyfold_core::ProfileUsage>> {
+    let since = since.unwrap_or_else(|| plyfold_store::now_ms() - i64::from(days.unwrap_or(30)) * 86_400_000);
     let events = state.engine.store().usage_events(since).map_err(err)?;
     Ok(plyfold_core::usage::summarize(&events, since))
 }

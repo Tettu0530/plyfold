@@ -204,7 +204,8 @@ CREATE TABLE IF NOT EXISTS events (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     ts INTEGER NOT NULL,
     kind TEXT NOT NULL,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    profile TEXT
 );
 CREATE INDEX IF NOT EXISTS events_by_session ON events(session_id, id);
 CREATE TABLE IF NOT EXISTS dismissed_conversations (
@@ -307,6 +308,10 @@ impl Store {
         if !has_reviewer {
             conn.execute_batch("ALTER TABLE sessions ADD COLUMN reviewer TEXT; ALTER TABLE sessions ADD COLUMN review INTEGER NOT NULL DEFAULT 0")?;
         }
+        let has_event_profile = conn.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'profile'")?.exists([])?;
+        if !has_event_profile {
+            conn.execute_batch("ALTER TABLE events ADD COLUMN profile TEXT")?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -394,7 +399,20 @@ impl Store {
 
     /// Continue the session with another profile (another key of the same agent)
     pub fn set_profile(&self, id: &str, profile: &str) -> Result<(), StoreError> {
-        self.update(id, "profile", &profile)
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        // Older frames only know the session's profile. Keep that attribution when it switches.
+        tx.execute(
+            "UPDATE events SET profile = (SELECT profile FROM sessions WHERE id = ?1)
+             WHERE session_id = ?1 AND profile IS NULL AND kind IN ('frame_in', 'frame_out')",
+            [id],
+        )?;
+        let n = tx.execute("UPDATE sessions SET profile = ?1, updated_at = ?2 WHERE id = ?3", params![profile, now_ms(), id])?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id.into()));
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// The profile that reviews the session after each turn (None turns review off)
@@ -483,7 +501,10 @@ impl Store {
 
     pub fn append_event(&self, session_id: &str, kind: EventKind, payload: &str) -> Result<i64, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("INSERT INTO events (session_id, ts, kind, payload) VALUES (?1, ?2, ?3, ?4)", params![session_id, now_ms(), kind.as_str(), payload])?;
+        conn.execute(
+            "INSERT INTO events (session_id, ts, kind, payload, profile) VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1))",
+            params![session_id, now_ms(), kind.as_str(), payload],
+        )?;
         Ok(conn.last_insert_rowid())
     }
 
@@ -558,7 +579,7 @@ impl Store {
     }
 }
 
-/// An event used for usage totals (with the session's profile)
+/// An event used for usage totals, attributed to the profile that recorded it.
 #[derive(Debug, Clone)]
 pub struct UsageEvent {
     pub session_id: String,
@@ -675,7 +696,7 @@ impl Store {
     pub fn usage_events(&self, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT e.session_id, s.profile, s.agent, e.ts, e.kind, e.payload FROM events e JOIN sessions s ON s.id = e.session_id
+            "SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind, e.payload FROM events e JOIN sessions s ON s.id = e.session_id
              WHERE s.updated_at >= ?1 AND (
                (e.kind = 'frame_out' AND e.payload LIKE '%\"session/prompt\"%') OR
                (e.kind = 'frame_in' AND (e.payload LIKE '%\"stopReason\"%' OR e.payload LIKE '%\"usage_update\"%')))
@@ -786,6 +807,25 @@ mod tests {
         assert_eq!(got.len(), 3);
         assert_eq!(got[0].profile, "p");
         assert!(store.usage_events(now_ms() + 60_000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn usage_keeps_the_profile_that_sent_each_turn_after_a_switch() {
+        let store = Store::open_in_memory().unwrap();
+        let s = new(&store, "t");
+        let prompt = r#"{"method":"session/prompt"}"#;
+        let result = r#"{"result":{"stopReason":"end_turn"}}"#;
+        store.append_event(&s.id, EventKind::FrameOut, prompt).unwrap();
+        let legacy = store.conn.into_inner().unwrap();
+        legacy.execute_batch("ALTER TABLE events DROP COLUMN profile").unwrap();
+        let store = Store::init(legacy).unwrap();
+        store.append_event(&s.id, EventKind::FrameIn, result).unwrap();
+        store.set_profile(&s.id, "fallback").unwrap();
+        store.append_event(&s.id, EventKind::FrameOut, prompt).unwrap();
+        store.append_event(&s.id, EventKind::FrameIn, result).unwrap();
+        store.set_profile(&s.id, "third").unwrap();
+        let usage = store.usage_events(0).unwrap();
+        assert_eq!(usage.iter().map(|event| event.profile.as_str()).collect::<Vec<_>>(), ["p", "p", "fallback", "fallback"]);
     }
 
     #[test]
