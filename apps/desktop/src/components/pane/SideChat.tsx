@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { smooth } from "../motion";
 import { Composer } from "./Composer";
+import { QuestionForms } from "./QuestionForms";
 import { ColumnResizer } from "./GitPane";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { Transcript } from "./Transcript";
@@ -163,6 +164,9 @@ function SideChatBody({ mainId }: { mainId: string }) {
             base={r.worktree_path ?? r.repo_path ?? undefined}
             onQuote={{ label: t("side.quote"), run: (text) => insertIntoComposer(mainId, text) }}
           />
+          <div className="px-3">
+            <QuestionForms session={r.id} forms={view.forms} />
+          </div>
           <Composer
             scope={r.id}
             agent={r.agent}

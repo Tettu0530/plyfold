@@ -24,6 +24,9 @@ pub use plyfold_store::SessionStatus as Status;
 pub mod attach;
 pub mod check;
 pub use attach::Attachment;
+pub use elicitation::FormAnswer;
+mod daily_limits;
+mod elicitation;
 pub mod info;
 mod limits;
 pub mod repos;
@@ -44,6 +47,12 @@ pub enum CoreError {
     Acp(#[from] AcpError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("{}", plyfold_i18n::tr!("日次集計の開始時刻を決められません: {}", "Cannot determine the start of the day for usage limits: {}", "无法确定用量上限的每日开始时间：{}", .0))]
+    DailyUsageTime(#[from] jiff::Error),
+    #[error("{0}")]
+    DailyLimit(String),
+    #[error("{}", plyfold_i18n::tr!("この質問の受付は終了しました", "This question has closed", "此问题已关闭"))]
+    FormClosed,
     #[error(
         "{}",
         plyfold_i18n::tr!(
@@ -155,10 +164,21 @@ pub enum EngineEvent {
         permission_id: String,
         option_id: Option<String>,
     },
+    FormRequested {
+        session_id: String,
+        form_id: String,
+        message: String,
+        schema: Value,
+    },
+    FormResolved {
+        session_id: String,
+        form_id: String,
+    },
     TurnEnded {
         session_id: String,
         stop_reason: Option<String>,
         error: Option<String>,
+        limited: bool,
     },
     /// Something to tell the user (launch failures, no response, reopen results, etc.)
     Notice {
@@ -249,6 +269,7 @@ struct Live {
     acp_sid: Mutex<String>,
     /// permission_id → the request waiting for an answer
     permissions: Mutex<HashMap<String, Pending>>,
+    forms: Mutex<HashMap<String, elicitation::PendingForm>>,
     last_activity: Mutex<Instant>,
     in_turn: AtomicBool,
     stalled: AtomicBool,
@@ -265,8 +286,6 @@ struct Live {
     replaying: AtomicBool,
     /// The start of this turn's answer, to tell a rate or usage limit reported as a message (see hit_limit)
     turn_text: Mutex<String>,
-    /// While Some, the whole answer is kept here too (the summary asked for when handing a session over)
-    capture: Mutex<Option<String>>,
     /// Permission requests answered without asking: a side chat declines them all, an everyday chat allows looking things
     /// up (search, fetch, read) and declines the rest
     policy: Policy,
@@ -326,11 +345,15 @@ struct Inner {
     repos: repos::Repos,
     worktrees: Worktrees,
     live: Mutex<HashMap<String, Arc<Live>>>,
+    /// One prompt admission per session, including while its fallback is starting.
+    starting_turns: Mutex<HashSet<String>>,
     /// Workspaces changing branch. A prompt reserves its turn under the same lock.
     checkouts: Mutex<HashSet<PathBuf>>,
     tx: broadcast::Sender<EngineEvent>,
     stall_after_ms: AtomicU64,
     perm_seq: AtomicU64,
+    form_support: AtomicBool,
+    background_task_support: AtomicBool,
     /// Per reviewed session: what was last reviewed, and a review waiting for the reviewer to finish its turn
     reviews: Mutex<HashMap<String, ReviewState>>,
     /// Send a prompt again when the limit it hit lifts (Settings → Sessions)
@@ -338,6 +361,17 @@ struct Inner {
     /// Per session: the prompt waiting for a limit to lift
     resumes: Mutex<HashMap<String, PendingResume>>,
     resume_seq: AtomicU64,
+}
+
+struct StartingTurn<'a> {
+    starting: &'a Mutex<HashSet<String>>,
+    id: &'a str,
+}
+
+impl Drop for StartingTurn<'_> {
+    fn drop(&mut self) {
+        self.starting.lock().unwrap().remove(self.id);
+    }
 }
 
 /// A prompt to send again when the limit it hit lifts
@@ -396,8 +430,7 @@ impl Inner {
 
 /// Event-log notes around the history that session/load resends. The UI skips the updates between them
 /// when it rebuilds a conversation from the log, and never shows these notes
-pub const REPLAY_BEGIN: &str = "replay:begin";
-pub const REPLAY_END: &str = "replay:end";
+pub use plyfold_store::{REPLAY_BEGIN, REPLAY_END};
 
 #[derive(Clone)]
 pub struct Engine {
@@ -437,10 +470,13 @@ impl Engine {
                 state_dir: opts.state_dir,
                 data_dir,
                 live: Mutex::new(HashMap::new()),
+                starting_turns: Mutex::new(HashSet::new()),
                 checkouts: Mutex::new(HashSet::new()),
                 tx: broadcast::channel(4096).0,
                 stall_after_ms: AtomicU64::new(opts.stall_after.as_millis() as u64),
                 perm_seq: AtomicU64::new(0),
+                form_support: AtomicBool::new(false),
+                background_task_support: AtomicBool::new(false),
                 reviews: Mutex::new(HashMap::new()),
                 resume_after_limit: AtomicBool::new(true),
                 resumes: Mutex::new(HashMap::new()),
@@ -451,6 +487,11 @@ impl Engine {
 
     pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
         self.inner.tx.subscribe()
+    }
+
+    /// Request lifecycle updates from agents that support the ACP v1 background task extension.
+    pub fn enable_background_tasks(&self) {
+        self.inner.background_task_support.store(true, Ordering::SeqCst);
     }
 
     pub fn store(&self) -> &Store {
@@ -810,7 +851,7 @@ impl Engine {
         let from = src.profile.clone();
         inner.notice(&rec.id, plyfold_i18n::tr!("{from} から引き継ぎました", "Taken over from {from}", "已从 {from} 接手"));
         inner.notice(id, plyfold_i18n::tr!("{profile} に引き継ぎました", "Handed over to {profile}", "已交给 {profile}"));
-        self.prompt(&rec.id, &handover_prompt(&self.instructions_of(id), summary.as_deref(), &diff))?;
+        self.prompt(&rec.id, &handover_prompt(&self.instructions_of(id), summary.as_deref(), &diff)).await?;
         Ok(inner.store.get_session(&rec.id)?)
     }
 
@@ -821,33 +862,41 @@ impl Engine {
         if !self.is_running(&src.id) {
             self.reopen_session(&src.id).await.ok()?;
         }
-        let live = self.inner.live(&src.id).ok()?;
         let mut rx = self.subscribe();
-        *live.capture.lock().unwrap() = Some(String::new());
         let ask = plyfold_i18n::tr!(
             "この作業を別のエージェントに引き継ぎます。ファイルは変えずに、引き継ぎのメモを書いてください: 何を頼まれたか、何をしたか、何が残っているか、気をつけること。",
             "This work is being handed over to another agent. Without changing any files, write a handover note: what was asked, what was done, what is left, and anything to watch out for.",
             "这项工作将交给另一个代理。请不要更改任何文件，写一份交接说明：被要求做什么、已完成什么、还剩什么、需要注意什么。"
         );
-        let asked = self.prompt(&src.id, &ask).is_ok();
-        let ended = asked
-            && tokio::time::timeout(HANDOVER_WAIT, async {
-                loop {
-                    match rx.recv().await {
-                        Ok(EngineEvent::TurnEnded { session_id, error, .. }) if session_id == src.id => return error.is_none(),
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(_) => return false,
+        self.prompt(&src.id, &ask).await.ok()?;
+        let mut text = String::new();
+        let ended = tokio::time::timeout(HANDOVER_WAIT, async {
+            loop {
+                match rx.recv().await {
+                    Ok(EngineEvent::Update { session_id, update }) if session_id == src.id && update["sessionUpdate"] == "agent_message_chunk" => {
+                        if let Some(chunk) = update["content"]["text"].as_str().filter(|_| text.len() < HANDOVER_SUMMARY_MAX) {
+                            text.push_str(chunk);
+                        }
                     }
+                    Ok(EngineEvent::TurnEnded { session_id, limited, error, .. }) if session_id == src.id => {
+                        if !limited {
+                            return error.is_none();
+                        }
+                        text.clear();
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return false,
                 }
-            })
-            .await
-            .unwrap_or(false);
-        let text = live.capture.lock().unwrap().take();
+            }
+        })
+        .await
+        .unwrap_or(false);
         if !ended {
             let _ = self.cancel(&src.id).await;
             return None;
         }
-        text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
     }
 
     /// What the user asked the session, oldest first (the last HANDOVER_INSTRUCTIONS, each cut short)
@@ -1068,11 +1117,18 @@ impl Engine {
                     let _ = inner.store.append_event(&id, kind, line);
                 })
             };
-            let (client, rx) = AcpClient::connect(&resolved.spawn, Some(sink)).await?;
+            let (client, rx) = AcpClient::connect_with_features(
+                &resolved.spawn,
+                Some(sink),
+                inner.form_support.load(Ordering::SeqCst),
+                inner.background_task_support.load(Ordering::SeqCst),
+            )
+            .await?;
             let live = Arc::new(Live {
                 client,
                 acp_sid: Mutex::new(String::new()),
                 permissions: Mutex::new(HashMap::new()),
+                forms: Mutex::new(HashMap::new()),
                 last_activity: Mutex::new(Instant::now()),
                 in_turn: AtomicBool::new(false),
                 stalled: AtomicBool::new(false),
@@ -1084,7 +1140,6 @@ impl Engine {
                 last_live_emit: Mutex::new(Instant::now()),
                 replaying: AtomicBool::new(false),
                 turn_text: Mutex::new(String::new()),
-                capture: Mutex::new(None),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Ask),
             });
             // Start receiving first so the history resent by session/load is captured
@@ -1249,19 +1304,82 @@ impl Engine {
     }
 
     /// Start a turn. Does not wait for it to finish (TurnEnded arrives when it does)
-    pub fn prompt(&self, id: &str, text: &str) -> Result<(), CoreError> {
-        self.prompt_with(id, text, &[])
+    pub async fn prompt(&self, id: &str, text: &str) -> Result<(), CoreError> {
+        self.prompt_with(id, text, &[]).await
     }
 
     /// Start a turn with images or files attached
-    pub fn prompt_with(&self, id: &str, text: &str, attachments: &[Attachment]) -> Result<(), CoreError> {
+    pub async fn prompt_with(&self, id: &str, text: &str, attachments: &[Attachment]) -> Result<(), CoreError> {
+        let starting = self.reserve_turn_start(id)?;
         // A new prompt replaces one waiting for a limit to lift
         self.drop_resume(id);
-        self.prompt_tried(id, text, attachments, Vec::new())
+        self.start_checked_turn(id, text, attachments, Vec::new(), starting).await
+    }
+
+    fn reserve_turn_start<'a>(&'a self, id: &'a str) -> Result<StartingTurn<'a>, CoreError> {
+        let starting = &self.inner.starting_turns;
+        if !starting.lock().unwrap().insert(id.into()) {
+            return Err(CoreError::Busy(id.into()));
+        }
+        Ok(StartingTurn { starting, id })
+    }
+
+    /// Use the first profile in the configured chain whose daily budget is still available.
+    fn profile_within_budget(&self, initial: &str, tried: &mut Vec<String>) -> Result<String, CoreError> {
+        let cfg = self.inner.config.read().unwrap();
+        let mut current = initial.to_string();
+        let mut daily = None;
+        let mut first_limit = None;
+        while let Some(limit) = cfg.daily_limits.get(&current).filter(|limit| !limit.is_empty()) {
+            if daily.is_none() {
+                daily = Some(daily_limits::DailyUsage::read(&self.inner.store)?);
+            }
+            let Some(error) = daily.as_ref().and_then(|daily| daily.exceeded(&current, limit)) else { break };
+            let next = cfg.fallback_for(&current);
+            tried.push(current);
+            let Some(next) = next.filter(|to| !tried.contains(to)) else {
+                return Err(first_limit.unwrap_or(error));
+            };
+            first_limit.get_or_insert(error);
+            current = next;
+        }
+        Ok(current)
+    }
+
+    /// The caller holds the session's turn-start reservation.
+    async fn start_checked_turn(
+        &self,
+        id: &str,
+        text: &str,
+        attachments: &[Attachment],
+        mut tried: Vec<String>,
+        starting: StartingTurn<'_>,
+    ) -> Result<(), CoreError> {
+        if self.inner.live(id)?.in_turn.load(Ordering::SeqCst) {
+            return Err(CoreError::Busy(id.into()));
+        }
+        loop {
+            let rec = self.inner.store.get_session(id)?;
+            let to = self.profile_within_budget(&rec.profile, &mut tried)?;
+            if to == rec.profile {
+                return self.start_turn(id, text, attachments, tried, starting);
+            }
+            self.inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "{} は日次利用上限に達したため、{to} に切り替えて指示を送ります",
+                    "{} reached its daily usage limit. Sending the prompt with {to}",
+                    "{} 已达到每日用量上限，将使用 {to} 发送指令",
+                    rec.profile
+                ),
+            );
+            self.switch_to_fallback(&rec, &to).await?;
+            // Usage can change in another session while this agent starts.
+        }
     }
 
     /// `tried`: profiles this prompt already hit a limit with (a fallback chain never goes round in a circle)
-    fn prompt_tried(&self, id: &str, text: &str, attachments: &[Attachment], tried: Vec<String>) -> Result<(), CoreError> {
+    fn start_turn(&self, id: &str, text: &str, attachments: &[Attachment], tried: Vec<String>, starting: StartingTurn<'_>) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         let live = inner.live(id)?;
         // For agents without image support, write images to the state dir and pass them as links
@@ -1284,6 +1402,7 @@ impl Engine {
         live.turn_text.lock().unwrap().clear();
         inner.set_status(id, SessionStatus::Working);
         drop(checkouts);
+        drop(starting);
         let id = id.to_string();
         let (text, attachments) = (text.to_string(), attachments.to_vec());
         tokio::spawn(async move {
@@ -1295,6 +1414,7 @@ impl Engine {
             }
             live.in_turn.store(false, Ordering::SeqCst);
             live.permissions.lock().unwrap().clear();
+            elicitation::cancel_forms(&inner, &id, &live).await;
             let limit_text = match &r {
                 Ok(_) => live.turn_text.lock().unwrap().clone(),
                 Err(e) => e.to_string(),
@@ -1307,12 +1427,12 @@ impl Engine {
                 Ok(turn) => {
                     finish_turn(&inner, &id, &live, &turn.raw["usage"]);
                     let stop = serde_json::to_value(turn.response.stop_reason).ok().and_then(|v| v.as_str().map(str::to_string));
-                    inner.emit(EngineEvent::TurnEnded { session_id: id.clone(), stop_reason: stop, error: None });
+                    inner.emit(EngineEvent::TurnEnded { session_id: id.clone(), stop_reason: stop, error: None, limited });
                 }
                 Err(e) => {
                     finish_turn(&inner, &id, &live, &Value::Null);
                     inner.notice(&id, plyfold_i18n::tr!("ターンがエラーで終わりました: {e}", "The turn ended with an error: {e}", "轮次因错误而结束：{e}"));
-                    inner.emit(EngineEvent::TurnEnded { session_id: id.clone(), stop_reason: None, error: Some(e.to_string()) });
+                    inner.emit(EngineEvent::TurnEnded { session_id: id.clone(), stop_reason: None, error: Some(e.to_string()), limited });
                 }
             }
             if live.closing.load(Ordering::SeqCst) {
@@ -1429,7 +1549,7 @@ impl Engine {
             return Ok(Some(reviewer));
         }
         let rules = rec.repo_path.as_deref().map(|repo| inner.repos.get(repo).review).unwrap_or_default();
-        self.prompt(&reviewer, &review_prompt(&diff, instruction.as_deref(), Some(&rules)))?;
+        self.prompt(&reviewer, &review_prompt(&diff, instruction.as_deref(), Some(&rules))).await?;
         inner.reviews.lock().unwrap().entry(id.to_string()).or_default().last = Some(hash);
         Ok(Some(reviewer))
     }
@@ -1479,7 +1599,7 @@ impl Engine {
         if let Some(mode) = self.session_info(&rec.id).and_then(|info| read_only_mode(&info)) {
             let _ = self.set_category(&rec.id, Category::Mode, &mode).await;
         }
-        self.prompt(&rec.id, &prompt)?;
+        self.prompt(&rec.id, &prompt).await?;
         Ok(rec.id)
     }
 
@@ -1517,13 +1637,19 @@ impl Engine {
     /// True when the session moved to the fallback and the prompt went out again
     async fn continue_with_fallback(&self, id: &str, text: &str, attachments: &[Attachment], mut tried: Vec<String>) -> bool {
         let inner = &self.inner;
+        let Ok(starting) = self.reserve_turn_start(id) else { return true };
+        if inner.live(id).is_ok_and(|live| live.in_turn.load(Ordering::SeqCst)) {
+            return true;
+        }
         let Ok(rec) = inner.store.get_session(id) else { return false };
         tried.push(rec.profile.clone());
-        let (to, from_dir, to_dir) = {
-            let config = inner.config.read().unwrap();
-            let Some(to) = config.fallback_for(&rec.profile).filter(|p| !tried.contains(p)) else { return false };
-            let dirs = (config.data_dir_of(&rec.profile, &inner.state_dir), config.data_dir_of(&to, &inner.state_dir));
-            (to, dirs.0, dirs.1)
+        let Some(candidate) = inner.config.read().unwrap().fallback_for(&rec.profile).filter(|p| !tried.contains(p)) else { return false };
+        let to = match self.profile_within_budget(&candidate, &mut tried) {
+            Ok(to) => to,
+            Err(error) => {
+                inner.notice(id, error.to_string());
+                return false;
+            }
         };
         inner.notice(
             id,
@@ -1534,29 +1660,9 @@ impl Engine {
                 rec.profile
             ),
         );
-        let result: Result<(), CoreError> = async {
-            self.close_session(id).await?;
-            if let Some(acp) = &rec.acp_session_id {
-                match (&from_dir, &to_dir) {
-                    (Some(from), Some(to_dir)) => {
-                        copy_conversation(from, to_dir, acp)?;
-                    }
-                    (None, None) => {}
-                    // One side uses the usual config, which Plyfold does not write to
-                    _ => inner.notice(
-                        id,
-                        plyfold_i18n::tr!(
-                            "片方のプロファイルが通常の設定を使うため、会話のファイルを写せません。エージェントが会話を開けないときは、新しい会話で続けます",
-                            "One of the profiles uses the usual config, so the conversation's files cannot be copied; if the agent cannot open the conversation, it continues in a new one",
-                            "其中一个配置使用常规设置，因此无法复制对话文件；如果代理无法打开该对话，将在新对话中继续"
-                        ),
-                    ),
-                }
-            }
-            inner.store.set_profile(id, &to)?;
-            inner.emit(EngineEvent::WorkspaceChanged { session: inner.store.get_session(id)? });
-            self.reopen_session(id).await?;
-            self.prompt_tried(id, text, attachments, tried)
+        let result = async {
+            self.switch_to_fallback(&rec, &to).await?;
+            self.start_checked_turn(id, text, attachments, tried, starting).await
         }
         .await;
         match result {
@@ -1566,6 +1672,41 @@ impl Engine {
                 false
             }
         }
+    }
+
+    async fn switch_to_fallback(&self, rec: &SessionRecord, to: &str) -> Result<(), CoreError> {
+        let id = &rec.id;
+        let inner = &self.inner;
+        let (from_dir, to_dir) = {
+            let config = inner.config.read().unwrap();
+            (config.data_dir_of(&rec.profile, &inner.state_dir), config.data_dir_of(to, &inner.state_dir))
+        };
+        self.close_session(id).await?;
+        if let Some(acp) = &rec.acp_session_id {
+            match (&from_dir, &to_dir) {
+                (Some(from), Some(to_dir)) => {
+                    copy_conversation(from, to_dir, acp)?;
+                }
+                (None, None) => {}
+                // One side uses the usual config, which Plyfold does not write to
+                _ => inner.notice(
+                    id,
+                    plyfold_i18n::tr!(
+                        "片方のプロファイルが通常の設定を使うため、会話のファイルを写せません。エージェントが会話を開けないときは、新しい会話で続けます",
+                        "One of the profiles uses the usual config, so the conversation's files cannot be copied; if the agent cannot open the conversation, it continues in a new one",
+                        "其中一个配置使用常规设置，因此无法复制对话文件；如果代理无法打开该对话，将在新对话中继续"
+                    ),
+                ),
+            }
+        }
+        inner.store.set_profile(id, to)?;
+        inner.emit(EngineEvent::WorkspaceChanged { session: inner.store.get_session(id)? });
+        if let Err(error) = self.reopen_session(id).await {
+            inner.store.set_profile(id, &rec.profile)?;
+            inner.emit(EngineEvent::WorkspaceChanged { session: inner.store.get_session(id)? });
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// After a limit with no fallback: send the prompt again with the same key when the limit lifts (the time the
@@ -1661,6 +1802,7 @@ impl Engine {
         };
         inner.emit(EngineEvent::ResumeScheduled { session_id: id.into(), at: None });
         let result: Result<(), CoreError> = async {
+            let starting = self.reserve_turn_start(id)?;
             if !self.is_running(id) {
                 self.reopen_session(id).await?;
             }
@@ -1673,7 +1815,7 @@ impl Engine {
                 "The usage limit has lifted. Carry on with the instruction that stopped at the limit:\n{text}",
                 "用量上限已解除。请继续执行因上限而停止的指令：\n{text}"
             );
-            self.prompt_tried(id, &again, &attachments, Vec::new())
+            self.start_checked_turn(id, &again, &attachments, Vec::new(), starting).await
         }
         .await;
         if let Err(e) = result {
@@ -1730,6 +1872,7 @@ impl Engine {
     /// Cancel. Pending permission requests are answered with "cancelled" (per the ACP spec)
     pub async fn cancel(&self, id: &str) -> Result<(), CoreError> {
         let live = self.inner.live(id)?;
+        elicitation::cancel_forms(&self.inner, id, &live).await;
         let pending: Vec<(String, Pending)> = live.permissions.lock().unwrap().drain().collect();
         for (pid, p) in pending {
             live.client.respond_permission(p.request_id, None).await?;
@@ -1750,9 +1893,7 @@ impl Engine {
             permission_id: permission_id.into(),
             option_id: option_id.map(str::to_string),
         });
-        if live.in_turn.load(Ordering::SeqCst) && live.permissions.lock().unwrap().is_empty() {
-            self.inner.set_status(id, SessionStatus::Working);
-        }
+        elicitation::continue_if_ready(&self.inner, id, &live);
         Ok(())
     }
 
@@ -2377,11 +2518,6 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     if kept.len() < 4096 {
                         kept.push_str(t);
                     }
-                    if let Some(c) = live.capture.lock().unwrap().as_mut()
-                        && c.len() < HANDOVER_SUMMARY_MAX
-                    {
-                        c.push_str(t);
-                    }
                 }
                 if let Some(t) = text
                     && let Some(clock) = live.clock.lock().unwrap().as_mut()
@@ -2510,6 +2646,12 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     options,
                 });
             }
+            AgentMessage::OtherRequest { request_id, method, params } if method == "elicitation/create" => {
+                elicitation::request(inner, &id, live, request_id, params).await;
+            }
+            AgentMessage::OtherNotification { method, params } if method == "$/cancel_request" => {
+                elicitation::withdraw(inner, &id, live, &params["requestId"]);
+            }
             AgentMessage::OtherRequest { request_id, method, .. } => {
                 let _ = live.client.respond_unsupported(request_id).await;
                 inner.notice(
@@ -2548,7 +2690,7 @@ async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
         }
         let idle = live.last_activity.lock().unwrap().elapsed();
         if live.in_turn.load(Ordering::SeqCst)
-            && live.permissions.lock().unwrap().is_empty()
+            && !elicitation::waiting(&live)
             && idle >= Duration::from_millis(inner.stall_after_ms.load(Ordering::SeqCst))
             && !live.stalled.swap(true, Ordering::SeqCst)
         {

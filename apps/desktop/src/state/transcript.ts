@@ -17,6 +17,7 @@ export type TranscriptItem =
   | { kind: "plan"; entries: { content: string; status: string }[] }
   | { kind: "stats"; stats: TurnStats | null; stopReason: string | null; error: string | null; endedAt: number | null }
   | { kind: "notice"; text: string }
+  | BackgroundTaskResult
   | ShellRun;
 
 /** A `!command` run from the composer: local to the app, never sent to the agent unless the user sends it on */
@@ -68,13 +69,40 @@ export interface PendingPermission {
   options: PermissionChoice[];
 }
 
+export type BackgroundTaskOutcome = "completed" | "failed" | "stopped";
+type BackgroundTaskState = BackgroundTaskOutcome | "running" | "paused";
+
+export interface BackgroundTaskResult {
+  kind: "background_result";
+  taskId: string;
+  taskType: string;
+  state: BackgroundTaskOutcome;
+  description: string;
+  summary: string;
+}
+
+export interface BackgroundTask {
+  id: string;
+  type: string;
+  toolCallId: string | null;
+  name: string;
+  description: string;
+  summary: string;
+  state: BackgroundTaskState;
+}
+
+export function isBackgroundTaskOutcome(state: unknown): state is BackgroundTaskOutcome {
+  return state === "completed" || state === "failed" || state === "stopped";
+}
+
 export interface Transcript {
   items: TranscriptItem[];
+  backgroundTasks: BackgroundTask[];
   /** Whether a turn is in progress (to skip echoes of prompts the UI sent) */
   inTurn: boolean;
 }
 
-export const emptyTranscript = (): Transcript => ({ items: [], inTurn: false });
+export const emptyTranscript = (): Transcript => ({ items: [], backgroundTasks: [], inTurn: false });
 
 function text(update: AcpUpdate): string {
   const c = update.content as { type?: string; text?: string } | undefined;
@@ -84,11 +112,21 @@ function text(update: AcpUpdate): string {
 /** Merge consecutive text chunks of the same kind */
 function appendText(items: TranscriptItem[], kind: "user" | "agent" | "thought", t: string): TranscriptItem[] {
   if (!t) return items;
-  const last = items[items.length - 1];
+  const index = lastConversationItemIndex(items);
+  const last = items[index];
   if (last && last.kind === kind) {
-    return [...items.slice(0, -1), { kind, text: last.text + t }];
+    const next = items.slice();
+    next[index] = { kind, text: last.text + t };
+    return next;
   }
   return [...items, { kind, text: t }];
+}
+
+/** Background results can arrive between chunks of a single answer. Keep that answer together. */
+export function lastConversationItemIndex(items: TranscriptItem[]): number {
+  let index = items.length - 1;
+  while (items[index]?.kind === "background_result") index -= 1;
+  return index;
 }
 
 function diffsOf(update: AcpUpdate): DiffPreview[] {
@@ -103,6 +141,67 @@ function diffsOf(update: AcpUpdate): DiffPreview[] {
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+
+function updateBackgroundTask(tasks: BackgroundTask[], update: AcpUpdate): BackgroundTask[] {
+  const id = str(update.asyncTaskId);
+  if (!id) return tasks;
+  const index = tasks.findIndex((task) => task.id === id);
+  const previous = tasks[index];
+  const kind = update.sessionUpdate;
+  if (!previous) {
+    if (kind !== "async_task_spawned" || update.taskType === "turn") return tasks;
+    return [
+      ...tasks,
+      {
+        id,
+        type: str(update.taskType) ?? "task",
+        toolCallId: str(update.toolCallId),
+        name: str(update.name) ?? "",
+        description: str(update.description) ?? "",
+        summary: "",
+        state: "running",
+      },
+    ];
+  }
+  if (kind === "async_task_spawned") return tasks;
+  let state = previous.state;
+  if (kind === "async_task_state_update") {
+    const reported = update.state;
+    if (reported !== "running" && reported !== "paused" && !isBackgroundTaskOutcome(reported)) return tasks;
+    // A late terminal report can refine a provisional stop. Older progress cannot reopen a finished task.
+    if (isBackgroundTaskOutcome(state) && reported !== state && !(state === "stopped" && isBackgroundTaskOutcome(reported))) return tasks;
+    state = reported;
+  }
+  const next = tasks.slice();
+  next[index] = {
+    ...previous,
+    toolCallId: str(update.toolCallId) ?? previous.toolCallId,
+    description: str(update.description) ?? previous.description,
+    summary: str(update.summary) ?? previous.summary,
+    state,
+  };
+  return next;
+}
+
+function recordBackgroundResult(items: TranscriptItem[], task: BackgroundTask): TranscriptItem[] {
+  if (!isBackgroundTaskOutcome(task.state)) return items;
+  const description = task.description || task.name || task.id;
+  const result: BackgroundTaskResult = {
+    kind: "background_result",
+    taskId: task.id,
+    taskType: task.type,
+    state: task.state,
+    description,
+    summary: task.summary === description ? "" : task.summary,
+  };
+  const index = items.findIndex((item) => item.kind === "background_result" && item.taskId === task.id);
+  if (index < 0) return [...items, result];
+  const previous = items[index] as BackgroundTaskResult;
+  if (previous.state === result.state && previous.description === result.description && previous.summary === result.summary) return items;
+  const next = items.slice();
+  next[index] = result;
+  return next;
+}
 
 /** Strip wrappers like `/bin/zsh -lc 'cat a'` */
 export function unwrapShell(cmd: string): string {
@@ -213,6 +312,14 @@ export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null
       return { ...t, items: appendText(t.items, "agent", text(update)) };
     case "agent_thought_chunk":
       return { ...t, items: appendText(t.items, "thought", text(update)) };
+    case "async_task_spawned":
+    case "async_task_progress":
+    case "async_task_state_update": {
+      const backgroundTasks = updateBackgroundTask(t.backgroundTasks, update);
+      if (backgroundTasks === t.backgroundTasks) return t;
+      const task = kind === "async_task_state_update" ? backgroundTasks.find((task) => task.id === update.asyncTaskId) : undefined;
+      return { ...t, backgroundTasks, items: task ? recordBackgroundResult(t.items, task) : t.items };
+    }
     case "tool_call":
     case "tool_call_update": {
       const id = String(update.toolCallId ?? "");
@@ -242,7 +349,7 @@ export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null
 
 export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = []): Transcript {
   const item: TranscriptItem = attachments.length ? { kind: "user", text: prompt, attachments } : { kind: "user", text: prompt };
-  return { inTurn: true, items: [...t.items, item] };
+  return { ...t, inTurn: true, items: [...t.items, item] };
 }
 
 export function endTurn(
@@ -252,7 +359,7 @@ export function endTurn(
   error: string | null,
   endedAt: number | null = Date.now(),
 ): Transcript {
-  return { inTurn: false, items: [...t.items, { kind: "stats", stats, stopReason, error, endedAt }] };
+  return { ...t, inTurn: false, items: [...t.items, { kind: "stats", stats, stopReason, error, endedAt }] };
 }
 
 export function addNotice(t: Transcript, message: string): Transcript {

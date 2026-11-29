@@ -4,9 +4,20 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
 ### Added
 
+- Show completion, failure and stop notifications for background commands and monitors reported by the agent. Results appear in the chat and the session's background task list
+- Answer agent questions in the session pane using ACP forms, including Claude Code's AskUserQuestion and Codex's user-input prompts
+- The Profiles screen shows recorded input tokens, output tokens and costs per profile, with totals for today, this week and this month
+- Set per-profile daily token and cost limits in Profiles. When a limit is reached, the next turn uses an available fallback if configured
 - Verification commands in a comparison: list the commands to check a result (tests, a type check, a build) under Settings → Repositories or right in the comparison, pick some and run them in every run's worktree. Each run shows every command's status (passed, failed, timed out, interrupted, not run), duration and output, and the results are kept with the comparison history. A pass is shown as evidence, not as a verdict on quality
+- Pinch to zoom in the image preview, and collapse or reopen the file list in a wide file pane
+
+### Fixed
+
+- Render line breaks and LaTeX inside Markdown table cells without breaking the table layout
 
 ## [0.8.2] - 2026-11-28
 
@@ -365,6 +376,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.9.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.9.0
 [0.8.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.2
 [0.8.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.1
 [0.8.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.0

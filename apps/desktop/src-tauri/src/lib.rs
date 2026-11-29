@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use plyfold_core::{Category, CliSession, Engine, EngineOptions, SessionInfo, StartSession};
 use plyfold_profile::edit::{self, AuthKind, ProfileForm};
-use plyfold_profile::{Config, KeychainStore, SecretStore, default_state_dir};
+use plyfold_profile::{Config, DailyLimit, KeychainStore, SecretStore, default_state_dir};
 use plyfold_store::{EventRecord, SessionRecord};
 use plyfold_worktree::Diff;
 use serde::{Deserialize, Serialize};
@@ -271,6 +271,7 @@ struct ProfileSummary {
     agent_name: Option<String>,
     /// The agent's icon (SVG text), kept when it was added from the ACP Registry
     agent_icon: Option<String>,
+    daily_limit: Option<DailyLimit>,
 }
 
 #[tauri::command]
@@ -296,6 +297,7 @@ fn list_profiles(state: State<'_, AppState>) -> Vec<ProfileSummary> {
                 custom_provider: p.env.keys().any(|k| k.ends_with("BASE_URL")) || p.files.contains_key("config.toml"),
                 agent_name,
                 agent_icon,
+                daily_limit: cfg.daily_limits.get(name).cloned(),
             }
         })
         .collect();
@@ -312,6 +314,7 @@ fn list_profiles(state: State<'_, AppState>) -> Vec<ProfileSummary> {
             custom_provider: false,
             agent_name,
             agent_icon,
+            daily_limit: cfg.daily_limits.get(agent).cloned(),
         });
     }
     out
@@ -350,8 +353,8 @@ fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
 }
 
 #[tauri::command]
-async fn usage_summary(state: State<'_, AppState>, days: u32) -> CmdResult<Vec<plyfold_core::ProfileUsage>> {
-    let since = plyfold_store::now_ms() - i64::from(days) * 86_400_000;
+async fn usage_summary(state: State<'_, AppState>, days: Option<u32>, since: Option<i64>) -> CmdResult<Vec<plyfold_core::ProfileUsage>> {
+    let since = since.unwrap_or_else(|| plyfold_store::now_ms() - i64::from(days.unwrap_or(30)) * 86_400_000);
     let events = state.engine.store().usage_events(since).map_err(err)?;
     Ok(plyfold_core::usage::summarize(&events, since))
 }
@@ -533,12 +536,17 @@ async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree:
 
 #[tauri::command]
 async fn prompt(state: State<'_, AppState>, id: String, text: String, attachments: Option<Vec<plyfold_core::Attachment>>) -> CmdResult<()> {
-    state.engine.prompt_with(&id, &text, &attachments.unwrap_or_default()).map_err(err)
+    state.engine.prompt_with(&id, &text, &attachments.unwrap_or_default()).await.map_err(err)
 }
 
 #[tauri::command]
 async fn cancel(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.engine.cancel(&id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn answer_form(state: State<'_, AppState>, id: String, form_id: String, answer: plyfold_core::FormAnswer) -> CmdResult<()> {
+    state.engine.answer_form(&id, &form_id, answer).await.map_err(err)
 }
 
 #[tauri::command]
@@ -825,10 +833,18 @@ fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<
         state.secrets.set(&new, &v).map_err(err)?;
         let _ = state.secrets.delete(old);
     }
-    edit::upsert_profile(&state.config_path, &form.name, &def).map_err(err)?;
-    if let Some(orig) = original.filter(|o| *o != form.name) {
-        edit::remove_profile(&state.config_path, &orig).map_err(err)?;
+    edit::save_profile(&state.config_path, &form.name, &def, original.as_deref()).map_err(err)?;
+    state.reload()
+}
+
+#[tauri::command]
+fn save_daily_limit(state: State<'_, AppState>, name: String, limit: DailyLimit) -> CmdResult<()> {
+    let cfg = state.config.read().unwrap();
+    if !cfg.agents.contains_key(&name) && !cfg.profiles.contains_key(&name) {
+        return Err(plyfold_i18n::tr!("プロファイル '{name}' はありません", "Profile '{name}' not found", "配置 '{name}' 不存在"));
     }
+    drop(cfg);
+    edit::set_daily_limit(&state.config_path, &name, &limit).map_err(err)?;
     state.reload()
 }
 
@@ -1041,6 +1057,8 @@ pub fn run() {
                 stall_after: Duration::from_secs(settings.stall_seconds),
             })?;
             engine.set_resume_after_limit(settings.resume_after_limit);
+            engine.enable_forms();
+            engine.enable_background_tasks();
 
             // Forward engine events to the UI as-is
             let mut rx = engine.subscribe();
@@ -1132,12 +1150,14 @@ pub fn run() {
             delete_session,
             prompt,
             cancel,
+            answer_form,
             respond_permission,
             set_by_category,
             session_info,
             session_diff,
             profile_detail,
             save_profile,
+            save_daily_limit,
             set_profile_key,
             delete_profile,
             check_profile,

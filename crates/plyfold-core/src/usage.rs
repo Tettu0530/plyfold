@@ -29,9 +29,14 @@ pub struct ProfileUsage {
 
 /// Usage since `since` (ms), per profile
 pub fn summarize(events: &[UsageEvent], since: i64) -> Vec<ProfileUsage> {
+    summarize_with_currency(events, since, None)
+}
+
+pub(crate) fn summarize_with_currency(events: &[UsageEvent], since: i64, currency: Option<&str>) -> Vec<ProfileUsage> {
     let mut by: HashMap<String, ProfileUsage> = HashMap::new();
     let mut sessions: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut last_cost: HashMap<String, f64> = HashMap::new();
+    let mut last_cost: HashMap<(&str, String), (&str, f64)> = HashMap::new();
+    let mut mixed_cost = HashSet::new();
     for e in events {
         let Ok(msg) = serde_json::from_str::<Value>(&e.payload) else { continue };
         let entry = by.entry(e.profile.clone()).or_insert_with(|| ProfileUsage { profile: e.profile.clone(), agent: e.agent.clone(), ..Default::default() });
@@ -47,21 +52,39 @@ pub fn summarize(events: &[UsageEvent], since: i64) -> Vec<ProfileUsage> {
             EventKind::FrameIn => {
                 let update = &msg["params"]["update"];
                 if update["sessionUpdate"] == "usage_update" {
-                    let Some(amount) = update["cost"]["amount"].as_f64() else { continue };
-                    let prev = last_cost.insert(e.session_id.clone(), amount).unwrap_or(0.0);
+                    let Some(amount) = update["cost"]["amount"].as_f64().filter(|amount| amount.is_finite() && *amount >= 0.0) else { continue };
+                    let reported_currency = update["cost"]["currency"].as_str().unwrap_or("USD").to_ascii_uppercase();
+                    if currency.is_some_and(|currency| currency != reported_currency) {
+                        continue;
+                    }
+                    let prev = last_cost
+                        .insert((&e.session_id, reported_currency.clone()), (&e.profile, amount))
+                        .filter(|(profile, _)| *profile == e.profile)
+                        .map_or(0.0, |(_, previous)| previous);
                     let delta = if amount >= prev { amount - prev } else { amount };
-                    if inside {
-                        *entry.cost.get_or_insert(0.0) += delta;
-                        if entry.currency.is_none() {
-                            entry.currency = update["cost"]["currency"].as_str().map(str::to_string).or(Some("USD".into()));
+                    if inside && !mixed_cost.contains(&e.profile) {
+                        if entry.currency.as_deref().is_some_and(|currency| currency != reported_currency) {
+                            entry.cost = None;
+                            entry.currency = None;
+                            mixed_cost.insert(&e.profile);
+                            continue;
                         }
+                        *entry.cost.get_or_insert(0.0) += delta;
+                        entry.currency.get_or_insert(reported_currency);
                     }
                 } else if inside && msg["result"]["stopReason"].is_string() {
                     let u = &msg["result"]["usage"];
                     if u.is_object() {
                         let n = |k: &str| u[k].as_u64().unwrap_or(0);
-                        *entry.input.get_or_insert(0) += n("inputTokens") + n("cachedReadTokens") + n("cachedWriteTokens");
-                        *entry.output.get_or_insert(0) += n("outputTokens");
+                        entry.input = Some(
+                            entry
+                                .input
+                                .unwrap_or(0)
+                                .saturating_add(n("inputTokens"))
+                                .saturating_add(n("cachedReadTokens"))
+                                .saturating_add(n("cachedWriteTokens")),
+                        );
+                        entry.output = Some(entry.output.unwrap_or(0).saturating_add(n("outputTokens")));
                     }
                 }
             }
@@ -73,7 +96,8 @@ pub fn summarize(events: &[UsageEvent], since: i64) -> Vec<ProfileUsage> {
             u.sessions = s.len() as u32;
         }
     }
-    let mut out: Vec<ProfileUsage> = by.into_values().filter(|u| u.turns > 0 || u.cost.is_some()).collect();
+    let mut out: Vec<ProfileUsage> =
+        by.into_values().filter(|u| u.turns > 0 || u.input.is_some() || u.cost.is_some() || mixed_cost.contains(&u.profile)).collect();
     out.sort_by(|a, b| b.last_used.cmp(&a.last_used).then_with(|| a.profile.cmp(&b.profile)));
     out
 }

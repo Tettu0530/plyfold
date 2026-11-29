@@ -87,14 +87,14 @@ async fn fork_keeps_the_conversation_and_leaves_uncommitted_files_behind() {
     let mut rx = eng.subscribe();
     let src = eng.start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true }).await.unwrap();
     let src_wt = PathBuf::from(src.worktree_path.clone().unwrap());
-    eng.prompt(&src.id, "hello fork").unwrap();
+    eng.prompt(&src.id, "hello fork").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { status: Status::Idle, .. })).await;
 
     // Two agents must not share a directory
     assert!(matches!(eng.fork_session(&src.id, false).await, Err(CoreError::SharedWorkspace(_))));
 
-    eng.prompt(&src.id, "hang").unwrap();
+    eng.prompt(&src.id, "hang").await.unwrap();
     assert!(matches!(eng.fork_session(&src.id, true).await, Err(CoreError::Busy(_))));
     // Let the mock enter its hang loop before cancelling (it clears the cancel flag when a prompt starts)
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -141,6 +141,6 @@ async fn fork_keeps_the_conversation_and_leaves_uncommitted_files_behind() {
     eng.delete_session(&shared.id, true).await.unwrap();
     assert!(!src_wt.exists());
 
-    eng.prompt(&forked.id, "after").unwrap();
+    eng.prompt(&forked.id, "after").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &forked.id)).await;
 }

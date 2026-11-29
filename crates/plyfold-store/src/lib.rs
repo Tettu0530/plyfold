@@ -4,12 +4,27 @@
 //! Rather than relying on each CLI's own history (session/load), all ACP traffic is recorded here.
 //! A conversation adopted from the CLI is the exception: its history is the resend from session/load, copied out of that resend so it can be shown.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+
+mod usage_archive;
+
+/// Notes around the updates sent to rebuild a session's existing transcript.
+pub const REPLAY_BEGIN: &str = "replay:begin";
+pub const REPLAY_END: &str = "replay:end";
+
+fn replay_mark(kind: EventKind, payload: &str) -> Option<bool> {
+    match (kind, payload) {
+        (EventKind::Note, REPLAY_BEGIN) => Some(true),
+        (EventKind::Note, REPLAY_END) | (EventKind::Status, "starting") => Some(false),
+        _ => None,
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -204,9 +219,20 @@ CREATE TABLE IF NOT EXISTS events (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     ts INTEGER NOT NULL,
     kind TEXT NOT NULL,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    profile TEXT
 );
 CREATE INDEX IF NOT EXISTS events_by_session ON events(session_id, id);
+CREATE TABLE IF NOT EXISTS deleted_usage (
+    event_id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    profile TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    deleted_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deleted_usage_by_session ON deleted_usage(session_id, ts);
 CREATE TABLE IF NOT EXISTS dismissed_conversations (
     acp_session_id TEXT PRIMARY KEY
 );
@@ -307,6 +333,11 @@ impl Store {
         if !has_reviewer {
             conn.execute_batch("ALTER TABLE sessions ADD COLUMN reviewer TEXT; ALTER TABLE sessions ADD COLUMN review INTEGER NOT NULL DEFAULT 0")?;
         }
+        let has_event_profile = conn.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'profile'")?.exists([])?;
+        if !has_event_profile {
+            conn.execute_batch("ALTER TABLE events ADD COLUMN profile TEXT")?;
+        }
+        usage_archive::prune(&conn, now_ms())?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -394,7 +425,20 @@ impl Store {
 
     /// Continue the session with another profile (another key of the same agent)
     pub fn set_profile(&self, id: &str, profile: &str) -> Result<(), StoreError> {
-        self.update(id, "profile", &profile)
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        // Older frames only know the session's profile. Keep that attribution when it switches.
+        tx.execute(
+            "UPDATE events SET profile = (SELECT profile FROM sessions WHERE id = ?1)
+             WHERE session_id = ?1 AND profile IS NULL AND kind IN ('frame_in', 'frame_out')",
+            [id],
+        )?;
+        let n = tx.execute("UPDATE sessions SET profile = ?1, updated_at = ?2 WHERE id = ?3", params![profile, now_ms(), id])?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id.into()));
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// The profile that reviews the session after each turn (None turns review off)
@@ -461,9 +505,15 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Deletes the whole record (events included)
+    /// Delete the conversation, keeping only recent numeric usage for the daily limit.
     pub fn delete_session(&self, id: &str) -> Result<(), StoreError> {
-        self.conn.lock().unwrap().execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        usage_archive::prune(&tx, now)?;
+        usage_archive::archive(&tx, id, now)?;
+        tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -483,7 +533,10 @@ impl Store {
 
     pub fn append_event(&self, session_id: &str, kind: EventKind, payload: &str) -> Result<i64, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("INSERT INTO events (session_id, ts, kind, payload) VALUES (?1, ?2, ?3, ?4)", params![session_id, now_ms(), kind.as_str(), payload])?;
+        conn.execute(
+            "INSERT INTO events (session_id, ts, kind, payload, profile) VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1))",
+            params![session_id, now_ms(), kind.as_str(), payload],
+        )?;
         Ok(conn.last_insert_rowid())
     }
 
@@ -558,7 +611,7 @@ impl Store {
     }
 }
 
-/// An event used for usage totals (with the session's profile)
+/// An event used for usage totals, attributed to the profile that recorded it.
 #[derive(Debug, Clone)]
 pub struct UsageEvent {
     pub session_id: String,
@@ -670,30 +723,63 @@ impl Store {
         Ok(())
     }
 
-    /// Prompt, turn-result and usage-update events of sessions updated since `since`, oldest first.
-    /// Costs arrive as running totals, so earlier events are returned too, to allow taking differences
+    /// Prompt, turn-result and usage-update events of sessions active since `since`, oldest first.
+    /// Include older costs as baselines for cumulative totals. Skip history replayed by session/load.
     pub fn usage_events(&self, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
-        let conn = self.conn.lock().unwrap();
+        Self::read_usage_events(&self.conn.lock().unwrap(), since)
+    }
+
+    /// Include the recent usage of deleted sessions in the daily budget.
+    pub fn daily_usage_events(&self, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut events = Self::read_usage_events(&tx, since)?;
+        events.extend(usage_archive::events(&tx, since)?);
+        tx.commit()?;
+        Ok(events)
+    }
+
+    fn read_usage_events(conn: &Connection, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
         let mut stmt = conn.prepare(
-            "SELECT e.session_id, s.profile, s.agent, e.ts, e.kind, e.payload FROM events e JOIN sessions s ON s.id = e.session_id
-             WHERE s.updated_at >= ?1 AND (
+            "WITH active_sessions AS MATERIALIZED (
+               SELECT id, profile, agent FROM sessions s
+               WHERE s.updated_at >= ?1
+                  OR (SELECT recent.ts FROM events recent WHERE recent.session_id = s.id ORDER BY recent.id DESC LIMIT 1) >= ?1
+             )
+             SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind, e.payload
+             FROM events e JOIN active_sessions s ON s.id = e.session_id
+             WHERE (
                (e.kind = 'frame_out' AND e.payload LIKE '%\"session/prompt\"%') OR
-               (e.kind = 'frame_in' AND (e.payload LIKE '%\"stopReason\"%' OR e.payload LIKE '%\"usage_update\"%')))
+               (e.kind = 'frame_in' AND (e.payload LIKE '%\"stopReason\"%' OR e.payload LIKE '%\"usage_update\"%')) OR
+               (e.kind = 'note' AND e.payload IN (?2, ?3)) OR (e.kind = 'status' AND e.payload = 'starting'))
              ORDER BY e.id",
         )?;
-        let rows = stmt
-            .query_map(params![since], |r| {
-                Ok(UsageEvent {
-                    session_id: r.get(0)?,
-                    profile: r.get(1)?,
-                    agent: r.get(2)?,
-                    ts: r.get(3)?,
-                    kind: EventKind::parse(&r.get::<_, String>(4)?),
-                    payload: r.get(5)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        let rows = stmt.query_map(params![since, REPLAY_BEGIN, REPLAY_END], |r| {
+            Ok(UsageEvent {
+                session_id: r.get(0)?,
+                profile: r.get(1)?,
+                agent: r.get(2)?,
+                ts: r.get(3)?,
+                kind: EventKind::parse(&r.get::<_, String>(4)?),
+                payload: r.get(5)?,
+            })
+        })?;
+        let mut replaying = HashSet::new();
+        let mut events = Vec::new();
+        for row in rows {
+            let event = row?;
+            match replay_mark(event.kind, &event.payload) {
+                Some(true) => {
+                    replaying.insert(event.session_id);
+                }
+                Some(false) => {
+                    replaying.remove(&event.session_id);
+                }
+                None if !replaying.contains(&event.session_id) => events.push(event),
+                None => {}
+            }
+        }
+        Ok(events)
     }
 }
 
@@ -786,6 +872,58 @@ mod tests {
         assert_eq!(got.len(), 3);
         assert_eq!(got[0].profile, "p");
         assert!(store.usage_events(now_ms() + 60_000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn usage_keeps_the_profile_that_sent_each_turn_after_a_switch() {
+        let store = Store::open_in_memory().unwrap();
+        let s = new(&store, "t");
+        let prompt = r#"{"method":"session/prompt"}"#;
+        let result = r#"{"result":{"stopReason":"end_turn"}}"#;
+        store.append_event(&s.id, EventKind::FrameOut, prompt).unwrap();
+        let legacy = store.conn.into_inner().unwrap();
+        legacy.execute_batch("ALTER TABLE events DROP COLUMN profile").unwrap();
+        let store = Store::init(legacy).unwrap();
+        store.append_event(&s.id, EventKind::FrameIn, result).unwrap();
+        store.set_profile(&s.id, "fallback").unwrap();
+        store.append_event(&s.id, EventKind::FrameOut, prompt).unwrap();
+        store.append_event(&s.id, EventKind::FrameIn, result).unwrap();
+        store.set_profile(&s.id, "third").unwrap();
+        let usage = store.usage_events(0).unwrap();
+        assert_eq!(usage.iter().map(|event| event.profile.as_str()).collect::<Vec<_>>(), ["p", "p", "fallback", "fallback"]);
+    }
+
+    #[test]
+    fn deleting_a_session_keeps_numeric_usage_and_its_baseline_for_the_daily_limit() {
+        let store = Store::open_in_memory().unwrap();
+        let session = new(&store, "t");
+        let baseline = store
+            .append_event(&session.id, EventKind::FrameIn, r#"{"params":{"update":{"sessionUpdate":"usage_update","cost":{"amount":3,"currency":"USD"}}}}"#)
+            .unwrap();
+        let now = now_ms();
+        store.conn.lock().unwrap().execute("UPDATE events SET ts = ?1 WHERE id = ?2", params![now - 3 * 86_400_000, baseline]).unwrap();
+        store
+            .append_event(
+                &session.id,
+                EventKind::FrameIn,
+                r#"{"params":{"update":{"sessionUpdate":"usage_update","cost":{"amount":4,"currency":"USD"},"private":"secret"}}}"#,
+            )
+            .unwrap();
+        store.append_event(&session.id, EventKind::FrameIn, r#"{"result":{"stopReason":"end_turn","usage":{"inputTokens":120,"extra":"secret"}}}"#).unwrap();
+        store.append_event(&session.id, EventKind::FrameOut, r#"{"method":"session/prompt","private":"secret"}"#).unwrap();
+        store.append_event(&session.id, EventKind::Note, REPLAY_BEGIN).unwrap();
+        store
+            .append_event(&session.id, EventKind::FrameIn, r#"{"params":{"update":{"sessionUpdate":"usage_update","cost":{"amount":4,"currency":"USD"}}}}"#)
+            .unwrap();
+        store.append_event(&session.id, EventKind::Note, REPLAY_END).unwrap();
+        assert_eq!(store.usage_events(now).unwrap().len(), 4);
+        store.delete_session(&session.id).unwrap();
+        assert!(store.usage_events(0).unwrap().is_empty());
+        let archived = store.daily_usage_events(now).unwrap();
+        assert_eq!(archived.len(), 3);
+        assert!(archived[0].ts < now);
+        assert!(archived.iter().all(|event| event.profile == "p" && !event.payload.contains("secret")));
+        assert!(store.daily_usage_events(now + 60_000).unwrap().is_empty());
     }
 
     #[test]

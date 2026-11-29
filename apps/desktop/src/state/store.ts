@@ -13,6 +13,7 @@ import { loadInfoCache, saveInfoCache, snapshot, type InfoCache } from "./infoCa
 import { commandsFromHistory } from "@/lib/commands";
 import type { SlashCommand } from "@/lib/types";
 import type {
+  AgentForm,
   AppSettings,
   Category,
   SessionStatus,
@@ -32,10 +33,17 @@ import {
   emptyTranscript,
   endTurn,
   fromHistory,
+  isBackgroundTaskOutcome,
   type PendingPermission,
   type Transcript,
   updateShell,
 } from "./transcript";
+
+interface BackgroundNotice {
+  sessionId: string;
+  taskId: string;
+  at: number;
+}
 
 export interface SideChat {
   /** The fork's session id, once it has started */
@@ -63,6 +71,7 @@ export interface SessionView {
   info: SessionInfo | null;
   transcript: Transcript;
   permission: PendingPermission | null;
+  forms: AgentForm[];
   /** Whether the conversation has been loaded from the log */
   historyLoaded: boolean;
   lastError: string | null;
@@ -189,7 +198,7 @@ let queueSeq = 0;
 const openingSideChats = new Map<string, Promise<SessionRecord>>();
 
 const STREAM_FLUSH_MS = 40;
-let pendingStreamEvents: EngineEvent[] = [];
+let pendingStreamEvents: Extract<EngineEvent, { type: "update" }>[] = [];
 let streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function flushStreamEvents() {
@@ -200,7 +209,17 @@ function flushStreamEvents() {
   if (!events.length) return;
   useStore.setState((s) => {
     let sessions = s.sessions;
-    for (const e of events) sessions = reduceEvent(sessions, e);
+    const notices: BackgroundNotice[] = [];
+    for (const e of events) {
+      const before = sessions[e.session_id];
+      sessions = reduceEvent(sessions, e);
+      if (!before || !isListed(before) || e.update.sessionUpdate !== "async_task_state_update" || !isBackgroundTaskOutcome(e.update.state)) continue;
+      const previous = before.transcript.backgroundTasks.find((task) => task.id === e.update.asyncTaskId);
+      if (previous && !isBackgroundTaskOutcome(previous.state)) {
+        notices.push({ sessionId: e.session_id, taskId: previous.id, at: Date.now() });
+      }
+    }
+    if (notices.length) return { sessions, backgroundNotices: [...s.backgroundNotices, ...notices].slice(-100) };
     return sessions === s.sessions ? s : { sessions };
   });
 }
@@ -361,6 +380,8 @@ interface State {
   effort: EffortPreferences;
   /** Sessions whose turn finished while unseen (cleared when opened in a pane). Value is the finish time */
   unread: Record<string, { at: number; error: boolean }>;
+  backgroundNotices: BackgroundNotice[];
+  dismissBackgroundNotice: (sessionId: string, taskId: string) => void;
   openSettings: () => void;
   closeSettings: () => void;
   settings: AppSettings;
@@ -401,7 +422,7 @@ interface State {
   insertIntoComposer: (scope: string, text: string) => void;
   /** Open a conversation the CLI already has. The draft pane is replaced by the new session */
   adoptCliSession: (draftId: string, acpSessionId: string, title: string) => Promise<void>;
-  sendPrompt: (id: string, text: string, attachments?: Attached[]) => Promise<void>;
+  sendPrompt: (id: string, text: string, attachments?: Attached[]) => Promise<string | null>;
   /** Run `!command` in the session's folder. The output stays in the conversation view only */
   runShell: (id: string, command: string) => Promise<void>;
   stopShell: (run: number) => void;
@@ -459,6 +480,7 @@ const newView = (record: SessionRecord): SessionView => ({
   info: null,
   transcript: emptyTranscript(),
   permission: null,
+  forms: [],
   historyLoaded: false,
   lastError: null,
   pending: {},
@@ -556,6 +578,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
   switch (e.type) {
     case "status":
       next.record = { ...v.record, status: e.status, updated_at: Date.now() };
+      if (e.status === "closed" || e.status === "error") next.forms = [];
       break;
     case "update":
       next.transcript = applyUpdate(v.transcript, e.update);
@@ -566,9 +589,16 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
     case "permission_resolved":
       if (v.permission?.permissionId === e.permission_id) next.permission = null;
       break;
+    case "form_requested":
+      next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema }];
+      break;
+    case "form_resolved":
+      next.forms = v.forms.filter((form) => form.id !== e.form_id);
+      break;
     case "turn_ended":
       next.transcript = endTurn(v.transcript, v.info?.last_turn ?? null, e.stop_reason, e.error);
       next.permission = null;
+      next.forms = [];
       break;
     case "notice":
       if (!e.message.startsWith("起動:")) next.transcript = addNotice(v.transcript, e.message);
@@ -634,6 +664,9 @@ export const useStore = create<State>((set, get) => ({
   infoCache: loadInfoCache(),
   effort: loadEffort(),
   unread: {},
+  backgroundNotices: [],
+  dismissBackgroundNotice: (sessionId, taskId) =>
+    set((s) => ({ backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== sessionId || notice.taskId !== taskId) })),
   settings: {
     editor: "auto",
     cleanup_after_merge: false,
@@ -667,7 +700,7 @@ export const useStore = create<State>((set, get) => ({
     const next = onEngineEvent((e) => {
       // When a turn ends, send queued instructions (not after a cancel or error; they stay queued)
       // (a stop chosen by "send now" is the exception: the message that asked for it goes out)
-      if (e.type === "turn_ended" && !e.error && (e.stop_reason !== "cancelled" || get().queues[e.session_id]?.[0]?.now))
+      if (e.type === "turn_ended" && !e.error && !e.limited && (e.stop_reason !== "cancelled" || get().queues[e.session_id]?.[0]?.now))
         queueMicrotask(() => get().sendQueued(e.session_id));
       // A session that stops working may make room for a queued task
       if (e.type === "status") queueMicrotask(() => void get().pumpTasks());
@@ -693,6 +726,7 @@ export const useStore = create<State>((set, get) => ({
         const title = subject?.record.title ?? t("store.fallbackTitle");
         const { notify_permission, notify_turn_end } = get().settings;
         if (e.type === "permission_requested" && notify_permission !== false) notify(title, t("store.notifyPermission"));
+        if (e.type === "form_requested" && notify_permission !== false) notify(title, t("permission.question"));
         if (e.type === "turn_ended" && notify_turn_end !== false)
           notify(title, e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"));
         // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)
@@ -1160,7 +1194,11 @@ export const useStore = create<State>((set, get) => ({
     // Messages go in order, so one being edited holds back the ones after it too
     if (!next || next.editing || s.sessions[id]?.transcript.inTurn) return;
     set({ queues: { ...s.queues, [id]: rest } });
-    void get().sendPrompt(id, next.text, next.attachments);
+    void get()
+      .sendPrompt(id, next.text, next.attachments)
+      .then((error) => {
+        if (error) set((s) => (s.sessions[id] ? { queues: { ...s.queues, [id]: [next, ...(s.queues[id] ?? [])] } } : s));
+      });
   },
 
   sendQueuedNow: async (id, key) => {
@@ -1182,7 +1220,7 @@ export const useStore = create<State>((set, get) => ({
   loadUsage: async () => {
     if (!inTauri) return;
     try {
-      set({ usage: await api.usageSummary(30) });
+      set({ usage: await api.usageSummary({ days: 30 }) });
     } catch {
       // New sessions can start even if counting fails
     }
@@ -1382,16 +1420,20 @@ export const useStore = create<State>((set, get) => ({
         text,
         attachments.map((a) => a.wire),
       );
+      return null;
     } catch (err) {
+      const message = String(err);
       set((s) => {
         const v = s.sessions[id];
+        if (!v) return s;
         return {
           sessions: {
             ...s.sessions,
-            [id]: { ...v, transcript: endTurn(v.transcript, null, null, String(err)), lastError: String(err) },
+            [id]: { ...v, transcript: endTurn(v.transcript, null, null, message), lastError: message },
           },
         };
       });
+      return message;
     }
   },
 
@@ -1514,7 +1556,7 @@ export const useStore = create<State>((set, get) => ({
         delete sessions[id];
         delete unread[id];
       }
-      return { sessions, unread };
+      return { sessions, unread, backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)) };
     });
   },
 
@@ -1535,7 +1577,13 @@ export const useStore = create<State>((set, get) => ({
       delete sideChats[id];
       const unread = { ...s.unread };
       delete unread[id];
-      return { sessions, unread, sideChats, panes: s.panes.map((p) => (p === id ? null : p)) };
+      return {
+        sessions,
+        unread,
+        backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== id),
+        sideChats,
+        panes: s.panes.map((p) => (p === id ? null : p)),
+      };
     });
   },
 }));
@@ -1561,7 +1609,8 @@ async function runTask(queued: QueuedTask) {
       sessions: { ...s.sessions, [rec.id]: s.sessions[rec.id] ? { ...s.sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true } },
     }));
     await applyStartingChoices(rec);
-    await useStore.getState().sendPrompt(rec.id, task.prompt);
+    const error = await useStore.getState().sendPrompt(rec.id, task.prompt);
+    if (error) throw Error(error);
   } catch (e) {
     // Back at the head of the queue with the reason, waiting to be started again by hand
     const back = [{ ...task, error: String(e).slice(0, 500) }, ...useStore.getState().tasks];
@@ -1581,7 +1630,22 @@ async function loadSession(id: string) {
     const commands = commandsFromHistory(events);
     useStore.setState((st) => {
       if (!st.sessions[id]) return st;
-      const sessions = { ...st.sessions, [id]: { ...st.sessions[id], transcript: fromHistory(events), historyLoaded: true, commands } };
+      const transcript = fromHistory(events);
+      // Live updates can arrive while the log is loading. Keep the latest state of those tasks.
+      const live = st.sessions[id].transcript;
+      const liveIds = new Set(live.backgroundTasks.map((task) => task.id));
+      transcript.backgroundTasks = [...transcript.backgroundTasks.filter((task) => !liveIds.has(task.id)), ...live.backgroundTasks];
+      const liveResults = new Map(live.items.filter((item) => item.kind === "background_result").map((item) => [item.taskId, item]));
+      if (liveResults.size) {
+        transcript.items = transcript.items.map((item) => {
+          if (item.kind !== "background_result") return item;
+          const result = liveResults.get(item.taskId);
+          liveResults.delete(item.taskId);
+          return result ?? item;
+        });
+        transcript.items.push(...liveResults.values());
+      }
+      const sessions = { ...st.sessions, [id]: { ...st.sessions[id], transcript, historyLoaded: true, commands } };
       // New sessions with this profile can offer the same commands (when the profile's options are already remembered)
       const profile = st.sessions[id].record.profile;
       const known = st.infoCache[profile];

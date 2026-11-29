@@ -11,7 +11,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
-use crate::{Config, McpServerDef, ProfileDef, ProfileError};
+use crate::{Config, DailyLimit, McpServerDef, ProfileDef, ProfileError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -502,6 +502,10 @@ fn write_doc(path: &Path, doc: &DocumentMut) -> Result<(), ProfileError> {
 
 /// Rewrites [profiles.<name>] in config.toml (other sections and comments are kept)
 pub fn upsert_profile(path: &Path, name: &str, def: &ProfileDef) -> Result<(), ProfileError> {
+    save_profile(path, name, def, None)
+}
+
+pub fn save_profile(path: &Path, name: &str, def: &ProfileDef, original: Option<&str>) -> Result<(), ProfileError> {
     let mut doc = read_doc(path)?;
     let value = toml_edit::ser::to_document(def).map_err(|e| ProfileError::Form(e.to_string()))?;
     if !doc.contains_key("profiles") {
@@ -519,6 +523,14 @@ pub fn upsert_profile(path: &Path, name: &str, def: &ProfileDef) -> Result<(), P
         }
     }
     profiles[name] = toml_edit::Item::Table(table);
+    if let Some(old) = original.filter(|old| *old != name) {
+        profiles.remove(old);
+        if let Some(limits) = doc.get_mut("daily_limits").and_then(toml_edit::Item::as_table_like_mut)
+            && let Some(limit) = limits.remove(old)
+        {
+            limits.insert(name, limit);
+        }
+    }
     write_doc(path, &doc)
 }
 
@@ -556,6 +568,29 @@ pub fn remove_profile(path: &Path, name: &str) -> Result<(), ProfileError> {
     let mut doc = read_doc(path)?;
     if let Some(p) = doc.get_mut("profiles").and_then(|p| p.as_table_mut()) {
         p.remove(name);
+    }
+    if let Some(limits) = doc.get_mut("daily_limits").and_then(toml_edit::Item::as_table_like_mut) {
+        limits.remove(name);
+    }
+    write_doc(path, &doc)
+}
+
+pub fn set_daily_limit(path: &Path, name: &str, limit: &DailyLimit) -> Result<(), ProfileError> {
+    limit.validate()?;
+    let mut doc = read_doc(path)?;
+    if !doc.contains_key("daily_limits") {
+        let mut table = toml_edit::Table::new();
+        table.set_implicit(true);
+        doc["daily_limits"] = toml_edit::Item::Table(table);
+    }
+    let limits = doc["daily_limits"]
+        .as_table_mut()
+        .ok_or_else(|| ProfileError::Form(plyfold_i18n::tr!("daily_limits が表ではありません", "daily_limits is not a table", "daily_limits 不是表")))?;
+    if limit.is_empty() {
+        limits.remove(name);
+    } else {
+        let value = toml_edit::ser::to_document(limit).map_err(|e| ProfileError::Form(e.to_string()))?;
+        limits[name] = toml_edit::Item::Table(value.as_table().clone());
     }
     write_doc(path, &doc)
 }
@@ -737,6 +772,32 @@ mod tests {
         let cfg = Config::load(&path).unwrap();
         assert!(!cfg.profiles.contains_key("proxy"));
         assert!(cfg.profiles.contains_key("keep"));
+    }
+
+    #[test]
+    fn daily_limits_persist_for_defaults_and_follow_a_named_profile() {
+        let dir = std::env::temp_dir().join(format!("plyfold-daily-limit-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let def = to_def(&form("claude", AuthKind::Login, None), None).unwrap();
+        upsert_profile(&path, "old", &def).unwrap();
+        let limit = DailyLimit { tokens: Some(5_000), cost: Some(crate::DailyCostLimit { amount: 1.25, currency: "USD".into() }) };
+        set_daily_limit(&path, "claude", &limit).unwrap();
+        set_daily_limit(&path, "old", &limit).unwrap();
+        save_profile(&path, "new", &def, Some("old")).unwrap();
+        let cfg = Config::load(&path).unwrap();
+        assert_eq!(cfg.daily_limits.get("claude"), Some(&limit));
+        assert_eq!(cfg.daily_limits.get("new"), Some(&limit));
+        assert!(!cfg.daily_limits.contains_key("old"));
+        assert!(set_daily_limit(&path, "new", &DailyLimit { tokens: Some(0), cost: None }).is_err());
+        assert!(
+            set_daily_limit(&path, "new", &DailyLimit { tokens: None, cost: Some(crate::DailyCostLimit { amount: f64::INFINITY, currency: "USD".into() }) })
+                .is_err()
+        );
+        remove_profile(&path, "new").unwrap();
+        set_daily_limit(&path, "claude", &DailyLimit::default()).unwrap();
+        assert!(Config::load(&path).unwrap().daily_limits.is_empty());
     }
 
     #[test]

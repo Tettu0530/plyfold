@@ -3,6 +3,7 @@ import codexLogo from "@/assets/codex.svg";
 import geminiLogo from "@/assets/gemini.svg";
 import opencodeLogo from "@/assets/opencode.svg";
 import {
+  Check,
   Circle,
   CircleX,
   FilePen,
@@ -14,6 +15,7 @@ import {
   Shield,
   ShieldOff,
   Square,
+  SquareStop,
   SquareTerminal,
   type LucideIcon,
   type LucideProps,
@@ -24,6 +26,18 @@ import { t, useT, type MessageKey } from "@/i18n";
 import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
+import type { BackgroundTaskOutcome } from "@/state/transcript";
+
+const TASK_OUTCOME = {
+  completed: { task: "notifications.backgroundCompleted", monitor: "notifications.monitorCompleted", Icon: Check, color: "text-muted-foreground" },
+  failed: { task: "notifications.backgroundFailed", monitor: "notifications.monitorFailed", Icon: CircleX, color: "text-error" },
+  stopped: { task: "notifications.backgroundStopped", monitor: "notifications.monitorStopped", Icon: SquareStop, color: "text-muted-foreground" },
+} as const;
+
+export function taskOutcomePresentation(type: string, state: BackgroundTaskOutcome) {
+  const { task, monitor, Icon, color } = TASK_OUTCOME[state];
+  return { label: type === "monitor" ? monitor : task, Icon, color };
+}
 
 const PROVIDER_LOGOS = new Map([
   ["claude", claudeLogo],

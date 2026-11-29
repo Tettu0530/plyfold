@@ -100,6 +100,39 @@ export interface PermissionChoice {
 // The update part of session/update (raw JSON)
 export type AcpUpdate = { sessionUpdate: string } & Record<string, unknown>;
 
+export interface AgentForm {
+  id: string;
+  message: string;
+  schema: { properties: Record<string, FormField>; required?: string[] };
+}
+
+export interface FormChoice {
+  const: string;
+  title?: string;
+  description?: string;
+}
+
+export interface FormField {
+  type: string;
+  title?: string;
+  description?: string;
+  default?: FormValue;
+  enum?: string[];
+  oneOf?: FormChoice[];
+  items?: { enum?: string[]; anyOf?: FormChoice[] };
+  minItems?: number;
+  maxItems?: number;
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
+  format?: string;
+  pattern?: string;
+}
+
+export type FormValue = string | string[] | number | boolean;
+export type FormAnswer = { action: "accept"; content: Record<string, FormValue> } | { action: "decline" };
+
 export type EngineEvent =
   | { type: "session_created"; session: SessionRecord }
   | { type: "status"; session_id: string; status: SessionStatus }
@@ -113,7 +146,9 @@ export type EngineEvent =
       options: PermissionChoice[];
     }
   | { type: "permission_resolved"; session_id: string; permission_id: string; option_id: string | null }
-  | { type: "turn_ended"; session_id: string; stop_reason: string | null; error: string | null }
+  | { type: "form_requested"; session_id: string; form_id: string; message: string; schema: AgentForm["schema"] }
+  | { type: "form_resolved"; session_id: string; form_id: string }
+  | { type: "turn_ended"; session_id: string; stop_reason: string | null; error: string | null; limited?: boolean }
   | { type: "notice"; session_id: string; message: string }
   | { type: "info"; session_id: string; info: SessionInfo }
   | { type: "renamed"; session_id: string; title: string }
@@ -311,6 +346,11 @@ export interface CheckResult {
   at: number;
 }
 
+export interface DailyLimit {
+  tokens?: number | null;
+  cost?: { amount: number; currency: string } | null;
+}
+
 export interface ProfileSummary {
   name: string;
   agent: string;
@@ -324,6 +364,7 @@ export interface ProfileSummary {
   agent_name?: string | null;
   /** Its icon (SVG text), kept when it was added */
   agent_icon?: string | null;
+  daily_limit?: DailyLimit | null;
 }
 
 /** An agent in the ACP Registry (src-tauri/src/registry.rs) */

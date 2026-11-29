@@ -98,7 +98,7 @@ async fn the_new_agent_gets_the_instructions_the_note_and_the_diff() {
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "Work".into(), repo: repo.clone(), worktree: false }).await.unwrap();
-    eng.prompt(&s.id, "add a second line").unwrap();
+    eng.prompt(&s.id, "add a second line").await.unwrap();
     turn_ended(&mut rx, &s.id).await;
     std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
 

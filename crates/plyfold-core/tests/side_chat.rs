@@ -85,12 +85,12 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
     let main = eng.start_session(StartSession { profile: "mock".into(), title: "main".into(), repo: repo.clone(), worktree: true }).await.unwrap();
-    eng.prompt(&main.id, "hello main").unwrap();
+    eng.prompt(&main.id, "hello main").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { status: Status::Idle, .. })).await;
 
     // Opened while the main session is in a turn, in the same worktree
-    eng.prompt(&main.id, "hang").unwrap();
+    eng.prompt(&main.id, "hang").await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     let side = eng.open_side_chat(&main.id).await.unwrap();
     assert_eq!(side.side_of.as_deref(), Some(main.id.as_str()));
@@ -101,7 +101,7 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
     assert!(matches!(eng.open_side_chat(&side.id).await, Err(CoreError::NoConversation(_))), "no side chat of a side chat");
 
     // Permission requests are declined without asking; the main conversation does not see the side question
-    eng.prompt(&side.id, "permission please").unwrap();
+    eng.prompt(&side.id, "permission please").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
     let wt = PathBuf::from(side.worktree_path.clone().unwrap());
     assert!(!wt.join("mock-output.txt").exists(), "the side chat must not write");
@@ -144,7 +144,7 @@ async fn side_chats_survive_app_restart() {
         let eng = engine(&base.join("state"));
         let mut rx = eng.subscribe();
         let main = eng.start_session(StartSession { profile: "mock".into(), title: "main".into(), repo: repo.clone(), worktree: false }).await.unwrap();
-        eng.prompt(&main.id, "hello").unwrap();
+        eng.prompt(&main.id, "hello").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
         let side = eng.open_side_chat(&main.id).await.unwrap();
         eng.close_session(&side.id).await.unwrap();
@@ -159,7 +159,7 @@ async fn side_chats_survive_app_restart() {
     assert_eq!(eng.store().list_sessions().unwrap().len(), 2);
     let mut rx = eng.subscribe();
     eng.reopen_session(&side.id).await.unwrap();
-    eng.prompt(&side.id, "permission please").unwrap();
+    eng.prompt(&side.id, "permission please").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
     assert!(eng.store().events(&side.id, None, 10_000).unwrap().iter().any(|e| e.payload.contains("permission rejected")));
     eng.close_side_chat(&side.id).await.unwrap();

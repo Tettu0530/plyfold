@@ -1,4 +1,4 @@
-import { ChevronLeft, CircleAlert, CircleCheck, Plus, TriangleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, CircleAlert, CircleCheck, Coins, Plus, RotateCw, Save, TriangleAlert, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -6,11 +6,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { type MessageKey, useT, currentLang } from "@/i18n";
 import { api } from "@/lib/api";
-import { seconds } from "@/lib/format";
-import type { AuthKind, CheckResult, McpServerForm, McpTransport, ProfileDetail, ProfileForm, ProfileSummary } from "@/lib/types";
+import { money, seconds, tokens } from "@/lib/format";
+import { usagePeriodStart, type UsagePeriod } from "@/lib/profileUsage";
+import type { AuthKind, CheckResult, DailyLimit, McpServerForm, McpTransport, ProfileDetail, ProfileForm, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore, isListed } from "@/state/store";
-import { agentName, ProfileOption, profileTitle, ProviderLogo } from "./icons";
+import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
 import { Keys } from "./Keys";
 import { liquidAnchor } from "./liquid/liquid";
 import { useLiquidClip, useLiquidMenu, useLiquidRevealed } from "./liquid/stage";
@@ -62,6 +63,12 @@ export function ProfilesView() {
   const [checks, setChecks] = useState<Record<string, CheckResult>>({});
   // The ACP Registry list in place of the agent's profiles
   const [registry, setRegistry] = useState(false);
+  const [usageRequest, setUsageRequest] = useState<{ period: UsagePeriod }>({ period: "today" });
+  const [usageResponse, setUsageResponse] = useState<{
+    view: NonNullable<typeof view>;
+    request: typeof usageRequest;
+    byProfile: Map<string, ProfileUsage> | null;
+  }>();
 
   useEffect(() => {
     if (!view) return;
@@ -74,7 +81,24 @@ export function ProfilesView() {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, close]);
 
+  useEffect(() => {
+    if (!view || view.closing) return;
+    let active = true;
+    void api.usageSummary({ since: usagePeriodStart(usageRequest.period) }).then(
+      (usage) => {
+        if (active) setUsageResponse({ view, request: usageRequest, byProfile: new Map(usage.map((row) => [row.profile, row])) });
+      },
+      () => {
+        if (active) setUsageResponse({ view, request: usageRequest, byProfile: null });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [view, usageRequest]);
+
   if (!view) return null;
+  const usage = usageResponse?.view === view && usageResponse.request === usageRequest ? usageResponse.byProfile : undefined;
   const visible = revealed && !view.closing;
   const rows = profiles
     .filter((p) => p.agent === agent)
@@ -161,6 +185,43 @@ export function ProfilesView() {
                   {t("profiles.add")}
                 </button>
               </div>
+              <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-4">
+                <span className="grow text-xs text-muted-foreground">{t("profiles.usage")}</span>
+                <Segmented<UsagePeriod>
+                  label={t("profiles.usagePeriod")}
+                  value={usageRequest.period}
+                  options={[
+                    { value: "today", label: t("profiles.usageToday") },
+                    { value: "week", label: t("profiles.usageWeek") },
+                    { value: "month", label: t("profiles.usageMonth") },
+                  ]}
+                  onChange={(period) => {
+                    if (period !== usageRequest.period) setUsageRequest({ period });
+                  }}
+                />
+                {usage === undefined && (
+                  <span role="status" className="flex basis-full items-center gap-1.5 text-xs text-muted-foreground">
+                    <Spinner className="size-3" aria-hidden />
+                    {t("profiles.usageLoading")}
+                  </span>
+                )}
+                {usage === null && (
+                  <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <span role="status" className="flex items-center gap-1.5 text-error">
+                      <CircleAlert className="size-3" aria-hidden />
+                      {t("profiles.usageError")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setUsageRequest({ period: usageRequest.period })}
+                      className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 hover:bg-accent"
+                    >
+                      <RotateCw className="size-3" aria-hidden />
+                      {t("profiles.usageRetry")}
+                    </button>
+                  </div>
+                )}
+              </div>
               <div role="listbox" aria-label={t("profiles.title")} className="flex min-h-0 grow flex-col gap-1 overflow-y-auto px-2 pb-2">
                 {rows.map((p) => {
                   const c = checks[p.name];
@@ -189,6 +250,7 @@ export function ProfilesView() {
                           {t("profiles.sessionCount", { count: sessionCount(p.name) })}
                         </span>
                       </span>
+                      {usage && <ProfileUsageRow usage={usage.get(p.name)} />}
                       {c && (
                         <span className={cn("flex items-center gap-1.5 text-xs", c.ok ? "text-muted-foreground" : "text-error")}>
                           {c.ok ? <CircleCheck className="size-3 text-working" aria-hidden /> : <CircleAlert className="size-3" aria-hidden />}
@@ -208,7 +270,7 @@ export function ProfilesView() {
 
             <main className="min-w-0 grow overflow-y-auto">
               {selected === agent ? (
-                <DefaultProfile agent={agent} />
+                <DefaultProfile key={agent} agent={agent} />
               ) : (
                 <Editor
                   key={selected ?? `new:${agent}`}
@@ -229,12 +291,41 @@ export function ProfilesView() {
   );
 }
 
+function ProfileUsageRow({ usage }: { usage: ProfileUsage | undefined }) {
+  const t = useT();
+  if (!usage) return <span className="text-xs text-muted-foreground">{t("profiles.usageEmpty")}</span>;
+  const metrics = [
+    { icon: ArrowUp, label: t("transcript.inputTokens"), value: usage.input === null ? null : tokens(usage.input) },
+    { icon: ArrowDown, label: t("transcript.outputTokens"), value: usage.output === null ? null : tokens(usage.output) },
+    { icon: Coins, label: t("profiles.usageCost"), value: usage.cost === null || !usage.currency ? null : money(usage.cost, usage.currency) },
+  ];
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular">
+      {metrics.map(({ icon: Icon, label, value }) => (
+        <span key={label} title={label} className="flex items-center gap-1">
+          <Icon className="size-3" aria-hidden />
+          <span className="sr-only">{label} </span>
+          {value ?? (
+            <>
+              <span aria-hidden>—</span>
+              <span className="sr-only">{t("profiles.usageUnavailable")}</span>
+            </>
+          )}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function DefaultProfile({ agent }: { agent: string }) {
   const t = useT();
   return (
     <div className="mx-auto flex max-w-[640px] flex-col gap-2 px-6 py-8">
       <h2 className="text-base font-semibold">default</h2>
       <p className="text-muted-foreground">{t("profiles.defaultDetail", { agent: agentName(agent) })}</p>
+      <div className="mt-4">
+        <DailyLimitEditor name={agent} />
+      </div>
     </div>
   );
 }
@@ -387,6 +478,110 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: st
       {children}
       {hint && <span className="text-xs leading-relaxed text-muted-foreground">{hint}</span>}
     </div>
+  );
+}
+
+function DailyLimitEditor({ name }: { name: string }) {
+  const t = useT();
+  const saved = useStore((s) => s.profiles.find((p) => p.name === name)?.daily_limit);
+  const [tokenText, setTokenText] = useState(saved?.tokens?.toString() ?? "");
+  const [costText, setCostText] = useState(saved?.cost?.amount.toString() ?? "");
+  const [currencyText, setCurrencyText] = useState(saved?.cost?.currency ?? "USD");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const currency = currencyText.trim().toUpperCase();
+  const tokens = tokenText.trim() ? Number(tokenText) : null;
+  const amount = costText.trim() ? Number(costText) : null;
+  const valid =
+    (tokens === null || (Number.isSafeInteger(tokens) && tokens > 0)) &&
+    (amount === null || (Number.isFinite(amount) && amount > 0 && /^[A-Z]{3}$/.test(currency)));
+  const limit: DailyLimit = { tokens, cost: amount === null ? null : { amount, currency } };
+  const changed = tokens !== (saved?.tokens ?? null) || amount !== (saved?.cost?.amount ?? null) || (amount !== null && currency !== saved?.cost?.currency);
+
+  const save = async () => {
+    if (!valid) {
+      setError(t("profiles.dailyInvalid"));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setConfirmed(false);
+    try {
+      await api.saveDailyLimit(name, limit);
+      await useStore.getState().refreshProfiles();
+      setConfirmed(true);
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="pf-daily-limit" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 id="pf-daily-limit" className="font-medium">
+          {t("profiles.dailyLimit")}
+        </h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">{t("profiles.dailyHint")}</p>
+      </div>
+      <div className="grid gap-3 xl:grid-cols-2">
+        <Field label={t("profiles.dailyTokens")} htmlFor="pf-daily-tokens">
+          <Input
+            id="pf-daily-tokens"
+            inputMode="numeric"
+            value={tokenText}
+            onChange={(e) => setTokenText(e.target.value)}
+            disabled={busy}
+            className="h-8 font-mono text-xs tabular"
+          />
+        </Field>
+        <div className="grid grid-cols-[minmax(0,1fr)_4.75rem] gap-2">
+          <Field label={t("profiles.dailyCost")} htmlFor="pf-daily-cost">
+            <Input
+              id="pf-daily-cost"
+              inputMode="decimal"
+              value={costText}
+              onChange={(e) => setCostText(e.target.value)}
+              disabled={busy}
+              className="h-8 font-mono text-xs tabular"
+            />
+          </Field>
+          <Field label={t("profiles.dailyCurrency")} htmlFor="pf-daily-currency">
+            <Input
+              id="pf-daily-currency"
+              value={currencyText}
+              maxLength={3}
+              onChange={(e) => setCurrencyText(e.target.value.toUpperCase())}
+              disabled={busy}
+              className="h-8 font-mono text-xs"
+            />
+          </Field>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || !changed}
+          onClick={() => void save()}
+          className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent disabled:opacity-40"
+        >
+          <Save className="size-3.5" aria-hidden />
+          {t("profiles.dailySave")}
+        </button>
+        {error && changed && (
+          <span role="alert" className="text-xs text-error">
+            {error}
+          </span>
+        )}
+        {confirmed && !changed && (
+          <span role="status" className="text-xs text-muted-foreground">
+            {t("profiles.dailySaved")}
+          </span>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -596,6 +791,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
       </div>
 
       <FallbackPicker agent={agent} self={name ?? form.name} value={form.fallback ?? null} onChange={(fallback) => set({ fallback })} />
+      {name && <DailyLimitEditor key={name} name={name} />}
 
       <McpEditor servers={form.mcp} onChange={(mcp) => set({ mcp })} />
 

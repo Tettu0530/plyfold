@@ -117,6 +117,41 @@ pub enum McpServerDef {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct DailyLimit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<DailyCostLimit>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DailyCostLimit {
+    pub amount: f64,
+    pub currency: String,
+}
+
+impl DailyLimit {
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_none() && self.cost.is_none()
+    }
+
+    pub fn validate(&self) -> Result<(), ProfileError> {
+        if self.tokens == Some(0)
+            || self.cost.as_ref().is_some_and(|cost| {
+                !cost.amount.is_finite() || cost.amount <= 0.0 || cost.currency.len() != 3 || !cost.currency.bytes().all(|b| b.is_ascii_uppercase())
+            })
+        {
+            return Err(ProfileError::Form(plyfold_i18n::tr!(
+                "トークン上限は正の整数、費用上限は正の金額と USD などの3文字の通貨コードを指定してください",
+                "Use a positive whole number for tokens, and a positive amount and a three-letter currency code such as USD for cost",
+                "令牌上限须为正整数，费用上限须为正金额并指定 USD 等三字母货币代码"
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     #[serde(default)]
     pub agents: BTreeMap<String, AgentDef>,
@@ -125,6 +160,9 @@ pub struct Config {
     /// MCP servers passed to every profile. A profile's own server with the same name takes its place
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<McpServerDef>,
+    /// Local calendar-day limits by profile name, including an agent's default profile.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub daily_limits: BTreeMap<String, DailyLimit>,
 }
 
 /// Everything needed for a launch, resolved
@@ -218,12 +256,14 @@ impl Config {
     /// Layers the file's contents over the built-in agent definitions
     pub fn from_toml(text: &str) -> Result<Self, ProfileError> {
         let file: Config = toml::from_str(text)?;
-        let mut cfg = Config { agents: builtin_agents(), profiles: BTreeMap::new(), mcp: file.mcp };
+        for limit in file.daily_limits.values() {
+            limit.validate()?;
+        }
+        let mut cfg = Config { agents: builtin_agents(), profiles: file.profiles, mcp: file.mcp, daily_limits: file.daily_limits };
         cfg.agents.extend(file.agents);
         for (id, agent) in cfg.agents.iter_mut() {
             known_settings(id, agent);
         }
-        cfg.profiles.extend(file.profiles);
         Ok(cfg)
     }
 

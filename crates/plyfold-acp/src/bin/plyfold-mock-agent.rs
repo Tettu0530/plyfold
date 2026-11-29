@@ -33,6 +33,8 @@ struct State {
     /// sessionId → (configId → value)
     config: Mutex<HashMap<String, HashMap<String, String>>>,
     used: AtomicU64,
+    form_supported: std::sync::atomic::AtomicBool,
+    background_tasks_supported: std::sync::atomic::AtomicBool,
     /// MOCK_AUTH=1: session/new and session/load refuse until `authenticate` has been called
     authed: std::sync::atomic::AtomicBool,
 }
@@ -82,11 +84,15 @@ impl State {
     }
 
     async fn request(&self, method: &str, params: Value) -> Value {
+        self.begin_request(method, params).1.await.unwrap_or(Value::Null)
+    }
+
+    fn begin_request(&self, method: &str, params: Value) -> (u64, oneshot::Receiver<Value>) {
         let id = 1_000_000 + self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        rx.await.unwrap_or(Value::Null)
+        (id, rx)
     }
 
     fn is_cancelled(&self, sid: &str) -> bool {
@@ -157,7 +163,16 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
     let text: String = params["prompt"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
     st.update(&sid, text_chunk("user_message_chunk", &text));
 
-    let stop = if text.contains("permission") {
+    let stop = if text.starts_with("form question") {
+        question(&st, &sid, text.ends_with("withdraw")).await
+    } else if text == "background monitor" && st.background_tasks_supported.load(Ordering::SeqCst) {
+        st.update(
+            &sid,
+            json!({"sessionUpdate": "async_task_spawned", "asyncTaskId": "monitor-1", "taskType": "monitor",
+                   "name": "Monitor", "description": "Wait for a build", "showInTranscript": false, "canStop": false}),
+        );
+        "end_turn"
+    } else if text.contains("permission") {
         let kind = if text.contains("fetch") {
             "fetch"
         } else if text.contains("skill") {
@@ -201,6 +216,35 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
     );
     st.send(json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": stop,
         "usage": {"inputTokens": 100, "outputTokens": output, "cachedReadTokens": 50, "totalTokens": 100 + output}}}));
+    if text == "background monitor" && st.background_tasks_supported.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        st.update(&sid, json!({"sessionUpdate": "async_task_state_update", "asyncTaskId": "monitor-1", "state": "completed", "summary": "Build finished"}));
+    }
+}
+
+async fn question(st: &State, sid: &str, withdraw: bool) -> &'static str {
+    if !st.form_supported.load(Ordering::SeqCst) {
+        st.update(sid, text_chunk("agent_message_chunk", "forms not available"));
+        return "end_turn";
+    }
+    let mut params = json!({
+        "sessionId": sid, "mode": "form", "message": "Choose a deployment target",
+        "requestedSchema": {"type":"object","properties":{
+            "target":{"type":"string","oneOf":[{"const":"staging","title":"Staging"},{"const":"preview","title":"Preview"}]},
+            "checks":{"type":"array","items":{"anyOf":[{"const":"tests","title":"Tests"},{"const":"lint","title":"Lint"}]}},
+            "note":{"type":"string","title":"Other"}
+        }}
+    });
+    if withdraw {
+        params["_meta"] = json!({"codex":{"delivery":"async"}});
+        let (id, _) = st.begin_request("elicitation/create", params);
+        st.pending.lock().unwrap().remove(&id);
+        st.send(json!({"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": id}}));
+        return "end_turn";
+    }
+    let reply = st.request("elicitation/create", params).await;
+    st.update(sid, text_chunk("agent_message_chunk", &format!("form reply: {reply}")));
+    if reply["action"] == "cancel" { "cancelled" } else { "end_turn" }
 }
 
 /// A tool call that needs permission: "edit" writes mock-output.txt when allowed, "fetch" only reports it fetched a page
@@ -280,12 +324,18 @@ fn needs_auth() -> bool {
 fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
     let reply = |result: Value| st.send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
     match method {
-        "initialize" => reply(json!({
+        "initialize" => {
+            st.form_supported.store(params["clientCapabilities"]["elicitation"]["form"].is_object(), Ordering::SeqCst);
+            let air = &params["clientCapabilities"]["_meta"]["jetbrains"]["air"];
+            st.background_tasks_supported
+                .store(air["version"] == 1 && air["capabilities"].as_array().is_some_and(|caps| caps.iter().any(|cap| cap == "asyncTasks")), Ordering::SeqCst);
+            reply(json!({
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": true, "promptCapabilities": {}, "mcpCapabilities": {"http": true}, "sessionCapabilities": {"fork": {}, "list": {}}},
             "authMethods": if needs_auth() { json!([{"id": "oauth-personal", "name": "Log in with Google"}, {"id": "gemini-api-key", "name": "Gemini API key"}]) } else { json!([]) },
             "agentInfo": {"name": "plyfold-mock-agent", "version": env!("CARGO_PKG_VERSION")}
-        })),
+            }));
+        }
         "authenticate" => {
             // MOCK_AUTH_METHOD: the one method that signs in (default: the saved login)
             let want = std::env::var("MOCK_AUTH_METHOD").unwrap_or_else(|_| "oauth-personal".into());

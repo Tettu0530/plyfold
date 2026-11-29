@@ -85,6 +85,81 @@ fn is_status(e: &EngineEvent, want: Status) -> bool {
 }
 
 #[tokio::test]
+async fn form_questions_can_be_answered_skipped_stopped_and_withdrawn() {
+    use plyfold_core::FormAnswer;
+    use serde_json::json;
+
+    let base = tmp("form-question");
+    let eng = engine(&base.join("state"), 60_000);
+    eng.enable_forms();
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Form".into(), repo: base, worktree: false }).await.unwrap();
+    for (prompt, response) in [
+        ("form question", json!({"action":"accept","content":{"target":"staging","checks":["tests","lint"],"note":"please continue"}})),
+        ("form question", json!({"action":"decline"})),
+        ("form question", json!({"action":"cancel"})),
+        ("form question withdraw", json!(null)),
+    ] {
+        eng.prompt(&s.id, prompt).await.unwrap();
+        let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::FormRequested { session_id, .. } if *session_id == s.id)).await;
+        let EngineEvent::FormRequested { form_id, schema, .. } = event else { unreachable!() };
+        assert_eq!(schema["properties"]["checks"]["items"]["anyOf"][0]["const"], "tests");
+        if !response.is_null() {
+            assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::AwaitingPermission);
+            if response["action"] == "cancel" {
+                eng.cancel(&s.id).await.unwrap();
+            } else {
+                eng.answer_form(&s.id, &form_id, serde_json::from_value(response.clone()).unwrap()).await.unwrap();
+            }
+        }
+        wait_for(&mut rx, |e| matches!(e, EngineEvent::FormResolved { form_id: resolved, .. } if *resolved == form_id)).await;
+        wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == s.id)).await;
+        assert!(matches!(eng.answer_form(&s.id, &form_id, FormAnswer::Decline).await, Err(plyfold_core::CoreError::FormClosed)));
+    }
+    let responses: Vec<_> = eng
+        .store()
+        .events(&s.id, None, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == plyfold_store::EventKind::FrameOut)
+        .filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.payload).ok())
+        .filter_map(|e| e.get("result").filter(|result| result["action"].is_string()).cloned())
+        .collect();
+    assert_eq!(
+        responses,
+        [
+            json!({"action":"accept","content":{"target":"staging","checks":["tests","lint"],"note":"please continue"}}),
+            json!({"action":"decline"}),
+            json!({"action":"cancel"}),
+        ]
+    );
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn background_monitor_updates_continue_after_the_turn_ends() {
+    let base = tmp("background-monitor");
+    let eng = engine(&base.join("state"), 60_000);
+    eng.enable_background_tasks();
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Monitor".into(), repo: base, worktree: false }).await.unwrap();
+    eng.prompt(&s.id, "background monitor").await.unwrap();
+    wait_for(&mut rx, |e| {
+        matches!(e, EngineEvent::Update { session_id, update } if *session_id == s.id &&
+            update["sessionUpdate"] == "async_task_spawned" && update["taskType"] == "monitor")
+    })
+    .await;
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, error: None, .. } if *session_id == s.id)).await;
+    wait_for(&mut rx, |e| {
+        matches!(e, EngineEvent::Update { session_id, update } if *session_id == s.id &&
+            update["sessionUpdate"] == "async_task_state_update" && update["state"] == "completed" && update["summary"] == "Build finished")
+    })
+    .await;
+    assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::Idle);
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn branch_switch_waits_for_other_sessions_using_the_same_repository() {
     use plyfold_worktree::history::Checkout;
 
@@ -99,7 +174,7 @@ async fn branch_switch_waits_for_other_sessions_using_the_same_repository() {
     let b = eng.start_session(request("two")).await.unwrap();
     let create = || eng.git_checkout(&b.id, Checkout::NewBranch { name: "topic".into() });
 
-    eng.prompt(&a.id, "write with permission").unwrap();
+    eng.prompt(&a.id, "write with permission").await.unwrap();
     let EngineEvent::PermissionRequested { permission_id, .. } = wait_for(&mut rx, |event| matches!(event, EngineEvent::PermissionRequested { .. })).await
     else {
         unreachable!()
@@ -163,7 +238,7 @@ async fn worktree_session_with_permission_and_diff() {
     let wt = PathBuf::from(s.worktree_path.clone().unwrap());
     assert!(wt.exists() && wt != repo);
 
-    eng.prompt(&s.id, "write with permission").unwrap();
+    eng.prompt(&s.id, "write with permission").await.unwrap();
     let pid = match wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await {
         EngineEvent::PermissionRequested { permission_id, options, title, .. } => {
             assert_eq!(title, "Write mock-output.txt");
@@ -206,7 +281,7 @@ async fn switching_to_a_mode_that_does_not_ask_allows_what_is_waiting() {
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
 
     // A fetch is not a file edit: accept-edits leaves it waiting, bypass allows it
-    eng.prompt(&s.id, "permission fetch").unwrap();
+    eng.prompt(&s.id, "permission fetch").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await;
     eng.set_by_category(&s.id, Category::Mode, "acceptEdits").await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -219,7 +294,7 @@ async fn switching_to_a_mode_that_does_not_ask_allows_what_is_waiting() {
 
     // An edit is allowed by accept-edits
     eng.set_by_category(&s.id, Category::Mode, "default").await.unwrap();
-    eng.prompt(&s.id, "write with permission").unwrap();
+    eng.prompt(&s.id, "write with permission").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await;
     eng.set_by_category(&s.id, Category::Mode, "acceptEdits").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionResolved { option_id: Some(o), .. } if o == "allow")).await;
@@ -248,7 +323,7 @@ async fn a_new_worktree_is_prepared_and_the_repository_rules_answer_for_it() {
     assert_eq!(std::fs::read_to_string(wt.join("setup-ran.txt")).unwrap().trim(), "ready");
 
     // Edits are always allowed in this repository: no request reaches the UI
-    eng.prompt(&s.id, "write with permission").unwrap();
+    eng.prompt(&s.id, "write with permission").await.unwrap();
     let ended = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. } | EngineEvent::PermissionRequested { .. })).await;
     assert!(matches!(ended, EngineEvent::TurnEnded { .. }), "asked anyway: {ended:?}");
     assert!(wt.join("mock-output.txt").exists());
@@ -297,7 +372,7 @@ async fn each_session_gets_a_port_of_its_own_and_keeps_it() {
     let mut ports = Vec::new();
     for title in ["a", "b"] {
         let s = eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: base.clone(), worktree: false }).await.unwrap();
-        eng.prompt(&s.id, "env PORT").unwrap();
+        eng.prompt(&s.id, "env PORT").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
         let rec = eng.store().get_session(&s.id).unwrap();
         let port = rec.port.expect("a port");
@@ -328,8 +403,8 @@ async fn cancel_resolves_pending_permission_and_stops_turn() {
     let mut rx = eng.subscribe();
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
 
-    eng.prompt(&s.id, "hang").unwrap();
-    assert!(matches!(eng.prompt(&s.id, "again"), Err(plyfold_core::CoreError::Busy(_))));
+    eng.prompt(&s.id, "hang").await.unwrap();
+    assert!(matches!(eng.prompt(&s.id, "again").await, Err(plyfold_core::CoreError::Busy(_))));
     tokio::time::sleep(Duration::from_millis(100)).await;
     eng.cancel(&s.id).await.unwrap();
     match wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await {
@@ -338,7 +413,7 @@ async fn cancel_resolves_pending_permission_and_stops_turn() {
     }
 
     // Cancel while a permission request is pending → the request is answered as cancelled
-    eng.prompt(&s.id, "permission").unwrap();
+    eng.prompt(&s.id, "permission").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await;
     eng.cancel(&s.id).await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionResolved { option_id: None, .. })).await;
@@ -355,7 +430,7 @@ async fn stall_detection_and_recovery() {
     let eng = engine(&base.join("state"), 500);
     let mut rx = eng.subscribe();
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
-    eng.prompt(&s.id, "silent").unwrap(); // stays silent for 3 s
+    eng.prompt(&s.id, "silent").await.unwrap(); // stays silent for 3 s
     wait_for(&mut rx, |e| is_status(e, Status::Stalled)).await;
     wait_for(&mut rx, |e| is_status(e, Status::Working)).await; // recovers once something arrives
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
@@ -370,7 +445,7 @@ async fn reopen_after_close_and_restart_uses_session_load() {
         let eng = engine(&state, 60_000);
         let mut rx = eng.subscribe();
         let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
-        eng.prompt(&s.id, "remember me").unwrap();
+        eng.prompt(&s.id, "remember me").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
         s.id
         // Drop the engine (like restarting the app; the process is stopped by kill_on_drop)
@@ -401,7 +476,7 @@ async fn keyed_profile_secret_is_redacted_in_log_and_launch_failure_is_reported(
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
     let s = eng.start_session(StartSession { profile: "mock-keyed".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
-    eng.prompt(&s.id, "echo sk-mock-secret-123456").unwrap();
+    eng.prompt(&s.id, "echo sk-mock-secret-123456").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     let all: String = eng.store().events(&s.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
     assert!(!all.contains("sk-mock-secret-123456"));
@@ -423,7 +498,7 @@ async fn turn_end_is_delivered_after_all_updates_of_the_turn() {
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
     for i in 0..30 {
         let text = format!("turn-{i}");
-        eng.prompt(&s.id, &text).unwrap();
+        eng.prompt(&s.id, &text).await.unwrap();
         let mut got = String::new();
         loop {
             match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
@@ -461,7 +536,7 @@ async fn session_info_config_switching_and_usage() {
     assert!(eng.set_by_category(&s.id, Category::Model, "no-such-model").await.is_err());
 
     // Usage is filled in after the turn. Info arrives before the turn ends
-    eng.prompt(&s.id, "count my tokens please").unwrap();
+    eng.prompt(&s.id, "count my tokens please").await.unwrap();
     let mut saw_info_with_turn = false;
     loop {
         match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
@@ -506,7 +581,7 @@ async fn reopen_falls_back_to_new_session_when_agent_lost_the_transcript() {
     let eng = engine(&state, 60_000);
     let mut rx = eng.subscribe();
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
-    eng.prompt(&s.id, "hello").unwrap();
+    eng.prompt(&s.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     let old_sid = eng.store().get_session(&s.id).unwrap().acp_session_id.unwrap();
     eng.close_session(&s.id).await.unwrap();
@@ -584,7 +659,7 @@ url = "https://mcp.example.invalid/sse"
     assert!(!opened.contains("legacy-sse"), "{opened}");
     assert!(events.iter().any(|e| e.payload.contains("legacy-sse")));
 
-    eng.prompt(&s.id, "hello").unwrap();
+    eng.prompt(&s.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     eng.close_session(&s.id).await.unwrap();
     eng.reopen_session(&s.id).await.unwrap();
