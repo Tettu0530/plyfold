@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
 ### Added
 
 - Show completion, failure and stop notifications for background commands and monitors reported by the agent. Results appear in the chat and the session's background task list
@@ -374,6 +376,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.9.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.9.0
 [0.8.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.2
 [0.8.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.1
 [0.8.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.0
