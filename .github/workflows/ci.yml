@@ -113,8 +113,10 @@ jobs:
       - name: Install system libraries
         # WebKitGTK and friends for Tauri; libdbus for the Secret Service the keys are kept in
         run: |
-          # Use the kernel.org mirror for the runner's Ubuntu packages.
-          printf '%s\n' 'https://mirrors.edge.kernel.org/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+          # Prefer the runner's Azure mirror and let APT fall back if it is unavailable.
+          printf '%s\tpriority:1\n%s\tpriority:2\n' \
+            'http://azure.archive.ubuntu.com/ubuntu' 'https://mirrors.edge.kernel.org/ubuntu' |
+            sudo tee /etc/apt/apt-mirrors.txt > /dev/null
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev pkg-config
 
@@ -145,8 +147,9 @@ jobs:
 
       - name: Install system libraries
         run: |
-          # Use the kernel.org mirror for the runner's Ubuntu packages.
-          printf '%s\n' 'https://mirrors.edge.kernel.org/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+          printf '%s\tpriority:1\n%s\tpriority:2\n' \
+            'http://azure.archive.ubuntu.com/ubuntu' 'https://mirrors.edge.kernel.org/ubuntu' |
+            sudo tee /etc/apt/apt-mirrors.txt > /dev/null
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev pkg-config file
 
