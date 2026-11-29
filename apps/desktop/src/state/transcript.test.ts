@@ -6,6 +6,45 @@ import { addShell, applyUpdate, beginTurn, emptyTranscript, endTurn, fromHistory
 const chunk = (sessionUpdate: string, text: string) => ({ sessionUpdate, content: { type: "text", text } });
 
 describe("transcript", () => {
+  it("tracks real background work across turns and accepts a corrected stop", () => {
+    const id = { asyncTaskId: "watch-1" };
+    let t = applyUpdate(emptyTranscript(), { sessionUpdate: "async_task_spawned", ...id, taskType: "monitor", name: "Monitor" });
+    t = applyUpdate(t, { sessionUpdate: "async_task_spawned", asyncTaskId: "follow-up", taskType: "turn" });
+    t = beginTurn(t, "check the build");
+    t = applyUpdate(t, { sessionUpdate: "async_task_progress", ...id, description: "Watch build logs", toolCallId: "tool-1" });
+    t = endTurn(t, null, "end_turn", null);
+    expect(t.backgroundTasks).toMatchObject([{ id: "watch-1", type: "monitor", description: "Watch build logs", toolCallId: "tool-1", state: "running" }]);
+    t = applyUpdate(t, { sessionUpdate: "async_task_state_update", ...id, state: "stopped" });
+    t = applyUpdate(t, { sessionUpdate: "async_task_state_update", ...id, state: "completed", summary: "Build finished" });
+    t = applyUpdate(t, { sessionUpdate: "async_task_state_update", ...id, state: "running" });
+    expect(t.backgroundTasks).toMatchObject([{ id: "watch-1", state: "completed", summary: "Build finished" }]);
+    expect(t.items.filter((item) => item.kind === "background_result")).toEqual([
+      { kind: "background_result", taskId: "watch-1", taskType: "monitor", state: "completed", description: "Watch build logs", summary: "Build finished" },
+    ]);
+  });
+
+  it("replays a task result without splitting a streaming answer", () => {
+    const updates = [
+      { sessionUpdate: "async_task_spawned", asyncTaskId: "build-1", taskType: "shell", name: "Build" },
+      chunk("agent_message_chunk", "Build log:\n```text\n"),
+      { sessionUpdate: "async_task_state_update", asyncTaskId: "build-1", state: "failed", summary: "Process exited with code 1" },
+      chunk("agent_message_chunk", "error\n```"),
+      { sessionUpdate: "async_task_state_update", asyncTaskId: "build-1", state: "failed", summary: "Process exited with code 1" },
+    ];
+    const events = updates.map((update, ts): EventRecord => ({
+      id: ts,
+      session_id: "session-1",
+      ts,
+      kind: "frame_in",
+      payload: JSON.stringify({ method: "session/update", params: { update } }),
+    }));
+    const t = fromHistory(events);
+    expect(t.items).toEqual([
+      { kind: "agent", text: "Build log:\n```text\nerror\n```" },
+      { kind: "background_result", taskId: "build-1", taskType: "shell", state: "failed", description: "Build", summary: "Process exited with code 1" },
+    ]);
+  });
+
   it("joins consecutive chunks and skips echoed user text during a turn", () => {
     let t = beginTurn(emptyTranscript(), "hello");
     t = applyUpdate(t, chunk("user_message_chunk", "hello"));

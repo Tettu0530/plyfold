@@ -3,7 +3,7 @@
 // - Styled with shadcn tokens only (four text sizes: 12 / 13 / 14 / 16 px)
 // - Links open in the default browser (opening inside the WebView would replace the app's screen)
 // - External images are not loaded (no network requests from the transcript). Their alt text is shown as a link instead
-// - HTML is not rendered (react-markdown's default; HTML mixed into agent output never runs)
+// - HTML stays plain text. A bare <br> inside a table cell becomes a Markdown line break.
 // - Math ($…$, $$…$$, \(…\), \[…\]) is typeset with KaTeX
 import { createContext, memo, useContext, useId } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
@@ -172,6 +172,7 @@ const components: Components = {
 // matter here: untrusted (no \href, \url or \includegraphics actions), and a formula it cannot read is shown as typed
 // instead of breaking the message
 const rehypePlugins: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [
+  rehypeTableCells,
   [rehypeKatex, { throwOnError: false, strict: "ignore", trust: false }],
   rehypeGallery,
 ];
@@ -180,6 +181,27 @@ const rehypePlugins: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [
 // Images on this machine (file:) and embedded images (data:image/) are kept; everything else is filtered as
 // react-markdown does by default
 type HastNode = { type: string; tagName?: string; value?: string; children?: HastNode[]; properties?: Record<string, unknown> };
+
+function rehypeTableCells() {
+  const walk = (node: HastNode, inCell: boolean) => {
+    const cell = inCell || node.tagName === "td" || node.tagName === "th";
+    const classes = node.properties?.className;
+    if (cell && node.tagName === "code" && Array.isArray(classes) && classes.includes("math-inline")) {
+      for (const child of node.children ?? []) {
+        if (child.type === "text" && child.value) child.value = child.value.replaceAll("&#124;", "|");
+      }
+    }
+    if (!node.children) return;
+    node.children = node.children.map((child) => {
+      if (cell && child.type === "raw" && /^<br[ \t]*\/?>$/i.test(child.value ?? "")) {
+        return { ...child, type: "element", tagName: "br", properties: {}, children: [] };
+      }
+      walk(child, cell);
+      return child;
+    });
+  };
+  return (tree: HastNode) => walk(tree, false);
+}
 
 const isImage = (n: HastNode) => n.type === "element" && n.tagName === "img";
 const isBlank = (n: HastNode) => n.type === "text" && !n.value?.trim();

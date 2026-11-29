@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronLeft, CircleAlert, CircleCheck, Coins, Plus, RotateCw, TriangleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, CircleAlert, CircleCheck, Coins, Plus, RotateCw, Save, TriangleAlert, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,7 @@ import { type MessageKey, useT, currentLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { money, seconds, tokens } from "@/lib/format";
 import { usagePeriodStart, type UsagePeriod } from "@/lib/profileUsage";
-import type { AuthKind, CheckResult, McpServerForm, McpTransport, ProfileDetail, ProfileForm, ProfileSummary, ProfileUsage } from "@/lib/types";
+import type { AuthKind, CheckResult, DailyLimit, McpServerForm, McpTransport, ProfileDetail, ProfileForm, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore, isListed } from "@/state/store";
 import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
@@ -270,7 +270,7 @@ export function ProfilesView() {
 
             <main className="min-w-0 grow overflow-y-auto">
               {selected === agent ? (
-                <DefaultProfile agent={agent} />
+                <DefaultProfile key={agent} agent={agent} />
               ) : (
                 <Editor
                   key={selected ?? `new:${agent}`}
@@ -323,6 +323,9 @@ function DefaultProfile({ agent }: { agent: string }) {
     <div className="mx-auto flex max-w-[640px] flex-col gap-2 px-6 py-8">
       <h2 className="text-base font-semibold">default</h2>
       <p className="text-muted-foreground">{t("profiles.defaultDetail", { agent: agentName(agent) })}</p>
+      <div className="mt-4">
+        <DailyLimitEditor name={agent} />
+      </div>
     </div>
   );
 }
@@ -475,6 +478,110 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: st
       {children}
       {hint && <span className="text-xs leading-relaxed text-muted-foreground">{hint}</span>}
     </div>
+  );
+}
+
+function DailyLimitEditor({ name }: { name: string }) {
+  const t = useT();
+  const saved = useStore((s) => s.profiles.find((p) => p.name === name)?.daily_limit);
+  const [tokenText, setTokenText] = useState(saved?.tokens?.toString() ?? "");
+  const [costText, setCostText] = useState(saved?.cost?.amount.toString() ?? "");
+  const [currencyText, setCurrencyText] = useState(saved?.cost?.currency ?? "USD");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const currency = currencyText.trim().toUpperCase();
+  const tokens = tokenText.trim() ? Number(tokenText) : null;
+  const amount = costText.trim() ? Number(costText) : null;
+  const valid =
+    (tokens === null || (Number.isSafeInteger(tokens) && tokens > 0)) &&
+    (amount === null || (Number.isFinite(amount) && amount > 0 && /^[A-Z]{3}$/.test(currency)));
+  const limit: DailyLimit = { tokens, cost: amount === null ? null : { amount, currency } };
+  const changed = tokens !== (saved?.tokens ?? null) || amount !== (saved?.cost?.amount ?? null) || (amount !== null && currency !== saved?.cost?.currency);
+
+  const save = async () => {
+    if (!valid) {
+      setError(t("profiles.dailyInvalid"));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setConfirmed(false);
+    try {
+      await api.saveDailyLimit(name, limit);
+      await useStore.getState().refreshProfiles();
+      setConfirmed(true);
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="pf-daily-limit" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 id="pf-daily-limit" className="font-medium">
+          {t("profiles.dailyLimit")}
+        </h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">{t("profiles.dailyHint")}</p>
+      </div>
+      <div className="grid gap-3 xl:grid-cols-2">
+        <Field label={t("profiles.dailyTokens")} htmlFor="pf-daily-tokens">
+          <Input
+            id="pf-daily-tokens"
+            inputMode="numeric"
+            value={tokenText}
+            onChange={(e) => setTokenText(e.target.value)}
+            disabled={busy}
+            className="h-8 font-mono text-xs tabular"
+          />
+        </Field>
+        <div className="grid grid-cols-[minmax(0,1fr)_4.75rem] gap-2">
+          <Field label={t("profiles.dailyCost")} htmlFor="pf-daily-cost">
+            <Input
+              id="pf-daily-cost"
+              inputMode="decimal"
+              value={costText}
+              onChange={(e) => setCostText(e.target.value)}
+              disabled={busy}
+              className="h-8 font-mono text-xs tabular"
+            />
+          </Field>
+          <Field label={t("profiles.dailyCurrency")} htmlFor="pf-daily-currency">
+            <Input
+              id="pf-daily-currency"
+              value={currencyText}
+              maxLength={3}
+              onChange={(e) => setCurrencyText(e.target.value.toUpperCase())}
+              disabled={busy}
+              className="h-8 font-mono text-xs"
+            />
+          </Field>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || !changed}
+          onClick={() => void save()}
+          className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent disabled:opacity-40"
+        >
+          <Save className="size-3.5" aria-hidden />
+          {t("profiles.dailySave")}
+        </button>
+        {error && changed && (
+          <span role="alert" className="text-xs text-error">
+            {error}
+          </span>
+        )}
+        {confirmed && !changed && (
+          <span role="status" className="text-xs text-muted-foreground">
+            {t("profiles.dailySaved")}
+          </span>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -684,6 +791,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
       </div>
 
       <FallbackPicker agent={agent} self={name ?? form.name} value={form.fallback ?? null} onChange={(fallback) => set({ fallback })} />
+      {name && <DailyLimitEditor key={name} name={name} />}
 
       <McpEditor servers={form.mcp} onChange={(mcp) => set({ mcp })} />
 

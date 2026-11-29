@@ -5,7 +5,7 @@ import { ArrowLeftToLine, Check, Copy, Pencil, RotateCcw, SendHorizontal } from 
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import type { TranscriptItem } from "@/state/transcript";
+import { lastConversationItemIndex, type TranscriptItem } from "@/state/transcript";
 import { Keys } from "../Keys";
 import { isSendKey, sendKeys } from "@/lib/keys";
 import { useStore } from "@/state/store";
@@ -155,7 +155,7 @@ export function workingLabel(items: TranscriptItem[]) {
     const it = items[i];
     if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return "message.running";
   }
-  const last = items[items.length - 1];
+  const last = items[lastConversationItemIndex(items)];
   if (!last || last.kind === "user") return "message.thinking";
   if (last.kind === "thought") return "message.thinking";
   if (last.kind === "tool") return last.status === "pending" || last.status === "in_progress" ? "message.running" : "message.thinking";

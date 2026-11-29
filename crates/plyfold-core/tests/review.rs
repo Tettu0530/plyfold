@@ -93,7 +93,7 @@ async fn each_turn_with_a_new_diff_is_reviewed_once() {
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: false }).await.unwrap();
 
     // No reviewer: a turn is only a turn
-    eng.prompt(&s.id, "hello").unwrap();
+    eng.prompt(&s.id, "hello").await.unwrap();
     turn_ended(&mut rx, &s.id).await;
     assert!(eng.store().list_sessions().unwrap().iter().all(|r| !r.review));
 
@@ -102,7 +102,7 @@ async fn each_turn_with_a_new_diff_is_reviewed_once() {
 
     // A turn that leaves a diff: the reviewer is started and gets the instruction, the file and the diff
     std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
-    eng.prompt(&s.id, "add a second line").unwrap();
+    eng.prompt(&s.id, "add a second line").await.unwrap();
     turn_ended(&mut rx, &s.id).await;
     let reviewer = loop {
         if let Some(r) = eng.store().list_sessions().unwrap().into_iter().find(|r| r.review) {
@@ -117,7 +117,7 @@ async fn each_turn_with_a_new_diff_is_reviewed_once() {
     assert!(asked[0].contains("add a second line") && asked[0].contains("a.txt") && asked[0].contains("+two"));
 
     // The same diff is not reviewed again
-    eng.prompt(&s.id, "hello again").unwrap();
+    eng.prompt(&s.id, "hello again").await.unwrap();
     turn_ended(&mut rx, &s.id).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(prompts_to(&eng, &reviewer.id).len(), 1);

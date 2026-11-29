@@ -29,6 +29,7 @@ const usePreview = create<{ current: Preview | null; items: Preview[]; index: nu
   closing: false,
 }));
 const ID = "image-preview";
+const MAX_ZOOM = 5;
 // The body fades to nothing as it expands: the image itself becomes the surface, so a spring overshoot never shows a
 // grey frame around it
 const CLEAR = { background: "rgba(23, 23, 23, 0)", border: "rgba(255, 255, 255, 0)", shadow: "0px 0px 0px rgba(0, 0, 0, 0)", blur: 0 };
@@ -151,9 +152,74 @@ export function ImagePreview() {
   const t = useT();
   const { current, items, index, dir, closing } = usePreview();
   const ref = useRef<HTMLImageElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   const many = items.length > 1;
   // While it grows or shrinks, only the part inside the liquid body shows (hidden until the clip takes over)
   const moving = useLiquidClip(ID, ref);
+  useEffect(() => {
+    const el = viewport.current;
+    const image = ref.current;
+    if (!current || !el || !image) return;
+    image.style.removeProperty("--preview-width");
+    image.style.removeProperty("--preview-zoom");
+    el.scrollTo(0, 0);
+    let zoom = 1;
+    let gestureScale: number | null = null;
+    const zoomAt = (factor: number, x: number, y: number) => {
+      if (usePreview.getState().closing || !image.naturalWidth || !Number.isFinite(factor) || factor <= 0) return;
+      const next = Math.min(MAX_ZOOM, Math.max(1, zoom * factor));
+      if (zoom === next) return;
+      const before = image.getBoundingClientRect();
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        const bounds = el.getBoundingClientRect();
+        x = bounds.left + el.clientWidth / 2;
+        y = bounds.top + el.clientHeight / 2;
+      }
+      const relativeX = Math.min(1, Math.max(0, (x - before.left) / before.width));
+      const relativeY = Math.min(1, Math.max(0, (y - before.top) / before.height));
+      zoom = next;
+      // Resize the layout box so the enlarged image has a scrollable area and the liquid animation can measure it.
+      image.style.setProperty("--preview-zoom", String(zoom));
+      const ratio = image.naturalWidth / image.naturalHeight;
+      image.style.setProperty("--preview-width", `calc(${zoom} * min(${image.naturalWidth}px, 100dvw - 5rem, (100dvh - 5rem) * ${ratio}))`);
+      const after = image.getBoundingClientRect();
+      el.scrollLeft += after.left + relativeX * after.width - x;
+      el.scrollTop += after.top + relativeY * after.height - y;
+    };
+    // WebKit sends gesture events. Chromium sends Ctrl+wheel for a trackpad pinch.
+    const start = (event: Event) => {
+      event.preventDefault();
+      gestureScale = 1;
+    };
+    const change = (event: Event) => {
+      event.preventDefault();
+      const { scale, clientX, clientY } = event as MouseEvent & { scale: number };
+      if (scale <= 0 || !Number.isFinite(scale)) return;
+      zoomAt(scale / (gestureScale ?? 1), clientX, clientY);
+      gestureScale = scale;
+    };
+    const end = (event: Event) => {
+      event.preventDefault();
+      gestureScale = null;
+    };
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      if (gestureScale !== null) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? el.clientHeight : 1;
+      zoomAt(Math.exp((-event.deltaY * unit) / 100), event.clientX, event.clientY);
+    };
+    window.addEventListener("gesturestart", start, { passive: false });
+    window.addEventListener("gesturechange", change, { passive: false });
+    window.addEventListener("gestureend", end, { passive: false });
+    window.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      window.removeEventListener("gesturestart", start);
+      window.removeEventListener("gesturechange", change);
+      window.removeEventListener("gestureend", end);
+      window.removeEventListener("wheel", wheel);
+    };
+  }, [current]);
   useEffect(() => {
     if (!current) return;
     const onKey = (e: KeyboardEvent) => {
@@ -185,35 +251,45 @@ export function ImagePreview() {
           />
           <div
             key="image"
+            ref={viewport}
             role="dialog"
             aria-label={current.name}
-            className="fixed inset-0 z-[58] flex items-center justify-center p-10"
+            className="fixed inset-0 z-[58] overflow-auto overscroll-contain [overflow-anchor:none] [scrollbar-width:none]"
             onClick={closeImagePreview}
           >
-            {/* Stepping slides the next image in from the side it comes from */}
-            <AnimatePresence initial={false} mode="popLayout" custom={dir}>
-              <motion.img
-                key={index}
-                ref={(el) => {
-                  if (el) ref.current = el;
-                }}
-                data-image-preview={index}
-                src={current.src}
-                alt={current.name}
-                title={t("attach.closePreview")}
-                custom={dir}
-                variants={{
-                  enter: (d: number) => ({ opacity: 0, x: d * 32 }),
-                  center: { opacity: 1, x: 0 },
-                  leave: (d: number) => ({ opacity: 0, x: d * -32 }),
-                }}
-                initial="enter"
-                animate="center"
-                exit="leave"
-                transition={smooth}
-                className={cn("max-h-full max-w-full cursor-zoom-out rounded-[10px] object-contain", moving && "opacity-0")}
-              />
-            </AnimatePresence>
+            <div className="relative flex h-max min-h-full w-max min-w-full items-center justify-center p-10">
+              {/* Stepping slides the next image in from the side it comes from */}
+              <AnimatePresence initial={false} mode="popLayout" custom={dir}>
+                <motion.img
+                  key={index}
+                  ref={(el) => {
+                    if (el) ref.current = el;
+                  }}
+                  data-image-preview={index}
+                  src={current.src}
+                  alt={current.name}
+                  draggable={false}
+                  title={t("attach.closePreview")}
+                  custom={dir}
+                  variants={{
+                    enter: (d: number) => ({ opacity: 0, x: d * 32 }),
+                    center: { opacity: 1, x: 0 },
+                    leave: (d: number) => ({ opacity: 0, x: d * -32 }),
+                  }}
+                  initial="enter"
+                  animate="center"
+                  exit="leave"
+                  transition={smooth}
+                  className={cn("h-auto max-w-none shrink-0 cursor-zoom-out rounded-[10px] select-none", moving && "opacity-0")}
+                  style={{
+                    width: "var(--preview-width, auto)",
+                    // Before the first pinch the image uses its intrinsic size, constrained to fit the viewport.
+                    maxWidth: "calc((100dvw - 5rem) * var(--preview-zoom, 1))",
+                    maxHeight: "calc((100dvh - 5rem) * var(--preview-zoom, 1))",
+                  }}
+                />
+              </AnimatePresence>
+            </div>
           </div>
           {many && !moving && !closing && (
             <motion.div

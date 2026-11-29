@@ -1,5 +1,19 @@
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, FileText, FolderOpen, ImageIcon, PanelTopOpen, Pencil, X } from "lucide-react";
-import { useMemo, useRef, useState, useEffect } from "react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FileText,
+  FolderOpen,
+  ImageIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelTopOpen,
+  Pencil,
+  X,
+} from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
@@ -34,6 +48,8 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   const width = useWidth(pane);
   const narrow = width < NARROW_PX;
   const [columnWidth, setColumnWidth] = useColumnWidth("plyfold.filesColumnWidth");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebarId = useId();
   const items = view?.transcript.items;
   const files = useMemo(() => (items ? touchedFiles(items) : []), [items]);
   const [picked, setPicked] = useState<string | null>(null);
@@ -63,6 +79,7 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
     if (next) setPicked(next.path);
   };
   const stepping = { index: at, count: files.length, onStep: step };
+  const sidebarLabel = t(sidebarOpen ? "pane.hideFileList" : "pane.showFileList");
 
   const list = (
     <FileList
@@ -97,6 +114,19 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
           <span className="hidden truncate text-xs text-muted-foreground @[22rem]:inline">{t("pane.files")}</span>
           <span className="grow" />
           {files.length > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{files.length}</span>}
+          {!narrow && files.length > 0 && (
+            <button
+              type="button"
+              aria-label={sidebarLabel}
+              title={sidebarLabel}
+              aria-expanded={sidebarOpen}
+              aria-controls={sidebarId}
+              onClick={() => setSidebarOpen((open) => !open)}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              {sidebarOpen ? <PanelLeftClose className="size-3.5" aria-hidden /> : <PanelLeftOpen className="size-3.5" aria-hidden />}
+            </button>
+          )}
           <button
             type="button"
             aria-label={t("pane.closePane")}
@@ -118,7 +148,12 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
         )
       ) : (
         <div className="flex min-h-0 grow">
-          <div className="relative flex shrink-0" style={{ width: Math.min(columnWidth, Math.round(width * 0.6)) }}>
+          <div
+            id={sidebarId}
+            hidden={!sidebarOpen}
+            className={cn("relative shrink-0", sidebarOpen && "flex")}
+            style={{ width: Math.min(columnWidth, Math.round(width * 0.6)) }}
+          >
             <aside aria-label={t("pane.files")} className="flex min-w-0 grow flex-col overflow-y-auto border-r pt-2">
               {list}
             </aside>

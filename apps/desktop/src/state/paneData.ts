@@ -35,6 +35,7 @@ export type ShellState = "running" | "done" | "failed" | "stopped" | "unknown";
 
 export interface BackgroundShell {
   id: string | null;
+  toolCallId: string;
   command: string;
   state: ShellState;
   /** Last seen output (result of TaskOutput / BashOutput) */
@@ -76,7 +77,7 @@ export function backgroundShells(items: TranscriptItem[], alive: boolean): Backg
           else if (st === "running" && alive) state = "running";
         }
       }
-      return { id, command: t.command ?? t.title, state, output, startedAt: t.startedAt };
+      return { id, toolCallId: t.id, command: t.command ?? t.title, state, output, startedAt: t.startedAt };
     });
 }
 

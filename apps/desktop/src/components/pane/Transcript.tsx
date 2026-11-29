@@ -8,7 +8,7 @@ import { isImeKey } from "@/lib/keys";
 import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { findMatches, MIN_QUERY } from "@/state/find";
-import { INTERRUPTED, type ToolCall, type TranscriptItem } from "@/state/transcript";
+import { INTERRUPTED, lastConversationItemIndex, type ToolCall, type TranscriptItem } from "@/state/transcript";
 import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
@@ -19,6 +19,7 @@ import { ToolCalls } from "./ToolCall";
 import { bouncy, smooth } from "../motion";
 import { useStore } from "@/state/store";
 import { commandAt } from "./Slash";
+import { taskOutcomePresentation } from "../icons";
 
 function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; children: React.ReactNode; title: string; className?: string }) {
   return (
@@ -556,6 +557,19 @@ const Segment = memo(
                     {b.text}
                   </p>
                 );
+              case "background_result": {
+                const { label, color, Icon } = taskOutcomePresentation(b.taskType, b.state);
+                return (
+                  <div key={b.itemIndex} className="flex gap-2 text-xs text-muted-foreground">
+                    <Icon className={cn("mt-0.5 size-3.5 shrink-0", color)} aria-hidden />
+                    <div className="min-w-0 wrap-anywhere select-text">
+                      <span className={color}>{tr(label)}</span>
+                      <p className="m-0">{b.description}</p>
+                      {b.summary && <p className="m-0 whitespace-pre-wrap">{b.summary}</p>}
+                    </div>
+                  </div>
+                );
+              }
             }
           })}
       </div>
@@ -657,12 +671,14 @@ export function Transcript({
 
   // Follow new output (a new item, or the last one growing while it streams). Not while a find result is being shown
   const last = items[items.length - 1];
+  const lastConversationIndex = lastConversationItemIndex(items);
+  const lastConversationItem = items[lastConversationIndex];
   const finding = !!find && find.query.trim().length >= MIN_QUERY;
   useEffect(() => {
     if (finding) return;
     if (atBottom.current) end.current?.scrollIntoView({ block: "end" });
     else setUnseen(true);
-  }, [items.length, last, finding, busy, streaming]);
+  }, [items.length, last, lastConversationItem, finding, busy, streaming]);
   // The run of the button now going to the end; started again, or stopped by the reader scrolling
   const jumping = useRef<(() => void) | null>(null);
   useEffect(() => () => jumping.current?.(), []);
@@ -804,7 +820,7 @@ export function Transcript({
                 live={isLast && (busy || streaming)}
                 streaming={isLast && streaming}
                 busy={busy}
-                lastItem={isLast ? items.length - 1 : -1}
+                lastItem={isLast ? lastConversationIndex : -1}
                 editing={inside(editing)}
                 setEditing={setEditing}
                 finding={finding}

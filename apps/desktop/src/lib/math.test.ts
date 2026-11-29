@@ -21,6 +21,25 @@ describe("math delimiters", () => {
     expect(normalizeMath("run `printf '\\(x\\)'` then \\(y\\)")).toBe("run `printf '\\(x\\)'` then $y$");
   });
 
+  it("keeps table formulas on their row, including when there is inline code before them", () => {
+    const source = ["| Label | Formula |", "| :-- | --: |", "| `a` | $$|x|$$ and \\[x^2\\] |", "", "$$y^2$$"].join("\n");
+    expect(normalizeMath(source)).toBe(
+      ["| Label | Formula |", "| :-- | --: |", "| `a` | $&#124;x&#124;$ and $x^2$ |", "", "", "$$", "y^2", "$$", ""].join("\n"),
+    );
+  });
+
+  it("preserves prices and supports quoted tables", () => {
+    const source = ["> Price | Tax | Math", "> --- | --- | ---", "> $10 | $12 | \\(P(A | B)\\)"].join("\n");
+    expect(normalizeMath(source)).toBe(["> Price | Tax | Math", "> --- | --- | ---", "> $10 | $12 | $P(A &#124; B)$"].join("\n"));
+    expect(normalizeMath("| Price | Math |\n| --- | --- |\n| $10 with tax | Probability $P(A|B)$ |")).toBe(
+      "| Price | Math |\n| --- | --- |\n| $10 with tax | Probability $P(A&#124;B)$ |",
+    );
+  });
+
+  it("keeps a formula in a single-column table without outer pipes on every row", () => {
+    expect(normalizeMath("Header\n| --- |\n$$x^2$$")).toBe("Header\n| --- |\n$x^2$");
+  });
+
   it("returns text without these delimiters unchanged", () => {
     const s = "Costs $5, and `$HOME` stays.";
     expect(normalizeMath(s)).toBe(s);

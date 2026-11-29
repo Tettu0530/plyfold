@@ -215,7 +215,7 @@ async fn repl(engine: &Engine, sid: &str, mut rx: tokio::sync::broadcast::Receiv
     let mut pending: Option<PendingPermission> = None;
     let mut working = false;
     if let Some(p) = first {
-        engine.prompt(sid, &p)?;
+        engine.prompt(sid, &p).await?;
         working = true;
     }
     print!("{}", status_line(&info));
@@ -341,7 +341,7 @@ async fn repl(engine: &Engine, sid: &str, mut rx: tokio::sync::broadcast::Receiv
                         if working {
                             println!("A turn is in progress (/cancel to interrupt)");
                         } else {
-                            engine.prompt(sid, text)?;
+                            engine.prompt(sid, text).await?;
                             working = true;
                         }
                     }
@@ -366,6 +366,8 @@ fn belongs(e: &EngineEvent, sid: &str) -> bool {
         | EngineEvent::Update { session_id, .. }
         | EngineEvent::PermissionRequested { session_id, .. }
         | EngineEvent::PermissionResolved { session_id, .. }
+        | EngineEvent::FormRequested { session_id, .. }
+        | EngineEvent::FormResolved { session_id, .. }
         | EngineEvent::TurnEnded { session_id, .. }
         | EngineEvent::Notice { session_id, .. }
         | EngineEvent::Info { session_id, .. }

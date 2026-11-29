@@ -1,7 +1,7 @@
 // Pane header buttons: plan, background shells, touched files (the preview and the terminal are in the app header; Git and
 // the changes are one view, opened from the button next to these). Click to show the contents in a liquid menu
 // Always shown (so you know where they are). With nothing inside, only the icon is shown, no count
-import { Check, Circle, CircleHelp, CircleX, FileText, Globe, ListChecks, SquareStop, SquareTerminal } from "lucide-react";
+import { Activity, Check, Circle, CircleHelp, CirclePause, CircleX, FileText, Globe, ListChecks, SquareStop, SquareTerminal } from "lucide-react";
 import { createContext, useContext, useMemo, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { backgroundShells, currentPlan, touchedFiles, type BackgroundShell, type ShellState } from "@/state/paneData";
 import { localUrls } from "@/lib/urls";
 import { filesPaneOf, leavesShowing, useStore } from "@/state/store";
-import type { TranscriptItem } from "@/state/transcript";
+import { isBackgroundTaskOutcome, type Transcript } from "@/state/transcript";
 import { liquidAnchor } from "../liquid/liquid";
 import { useLiquidActiveAnchors, useLiquidMenu } from "../liquid/stage";
 import { Spinner } from "../icons";
@@ -100,15 +100,18 @@ function FilesButton({ scope, count }: { scope: string; count: number }) {
   );
 }
 
-const SHELL: Record<ShellState, { label: MessageKey; Icon: typeof Check; className: string; spin?: boolean }> = {
+type BackgroundRow = Pick<BackgroundShell, "id" | "command" | "output"> & { state: ShellState | "paused"; monitor?: boolean };
+
+const SHELL: Record<BackgroundRow["state"], { label: MessageKey; Icon: typeof Check; className: string; spin?: boolean }> = {
   running: { label: "pane.shellRunning", Icon: Spinner, className: "text-working" },
+  paused: { label: "pane.backgroundPaused", Icon: CirclePause, className: "text-muted-foreground" },
   done: { label: "pane.shellDone", Icon: Check, className: "text-muted-foreground" },
   failed: { label: "pane.shellFailed", Icon: CircleX, className: "text-error" },
   stopped: { label: "pane.shellStopped", Icon: SquareStop, className: "text-muted-foreground" },
   unknown: { label: "pane.shellUnknown", Icon: CircleHelp, className: "text-muted-foreground" },
 };
 
-function ShellRow({ s, anchor }: { s: BackgroundShell; anchor: string }) {
+function ShellRow({ s, anchor }: { s: BackgroundRow; anchor: string }) {
   const t = useT();
   const close = useContext(CloseMenu);
   const st = SHELL[s.state];
@@ -116,7 +119,11 @@ function ShellRow({ s, anchor }: { s: BackgroundShell; anchor: string }) {
   return (
     <div className="flex flex-col gap-1 rounded-md px-1.5 py-1.5">
       <div className="flex items-center gap-2">
-        <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        {s.monitor ? (
+          <Activity className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.backgroundMonitor")} />
+        ) : (
+          <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        )}
         <span className="min-w-0 grow truncate font-mono text-xs" title={s.command}>
           {s.command}
         </span>
@@ -157,12 +164,35 @@ const PLAN_ICON: Record<string, { Icon: typeof Check; className: string; spin?: 
 
 /** Open a typed URL, or one of the localhost URLs the commands printed */
 
-export function PaneTools({ scope, items, alive }: { scope: string; items: TranscriptItem[]; alive: boolean }) {
+export function PaneTools({ scope, transcript, alive }: { scope: string; transcript: Transcript; alive: boolean }) {
   const t = useT();
+  const { items, backgroundTasks } = transcript;
   const files = useMemo(() => touchedFiles(items), [items]);
   const shells = useMemo(() => backgroundShells(items, alive), [items, alive]);
   const plan = useMemo(() => currentPlan(items), [items]);
-  const running = shells.filter((s) => s.state === "running").length;
+  const taskIds = new Set(backgroundTasks.map((task) => task.id));
+  const toolCallIds = new Set(backgroundTasks.map((task) => task.toolCallId));
+  const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
+  const shellsByCall = new Map(shells.map((shell) => [shell.toolCallId, shell]));
+  const rows: { key: string; value: BackgroundRow }[] = [
+    ...backgroundTasks.map((task) => {
+      const shell = shellsById.get(task.id) ?? (task.toolCallId ? shellsByCall.get(task.toolCallId) : undefined);
+      return {
+        key: `task:${task.id}`,
+        value: {
+          id: task.id,
+          command: shell?.command || task.description || task.name || task.id,
+          output: [shell?.output, task.summary].filter(Boolean).join("\n"),
+          state: task.state === "completed" ? "done" : alive || isBackgroundTaskOutcome(task.state) ? task.state : "unknown",
+          monitor: task.type === "monitor",
+        } satisfies BackgroundRow,
+      };
+    }),
+    ...shells
+      .filter((shell) => !toolCallIds.has(shell.toolCallId) && (!shell.id || !taskIds.has(shell.id)))
+      .map((shell) => ({ key: `shell:${shell.toolCallId}`, value: shell })),
+  ];
+  const running = rows.filter(({ value }) => value.state === "running").length;
   const done = plan.filter((e) => e.status === "completed").length;
 
   return (
@@ -191,12 +221,12 @@ export function PaneTools({ scope, items, alive }: { scope: string; items: Trans
         name="shells"
         label={t("pane.shells")}
         icon={<SquareTerminal className={cn("size-3.5", running > 0 && "text-working")} aria-hidden />}
-        badge={shells.length ? (running > 0 ? running : shells.length) : null}
+        badge={running || rows.length || null}
         width="w-96"
       >
-        {shells.length === 0 && <Empty>{t("pane.shellsEmpty")}</Empty>}
-        {shells.map((s, i) => (
-          <ShellRow key={s.id ?? i} s={s} anchor={`${scope}:shells`} />
+        {rows.length === 0 && <Empty>{t("pane.shellsEmpty")}</Empty>}
+        {rows.map(({ key, value }) => (
+          <ShellRow key={key} s={value} anchor={`${scope}:shells`} />
         ))}
       </ToolButton>
       <FilesButton scope={scope} count={files.length} />

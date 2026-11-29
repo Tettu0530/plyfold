@@ -11,7 +11,8 @@ use agent_client_protocol_schema::v1::{
     PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionInfo,
     SessionNotification, SessionUpdate, SetSessionModeRequest, TextContent,
 };
-use serde_json::Value;
+use agent_client_protocol_schema::v1::{ElicitationCapabilities, ElicitationFormCapabilities};
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::transport::{AcpError, Connection, FrameSink, Incoming, SpawnSpec};
@@ -60,17 +61,30 @@ pub struct AcpClient {
 impl AcpClient {
     /// Spawns the agent and completes initialize
     pub async fn connect(spec: &SpawnSpec, sink: Option<FrameSink>) -> Result<(Self, mpsc::UnboundedReceiver<AgentMessage>), AcpError> {
+        Self::connect_with_features(spec, sink, false, false).await
+    }
+
+    pub async fn connect_with_features(
+        spec: &SpawnSpec,
+        sink: Option<FrameSink>,
+        forms: bool,
+        background_tasks: bool,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<AgentMessage>), AcpError> {
         let (conn, raw_rx) = Connection::spawn(spec, sink).await?;
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(translate(raw_rx, tx));
 
+        let mut capabilities = ClientCapabilities::new()
+            // The agent reads and writes files in the worktree itself
+            .fs(FileSystemCapabilities::new().read_text_file(false).write_text_file(false))
+            .terminal(false)
+            .elicitation(forms.then(|| ElicitationCapabilities::new().form(ElicitationFormCapabilities::new())));
+        if background_tasks {
+            // Claude ACP v1's opt-in stream for background work, including Monitor lifecycle events.
+            capabilities.meta = Some(serde_json::Map::from_iter([("jetbrains".into(), json!({ "air": { "version": 1, "capabilities": ["asyncTasks"] } }))]));
+        }
         let req = InitializeRequest::new(ProtocolVersion::V1)
-            .client_capabilities(
-                ClientCapabilities::new()
-                    // The agent reads and writes files in the worktree itself
-                    .fs(FileSystemCapabilities::new().read_text_file(false).write_text_file(false))
-                    .terminal(false),
-            )
+            .client_capabilities(capabilities)
             .client_info(Implementation::new("plyfold", env!("CARGO_PKG_VERSION")).title("Plyfold"));
         let init = match conn.request::<_, InitializeResponse>("initialize", &req, Some(INIT_TIMEOUT)).await {
             Ok(r) => r,

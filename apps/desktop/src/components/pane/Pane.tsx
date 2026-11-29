@@ -33,6 +33,7 @@ import { agentName, ProviderLogo, StatusIcon } from "../icons";
 import { Keys } from "../Keys";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
+import { QuestionForms } from "./QuestionForms";
 import { Transcript } from "./Transcript";
 import { PaneTools } from "./PaneTools";
 import { startDrag } from "./dnd";
@@ -203,7 +204,7 @@ function SessionPane({ index }: { index: number }) {
           )}
           <span className="grow" />
           <span className="hidden items-center gap-2 @[30rem]:flex">
-            <PaneTools scope={id} items={view.transcript.items} alive={r.status !== "closed" && r.status !== "error"} />
+            <PaneTools scope={id} transcript={view.transcript} alive={r.status !== "closed" && r.status !== "error"} />
           </span>
           {/* Git and the changes, one view: here for any session in a git repository. The Git mark, then +added −removed
               once there are changes, and the commits not pushed yet */}
@@ -287,6 +288,7 @@ function SessionPane({ index }: { index: number }) {
                 />
               )}
             </AnimatePresence>
+            <QuestionForms session={id} forms={view.forms} />
           </div>
 
           <ResumeBar id={id} />
