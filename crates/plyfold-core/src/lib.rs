@@ -2667,7 +2667,9 @@ fn safe_command_arg(arg: &str, roots: &[PathBuf]) -> bool {
         let abs = resolved(path);
         return roots.iter().any(|r| abs.starts_with(resolved(r)));
     }
-    true
+    // Windows also has rooted paths without a drive and drive-relative paths.
+    // Neither resolves relative to the approved workspace.
+    !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)))
 }
 
 fn is_read_only_git(args: &[String], roots: &[PathBuf]) -> bool {
@@ -3490,7 +3492,7 @@ mod policy_tests {
             cmd("cat src/lib.rs | head -n 20"),
             cmd("find src -name '*.rs'"),
             cmd("gh pr view 42"),
-            cmd(&format!("git -C {} status", root.display())),
+            argv(&["git", "-C", root.to_str().unwrap(), "status"]),
             argv(&["/bin/zsh", "-lc", "git status --short"]),
             argv(&["git", "diff", "--stat"]),
         ] {
@@ -3521,6 +3523,10 @@ mod policy_tests {
             cmd("gh pr merge 42"),
         ] {
             assert!(!is_read_only_command(&denied, &roots), "expected non-read-only: {denied}");
+        }
+        #[cfg(windows)]
+        for path in [r"\Windows\system.ini", r"C:outside.txt"] {
+            assert!(!is_read_only_command(&argv(&["cat", path]), &roots), "expected confirmation for {path}");
         }
     }
 }
