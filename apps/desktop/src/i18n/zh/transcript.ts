@@ -29,6 +29,7 @@ export const transcript: Record<keyof typeof source, string> = {
   noResult: "还没有结果",
   tool: "工具",
   newFile: "新文件",
+  openArtifact: "在窗格中打开 Open Artifact",
   copyCode: "复制代码",
   image: "图片：{alt}",
   scrollToBottom: "跳到最新",

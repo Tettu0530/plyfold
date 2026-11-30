@@ -28,3 +28,13 @@ it("groups only consecutive tool calls, keeping each group where it happened, an
   expect(html.indexOf("Quote this answer")).toBeGreaterThan(html.indexOf("Final answer"));
   expect(html.match(/aria-label="Quote this answer"/g)).toHaveLength(1);
 });
+
+it("shows background results as collapsed tool rows with their status", () => {
+  let t = applyUpdate(emptyTranscript(), { sessionUpdate: "async_task_spawned", asyncTaskId: "watch-1", taskType: "monitor", name: "Watch build logs" });
+  t = applyUpdate(t, { sessionUpdate: "async_task_state_update", asyncTaskId: "watch-1", state: "failed", summary: "The connection closed" });
+  const html = renderToStaticMarkup(<Transcript items={t.items} info={null} streaming={false} />);
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).toContain("Watch build logs");
+  expect(html).toContain("lucide-circle-x");
+  expect(html).not.toContain("The connection closed");
+});

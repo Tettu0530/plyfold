@@ -28,6 +28,7 @@ export const transcript: Record<keyof typeof source, string> = {
   noResult: "No result yet",
   tool: "Tool",
   newFile: "New file",
+  openArtifact: "Open Artifact in a pane",
   copyCode: "Copy code",
   image: "Image: {alt}",
   scrollToBottom: "Jump to latest",

@@ -11,11 +11,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use plyfold_acp::schema::{McpServer, McpServerStdio};
 use plyfold_acp::{AcpClient, AcpError, AgentMessage, Direction, FrameSink};
 use plyfold_profile::{Config, ProfileError, SecretStore};
 use plyfold_store::{EventKind, NewSession, SessionRecord, SessionStatus, Store, StoreError};
 use plyfold_worktree::{Diff, Worktree, WorktreeError, Worktrees};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc};
 
@@ -53,12 +54,14 @@ pub enum CoreError {
     DailyLimit(String),
     #[error("{}", plyfold_i18n::tr!("この質問の受付は終了しました", "This question has closed", "此问题已关闭"))]
     FormClosed,
+    #[error("{}", plyfold_i18n::tr!("質問にある選択肢を選んでください", "Select an option from the question", "请选择问题中的一个选项"))]
+    InvalidFormChoice,
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "会話とサイドチャットのモードは変えられません（ファイルの編集やコマンドを防ぐため）",
-            "The mode of a conversation or side chat cannot be changed (it keeps files from being edited and commands from running)",
-            "对话和侧边对话的模式不能更改（以防编辑文件或执行命令）"
+            "サイドチャットとレビューのモードは変えられません（ワークスペースの編集を防ぐため）",
+            "The mode of a side chat or reviewer cannot be changed (it keeps workspace files from being edited)",
+            "侧边对话和审查会话的模式不能更改（以防编辑工作区文件）"
         )
     )]
     ModeLocked,
@@ -137,6 +140,18 @@ pub struct PermissionChoice {
     pub kind: String,
 }
 
+/// How Plyfold handles safe automatic permission approvals in conversations and side chats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    /// Ask via the permission prompt for every operation (default; side chats still decline workspace edits).
+    #[default]
+    Ask,
+    /// Automatically allow safe operations (chat: chat folder, artifacts, web/skills;
+    /// side chat: workspace reads, artifacts, read-only inspection commands), asking for the rest.
+    Auto,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineEvent {
@@ -206,6 +221,11 @@ pub enum EngineEvent {
     WorkspaceChanged {
         session: SessionRecord,
     },
+    /// Conversation / side-chat approval mode changed (Auto vs Ask)
+    ApprovalMode {
+        session_id: String,
+        mode: ApprovalMode,
+    },
 }
 
 /// How long a session stays in the trash before it is deleted at the next start
@@ -260,12 +280,15 @@ struct Pending {
     request_id: Value,
     /// The option that allows it once (or the first that allows), if the agent offered one
     allow: Option<String>,
+    /// The `allow_once` option if `ApprovalMode::Auto` would have allowed this request
+    auto_allow_once: Option<String>,
     /// The tool call's kind (edit, execute, fetch…)
     kind: Option<String>,
 }
 
 struct Live {
     client: AcpClient,
+    antigravity: bool,
     acp_sid: Mutex<String>,
     /// permission_id → the request waiting for an answer
     permissions: Mutex<HashMap<String, Pending>>,
@@ -286,27 +309,38 @@ struct Live {
     replaying: AtomicBool,
     /// The start of this turn's answer, to tell a rate or usage limit reported as a message (see hit_limit)
     turn_text: Mutex<String>,
-    /// Permission requests answered without asking: a side chat declines them all, an everyday chat allows looking things
-    /// up (search, fetch, read) and declines the rest
+    /// Permission policy for this session kind
     policy: Policy,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Policy {
-    Ask,
+    /// Normal repository coding session
+    Coding,
+    /// Everyday conversation (chat folder + artifacts auto-allowed in Auto mode; commands/external ask)
+    Chat,
+    /// Interactive side chat (workspace reads + artifacts + read-only commands auto-allowed in Auto mode;
+    /// other commands ask; workspace edits declined to avoid racing with the main session)
+    SideChat,
+    /// Background automatic reviewer (non-interactive; declines all permission requests)
     DeclineAll,
-    LookUpOnly,
 }
 
 impl Policy {
     fn of(rec: &SessionRecord) -> Self {
-        if rec.side_of.is_some() {
+        if rec.review {
             Policy::DeclineAll
+        } else if rec.side_of.is_some() {
+            Policy::SideChat
         } else if rec.chat {
-            Policy::LookUpOnly
+            Policy::Chat
         } else {
-            Policy::Ask
+            Policy::Coding
         }
+    }
+
+    fn locks_mode(self) -> bool {
+        !matches!(self, Policy::Coding)
     }
 }
 
@@ -337,6 +371,7 @@ struct Inner {
     store: Store,
     /// Replaced when profiles are edited from the UI (running sessions are unaffected)
     config: RwLock<Config>,
+    artifact_mcp: RwLock<Option<McpServerStdio>>,
     secrets: Arc<dyn SecretStore>,
     state_dir: PathBuf,
     /// Where sessions are kept (see EngineOptions::data_dir)
@@ -361,6 +396,8 @@ struct Inner {
     /// Per session: the prompt waiting for a limit to lift
     resumes: Mutex<HashMap<String, PendingResume>>,
     resume_seq: AtomicU64,
+    /// Per session: Auto (default) vs Ask approval policy for everyday chats and side chats
+    approval_modes: Mutex<HashMap<String, ApprovalMode>>,
 }
 
 struct StartingTurn<'a> {
@@ -464,6 +501,7 @@ impl Engine {
             inner: Arc::new(Inner {
                 store,
                 config: RwLock::new(opts.config),
+                artifact_mcp: RwLock::new(None),
                 secrets: opts.secrets,
                 worktrees: Worktrees::new(data_dir.join("worktrees")),
                 repos: repos::Repos::new(&opts.state_dir),
@@ -481,6 +519,7 @@ impl Engine {
                 resume_after_limit: AtomicBool::new(true),
                 resumes: Mutex::new(HashMap::new()),
                 resume_seq: AtomicU64::new(0),
+                approval_modes: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -507,6 +546,11 @@ impl Engine {
     /// Replace the profile config (takes effect for the next session launched)
     pub fn set_config(&self, config: Config) {
         *self.inner.config.write().unwrap() = config;
+    }
+
+    /// The desktop's bundled server. Each session gets its own persistent artifact workspace.
+    pub fn enable_artifact_mcp(&self, server: McpServerStdio) {
+        *self.inner.artifact_mcp.write().unwrap() = Some(server);
     }
 
     pub fn is_running(&self, id: &str) -> bool {
@@ -973,6 +1017,7 @@ impl Engine {
         if let Some(acp) = &rec.acp_session_id {
             self.inner.store.dismiss_conversation(acp)?;
         }
+        self.inner.approval_modes.lock().unwrap().remove(id);
         self.inner.store.delete_session(id)?;
         Ok(())
     }
@@ -1125,6 +1170,8 @@ impl Engine {
             )
             .await?;
             let live = Arc::new(Live {
+                antigravity: resolved.agent == "antigravity-acp"
+                    || client.init.agent_info.as_ref().is_some_and(|info| matches!(info.name.as_str(), "antigravity-acp" | "Antigravity ACP Server")),
                 client,
                 acp_sid: Mutex::new(String::new()),
                 permissions: Mutex::new(HashMap::new()),
@@ -1140,12 +1187,21 @@ impl Engine {
                 last_live_emit: Mutex::new(Instant::now()),
                 replaying: AtomicBool::new(false),
                 turn_text: Mutex::new(String::new()),
-                policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Ask),
+                policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
             });
             // Start receiving first so the history resent by session/load is captured
             tokio::spawn(pump(inner.clone(), id.to_string(), live.clone(), rx));
 
-            let (mcp_servers, skipped) = plyfold_profile::prepare_mcp(&resolved.mcp, live.client.supports_mcp_http(), live.client.supports_mcp_sse());
+            let artifact = inner.artifact_mcp.read().unwrap().clone().filter(|_| live.policy != Policy::DeclineAll);
+            if let Some(server) = &artifact {
+                // The built-in replaces the earlier manual preset without registering two copies.
+                resolved.mcp.retain(|configured| configured.name().trim() != server.name);
+            }
+            let (mut mcp_servers, skipped) = plyfold_profile::prepare_mcp(&resolved.mcp, live.client.supports_mcp_http(), live.client.supports_mcp_sse());
+            if let Some(mut server) = artifact {
+                server.args.push(id.to_string());
+                mcp_servers.push(McpServer::Stdio(server));
+            }
             for message in skipped {
                 inner.notice(id, message);
             }
@@ -1902,11 +1958,55 @@ impl Engine {
         self.inner.live(id).ok().map(|l| l.info.lock().unwrap().clone())
     }
 
-    /// Change a config option by ID
-    /// A conversation's or side chat's mode option stays as Plyfold set it (see set_by_category)
+    /// Approval mode for a conversation or side chat (`Auto` by default).
+    pub fn approval_mode(&self, id: &str) -> ApprovalMode {
+        self.inner.approval_modes.lock().unwrap().get(id).copied().unwrap_or_default()
+    }
+
+    /// Switch between `Auto` (auto-allow safe operations) and `Ask` (confirm every operation).
+    /// Switching back to `Auto` immediately allows waiting requests that `Auto` would have allowed.
+    pub async fn set_approval_mode(&self, id: &str, mode: ApprovalMode) -> Result<(), CoreError> {
+        let _ = self.inner.store.get_session(id)?;
+        self.inner.approval_modes.lock().unwrap().insert(id.to_string(), mode);
+        self.inner.emit(EngineEvent::ApprovalMode { session_id: id.into(), mode });
+        if mode == ApprovalMode::Auto
+            && let Ok(live) = self.inner.live(id)
+        {
+            let allowed: Vec<(String, Pending)> = {
+                let mut pending = live.permissions.lock().unwrap();
+                let ids: Vec<String> = pending.iter().filter(|(_, p)| p.auto_allow_once.is_some()).map(|(k, _)| k.clone()).collect();
+                ids.into_iter().filter_map(|k| pending.remove(&k).map(|p| (k, p))).collect()
+            };
+            if !allowed.is_empty() {
+                for (pid, p) in &allowed {
+                    live.client.respond_permission(p.request_id.clone(), p.auto_allow_once.as_deref()).await?;
+                    self.inner.emit(EngineEvent::PermissionResolved {
+                        session_id: id.into(),
+                        permission_id: pid.clone(),
+                        option_id: p.auto_allow_once.clone(),
+                    });
+                }
+                live.touch();
+                self.inner.notice(
+                    id,
+                    plyfold_i18n::tr!(
+                        "自動許可へ切り替えたので、確認待ちだった {} 件を許可しました",
+                        "Allowed {} waiting permission request(s), since approval mode is now Auto",
+                        "已切换为自动许可，因此允许了 {} 个等待中的权限请求",
+                        allowed.len()
+                    ),
+                );
+                elicitation::continue_if_ready(&self.inner, id, &live);
+            }
+        }
+        Ok(())
+    }
+
+    /// Change a config option by ID.
+    /// A side chat's or automatic reviewer's mode option stays as Plyfold set it (see set_by_category).
     pub async fn set_config_option(&self, id: &str, config_id: &str, value: &str) -> Result<(), CoreError> {
         let is_mode = self.inner.live(id)?.info.lock().unwrap().option(Category::Mode).is_some_and(|o| o.id == config_id);
-        if is_mode && Policy::of(&self.inner.store.get_session(id)?) != Policy::Ask {
+        if is_mode && Policy::of(&self.inner.store.get_session(id)?).locks_mode() {
             return Err(CoreError::ModeLocked);
         }
         self.apply_config_option(id, config_id, value).await
@@ -1921,11 +2021,10 @@ impl Engine {
     }
 
     /// Change model / effort / mode without caring how each agent names them.
-    /// For mode, fall back to the legacy session/set_mode when configOptions lacks it
-    /// A conversation or a side chat keeps the mode Plyfold chose for it: one that acts without asking (bypass, auto)
-    /// would let it edit files and run commands that Plyfold otherwise declines
+    /// For mode, fall back to the legacy session/set_mode when configOptions lacks it.
+    /// A side chat or automatic reviewer keeps the read-only mode Plyfold chose for it.
     pub async fn set_by_category(&self, id: &str, category: Category, value: &str) -> Result<(), CoreError> {
-        if category == Category::Mode && Policy::of(&self.inner.store.get_session(id)?) != Policy::Ask {
+        if category == Category::Mode && Policy::of(&self.inner.store.get_session(id)?).locks_mode() {
             return Err(CoreError::ModeLocked);
         }
         self.set_category(id, category, value).await?;
@@ -1978,9 +2077,9 @@ impl Engine {
         }
     }
 
-    /// The legacy session/set_mode. Locked for conversations and side chats, like set_by_category
+    /// The legacy session/set_mode. Locked for side chats and automatic reviewers, like set_by_category.
     pub async fn set_mode(&self, id: &str, mode_id: &str) -> Result<(), CoreError> {
-        if Policy::of(&self.inner.store.get_session(id)?) != Policy::Ask {
+        if Policy::of(&self.inner.store.get_session(id)?).locks_mode() {
             return Err(CoreError::ModeLocked);
         }
         self.apply_mode(id, mode_id).await
@@ -2077,6 +2176,7 @@ impl Engine {
         if rec.chat {
             let _ = std::fs::remove_dir_all(self.chat_dir(id));
         }
+        self.inner.approval_modes.lock().unwrap().remove(id);
         self.inner.store.delete_session(id)?;
         Ok(())
     }
@@ -2412,6 +2512,301 @@ fn self_chat_dir(inner: &Inner, id: &str) -> PathBuf {
     inner.data_dir.join("chats").join(id)
 }
 
+fn self_artifact_dir(inner: &Inner, id: &str) -> PathBuf {
+    inner.data_dir.join("open-artifact").join("workspaces").join(id)
+}
+
+/// Whether a permission request invokes Plyfold's bundled Open Artifact MCP server.
+fn is_artifact_tool(v: &Value) -> bool {
+    if effective_kind(v) == Some("execute") {
+        return false;
+    }
+    let matches = |raw: &str| {
+        let s = raw.trim();
+        if matches!(s, "Artifact" | "ArtifactData" | "ArtifactComments") {
+            return true;
+        }
+        let lower = s.to_ascii_lowercase();
+        const PREFIXES: [&str; 8] = [
+            "mcp__open-artifact__",
+            "mcp__open_artifact__",
+            "open-artifact__",
+            "open_artifact__",
+            "open-artifact/",
+            "open_artifact/",
+            "open-artifact:",
+            "open_artifact:",
+        ];
+        PREFIXES.iter().any(|p| {
+            lower
+                .strip_prefix(p)
+                .map(str::trim)
+                .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        })
+    };
+    tool_name(v).is_some_and(matches) || (tool_name(v).is_none() && v["toolCall"]["title"].as_str().is_some_and(matches))
+}
+
+enum CommandSpec {
+    Shell(String),
+    Argv(Vec<String>),
+}
+
+fn command_spec(v: &Value) -> Option<CommandSpec> {
+    let raw = &v["toolCall"]["rawInput"];
+    let val = raw.get("command").or_else(|| raw.get("cmd"))?;
+    if let Some(s) = val.as_str() {
+        return Some(CommandSpec::Shell(s.to_string()));
+    }
+    let arr = val.as_array()?;
+    let argv: Vec<String> = arr.iter().map(|e| e.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
+    if argv.is_empty() {
+        return None;
+    }
+    let prog = Path::new(&argv[0]).file_name().and_then(|s| s.to_str()).unwrap_or(&argv[0]);
+    if argv.len() == 3 && matches!(prog, "sh" | "bash" | "zsh" | "dash") && matches!(argv[1].as_str(), "-c" | "-lc" | "-cl") {
+        return Some(CommandSpec::Shell(argv[2].clone()));
+    }
+    Some(CommandSpec::Argv(argv))
+}
+
+/// Split a simple shell pipeline into command segments, rejecting chaining, redirection,
+/// substitution, subshells, and backgrounding.
+fn parse_read_only_pipeline(cmd: &str) -> Option<Vec<Vec<String>>> {
+    if cmd.trim().is_empty() || cmd.contains(['\n', '\r', '\0']) {
+        return None;
+    }
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut current_seg: Vec<String> = Vec::new();
+    let mut current_tok = String::new();
+    let mut in_tok = false;
+    let mut quote: Option<char> = None;
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if c == '\'' {
+                    quote = None;
+                } else {
+                    current_tok.push(c);
+                }
+            }
+            Some('"') => match c {
+                '"' => quote = None,
+                '`' | '$' => return None,
+                '\\' => {
+                    let next = chars.next()?;
+                    current_tok.push(next);
+                }
+                _ => current_tok.push(c),
+            },
+            Some(_) => unreachable!(),
+            None => match c {
+                ';' | '&' | '<' | '>' | '`' | '$' | '(' | ')' | '{' | '}' => return None,
+                '|' => {
+                    if chars.peek() == Some(&'|') {
+                        return None;
+                    }
+                    if in_tok {
+                        current_seg.push(std::mem::take(&mut current_tok));
+                        in_tok = false;
+                    }
+                    if current_seg.is_empty() {
+                        return None;
+                    }
+                    segments.push(std::mem::take(&mut current_seg));
+                }
+                '\'' | '"' => {
+                    quote = Some(c);
+                    in_tok = true;
+                }
+                '\\' => {
+                    let next = chars.next()?;
+                    current_tok.push(next);
+                    in_tok = true;
+                }
+                c if c.is_whitespace() => {
+                    if in_tok {
+                        current_seg.push(std::mem::take(&mut current_tok));
+                        in_tok = false;
+                    }
+                }
+                _ => {
+                    current_tok.push(c);
+                    in_tok = true;
+                }
+            },
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if in_tok {
+        current_seg.push(current_tok);
+    }
+    if current_seg.is_empty() {
+        return None;
+    }
+    segments.push(current_seg);
+    Some(segments)
+}
+
+fn safe_command_arg(arg: &str, roots: &[PathBuf]) -> bool {
+    if arg.contains(['$', '`', '\0']) {
+        return false;
+    }
+    let val = arg.split_once('=').map_or(arg, |(_, v)| v);
+    if val == "~" || val.starts_with("~/") || val.starts_with("~\\") {
+        return false;
+    }
+    let path = Path::new(val);
+    if path.components().any(|c| c == std::path::Component::ParentDir) {
+        return false;
+    }
+    if path.is_absolute() {
+        let abs = resolved(path);
+        return roots.iter().any(|r| abs.starts_with(resolved(r)));
+    }
+    true
+}
+
+fn is_read_only_git(args: &[String], roots: &[PathBuf]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if matches!(a, "--no-pager" | "--literal-pathspecs" | "--no-optional-locks") {
+            i += 1;
+        } else if a == "-C" {
+            let Some(dir) = args.get(i + 1) else { return false };
+            if !safe_command_arg(dir, roots) {
+                return false;
+            }
+            i += 2;
+        } else if a.starts_with("--git-dir=") || a.starts_with("--work-tree=") {
+            i += 1;
+        } else if a.starts_with('-') {
+            return false;
+        } else {
+            break;
+        }
+    }
+    let Some(sub) = args.get(i).map(String::as_str) else { return false };
+    let rest = &args[i + 1..];
+    if rest.iter().any(|a| a == "-o" || a == "--output" || a.starts_with("--output=")) {
+        return false;
+    }
+    match sub {
+        "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "ls-tree" | "cat-file" | "blame" | "shortlog" | "describe" | "merge-base"
+        | "diff-tree" | "rev-list" | "symbolic-ref" | "for-each-ref" | "name-rev" | "grep" => true,
+        "reflog" => rest.first().is_none_or(|a| a == "show" || a.starts_with('-')),
+        "stash" => matches!(rest.first().map(String::as_str), Some("list" | "show")),
+        "branch" => {
+            let mutates = rest.iter().any(|a| {
+                matches!(
+                    a.as_str(),
+                    "-d" | "-D"
+                        | "-m"
+                        | "-M"
+                        | "-c"
+                        | "-C"
+                        | "-f"
+                        | "-u"
+                        | "--delete"
+                        | "--move"
+                        | "--copy"
+                        | "--force"
+                        | "--unset-upstream"
+                        | "--edit-description"
+                ) || a.starts_with("--set-upstream-to")
+            });
+            let lists = rest.iter().any(|a| matches!(a.as_str(), "-l" | "--list")) || rest.iter().all(|a| a.starts_with('-'));
+            !mutates && lists
+        }
+        "tag" => {
+            let mutates = rest.iter().any(|a| {
+                matches!(a.as_str(), "-d" | "-a" | "-s" | "-u" | "-f" | "-m" | "--delete" | "--annotate" | "--sign" | "--force")
+                    || a.starts_with("-m")
+                    || a.starts_with("--message")
+            });
+            let lists = rest.iter().any(|a| matches!(a.as_str(), "-l" | "--list")) || rest.iter().all(|a| a.starts_with('-'));
+            !mutates && lists
+        }
+        "remote" => rest.is_empty() || matches!(rest[0].as_str(), "-v" | "--verbose" | "show" | "get-url"),
+        _ => false,
+    }
+}
+
+fn is_read_only_gh(args: &[String]) -> bool {
+    args.len() >= 2
+        && matches!(args[0].as_str(), "pr" | "issue" | "run" | "release" | "repo" | "workflow")
+        && matches!(args[1].as_str(), "view" | "list" | "status" | "diff" | "checks")
+}
+
+fn is_read_only_segment(argv: &[String], roots: &[PathBuf]) -> bool {
+    let Some(cmd) = argv.first() else { return false };
+    let args = &argv[1..];
+    if !args.iter().all(|a| safe_command_arg(a, roots)) {
+        return false;
+    }
+    let prog = Path::new(cmd).file_name().and_then(|s| s.to_str()).unwrap_or(cmd);
+    match prog {
+        "git" => is_read_only_git(args, roots),
+        "gh" => is_read_only_gh(args),
+        "find" => {
+            !args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete" | "-fprint" | "-fprint0" | "-fprintf" | "-fls"))
+        }
+        "fd" => !args.iter().any(|a| matches!(a.as_str(), "-x" | "-X" | "--exec" | "--exec-batch") || a.starts_with("--exec=")),
+        "sort" => !args.iter().any(|a| a == "-o" || a == "--output" || a.starts_with("--output=") || (a.starts_with("-o") && a.len() > 2)),
+        "ls" | "ll" | "pwd" | "cat" | "head" | "tail" | "wc" | "stat" | "file" | "tree" | "which" | "type" | "dirname" | "basename" | "realpath"
+        | "readlink" | "du" | "df" | "uname" | "id" | "whoami" | "date" | "true" | "false" | "echo" | "printf" | "uniq" | "cut" | "tr" | "nl" | "fold"
+        | "column" | "diff" | "cmp" | "comm" | "md5" | "md5sum" | "shasum" | "sha256sum" | "rg" | "grep" | "egrep" | "fgrep" | "ag" | "jq" => true,
+        _ => false,
+    }
+}
+
+/// Conservative check for read-only inspection commands allowed automatically in side chat Auto mode.
+fn is_read_only_command(v: &Value, roots: &[PathBuf]) -> bool {
+    let locs = locations(v);
+    if !locs.is_empty() && !inside(&locs, roots) {
+        return false;
+    }
+    match command_spec(v) {
+        Some(CommandSpec::Shell(cmd)) => parse_read_only_pipeline(&cmd).is_some_and(|segs| segs.iter().all(|s| is_read_only_segment(s, roots))),
+        Some(CommandSpec::Argv(argv)) => is_read_only_segment(&argv, roots),
+        None => false,
+    }
+}
+
+/// Requests an everyday conversation allows automatically in `ApprovalMode::Auto`.
+fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
+    if is_artifact_tool(v) {
+        return true;
+    }
+    match effective_kind(v) {
+        Some("fetch" | "think") => true,
+        Some("read" | "search" | "edit" | "delete" | "move") => inside(&locations(v), chat_roots),
+        Some("execute") => false,
+        _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
+    }
+}
+
+/// Requests a side chat allows automatically in `ApprovalMode::Auto`.
+fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path) -> bool {
+    if is_artifact_tool(v) {
+        return true;
+    }
+    match effective_kind(v) {
+        Some("fetch" | "think") => true,
+        Some("read" | "search") => {
+            let locs = locations(v);
+            locs.is_empty() || inside(&locs, read_roots)
+        }
+        Some("edit" | "delete" | "move") => inside(&locations(v), &[artifact_dir.to_path_buf()]),
+        Some("execute") => is_read_only_command(v, read_roots),
+        _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
+    }
+}
+
 /// Which waiting requests a mode would not have asked about: all of them for the modes that never ask
 /// (Claude Code's bypassPermissions, Codex's full-access, Gemini CLI's yolo), file edits for accept-edits modes
 fn mode_allows(mode: &str) -> Option<fn(Option<&str>) -> bool> {
@@ -2422,10 +2817,10 @@ fn mode_allows(mode: &str) -> Option<fn(Option<&str>) -> bool> {
     }
 }
 
-/// The mode for an everyday conversation: read-only where the agent has one (Codex), else one that asks before acting
-/// (Claude Code's default), else planning (OpenCode)
+/// The initial mode for an everyday conversation: prefer `default` (asks before acting so Plyfold's approval
+/// policy applies, while still allowing lightweight code/file work when confirmed), else plan/read-only.
 fn chat_mode(info: &SessionInfo) -> Option<String> {
-    const PREFERRED: [&str; 4] = ["read-only", "read_only", "default", "plan"];
+    const PREFERRED: [&str; 4] = ["default", "plan", "read-only", "read_only"];
     let ids: Vec<&str> = match info.option(Category::Mode) {
         Some(o) => o.choices.iter().map(|c| c.value.as_str()).collect(),
         None => info.modes.iter().map(|c| c.value.as_str()).collect(),
@@ -2545,53 +2940,110 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     emit_info(inner, &id, live);
                 }
             }
-            AgentMessage::PermissionRequest { request_id, request } if live.policy != Policy::Ask => {
+            AgentMessage::PermissionRequest { request_id, request } if elicitation::is_antigravity_question(live, &request) => {
+                elicitation::antigravity_question(inner, &id, live, request_id, &request).await;
+            }
+            AgentMessage::PermissionRequest { request_id, request } => {
                 live.touch();
                 let v = serde_json::to_value(&*request).unwrap_or(Value::Null);
-                let option = |prefix: &str| {
+                let reject_option = || {
                     v["options"]
                         .as_array()
-                        .and_then(|a| a.iter().find(|o| o["kind"].as_str().is_some_and(|k| k.starts_with(prefix))))
+                        .and_then(|a| a.iter().find(|o| o["kind"].as_str().is_some_and(|k| k.starts_with("reject"))))
                         .and_then(|o| o["optionId"].as_str())
                         .map(str::to_string)
                 };
                 let title = v["toolCall"]["title"].as_str().unwrap_or_default().to_string();
-                // An everyday chat works like a chat on the web: it may search and fetch from the web, think, load
-                // skills, keep a task list, ask helper agents, and read, search and write files inside its own folder.
-                // It runs no commands and reaches nothing else on the disk. The kind is the agent's own label, so a
-                // request that carries a command counts as one whatever it is labelled, and paths are checked
-                let chat_dir = [self_chat_dir(inner, &id)];
-                let looks_up = live.policy == Policy::LookUpOnly
-                    && match effective_kind(&v) {
-                        Some("fetch" | "think") => true,
-                        Some("read" | "search" | "edit" | "delete" | "move") => inside(&locations(&v), &chat_dir),
-                        _ => CHAT_TOOLS.contains(&tool_name(&v).unwrap_or_default()),
-                    };
-                if let (true, Some(once)) = (looks_up, allow_once(&v)) {
-                    let _ = live.client.respond_permission(request_id, Some(&once)).await;
-                } else {
-                    // Decline once rather than cancel, so the agent carries on and answers without the change
-                    let _ = live.client.respond_permission(request_id, option("reject").as_deref()).await;
-                    let note = if live.policy == Policy::DeclineAll {
-                        plyfold_i18n::tr!(
-                            "サイドチャットは読み取りだけなので、断りました: {title}",
-                            "Declined, because a side chat only reads: {title}",
-                            "侧边对话只能读取，因此已拒绝：{title}"
-                        )
-                    } else {
-                        plyfold_i18n::tr!(
-                            "会話ではコマンドの実行と、会話のフォルダの外のファイルは使わないので、断りました: {title}",
-                            "Declined, because a conversation runs no commands and uses no files outside its folder: {title}",
-                            "对话中不执行命令，也不使用对话文件夹之外的文件，因此已拒绝：{title}"
-                        )
-                    };
-                    inner.notice(&id, note);
+                let once = allow_once(&v);
+                let approval_mode = inner.approval_modes.lock().unwrap().get(&id).copied().unwrap_or_default();
+
+                let mut auto_allow_once: Option<String> = None;
+                match live.policy {
+                    Policy::DeclineAll => {
+                        let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
+                        inner.notice(
+                            &id,
+                            plyfold_i18n::tr!(
+                                "自動レビューは読み取り専用なので、操作を断りました: {title}",
+                                "Declined, because automatic review is read-only: {title}",
+                                "自动审查为只读，因此已拒绝：{title}"
+                            ),
+                        );
+                        return;
+                    }
+                    Policy::SideChat => {
+                        let artifact_dir = self_artifact_dir(inner, &id);
+                        // Side chats share the active worktree with the main session: never edit workspace files.
+                        if matches!(effective_kind(&v), Some("edit" | "delete" | "move")) && !inside(&locations(&v), std::slice::from_ref(&artifact_dir)) {
+                            let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
+                            inner.notice(
+                                &id,
+                                plyfold_i18n::tr!(
+                                    "サイドチャットでは作業フォルダのファイルを変更しないため、断りました: {title}",
+                                    "Declined, because a side chat does not edit workspace files: {title}",
+                                    "侧边对话不会更改工作区文件，因此已拒绝：{title}"
+                                ),
+                            );
+                            return;
+                        }
+                        let mut read_roots = Vec::new();
+                        if let Ok(rec) = inner.store.get_session(&id) {
+                            if let Some(wt) = rec.worktree_path {
+                                read_roots.push(PathBuf::from(wt));
+                            }
+                            if let Some(repo) = rec.repo_path {
+                                read_roots.push(PathBuf::from(repo));
+                            }
+                        }
+                        read_roots.push(artifact_dir.clone());
+                        if side_chat_auto_allows(&v, &read_roots, &artifact_dir) {
+                            if approval_mode == ApprovalMode::Auto
+                                && let Some(opt) = once.as_deref()
+                            {
+                                let _ = live.client.respond_permission(request_id, Some(opt)).await;
+                                return;
+                            }
+                            auto_allow_once = once.clone();
+                        }
+                    }
+                    Policy::Chat => {
+                        let chat_roots = [self_chat_dir(inner, &id), self_artifact_dir(inner, &id)];
+                        if chat_auto_allows(&v, &chat_roots) {
+                            if approval_mode == ApprovalMode::Auto
+                                && let Some(opt) = once.as_deref()
+                            {
+                                let _ = live.client.respond_permission(request_id, Some(opt)).await;
+                                return;
+                            }
+                            auto_allow_once = once.clone();
+                        }
+                    }
+                    Policy::Coding => {
+                        // A kind the repository always allows is answered here, once, without showing the request: reads and
+                        // edits only inside the repository or its worktree, and a request carrying a command only when commands
+                        // are allowed (the kind is the agent's own label)
+                        if let Ok(rec) = inner.store.get_session(&id)
+                            && let Some(repo) = rec.repo_path.as_deref()
+                            && let Some(opt) = once.as_deref()
+                        {
+                            let kind = effective_kind(&v);
+                            let roots: Vec<PathBuf> = [rec.worktree_path.as_deref(), Some(repo)].into_iter().flatten().map(PathBuf::from).collect();
+                            let within = || inside(&locations(&v), &roots);
+                            let rule = inner.repos.get(repo);
+                            let ok = rule.allows(kind)
+                                && match kind {
+                                    Some("read" | "search" | "edit" | "delete" | "move") => within(),
+                                    _ => true,
+                                };
+                            if ok {
+                                let _ = live.client.respond_permission(request_id, Some(opt)).await;
+                                return;
+                            }
+                        }
+                    }
                 }
-            }
-            AgentMessage::PermissionRequest { request_id, request } => {
-                live.touch();
+
                 let pid = format!("perm-{}", inner.perm_seq.fetch_add(1, Ordering::SeqCst));
-                let v = serde_json::to_value(&*request).unwrap_or(Value::Null);
                 let allow = v["options"].as_array().and_then(|a| {
                     let kind = |k: &str| a.iter().find(|o| o["kind"] == k);
                     kind("allow_once")
@@ -2600,28 +3052,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         .map(str::to_string)
                 });
                 let kind = v["toolCall"]["kind"].as_str().map(str::to_string);
-                // A kind the repository always allows is answered here, once, without showing the request: reads and
-                // edits only inside the repository or its worktree, and a request carrying a command only when commands
-                // are allowed (the kind is the agent's own label)
-                if let Ok(rec) = inner.store.get_session(&id)
-                    && let Some(repo) = rec.repo_path.as_deref()
-                    && let Some(once) = allow_once(&v)
-                {
-                    let kind = effective_kind(&v);
-                    let roots: Vec<PathBuf> = [rec.worktree_path.as_deref(), Some(repo)].into_iter().flatten().map(PathBuf::from).collect();
-                    let within = || inside(&locations(&v), &roots);
-                    let rule = inner.repos.get(repo);
-                    let ok = rule.allows(kind)
-                        && match kind {
-                            Some("read" | "search" | "edit" | "delete" | "move") => within(),
-                            _ => true,
-                        };
-                    if ok {
-                        let _ = live.client.respond_permission(request_id, Some(&once)).await;
-                        return;
-                    }
-                }
-                live.permissions.lock().unwrap().insert(pid.clone(), Pending { request_id, allow, kind });
+                live.permissions.lock().unwrap().insert(pid.clone(), Pending { request_id, allow, auto_allow_once, kind });
                 let options = v["options"]
                     .as_array()
                     .map(|a| {
@@ -3010,5 +3441,86 @@ mod background_tests {
         assert_eq!(background_session(msg).as_deref(), Some("a2a3006e"));
         assert_eq!(background_session("That session is running in the background").as_deref(), Some(""));
         assert_eq!(background_session("Resource not found"), None);
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn recognizes_open_artifact_mcp_tools() {
+        for call in [
+            json!({"toolCall": {"name": "Artifact", "kind": "other"}}),
+            json!({"toolCall": {"name": "ArtifactData", "kind": "other"}}),
+            json!({"toolCall": {"name": "ArtifactComments", "kind": "other"}}),
+            json!({"toolCall": {"_meta": {"claudeCode": {"toolName": "mcp__open-artifact__Artifact"}}}}),
+            json!({"toolCall": {"name": "open-artifact/Artifact"}}),
+            json!({"toolCall": {"title": "open-artifact: Artifact"}}),
+        ] {
+            assert!(is_artifact_tool(&call), "expected artifact tool: {call}");
+        }
+        for call in [
+            json!({"toolCall": {"name": "Bash", "rawInput": {"command": "echo Artifact"}}}),
+            json!({"toolCall": {"name": "Artifact", "rawInput": {"command": "rm -rf /"}}}),
+            json!({"toolCall": {"name": "mcp__other__Artifact"}}),
+            json!({"toolCall": {"title": "Edit Artifact.tsx"}}),
+        ] {
+            assert!(!is_artifact_tool(&call), "must not match: {call}");
+        }
+    }
+
+    #[test]
+    fn allows_only_conservative_read_only_commands_within_roots() {
+        let root = std::env::temp_dir().join("plyfold-ro-cmd-test");
+        let roots = vec![root.clone()];
+        let cmd = |s: &str| json!({"toolCall": {"kind": "execute", "rawInput": {"command": s}}});
+        let argv = |a: &[&str]| json!({"toolCall": {"kind": "execute", "rawInput": {"command": a}}});
+
+        for ok in [
+            cmd("git status"),
+            cmd("git --no-pager diff HEAD..main"),
+            cmd("git log -n 10 --oneline | head -n 5"),
+            cmd("git branch --list"),
+            cmd("git branch -a"),
+            cmd("git stash list"),
+            cmd("ls -la src/"),
+            cmd("rg \"foo|bar\" src/ | wc -l"),
+            cmd("cat src/lib.rs | head -n 20"),
+            cmd("find src -name '*.rs'"),
+            cmd("gh pr view 42"),
+            cmd(&format!("git -C {} status", root.display())),
+            argv(&["/bin/zsh", "-lc", "git status --short"]),
+            argv(&["git", "diff", "--stat"]),
+        ] {
+            assert!(is_read_only_command(&ok, &roots), "expected read-only: {ok}");
+        }
+
+        for denied in [
+            cmd("git commit -m 'x'"),
+            cmd("git checkout main"),
+            cmd("git branch -D old"),
+            cmd("git branch new-branch"),
+            cmd("git -c core.fsmonitor=evil status"),
+            cmd("git diff --output=patch.txt"),
+            cmd("git status && rm -rf ."),
+            cmd("git status; ls"),
+            cmd("cat src/lib.rs > out.txt"),
+            cmd("echo $(whoami)"),
+            cmd("cat ~/.ssh/id_ed25519"),
+            cmd("cat /etc/passwd"),
+            cmd("cat ../secret.txt"),
+            cmd("ls $HOME"),
+            cmd("find . -delete"),
+            cmd("find . -exec rm {} \\;"),
+            cmd("sort -o file.txt file.txt"),
+            cmd("cargo test"),
+            cmd("npm test"),
+            cmd("python3 -c 'print(1)'"),
+            cmd("gh pr merge 42"),
+        ] {
+            assert!(!is_read_only_command(&denied, &roots), "expected non-read-only: {denied}");
+        }
     }
 }

@@ -7,14 +7,16 @@ import type { LiquidStyle } from "@/components/liquid/liquid";
 import type { Attached } from "@/lib/attachments";
 import { evenSizes, freeSlot, leaves, moveSlot, preset, removeSlot, setSizes, splitAt, swapSlots, validLayout, type Edge, type LayoutNode } from "./layout";
 import { resolveLang, setLang, t } from "@/i18n";
-import { api, inTauri, onEngineEvent } from "@/lib/api";
+import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { notify } from "@/lib/notify";
 import { loadInfoCache, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
+import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { SlashCommand } from "@/lib/types";
 import type {
   AgentForm,
   AppSettings,
+  ApprovalMode,
   Category,
   SessionStatus,
   EngineEvent,
@@ -89,6 +91,8 @@ export interface Draft {
   worktree: boolean;
   /** An everyday conversation instead of work in a repository */
   chat: boolean;
+  /** Approval mode chosen before starting a conversation (defaults to ask) */
+  approvalMode?: ApprovalMode;
   /** model / effort / mode chosen before starting (applied right after start) */
   choices: Partial<Record<Category, string>>;
   /** Comparing: the profiles that each get the same prompt in a worktree of their own (null: one session) */
@@ -112,6 +116,9 @@ export function useIsGitFolder(path: string | null | undefined): boolean {
 export const isDraft = (id: string | null | undefined): id is string => !!id && id.startsWith("draft:");
 /** A pane showing a web page (a dev server the agent started, or any URL) */
 export const isPreview = (id: string | null | undefined): id is string => !!id && id.startsWith("preview:");
+/** A dedicated pane for Open Artifact (separate from the general web browser pane) */
+export const isArtifact = (id: string | null | undefined): id is string => !!id && id.startsWith("artifact:");
+export const ARTIFACT_LIBRARY_PANE = "artifact:library";
 
 /** A pane showing a session's Git and changes ("git:<session id>") */
 export const isGit = (id: string | null | undefined): id is string => !!id && id.startsWith("git:");
@@ -122,6 +129,7 @@ export const gitPaneOf = (sessionId: string) => `git:${sessionId}`;
 export const isCompare = (id: string | null | undefined): id is string => !!id && id.startsWith("compare:");
 export const compareGroupOf = (id: string) => id.slice("compare:".length);
 export const comparePaneOf = (group: string) => `compare:${group}`;
+export const COMPARISON_HISTORY_PANE = comparePaneOf("history");
 /** At most this many sessions run side by side from one prompt */
 export const COMPARE_MAX = 4;
 
@@ -139,6 +147,17 @@ export const terminalSessionOf = (id: string) => id.slice("terminal:".length);
 export interface PreviewPage {
   url: string;
   /** liquidAnchor of the button it was opened from (the pane grows out of it and shrinks back into it) */
+  anchor: string;
+}
+
+export interface ArtifactPage {
+  /** Currently open local Open Artifact URL (the library root `/` or an editor `/a/art_...`) */
+  url: string;
+  /** Local root URL of the Open Artifact library (`http://127.0.0.1:<port>/`) */
+  libraryUrl: string;
+  /** Whether the pane started from the library (determines if editor close returns to library or closes the pane) */
+  fromLibrary: boolean;
+  /** liquidAnchor of the button or link it was opened from */
   anchor: string;
 }
 
@@ -243,6 +262,10 @@ function scheduleStreamEvent(e: Extract<EngineEvent, { type: "update" }>) {
 
 /** Engine event listener (only one per window, even if the store is reloaded during development) */
 const engineListener = ((globalThis as { __plyfoldEngineListener?: { current: Promise<() => void> | null } }).__plyfoldEngineListener ??= { current: null });
+/** Open Artifact bridge event listener (only one per window) */
+const artifactListener = ((globalThis as { __plyfoldArtifactListener?: { current: Promise<() => void> | null } }).__plyfoldArtifactListener ??= {
+  current: null,
+});
 let initStarted = false;
 
 // Pane layout and the sessions shown in panes (restored at launch)
@@ -277,7 +300,15 @@ export function restoreLayout(saved: unknown, exists: (id: string) => boolean): 
   const size = Math.max(4, ...leaves(layout).map((i) => i + 1));
   const panes = Array.from({ length: size }, (_, i) => {
     const id = o.panes![i];
-    return typeof id === "string" && !isDraft(id) && !isPreview(id) && !isGit(id) && !isFiles(id) && !isTerminal(id) && !isCompare(id) && exists(id)
+    return typeof id === "string" &&
+      !isDraft(id) &&
+      !isPreview(id) &&
+      !isArtifact(id) &&
+      !isGit(id) &&
+      !isFiles(id) &&
+      !isTerminal(id) &&
+      !isCompare(id) &&
+      exists(id)
       ? id
       : null;
   });
@@ -300,12 +331,18 @@ interface State {
   sessions: Record<string, SessionView>;
   drafts: Record<string, Draft>;
   previews: Record<string, PreviewPage>;
+  artifacts: Record<string, ArtifactPage>;
   /** The session that judged a comparison, by run group (kept on this machine, so the answer is found again) */
   verdicts: Record<string, string>;
   setVerdict: (group: string, session: string) => void;
   /** Open a web page in a pane (a free one, or one more pane), growing out of the given anchor */
   openPreview: (url: string, anchor: string) => void;
   setPreviewUrl: (id: string, url: string) => void;
+  /** Open Open Artifact (library or a specific artifact) in its dedicated pane */
+  openArtifact: (url: string, anchor: string) => void;
+  setArtifactUrl: (id: string, url: string, fromLibrary?: boolean) => void;
+  /** Handle an event pushed from the Open Artifact harness bridge */
+  applyArtifactEvent: (event: ArtifactEvent) => void;
   profiles: ProfileSummary[];
   panes: (string | null)[];
   /** Number of panes the layout shows */
@@ -348,8 +385,8 @@ interface State {
   sidebarResizing: boolean;
   /** With from, opens with a separation animation from that anchor */
   openInPane: (id: string, pane?: number, from?: string) => Promise<void>;
-  /** Open a new session draft in a free pane */
-  newDraft: () => void;
+  /** Open a new session draft in a free pane, optionally prefilled with a prompt */
+  newDraft: (initialPrompt?: string) => void;
   /** Per-profile usage over the last 30 days (shown on the new session screen). null until fetched */
   usage: ProfileUsage[] | null;
   loadUsage: () => Promise<void>;
@@ -372,6 +409,8 @@ interface State {
   /** Bumped after worktree operations (so panes refetch their diff counts) */
   diffVersion: number;
   bumpDiff: () => void;
+  comparisonHistoryVersion: number;
+  refreshComparisonHistory: () => void;
   /** Profiles screen (kept mounted during the close animation, like the diff screen) */
   profilesView: { closing: boolean } | null;
   settingsView: { closing: boolean } | null;
@@ -446,6 +485,9 @@ interface State {
   cancel: (id: string) => Promise<void>;
   respondPermission: (id: string, optionId: string | null) => Promise<void>;
   setCategory: (id: string, category: Category, value: string) => Promise<void>;
+  /** Per-session approval mode for everyday chats and side chats (default "auto") */
+  approvalModes: Record<string, ApprovalMode>;
+  setApprovalMode: (id: string, mode: ApprovalMode) => Promise<void>;
   reopen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Stop the agent (the log and worktree remain) */
@@ -617,6 +659,7 @@ export const useStore = create<State>((set, get) => ({
   sessions: {},
   drafts: {},
   previews: {},
+  artifacts: {},
   verdicts: readVerdicts(),
   setVerdict: (group, session) =>
     set((s) => {
@@ -643,6 +686,69 @@ export const useStore = create<State>((set, get) => ({
     if (slot !== undefined) void get().openInPane(id, slot, anchor);
   },
   setPreviewUrl: (id, url) => set((s) => (s.previews[id] ? { previews: { ...s.previews, [id]: { ...s.previews[id], url } } } : s)),
+  openArtifact: (url, anchor) => {
+    const s = get();
+    const artifactId = artifactIdOfUrl(url);
+    const id = artifactId ? `artifact:${artifactId}` : ARTIFACT_LIBRARY_PANE;
+    const libraryUrl = artifactLibraryUrl(url) ?? url;
+    const page: ArtifactPage = { url, libraryUrl, fromLibrary: !artifactId, anchor };
+    const existing = leaves(s.layout).find((i) => s.panes[i] === id);
+    set({ artifacts: { ...s.artifacts, [id]: page } });
+    if (existing !== undefined) {
+      set({ focusedPane: existing });
+      return;
+    }
+    const empty = leaves(s.layout).find((i) => !s.panes[i]);
+    if (empty !== undefined) {
+      void get().openInPane(id, empty, anchor);
+      return;
+    }
+    get().splitPane(s.focusedPane, "right", null);
+    const slot = leaves(get().layout).find((i) => !get().panes[i]);
+    if (slot !== undefined) void get().openInPane(id, slot, anchor);
+  },
+  setArtifactUrl: (id, url, fromLibrary) =>
+    set((s) => {
+      const current = s.artifacts[id];
+      if (!current) return s;
+      return {
+        artifacts: {
+          ...s.artifacts,
+          [id]: {
+            ...current,
+            url,
+            libraryUrl: artifactLibraryUrl(url) ?? current.libraryUrl,
+            fromLibrary: fromLibrary ?? current.fromLibrary,
+          },
+        },
+      };
+    }),
+  applyArtifactEvent: (event) => {
+    switch (event.kind) {
+      case "open_artifact":
+        get().openArtifact(event.url, "app:artifacts");
+        break;
+      case "turn_started":
+        // Do not flush buffered streaming updates first so the user bubble precedes any chunks from this turn.
+        set((s) => {
+          const cur = s.sessions[event.session];
+          if (!cur || !cur.historyLoaded) return s;
+          return {
+            sessions: {
+              ...s.sessions,
+              [event.session]: { ...cur, transcript: beginTurn(cur.transcript, event.text), lastError: null },
+            },
+          };
+        });
+        break;
+      case "enqueue_prompt": {
+        if (!get().sessions[event.session]) return;
+        get().enqueue(event.session, event.text, []);
+        if (!get().sessions[event.session]?.transcript.inTurn) get().sendQueued(event.session);
+        break;
+      }
+    }
+  },
   profiles: [],
   panes: [null, null, null, null],
   paneCount: 2,
@@ -656,9 +762,12 @@ export const useStore = create<State>((set, get) => ({
   repoNames: {},
   tasks: [],
   resumes: {},
+  approvalModes: {},
   labOpen: false,
   diffVersion: 0,
   bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
+  comparisonHistoryVersion: 0,
+  refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
   profilesView: null,
   settingsView: null,
   infoCache: loadInfoCache(),
@@ -712,6 +821,10 @@ export const useStore = create<State>((set, get) => ({
           return { resumes };
         });
       }
+      if (e.type === "approval_mode") {
+        set((s) => ({ approvalModes: { ...s.approvalModes, [e.session_id]: e.mode } }));
+        return;
+      }
       if (e.type === "update") {
         scheduleStreamEvent(e);
         return;
@@ -721,7 +834,7 @@ export const useStore = create<State>((set, get) => ({
         const sessions = reduceEvent(s.sessions, e);
         // Also post a macOS notification when the app isn't in focus
         const subject = s.sessions[(e as { session_id?: string }).session_id ?? ""];
-        // A side chat is answered in front of the user, and never asks for permission
+        // A side chat is answered in front of the user (skip desktop notifications)
         if (subject?.record.side_of) return { sessions };
         const title = subject?.record.title ?? t("store.fallbackTitle");
         const { notify_permission, notify_turn_end } = get().settings;
@@ -739,7 +852,11 @@ export const useStore = create<State>((set, get) => ({
     });
     engineListener.current = next;
     if (prev) void prev.then((off) => off());
-    await next;
+    const prevArtifact = artifactListener.current;
+    const nextArtifact = onArtifactEvent((e) => get().applyArtifactEvent(e));
+    artifactListener.current = nextArtifact;
+    if (prevArtifact) void prevArtifact.then((off) => off());
+    await Promise.all([next, nextArtifact]);
     const [profiles, records, sv] = await Promise.all([api.listProfiles(), api.listSessions(), api.getSettings()]);
     const sessions: Record<string, SessionView> = {};
     for (const r of records) sessions[r.id] = newView(r);
@@ -802,8 +919,10 @@ export const useStore = create<State>((set, get) => ({
       if (isDraft(gone)) delete drafts[gone];
       const previews = { ...s.previews };
       if (isPreview(gone)) delete previews[gone];
+      const artifacts = { ...s.artifacts };
+      if (isArtifact(gone)) delete artifacts[gone];
       const shown = leaves(layout);
-      return { layout, panes, drafts, previews, paneCount: shown.length, focusedPane: focusAfterClose(s.layout, layout, slot, s.focusedPane) };
+      return { layout, panes, drafts, previews, artifacts, paneCount: shown.length, focusedPane: focusAfterClose(s.layout, layout, slot, s.focusedPane) };
     });
     if (wasFocused) get().focusPaneInput(get().focusedPane);
   },
@@ -836,9 +955,11 @@ export const useStore = create<State>((set, get) => ({
       if (isDraft(displaced)) delete drafts[displaced!];
       const previews = { ...s.previews };
       if (isPreview(displaced)) delete previews[displaced!];
-      set({ panes, focusedPane: target, drafts, previews });
+      const artifacts = { ...s.artifacts };
+      if (isArtifact(displaced)) delete artifacts[displaced!];
+      set({ panes, focusedPane: target, drafts, previews, artifacts });
     }
-    if (isDraft(id) || isPreview(id) || isGit(id) || isFiles(id) || isTerminal(id) || isCompare(id)) return;
+    if (isDraft(id) || isPreview(id) || isArtifact(id) || isGit(id) || isFiles(id) || isTerminal(id) || isCompare(id)) return;
     await loadSession(id);
     // A session opened (or brought forward) takes the cursor, as it would if the pane were clicked. Not when the user has
     // moved on to another pane while it loaded
@@ -1047,10 +1168,12 @@ export const useStore = create<State>((set, get) => ({
       if (isDraft(id)) delete drafts[id];
       const previews = { ...s.previews };
       if (isPreview(id)) delete previews[id];
+      const artifacts = { ...s.artifacts };
+      if (isArtifact(id)) delete artifacts[id];
       // Closing a pane removes it from the layout; the last pane stays, empty
       const layout = leaves(s.layout).length > 1 ? (removeSlot(s.layout, pane) ?? s.layout) : s.layout;
       const shown = leaves(layout);
-      return { panes, drafts, previews, layout, paneCount: shown.length, focusedPane: focusAfterClose(s.layout, layout, pane, s.focusedPane) };
+      return { panes, drafts, previews, artifacts, layout, paneCount: shown.length, focusedPane: focusAfterClose(s.layout, layout, pane, s.focusedPane) };
     });
     if (wasFocused) get().focusPaneInput(get().focusedPane);
   },
@@ -1151,9 +1274,11 @@ export const useStore = create<State>((set, get) => ({
       set((s) => {
         const sessions = { ...s.sessions };
         const queues = { ...s.queues };
+        const approvalModes = { ...s.approvalModes };
         delete sessions[side.id!];
         delete queues[side.id!];
-        return { sessions, queues };
+        delete approvalModes[side.id!];
+        return { sessions, queues, approvalModes };
       });
     }
     if (get().sideChats[mainId] === side) {
@@ -1226,13 +1351,14 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  newDraft: () => {
+  newDraft: (initialPrompt?: string) => {
+    const prompt = typeof initialPrompt === "string" ? initialPrompt : "";
     const s = get();
     // A new session that is already open and not started is brought forward rather than opened again
     const open = leaves(s.layout).find((i) => isDraft(s.panes[i]) && !s.drafts[s.panes[i]!]?.busy);
     if (open !== undefined) {
       set({ focusedPane: open });
-      get().insertIntoComposer(s.panes[open]!, "");
+      get().insertIntoComposer(s.panes[open]!, prompt);
       return;
     }
     const id = `draft:${Date.now()}`;
@@ -1251,6 +1377,7 @@ export const useStore = create<State>((set, get) => ({
       },
     });
     void get().openInPane(id, undefined, "new-session");
+    if (prompt) get().insertIntoComposer(id, prompt);
   },
 
   updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
@@ -1287,9 +1414,12 @@ export const useStore = create<State>((set, get) => ({
         ? await api.startChat(d.profile, title, showSession)
         : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
       if (!createdId) showSession(rec);
-      // Apply the model / effort / mode chosen in the draft before the first prompt (a conversation keeps its own mode)
-      const { mode: _mode, ...rest } = d.choices;
-      await applyStartingChoices(rec, d.chat ? rest : d.choices, d.chat ? undefined : get().settings.default_mode);
+      // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
+      const startingChoices = d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices;
+      await applyStartingChoices(rec, startingChoices, d.chat ? undefined : get().settings.default_mode);
+      if (d.chat && d.approvalMode && d.approvalMode !== "ask") {
+        await get().setApprovalMode(rec.id, d.approvalMode);
+      }
       set((s) => {
         const panes = s.panes.map((p) => (p === id ? rec.id : p));
         const drafts = { ...s.drafts };
@@ -1459,6 +1589,16 @@ export const useStore = create<State>((set, get) => ({
     if (category === "thought_level" && v) rememberEffort(v.record, value, true);
   },
 
+  setApprovalMode: async (id, mode) => {
+    set((s) => ({ approvalModes: { ...s.approvalModes, [id]: mode } }));
+    try {
+      await api.setApprovalMode(id, mode);
+    } catch {
+      const current = await api.getApprovalMode(id).catch(() => "ask" as const);
+      set((s) => ({ approvalModes: { ...s.approvalModes, [id]: current } }));
+    }
+  },
+
   reopen: reopenWithChoices,
 
   renameSession: async (id, title) => {
@@ -1552,11 +1692,13 @@ export const useStore = create<State>((set, get) => ({
     set((s) => {
       const sessions = { ...s.sessions };
       const unread = { ...s.unread };
+      const approvalModes = { ...s.approvalModes };
       for (const id of gone) {
         delete sessions[id];
         delete unread[id];
+        delete approvalModes[id];
       }
-      return { sessions, unread, backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)) };
+      return { sessions, unread, approvalModes, backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)) };
     });
   },
 
@@ -1569,17 +1711,23 @@ export const useStore = create<State>((set, get) => ({
     await api.deleteSession(id, removeWorktree);
     set((s) => {
       const sessions = { ...s.sessions };
+      const approvalModes = { ...s.approvalModes };
       delete sessions[id];
+      delete approvalModes[id];
       // The engine deletes its side chat with it
       const sideChats = { ...s.sideChats };
       const side = sideChats[id]?.id;
-      if (side) delete sessions[side];
+      if (side) {
+        delete sessions[side];
+        delete approvalModes[side];
+      }
       delete sideChats[id];
       const unread = { ...s.unread };
       delete unread[id];
       return {
         sessions,
         unread,
+        approvalModes,
         backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== id),
         sideChats,
         panes: s.panes.map((p) => (p === id ? null : p)),
@@ -1659,6 +1807,10 @@ async function loadSession(id: string) {
     const info = await api.sessionInfo(id);
     if (info) useStore.setState((st) => (st.sessions[id] ? { sessions: { ...st.sessions, [id]: { ...st.sessions[id], info } } } : st));
   }
+  if (v.record.chat || (v.record.side_of && !v.record.review)) {
+    const mode = await api.getApprovalMode(id).catch(() => null);
+    if (mode) useStore.setState((st) => (st.sessions[id] ? { approvalModes: { ...st.approvalModes, [id]: mode } } : st));
+  }
 }
 
 // Coalesce layout saves so drag updates do not write synchronously on every frame.
@@ -1670,7 +1822,7 @@ function saveLayout() {
   const st = useStore.getState();
   const layout: Layout = {
     // Only conversation panes are restored on the next launch
-    panes: st.panes.map((p) => (isDraft(p) || isPreview(p) || isGit(p) || isFiles(p) || isTerminal(p) || isCompare(p) ? null : p)),
+    panes: st.panes.map((p) => (isDraft(p) || isPreview(p) || isArtifact(p) || isGit(p) || isFiles(p) || isTerminal(p) || isCompare(p) ? null : p)),
     layout: st.layout,
     focusedPane: st.focusedPane,
     sidebarOpen: st.sidebarOpen,

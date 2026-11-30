@@ -5,10 +5,13 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
   AppSettings,
+  ApprovalMode,
   Category,
   CheckResult,
   DailyLimit,
   ComparisonRecord,
+  ComparisonFilter,
+  ComparisonHistoryPage,
   CliSession,
   Diff,
   DirCandidate,
@@ -64,7 +67,8 @@ export const api = {
   adoptCliSession: (profile: string, repo: string, acpSessionId: string, title: string, worktree: boolean, created?: (record: SessionRecord) => void) =>
     invoke<SessionRecord>("adopt_cli_session", { profile, repo, acpSessionId, title, worktree, created: new Channel(created) }),
   recordComparison: (record: ComparisonRecord) => invoke<void>("record_comparison", { record }),
-  listComparisons: (repo: string | null) => invoke<ComparisonRecord[]>("list_comparisons", { repo }),
+  comparisonHistory: (filter: ComparisonFilter) => invoke<ComparisonHistoryPage>("comparison_history", { filter }),
+  setComparisonReason: (runGroup: string, reason: string) => invoke<void>("set_comparison_reason", { runGroup, reason }),
   deleteComparison: (runGroup: string) => invoke<void>("delete_comparison", { runGroup }),
   compareVerdict: (group: string, profile: string, instruction: string, facts: [string, string][]) =>
     invoke<string>("compare_verdict", { group, profile, instruction, facts }),
@@ -91,6 +95,8 @@ export const api = {
   saveRepoSettings: (path: string, settings: RepoSettings) => invoke<void>("save_repo_settings", { path, settings }),
   openFileInEditor: (path: string) => invoke<string>("open_file_in_editor", { path }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
+  openArtifactView: (reference: string) => invoke<string>("open_artifact_view", { reference }),
+  openArtifactLibrary: () => invoke<string>("open_artifact_library"),
   appInfo: () => invoke<AppInfo>("app_info"),
   readImage: (path: string) => invoke<string>("read_image", { path }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
@@ -101,11 +107,14 @@ export const api = {
   answerForm: (id: string, formId: string, answer: FormAnswer) => invoke<void>("answer_form", { id, formId, answer }),
   respondPermission: (id: string, permissionId: string, optionId: string | null) => invoke<void>("respond_permission", { id, permissionId, optionId }),
   setByCategory: (id: string, category: Category, value: string) => invoke<void>("set_by_category", { id, category, value }),
+  getApprovalMode: (id: string) => invoke<ApprovalMode>("get_approval_mode", { id }),
+  setApprovalMode: (id: string, mode: ApprovalMode) => invoke<void>("set_approval_mode", { id, mode }),
   sessionInfo: (id: string) => invoke<SessionInfo | null>("session_info", { id }),
   sessionDiff: (id: string) => invoke<Diff>("session_diff", { id }),
   worktreeStatus: (id: string) => invoke<WtStatus>("worktree_status", { id }),
   commitSession: (id: string, message: string) => invoke<string>("commit_session", { id, message }),
-  mergeSession: (id: string) => invoke<{ target: string; cleaned: boolean }>("merge_session", { id }),
+  mergeSession: (id: string, comparison?: ComparisonRecord) =>
+    invoke<{ target: string; cleaned: boolean; history_error: string | null; cleanup_error: string | null }>("merge_session", { id, comparison }),
   getSettings: () => invoke<SettingsView>("get_settings"),
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
@@ -152,6 +161,14 @@ export interface BrowserRect {
 
 export function onBrowserEvent(handler: (e: BrowserEvent) => void): Promise<UnlistenFn> {
   return listen<BrowserEvent>("browser", (msg) => handler(msg.payload));
+}
+
+/** Events pushed from the Open Artifact harness bridge (see open_artifact.rs) */
+export type ArtifactEvent =
+  { kind: "open_artifact"; url: string } | { kind: "turn_started"; session: string; text: string } | { kind: "enqueue_prompt"; session: string; text: string };
+
+export function onArtifactEvent(handler: (e: ArtifactEvent) => void): Promise<UnlistenFn> {
+  return listen<ArtifactEvent>("artifact", (msg) => handler(msg.payload));
 }
 
 export function onEngineEvent(handler: (e: EngineEvent) => void): Promise<UnlistenFn> {

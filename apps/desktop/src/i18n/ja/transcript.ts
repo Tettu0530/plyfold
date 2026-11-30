@@ -27,6 +27,7 @@ export const transcript = {
   noResult: "結果なし",
   tool: "ツール",
   newFile: "新しいファイル",
+  openArtifact: "Open Artifact をペインで開く",
   copyCode: "コードをコピー",
   image: "画像: {alt}",
   scrollToBottom: "最下部へ",

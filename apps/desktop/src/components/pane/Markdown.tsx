@@ -5,7 +5,9 @@
 // - External images are not loaded (no network requests from the transcript). Their alt text is shown as a link instead
 // - HTML stays plain text. A bare <br> inside a table cell becomes a Markdown line break.
 // - Math ($…$, $$…$$, \(…\), \[…\]) is typeset with KaTeX
-import { createContext, memo, useContext, useId } from "react";
+import { AppWindow } from "lucide-react";
+import { createContext, memo, useContext, useId, useState } from "react";
+import { useReducedMotionConfig } from "motion/react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -15,12 +17,16 @@ import "katex/dist/katex.min.css";
 import { useT, contentLang } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { normalizeMath } from "@/lib/math";
+import { openArtifactLink } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { markHast } from "@/state/find";
+import { useStore } from "@/state/store";
+import { liquidAnchor } from "../liquid/liquid";
 import { CopyButton } from "./MessageActions";
 import { imageSource } from "@/lib/imageSrc";
 import { PreviewGroup, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
+import { FadingText, markStreamingText, useStreamingFade, useStreamingReveal, type FadeNode } from "./StreamingText";
 
 /** Open a link in the default browser (inside the WebView it would replace the app) */
 export function openLink(href: string | undefined) {
@@ -88,6 +94,46 @@ function ImageLink({ src, alt }: { src: string | undefined; alt: string | undefi
   );
 }
 
+function OpenArtifactLink({ href, resolve, children }: { href: string; resolve: boolean; children: React.ReactNode }) {
+  const t = useT();
+  const anchor = `artifact:${useId()}`;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const open = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const url = resolve ? await api.openArtifactView(href) : href;
+      useStore.getState().openArtifact(url, anchor);
+    } catch (problem) {
+      setError(String(problem));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span>
+      <button
+        ref={liquidAnchor(anchor)}
+        type="button"
+        title={t("transcript.openArtifact")}
+        aria-busy={busy}
+        disabled={busy}
+        onClick={() => void open()}
+        className="inline break-all rounded-sm text-left text-foreground underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground disabled:opacity-50"
+      >
+        <AppWindow className="mr-1 inline size-3.5 align-text-bottom text-muted-foreground" aria-hidden />
+        {children}
+      </button>
+      {error && (
+        <span role="alert" className="ml-1 text-xs text-error">
+          {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
 const components: Components = {
   p: ({ children }) => <p className="my-2 leading-[1.7] first:mt-0 last:mb-0">{children}</p>,
   h1: ({ children }) => <h3 className="mt-4 mb-2 text-base font-semibold first:mt-0">{children}</h3>,
@@ -114,19 +160,28 @@ const components: Components = {
   hr: () => <hr className="my-4 border-border" />,
   div: ({ node: _node, className, ...props }) =>
     className === "md-gallery" ? <div className="my-2 flex flex-wrap gap-2" {...props} /> : <div className={className} {...props} />,
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      title={href}
-      onClick={(e) => {
-        e.preventDefault();
-        openLink(href);
-      }}
-      className="text-foreground underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
-    >
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) => {
+    const artifact = inTauri ? openArtifactLink(href) : null;
+    if (artifact && href)
+      return (
+        <OpenArtifactLink href={href} resolve={artifact === "reference"}>
+          {children}
+        </OpenArtifactLink>
+      );
+    return (
+      <a
+        href={href}
+        title={href}
+        onClick={(e) => {
+          e.preventDefault();
+          openLink(href);
+        }}
+        className="text-foreground underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
+      >
+        {children}
+      </a>
+    );
+  },
   img: ({ src, alt }) => <AnswerImage src={typeof src === "string" ? src : undefined} alt={alt} />,
   strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
   table: ({ children }) => (
@@ -154,18 +209,20 @@ const components: Components = {
     if (lang || text.includes("\n")) return <CodeBlock lang={lang} code={text.replace(/\n$/, "")} shown={marked ? children : undefined} />;
     return <code className="rounded-[4px] bg-muted px-1 py-px font-mono text-[12px]">{children}</code>;
   },
-  // Find marks (see markHast). A real <mark> is yellow; this stays on the neutral tokens
-  mark: ({ children, ...props }) => (
-    <span
-      data-find-hit={(props as { "data-find-hit"?: string })["data-find-hit"]}
-      className={cn(
-        "rounded-sm bg-foreground/12",
-        (props as { "data-current"?: string })["data-current"] && "bg-foreground/35 text-foreground ring-1 ring-foreground/60",
-      )}
-    >
-      {children}
-    </span>
-  ),
+  mark: ({ children, ...props }) => {
+    const attrs = props as { "data-stream-start"?: number; "data-find-hit"?: string; "data-current"?: string };
+    const startedAt = attrs["data-stream-start"];
+    if (typeof startedAt === "number") return <FadingText startedAt={startedAt}>{children}</FadingText>;
+    // Find marks stay on the neutral tokens.
+    return (
+      <span
+        data-find-hit={attrs["data-find-hit"]}
+        className={cn("rounded-sm bg-foreground/12", attrs["data-current"] && "bg-foreground/35 text-foreground ring-1 ring-foreground/60")}
+      >
+        {children}
+      </span>
+    );
+  },
 };
 
 // Math: $…$ inline and $$…$$ blocks (\(…\) and \[…\] are turned into those first). KaTeX runs with its defaults that
@@ -180,7 +237,7 @@ const rehypePlugins: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [
 /** Markdown body. While streaming, shows a typing indicator after the last element */
 // Images on this machine (file:) and embedded images (data:image/) are kept; everything else is filtered as
 // react-markdown does by default
-type HastNode = { type: string; tagName?: string; value?: string; children?: HastNode[]; properties?: Record<string, unknown> };
+type HastNode = FadeNode;
 
 function rehypeTableCells() {
   const walk = (node: HastNode, inCell: boolean) => {
@@ -234,7 +291,10 @@ function rehypeGallery() {
   return (tree: HastNode) => walk(tree);
 }
 
-const urlTransform = (url: string, key: string) => (/^file:/i.test(url) || (key === "src" && /^data:image\//i.test(url)) ? url : defaultUrlTransform(url));
+const urlTransform = (url: string, key: string) =>
+  /^file:/i.test(url) || (key === "src" && /^data:image\//i.test(url)) || (inTauri && key === "href" && openArtifactLink(url) === "reference")
+    ? url
+    : defaultUrlTransform(url);
 
 export const Markdown = memo(function Markdown({
   text,
@@ -251,19 +311,27 @@ export const Markdown = memo(function Markdown({
   activeOccurrence?: number | null;
 }) {
   const source = normalizeMath(text);
-  const plugins =
-    needle && needle.trim().length >= 2
-      ? [...rehypePlugins, () => (tree: HastNode) => markHast(tree, source, needle, activeOccurrence ?? null)]
+  const finding = !!needle && needle.trim().length >= 2;
+  const reduced = !!useReducedMotionConfig();
+  const animate = !reduced && !finding;
+  const batches = useStreamingFade(source, streaming, animate);
+  const reveal = useStreamingReveal(source, animate && (!!streaming || batches.length > 0), animate);
+  const plugins = finding
+    ? [...rehypePlugins, () => (tree: HastNode) => markHast(tree, source, needle, activeOccurrence ?? null)]
+    : batches.length
+      ? [...rehypePlugins, () => (tree: HastNode) => markStreamingText(tree, source, batches)]
       : rehypePlugins;
   return (
-    <div lang={contentLang(text)} className={cn("min-w-0 break-words select-text", streaming && "md-streaming")}>
-      <ImageBase.Provider value={base}>
-        <PreviewGroup>
-          <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>
-            {source}
-          </ReactMarkdown>
-        </PreviewGroup>
-      </ImageBase.Provider>
+    <div ref={reveal.viewport} lang={contentLang(text)} className="min-w-0 break-words select-text">
+      <div ref={reveal.content} className={cn("flow-root", streaming && "md-streaming")}>
+        <ImageBase.Provider value={base}>
+          <PreviewGroup>
+            <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>
+              {source}
+            </ReactMarkdown>
+          </PreviewGroup>
+        </ImageBase.Provider>
+      </div>
     </div>
   );
 });

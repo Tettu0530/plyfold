@@ -1,5 +1,5 @@
 // A tool call in the transcript. Click the row to reveal the command and its result (progressive disclosure)
-import { Check, ChevronRight, CircleX, FileText, Globe, Pencil, Search, SquareTerminal, Wrench } from "lucide-react";
+import { Activity, Check, ChevronRight, CircleX, FileText, Globe, Pencil, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useMemo, useState } from "react";
 
@@ -8,11 +8,11 @@ import { seconds } from "@/lib/format";
 
 import { lineDiff } from "@/lib/lineDiff";
 import { cn } from "@/lib/utils";
-import type { DiffPreview, ToolCall } from "@/state/transcript";
+import type { BackgroundTaskResult, DiffPreview, ToolCall } from "@/state/transcript";
 import { Marked } from "./Marked";
 import { smooth, snappy } from "../motion";
 import { Unified } from "../PatchLines";
-import { Spinner } from "../icons";
+import { Spinner, taskOutcomePresentation } from "../icons";
 import { fetchedUrl, isWebSearch, parseSearchHits, type SearchHit } from "@/lib/web";
 import { Markdown, openLink } from "./Markdown";
 
@@ -23,6 +23,8 @@ const TOOL_ICONS: Record<string, typeof FileText> = {
   execute: SquareTerminal,
   fetch: Globe,
 };
+
+const TOOL_FRAME = "overflow-hidden rounded-[10px] border bg-card";
 
 /** A web search's hits as links (title and site); they open in the browser */
 function SearchHits({ hits }: { hits: SearchHit[] }) {
@@ -228,21 +230,52 @@ const ToolRow = memo(function ToolRow({ t, itemIndex, query, active }: { t: Tool
   const markTitle = !!query && !!t.command && !showCommand;
   return (
     <div data-find-item={itemIndex}>
+      <ToolDisclosure
+        icon={Icon}
+        title={title}
+        markedTitle={markTitle ? <Marked text={title} query={query} active={active} /> : undefined}
+        status={<Status t={t} />}
+        open={open}
+        onToggle={hasDetail ? () => setOpen(!open) : undefined}
+      >
+        <Detail t={t} query={query} active={active} />
+      </ToolDisclosure>
+    </div>
+  );
+});
+
+function ToolDisclosure({
+  icon: Icon,
+  title,
+  markedTitle,
+  status,
+  open,
+  onToggle,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  markedTitle?: React.ReactNode;
+  status: React.ReactNode;
+  open: boolean;
+  onToggle?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <>
       <button
         type="button"
-        aria-expanded={hasDetail ? open : undefined}
-        disabled={!hasDetail}
-        onClick={() => setOpen(!open)}
-        className={cn("flex h-9 w-full items-center gap-3 px-3 text-left", hasDetail && "hover:bg-accent/50")}
+        aria-expanded={onToggle ? open : undefined}
+        disabled={!onToggle}
+        onClick={onToggle}
+        className={cn("flex h-9 w-full items-center gap-3 px-3 text-left", onToggle && "hover:bg-accent/50")}
       >
         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 grow truncate font-mono text-xs" title={title}>
-          {markTitle ? <Marked text={title} query={query} active={active} /> : title}
+          {markedTitle ?? title}
         </span>
-        <span className="flex shrink-0">
-          <Status t={t} />
-        </span>
-        {hasDetail && (
+        <span className="flex shrink-0">{status}</span>
+        {onToggle && (
           <motion.span animate={{ rotate: open ? 90 : 0 }} transition={snappy} className="flex text-muted-foreground">
             <ChevronRight className="size-3.5" aria-hidden />
           </motion.span>
@@ -258,13 +291,41 @@ const ToolRow = memo(function ToolRow({ t, itemIndex, query, active }: { t: Tool
             transition={smooth}
             className="overflow-hidden"
           >
-            <Detail t={t} query={query} active={active} />
+            {children}
           </motion.div>
         )}
       </AnimatePresence>
+    </>
+  );
+}
+
+export function BackgroundTaskCall({ result }: { result: BackgroundTaskResult }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const { label, color, Icon } = taskOutcomePresentation(result.taskType, result.state);
+  const status = result.state === "completed" ? "transcript.toolDone" : result.state === "failed" ? "transcript.toolFailed" : "pane.shellStopped";
+  return (
+    <div className={TOOL_FRAME}>
+      <ToolDisclosure
+        icon={result.taskType === "monitor" ? Activity : result.taskType === "shell" ? SquareTerminal : Wrench}
+        title={result.description}
+        status={
+          <span title={t(label)} className={cn("flex items-center gap-1 text-xs", color)}>
+            <Icon className="size-3.5" aria-hidden />
+            {t(status)}
+          </span>
+        }
+        open={open}
+        onToggle={() => setOpen((expanded) => !expanded)}
+      >
+        <div className="flex flex-col gap-2 border-t px-3 py-2">
+          <p className="m-0 text-xs whitespace-pre-wrap wrap-anywhere text-muted-foreground select-text">{result.description}</p>
+          {result.summary && <Output text={result.summary} />}
+        </div>
+      </ToolDisclosure>
     </div>
   );
-});
+}
 
 /** A turn’s tool calls in one frame. `find` marks the command the in-pane find is on (`active` is that occurrence, or null) */
 export function ToolCalls({
@@ -291,7 +352,7 @@ export function ToolCalls({
   }
 
   return (
-    <div className="overflow-hidden rounded-[10px] border bg-card">
+    <div className={TOOL_FRAME}>
       <button
         type="button"
         aria-expanded={open}

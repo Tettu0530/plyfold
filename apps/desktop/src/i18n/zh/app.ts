@@ -2,6 +2,7 @@
 import type { app as source } from "../ja/app";
 
 export const app: Record<keyof typeof source, string> = {
+  artifacts: "成果物",
   browserOnly: "浏览器中仅可查看（通过 Tauri 启动后会连接到引擎）",
   showSidebar: "显示侧边栏",
   hideSidebar: "隐藏侧边栏",

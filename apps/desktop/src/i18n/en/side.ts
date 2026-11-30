@@ -9,7 +9,7 @@ export const side: Record<keyof typeof source, string> = {
   clear: "Clear history",
   clearConfirm: "Clear this side chat and fork the main chat again?",
   starting: "Forking the main chat",
-  hint: "A fork of the main chat. Questions and answers here are not added to its context. Read-only: edits and commands are declined.",
+  hint: "A fork of the main chat. Questions and answers here stay out of its context. Workspace edits are declined; reads and confirmed commands are allowed.",
   quote: "Add to the main chat input",
   sendBack: "Send to the session as an instruction",
   sendBackPrompt: "A reviewer read your changes and reported the following. Check each point and fix what is valid.\n\n{review}",

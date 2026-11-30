@@ -15,11 +15,10 @@ import { SentAttachments } from "./Attachments";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
-import { ToolCalls } from "./ToolCall";
+import { BackgroundTaskCall, ToolCalls } from "./ToolCall";
 import { bouncy, smooth } from "../motion";
 import { useStore } from "@/state/store";
 import { commandAt } from "./Slash";
-import { taskOutcomePresentation } from "../icons";
 
 function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; children: React.ReactNode; title: string; className?: string }) {
   return (
@@ -276,6 +275,7 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
     // shrinks below the view, and the two would be counted twice.) At the very end the view stays at the end instead
     let anchor: HTMLElement | null = null;
     let offset = 0;
+    let markedScrollTop = root.scrollTop;
     let pinned = root.scrollHeight - root.clientHeight - root.scrollTop < NEAR_END;
     const turnAt = (y: number) => {
       const box = root.getBoundingClientRect();
@@ -284,6 +284,7 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
     };
     const mark = () => {
       const box = root.getBoundingClientRect();
+      markedScrollTop = root.scrollTop;
       pinned = root.scrollHeight - root.clientHeight - root.scrollTop < NEAR_END;
       const line = box.top + 8;
       const r = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
@@ -297,6 +298,10 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
         const el = e.target as HTMLElement;
         const h = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height;
         if (el.dataset.shown === "1") heights.set(Number(el.dataset.key), h);
+      }
+      // A reader can move away between reveal frames, before the scroll event reaches this observer.
+      if (pinned && root.scrollTop < markedScrollTop - 1 && root.scrollHeight - root.clientHeight - root.scrollTop >= NEAR_END) {
+        mark();
       }
       // Turns never seen yet stand in with the average of those that were: the length of the scrollbar settles quickly
       const avg = average();
@@ -557,19 +562,8 @@ const Segment = memo(
                     {b.text}
                   </p>
                 );
-              case "background_result": {
-                const { label, color, Icon } = taskOutcomePresentation(b.taskType, b.state);
-                return (
-                  <div key={b.itemIndex} className="flex gap-2 text-xs text-muted-foreground">
-                    <Icon className={cn("mt-0.5 size-3.5 shrink-0", color)} aria-hidden />
-                    <div className="min-w-0 wrap-anywhere select-text">
-                      <span className={color}>{tr(label)}</span>
-                      <p className="m-0">{b.description}</p>
-                      {b.summary && <p className="m-0 whitespace-pre-wrap">{b.summary}</p>}
-                    </div>
-                  </div>
-                );
-              }
+              case "background_result":
+                return <BackgroundTaskCall key={b.itemIndex} result={b} />;
             }
           })}
       </div>

@@ -1,11 +1,11 @@
-import { ArrowUp, CornerDownRight, Minimize2, ListOrdered, ListPlus, Paperclip, Pencil, Square, Terminal, X } from "lucide-react";
+import { ArrowUp, CornerDownRight, Hand, ListOrdered, ListPlus, Minimize2, Paperclip, Pencil, Repeat, Square, Terminal, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { money, tokens } from "@/lib/format";
-import type { Category, ConfigOption, SessionInfo, SlashCommand } from "@/lib/types";
+import type { ApprovalMode, Category, ConfigOption, SessionInfo, SlashCommand } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isDangerMode, ModeIcon, modeLabel } from "../icons";
 import { Keys } from "../Keys";
@@ -145,6 +145,9 @@ export function ControlRow({
   showContext = true,
   onCompact,
   compactDisabled,
+  approvalMode,
+  approvalHint,
+  onApprovalMode,
 }: {
   agent: string;
   info: SessionInfo | null;
@@ -155,12 +158,16 @@ export function ControlRow({
   scope: string;
   /** No model, effort or mode pickers (the side chat), only the context meter */
   noPickers?: boolean;
-  /** No mode picker (an everyday conversation keeps the mode Plyfold chose) */
+  /** No mode picker */
   noMode?: boolean;
   /** Hide context usage while composing a new session */
   showContext?: boolean;
   onCompact?: () => void;
   compactDisabled?: boolean;
+  /** Auto vs Ask approval mode toggle (for everyday chats and side chats) */
+  approvalMode?: ApprovalMode;
+  approvalHint?: string;
+  onApprovalMode?: (mode: ApprovalMode) => void;
 }) {
   const t = useT();
   const raised = useLiquidActiveAnchors();
@@ -168,24 +175,33 @@ export function ControlRow({
   // The side chat keeps the main session's model and effort: changing them would drop the prompt cache it shares
   const model = noPickers ? null : option(info, "model");
   const effort = noPickers ? null : option(info, "thought_level");
-  const mode = currentMode(info);
-  const modes = noPickers || noMode ? [] : modeChoices(info);
+  const approvalOnly = !!(approvalMode && onApprovalMode);
+  const mode = approvalOnly ? approvalMode : currentMode(info);
+  const modes: readonly string[] = approvalOnly ? ["ask", "auto"] : noPickers || noMode ? [] : modeChoices(info);
   const ctxPct = info?.context_used != null && info.context_size ? Math.round((info.context_used / info.context_size) * 100) : null;
+  const renderModeIcon = (m: string | null) =>
+    approvalOnly ? m === "auto" ? <Repeat className="size-3 shrink-0" aria-hidden /> : <Hand className="size-3 shrink-0" aria-hidden /> : <ModeIcon mode={m} />;
+  const renderModeLabel = (m: string | null) => (approvalOnly ? (m === "auto" ? t("composer.approvalAuto") : t("composer.approvalAsk")) : modeLabel(m));
 
   return (
     <div data-composer-controls className="flex items-center gap-0.5 text-xs">
       {/* Model and effort: one chip, one menu (effort in a submenu) */}
       <ModelMenu scope={scope} agent={agent} model={model} effort={effort} onSet={onSet} />
-      {/* Mode: a picker like model and effort; ⇧⇥ in the input still cycles through the modes (the label flips) */}
+      {/* Mode: agent modes in coding sessions, or Ask / Auto in everyday conversations and side chats; ⇧⇥ cycles through them */}
       {modes.length > 0 && (
-        <Select value={mode ?? undefined} onValueChange={(v) => onSet("mode", v)} onOpenChange={modeMenu.onOpenChange}>
+        <Select
+          value={mode ?? undefined}
+          onValueChange={(v) => (approvalOnly ? onApprovalMode(v as ApprovalMode) : onSet("mode", v))}
+          onOpenChange={modeMenu.onOpenChange}
+        >
           <SelectTrigger
             ref={liquidAnchor(`${scope}:mode`)}
-            aria-label={t("composer.switchMode", { mode: modeLabel(mode) })}
+            aria-label={t("composer.switchMode", { mode: renderModeLabel(mode) })}
+            title={approvalOnly ? approvalHint : undefined}
             className={cn(
               CHIP_TRIGGER,
               "relative gap-1.5 border",
-              isDangerMode(mode) ? "border-error/40 text-error" : "border-border",
+              !approvalOnly && isDangerMode(mode) ? "border-error/40 text-error" : "border-border",
               raised.has(`${scope}:mode`) && "z-[57]",
             )}
           >
@@ -193,8 +209,8 @@ export function ControlRow({
               value={mode ?? ""}
               render={(m) => (
                 <>
-                  <ModeIcon mode={m || null} />
-                  {modeLabel(m || null)}
+                  {renderModeIcon(m || null)}
+                  {renderModeLabel(m || null)}
                 </>
               )}
             />
@@ -210,10 +226,10 @@ export function ControlRow({
             className={cn("z-[58]", modeMenu.moving && "opacity-0")}
           >
             {modes.map((m) => (
-              <SelectItem key={m} value={m} className={cn(isDangerMode(m) && "text-error")}>
+              <SelectItem key={m} value={m} className={cn(!approvalOnly && isDangerMode(m) && "text-error")}>
                 <span className="flex items-center gap-1.5">
-                  <ModeIcon mode={m} />
-                  {modeLabel(m)}
+                  {renderModeIcon(m)}
+                  {renderModeLabel(m)}
                 </span>
               </SelectItem>
             ))}
@@ -419,6 +435,9 @@ export function Composer({
   commands,
   noPickers = false,
   noMode = false,
+  approvalMode,
+  approvalHint,
+  onApprovalMode,
 }: {
   scope: string;
   agent: string;
@@ -441,8 +460,12 @@ export function Composer({
   commands?: SlashCommand[];
   /** Hide the model, effort and mode pickers, and ⇧⇥ (the side chat) */
   noPickers?: boolean;
-  /** Hide only the mode picker and ⇧⇥ (an everyday conversation) */
+  /** Hide only the mode picker and ⇧⇥ */
   noMode?: boolean;
+  /** Auto vs Ask approval mode toggle */
+  approvalMode?: ApprovalMode;
+  approvalHint?: string;
+  onApprovalMode?: (mode: ApprovalMode) => void;
 }) {
   const t = useT();
   const [text, setText] = useState("");
@@ -505,6 +528,9 @@ export function Composer({
         onSet={onSet}
         noPickers={noPickers}
         noMode={noMode}
+        approvalMode={approvalMode}
+        approvalHint={approvalHint}
+        onApprovalMode={onApprovalMode}
         onCompact={supportsCompaction ? () => onSend("/compact", []) : undefined}
         compactDisabled={disabled || busy}
       />
@@ -565,6 +591,9 @@ export function Composer({
                 // While working, esc interrupts (same as Claude Code)
                 e.preventDefault();
                 onStop();
+              } else if (e.key === "Tab" && e.shiftKey && approvalMode && onApprovalMode) {
+                e.preventDefault();
+                onApprovalMode(approvalMode === "ask" ? "auto" : "ask");
               } else if (e.key === "Tab" && e.shiftKey && modes.length > 0) {
                 e.preventDefault();
                 const i = mode ? modes.indexOf(mode) : -1;

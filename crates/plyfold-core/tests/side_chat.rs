@@ -98,17 +98,55 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
     assert_ne!(side.acp_session_id, main.acp_session_id);
     let info = eng.session_info(&side.id).unwrap();
     assert_eq!(info.option(Category::Mode).and_then(|o| o.current.as_deref()), Some("plan"), "a read-only mode is chosen");
+    assert!(matches!(eng.set_by_category(&side.id, Category::Mode, "auto").await, Err(CoreError::ModeLocked)), "side chat mode stays locked");
     assert!(matches!(eng.open_side_chat(&side.id).await, Err(CoreError::NoConversation(_))), "no side chat of a side chat");
 
-    // Permission requests are declined without asking; the main conversation does not see the side question
+    // Workspace edits are always declined without asking; the main conversation does not see the side question
     eng.prompt(&side.id, "permission please").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
     let wt = PathBuf::from(side.worktree_path.clone().unwrap());
     assert!(!wt.join("mock-output.txt").exists(), "the side chat must not write");
     let side_events = eng.store().events(&side.id, None, 10_000).unwrap();
     assert!(side_events.iter().any(|e| e.payload.contains("permission rejected")));
-    assert!(side_events.iter().any(|e| e.payload.contains("サイドチャットは読み取りだけなので")));
+    assert!(side_events.iter().any(|e| e.payload.contains("サイドチャットでは作業フォルダのファイルを変更しないため")));
     assert!(!eng.store().events(&main.id, None, 10_000).unwrap().iter().any(|e| e.payload.contains("permission please")));
+
+    // Default Ask mode: even read-only commands wait for confirmation; switching to Auto approves them immediately
+    assert_eq!(eng.approval_mode(&side.id), plyfold_core::ApprovalMode::Ask);
+    eng.prompt(&side.id, "permission git-status").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &side.id)).await;
+    eng.set_approval_mode(&side.id, plyfold_core::ApprovalMode::Auto).await.unwrap();
+    assert_eq!(eng.approval_mode(&side.id), plyfold_core::ApprovalMode::Auto);
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
+
+    // Auto mode: reads, fetch, Open Artifact tools, and read-only commands are auto-allowed
+    for (prompt, needle) in [
+        ("permission read", "read the notes"),
+        ("permission fetch", "fetched the page"),
+        ("permission artifact", "created artifact"),
+        ("permission git-status", "ran git status"),
+    ] {
+        let before = eng.store().events(&side.id, None, 100_000).unwrap().len();
+        eng.prompt(&side.id, prompt).await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
+        let events = eng.store().events(&side.id, None, 100_000).unwrap();
+        let turn = &events[before..];
+        assert!(turn.iter().any(|e| e.payload.contains(needle)), "{prompt}: missing {needle}");
+        assert!(
+            !turn.iter().any(|e| e.kind == plyfold_store::EventKind::Status && e.payload == "awaiting_permission"),
+            "{prompt}: should auto-allow in side chat Auto mode"
+        );
+    }
+
+    // Other commands ask the user for confirmation instead of being auto-declined
+    eng.prompt(&side.id, "permission run-test").await.unwrap();
+    let pid = match wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &side.id)).await {
+        EngineEvent::PermissionRequested { permission_id, .. } => permission_id,
+        _ => unreachable!(),
+    };
+    eng.respond_permission(&side.id, &pid, Some("allow")).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
+    assert!(eng.store().events(&side.id, None, 100_000).unwrap().iter().any(|e| e.payload.contains("ran cargo test")));
 
     // A read-only side chat does not block discarding the main worktree's changes
     eng.cancel(&main.id).await.unwrap();

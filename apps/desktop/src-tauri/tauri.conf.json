@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Plyfold",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "identifier": "dev.plyfold.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run artifact:prepare -- --dev && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run artifact:prepare && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -28,6 +28,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "resources/artifact/": "artifact/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

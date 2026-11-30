@@ -402,7 +402,7 @@ pub fn prepare_mcp(servers: &[McpServerDef], http: bool, sse: bool) -> (Vec<McpS
 }
 
 impl McpServerDef {
-    fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Stdio { name, .. } | Self::Http { name, .. } | Self::Sse { name, .. } => name,
         }
