@@ -67,6 +67,12 @@ A default profile (just the agent name) passes your environment through unchange
 
 You can override these definitions or add other ACP agents in `config.toml` under `[agents.<name>]`. There is also a `mock` agent (`plyfold-mock-agent`) for development, which uses no tokens.
 
+## Open Artifact
+
+[Open Artifact](https://openartifact.net/) is included in the desktop app. Ask an agent that supports stdio MCP to create an artifact, such as a slide deck or a whiteboard. Open **Artifacts** in the top-right toolbar to browse and edit your creations, or click an artifact link in chat to open its editor in a pane.
+
+Plyfold keeps artifact files in a separate local workspace for each session, so closing a session or cleaning up its Git worktree leaves the artifacts available in the library. For source builds, the Tauri dev and build commands prepare the bundled runtime automatically.
+
 ## Install
 
 macOS and Linux:
@@ -93,7 +99,7 @@ You also need the agent CLIs you want to use, with their logins or API keys. `np
 - Xcode Command Line Tools on macOS; on Windows, the Microsoft C++ Build Tools and WebView2 (already part of Windows 11)
 - On Linux, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux) plus libdbus (Debian and Ubuntu: `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev`), and a Secret Service such as GNOME Keyring or KWallet for API keys
 - Rust, latest stable (via [rustup](https://rustup.rs)). The workspace uses edition 2024
-- Node.js 22.12 or later, with npm
+- Node.js 22.18 or later, with npm
 - git
 - The agent CLIs you want to use, and their logins or API keys. `npx` (bundled with Node) is enough for Claude Code, Codex and Gemini CLI. OpenCode needs `opencode` installed
 - Optional: [GitHub CLI](https://cli.github.com) (`gh`), logged in, for creating pull requests from the Git pane

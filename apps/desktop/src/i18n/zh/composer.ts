@@ -37,4 +37,10 @@ export const composer: Record<keyof typeof source, string> = {
   slashEmpty: "没有匹配的命令",
   modelLabel: "模型",
   effortLabel: "推理强度",
+  approvalAuto: "自动",
+  approvalAsk: "默认",
+  approvalChatAutoHint: "自动：自动允许网页检索、对话文件夹与产物；执行命令或访问外部文件时会请求确认",
+  approvalChatAskHint: "默认：每次操作都请求确认",
+  approvalSideAutoHint: "自动：自动允许文件读取、只读命令与产物；其他命令会请求确认（始终拒绝修改工作区文件）",
+  approvalSideAskHint: "默认：读取与命令也会逐次请求确认（始终拒绝修改工作区文件）",
 };

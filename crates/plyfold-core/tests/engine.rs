@@ -49,13 +49,17 @@ fn engine(state: &Path, stall_ms: u64) -> Engine {
         r#"
 [agents.mock]
 # A literal string, so Windows backslashes stay as they are
-command = '{}'
+command = '{mock_path}'
+
+[agents.agy-cli]
+command = '{mock_path}'
+env = {{ MOCK_AGENT_NAME = "Antigravity ACP Server" }}
 
 [profiles.mock-keyed]
 agent = "mock"
 keys = {{ MOCK_KEY = "keychain:mock/KEY" }}
 "#,
-        mock_agent().display()
+        mock_path = mock_agent().display()
     );
     Engine::open(EngineOptions {
         state_dir: state.to_path_buf(),
@@ -134,6 +138,50 @@ async fn form_questions_can_be_answered_skipped_stopped_and_withdrawn() {
         ]
     );
     eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn antigravity_fixed_choices_use_forms_and_return_original_option_ids() {
+    use plyfold_core::FormAnswer;
+    use serde_json::json;
+
+    let base = tmp("antigravity-question");
+    let eng = engine(&base.join("state"), 60_000);
+    eng.enable_forms();
+    let mut rx = eng.subscribe();
+    let session = eng.start_session(StartSession { profile: "agy-cli".into(), title: "Antigravity".into(), repo: base, worktree: false }).await.unwrap();
+
+    for answer in [json!({"action":"accept","content":{"choice":"2"}}), json!({"action":"decline"})] {
+        eng.prompt(&session.id, "antigravity question").await.unwrap();
+        let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::FormRequested { session_id, .. } if *session_id == session.id)).await;
+        let EngineEvent::FormRequested { form_id, message, schema, .. } = event else { unreachable!() };
+        assert_eq!(message, "Choose a build target");
+        let choices = schema["properties"]["choice"]["oneOf"].as_array().unwrap();
+        assert_eq!(choices.iter().map(|c| c["const"].as_str().unwrap()).collect::<Vec<_>>(), ["1", "2", "3"]);
+        assert!(choices[1]["title"].as_str().unwrap().ends_with("for later inspection"));
+        let wrong = serde_json::from_value(json!({"action":"accept","content":{"choice":"9"}})).unwrap();
+        assert!(matches!(eng.answer_form(&session.id, &form_id, wrong).await, Err(plyfold_core::CoreError::InvalidFormChoice)));
+        eng.answer_form(&session.id, &form_id, serde_json::from_value::<FormAnswer>(answer).unwrap()).await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == session.id)).await;
+    }
+
+    eng.prompt(&session.id, "antigravity question command").await.unwrap();
+    let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if *session_id == session.id)).await;
+    let EngineEvent::PermissionRequested { permission_id, .. } = event else { unreachable!() };
+    eng.respond_permission(&session.id, &permission_id, None).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == session.id)).await;
+
+    let outcomes: Vec<_> = eng
+        .store()
+        .events(&session.id, None, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == plyfold_store::EventKind::FrameOut)
+        .filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.payload).ok())
+        .filter_map(|e| e["result"].get("outcome").cloned())
+        .collect();
+    assert_eq!(outcomes, [json!({"outcome":"selected","optionId":"2"}), json!({"outcome":"cancelled"}), json!({"outcome":"cancelled"}),]);
+    eng.close_session(&session.id).await.unwrap();
 }
 
 #[tokio::test]
@@ -605,6 +653,26 @@ fn sent(eng: &Engine, id: &str, method: &str) -> String {
         .find(|e| e.payload.contains("\"method\"") && e.payload.contains(&format!("\"{method}\"")))
         .unwrap_or_else(|| panic!("{method} was not sent"))
         .payload
+}
+
+#[tokio::test]
+async fn built_in_artifacts_are_passed_to_new_sessions_without_mcp_config() {
+    let base = tmp("artifact-mcp");
+    let eng = engine(&base, 60_000);
+    eng.enable_artifact_mcp(
+        plyfold_acp::schema::McpServerStdio::new("open-artifact", mock_agent())
+            .args(vec!["artifact-launcher".into(), base.join("artifacts").display().to_string()]),
+    );
+    let first = eng.start_chat("mock", "First artifact").await.unwrap();
+    let second = eng.start_chat("mock", "Second artifact").await.unwrap();
+    for session in [first, second] {
+        let request: serde_json::Value = serde_json::from_str(&sent(&eng, &session.id, "session/new")).unwrap();
+        let servers = request["params"]["mcpServers"].as_array().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["name"], "open-artifact");
+        assert_eq!(servers[0]["args"][2], session.id);
+        eng.close_session(&session.id).await.unwrap();
+    }
 }
 
 #[tokio::test]

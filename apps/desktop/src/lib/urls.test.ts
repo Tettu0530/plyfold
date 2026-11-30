@@ -1,8 +1,31 @@
 import { describe, expect, it } from "vitest";
 
-import { localUrls, normalizeUrl } from "./urls";
+import { artifactIdOfUrl, artifactLibraryUrl, isArtifactId, localUrls, normalizeUrl, openArtifactLink } from "./urls";
 
 describe("urls", () => {
+  it("recognizes Open Artifact references and local editor links without reclassifying ordinary links", () => {
+    const id = "art_0123456789abc";
+    expect(isArtifactId(id)).toBe(true);
+    expect(isArtifactId("art_short")).toBe(false);
+    expect(openArtifactLink(`open-artifact://artifact/${id}`)).toBe("reference");
+    expect(openArtifactLink(`http://127.0.0.1:4800/a/${id}`)).toBe("view");
+    expect(openArtifactLink(`http://[::1]:4801/a/${id}/`)).toBe("view");
+    expect(artifactIdOfUrl(`http://127.0.0.1:4800/a/${id}`)).toBe(id);
+    expect(artifactIdOfUrl("http://127.0.0.1:4800/")).toBeNull();
+    expect(artifactLibraryUrl(`http://127.0.0.1:4800/a/${id}`)).toBe("http://127.0.0.1:4800/");
+    expect(artifactLibraryUrl("https://example.com/")).toBeNull();
+    for (const href of [
+      "open-artifact://type/slides",
+      `open-artifact://artifact/${id}/../secret`,
+      `http://user@localhost:4800/a/${id}`,
+      `http://localhost.example:4800/a/${id}`,
+      `https://example.com/a/${id}`,
+      "http://localhost:4800/",
+    ]) {
+      expect(openArtifactLink(href)).toBeNull();
+    }
+  });
+
   it("finds local addresses in coloured dev server output", () => {
     const vite = "\x1b[32m  ➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m\n  ➜  Network: use --host to expose";
     expect(localUrls(vite)).toEqual(["http://localhost:5173/"]);

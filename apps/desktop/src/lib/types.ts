@@ -155,7 +155,12 @@ export type EngineEvent =
   /** Where the session works changed (its worktree folder was removed, so it continues in the repository) */
   | { type: "workspace_changed"; session: SessionRecord }
   /** A prompt stopped by a usage limit goes out again at `at` (ms); null when that is no longer planned */
-  | { type: "resume_scheduled"; session_id: string; at: number | null };
+  | { type: "resume_scheduled"; session_id: string; at: number | null }
+  /** Approval mode for a conversation or side chat changed */
+  | { type: "approval_mode"; session_id: string; mode: ApprovalMode };
+
+/** Approval policy for everyday conversations and side chats */
+export type ApprovalMode = "auto" | "ask";
 
 /** A conversation the CLI already has, which Plyfold has not recorded */
 export interface CliSession {
@@ -484,9 +489,26 @@ export interface ComparisonRecord {
   /** 0 when sending: the backend fills in the time */
   recorded_at: number;
   taken_session: string | null;
+  taken_reason: string | null;
   verdict_session: string | null;
   verdict_run: string | null;
   runs: ComparisonRun[];
+}
+
+export type ComparisonOutcome = "passed" | "failed" | "incomplete" | "unverified";
+
+export interface ComparisonFilter {
+  repo: string | null;
+  profile: string | null;
+  outcome: ComparisonOutcome | null;
+  offset: number;
+}
+
+export interface ComparisonHistoryPage {
+  records: ComparisonRecord[];
+  repositories: string[];
+  profiles: string[];
+  has_more: boolean;
 }
 
 /** Events of a `!command` run */

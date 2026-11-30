@@ -9,7 +9,7 @@ export const side: Record<keyof typeof source, string> = {
   clear: "清除历史记录",
   clearConfirm: "清除此侧边对话并从主对话重新开始？",
   starting: "正在复制主对话",
-  hint: "这是主对话的分叉。这里的问答不会进入主对话。编辑文件和执行命令会被拒绝",
+  hint: "这是主对话的分叉。这里的问答不会进入主对话，且不会更改工作区文件（支持读取及经确认的命令执行）。",
   quote: "添加到主输入框",
   sendBack: "作为指令发送到会话",
   sendBackPrompt: "审查者阅读了你的改动并报告了以下问题。请逐条核实，并修复成立的问题。\n\n{review}",

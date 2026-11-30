@@ -4,6 +4,18 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-30
+
+### Added
+
+- Open Artifact is built in. Browse and edit artifacts from the top-right toolbar or chat, and create them with agents that support stdio MCP.
+- Browse past comparisons by repository, profile and the adopted run's verification outcome. Optionally record why a run was adopted and edit the reason from the history.
+- Everyday Chat and Side Chat have Default and Auto approval modes. Auto handles routine operations such as opening artifacts. Side Chat can also run supported read-only commands and continues to refuse edits to the work folder.
+
+### Fixed
+
+- Show all choices in Antigravity questions that arrive as ACP permission requests, and send back the selected answer.
+
 ## [0.9.0] - 2026-11-29
 
 ### Added
@@ -376,6 +388,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.10.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.9.0
 [0.8.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.2
 [0.8.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.1

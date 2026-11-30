@@ -32,6 +32,8 @@ pub enum StoreError {
     Sql(#[from] rusqlite::Error),
     #[error("{}", plyfold_i18n::tr!("セッション {} がありません", "Session {} not found", "会话 {} 不存在", .0))]
     NotFound(String),
+    #[error("{}", plyfold_i18n::tr!("比較の記録がありません", "Comparison record not found", "找不到比较记录"))]
+    ComparisonNotFound,
     #[error("{}", plyfold_i18n::tr!("ディレクトリを作れません: {}", "Cannot create the directory: {}", "无法创建目录：{}", .0))]
     Io(#[from] std::io::Error),
 }
@@ -243,6 +245,7 @@ CREATE TABLE IF NOT EXISTS comparisons (
     instruction TEXT NOT NULL,
     recorded_at INTEGER NOT NULL,
     taken_session TEXT,
+    taken_reason TEXT,
     verdict_session TEXT,
     verdict_run TEXT,
     runs TEXT NOT NULL
@@ -336,6 +339,9 @@ impl Store {
         let has_event_profile = conn.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'profile'")?.exists([])?;
         if !has_event_profile {
             conn.execute_batch("ALTER TABLE events ADD COLUMN profile TEXT")?;
+        }
+        if !conn.prepare("SELECT 1 FROM pragma_table_info('comparisons') WHERE name = 'taken_reason'")?.exists([])? {
+            conn.execute_batch("ALTER TABLE comparisons ADD COLUMN taken_reason TEXT")?;
         }
         usage_archive::prune(&conn, now_ms())?;
         Ok(Self { conn: Mutex::new(conn) })
@@ -669,24 +675,101 @@ pub struct ComparisonRecord {
     pub recorded_at: i64,
     /// The session id of the run that was taken
     pub taken_session: Option<String>,
+    pub taken_reason: Option<String>,
     /// The session that judged it, and the session id of the run it named
     pub verdict_session: Option<String>,
     pub verdict_run: Option<String>,
     pub runs: Vec<ComparisonRun>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonOutcome {
+    Passed,
+    Failed,
+    Incomplete,
+    Unverified,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct ComparisonFilter {
+    pub repo: Option<String>,
+    pub profile: Option<String>,
+    pub outcome: Option<ComparisonOutcome>,
+    pub offset: usize,
+}
+
+#[derive(Serialize)]
+pub struct ComparisonHistory {
+    pub records: Vec<ComparisonRecord>,
+    pub repositories: Vec<String>,
+    pub profiles: Vec<String>,
+    pub has_more: bool,
+}
+
+fn comparison_outcome(record: &ComparisonRecord) -> ComparisonOutcome {
+    let Some(run) = record.runs.iter().find(|run| Some(run.session_id.as_str()) == record.taken_session.as_deref()) else {
+        return ComparisonOutcome::Unverified;
+    };
+    if run.checks.is_empty() {
+        ComparisonOutcome::Unverified
+    } else if run.checks.iter().any(|check| check.status == "failed") {
+        ComparisonOutcome::Failed
+    } else if run.checks.iter().all(|check| check.status == "passed") {
+        ComparisonOutcome::Passed
+    } else {
+        ComparisonOutcome::Incomplete
+    }
+}
+
+fn row_to_comparison(r: &rusqlite::Row) -> rusqlite::Result<ComparisonRecord> {
+    let runs: String = r.get(9)?;
+    Ok(ComparisonRecord {
+        run_group: r.get(0)?,
+        repo_path: r.get(1)?,
+        title: r.get(2)?,
+        instruction: r.get(3)?,
+        recorded_at: r.get(4)?,
+        taken_session: r.get(5)?,
+        taken_reason: r.get(6)?,
+        verdict_session: r.get(7)?,
+        verdict_run: r.get(8)?,
+        // Older runs lack some fields. An unreadable runs list still leaves the comparison record accessible.
+        runs: serde_json::from_str(&runs).unwrap_or_default(),
+    })
+}
+
+const COMPARISON_ROWS: &str =
+    "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons
+     WHERE (?1 IS NULL OR repo_path = ?1) ORDER BY recorded_at DESC, run_group";
+
 impl Store {
     /// Keep (or update) the record of a comparison. The first time it is recorded sets its time
     pub fn save_comparison(&self, rec: &ComparisonRecord) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
-        let earlier: Option<i64> =
-            conn.query_row("SELECT recorded_at FROM comparisons WHERE run_group = ?1", params![rec.run_group], |r| r.get(0)).optional()?;
-        let at = earlier.unwrap_or(if rec.recorded_at > 0 { rec.recorded_at } else { now_ms() });
+        let at = if rec.recorded_at > 0 { rec.recorded_at } else { now_ms() };
         let runs = serde_json::to_string(&rec.runs).expect("runs serialize");
         conn.execute(
-            "INSERT OR REPLACE INTO comparisons (run_group, repo_path, title, instruction, recorded_at, taken_session, verdict_session, verdict_run, runs)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![rec.run_group, rec.repo_path, rec.title, rec.instruction, at, rec.taken_session, rec.verdict_session, rec.verdict_run, runs],
+            "INSERT INTO comparisons (run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(run_group) DO UPDATE SET repo_path=excluded.repo_path, title=excluded.title, instruction=excluded.instruction,
+               taken_session=excluded.taken_session, taken_reason=CASE
+                 WHEN comparisons.taken_session IS excluded.taken_session THEN coalesce(excluded.taken_reason, comparisons.taken_reason)
+                 ELSE excluded.taken_reason END,
+               verdict_session=excluded.verdict_session, verdict_run=excluded.verdict_run, runs=excluded.runs",
+            params![
+                rec.run_group,
+                rec.repo_path,
+                rec.title,
+                rec.instruction,
+                at,
+                rec.taken_session,
+                rec.taken_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                rec.verdict_session,
+                rec.verdict_run,
+                runs
+            ],
         )?;
         Ok(())
     }
@@ -694,28 +777,55 @@ impl Store {
     /// Recorded comparisons, newest first. With `repo`, only that repository's
     pub fn list_comparisons(&self, repo: Option<&str>, limit: usize) -> Result<Vec<ComparisonRecord>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, verdict_session, verdict_run, runs FROM comparisons
-             WHERE (?1 IS NULL OR repo_path = ?1) ORDER BY recorded_at DESC, run_group LIMIT ?2",
-        )?;
-        let rows = stmt
-            .query_map(params![repo, limit as i64], |r| {
-                let runs: String = r.get(8)?;
-                Ok(ComparisonRecord {
-                    run_group: r.get(0)?,
-                    repo_path: r.get(1)?,
-                    title: r.get(2)?,
-                    instruction: r.get(3)?,
-                    recorded_at: r.get(4)?,
-                    taken_session: r.get(5)?,
-                    verdict_session: r.get(6)?,
-                    verdict_run: r.get(7)?,
-                    // A record from a newer version with a shape this one cannot read shows without its runs
-                    runs: serde_json::from_str(&runs).unwrap_or_default(),
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut stmt = conn.prepare(&format!("{COMPARISON_ROWS} LIMIT ?2"))?;
+        let rows = stmt.query_map(params![repo, limit as i64], row_to_comparison)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
+    }
+
+    pub fn comparison_history(&self, filter: &ComparisonFilter, limit: usize) -> Result<ComparisonHistory, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let repositories = conn
+            .prepare("SELECT DISTINCT repo_path FROM comparisons WHERE repo_path IS NOT NULL ORDER BY repo_path")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let profiles = conn
+            .prepare(
+                "SELECT DISTINCT CASE WHEN type = 'object' THEN value ->> '$.profile' END AS profile FROM comparisons, json_each(
+                CASE WHEN json_valid(runs) THEN runs ELSE '[]' END)
+             WHERE typeof(profile) = 'text' AND profile != '' ORDER BY profile",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut stmt = conn.prepare(COMPARISON_ROWS)?;
+        let mut rows = stmt.query(params![filter.repo])?;
+        let mut records = Vec::new();
+        let mut skipped = 0;
+        while let Some(row) = rows.next()? {
+            let record = row_to_comparison(row)?;
+            if filter.profile.as_ref().is_some_and(|profile| !record.runs.iter().any(|run| &run.profile == profile))
+                || filter.outcome.is_some_and(|outcome| comparison_outcome(&record) != outcome)
+            {
+                continue;
+            }
+            if skipped < filter.offset {
+                skipped += 1;
+                continue;
+            }
+            if records.len() == limit {
+                return Ok(ComparisonHistory { records, repositories, profiles, has_more: true });
+            }
+            records.push(record);
+        }
+        Ok(ComparisonHistory { records, repositories, profiles, has_more: false })
+    }
+
+    pub fn set_comparison_reason(&self, group: &str, reason: &str) -> Result<(), StoreError> {
+        let reason = Some(reason.trim()).filter(|reason| !reason.is_empty());
+        let updated = self.conn.lock().unwrap().execute("UPDATE comparisons SET taken_reason=?2 WHERE run_group=?1", params![group, reason])?;
+        if updated == 0 {
+            return Err(StoreError::ComparisonNotFound);
+        }
+        Ok(())
     }
 
     pub fn delete_comparison(&self, run_group: &str) -> Result<(), StoreError> {
@@ -838,6 +948,63 @@ mod tests {
         store.delete_comparison("g2").unwrap();
         assert_eq!(store.list_comparisons(None, 10).unwrap().len(), 2);
         assert_eq!(store.list_comparisons(None, 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn history_migrates_old_records_and_filters_before_paginating() {
+        let store = Store::open_in_memory().unwrap();
+        let conn = store.conn.into_inner().unwrap();
+        conn.execute_batch(
+            r#"ALTER TABLE comparisons DROP COLUMN taken_reason;
+               INSERT INTO comparisons (run_group, repo_path, title, instruction, recorded_at, taken_session, runs)
+               VALUES ('old', '/r1', 'Old', '', 30, 'a', '[{"session_id":"a","profile":"p"}]');"#,
+        )
+        .unwrap();
+        let store = Store::init(conn).unwrap();
+        let all = store.comparison_history(&ComparisonFilter::default(), 10).unwrap();
+        assert_eq!(all.records[0].taken_reason, None);
+        assert_eq!(all.profiles, ["p"]);
+        assert_eq!(comparison_outcome(&all.records[0]), ComparisonOutcome::Unverified);
+        store.set_comparison_reason("old", "  Fewer changes  ").unwrap();
+        store.save_comparison(&all.records[0]).unwrap();
+        assert_eq!(store.list_comparisons(None, 10).unwrap()[0].taken_reason.as_deref(), Some("Fewer changes"));
+        store.set_comparison_reason("old", "  ").unwrap();
+        assert_eq!(store.list_comparisons(None, 10).unwrap()[0].taken_reason, None);
+
+        for (group, repo, at, status) in [
+            ("pass", "/r1", 20, "passed"),
+            ("older", "/r1", 10, "passed"),
+            ("fail", "/r1", 40, "failed"),
+            ("timeout", "/r1", 50, "timeout"),
+            ("other", "/r2", 60, "passed"),
+        ] {
+            let run = |id: &str, profile: &str, status: &str| ComparisonRun {
+                session_id: id.into(),
+                profile: profile.into(),
+                checks: vec![CheckRecord { status: status.into(), ..Default::default() }],
+                ..Default::default()
+            };
+            store
+                .save_comparison(&ComparisonRecord {
+                    run_group: group.into(),
+                    repo_path: Some(repo.into()),
+                    recorded_at: at,
+                    taken_session: Some("a".into()),
+                    runs: vec![run("a", "p", status), run("b", "q", "failed")],
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let mut filter = ComparisonFilter { repo: Some("/r1".into()), profile: Some("q".into()), outcome: Some(ComparisonOutcome::Passed), offset: 0 };
+        let first = store.comparison_history(&filter, 1).unwrap();
+        assert_eq!(first.records[0].run_group, "pass");
+        assert_eq!(first.repositories, ["/r1", "/r2"]);
+        assert_eq!(first.profiles, ["p", "q"]);
+        assert!(first.has_more);
+        filter.offset = 1;
+        let next = store.comparison_history(&filter, 1).unwrap();
+        assert_eq!(next.records[0].run_group, "older");
+        assert!(!next.has_more);
     }
 
     #[test]

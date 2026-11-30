@@ -2,7 +2,7 @@
 // It opens as a column at the pane's right edge (its width springs, so the main conversation reflows rather than scales)
 
 import { MessageCircleQuestionMark, Trash2, X } from "lucide-react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { smooth } from "../motion";
 import { Composer } from "./Composer";
+import { PermissionCard } from "./PermissionCard";
 import { QuestionForms } from "./QuestionForms";
 import { ColumnResizer } from "./GitPane";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
@@ -76,7 +77,20 @@ function SideChatBody({ mainId }: { mainId: string }) {
   const side = useStore((s) => s.sideChats[mainId]);
   const view = useStore((s) => (side?.id ? s.sessions[side.id] : undefined));
   const queue = useStore((s) => (side?.id ? s.queues[side.id] : undefined));
-  const { closeSideChat, refreshSideChat, sendPrompt, cancel, setCategory, insertIntoComposer, enqueue, unqueue, sendQueuedNow } = useStore.getState();
+  const approvalMode = useStore((s) => (side?.id ? (s.approvalModes[side.id] ?? "ask") : "ask"));
+  const {
+    closeSideChat,
+    refreshSideChat,
+    sendPrompt,
+    cancel,
+    respondPermission,
+    setCategory,
+    setApprovalMode,
+    insertIntoComposer,
+    enqueue,
+    unqueue,
+    sendQueuedNow,
+  } = useStore.getState();
   const age = useAge(side?.openedAt ?? Date.now());
   const focused = useRef<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -162,9 +176,21 @@ function SideChatBody({ mainId }: { mainId: string }) {
             compact
             commands={view.info?.commands ?? []}
             base={r.worktree_path ?? r.repo_path ?? undefined}
+            sessionId={r.id}
             onQuote={{ label: t("side.quote"), run: (text) => insertIntoComposer(mainId, text) }}
           />
           <div className="px-3">
+            <AnimatePresence>
+              {view.permission && (
+                <PermissionCard
+                  key={view.permission.permissionId}
+                  permission={view.permission}
+                  agent={r.agent}
+                  onRespond={(o) => void respondPermission(r.id, o)}
+                  onStop={() => void cancel(r.id)}
+                />
+              )}
+            </AnimatePresence>
             <QuestionForms session={r.id} forms={view.forms} />
           </div>
           <Composer
@@ -173,7 +199,7 @@ function SideChatBody({ mainId }: { mainId: string }) {
             info={view.info}
             disabled={r.status === "starting"}
             busy={view.transcript.inTurn}
-            placeholder={t("side.placeholder")}
+            placeholder={view.permission ? t("pane.placeholderPermission") : t("side.placeholder")}
             // Mid-turn, a question waits in the queue like in the main pane
             onSend={(text, a) => (view.transcript.inTurn ? enqueue(r.id, text, a) : void sendPrompt(r.id, text, a))}
             queue={queue ?? []}
@@ -183,6 +209,9 @@ function SideChatBody({ mainId }: { mainId: string }) {
             root={r.worktree_path ?? r.repo_path}
             commands={view.info?.commands ?? []}
             noPickers
+            approvalMode={approvalMode}
+            approvalHint={approvalMode === "auto" ? t("composer.approvalSideAutoHint") : t("composer.approvalSideAskHint")}
+            onApprovalMode={(mode) => void setApprovalMode(r.id, mode)}
             onSet={(c, v) => void setCategory(r.id, c, v)}
           />
         </>

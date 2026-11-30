@@ -68,7 +68,7 @@ async fn wait_for<F: Fn(&EngineEvent) -> bool>(rx: &mut Receiver<EngineEvent>, f
 }
 
 #[tokio::test]
-async fn a_conversation_looks_things_up_but_does_not_edit() {
+async fn a_conversation_auto_allows_safe_ops_and_confirms_commands_and_external_files() {
     let base = tmp("chat");
     let state = base.join("state");
     let eng = engine(&state);
@@ -78,50 +78,63 @@ async fn a_conversation_looks_things_up_but_does_not_edit() {
     assert_eq!(c.worktree_path, None);
     let dir = PathBuf::from(c.repo_path.clone().unwrap());
     assert!(dir.starts_with(&state) && dir.is_dir(), "its own folder under the state directory");
-    // The mock has default, plan and auto: a conversation runs in the one that asks
+    assert_eq!(eng.approval_mode(&c.id), plyfold_core::ApprovalMode::Ask);
+
+    // Starts in default mode, and raw ACP mode stays locked (the user switches between Ask and Auto instead)
     let info = eng.session_info(&c.id).unwrap();
     assert_eq!(info.option(plyfold_core::Category::Mode).and_then(|o| o.current.as_deref()), Some("default"));
+    assert!(matches!(eng.set_by_category(&c.id, plyfold_core::Category::Mode, "plan").await, Err(plyfold_core::CoreError::ModeLocked)));
 
-    // The mode stays: one that acts without asking would get past the policy
-    assert!(matches!(eng.set_by_category(&c.id, plyfold_core::Category::Mode, "auto").await, Err(plyfold_core::CoreError::ModeLocked)));
-
-    // A fetch is allowed without asking
+    // Default Ask mode: even safe requests wait for confirmation; switching to Auto approves them immediately
     eng.prompt(&c.id, "permission fetch").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &c.id)).await;
+    eng.set_approval_mode(&c.id, plyfold_core::ApprovalMode::Auto).await.unwrap();
+    assert_eq!(eng.approval_mode(&c.id), plyfold_core::ApprovalMode::Auto);
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &c.id)).await;
-    let events = eng.store().events(&c.id, None, 10_000).unwrap();
-    assert!(events.iter().any(|e| e.payload.contains("fetched the page")));
-    assert!(!events.iter().any(|e| e.kind == plyfold_store::EventKind::Status && e.payload == "awaiting_permission"));
 
-    // An edit inside its own folder is allowed, like a file made in a chat on the web
-    eng.prompt(&c.id, "permission please").await.unwrap();
-    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &c.id)).await;
-    assert!(dir.join("mock-output.txt").exists());
-
-    // A command (whatever it is labelled) is declined, with a note
-    eng.prompt(&c.id, "permission read with-command").await.unwrap();
-    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &c.id)).await;
-    let events = eng.store().events(&c.id, None, 10_000).unwrap();
-    assert!(events.iter().any(|e| e.payload.contains("permission rejected")));
-    assert!(events.iter().any(|e| e.payload.contains("会話ではコマンドの実行と、会話のフォルダの外のファイルは使わない")));
-
-    // Reading inside its own folder is allowed; outside it, a command labelled as a read, or an answer that would allow
-    // from now on, is not
-    for (prompt, allowed) in [
-        ("permission read", true),
-        ("permission skill", true),
-        ("permission read outside", false),
-        ("permission read with-command", false),
-        ("permission fetch always-only", false),
+    // Auto mode: fetch, chat-folder read/edit, skills, and Open Artifact MCP tools are auto-allowed
+    for (prompt, needle) in [
+        ("permission fetch", "fetched the page"),
+        ("permission please", "wrote mock-output.txt"),
+        ("permission read", "read the notes"),
+        ("permission skill", "loaded the skill"),
+        ("permission artifact", "created artifact"),
     ] {
         let before = eng.store().events(&c.id, None, 100_000).unwrap().len();
         eng.prompt(&c.id, prompt).await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &c.id)).await;
         let events = eng.store().events(&c.id, None, 100_000).unwrap();
         let turn = &events[before..];
-        let ran = turn.iter().any(|e| ["read the notes", "fetched the page", "loaded the skill"].iter().any(|m| e.payload.contains(m)));
-        assert_eq!(ran, allowed, "{prompt}");
-        // Plyfold's answer (not the agent's list of options)
-        assert!(!turn.iter().any(|e| e.payload.contains("\"selected\"") && e.payload.contains("\"optionId\":\"always\"")), "{prompt}: allowed from now on");
+        assert!(turn.iter().any(|e| e.payload.contains(needle)), "{prompt}: missing {needle}");
+        assert!(
+            !turn.iter().any(|e| e.kind == plyfold_store::EventKind::Status && e.payload == "awaiting_permission"),
+            "{prompt}: should auto-allow without prompting"
+        );
+    }
+    assert!(dir.join("mock-output.txt").exists());
+
+    // Commands, files outside the chat/artifact folders, and always-only requests ask the user instead of auto-declining
+    for (prompt, allow_opt, needle) in [
+        ("permission read with-command", Some("allow"), "read the notes"),
+        ("permission read outside", Some("reject"), "permission rejected"),
+        ("permission run-test", Some("allow"), "ran cargo test"),
+        ("permission fetch always-only", Some("reject"), "permission rejected"),
+    ] {
+        let before = eng.store().events(&c.id, None, 100_000).unwrap().len();
+        eng.prompt(&c.id, prompt).await.unwrap();
+        let pid = match wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &c.id)).await {
+            EngineEvent::PermissionRequested { permission_id, .. } => permission_id,
+            _ => unreachable!(),
+        };
+        eng.respond_permission(&c.id, &pid, allow_opt).await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &c.id)).await;
+        let events = eng.store().events(&c.id, None, 100_000).unwrap();
+        let turn = &events[before..];
+        assert!(turn.iter().any(|e| e.payload.contains(needle)), "{prompt}: missing {needle}");
+        assert!(
+            !turn.iter().any(|e| e.payload.contains("\"selected\"") && e.payload.contains("\"optionId\":\"always\"")),
+            "{prompt}: must never auto-select always"
+        );
     }
 
     // Reopening works even if the folder went missing; deleting removes it

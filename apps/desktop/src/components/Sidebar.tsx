@@ -1,4 +1,4 @@
-import { ChevronRight, CircleArrowUp, KeyRound, ListTodo, Pencil, Play, Plus, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
+import { ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Play, Plus, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
 import { Spinner } from "./icons";
 import { motion, useReducedMotionConfig } from "motion/react";
 import { useId, useMemo, useRef, useState } from "react";
@@ -6,7 +6,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, visibleSessions, isListed, isTrashed } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, visibleSessions, isListed, isTrashed } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { SessionRecord } from "@/lib/types";
 import { Keys } from "./Keys";
@@ -118,6 +118,19 @@ export function Sidebar() {
           <span className="grow text-left">{t("sidebar.search")}</span>
           <Keys keys={keys.search} />
         </motion.button>
+        <button
+          ref={liquidAnchor(COMPARISON_HISTORY_PANE)}
+          type="button"
+          aria-pressed={open.has(COMPARISON_HISTORY_PANE)}
+          onClick={() => void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE)}
+          className={cn(
+            "relative flex h-7 items-center gap-2 rounded-lg px-2 text-left text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
+            active.has(COMPARISON_HISTORY_PANE) && "z-[57]",
+          )}
+        >
+          <History className="size-4" aria-hidden />
+          {t("compare.history")}
+        </button>
       </div>
 
       <div className="flex min-h-0 grow flex-col overflow-y-auto px-2">

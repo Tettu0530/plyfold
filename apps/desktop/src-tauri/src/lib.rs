@@ -3,6 +3,7 @@
 mod browser;
 mod dirs;
 mod files;
+mod open_artifact;
 mod platform;
 mod registry;
 mod shell;
@@ -16,9 +17,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use plyfold_core::{Category, CliSession, Engine, EngineOptions, SessionInfo, StartSession};
+use plyfold_core::{ApprovalMode, Category, CliSession, Engine, EngineOptions, SessionInfo, StartSession};
 use plyfold_profile::edit::{self, AuthKind, ProfileForm};
-use plyfold_profile::{Config, DailyLimit, KeychainStore, SecretStore, default_state_dir};
+use plyfold_profile::{Config, DailyLimit, KeychainStore, MemoryStore, SecretStore, default_state_dir};
 use plyfold_store::{EventRecord, SessionRecord};
 use plyfold_worktree::Diff;
 use serde::{Deserialize, Serialize};
@@ -30,13 +31,14 @@ const KEYCHAIN_SERVICE: &str = "plyfold";
 
 struct AppState {
     engine: Engine,
+    artifact: Option<open_artifact::Runtime>,
     terminals: terminal::Terminals,
     shells: shell::Shells,
     /// Where sessions (and the task queue) are kept: see data_dir
     data_dir: PathBuf,
     config: RwLock<Config>,
     config_path: PathBuf,
-    secrets: Arc<KeychainStore>,
+    secrets: Arc<dyn SecretStore>,
     state_dir: PathBuf,
     settings: RwLock<AppSettings>,
 }
@@ -495,8 +497,13 @@ fn record_comparison(state: State<'_, AppState>, record: plyfold_store::Comparis
 }
 
 #[tauri::command]
-fn list_comparisons(state: State<'_, AppState>, repo: Option<String>) -> CmdResult<Vec<plyfold_store::ComparisonRecord>> {
-    state.engine.store().list_comparisons(repo.as_deref(), 50).map_err(err)
+fn comparison_history(state: State<'_, AppState>, filter: plyfold_store::ComparisonFilter) -> CmdResult<plyfold_store::ComparisonHistory> {
+    state.engine.store().comparison_history(&filter, 25).map_err(err)
+}
+
+#[tauri::command]
+fn set_comparison_reason(state: State<'_, AppState>, run_group: String, reason: String) -> CmdResult<()> {
+    state.engine.store().set_comparison_reason(&run_group, &reason).map_err(err)
 }
 
 #[tauri::command]
@@ -557,6 +564,16 @@ async fn respond_permission(state: State<'_, AppState>, id: String, permission_i
 #[tauri::command]
 async fn set_by_category(state: State<'_, AppState>, id: String, category: Category, value: String) -> CmdResult<()> {
     state.engine.set_by_category(&id, category, &value).await.map_err(err)
+}
+
+#[tauri::command]
+fn get_approval_mode(state: State<'_, AppState>, id: String) -> ApprovalMode {
+    state.engine.approval_mode(&id)
+}
+
+#[tauri::command]
+async fn set_approval_mode(state: State<'_, AppState>, id: String, mode: ApprovalMode) -> CmdResult<()> {
+    state.engine.set_approval_mode(&id, mode).await.map_err(err)
 }
 
 #[tauri::command]
@@ -909,24 +926,47 @@ struct MergeResult {
     target: String,
     /// The worktree was cleaned up according to the settings
     cleaned: bool,
+    history_error: Option<String>,
+    cleanup_error: Option<String>,
 }
 
 #[tauri::command]
-async fn merge_session(state: State<'_, AppState>, id: String) -> CmdResult<MergeResult> {
+async fn merge_session(state: State<'_, AppState>, id: String, comparison: Option<plyfold_store::ComparisonRecord>) -> CmdResult<MergeResult> {
+    if let Some(record) = &comparison {
+        let session = state.engine.store().get_session(&id).map_err(err)?;
+        if record.taken_session.as_deref() != Some(id.as_str()) || session.run_group.as_deref() != Some(record.run_group.as_str()) {
+            return Err(plyfold_i18n::tr!(
+                "採用するセッションが比較の記録と一致しません",
+                "The selected session does not match the comparison record",
+                "所选会话与比较记录不匹配"
+            ));
+        }
+    }
     let target = state.engine.merge(&id).map_err(err)?;
+    // Snapshot supplied by Compare before committing or cleaning up the candidate's worktree.
+    let history_error = comparison.as_ref().and_then(|record| state.engine.store().save_comparison(record).err()).map(err);
     let cleanup = state.settings.read().unwrap().cleanup_after_merge;
+    let mut cleanup_error = None;
     let cleaned = if cleanup {
-        state.engine.cleanup_worktree(&id).await.map_err(|e| {
-            plyfold_i18n::tr!(
-                "{target} にはマージしましたが、後片付けに失敗しました: {e}",
-                "Merged into {target}, but cleanup failed: {e}",
-                "已合并到 {target}，但清理失败：{e}"
-            )
-        })?
+        match state.engine.cleanup_worktree(&id).await {
+            Ok(cleaned) => cleaned,
+            Err(e) => {
+                let message = plyfold_i18n::tr!(
+                    "{target} にはマージしましたが、後片付けに失敗しました: {e}",
+                    "Merged into {target}, but cleanup failed: {e}",
+                    "已合并到 {target}，但清理失败：{e}"
+                );
+                if comparison.is_none() {
+                    return Err(message);
+                }
+                cleanup_error = Some(message);
+                false
+            }
+        }
     } else {
         false
     };
-    Ok(MergeResult { target, cleaned })
+    Ok(MergeResult { target, cleaned, history_error, cleanup_error })
 }
 
 /// Git commands run git (and the network for fetch / push / pull / gh) synchronously, so keep them off the async workers
@@ -1018,7 +1058,11 @@ fn rename_session(state: State<'_, AppState>, id: String, title: String) -> CmdR
     if title.is_empty() {
         return Err(plyfold_i18n::tr!("名前が空です", "The name is empty", "名称为空"));
     }
-    state.engine.store().rename_by_user(&id, title).map_err(err)
+    state.engine.store().rename_by_user(&id, title).map_err(err)?;
+    if let Some(runtime) = &state.artifact {
+        runtime.sync_session_renamed(&id, title);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1037,21 +1081,32 @@ fn data_dir(state_dir: &std::path::Path) -> PathBuf {
 }
 
 pub fn run() {
+    // The manual test launcher supplies a separate state directory and uses only mock profiles.
+    let test_dir = if cfg!(debug_assertions) { std::env::var_os("PLYFOLD_TEST_STATE_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from) } else { None };
+    let mut context = tauri::generate_context!();
+    if test_dir.is_some() {
+        for window in &mut context.config_mut().app.windows {
+            window.title = "Plyfold — Test".into();
+            window.incognito = true;
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .setup(|app| {
-            let state_dir = default_state_dir();
+        .setup(move |app| {
+            let secrets: Arc<dyn SecretStore> =
+                if test_dir.is_some() { Arc::new(MemoryStore::default()) } else { Arc::new(KeychainStore::new(KEYCHAIN_SERVICE)) };
+            let state_dir = test_dir.unwrap_or_else(default_state_dir);
             let config_path = state_dir.join("config.toml");
+            let data_dir = data_dir(&state_dir);
             let mut config = Config::load(&config_path)?;
             resolve_mock_agent(&mut config);
-            let secrets = Arc::new(KeychainStore::new(KEYCHAIN_SERVICE));
             let settings = load_settings(&state_dir.join("settings.json"));
             let engine = Engine::open(EngineOptions {
                 state_dir: state_dir.clone(),
-                data_dir: Some(data_dir(&state_dir)),
+                data_dir: Some(data_dir.clone()),
                 config: config.clone(),
                 secrets: secrets.clone(),
                 stall_after: Duration::from_secs(settings.stall_seconds),
@@ -1059,14 +1114,24 @@ pub fn run() {
             engine.set_resume_after_limit(settings.resume_after_limit);
             engine.enable_forms();
             engine.enable_background_tasks();
+            let artifact = open_artifact::Runtime::find(app, &data_dir);
+            if let Some(runtime) = &artifact {
+                engine.enable_artifact_mcp(runtime.mcp());
+                runtime.start_bridge(engine.clone(), app.handle().clone());
+            }
 
-            // Forward engine events to the UI as-is
+            // Forward engine events to the UI and keep Open Artifact's session registry in sync
             let mut rx = engine.subscribe();
             let handle = app.handle().clone();
+            let artifact_events = artifact.clone();
+            let engine_events = engine.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     match rx.recv().await {
                         Ok(event) => {
+                            if let Some(runtime) = &artifact_events {
+                                runtime.on_engine_event(&event, &engine_events);
+                            }
                             let _ = handle.emit(ENGINE_EVENT, &event);
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -1077,9 +1142,10 @@ pub fn run() {
 
             app.manage(AppState {
                 engine,
+                artifact,
                 terminals: terminal::Terminals::default(),
                 shells: shell::Shells::default(),
-                data_dir: data_dir(&state_dir),
+                data_dir,
                 config: RwLock::new(config),
                 config_path,
                 secrets,
@@ -1096,6 +1162,8 @@ pub fn run() {
             browser::browser_reload,
             browser::browser_history,
             browser::browser_close,
+            open_artifact::open_artifact_view,
+            open_artifact::open_artifact_library,
             terminal::start_terminal,
             terminal::write_terminal,
             terminal::resize_terminal,
@@ -1140,7 +1208,8 @@ pub fn run() {
             list_cli_sessions,
             compare_verdict,
             record_comparison,
-            list_comparisons,
+            comparison_history,
+            set_comparison_reason,
             delete_comparison,
             registry_agents,
             add_registry_agent,
@@ -1153,6 +1222,8 @@ pub fn run() {
             answer_form,
             respond_permission,
             set_by_category,
+            get_approval_mode,
+            set_approval_mode,
             session_info,
             session_diff,
             profile_detail,
@@ -1181,6 +1252,6 @@ pub fn run() {
             reveal_path,
             set_ui_lang,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("failed to start Plyfold");
 }

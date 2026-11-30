@@ -133,11 +133,14 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const textRef = useAutoGrow(text);
   // Narrows the profile list (name, agent and sign-in kind)
-  // A request for the cursor (the pane was brought forward, or the focus moved here by key)
-  const focusRequest = useStore((s) => (s.composerInsert?.scope === id ? s.composerInsert.n : 0));
+  // A request for the cursor (or prefilled prompt from Open Artifact)
+  const insert = useStore((s) => (s.composerInsert?.scope === id ? s.composerInsert : null));
   useEffect(() => {
-    if (focusRequest) textRef.current?.focus();
-  }, [focusRequest, textRef]);
+    if (!insert) return;
+    if (insert.text) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${insert.text}` : insert.text));
+    textRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [insert?.n]);
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   // @-mentions search the repository the session will start in
@@ -407,8 +410,16 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     agent={current?.agent ?? ""}
                     info={info}
                     onSet={choose}
-                    noMode={startKind === "conversation"}
                     showContext={false}
+                    approvalMode={startKind === "conversation" ? (draft.approvalMode ?? "ask") : undefined}
+                    approvalHint={
+                      startKind === "conversation"
+                        ? (draft.approvalMode ?? "ask") === "auto"
+                          ? t("composer.approvalChatAutoHint")
+                          : t("composer.approvalChatAskHint")
+                        : undefined
+                    }
+                    onApprovalMode={startKind === "conversation" ? (mode) => updateDraft(id, { approvalMode: mode }) : undefined}
                     empty={draft.profile ? t("draft.choicesAfterStart") : undefined}
                   />
                 )}
@@ -470,6 +481,9 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     if (isSendKey(e, sendKey)) {
                       e.preventDefault();
                       send();
+                    } else if (e.key === "Tab" && e.shiftKey && startKind === "conversation") {
+                      e.preventDefault();
+                      updateDraft(id, { approvalMode: (draft.approvalMode ?? "ask") === "ask" ? "auto" : "ask" });
                     } else if (e.key === "Tab" && e.shiftKey && modes.length > 0) {
                       e.preventDefault();
                       const i = mode ? modes.indexOf(mode) : -1;

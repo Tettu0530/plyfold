@@ -165,6 +165,8 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
 
     let stop = if text.starts_with("form question") {
         question(&st, &sid, text.ends_with("withdraw")).await
+    } else if text.starts_with("antigravity question") {
+        antigravity_question(&st, &sid, text.ends_with("command")).await
     } else if text == "background monitor" && st.background_tasks_supported.load(Ordering::SeqCst) {
         st.update(
             &sid,
@@ -175,6 +177,10 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
     } else if text.contains("permission") {
         let kind = if text.contains("fetch") {
             "fetch"
+        } else if text.contains("artifact") {
+            "artifact"
+        } else if text.contains("git-status") || text.contains("run-test") {
+            "execute"
         } else if text.contains("skill") {
             "other"
         } else if text.contains("read") {
@@ -247,6 +253,29 @@ async fn question(st: &State, sid: &str, withdraw: bool) -> &'static str {
     if reply["action"] == "cancel" { "cancelled" } else { "end_turn" }
 }
 
+async fn antigravity_question(st: &State, sid: &str, command: bool) -> &'static str {
+    let mut call = json!({"toolCallId":"interaction_a1b2c3d4","title":"Choose a build target","status":"pending","rawInput":{}});
+    if command {
+        call["kind"] = json!("execute");
+        call["rawInput"] = json!({"CommandLine":"echo hello"});
+    }
+    let reply = st
+        .request(
+            "session/request_permission",
+            json!({
+                "sessionId":sid, "toolCall":call,
+                "options":[
+                    {"optionId":"1","name":"Build the docs","kind":"allow_once"},
+                    {"optionId":"2","name":"Build the desktop app and retain the full installation logs for later inspection","kind":"allow_once"},
+                    {"optionId":"3","name":"Build the web UI","kind":"allow_once"}
+                ]
+            }),
+        )
+        .await;
+    st.update(sid, text_chunk("agent_message_chunk", &format!("antigravity reply: {reply}")));
+    "end_turn"
+}
+
 /// A tool call that needs permission: "edit" writes mock-output.txt when allowed, "fetch" only reports it fetched a page
 /// "read" reads notes.txt in the session folder; with "outside" in the prompt it reads a path outside it, with
 /// "with-command" it carries a shell command under the read label, with "always-only" the only allow is allow_always
@@ -255,17 +284,28 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
     let tool_id = format!("mock-tool-{n}");
     let cwd = st.cwds.lock().unwrap().get(sid).cloned().unwrap_or_else(|| PathBuf::from("."));
     let path = cwd.join("mock-output.txt");
+    let acp_kind = if kind == "artifact" { "other" } else { kind };
     let title = match kind {
         "fetch" => "Fetch https://example.invalid",
         "read" => "Read notes.txt",
+        "artifact" => "Create artifact",
+        "execute" if text.contains("git-status") => "git status",
+        "execute" => "cargo test",
         "other" => "Load skill: notes",
         _ => "Write mock-output.txt",
     };
-    st.update(sid, json!({"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": title, "kind": kind, "status": "pending"}));
+    st.update(sid, json!({"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": title, "kind": acp_kind, "status": "pending"}));
     let target = if text.contains("outside") { cwd.parent().unwrap_or(&cwd).join("outside.txt") } else { cwd.join("notes.txt") };
-    let mut call = json!({"toolCallId": tool_id, "title": title, "kind": kind, "locations": [{"path": target}]});
+    let mut call = json!({"toolCallId": tool_id, "title": title, "kind": acp_kind, "locations": [{"path": target}]});
     if kind == "other" {
         call["name"] = json!("Skill");
+    } else if kind == "artifact" {
+        call["name"] = json!("mcp__open-artifact__Artifact");
+        call.as_object_mut().unwrap().remove("locations");
+    } else if kind == "execute" {
+        let cmd = if text.contains("git-status") { "git status" } else { "cargo test" };
+        call["rawInput"] = json!({"command": cmd});
+        call.as_object_mut().unwrap().remove("locations");
     }
     if text.contains("with-command") {
         call["rawInput"] = json!({"command": "cat ~/.ssh/id_ed25519"});
@@ -291,7 +331,14 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
         return "cancelled";
     }
     let allowed = outcome["optionId"] == "allow" || outcome["optionId"] == "always";
-    if allowed && kind == "other" {
+    if allowed && kind == "artifact" {
+        st.update(sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed"}));
+        st.update(sid, text_chunk("agent_message_chunk", "created artifact"));
+    } else if allowed && kind == "execute" {
+        st.update(sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed"}));
+        let msg = if text.contains("git-status") { "ran git status" } else { "ran cargo test" };
+        st.update(sid, text_chunk("agent_message_chunk", msg));
+    } else if allowed && kind == "other" {
         st.update(sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed"}));
         st.update(sid, text_chunk("agent_message_chunk", "loaded the skill"));
     } else if allowed && kind == "read" {
@@ -333,7 +380,7 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": true, "promptCapabilities": {}, "mcpCapabilities": {"http": true}, "sessionCapabilities": {"fork": {}, "list": {}}},
             "authMethods": if needs_auth() { json!([{"id": "oauth-personal", "name": "Log in with Google"}, {"id": "gemini-api-key", "name": "Gemini API key"}]) } else { json!([]) },
-            "agentInfo": {"name": "plyfold-mock-agent", "version": env!("CARGO_PKG_VERSION")}
+            "agentInfo": {"name": std::env::var("MOCK_AGENT_NAME").unwrap_or_else(|_| "plyfold-mock-agent".into()), "version": env!("CARGO_PKG_VERSION")}
             }));
         }
         "authenticate" => {

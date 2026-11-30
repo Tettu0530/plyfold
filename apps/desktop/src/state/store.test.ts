@@ -3,7 +3,7 @@ import { api } from "@/lib/api";
 
 import type { SessionInfo, SessionRecord } from "@/lib/types";
 import { preset } from "./layout";
-import { defaultProfile, modeIds, reduceEvent, restoreLayout, useStore, type SessionView } from "./store";
+import { ARTIFACT_LIBRARY_PANE, defaultProfile, modeIds, reduceEvent, restoreLayout, useStore, type SessionView } from "./store";
 
 const record: SessionRecord = {
   id: "s1",
@@ -435,6 +435,163 @@ describe("starting a parallel comparison", () => {
     } finally {
       vi.restoreAllMocks();
       useStore.setState({ panes: original.panes, drafts: original.drafts, sessions: original.sessions, effort: original.effort, layout: original.layout });
+    }
+  });
+});
+
+describe("dedicated artifact panes", () => {
+  it("opens separately from browser previews, focuses existing panes, and cleans up on close", () => {
+    useStore.setState({
+      layout: preset(2),
+      panes: [null, null, null, null],
+      focusedPane: 0,
+      drafts: {},
+      previews: {},
+      artifacts: {},
+    });
+
+    const library = "http://127.0.0.1:4800/";
+    const item = "http://127.0.0.1:4800/a/art_0123456789abc";
+
+    useStore.getState().openArtifact(library, "app:artifacts");
+    let st = useStore.getState();
+    expect(st.panes[0]).toBe(ARTIFACT_LIBRARY_PANE);
+    expect(Object.keys(st.previews)).toHaveLength(0);
+    expect(st.artifacts[ARTIFACT_LIBRARY_PANE]).toMatchObject({ url: library, libraryUrl: library, fromLibrary: true });
+
+    // Opening a specific artifact uses a separate artifact pane keyed by artifact id
+    useStore.getState().openArtifact(item, "artifact:link");
+    st = useStore.getState();
+    expect(st.panes[1]).toBe("artifact:art_0123456789abc");
+    expect(st.focusedPane).toBe(1);
+    expect(st.artifacts["artifact:art_0123456789abc"]).toMatchObject({ url: item, libraryUrl: library, fromLibrary: false });
+
+    // Re-opening the library focuses the existing library pane rather than opening a duplicate
+    useStore.getState().openArtifact(library, "app:artifacts");
+    st = useStore.getState();
+    expect(st.focusedPane).toBe(0);
+    expect(Object.keys(st.artifacts)).toHaveLength(2);
+
+    // Closing cleans up the artifact state
+    useStore.getState().closePane(1);
+    st = useStore.getState();
+    expect(st.artifacts["artifact:art_0123456789abc"]).toBeUndefined();
+
+    // Transient artifact panes are not restored across launches
+    const restored = restoreLayout({ layout: preset(2), panes: [ARTIFACT_LIBRARY_PANE, "s1"], focusedPane: 0 }, (id) => id === "s1");
+    expect(restored?.panes[0]).toBeNull();
+    expect(restored?.panes[1]).toBe("s1");
+  });
+
+  it("handles artifact bridge events for host.open, turn_started, enqueue_prompt, and prefilled drafts", () => {
+    const base = reduceEvent({}, { type: "session_created", session: { ...record, id: "s-art" } })["s-art"];
+    useStore.setState({
+      layout: preset(2),
+      panes: [null, null, null, null],
+      focusedPane: 0,
+      drafts: {},
+      previews: {},
+      artifacts: {},
+      queues: {},
+      composerInsert: null,
+      sessions: { "s-art": { ...base, historyLoaded: true } },
+    });
+
+    const url = "http://127.0.0.1:4800/a/art_0123456789abc";
+    useStore.getState().applyArtifactEvent({ kind: "open_artifact", url });
+    expect(useStore.getState().panes[0]).toBe("artifact:art_0123456789abc");
+
+    useStore.getState().applyArtifactEvent({ kind: "turn_started", session: "s-art", text: "Refine slide 2" });
+    const started = useStore.getState().sessions["s-art"];
+    expect(started.transcript.inTurn).toBe(true);
+    expect(started.transcript.items.at(-1)).toEqual({ kind: "user", text: "Refine slide 2" });
+
+    // While inTurn, enqueue_prompt appends to the session queue without sending immediately
+    useStore.getState().applyArtifactEvent({ kind: "enqueue_prompt", session: "s-art", text: "Add speaker notes" });
+    expect(useStore.getState().queues["s-art"]).toHaveLength(1);
+    expect(useStore.getState().queues["s-art"][0].text).toBe("Add speaker notes");
+
+    // newDraft with an initial prompt inserts it into the draft composer
+    useStore.getState().newDraft("Work on open-artifact://artifact/art_0123456789abc");
+    const draftId = Object.keys(useStore.getState().drafts)[0];
+    expect(draftId).toBeTruthy();
+    expect(useStore.getState().composerInsert).toMatchObject({
+      scope: draftId,
+      text: "Work on open-artifact://artifact/art_0123456789abc",
+    });
+  });
+});
+
+describe("approval modes", () => {
+  it("switches approval mode and reverts if the backend rejects", async () => {
+    const setSpy = vi.spyOn(api, "setApprovalMode").mockResolvedValueOnce();
+    const getSpy = vi.spyOn(api, "getApprovalMode").mockResolvedValue("ask");
+    try {
+      await useStore.getState().setApprovalMode("chat-1", "auto");
+      expect(setSpy).toHaveBeenCalledWith("chat-1", "auto");
+      expect(useStore.getState().approvalModes["chat-1"]).toBe("auto");
+
+      setSpy.mockRejectedValueOnce(new Error("boom"));
+      await useStore.getState().setApprovalMode("chat-1", "auto");
+      expect(getSpy).toHaveBeenCalledWith("chat-1");
+      expect(useStore.getState().approvalModes["chat-1"]).toBe("ask");
+    } finally {
+      setSpy.mockRestore();
+      getSpy.mockRestore();
+      useStore.setState({ approvalModes: {} });
+    }
+  });
+
+  it("applies approvalMode without sending raw ACP mode when starting a conversation draft", async () => {
+    const draftId = "draft:chat-mode";
+    const chatRec = { ...record, id: "chat-2", chat: true, status: "idle" as const };
+    const original = useStore.getState();
+    useStore.setState({
+      panes: [draftId, null],
+      drafts: {
+        [draftId]: { profile: "mock", repo: "", chat: true, approvalMode: "auto", worktree: false, choices: { mode: "plan" }, busy: false, error: null },
+      },
+      sessions: {},
+      approvalModes: {},
+      effort: { profiles: {}, sessions: {} },
+    });
+    const start = vi.spyOn(api, "startChat").mockResolvedValue(chatRec);
+    const sessionInfo = vi.spyOn(api, "sessionInfo").mockResolvedValue({
+      ...info(0),
+      config: [
+        {
+          id: "mode",
+          category: "mode",
+          name: "Mode",
+          current: "default",
+          choices: [
+            { value: "default", name: "Default" },
+            { value: "plan", name: "Plan" },
+          ],
+        },
+      ],
+    });
+    const setCat = vi.spyOn(api, "setByCategory").mockResolvedValue();
+    const setApproval = vi.spyOn(api, "setApprovalMode").mockResolvedValue();
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
+    try {
+      await useStore.getState().startDraft(draftId, "Let's plan");
+      expect(setCat).not.toHaveBeenCalled();
+      expect(setApproval).toHaveBeenCalledWith("chat-2", "auto");
+      expect(useStore.getState().approvalModes["chat-2"]).toBe("auto");
+    } finally {
+      start.mockRestore();
+      sessionInfo.mockRestore();
+      setCat.mockRestore();
+      setApproval.mockRestore();
+      prompt.mockRestore();
+      useStore.setState({
+        panes: original.panes,
+        drafts: original.drafts,
+        sessions: original.sessions,
+        approvalModes: original.approvalModes,
+        effort: original.effort,
+      });
     }
   });
 });

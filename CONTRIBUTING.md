@@ -32,6 +32,8 @@ cargo build -p plyfold-acp --bin plyfold-mock-agent
 
 You can also point `PLYFOLD_MOCK_AGENT` at the binary.
 
+For issue #71, the [comparison history test guide](docs/test-comparison-history.md) starts an isolated desktop build with sample records and two mock profiles.
+
 ### Your own data
 
 The app reads and writes `~/Library/Application Support/plyfold/` and the Keychain service `plyfold`, the same as a regular install. The development CLI takes `--state-dir` if you want to keep test sessions apart:

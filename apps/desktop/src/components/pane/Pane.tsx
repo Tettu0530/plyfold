@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import {
   comparePaneOf,
   gitPaneOf,
+  isArtifact,
   isCompare,
   isDraft,
   isFiles,
@@ -21,6 +22,7 @@ import {
   useIsGitFolder,
   useStore,
 } from "@/state/store";
+import { ArtifactPane } from "./ArtifactPane";
 import { ComparePane } from "./ComparePane";
 import { FilesPane } from "./FilesPane";
 import { liquidAnchor } from "../liquid/liquid";
@@ -105,6 +107,8 @@ export function Pane({ index, present }: { index: number; present: boolean }) {
         <DraftPane index={index} id={id} />
       ) : isPreview(id) ? (
         <PreviewPane index={index} id={id} />
+      ) : isArtifact(id) ? (
+        <ArtifactPane index={index} id={id} />
       ) : isGit(id) ? (
         <GitPane index={index} id={id} />
       ) : isFiles(id) ? (
@@ -123,8 +127,10 @@ function SessionPane({ index }: { index: number }) {
   const id = useStore((s) => s.panes[index]);
   const view = useStore((s) => (id ? s.sessions[id] : undefined));
   const focused = useStore((s) => s.focusedPane === index);
-  const { focusPane, closePane, sendPrompt, cancel, respondPermission, setCategory, enqueue, unqueue, sendQueuedNow, runShell } = useStore.getState();
+  const { focusPane, closePane, sendPrompt, cancel, respondPermission, setCategory, setApprovalMode, enqueue, unqueue, sendQueuedNow, runShell } =
+    useStore.getState();
   const queue = useStore((s) => (id ? s.queues[id] : undefined));
+  const approvalMode = useStore((s) => (id ? (s.approvalModes[id] ?? "ask") : "ask"));
   const [diffStat, setDiffStat] = useState<{ added: number; removed: number } | null>(null);
   const openDiff = useStore((s) => s.openDiff);
   const diffActive = useLiquidActiveAnchors().has(`diff:${id}`);
@@ -293,7 +299,6 @@ function SessionPane({ index }: { index: number }) {
 
           <ResumeBar id={id} />
           <Composer
-            noMode={!!r.chat}
             scope={id}
             agent={r.agent}
             info={(() => {
@@ -324,6 +329,9 @@ function SessionPane({ index }: { index: number }) {
             root={r.worktree_path ?? r.repo_path}
             // The running agent's list, else the last one in this session's log, else the one remembered for the profile
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? [])}
+            approvalMode={r.chat ? approvalMode : undefined}
+            approvalHint={r.chat ? (approvalMode === "auto" ? t("composer.approvalChatAutoHint") : t("composer.approvalChatAskHint")) : undefined}
+            onApprovalMode={r.chat ? (mode) => void setApprovalMode(id, mode) : undefined}
             onSet={(c, v) => void setCategory(id, c, v)}
           />
         </div>

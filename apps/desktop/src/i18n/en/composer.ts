@@ -37,4 +37,10 @@ export const composer: Record<keyof typeof source, string> = {
   slashEmpty: "No matching commands",
   modelLabel: "Model",
   effortLabel: "Effort",
+  approvalAuto: "Auto",
+  approvalAsk: "Default",
+  approvalChatAutoHint: "Auto: auto-allows web lookup, chat folder, and artifacts; asks for commands and external files",
+  approvalChatAskHint: "Default: asks for confirmation on every operation",
+  approvalSideAutoHint: "Auto: auto-allows file reads, read-only commands, and artifacts; asks for other commands (workspace edits declined)",
+  approvalSideAskHint: "Default: asks for confirmation on reads and commands too (workspace edits declined)",
 };
