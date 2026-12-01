@@ -145,7 +145,7 @@ export function ChecksBar({ checks, busy }: { checks: CompareChecks; busy: boole
     setText("");
   };
   return (
-    <div className="flex flex-col gap-2 rounded-[10px] border p-3">
+    <div className="flex flex-col gap-2 nested-surface-3 border">
       <div className="flex flex-wrap items-center gap-2">
         <ListChecks className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="text-xs font-medium">{t("compare.checks")}</span>

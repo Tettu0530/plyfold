@@ -2,7 +2,7 @@
 // (ACP available_commands_update), filtered by what follows. Picking one replaces "/query" with "/name " and keeps the
 // caret after it, ready for the command's input. After a whole command, the values its argument can take (from the
 // hint's "[a|b]" alternatives, or the session's models for /model) are offered the same way; ⇥ takes one.
-//   ↑↓ to choose, ⏎ or ⇥ to pick, esc to close. The list opens with the same liquid motion as other menus
+//   ↑↓ to choose, ⏎ or ⇥ to pick, esc to close.
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -10,8 +10,6 @@ import { useT } from "@/i18n";
 import { isImeKey } from "@/lib/keys";
 import type { SlashCommand } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { liquidAnchor } from "../liquid/liquid";
-import { useLiquidMenu } from "../liquid/stage";
 import { Keys } from "../Keys";
 
 /** The "/query" being typed, when it is the whole text before the caret, or null */
@@ -130,12 +128,9 @@ interface Options {
   setText: (t: string) => void;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Element the list rises from (the composer box) */
-  boxRef: React.RefObject<HTMLElement | null>;
-  /** Unique name for the liquid animation (per pane) */
-  scope: string;
 }
 
-export function useSlash({ commands, models = [], text, setText, textRef, boxRef, scope }: Options) {
+export function useSlash({ commands, models = [], text, setText, textRef }: Options) {
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   // A list closed with esc stays closed until the text no longer starts a command
@@ -154,18 +149,6 @@ export function useSlash({ commands, models = [], text, setText, textRef, boxRef
   }, [arg, models]);
   const open = !dismissed && !hidden && ((!!token && commands.length > 0) || values.length > 0);
 
-  const anchor = `${scope}:slash`;
-  const menu = useLiquidMenu(`menu:${anchor}`, anchor);
-  useEffect(() => {
-    liquidAnchor(anchor)(boxRef.current);
-    return () => liquidAnchor(anchor)(null);
-  }, [anchor, boxRef]);
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (open !== wasOpen.current) menu.onOpenChange(open);
-    wasOpen.current = open;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
   const key = token ? `c:${token.query}` : arg ? `a:${arg.command.name}:${arg.index}:${arg.query}` : "";
   useEffect(() => {
     if (!key) setDismissed(false);
@@ -177,7 +160,7 @@ export function useSlash({ commands, models = [], text, setText, textRef, boxRef
     requestAnimationFrame(() => {
       const el = textRef.current;
       if (!el) return;
-      el.focus();
+      el.focus({ preventScroll: true });
       el.setSelectionRange(next.caret, next.caret);
       setCaret(next.caret);
     });
@@ -232,7 +215,6 @@ export function useSlash({ commands, models = [], text, setText, textRef, boxRef
     onKeyDown,
     syncCaret,
     caret,
-    menu,
     dismiss: () => setHidden(true),
     /** Esc: closed until the text no longer starts a command */
     escape: () => setDismissed(true),
@@ -252,8 +234,7 @@ export function SlashMenu({ m, boxRef }: { m: SlashState; boxRef: React.RefObjec
     <Popover open={m.open} onOpenChange={(o) => !o && m.dismiss()}>
       <PopoverAnchor virtualRef={boxRef as React.RefObject<HTMLElement>} />
       <PopoverContent
-        ref={m.menu.ref as React.Ref<HTMLDivElement>}
-        style={m.menu.style}
+        inset="compact"
         side="top"
         align="start"
         sideOffset={6}
@@ -261,7 +242,7 @@ export function SlashMenu({ m, boxRef }: { m: SlashState; boxRef: React.RefObjec
         // Keep typing in the composer while the list is open
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
-        className={cn("z-[58] flex w-[min(32rem,var(--radix-popper-anchor-width))] flex-col p-1.5", m.menu.moving && "opacity-0")}
+        className={cn("z-[58] flex w-[min(32rem,var(--radix-popper-anchor-width))] flex-col")}
       >
         <div className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
           {m.argOf ? t("composer.slashArgLabel", { command: `/${m.argOf.name}` }) : t("composer.slashLabel")}

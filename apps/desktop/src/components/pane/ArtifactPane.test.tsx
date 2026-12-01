@@ -6,7 +6,7 @@ import { ARTIFACT_LIBRARY_PANE } from "@/state/store";
 import { ArtifactPaneView, buildHostHello, isArtifactEditorUrl, parseArtifactMessage, withPlyfoldParam } from "./ArtifactPane";
 
 describe("ArtifactPane", () => {
-  it("renders a unified h-9 header for both library and artifact detail views", () => {
+  it("renders the page for both library and detail views, with its actions left to the tab strip", () => {
     const libraryUrl = "http://127.0.0.1:4800/";
     const editorUrl = "http://127.0.0.1:4800/a/art_0123456789abc";
     const lang = currentLang();
@@ -15,9 +15,6 @@ describe("ArtifactPane", () => {
     const libraryHtml = renderToStaticMarkup(
       <ArtifactPaneView index={0} id={ARTIFACT_LIBRARY_PANE} page={{ url: libraryUrl, libraryUrl, fromLibrary: true, anchor: "app:artifacts" }} focused />,
     );
-    expect(libraryHtml).toContain('data-artifact-header="library"');
-    expect(libraryHtml).not.toContain('data-artifact-header="detail"');
-    expect(libraryHtml).not.toContain('data-artifact-header="floating"');
     expect(libraryHtml).not.toContain("<input");
     expect(libraryHtml).toContain(`src="${escapeHtml(withPlyfoldParam(libraryUrl, lang))}"`);
 
@@ -29,9 +26,7 @@ describe("ArtifactPane", () => {
         focused={false}
       />,
     );
-    expect(editorHtml).toContain('data-artifact-header="detail"');
-    expect(editorHtml).not.toContain('data-artifact-header="library"');
-    expect(editorHtml).not.toContain('data-artifact-header="floating"');
+    expect(editorHtml).not.toContain("<input");
     expect(editorHtml).toContain(`src="${escapeHtml(withPlyfoldParam(editorUrl, lang))}"`);
   });
 

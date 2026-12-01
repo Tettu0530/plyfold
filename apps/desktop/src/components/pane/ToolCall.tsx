@@ -1,6 +1,5 @@
 // A tool call in the transcript. Click the row to reveal the command and its result (progressive disclosure)
 import { Activity, Check, ChevronRight, CircleX, FileText, Globe, Pencil, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useMemo, useState } from "react";
 
 import { useT } from "@/i18n";
@@ -10,7 +9,6 @@ import { lineDiff } from "@/lib/lineDiff";
 import { cn } from "@/lib/utils";
 import type { BackgroundTaskResult, DiffPreview, ToolCall } from "@/state/transcript";
 import { Marked } from "./Marked";
-import { smooth, snappy } from "../motion";
 import { Unified } from "../PatchLines";
 import { Spinner, taskOutcomePresentation } from "../icons";
 import { fetchedUrl, isWebSearch, parseSearchHits, type SearchHit } from "@/lib/web";
@@ -276,25 +274,21 @@ function ToolDisclosure({
         </span>
         <span className="flex shrink-0">{status}</span>
         {onToggle && (
-          <motion.span animate={{ rotate: open ? 90 : 0 }} transition={snappy} className="flex text-muted-foreground">
+          <span style={{ rotate: `${open ? 90 : 0}deg` }} className="flex text-muted-foreground">
             <ChevronRight className="size-3.5" aria-hidden />
-          </motion.span>
+          </span>
         )}
       </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            key="detail"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={smooth}
-            className="overflow-hidden"
-          >
-            {children}
-          </motion.div>
-        )}
-      </AnimatePresence>
+
+      {open && (
+        <div
+          key="detail"
+
+          className="overflow-hidden"
+        >
+          {children}
+        </div>
+      )}
     </>
   );
 }
@@ -397,9 +391,9 @@ export function DiffBlock({ d }: { d: DiffPreview }) {
         onClick={() => setOpen(!open)}
         className="flex h-8 w-full items-center gap-2 px-3 text-left hover:bg-accent/50"
       >
-        <motion.span animate={{ rotate: open ? 90 : 0 }} transition={snappy} className="flex text-muted-foreground">
+        <span style={{ rotate: `${open ? 90 : 0}deg` }} className="flex text-muted-foreground">
           <ChevronRight className="size-3.5" aria-hidden />
-        </motion.span>
+        </span>
         <span className="min-w-0 grow truncate font-mono text-xs" title={d.path}>
           {shortPath(d.path)}
         </span>
@@ -408,22 +402,18 @@ export function DiffBlock({ d }: { d: DiffPreview }) {
           <span className="text-working">+{diff.added}</span> <span className="text-error">−{diff.removed}</span>
         </span>
       </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            key="lines"
-            initial={{ height: 0 }}
-            animate={{ height: "auto" }}
-            exit={{ height: 0 }}
-            transition={smooth}
-            className="overflow-hidden border-t"
-          >
-            <div className="max-h-72 overflow-auto py-1 font-mono text-xs leading-5 select-text">
-              <Unified lines={diff.lines} />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+
+      {open && (
+        <div
+          key="lines"
+
+          className="overflow-hidden border-t"
+        >
+          <div className="max-h-72 overflow-auto py-1 font-mono text-xs leading-5 select-text">
+            <Unified lines={diff.lines} />
+          </div>
+        </div>
+      )}
     </figure>
   );
 }

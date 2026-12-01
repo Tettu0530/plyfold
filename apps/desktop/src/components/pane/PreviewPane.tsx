@@ -13,15 +13,15 @@ import { useStore } from "@/state/store";
 import { useFoundUrls, useSessionPorts } from "../BrowserButton";
 import { startDrag } from "./dnd";
 import { BrowserView } from "./BrowserView";
-import { PaneMenu, paneHeadAnchor } from "./PaneMenu";
+import { PaneMenu } from "./PaneMenu";
 
 /** After this long without a load event, suggest opening the page in a browser */
 const SLOW_MS = 8000;
 
-export function PreviewPane({ index, id }: { index: number; id: string }) {
+export function PreviewPane({ index, id, active }: { index: number; id: string; active: boolean }) {
   const t = useT();
   const page = useStore((s) => s.previews[id]);
-  const { closePane, focusPane, setPreviewUrl } = useStore.getState();
+  const { closeTab, focusPane, setPreviewUrl } = useStore.getState();
   const [draft, setDraft] = useState(page?.url ?? "");
   // The example in the address bar: the port of the session in focus, when it has one
   const port = useSessionPorts()[0]
@@ -101,7 +101,6 @@ export function PreviewPane({ index, id }: { index: number; id: string }) {
       {/* Right-click: split, even out, close */}
       <PaneMenu slot={index}>
         <div
-          ref={paneHeadAnchor(index)}
           onPointerDown={(e) => startDrag(e, () => ({ kind: "pane", slot: index, title: url }))}
           className="flex h-9 shrink-0 cursor-grab items-center gap-1.5 border-b pr-1.5 pl-3"
         >
@@ -178,7 +177,7 @@ export function PreviewPane({ index, id }: { index: number; id: string }) {
           >
             <ExternalLink className="size-3.5" aria-hidden />
           </button>
-          <button type="button" aria-label={t("common.close")} onClick={() => closePane(index)} className={ICON}>
+          <button type="button" aria-label={t("common.close")} onClick={() => closeTab(index, id)} className={ICON}>
             <X className="size-3.5" aria-hidden />
           </button>
         </div>
@@ -190,7 +189,7 @@ export function PreviewPane({ index, id }: { index: number; id: string }) {
           {/* The page itself is drawn by the native view; what is told about a slow load goes here, above it */}
           {slow && !loaded && <p className="m-0 shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">{t("pane.previewSlowNative")}</p>}
           <div className="relative min-h-0 grow">
-            <BrowserView label={label} url={url} nonce={nonce} current={current} />
+            <BrowserView label={label} url={url} nonce={nonce} current={current} active={active} />
           </div>
         </>
       ) : (

@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "./ui-tokens.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -41,18 +42,18 @@
   --card-foreground: #fafafa;
   --popover: #171717;
   --popover-foreground: #fafafa;
-  --primary: #e5e5e5;
-  --primary-foreground: #171717;
+  --primary: var(--plyfold-primary);
+  --primary-foreground: var(--plyfold-primary-foreground);
   --secondary: #262626;
   --secondary-foreground: #fafafa;
   --muted: #262626;
   --muted-foreground: #a1a1a1;
-  --accent: #262626;
+  --accent: var(--plyfold-hover);
   --accent-foreground: #fafafa;
   --destructive: #f87171;
   --border: rgb(255 255 255 / 0.1);
   --input: rgb(255 255 255 / 0.15);
-  --ring: #737373;
+  --ring: var(--plyfold-focus);
   /* A slash command recognised in the composer (the one non-state color: it tells you the line runs a command) */
   --command: #60a5fa;
   --sidebar: #171717;
@@ -70,7 +71,7 @@
   --font-sans: "Geist Variable", var(--font-cjk), system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, var(--font-cjk), monospace;
   --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-md: var(--plyfold-control-radius);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 2px);
   --color-background: var(--background);
@@ -105,6 +106,17 @@
   --text-lg: 16px;
 }
 
+/* The two corner arcs share a center when their radii differ by the inset. */
+@utility nested-radius {
+  border-radius: calc(var(--nested-inner-radius, var(--plyfold-control-radius)) + var(--nested-padding) + var(--nested-border, var(--plyfold-border-width)));
+}
+
+@utility nested-surface-* {
+  --nested-padding: --spacing(--value(number));
+  padding: var(--nested-padding);
+  @apply nested-radius;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -130,6 +142,58 @@
   }
   .tabular {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  .pane-tab-strip {
+    @apply flex h-8 min-w-0 shrink-0 items-stretch border-b bg-card;
+  }
+
+  .pane-tab-list {
+    @apply flex min-w-0 items-stretch overflow-x-auto overflow-y-hidden;
+    scrollbar-width: none;
+  }
+
+  .pane-tab {
+    @apply flex min-w-0 shrink-0 items-center border-r text-muted-foreground;
+
+    &:hover {
+      @apply bg-accent text-foreground;
+    }
+
+    &[data-selected="true"] {
+      @apply bg-background text-foreground;
+      box-shadow: inset 0 1px var(--muted-foreground);
+    }
+  }
+
+  .pane-tab-label {
+    @apply flex h-full min-w-0 items-center gap-1.5 px-2 text-xs;
+  }
+
+  .pane-tab-close,
+  .pane-tab-add {
+    @apply flex h-full shrink-0 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground;
+  }
+
+  .pane-tab-close {
+    @apply w-6;
+  }
+
+  .pane-tab-add {
+    @apply w-8;
+  }
+
+  .pane-tab-label:focus-visible,
+  .pane-tab-close:focus-visible,
+  .pane-tab-add:focus-visible {
+    outline: 1px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  .pane-tab:not([data-selected="true"]):not(:hover) > .pane-tab-close:not(:focus-visible) {
+    @apply opacity-0;
   }
 }
 

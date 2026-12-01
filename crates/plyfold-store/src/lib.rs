@@ -153,6 +153,18 @@ pub enum EventKind {
     Status,
     /// Plyfold's own notes (launch, errors, stall detection, ...)
     Note,
+    /// A note about something that went well (a commit, a merge, ...)
+    NoteSuccess,
+    /// A note about something that did not work, or may not have
+    NoteWarning,
+    /// A note about a failure
+    NoteError,
+    /// Notes about git work Plyfold did for the session (each succeeded)
+    NoteCommit,
+    NoteMerge,
+    NotePush,
+    NotePull,
+    NotePullRequest,
 }
 
 impl EventKind {
@@ -164,6 +176,14 @@ impl EventKind {
             Self::ForkOut => "fork_out",
             Self::Status => "status",
             Self::Note => "note",
+            Self::NoteSuccess => "note_success",
+            Self::NoteWarning => "note_warning",
+            Self::NoteError => "note_error",
+            Self::NoteCommit => "note_commit",
+            Self::NoteMerge => "note_merge",
+            Self::NotePush => "note_push",
+            Self::NotePull => "note_pull",
+            Self::NotePullRequest => "note_pull_request",
         }
     }
     fn parse(s: &str) -> Self {
@@ -173,6 +193,14 @@ impl EventKind {
             "fork_in" => Self::ForkIn,
             "fork_out" => Self::ForkOut,
             "status" => Self::Status,
+            "note_success" => Self::NoteSuccess,
+            "note_warning" => Self::NoteWarning,
+            "note_error" => Self::NoteError,
+            "note_commit" => Self::NoteCommit,
+            "note_merge" => Self::NoteMerge,
+            "note_push" => Self::NotePush,
+            "note_pull" => Self::NotePull,
+            "note_pull_request" => Self::NotePullRequest,
             _ => Self::Note,
         }
     }

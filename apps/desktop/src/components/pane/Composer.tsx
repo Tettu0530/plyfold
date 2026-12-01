@@ -1,5 +1,5 @@
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ArrowUp, CornerDownRight, Hand, ListOrdered, ListPlus, Minimize2, Paperclip, Pencil, Repeat, Square, Terminal, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -9,11 +9,7 @@ import type { ApprovalMode, Category, ConfigOption, SessionInfo, SlashCommand } 
 import { cn } from "@/lib/utils";
 import { isDangerMode, ModeIcon, modeLabel } from "../icons";
 import { Keys } from "../Keys";
-import { SplitFlap } from "../SplitFlap";
-import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON } from "./chip";
-import { smooth } from "../motion";
-import { liquidAnchor } from "../liquid/liquid";
-import { useLiquidActiveAnchors, useLiquidMenu } from "../liquid/stage";
+import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS } from "./chip";
 import type { Attached } from "@/lib/attachments";
 import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, removeMention, useMention } from "./Mention";
@@ -39,22 +35,7 @@ function modeChoices(info: SessionInfo | null): string[] {
 }
 
 /** Context usage. Click to show the breakdown */
-function ContextMeter({
-  info,
-  pct,
-  scope,
-  onCompact,
-  compactDisabled,
-}: {
-  info: SessionInfo;
-  pct: number;
-  scope: string;
-  onCompact?: () => void;
-  compactDisabled?: boolean;
-}) {
-  const anchor = `${scope}:ctx`;
-  const menu = useLiquidMenu(`menu:${anchor}`, anchor);
-  const raised = useLiquidActiveAnchors().has(anchor);
+function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: SessionInfo; pct: number; onCompact?: () => void; compactDisabled?: boolean }) {
   const t = useT();
   const total = info.total;
   const rows: [string, string][] = [
@@ -64,15 +45,13 @@ function ContextMeter({
     [t("composer.costTotal"), info.cost ? money(info.cost.amount, info.cost.currency) : "—"],
   ];
   return (
-    <Popover onOpenChange={menu.onOpenChange}>
+    <Popover>
       <PopoverTrigger asChild>
         <button
-          ref={liquidAnchor(anchor)}
           type="button"
           aria-label={t("composer.contextDetails")}
           className={cn(
             "relative flex h-6 items-center gap-1.5 rounded-md px-1.5 font-mono text-muted-foreground tabular hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
-            raised && "z-[57]",
           )}
         >
           <span
@@ -83,18 +62,12 @@ function ContextMeter({
             aria-valuemax={100}
             className="h-1 w-10 overflow-hidden rounded-sm bg-muted"
           >
-            <motion.span className="block h-full bg-foreground" animate={{ width: `${pct}%` }} transition={smooth} />
+            <span className="block h-full bg-foreground" style={{ width: `${pct}%` }} />
           </span>
           {pct}%
         </button>
       </PopoverTrigger>
-      <PopoverContent
-        ref={menu.ref as React.Ref<HTMLDivElement>}
-        style={menu.style}
-        side="top"
-        align="end"
-        className={cn("z-[58] flex w-60 flex-col gap-2 p-3 text-xs", menu.moving && "opacity-0")}
-      >
+      <PopoverContent inset="normal" side="top" align="end" className={cn("z-[58] flex w-60 flex-col gap-2 text-xs")}>
         <div className="flex items-baseline justify-between">
           <span className="font-medium">{t("composer.context")}</span>
           <span className="font-mono tabular">
@@ -102,7 +75,7 @@ function ContextMeter({
           </span>
         </div>
         <span className="block h-1.5 overflow-hidden rounded-full bg-muted">
-          <motion.span className="block h-full bg-foreground" initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={smooth} />
+          <span className="block h-full bg-foreground" style={{ width: `${pct}%` }} />
         </span>
         <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 font-mono tabular">
           {rows.map(([k, v]) => (
@@ -139,7 +112,6 @@ export function ControlRow({
   info,
   onSet,
   empty,
-  scope,
   noPickers = false,
   noMode = false,
   showContext = true,
@@ -154,8 +126,6 @@ export function ControlRow({
   onSet: (c: Category, v: string) => void;
   /** Text shown while the config options are not known yet */
   empty?: string;
-  /** Per-pane name for the separation animation's origin (session or draft id) */
-  scope: string;
   /** No model, effort or mode pickers (the side chat), only the context meter */
   noPickers?: boolean;
   /** No mode picker */
@@ -170,8 +140,7 @@ export function ControlRow({
   onApprovalMode?: (mode: ApprovalMode) => void;
 }) {
   const t = useT();
-  const raised = useLiquidActiveAnchors();
-  const modeMenu = useLiquidMenu(`menu:${scope}:mode`, `${scope}:mode`);
+
   // The side chat keeps the main session's model and effort: changing them would drop the prompt cache it shares
   const model = noPickers ? null : option(info, "model");
   const effort = noPickers ? null : option(info, "thought_level");
@@ -186,45 +155,28 @@ export function ControlRow({
   return (
     <div data-composer-controls className="flex items-center gap-0.5 text-xs">
       {/* Model and effort: one chip, one menu (effort in a submenu) */}
-      <ModelMenu scope={scope} agent={agent} model={model} effort={effort} onSet={onSet} />
+      <ModelMenu agent={agent} model={model} effort={effort} onSet={onSet} />
       {/* Mode: agent modes in coding sessions, or Ask / Auto in everyday conversations and side chats; ⇧⇥ cycles through them */}
       {modes.length > 0 && (
-        <Select
-          value={mode ?? undefined}
-          onValueChange={(v) => (approvalOnly ? onApprovalMode(v as ApprovalMode) : onSet("mode", v))}
-          onOpenChange={modeMenu.onOpenChange}
-        >
-          <SelectTrigger
-            ref={liquidAnchor(`${scope}:mode`)}
-            aria-label={t("composer.switchMode", { mode: renderModeLabel(mode) })}
-            title={approvalOnly ? approvalHint : undefined}
-            className={cn(
-              CHIP_TRIGGER,
-              "relative gap-1.5 border",
-              !approvalOnly && isDangerMode(mode) ? "border-error/40 text-error" : "border-border",
-              raised.has(`${scope}:mode`) && "z-[57]",
+        <Select value={mode ?? undefined} onValueChange={(v) => (approvalOnly ? onApprovalMode(v as ApprovalMode) : onSet("mode", v))}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <SelectTrigger
+                aria-label={t("composer.switchMode", { mode: renderModeLabel(mode) })}
+                className={cn(CHIP_TRIGGER, "relative gap-1.5 border", !approvalOnly && isDangerMode(mode) ? "border-error/40 text-error" : "border-border")}
+              >
+                {renderModeIcon(mode)}
+                {renderModeLabel(mode)}
+                <Keys keys={["shift", "tab"]} />
+              </SelectTrigger>
+            </TooltipTrigger>
+            {approvalOnly && approvalHint && (
+              <TooltipContent side="top" sideOffset={6} className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))] text-pretty">
+                {approvalHint}
+              </TooltipContent>
             )}
-          >
-            <SplitFlap
-              value={mode ?? ""}
-              render={(m) => (
-                <>
-                  {renderModeIcon(m || null)}
-                  {renderModeLabel(m || null)}
-                </>
-              )}
-            />
-            <Keys keys={["shift", "tab"]} />
-          </SelectTrigger>
-          <SelectContent
-            ref={modeMenu.ref as React.Ref<HTMLDivElement>}
-            style={modeMenu.style}
-            position="popper"
-            side="top"
-            align="start"
-            sideOffset={6}
-            className={cn("z-[58]", modeMenu.moving && "opacity-0")}
-          >
+          </Tooltip>
+          <SelectContent position="popper" side="top" align="start" sideOffset={6} className={cn("z-[58]")}>
             {modes.map((m) => (
               <SelectItem key={m} value={m} className={cn(!approvalOnly && isDangerMode(m) && "text-error")}>
                 <span className="flex items-center gap-1.5">
@@ -238,7 +190,7 @@ export function ControlRow({
       )}
       {empty && !model && !effort && modes.length === 0 && <span className="px-1.5 text-muted-foreground">{empty}</span>}
       <span className="grow" />
-      {showContext && ctxPct != null && info && <ContextMeter info={info} pct={ctxPct} scope={scope} onCompact={onCompact} compactDisabled={compactDisabled} />}
+      {showContext && ctxPct != null && info && <ContextMeter info={info} pct={ctxPct} onCompact={onCompact} compactDisabled={compactDisabled} />}
     </div>
   );
 }
@@ -261,91 +213,81 @@ function QueueList({
   const { editQueued, saveQueued } = useStore.getState();
   const held = items[0]?.editing;
   return (
-    <AnimatePresence initial={false}>
-      {items.length > 0 && (
-        <motion.div
-          key="queue"
-          data-composer-queue
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: "auto", opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
-          transition={smooth}
-          className="overflow-hidden"
-        >
-          <div className="mb-2 flex flex-col gap-2 rounded-xl border bg-card/60 p-2.5">
-            <div className="flex items-center gap-1.5 px-0.5 text-xs text-muted-foreground">
-              <ListOrdered className="size-3.5" aria-hidden />
-              {held ? t("composer.queueHeldWhileEditing") : busy ? t("composer.queueSendAfterTurn") : t("composer.queueUnsent")}
-              <span className="font-mono tabular">{items.length}</span>
-            </div>
-            <AnimatePresence initial={false}>
-              {items.map((q) => (
-                <motion.div
-                  key={q.key}
-                  layout="position"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={smooth}
-                  className={cn("flex flex-col gap-2 rounded-lg border bg-background px-3 py-2", q.editing && "outline outline-ring")}
-                >
-                  <div className="flex items-start gap-2">
-                    <CornerDownRight className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    {q.editing ? (
-                      <QueueEdit initial={q.text} onSave={(text) => saveQueued(scope, q.key, text)} onCancel={() => editQueued(scope, q.key, false)} />
-                    ) : (
-                      <span
-                        className="line-clamp-4 min-w-0 grow cursor-text leading-relaxed whitespace-pre-wrap select-text"
-                        title={t("composer.editQueued")}
-                        onDoubleClick={() => editQueued(scope, q.key, true)}
-                      >
-                        {q.text || q.attachments.map((a) => a.preview.name).join(" ")}
-                      </span>
-                    )}
-                  </div>
-                  {!q.editing && (
-                    <div className="flex items-center gap-1 text-xs">
-                      {q.attachments.length > 0 && (
-                        <span className="mr-1 flex items-center gap-1 text-muted-foreground">
-                          <Paperclip className="size-3" aria-hidden />
-                          {t("composer.attachmentsCount", { count: q.attachments.length })}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onSendNow(q.key)}
-                        disabled={q.now}
-                        title={busy ? t("composer.sendNowInterruptHint") : undefined}
-                        className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-foreground hover:bg-accent disabled:opacity-50"
-                      >
-                        <ArrowUp className="size-3" aria-hidden />
-                        {busy ? t("composer.sendNowInterrupt") : t("composer.sendNow")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => editQueued(scope, q.key, true)}
-                        className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      >
-                        <Pencil className="size-3" aria-hidden />
-                        {t("composer.editQueued")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRemove(q.key)}
-                        className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      >
-                        <X className="size-3" aria-hidden />
-                        {t("composer.removeFromQueue")}
-                      </button>
-                    </div>
-                  )}
-                </motion.div>
-              ))}
-            </AnimatePresence>
+    items.length > 0 && (
+      <div
+        key="queue"
+        data-composer-queue
+
+        className="overflow-hidden"
+      >
+        <div className="mb-2 flex flex-col gap-2 nested-surface-2.5 border bg-card/60">
+          <div className="flex items-center gap-1.5 px-0.5 text-xs text-muted-foreground">
+            <ListOrdered className="size-3.5" aria-hidden />
+            {held ? t("composer.queueHeldWhileEditing") : busy ? t("composer.queueSendAfterTurn") : t("composer.queueUnsent")}
+            <span className="font-mono tabular">{items.length}</span>
           </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+
+          {items.map((q) => (
+            <div
+              key={q.key}
+
+              className={cn("flex flex-col gap-2 rounded-lg border bg-background px-3 py-2", q.editing && "outline outline-ring")}
+            >
+              <div className="flex items-start gap-2">
+                <CornerDownRight className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                {q.editing ? (
+                  <QueueEdit initial={q.text} onSave={(text) => saveQueued(scope, q.key, text)} onCancel={() => editQueued(scope, q.key, false)} />
+                ) : (
+                  <span
+                    className="line-clamp-4 min-w-0 grow cursor-text leading-relaxed whitespace-pre-wrap select-text"
+                    title={t("composer.editQueued")}
+                    onDoubleClick={() => editQueued(scope, q.key, true)}
+                  >
+                    {q.text || q.attachments.map((a) => a.preview.name).join(" ")}
+                  </span>
+                )}
+              </div>
+              {!q.editing && (
+                <div className="flex items-center gap-1 text-xs">
+                  {q.attachments.length > 0 && (
+                    <span className="mr-1 flex items-center gap-1 text-muted-foreground">
+                      <Paperclip className="size-3" aria-hidden />
+                      {t("composer.attachmentsCount", { count: q.attachments.length })}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSendNow(q.key)}
+                    disabled={q.now}
+                    title={busy ? t("composer.sendNowInterruptHint") : undefined}
+                    className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-foreground hover:bg-accent disabled:opacity-50"
+                  >
+                    <ArrowUp className="size-3" aria-hidden />
+                    {busy ? t("composer.sendNowInterrupt") : t("composer.sendNow")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => editQueued(scope, q.key, true)}
+                    className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <Pencil className="size-3" aria-hidden />
+                    {t("composer.editQueued")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRemove(q.key)}
+                    className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3" aria-hidden />
+                    {t("composer.removeFromQueue")}
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    )
   );
 }
 
@@ -409,7 +351,7 @@ function CommandLayer({
     if (ref.current && textRef.current) ref.current.scrollTop = textRef.current.scrollTop;
   });
   return (
-    <div ref={ref} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden py-1 text-sm leading-relaxed break-words whitespace-pre-wrap">
+    <div ref={ref} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden break-words whitespace-pre-wrap", COMPOSER_TEXT_METRICS)}>
       <span className="text-command">{text.slice(0, head)}</span>
       {text.slice(head)}
       {ghost && <span className="text-muted-foreground">{ghost}</span>}
@@ -476,12 +418,12 @@ export function Composer({
   const att = useAttachments({ scope: scope, onMentionRemoved: (path) => setText((cur) => removeMention(cur, path)) });
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const textRef = useAutoGrow(text);
-  const mention = useMention({ root, text: shellMode ? "" : text, setText, textRef, boxRef: att.boxRef, scope, onPick: (h) => att.addMention(h.abs, h.path) });
+  const mention = useMention({ root, text: shellMode ? "" : text, setText, textRef, onPick: (h) => att.addMention(h.abs, h.path) });
   // "/" at the start lists the agent's slash commands
   const cmds = commands ?? info?.commands ?? [];
   const supportsCompaction = cmds.some((command) => command.name === "compact");
   const models = option(info, "model")?.choices.map((c) => c.value) ?? [];
-  const slash = useSlash({ commands: cmds, models, text: shellMode ? "" : text, setText, textRef, boxRef: att.boxRef, scope });
+  const slash = useSlash({ commands: cmds, models, text: shellMode ? "" : text, setText, textRef });
   // A whole command at the start is shown in blue, and its input hint faintly after "/name " (see CommandLayer)
   const command = shellMode ? null : commandAt(text, cmds);
   // In shell mode the command's name is coloured the same way
@@ -496,7 +438,7 @@ export function Composer({
   useEffect(() => {
     if (!insert) return;
     if (insert.text) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${insert.text}` : insert.text));
-    textRef.current?.focus();
+    textRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
   const canSend = !disabled && (shellMode ? !!text.trim() : !!text.trim() || att.items.length > 0);
@@ -522,7 +464,6 @@ export function Composer({
     <div data-session-composer className="flex shrink-0 flex-col gap-1 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-3">
       <QueueList scope={scope} items={queue} busy={busy} onRemove={(k) => onUnqueue?.(k)} onSendNow={(key) => onSendQueued?.(key)} />
       <ControlRow
-        scope={scope}
         agent={agent}
         info={info}
         onSet={onSet}
@@ -546,7 +487,7 @@ export function Composer({
               title={t("composer.shellModeHint")}
               onClick={() => {
                 setShell(false);
-                textRef.current?.focus();
+                textRef.current?.focus({ preventScroll: true });
               }}
               className="flex h-7 shrink-0 items-center gap-1 rounded-lg px-1.5 text-xs text-command hover:bg-accent"
             >
@@ -605,7 +546,8 @@ export function Composer({
               if (layer) layer.scrollTop = e.currentTarget.scrollTop;
             }}
             className={cn(
-              "relative min-h-0 w-full grow resize-none bg-transparent py-1 text-sm leading-relaxed outline-none placeholder:text-muted-foreground",
+              "relative min-h-0 w-full grow resize-none bg-transparent outline-none placeholder:text-muted-foreground",
+              COMPOSER_TEXT_METRICS,
               // The layer behind draws the text while a command is recognised; the caret and selection stay here
               (command || shellMode) && "text-transparent caret-foreground",
             )}

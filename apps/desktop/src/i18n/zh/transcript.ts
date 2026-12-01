@@ -10,7 +10,6 @@ export const transcript: Record<keyof typeof source, string> = {
   elapsed: "耗时",
   stopped: "已停止",
   interrupted: "已中断",
-  endedAt: "完成时间",
   thought: "思考内容",
   empty: "没有消息",
   plan: "计划",

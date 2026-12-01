@@ -10,7 +10,6 @@ export const transcript: Record<keyof typeof source, string> = {
   elapsed: "Time taken",
   stopped: "Stopped",
   interrupted: "Interrupted",
-  endedAt: "Finished at",
   thought: "Thoughts",
   empty: "No messages",
   plan: "Plan",

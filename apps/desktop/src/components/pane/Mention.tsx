@@ -1,6 +1,6 @@
 // @-mentions in the composer search the workspace or resolve a path directly. Picking a result
 // inserts the mention and attaches the file as an ACP resource_link.
-//   ↑↓ to choose, ⏎ or ⇥ to pick, esc to close. The list opens with the same liquid motion as other menus
+//   ↑↓ to choose, ⏎ or ⇥ to pick, esc to close.
 import { FileText, Folder } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -10,8 +10,6 @@ import { api, inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
 import type { FileHit } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { liquidAnchor } from "../liquid/liquid";
-import { useLiquidMenu } from "../liquid/stage";
 
 /** The "@query" being typed right before the caret, or null */
 export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
@@ -65,13 +63,10 @@ interface Options {
   setText: (t: string) => void;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Element the list rises from (the composer box) */
-  boxRef: React.RefObject<HTMLElement | null>;
-  /** Unique name for the liquid animation (per pane) */
-  scope: string;
   onPick: (hit: FileHit) => void;
 }
 
-export function useMention({ root, text, setText, textRef, boxRef, scope, onPick }: Options) {
+export function useMention({ root, text, setText, textRef, onPick }: Options) {
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<{ root: string | null; query: string; hits: FileHit[] } | null>(null);
   const [active, setActive] = useState(0);
@@ -87,21 +82,6 @@ export function useMention({ root, text, setText, textRef, boxRef, scope, onPick
   const current = result?.query === query && result.root === root ? result : null;
   const hits = current?.hits ?? [];
   const loaded = !inTauri || current !== null;
-
-  // The composer box is the origin of the liquid animation
-  const anchor = `${scope}:mention`;
-  const menu = useLiquidMenu(`menu:${anchor}`, anchor);
-  useEffect(() => {
-    const el = boxRef.current;
-    liquidAnchor(anchor)(el);
-    return () => liquidAnchor(anchor)(null);
-  }, [anchor, boxRef]);
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (open !== wasOpen.current) menu.onOpenChange(open);
-    wasOpen.current = open;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
 
   // Search while the token changes (a short delay so fast typing doesn't queue many searches)
   useEffect(() => {
@@ -138,7 +118,7 @@ export function useMention({ root, text, setText, textRef, boxRef, scope, onPick
     requestAnimationFrame(() => {
       const el = textRef.current;
       if (!el) return;
-      el.focus();
+      el.focus({ preventScroll: true });
       el.setSelectionRange(next.caret, next.caret);
       setCaret(next.caret);
     });
@@ -185,7 +165,6 @@ export function useMention({ root, text, setText, textRef, boxRef, scope, onPick
     pick,
     onKeyDown,
     syncCaret,
-    menu,
     dismiss: () => setHidden(true),
     /** Esc: closed for this token until a different one is started */
     escape: () => token && setDismissed(token.start),
@@ -209,8 +188,7 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
     <Popover open={m.open} onOpenChange={(o) => !o && m.dismiss()}>
       <PopoverAnchor virtualRef={boxRef as React.RefObject<HTMLElement>} />
       <PopoverContent
-        ref={m.menu.ref as React.Ref<HTMLDivElement>}
-        style={m.menu.style}
+        inset="compact"
         side="top"
         align="start"
         sideOffset={6}
@@ -218,7 +196,7 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
         // Keep typing in the composer while the list is open
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
-        className={cn("z-[58] flex w-[min(28rem,var(--radix-popper-anchor-width))] flex-col p-1.5", m.menu.moving && "opacity-0")}
+        className={cn("z-[58] flex w-[min(28rem,var(--radix-popper-anchor-width))] flex-col")}
       >
         <div className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">{t("composer.mentionLabel")}</div>
         <div ref={listRef} role="listbox" aria-label={t("composer.mentionLabel")} className="max-h-64 overflow-y-auto">

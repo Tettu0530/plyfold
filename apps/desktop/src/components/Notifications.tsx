@@ -1,4 +1,4 @@
-import { Bell, type LucideIcon } from "lucide-react";
+import { Bell, Check, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -6,11 +6,9 @@ import { useT, type MessageKey } from "@/i18n";
 import { age } from "@/lib/format";
 import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useStore, visibleSessions, isListed } from "@/state/store";
+import { useStore, visibleSessions, isListed, type NotificationReadTarget } from "@/state/store";
 import { isBackgroundTaskOutcome } from "@/state/transcript";
 import { StatusIcon, taskOutcomePresentation } from "./icons";
-import { liquidAnchor } from "./liquid/liquid";
-import { useLiquidActiveAnchors, useLiquidMenu } from "./liquid/stage";
 
 interface Item {
   id: string;
@@ -22,6 +20,8 @@ interface Item {
   at: number;
   /** Needs attention (permission request, unresponsive agent, error) */
   urgent: boolean;
+  read: boolean;
+  target: NotificationReadTarget;
 }
 
 // Reasons are stored as dictionary keys and resolved in the current language at render time
@@ -37,26 +37,19 @@ export function Notifications() {
   const sessions = useStore((s) => s.sessions);
   const unread = useStore((s) => s.unread);
   const backgroundNotices = useStore((s) => s.backgroundNotices);
-  const dismissBackgroundNotice = useStore((s) => s.dismissBackgroundNotice);
+  const readAttention = useStore((s) => s.readAttention);
+  const markNotificationsRead = useStore((s) => s.markNotificationsRead);
   const openInPane = useStore((s) => s.openInPane);
   const [open, setOpen] = useState(false);
-  // The notification panel expands out of the bell and shrinks back into it on close
-  const menu = useLiquidMenu("menu:notifications", "notifications");
-  const raised = useLiquidActiveAnchors().has("notifications");
-  const toggle = (o: boolean) => {
-    menu.onOpenChange(o);
-    setOpen(o);
-  };
 
   // When the app regains focus, mark notifications for sessions shown in panes as read
   useEffect(() => {
     const onFocus = () => {
       const s = useStore.getState();
-      const shown = visibleSessions(s).filter((id): id is string => !!id && !!s.unread[id]);
-      if (shown.length === 0) return;
-      const next = { ...s.unread };
-      for (const id of shown) delete next[id];
-      useStore.setState({ unread: next });
+      const shown = visibleSessions(s).flatMap((id): NotificationReadTarget[] =>
+        id && s.unread[id] ? [{ kind: "turn", sessionId: id, at: s.unread[id].at }] : [],
+      );
+      s.markNotificationsRead(shown);
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
@@ -65,17 +58,21 @@ export function Notifications() {
   const items: Item[] = [];
   for (const v of Object.values(sessions).filter(isListed)) {
     const u = URGENT[v.record.status];
-    if (u)
+    if (u) {
+      const seen = readAttention[v.record.id];
       items.push({
         id: v.record.id,
         title: v.record.title,
         status: v.record.status,
         at: v.record.updated_at,
         urgent: true,
+        read: seen?.status === v.record.status && seen.at === v.record.updated_at,
+        target: { kind: "attention", sessionId: v.record.id, status: v.record.status, at: v.record.updated_at },
         reason: t(u.reasonKey),
         color: u.color,
       });
-    else if (unread[v.record.id]) {
+    }
+    if (unread[v.record.id]) {
       const r = unread[v.record.id];
       items.push({
         id: v.record.id,
@@ -83,6 +80,8 @@ export function Notifications() {
         status: v.record.status,
         at: r.at,
         urgent: false,
+        read: false,
+        target: { kind: "turn", sessionId: v.record.id, at: r.at },
         reason: r.error ? t("notifications.turnEndedWithError") : t("notifications.turnEnded"),
         color: r.error ? "text-error" : "text-muted-foreground",
       });
@@ -102,31 +101,32 @@ export function Notifications() {
       color,
       at: notice.at,
       urgent: false,
+      read: false,
+      target: { kind: "background", sessionId: notice.sessionId, taskId: notice.taskId, at: notice.at },
       background: { id: task.id, Icon, detail: task.summary || task.description || task.name || task.id },
     });
   }
   items.sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.at - a.at);
-  const urgent = items.filter((i) => i.urgent).length;
+  const unreadItems = items.filter((i) => !i.read);
+  const urgent = unreadItems.filter((i) => i.urgent).length;
   const label = urgent
     ? t("notifications.urgentLabel", { count: urgent })
-    : items.length
-      ? t("notifications.newLabel", { count: items.length })
+    : unreadItems.length
+      ? t("notifications.newLabel", { count: unreadItems.length })
       : t("notifications.title");
 
   return (
-    <Popover open={open} onOpenChange={toggle}>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
-          ref={liquidAnchor("notifications")}
           type="button"
           aria-label={label}
           className={cn(
-            "relative flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
-            raised && "z-[57]",
+            "relative flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
           )}
         >
           <Bell className="size-4" aria-hidden />
-          {items.length > 0 && (
+          {unreadItems.length > 0 && (
             <span
               aria-hidden
               className={cn("absolute top-1 right-1 size-[7px] rounded-full border-2 border-background", urgent ? "bg-permission" : "bg-foreground")}
@@ -134,44 +134,64 @@ export function Notifications() {
           )}
         </button>
       </PopoverTrigger>
-      <PopoverContent
-        ref={menu.ref as React.Ref<HTMLDivElement>}
-        style={menu.style}
-        align="end"
-        sideOffset={6}
-        className={cn("z-[58] flex max-h-96 w-80 flex-col gap-0.5 overflow-y-auto p-1.5", menu.moving && "opacity-0")}
-      >
-        <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">{t("notifications.title")}</div>
+      <PopoverContent inset="compact" align="end" sideOffset={6} className={cn("z-[58] flex max-h-96 w-80 flex-col gap-0.5 overflow-y-auto")}>
+        <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
+          <span>{t("notifications.title")}</span>
+          {unreadItems.length > 0 && (
+            <button
+              type="button"
+              className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground"
+              onClick={() => markNotificationsRead(unreadItems.map((item) => item.target))}
+            >
+              {t("notifications.markAllRead")}
+            </button>
+          )}
+        </div>
         {items.length === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("notifications.empty")}</p>}
         {items.map((i) => {
           const Icon = i.background?.Icon;
           return (
-            <button
-              key={JSON.stringify([i.id, i.background?.id])}
-              type="button"
-              onClick={() => {
-                if (i.background) dismissBackgroundNotice(i.id, i.background.id);
-                toggle(false);
-                void openInPane(i.id);
-              }}
-              className="flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+            <div
+              key={JSON.stringify([i.target.kind, i.id, i.background?.id, i.at])}
+              className="flex items-start rounded-md hover:bg-accent focus-within:bg-accent"
             >
-              {Icon ? (
-                <Icon className={cn("mt-0.5 size-3.5 shrink-0", i.color)} aria-hidden />
-              ) : (
-                <StatusIcon status={i.status} className="mt-0.5 size-3.5 shrink-0" />
-              )}
-              <span className="flex min-w-0 grow flex-col gap-0.5">
-                <span className="truncate">{i.title}</span>
-                <span className={cn("text-xs", i.color)}>{i.reason}</span>
-                {i.background && (
-                  <span className="line-clamp-2 text-xs text-muted-foreground" title={i.background.detail}>
-                    {i.background.detail}
-                  </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!i.read) markNotificationsRead([i.target]);
+                  setOpen(false);
+                  void openInPane(i.id);
+                }}
+                className="flex min-w-0 grow items-start gap-2.5 rounded-md px-2 py-1.5 text-left"
+              >
+                {Icon ? (
+                  <Icon className={cn("mt-0.5 size-3.5 shrink-0", i.color)} aria-hidden />
+                ) : (
+                  <StatusIcon status={i.status} className="mt-0.5 size-3.5 shrink-0" />
                 )}
-              </span>
-              <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{age(i.at)}</span>
-            </button>
+                <span className="flex min-w-0 grow flex-col gap-0.5">
+                  <span className="truncate">{i.title}</span>
+                  <span className={cn("text-xs", i.color)}>{i.reason}</span>
+                  {i.background && (
+                    <span className="line-clamp-2 text-xs text-muted-foreground" title={i.background.detail}>
+                      {i.background.detail}
+                    </span>
+                  )}
+                </span>
+                <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{age(i.at)}</span>
+              </button>
+              {!i.read && (
+                <button
+                  type="button"
+                  aria-label={t("notifications.markRead")}
+                  title={t("notifications.markRead")}
+                  className="m-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
+                  onClick={() => markNotificationsRead([i.target])}
+                >
+                  <Check className="size-3.5" aria-hidden />
+                </button>
+              )}
+            </div>
           );
         })}
       </PopoverContent>

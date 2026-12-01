@@ -2,6 +2,12 @@
 import type { pane as source } from "../ja/pane";
 
 export const pane: Record<keyof typeof source, string> = {
+  tabs: "窗格 {n} 的标签页",
+  closeTab: "关闭 {title}",
+  dropTab: "将标签页移到这里",
+  tabAttention: "{title}（等待确认）",
+  sessionActions: "会话操作",
+  moreActions: "更多操作",
   emptyLabel: "窗格 {n}（空）",
   emptyHint: "从侧边栏选择会话，或新建会话",
   newSession: "新建会话",
@@ -24,8 +30,6 @@ export const pane: Record<keyof typeof source, string> = {
   openTerminalHome: "打开终端（主目录）",
   terminal: "终端",
   terminalTab: "终端 {n}",
-  closeTerminalTab: "关闭终端 {n}",
-  newTerminalTab: "新建终端标签页",
   terminalExited: "Shell 已退出",
   shellsEmpty: "没有后台任务",
   files: "涉及的文件",

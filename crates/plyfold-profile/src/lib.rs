@@ -72,6 +72,18 @@ pub struct ProfileDef {
     pub label: Option<String>,
     #[serde(default)]
     pub isolate: bool,
+    /// An existing config directory the CLI uses instead of its usual one (`~/` allowed), e.g. `~/.codex-work`.
+    /// Plyfold sets the agent's config-directory variable to it and leaves the directory as the CLI keeps it;
+    /// sign in there once with the CLI itself. Takes the place of `isolate`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<String>,
+    /// Program to launch instead of the agent's own command (`~/` allowed): a CLI installed elsewhere, or another
+    /// version. The agent's arguments still apply unless `args` is set
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Arguments to launch with instead of the agent's own
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
     /// Env var name → source ("keychain" / "keychain:<name>/<var>" / "env:VAR")
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
@@ -247,7 +259,12 @@ impl Config {
     /// Where an isolated profile's CLI keeps its data (conversations included); None for one that uses the usual
     /// config
     pub fn data_dir_of(&self, profile: &str, state_dir: &Path) -> Option<PathBuf> {
-        let def = self.profiles.get(profile).filter(|p| p.isolate)?;
+        let def = self.profiles.get(profile)?;
+        if let Some(dir) = def.config_dir.as_deref().filter(|d| !d.trim().is_empty()) {
+            self.agents.get(&def.agent)?.config_dir_env.as_ref()?;
+            return Some(expand_home(dir.trim()));
+        }
+        let def = Some(def).filter(|p| p.isolate)?;
         let name = safe_rel("profile", profile).ok().filter(|n| n.components().count() == 1)?;
         self.agents.get(&def.agent)?.config_dir_env.as_ref()?;
         Some(state_dir.join("profiles").join(name))
@@ -285,7 +302,8 @@ impl Config {
         };
         let agent = self.agents.get(&profile.agent).ok_or_else(|| ProfileError::UnknownAgent { profile: target.into(), agent: profile.agent.clone() })?;
 
-        let is_default = profile.keys.is_empty() && !profile.isolate && profile.files.is_empty() && profile.links.is_empty();
+        let config_dir = profile.config_dir.as_deref().map(str::trim).filter(|d| !d.is_empty());
+        let is_default = config_dir.is_none() && profile.keys.is_empty() && !profile.isolate && profile.files.is_empty() && profile.links.is_empty();
         let mut env_set: Vec<(String, String)> = agent.env.clone().into_iter().collect();
         let env_remove = if is_default { Vec::new() } else { agent.key_envs.clone() };
         let mut env_summary = Vec::new();
@@ -297,7 +315,19 @@ impl Config {
             return Err(ProfileError::PathEscape("profile", target.into()));
         }
         let profile_dir = state_dir.join("profiles").join(name);
-        if profile.isolate {
+        if let Some(dir) = config_dir {
+            let var = agent.config_dir_env.as_ref().ok_or_else(|| ProfileError::CannotIsolate(profile.agent.clone()))?;
+            let dir = expand_home(dir);
+            if !dir.is_absolute() {
+                return Err(ProfileError::Form(plyfold_i18n::tr!(
+                    "設定ディレクトリは絶対パスか ~/ で始めてください",
+                    "The config directory must be an absolute path or start with ~/",
+                    "设置目录必须是绝对路径或以 ~/ 开头"
+                )));
+            }
+            env_summary.push(format!("{var}={}", dir.display()));
+            env_set.push((var.clone(), dir.display().to_string()));
+        } else if profile.isolate {
             let var = agent.config_dir_env.as_ref().ok_or_else(|| ProfileError::CannotIsolate(profile.agent.clone()))?;
             std::fs::create_dir_all(&profile_dir)?;
             for (rel, content) in &profile.files {
@@ -348,11 +378,17 @@ impl Config {
             env_set.push((k.clone(), v));
         }
 
+        let command = match profile.command.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            Some(c) if c.starts_with("~/") => expand_home(c).display().to_string(),
+            Some(c) => c.to_string(),
+            None => agent.command.clone(),
+        };
+        let args = profile.args.clone().unwrap_or_else(|| agent.args.clone());
         Ok(Resolved {
             profile: target.into(),
             agent: profile.agent.clone(),
             label: profile.label.clone().unwrap_or_else(|| target.to_string()),
-            spawn: SpawnSpec { command: agent.command.clone(), args: agent.args.clone(), cwd: cwd.to_path_buf(), env_set, env_remove, secrets: secret_values },
+            spawn: SpawnSpec { command: command.clone(), args: args.clone(), cwd: cwd.to_path_buf(), env_set, env_remove, secrets: secret_values },
             default_mode: profile.default_mode.clone(),
             mcp: self.mcp.iter().filter(|s| !profile.mcp.iter().any(|p| p.name() == s.name())).chain(&profile.mcp).cloned().collect(),
             env_summary,
@@ -856,5 +892,32 @@ url = "https://own.example.com/docs"
         assert_eq!(urls, ["https://shared.example.com/search", "https://own.example.com/docs"]);
         let plain = cfg.resolve("claude", &state, &state, &MemoryStore::default()).unwrap();
         assert_eq!(plain.mcp.len(), 2, "a bare agent gets the shared ones too");
+    }
+
+    #[test]
+    fn config_dir_points_the_cli_at_an_existing_directory() {
+        let cfg = Config::from_toml("[profiles.codex-work]\nagent = \"codex\"\nconfig_dir = \"~/.codex-work\"\n").unwrap();
+        let state = Path::new("/tmp/plyfold-state");
+        let r = cfg.resolve("codex-work", state, Path::new("/tmp"), &crate::secrets::MemoryStore::default()).unwrap();
+        let home = dirs::home_dir().unwrap().join(".codex-work").display().to_string();
+        assert!(r.spawn.env_set.contains(&("CODEX_HOME".to_string(), home.clone())));
+        assert!(!r.spawn.env_remove.is_empty(), "keys from the shell must not override this sign-in");
+        assert_eq!(cfg.data_dir_of("codex-work", state), Some(PathBuf::from(home)));
+        assert!(!state.join("profiles").join("codex-work").exists());
+    }
+
+    #[test]
+    fn a_profile_can_replace_the_agents_command() {
+        let cfg = Config::from_toml(
+            "[profiles.local]\nagent = \"gemini\"\ncommand = \"~/bin/gemini\"\n[profiles.other]\nagent = \"gemini\"\ncommand = \"gemini\"\nargs = [\"acp\"]\n",
+        )
+        .unwrap();
+        let s = crate::secrets::MemoryStore::default();
+        let r = cfg.resolve("local", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap();
+        assert_eq!(r.spawn.command, dirs::home_dir().unwrap().join("bin/gemini").display().to_string());
+        assert_eq!(r.spawn.args, builtin_agents()["gemini"].args, "arguments stay the agent's own");
+        let r = cfg.resolve("other", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap();
+        assert_eq!((r.spawn.command.as_str(), r.spawn.args), ("gemini", vec!["acp".to_string()]));
+        assert_eq!(cfg.resolve("gemini", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap().spawn.command, "npx");
     }
 }

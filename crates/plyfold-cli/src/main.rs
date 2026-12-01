@@ -433,8 +433,8 @@ fn print_log(engine: &Engine, sid: &str) -> Result<()> {
                         print!("\n\x1b[36m> {text}\x1b[0m\n");
                     }
                 }
-                EventKind::Note => println!("\nnote: {}", e.payload),
                 EventKind::Status => {}
+                _ => println!("\nnote: {}", e.payload),
             }
         }
     }

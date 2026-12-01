@@ -7,8 +7,6 @@ import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { HOME_TERMINAL, useStore } from "@/state/store";
-import { liquidAnchor } from "./liquid/liquid";
-import { useLiquidActiveAnchors } from "./liquid/stage";
 
 const ANCHOR = "app:terminal";
 
@@ -24,21 +22,17 @@ function useTerminalTarget(): { id: string; home: boolean } {
 
 export function TerminalButton() {
   const t = useT();
-  const raised = useLiquidActiveAnchors().has(ANCHOR);
+
   const target = useTerminalTarget();
   // A terminal runs a real shell, which only the app can start
   if (!inTauri) return null;
   return (
     <button
-      ref={liquidAnchor(ANCHOR)}
       type="button"
       aria-label={t("pane.openTerminal")}
       title={target.home ? t("pane.openTerminalHome") : t("pane.openTerminal")}
       onClick={() => useStore.getState().openTerminal(target.id, ANCHOR)}
-      className={cn(
-        "relative flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground",
-        raised && "z-[57]",
-      )}
+      className={cn("relative flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground")}
     >
       <SquareTerminal className="size-4" aria-hidden />
     </button>

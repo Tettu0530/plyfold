@@ -6,15 +6,13 @@ import { api, inTauri } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ARTIFACT_LIBRARY_PANE, useStore, visibleSessions } from "@/state/store";
 import { Spinner } from "./icons";
-import { liquidAnchor } from "./liquid/liquid";
-import { useLiquidActiveAnchors } from "./liquid/stage";
 
 const ARTIFACT_ANCHOR = "app:artifacts";
 
 export function ArtifactLibraryButton() {
   const t = useT();
   const pressed = useStore((s) => visibleSessions(s).includes(ARTIFACT_LIBRARY_PANE));
-  const raised = useLiquidActiveAnchors().has(ARTIFACT_ANCHOR);
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const open = async () => {
@@ -33,7 +31,6 @@ export function ArtifactLibraryButton() {
   return (
     <div className="relative shrink-0">
       <button
-        ref={liquidAnchor(ARTIFACT_ANCHOR)}
         type="button"
         disabled={busy}
         aria-label={label}
@@ -42,8 +39,7 @@ export function ArtifactLibraryButton() {
         aria-pressed={pressed}
         onClick={() => void open()}
         className={cn(
-          "relative flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
-          raised && "z-[57]",
+          "relative flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
         )}
       >
         {busy ? <Spinner className="size-4" aria-hidden /> : <AppWindow className="size-4" aria-hidden />}

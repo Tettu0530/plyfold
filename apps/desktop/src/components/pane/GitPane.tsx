@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink, GitBranch, GitCommitHorizontal, GitMerge, GitPullRequest, Trash2, X } from "lucide-react";
+import { ArrowLeft, ExternalLink, GitCommitHorizontal, GitMerge, GitPullRequest, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "@/lib/api";
@@ -12,8 +12,7 @@ import { Num, ROW, Unified } from "../PatchLines";
 import { Segmented } from "../Segmented";
 import { GitPanel, useGitInfo } from "./GitMenu";
 import { GitHistoryView } from "./GitHistory";
-import { startDrag } from "./dnd";
-import { PaneMenu, paneHeadAnchor } from "./PaneMenu";
+import { PaneActions } from "./PaneActions";
 
 type View = "unified" | "split";
 
@@ -146,7 +145,7 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   const sid = gitSessionOf(id);
   const view = useStore((s) => s.sessions[sid]);
   const focused = useStore((s) => s.focusedPane === index);
-  const { focusPane, closePane, bumpDiff } = useStore.getState();
+  const { focusPane, closeTab, bumpDiff } = useStore.getState();
   const diffVersion = useStore((s) => s.diffVersion);
   const pane = useRef<HTMLElement>(null);
   const width = useWidth(pane);
@@ -212,7 +211,7 @@ export function GitPane({ index, id }: { index: number; id: string }) {
     return (
       <section ref={pane} className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
         <p>{view ? (isGit ? t("diff.noRepository") : t("diff.notGit")) : t("diff.sessionGone")}</p>
-        <button type="button" onClick={() => closePane(index)} className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground">
+        <button type="button" onClick={() => closeTab(index, id)} className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground">
           {t("pane.closePane")}
         </button>
       </section>
@@ -265,31 +264,13 @@ export function GitPane({ index, id }: { index: number; id: string }) {
       onMouseDown={() => focusPane(index)}
       className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
     >
-      <PaneMenu slot={index}>
-        <div
-          ref={paneHeadAnchor(index)}
-          onPointerDown={(e) => startDrag(e, () => ({ kind: "pane", slot: index, title: `Git: ${r.title}`, agent: r.agent }))}
-          className="flex h-9 shrink-0 cursor-grab items-center gap-2 border-b pr-1.5 pl-3"
-        >
-          <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="truncate font-medium">{r.title}</span>
-          {git.info?.branch && <span className="hidden truncate font-mono text-xs text-muted-foreground @[26rem]:inline">{git.info.branch}</span>}
-          <span className="grow" />
-          {tab === "changes" && data && total.add + total.del > 0 && (
-            <span className="shrink-0 font-mono text-xs tabular">
-              <span className="text-working">+{total.add}</span> <span className="text-error">−{total.del}</span>
-            </span>
-          )}
-          <button
-            type="button"
-            aria-label={t("pane.closePane")}
-            onClick={() => closePane(index)}
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3.5" aria-hidden />
-          </button>
-        </div>
-      </PaneMenu>
+      <PaneActions slot={index} id={id}>
+        {tab === "changes" && data && total.add + total.del > 0 && (
+          <span className="shrink-0 px-1 font-mono text-xs tabular">
+            <span className="text-working">+{total.add}</span> <span className="text-error">−{total.del}</span>
+          </span>
+        )}
+      </PaneActions>
 
       <div className="flex shrink-0 border-b px-3 py-1.5">
         <Segmented

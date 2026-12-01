@@ -1,11 +1,9 @@
 import { PanelLeft } from "lucide-react";
 import { canFork } from "@/lib/agents";
-import { motion, MotionConfig } from "motion/react";
-import { Suspense, lazy, useEffect } from "react";
+import { MotionConfig } from "motion/react";
+import { useEffect } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { GooDefs } from "./components/liquid/liquid";
-import { LiquidStage } from "./components/liquid/stage";
 import { ImagePreview } from "./components/ImagePreview";
 import { ProfilesView } from "./components/ProfilesView";
 import { Notifications } from "./components/Notifications";
@@ -13,7 +11,6 @@ import { SettingsView } from "./components/SettingsView";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { SearchCard } from "./components/SearchCard";
 import { Sidebar } from "./components/Sidebar";
-import { smooth } from "./components/motion";
 import { useT } from "./i18n";
 import { inTauri } from "./lib/api";
 import { repoName } from "./lib/format";
@@ -29,10 +26,6 @@ import { TerminalButton } from "./components/TerminalButton";
 import { PlyfoldMark } from "./components/Logo";
 import { isMac, primaryKey, useFullscreen } from "./lib/platform";
 import { cn } from "./lib/utils";
-
-// The Motion lab (tuning springs and the liquid motion) is a development tool: only in `npm run tauri dev` builds,
-// and left out of release bundles entirely
-const MotionLab = import.meta.env.DEV ? lazy(() => import("./components/MotionLab").then((m) => ({ default: m.MotionLab }))) : null;
 
 function useShortcuts() {
   useEffect(() => {
@@ -117,7 +110,6 @@ export default function App() {
   const reduceMotion = useStore((s) => s.settings.reduce_motion);
   const toggleSidebar = useStore((s) => s.toggleSidebar);
   const sidebarWidth = useStore((s) => s.sidebarWidth);
-  const sidebarResizing = useStore((s) => s.sidebarResizing);
   const focusedRepo = useStore((s) => {
     const id = s.panes[s.focusedPane];
     return id ? (s.sessions[id]?.record.repo_path ?? null) : null;
@@ -157,7 +149,7 @@ export default function App() {
               title={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
               aria-pressed={sidebarOpen}
               onClick={toggleSidebar}
-              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <PanelLeft className="size-4" aria-hidden />
             </button>
@@ -180,31 +172,18 @@ export default function App() {
           <div className="flex min-h-0 grow">
             {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
                 While closed it is inert, so focus and screen readers skip it */}
-            <motion.div
-              initial={false}
-              animate={{ width: sidebarOpen ? sidebarWidth : 0 }}
-              transition={sidebarResizing ? { duration: 0 } : smooth}
-              inert={!sidebarOpen}
-              className="flex shrink-0 overflow-hidden"
-            >
+            <div style={{ width: sidebarOpen ? sidebarWidth : 0 }} inert={!sidebarOpen} className="flex shrink-0 overflow-hidden">
               <Sidebar />
-            </motion.div>
+            </div>
             <PaneGrid />
           </div>
           {!inTauri && <p className="fixed right-3 bottom-3 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
         </div>
-        <GooDefs />
         <ProfilesView />
         <SettingsView />
-        <LiquidStage />
         <SearchCard />
         <ImagePreview />
         <DragLayer />
-        {MotionLab && (
-          <Suspense fallback={null}>
-            <MotionLab />
-          </Suspense>
-        )}
       </TooltipProvider>
     </MotionConfig>
   );

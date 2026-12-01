@@ -11,12 +11,10 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
   Permission requests (Approval Card, Permission Request), the input (Run Controls) and usage (Usage Meter) are Pro, so we build our own
 - Component kits aimed at landing pages (Ruixen, Pin UI, etc.) are not used in the app
 
-## Motion (liquid glass)
+## Motion
 
-- Springs with moderate bounce (0.35 s or less). Selection indicators glide with Motion's `layoutId`
-- Merging and separating apply an SVG goo filter to background shapes only (never to text). At most one or two places per screen
-- Where it is used: splitting and merging panes, the permission-request droplet (drops from the status dot and spreads out, then is absorbed once answered), menus growing out of chips, toggle indicators
-- With macOS "Reduce motion" enabled, these become a 150ms fade
+- Panes, menus and popovers open and close without spring or morph effects (the earlier liquid-glass motion was removed)
+- With macOS "Reduce motion" enabled, remaining animations become a 150ms fade
 - The glass texture (background blur) is only for floating layers (popovers, dialogs, permission requests)
 
 ## Screen skeleton

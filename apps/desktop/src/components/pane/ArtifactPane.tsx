@@ -6,7 +6,6 @@
 // bridging state and commands to this unified bar.
 import {
   AlertCircle,
-  AppWindow,
   ArrowLeft,
   Check,
   ChevronDown,
@@ -28,7 +27,6 @@ import {
   RotateCw,
   Share2,
   Trash2,
-  X,
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
@@ -41,8 +39,7 @@ import { artifactLibraryUrl, isArtifactId, openArtifactLink } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { useStore, type ArtifactPage } from "@/state/store";
 import { MENU_ITEM } from "../SessionMenu";
-import { startDrag } from "./dnd";
-import { PaneMenu, paneHeadAnchor } from "./PaneMenu";
+import { PaneActions } from "./PaneActions";
 
 /** After this long without a load event, offer reload / external browser hints */
 const SLOW_MS = 8000;
@@ -284,7 +281,7 @@ export function ArtifactPane({ index, id }: { index: number; id: string }) {
 export function ArtifactPaneView({ index, id, page, focused }: { index: number; id: string; page: ArtifactPage; focused: boolean }) {
   const t = useT();
   const lang = useLang();
-  const { closePane, focusPane, openInPane, setArtifactUrl } = useStore.getState();
+  const { closeTab, focusPane, openInPane, setArtifactUrl } = useStore.getState();
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const currentUrlRef = useRef(page.url);
@@ -436,7 +433,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
             setFrameUrl(libraryUrl);
             setArtifactUrl(id, libraryUrl, true);
           } else {
-            closePane(index);
+            closeTab(index, id);
           }
           break;
         case "open_external":
@@ -453,7 +450,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [closePane, fromLibrary, id, index, libraryUrl, openInPane, setArtifactUrl]);
+  }, [closeTab, fromLibrary, id, index, libraryUrl, openInPane, setArtifactUrl]);
 
   const effectiveTitle = shell?.title || title;
   const paneTitle = effectiveTitle || t("pane.artifact");
@@ -512,37 +509,18 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
       onMouseDown={() => focusPane(index)}
       className={cn("@container relative flex min-w-0 grow flex-col", focused && "bg-white/[0.01]")}
     >
-      <PaneMenu slot={index}>
+      <PaneActions slot={index} id={id}>
         {!inEditor ? (
-          <div
-            ref={paneHeadAnchor(index)}
-            data-artifact-header="library"
-            onPointerDown={(e) => startDrag(e, () => ({ kind: "pane", slot: index, title: paneTitle }))}
-            className="flex h-9 shrink-0 cursor-grab items-center gap-2 border-b pr-1.5 pl-3"
-          >
-            {loaded ? (
-              <AppWindow className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            ) : (
-              <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />
-            )}
-            <span className="min-w-0 grow truncate font-medium">{paneTitle}</span>
+          <>
             <button type="button" aria-label={t("pane.previewReload")} title={t("pane.previewReload")} onClick={reload} className={ICON}>
               <RotateCw className="size-3.5" aria-hidden />
             </button>
             <button type="button" aria-label={t("pane.previewExternal")} title={t("pane.previewExternal")} onClick={openOutside} className={ICON}>
               <ExternalLink className="size-3.5" aria-hidden />
             </button>
-            <button type="button" aria-label={t("common.close")} title={t("pane.removePane")} onClick={() => closePane(index)} className={ICON}>
-              <X className="size-3.5" aria-hidden />
-            </button>
-          </div>
+          </>
         ) : (
-          <div
-            ref={paneHeadAnchor(index)}
-            data-artifact-header="detail"
-            onPointerDown={(e) => startDrag(e, () => ({ kind: "pane", slot: index, title: paneTitle }))}
-            className="flex h-9 shrink-0 cursor-grab items-center gap-1.5 border-b pr-1.5 pl-2"
-          >
+          <div data-artifact-header="detail" className="flex min-w-0 items-center gap-1.5">
             <button type="button" aria-label={t("pane.artifactBack")} title={t("pane.artifactBack")} onClick={goLibrary} className={ICON}>
               <ArrowLeft className="size-3.5" aria-hidden />
             </button>
@@ -735,8 +713,6 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
             )}
             {shell && <SaveStatusBadge state={shell.saveState} onRetry={() => sendCmd({ cmd: "save_now" })} />}
 
-            <span className="grow" />
-
             {/* Right-side unified artifact actions */}
             {bridged ? (
               <>
@@ -793,13 +769,9 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
                 </button>
               </>
             )}
-
-            <button type="button" aria-label={t("common.close")} title={t("pane.removePane")} onClick={() => closePane(index)} className={ICON}>
-              <X className="size-3.5" aria-hidden />
-            </button>
           </div>
         )}
-      </PaneMenu>
+      </PaneActions>
 
       <div className="relative min-h-0 grow bg-background">
         <iframe
@@ -869,6 +841,6 @@ const ICON =
 const PILL =
   "flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 
-const MENU_CONTENT = "z-[80] flex min-w-52 flex-col gap-0.5 rounded-[10px] border bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]";
+const MENU_CONTENT = "z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]";
 
 const MENU_SEP = "mx-1 my-0.5 h-px bg-border";

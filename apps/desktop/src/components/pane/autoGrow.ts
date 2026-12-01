@@ -9,16 +9,28 @@ export function useAutoGrow(value: string, max = 200) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const fit = () => {
     const el = ref.current;
-    if (!el) return;
+    // Not laid out (detached while a pane moves into its tab, or hidden): scrollHeight reads 0 and would collapse the input.
+    // The width observer fits it once it has a width
+    if (!el || el.clientWidth === 0) return;
+    const scrollTop = el.scrollTop;
+    const caretAtEnd = document.activeElement === el && el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
-    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+    const height = el.scrollHeight;
+    const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(el);
+    // WebKit rounds scrollHeight upward at fractional zoom. Allow rounding, but not another text line.
+    const singleLineHeight = parseFloat(lineHeight) + parseFloat(paddingTop) + parseFloat(paddingBottom);
+    el.toggleAttribute("data-single-line", height <= singleLineHeight + 2);
+    el.style.height = `${Math.min(height, max)}px`;
+    el.style.overflowY = height > max ? "auto" : "hidden";
+    el.scrollTop = caretAtEnd ? height : scrollTop;
   };
   useLayoutEffect(fit, [value, max]);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let width = el.clientWidth;
+    // The first fit may have run before the input was attached
+    fit();
     let frame = 0;
     const ro = new ResizeObserver(() => {
       if (el.clientWidth === width) return;

@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ChevronLeft, CircleAlert, CircleCheck, Coins, Plus, RotateCw, Save, TriangleAlert, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,18 +13,11 @@ import { cn } from "@/lib/utils";
 import { useStore, isListed } from "@/state/store";
 import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
 import { Keys } from "./Keys";
-import { liquidAnchor } from "./liquid/liquid";
-import { useLiquidClip, useLiquidMenu, useLiquidRevealed } from "./liquid/stage";
 import { Segmented } from "./Segmented";
 import { RegistryList } from "./RegistryList";
 
 const AUTH_LABEL: Record<AuthKind, MessageKey> = { api: "profiles.authApi", login: "profiles.authLogin", custom: "profiles.authCustom" };
 const AUTH_ORDER: AuthKind[] = ["api", "login", "custom"];
-const AUTH_DETAIL: Record<AuthKind, MessageKey> = {
-  api: "profiles.authApiDetail",
-  login: "profiles.authLoginDetail",
-  custom: "profiles.authCustomDetail",
-};
 
 // Same mapping as plyfold-profile's edit.rs (for display before saving; after saving the engine's value is used)
 const KEY_VAR: Record<string, Partial<Record<AuthKind, string>>> = {
@@ -33,13 +26,6 @@ const KEY_VAR: Record<string, Partial<Record<AuthKind, string>>> = {
   gemini: { api: "GEMINI_API_KEY", custom: "GEMINI_API_KEY" },
   "antigravity-acp": { api: "GEMINI_API_KEY", custom: "GEMINI_API_KEY" },
   opencode: { api: "OPENAI_API_KEY", custom: "OPENCODE_PROVIDER_KEY" },
-};
-const BASE_HINT: Record<string, MessageKey> = {
-  claude: "profiles.baseHintClaude",
-  codex: "profiles.baseHintCodex",
-  gemini: "profiles.baseHintGemini",
-  "antigravity-acp": "profiles.baseHintGemini",
-  opencode: "profiles.baseHintOpencode",
 };
 
 function summaryAuth(p: ProfileSummary): AuthKind {
@@ -53,9 +39,7 @@ export function ProfilesView() {
   const profiles = useStore((s) => s.profiles);
   const sessions = useStore((s) => s.sessions);
   const close = useStore((s) => s.closeProfiles);
-  const revealed = useLiquidRevealed("profiles");
-  const surface = useRef<HTMLDivElement>(null);
-  const moving = useLiquidClip("profiles", surface, { cover: true });
+
   const agents = useMemo(() => profiles.filter((p) => p.name === p.agent && (p.agent !== "mock" || import.meta.env.DEV)).map((p) => p.agent), [profiles]);
   const [agent, setAgent] = useState<string>("claude");
   // Selected profile. null means a new one
@@ -82,7 +66,7 @@ export function ProfilesView() {
   }, [view, close]);
 
   useEffect(() => {
-    if (!view || view.closing) return;
+    if (!view) return;
     let active = true;
     void api.usageSummary({ since: usagePeriodStart(usageRequest.period) }).then(
       (usage) => {
@@ -99,7 +83,6 @@ export function ProfilesView() {
 
   if (!view) return null;
   const usage = usageResponse?.view === view && usageResponse.request === usageRequest ? usageResponse.byProfile : undefined;
-  const visible = revealed && !view.closing;
   const rows = profiles
     .filter((p) => p.agent === agent)
     .sort((a, b) => Number(b.name === b.agent) - Number(a.name === a.agent) || a.name.localeCompare(b.name));
@@ -111,18 +94,7 @@ export function ProfilesView() {
   };
 
   return (
-    <div
-      ref={surface}
-      data-profiles-view
-      role="dialog"
-      aria-label={t("profiles.title")}
-      aria-hidden={!visible}
-      className={cn(
-        "fixed inset-x-0 top-10 bottom-0 flex flex-col bg-background transition-opacity duration-150",
-        moving ? "pointer-events-none z-[56]" : "z-40",
-        visible ? "opacity-100" : "pointer-events-none opacity-0",
-      )}
-    >
+    <div data-profiles-view role="dialog" aria-label={t("profiles.title")} className="fixed inset-x-0 top-10 bottom-0 z-40 flex flex-col bg-background">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-2">
         <button
           type="button"
@@ -371,7 +343,6 @@ export function McpEditor({ servers, onChange }: { servers: McpServerForm[]; onC
           {t("profiles.mcpAdd")}
         </button>
       </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">{t("profiles.mcpHint")}</p>
       {servers.map((s, i) => (
         <div key={i} className="flex flex-col gap-2 border-t border-border pt-3">
           <div className="flex items-center gap-2">
@@ -432,7 +403,7 @@ export function McpEditor({ servers, onChange }: { servers: McpServerForm[]; onC
 function FallbackPicker({ agent, self, value, onChange }: { agent: string; self: string; value: string | null; onChange: (v: string | null) => void }) {
   const t = useT();
   const profiles = useStore((s) => s.profiles);
-  const menu = useLiquidMenu("menu:profiles:fallback", "profiles:fallback");
+
   const NONE = "__none__";
   // Only a key billed by use: moving between subscriptions when one hits its limit is what providers' terms forbid
   const others = profiles.filter((p) => p.agent === agent && p.name !== self && p.uses_key);
@@ -442,20 +413,13 @@ function FallbackPicker({ agent, self, value, onChange }: { agent: string; self:
         <span id="pf-fallback" className="font-medium">
           {t("profiles.fallback")}
         </span>
-        <span className="text-xs leading-relaxed text-muted-foreground">{others.length ? t("profiles.fallbackHint") : t("profiles.fallbackNone")}</span>
+        <span className="text-xs leading-relaxed text-muted-foreground">{t("profiles.fallbackHint")}</span>
       </div>
-      <Select value={value || NONE} onValueChange={(v) => onChange(v === NONE ? null : v)} onOpenChange={menu.onOpenChange} disabled={!others.length && !value}>
-        <SelectTrigger ref={liquidAnchor("profiles:fallback")} aria-labelledby="pf-fallback" className="h-8 min-w-40">
+      <Select value={value || NONE} onValueChange={(v) => onChange(v === NONE ? null : v)} disabled={!others.length && !value}>
+        <SelectTrigger aria-labelledby="pf-fallback" className="h-8 min-w-40">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent
-          ref={menu.ref as React.Ref<HTMLDivElement>}
-          style={menu.style}
-          position="popper"
-          align="end"
-          sideOffset={6}
-          className={cn("z-[58]", menu.moving && "opacity-0")}
-        >
+        <SelectContent position="popper" align="end" sideOffset={6} className={cn("z-[58]")}>
           <SelectItem value={NONE}>{t("profiles.fallbackOff")}</SelectItem>
           {others.map((p) => (
             <SelectItem key={p.name} value={p.name}>
@@ -524,7 +488,6 @@ function DailyLimitEditor({ name }: { name: string }) {
         <h3 id="pf-daily-limit" className="font-medium">
           {t("profiles.dailyLimit")}
         </h3>
-        <p className="text-xs leading-relaxed text-muted-foreground">{t("profiles.dailyHint")}</p>
       </div>
       <div className="grid gap-3 xl:grid-cols-2">
         <Field label={t("profiles.dailyTokens")} htmlFor="pf-daily-tokens">
@@ -596,6 +559,9 @@ interface EditorProps {
   onDeleted: () => void;
 }
 
+/** The variable each built-in agent reads its config directory from (the Rust side knows it for saved profiles) */
+const CONFIG_DIR_ENV: Record<string, string> = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME", opencode: "XDG_CONFIG_HOME" };
+
 function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: EditorProps) {
   const t = useT();
   const refreshProfiles = useStore((s) => s.refreshProfiles);
@@ -607,6 +573,8 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
     auth: KEY_VAR[agent] ? "api" : "login",
     base_url: null,
     isolate: true,
+    config_dir: null,
+    command: null,
     mcp: [],
     fallback: null,
     model: null,
@@ -627,9 +595,10 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
 
   if (name && !detail) return error ? <p className="p-6 text-xs text-error">{error}</p> : null;
   const supported = detail?.supported ?? (KEY_VAR[agent] ? AUTH_ORDER : ["login"]);
-  const keyVar = detail && detail.form.auth === form.auth ? detail.key_var : (KEY_VAR[agent]?.[form.auth] ?? null);
   const needsKey = form.auth !== "login";
   const codexCustom = agent === "codex" && form.auth === "custom";
+  const configDirEnv = detail?.config_dir_env ?? CONFIG_DIR_ENV[agent];
+  const ownDir = !!form.config_dir?.trim();
   const dirty = !detail || JSON.stringify(form) !== JSON.stringify(detail.form) || !!key;
   const set = (patch: Partial<ProfileForm>) => setForm((f) => ({ ...f, ...patch }));
 
@@ -637,7 +606,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
     setBusy("save");
     setError(null);
     try {
-      await api.saveProfile({ ...form, isolate: codexCustom || form.isolate }, name);
+      await api.saveProfile({ ...form, isolate: !ownDir && (codexCustom || form.isolate) }, name);
       if (needsKey && key) await api.setProfileKey(form.name, key);
       await refreshProfiles();
       setKey(null);
@@ -673,25 +642,6 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
     }
   };
 
-  // Split the translated text at {account} and insert the keychain name there so only it is monospaced
-  const keyHint =
-    keyVar &&
-    (() => {
-      if (!(detail?.key_account && detail.form.auth === form.auth)) return t("profiles.keyPassedAs", { var: keyVar });
-      const mark = "\u0000";
-      const [before, after] = (
-        detail.shared_with.length > 0
-          ? t("profiles.keyPassedAsKeychainShared", { var: keyVar, account: mark, shared: detail.shared_with.join(", ") })
-          : t("profiles.keyPassedAsKeychain", { var: keyVar, account: mark })
-      ).split(mark);
-      return (
-        <>
-          {before}
-          <span className="font-mono">{detail.key_account}</span>
-          {after}
-        </>
-      );
-    })();
   const mismatch =
     check?.ok && check.reported_model && check.configured_model && !check.reported_model.toLowerCase().includes(check.configured_model.toLowerCase());
 
@@ -699,14 +649,13 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
     <div className="mx-auto flex max-w-[640px] flex-col gap-6 px-6 py-8">
       <div className="flex flex-col gap-1">
         <h2 className="text-base font-semibold">{name === undefined || name === null ? t("profiles.newProfile") : name === agent ? agentName(agent) : name}</h2>
-        <p className="text-muted-foreground">{t(AUTH_DETAIL[form.auth])}</p>
       </div>
 
       <div className="grid grid-cols-2 gap-4">
-        <Field label={t("profiles.name")} htmlFor="pf-name" hint={t("profiles.nameHint")}>
+        <Field label={t("profiles.name")} htmlFor="pf-name">
           <Input id="pf-name" value={form.name} onChange={(e) => set({ name: e.target.value })} className="h-8 font-mono text-xs" autoFocus={!name} />
         </Field>
-        <Field label={t("profiles.displayName")} htmlFor="pf-label" hint={t("profiles.displayNameHint")}>
+        <Field label={t("profiles.displayName")} htmlFor="pf-label">
           <Input id="pf-label" value={form.label ?? ""} onChange={(e) => set({ label: e.target.value || null })} className="h-8 text-sm" />
         </Field>
       </div>
@@ -727,7 +676,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
       {needsKey && (
         <div className="flex flex-col gap-4">
           {form.auth === "custom" && (
-            <Field label={t("profiles.baseUrl")} htmlFor="pf-base" hint={BASE_HINT[agent] && t(BASE_HINT[agent])}>
+            <Field label={t("profiles.baseUrl")} htmlFor="pf-base">
               <Input
                 id="pf-base"
                 value={form.base_url ?? ""}
@@ -737,7 +686,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
               />
             </Field>
           )}
-          <Field label={t("profiles.key")} htmlFor="pf-key" hint={keyHint}>
+          <Field label={t("profiles.key")} htmlFor="pf-key">
             {key === null && detail?.key_set && detail.form.auth === form.auth ? (
               <div className="flex gap-2">
                 <Input id="pf-key" readOnly value={`••••••••••••${detail.key_tail ?? ""}`} className="h-8 grow font-mono text-xs" />
@@ -761,7 +710,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
       )}
 
       {supported.length > 1 && (
-        <Field label={t("profiles.model")} htmlFor="pf-model" hint={form.auth === "custom" ? t("profiles.modelHintCustom") : t("profiles.modelHint")}>
+        <Field label={t("profiles.model")} htmlFor="pf-model">
           <Input
             id="pf-model"
             value={form.model ?? ""}
@@ -772,22 +721,40 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
         </Field>
       )}
 
+      <Field label={t("profiles.command")} htmlFor="pf-command">
+        <Input
+          id="pf-command"
+          value={form.command ?? ""}
+          placeholder={t("profiles.commandPlaceholder")}
+          onChange={(e) => set({ command: e.target.value || null })}
+          className="h-8 font-mono text-xs"
+        />
+      </Field>
+
+      {configDirEnv && (
+        <Field label={t("profiles.configDir")} htmlFor="pf-configdir">
+          <Input
+            id="pf-configdir"
+            value={form.config_dir ?? ""}
+            placeholder={t("profiles.configDirPlaceholder")}
+            onChange={(e) => set({ config_dir: e.target.value || null })}
+            className="h-8 font-mono text-xs"
+          />
+        </Field>
+      )}
+
       <div className="flex items-start gap-4">
         <div className="flex grow flex-col gap-1">
           <label htmlFor="pf-iso" className="font-medium">
             {t("profiles.isolate")}
           </label>
-          <span className="text-xs leading-relaxed text-muted-foreground">
-            {codexCustom
-              ? t("profiles.isolateCodexCustom")
-              : form.isolate
-                ? detail?.config_dir_env
-                  ? t("profiles.isolateOnEnv", { env: detail.config_dir_env })
-                  : t("profiles.isolateOnGeneric")
-                : t("profiles.isolateOff")}
-          </span>
         </div>
-        <Switch id="pf-iso" checked={codexCustom || form.isolate} disabled={codexCustom} onCheckedChange={(isolate) => set({ isolate })} />
+        <Switch
+          id="pf-iso"
+          checked={!ownDir && (codexCustom || form.isolate)}
+          disabled={codexCustom || ownDir}
+          onCheckedChange={(isolate) => set({ isolate })}
+        />
       </div>
 
       <FallbackPicker agent={agent} self={name ?? form.name} value={form.fallback ?? null} onChange={(fallback) => set({ fallback })} />
@@ -796,7 +763,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
       <McpEditor servers={form.mcp} onChange={(mcp) => set({ mcp })} />
 
       {name && (
-        <section aria-labelledby="pf-check" className="flex flex-col gap-3 rounded-[10px] border p-4">
+        <section aria-labelledby="pf-check" className="flex flex-col gap-3 nested-surface-4 border">
           <div className="flex items-center gap-2">
             <h3 id="pf-check" className="font-medium">
               {t("profiles.checkTitle")}

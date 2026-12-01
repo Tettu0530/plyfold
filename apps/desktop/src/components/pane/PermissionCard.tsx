@@ -1,11 +1,9 @@
 import { Shield } from "lucide-react";
-import { motion } from "motion/react";
+import { useCallback } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { PendingPermission } from "@/state/transcript";
 import { Keys } from "../Keys";
-import { dropIn } from "../motion";
-import { isImeKey } from "@/lib/keys";
 import { useT } from "@/i18n";
 import { useKeys } from "@/state/keys";
 
@@ -28,24 +26,38 @@ export function PermissionCard({
   const once = permission.options.find((o) => o.kind === "allow_once");
   const always = permission.options.find((o) => o.kind === "allow_always");
   const reject = permission.options.find((o) => o.kind.startsWith("reject"));
-  const command = (permission.toolCall.rawInput as { command?: string } | undefined)?.command;
+  const input = permission.toolCall.rawInput as Record<string, unknown> | undefined;
+  const rawCommand = input?.command ?? input?.cmd ?? input?.CommandLine;
+  const argv = Array.isArray(rawCommand) && rawCommand.every((arg) => typeof arg === "string") ? rawCommand : null;
+  const command = typeof rawCommand === "string" ? rawCommand : argv ? JSON.stringify(argv) : "";
+  const normalize = (text: string) => text.trim().replace(/\s+/g, " ");
+  const repeatsCommand = command && normalize(permission.title) === normalize(argv?.join(" ") ?? command);
+  const title = repeatsCommand ? t("permission.defaultTitle") : permission.title || t("permission.defaultTitle");
+
+  const focusAllow = useCallback((button: HTMLButtonElement | null) => button?.focus({ preventScroll: true }), []);
 
   return (
-    <motion.div {...dropIn} style={{ transformOrigin: "12px 0" }} role="alertdialog" aria-label={t("permission.label")}>
-      <div
-        className="flex flex-col gap-2.5 rounded-xl border border-permission/35 bg-card/80 p-3 shadow-[0_8px_24px_rgba(0,0,0,.45),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-xl backdrop-saturate-150"
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !isImeKey(e) && once) onRespond(once.option_id);
-        }}
-      >
-        <div className="flex items-center gap-2">
-          <Shield className="size-4 text-permission" aria-hidden />
-          <span className="font-medium">{permission.title || t("permission.defaultTitle")}</span>
+    <div className="mx-auto w-full max-w-lg" role="alertdialog" aria-label={t("permission.label")}>
+      <div className="flex flex-col gap-2.5 nested-surface-3 border border-permission/35 bg-card/80 shadow-[0_8px_24px_rgba(0,0,0,.45),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-xl backdrop-saturate-150">
+        <div
+          role="region"
+          aria-label={t("permission.details")}
+          tabIndex={0}
+          className="flex max-h-[min(12rem,25dvh)] min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain rounded-md focus-visible:outline focus-visible:outline-ring"
+        >
+          <div className="flex shrink-0 items-start gap-2">
+            <Shield className="mt-0.5 size-4 shrink-0 text-permission" aria-hidden />
+            <span className="min-w-0 font-medium wrap-anywhere">{title}</span>
+          </div>
+          {command && (
+            <code className="block shrink-0 rounded-lg bg-background px-2.5 py-1.5 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap">
+              {command}
+            </code>
+          )}
         </div>
-        {command && <code className="block rounded-lg bg-background px-2.5 py-1.5 font-mono text-xs leading-relaxed">{command}</code>}
         <div className="flex flex-wrap items-center gap-1.5">
           {once && (
-            <Button size="sm" autoFocus onClick={() => onRespond(once.option_id)} className="h-7 gap-1.5 px-2.5">
+            <Button size="sm" ref={focusAllow} onClick={() => onRespond(once.option_id)} className="h-7 gap-1.5 px-2.5">
               {t("permission.allowOnce")}
               <Keys keys={["enter"]} onPrimary />
             </Button>
@@ -67,6 +79,6 @@ export function PermissionCard({
           </Button>
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 }

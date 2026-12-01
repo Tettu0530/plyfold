@@ -54,52 +54,16 @@ Do not ship anything that breaks the rules below unless you can explain why.
   If you are tempted to put four or more pieces of information in one row or bar, first decide what can be hidden (users have flagged the UI as too dense)
 - At most one primary button per screen
 
-## 4. Motion (reproducing Apple's motion)
+## 4. Motion
 
-Prioritize **moving the way Apple's UI moves** over the glass look. The implementation is `apps/desktop/src/components/motion.ts`.
+Motion is minimal. Surfaces (panes, menus, popovers, search, settings, profiles) appear and disappear without spring, morph or liquid effects.
 
-- Springs use the same formula as SwiftUI (duration + bounce → stiffness = (2π/d)², damping = 4π(1−b)/d). Don't make up your own values; pick one of these
-  - `smooth` (0.35 s, bounce 0): moving screens and panes, appearing and disappearing, fades
-  - `snappy` (0.35 s, bounce 0.3): toggle indicators, switches, rotating chevrons
-  - `bouncy` (0.35 s, bounce 0.3): small attention-grabbing things (the permission-request droplet, notifications)
-  - The standard is duration 0.35 s, bounce 0.3 (a deliberate choice; SwiftUI's default 0.5 s felt slow)
-  - `interactive` (0.15 s, bounce 0.14): while tracking the pointer
-  - For CSS transitions, use `var(--ease-snappy)` and `var(--dur-snappy)` (a linear() curve solved from the spring)
-- **Interruptible**. If the next action arrives mid-animation, don't stop; carry over the current velocity and retarget
-- **Carry the gesture's momentum**. Predict the resting point after release with `project()` (deceleration rate 0.998/ms) and hand the velocity to the spring as its initial velocity. Past the edges, use `rubberBand()`
-- Stretch and squash **only while the user is interacting** (`press` swells slightly when pressed, dragging stretches along the drag direction). Don't routinely squash-and-wobble on landing
-- Fusion and separation apply the SVG goo filter to **background shapes only**. Never to text. At most one or two places per screen
-- **Separation animation** (the standard; always use it when another surface opens or closes): `components/liquid/stage.tsx`
-  - Put `ref={liquidAnchor("name")}` on the origin and open with `liquidOpen(id, { anchor, target })`. Close with `liquidClose(id)` (the id that was opened) or `liquidCloseFrom(id, { anchor, target })` (the surface currently shown). Hide the surface's contents until `useLiquidRevealed(id)` is true
-  - Motion: it emerges from **behind the origin only** (the origin is the button or row; the body is drawn at z-index 55, above the sidebar background, and only the origin is raised to 57; don't hide it behind the whole sidebar) → position uses snappy, size expands 0.12 s later with 0.42 s / bounce 0.3 (between a one-stage and a two-stage expansion) → color, border, shadow and blur fade from the origin's look to the destination's look as it expands → the corner radius jumps to the in-flight radius (16px) at the start, holds it, and changes to the destination's radius **only in the last 25%** (never fly as a sharp rectangle) → while slipping past an edge it stretches sideways with speed (up to 1.18×) → once fully expanded, show the real surface. Closing is the reverse: it shrinks back behind the origin
-  - The origin pops slightly when pressed and keeps its selected color while the surface is open (so you can see where it came from)
-  - Full-window screens (settings, profiles) use `cover: true`: the origin is raised only for the first 150ms of opening and after 300ms of closing (don't leave the button on top of the expanded body)
-  - Contents of full-window screens don't wait for full expansion: clip them to the body's shape with `useLiquidClip(id, ref)` and fade them in while the area grows from 30% to 80% (reverse on close), so they don't pop in
-  - **Liquid fusion** (built the same way as Liquid Glass; `components/liquid/sdf.ts` and the GPU renderer `liquid-gl.ts`): draw the origin and the body as one shape using a smooth minimum of their distance fields (iq's quadratic smin)
-    - When the gap is at most k/2 they join (a neck); at most k, their edges lean toward each other. k is origin thickness × 1.2 + 16 (40 to 72px). The bulge is at most k/4
-    - Fill, border and shadow blend the origin's look and the body's look by the smin mix factor (no visible seam). Don't fill inside the origin (never paint over the real button)
-    - The position spring starts soft (stiffness ramps from 18% to full over 0.16 s): it peels away slowly while joined and speeds up once separated
-    - While the neck exists, hold the body back slightly (60% of the gap, capped at k × 0.8); when the neck breaks, release it with a spring (0.45 s / bounce 0.4). At the moment it breaks, tug the origin slightly and let it spring back
-    - Shrink k to 0 while the expansion goes from 45% to 90% (even when the destination sits right next to the origin, they always end as separate shapes). Closing is the reverse: widen k as it comes back (it gets sucked in)
-    - Don't fuse while the shapes overlap: smin inflates perfectly overlapping shapes by k/4 (producing a blob larger than the origin at the start and end). Multiply k by the center separation (0 → 1 over one origin thickness)
-    - While moving, the liquid body is the only "body": hide the real surface's (menu or full-window screen) background, border and shadow, and show only its contents clipped to the body's shape. With two bodies, spring overshoot misaligns their sizes and a gap shows
-    - Stop Radix's default fade and zoom with an inline `animation: none` (a class can't override it; tailwind-merge treats animate-in and animate-none as different and keeps both)
-    - Don't hand-draw neck or tail shapes (earlier attempts didn't look like Liquid Glass)
-    - How to verify: `tools/liquid-probe/sdf-film.mjs` (the formula only) and `app-frames.sh` (captures the real app frame by frame at 1/60 s)
-  - Measure small menus after their position settles (Radix positions them right after they appear). Turn off Radix's default fade and zoom (so nothing animates twice). Menus open above the input (popper / side=top)
-  - Small menus (model / effort pickers, the context breakdown, etc.) use the same motion: `useLiquidMenu(id, anchor)`. They burst out of the chip and expand; on close they shrink from their last size back into the chip. Contents fade in as it expands
-  - Menu stacking order (`rise`; `useLiquidMenu` always uses it): the body emerges from behind the origin only at the start, and partway through opening (openness 0.2 to 0.5) it moves on top of the origin. When a menu opens overlapping its origin, like a context menu, it must not stay buried under the row. The switch is not instant: the GPU renderer gradually layers the body-only shape (shadow, fill, border) over the origin (`over`). Once layering starts, drop the origin from z-[57] (it leaves `useLiquidActiveAnchors`). Keep its selected color via `useLiquidMovingAnchors`. Content fade uses the smaller of area ratio and openness (with a large origin, the area is already sufficient from the start)
-  - After opening, the body stays as the menu's frame (`hold`). Don't show the real background, border or shadow until it closes; show only the contents clipped to the body's shape. Swapping to the real frame makes the body look larger at the moment of the swap by the spring's overshoot (especially the top edge). If the destination's size changes, the body follows
-  - Full-window screens (cover) also paint the body over the origin once the origin has been lowered (if the "don't fill inside the origin" rule still applied, the expanded body would have a hole and the button would show through)
-  - Values that cycle in order, like mode, change with a split-flap: `<SplitFlap>`. The old top half falls (0.16 s), and the new bottom half drops on a spring (0.4 s / bounce 0.35) with a small bounce. While flipping, paint each half with the background color (if it's transparent, the text overlaps)
-  - Swapping (replacing a pane's session with another session): the original session starts returning to its row first, and the new session bursts out 140ms later
-  - Where it is used: search (⌘K), opening and closing sessions (sidebar row ↔ pane), new session (button → empty pane)
-  - When creating a new surface, first consider whether it can open inside an existing screen rather than as a modal (a new session is an empty pane, not a modal)
+- Don't add springs, separation or morph animations, goo filters or WebGL layers. The old liquid system (`components/liquid/`, `motion.ts`, `SplitFlap`, the Motion lab) was removed
+- Hover and press feedback may use short CSS transitions on color and opacity only
 - Animate only meaningful changes. Decorative looping animations are banned (except the spinner for "working")
-- Don't animate when macOS "Reduce motion" is on (Motion's `reducedMotion="user"`; in CSS, a 150ms fade)
+- Respect macOS "Reduce motion" and the in-app setting: any remaining animation becomes a fade of about 150ms or nothing
 - Animate only transform and opacity. Don't animate width / height / top / left directly
-  - **Exception: when a region containing text changes size** (e.g. splitting panes), don't use Motion's `layout` (it scales, so the contents stretch). Spring the actual width and height and re-lay out the contents every frame (like Apple's Split View). For rows that only change position when reordered, use `layout="position"`
-- When changing values, compare side by side with Finder and System Settings using the app's Motion lab (Settings → Motion, development builds only)
+
 
 ## 5. Choosing components
 
@@ -154,6 +118,6 @@ Chinese (the `zh` dictionary):
 - [ ] One primary button at most? No overuse of centering or pill shapes?
 - [ ] Is the always-visible information kept minimal, with details moved to hover, expansion or another screen?
 - [ ] Are numbers tabular?
-- [ ] Are springs chosen from smooth / snappy / bouncy / interactive? Interruptible? Carrying momentum? Liquid effects in only one or two places and never on text? Is there a reduced-motion fallback?
+- [ ] Is motion limited to short color/opacity transitions, with no springs, morphs or liquid effects? Does it respect Reduce motion?
 - [ ] No Pro components?
 - [ ] Are contrast and keyboard operation OK?

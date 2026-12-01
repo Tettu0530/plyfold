@@ -1,6 +1,6 @@
 // The sessions started together from one prompt, side by side in numbers: how each did (state, time, tokens, cost,
 // diff), and a way to take the one you want into the repository and put the rest in the trash
-import { Check, Columns3, ExternalLink, GitBranch, GitMerge, Scale, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, GitBranch, GitMerge, Scale, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { useT } from "@/i18n";
@@ -12,9 +12,7 @@ import { verdictChoice } from "@/lib/verdict";
 import { COMPARISON_HISTORY_PANE, compareGroupOf, isListed, useStore, type SessionView } from "@/state/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon } from "../icons";
-import { startDrag } from "./dnd";
 import { CheckResults, ChecksBar, useCompareChecks } from "./CompareChecks";
-import { PaneMenu, paneHeadAnchor } from "./PaneMenu";
 import { ComparisonHistory, runName } from "./ComparisonHistory";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -69,7 +67,7 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
   const historyOnly = id === COMPARISON_HISTORY_PANE;
   const sessions = useStore((s) => s.sessions);
   const focused = useStore((s) => s.focusedPane === index);
-  const { focusPane, closePane } = useStore.getState();
+  const { focusPane } = useStore.getState();
   const members = useMemo(
     () =>
       Object.values(sessions)
@@ -181,27 +179,6 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
 
   return (
     <section aria-label={label} onMouseDown={() => focusPane(index)} className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}>
-      <PaneMenu slot={index}>
-        <div
-          ref={paneHeadAnchor(index)}
-          onPointerDown={(e) => startDrag(e, () => ({ kind: "pane", slot: index, title: label }))}
-          className="flex h-9 shrink-0 cursor-grab items-center gap-2 border-b pr-1.5 pl-3"
-        >
-          <Columns3 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="truncate font-medium">{title}</span>
-          {!historyOnly && <span className="hidden text-xs text-muted-foreground @[20rem]:inline">{t("compare.title")}</span>}
-          <span className="grow" />
-          <button
-            type="button"
-            aria-label={t("pane.closePane")}
-            onClick={() => closePane(index)}
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3.5" aria-hidden />
-          </button>
-        </div>
-      </PaneMenu>
-
       <div className="flex min-h-0 grow flex-col gap-2 overflow-y-auto p-3">
         {historyOnly && <ComparisonHistory />}
         {!historyOnly && members.length === 0 && <p className="p-1 text-xs text-muted-foreground">{t("compare.empty")}</p>}
@@ -291,7 +268,7 @@ function VerdictBar({
   };
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-[10px] border p-3">
+    <div className="flex flex-col gap-1.5 nested-surface-3 border">
       <div className="flex flex-wrap items-center gap-2">
         <Scale className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="text-xs text-muted-foreground">{t("compare.verdictBy")}</span>
@@ -377,7 +354,7 @@ function Row({
   const profile = runName(r);
 
   return (
-    <div className={cn("flex flex-col gap-2 rounded-[10px] border p-3", (isMerged || recommended) && "border-working/40")}>
+    <div className={cn("flex flex-col gap-2 nested-surface-3 border", (isMerged || recommended) && "border-working/40")}>
       <div className="flex min-w-0 items-center gap-2">
         <ProviderLogo agent={r.agent} className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate font-medium">{profile}</span>

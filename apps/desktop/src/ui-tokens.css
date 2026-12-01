@@ -1,0 +1,9 @@
+:root {
+  --plyfold-control-radius: 0.5rem;
+  --plyfold-border-width: 1px;
+  --plyfold-menu-inset: 0.25rem;
+  --plyfold-primary: #e5e5e5;
+  --plyfold-primary-foreground: #171717;
+  --plyfold-hover: #262626;
+  --plyfold-focus: #737373;
+}

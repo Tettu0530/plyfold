@@ -7,6 +7,8 @@ export const notifications: Record<keyof typeof source, string> = {
   stoppedWithError: "因错误而停止",
   turnEndedWithError: "轮次因错误而结束",
   turnEnded: "轮次已结束",
+  markRead: "标为已读",
+  markAllRead: "全部标为已读",
   backgroundCompleted: "后台任务已完成",
   backgroundFailed: "后台任务失败",
   backgroundStopped: "后台任务已停止",

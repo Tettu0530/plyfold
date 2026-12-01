@@ -1,7 +1,7 @@
 // Builds a session's conversation from engine events (or the saved log). Pure functions only
 
 import { previewsOfPrompt, type AttachmentPreview } from "@/lib/attachments";
-import type { AcpUpdate, EventRecord, PermissionChoice, TurnStats } from "@/lib/types";
+import type { AcpUpdate, EventRecord, NoticeLevel, PermissionChoice, TurnStats } from "@/lib/types";
 
 export interface DiffPreview {
   path: string;
@@ -16,7 +16,7 @@ export type TranscriptItem =
   | ToolCall
   | { kind: "plan"; entries: { content: string; status: string }[] }
   | { kind: "stats"; stats: TurnStats | null; stopReason: string | null; error: string | null; endedAt: number | null }
-  | { kind: "notice"; text: string }
+  | { kind: "notice"; text: string; level?: NoticeLevel }
   | BackgroundTaskResult
   | ShellRun;
 
@@ -362,8 +362,8 @@ export function endTurn(
   return { ...t, inTurn: false, items: [...t.items, { kind: "stats", stats, stopReason, error, endedAt }] };
 }
 
-export function addNotice(t: Transcript, message: string): Transcript {
-  return { ...t, items: [...t.items, { kind: "notice", text: message }] };
+export function addNotice(t: Transcript, message: string, level: NoticeLevel = "info"): Transcript {
+  return { ...t, items: [...t.items, level === "info" ? { kind: "notice", text: message } : { kind: "notice", text: message, level }] };
 }
 
 export function addShell(t: Transcript, run: number, command: string): Transcript {
@@ -404,9 +404,9 @@ export function fromHistory(events: EventRecord[]): Transcript {
       if (t.inTurn && (e.payload === "closed" || e.payload === "error")) t = endTurn(t, null, INTERRUPTED, null, e.ts || null);
       continue;
     }
-    if (e.kind === "note") {
+    if (e.kind.startsWith("note")) {
       // Skip boilerplate like the startup note
-      if (!e.payload.startsWith("起動:")) t = addNotice(t, e.payload);
+      if (!e.payload.startsWith("起動:")) t = addNotice(t, e.payload, e.kind === "note" ? "info" : (e.kind.slice(5) as NoticeLevel));
       continue;
     }
     const inbound = e.kind === "frame_in" || e.kind === "fork_in";

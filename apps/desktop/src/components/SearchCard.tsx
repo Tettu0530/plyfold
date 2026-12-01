@@ -1,5 +1,4 @@
 import { Equal, GitCompare, KeyRound, ListChecks, MessageSquare, PanelBottom, PanelRight, Plus, Search, Settings, Square } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
@@ -11,8 +10,6 @@ import { useStore, isListed, type SessionView } from "@/state/store";
 import { fromHistory, type TranscriptItem } from "@/state/transcript";
 import { ProviderLogo } from "./icons";
 import { Keys } from "./Keys";
-import { useLiquidMorph } from "./liquid/liquid";
-import { smooth } from "./motion";
 import { isImeKey } from "@/lib/keys";
 import { keysOf } from "@/lib/keymap";
 import { useBindings } from "@/state/keys";
@@ -44,7 +41,7 @@ function loadHistory(v: SessionView): Promise<TranscriptItem[]> {
   });
 }
 
-/** The ⌘K search card. A blob splits off the sidebar's Search item like a droplet, travels over and expands */
+/** The ⌘K search card. */
 export function SearchCard() {
   const t = useT();
   const bindings = useBindings();
@@ -58,22 +55,6 @@ export function SearchCard() {
   const [searching, setSearching] = useState(false);
   const req = useRef(0);
   const input = useRef<HTMLInputElement>(null);
-  const card = useRef<HTMLDivElement>(null);
-  const liquidStyle = useStore((s) => s.liquidStyle);
-  const liquidLag = useStore((s) => s.liquidLag);
-  const { revealed, mounted, layer } = useLiquidMorph(open, {
-    anchor: "search",
-    target: card,
-    radius: 14,
-    anchorRadius: 8,
-    color: "#262626",
-    style: liquidStyle,
-    zIndex: 55,
-    sizeLag: liquidLag,
-  });
-  const setSearchLayerActive = useStore((s) => s.setSearchLayerActive);
-  useEffect(() => setSearchLayerActive(mounted), [mounted, setSearchLayerActive]);
-
   useEffect(() => {
     if (open) {
       setQ("");
@@ -81,8 +62,8 @@ export function SearchCard() {
     }
   }, [open]);
   useEffect(() => {
-    if (revealed) input.current?.focus();
-  }, [revealed]);
+    if (open) input.current?.focus({ preventScroll: true });
+  }, [open]);
 
   const listed = useMemo(
     () =>
@@ -210,30 +191,14 @@ export function SearchCard() {
 
   return (
     <>
-      {layer}
-      <AnimatePresence>
-        {open && (
-          <motion.button
-            key="backdrop"
-            type="button"
-            aria-label={t("search.close")}
-            onClick={close}
-            className="fixed inset-0 z-50 cursor-default bg-black/45"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: smooth }}
-            exit={{ opacity: 0, transition: smooth }}
-          />
-        )}
-      </AnimatePresence>
-      {mounted && (
+      {open && <button key="backdrop" type="button" aria-label={t("search.close")} onClick={close} className="fixed inset-0 z-50 cursor-default bg-black/45" />}
+
+      {open && (
         <div
-          ref={card}
           role="dialog"
           aria-label={t("search.label")}
-          aria-hidden={!revealed}
           className={cn(
-            "fixed top-24 left-1/2 z-[70] -ml-[280px] flex w-[560px] flex-col rounded-[14px] border bg-card/85 shadow-[0_16px_48px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-2xl backdrop-saturate-150 transition-opacity duration-150",
-            revealed ? "opacity-100" : "pointer-events-none opacity-0",
+            "fixed top-24 left-1/2 z-[70] -ml-[280px] flex w-[560px] flex-col nested-radius [--nested-padding:calc(var(--spacing)*2)] border bg-card/85 shadow-[0_16px_48px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-2xl backdrop-saturate-150 transition-opacity duration-150",
           )}
           onKeyDown={(e) => {
             if (e.key === "Escape") close();
@@ -261,7 +226,7 @@ export function SearchCard() {
             />
             <Keys keys={["esc"]} />
           </div>
-          <div className="flex max-h-[420px] flex-col gap-0.5 overflow-y-auto p-2">
+          <div className="flex max-h-[420px] flex-col gap-0.5 overflow-y-auto p-(--nested-padding)">
             {searching && messageHits.length === 0 && q.trim().length >= MIN_QUERY && (
               <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("search.searching")}</p>
             )}
@@ -277,7 +242,7 @@ export function SearchCard() {
                       type="button"
                       onMouseEnter={() => setSel(i)}
                       onClick={() => choose(e)}
-                      className={cn("flex h-8 w-full items-center gap-2.5 rounded-lg px-2", i === sel && "bg-muted")}
+                      className={cn("flex h-8 w-full items-center gap-2.5 rounded-md px-2", i === sel && "bg-muted")}
                     >
                       <span className="flex text-muted-foreground">{e.icon}</span>
                       <span className="grow truncate text-left">{e.label}</span>

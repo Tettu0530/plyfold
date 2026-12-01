@@ -1,8 +1,4 @@
-import { motion } from "motion/react";
-import { useId } from "react";
-
 import { cn } from "@/lib/utils";
-import { press, snappy } from "./motion";
 
 interface Props<T extends string | number> {
   label: string;
@@ -12,11 +8,9 @@ interface Props<T extends string | number> {
   className?: string;
 }
 
-/** Liquid segmented control: the selection indicator flows on a spring, squashes on arrival and bounces back */
 export function Segmented<T extends string | number>({ label, value, options, onChange, className }: Props<T>) {
-  const id = useId();
   return (
-    <div role="radiogroup" aria-label={label} className={cn("relative flex rounded-lg bg-muted p-0.5", className)}>
+    <div role="radiogroup" aria-label={label} className={cn("relative flex nested-surface-0.5 [--nested-border:0px] bg-muted", className)}>
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -32,14 +26,7 @@ export function Segmented<T extends string | number>({ label, value, options, on
               on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {on && (
-              <motion.span
-                layoutId={`thumb-${id}`}
-                whileTap={press.whileTap}
-                transition={{ layout: snappy, scale: press.transition }}
-                className="absolute inset-0 -z-10 rounded-md bg-background shadow-[0_1px_2px_rgba(0,0,0,.4)]"
-              />
-            )}
+            {on && <span className="absolute inset-0 -z-10 rounded-md bg-background shadow-[0_1px_2px_rgba(0,0,0,.4)]" />}
             {o.label}
           </button>
         );

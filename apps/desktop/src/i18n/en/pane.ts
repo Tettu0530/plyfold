@@ -2,6 +2,12 @@
 import type { pane as source } from "../ja/pane";
 
 export const pane: Record<keyof typeof source, string> = {
+  tabs: "Tabs in pane {n}",
+  closeTab: "Close {title}",
+  dropTab: "Move tab here",
+  tabAttention: "{title}: action required",
+  sessionActions: "Session actions",
+  moreActions: "More actions",
   emptyLabel: "Pane {n} (empty)",
   emptyHint: "Choose a session in the sidebar, or start a new one",
   newSession: "New session",
@@ -24,8 +30,6 @@ export const pane: Record<keyof typeof source, string> = {
   openTerminalHome: "Open terminal (home folder)",
   terminal: "Terminal",
   terminalTab: "Terminal {n}",
-  closeTerminalTab: "Close terminal {n}",
-  newTerminalTab: "New terminal tab",
   terminalExited: "Shell exited",
   shellsEmpty: "No background tasks",
   files: "Files touched",

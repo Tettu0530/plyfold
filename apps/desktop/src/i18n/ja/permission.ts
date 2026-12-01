@@ -9,6 +9,7 @@ export const permission = {
   questionInvalid: "必須項目を入力し、回答の形式を確認してください",
   label: "権限確認",
   defaultTitle: "ツールの実行を許可しますか",
+  details: "操作の詳細",
   allowOnce: "今回のみ許可",
   allowAlways: "常に許可",
   denyAndEndTurn: "拒否してターンを終了",

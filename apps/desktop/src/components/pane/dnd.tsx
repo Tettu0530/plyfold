@@ -1,28 +1,32 @@
 // Drag and drop for panes, built on pointer events (Tauri takes over the webview's native drag-and-drop for files,
 // so HTML5 drag events are not reliable here).
 //
-// Sources: a session row in the sidebar, or a pane's header (any pane: session, draft or preview).
-// Targets: a pane. Its center opens the session there / swaps the two panes; its edges split it in that direction.
+// Tabs and sidebar sessions insert into a tab strip, join a pane at its center, or split along its edges.
+// Dragging a pane header moves the entire group.
 // While dragging, the target pane is blurred and the drop area is outlined with a label saying what will happen.
 // esc cancels. A drag starts only after the pointer moves a few pixels, so clicks stay clicks
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, ArrowLeftRight, PanelTop } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { create } from "zustand";
 
 import { useT, type MessageKey } from "@/i18n";
 import type { Edge } from "@/state/layout";
+import { paneOf, tabsAt } from "@/state/paneTabs";
 import { useStore } from "@/state/store";
 import { ProviderLogo } from "../icons";
-import { snappy } from "../motion";
 
 export type Zone = Edge | "center";
-export type DragItem = { kind: "session"; id: string; title: string; agent: string } | { kind: "pane"; slot: number; title: string; agent?: string };
+export type DragItem =
+  | { kind: "session"; id: string; title: string; agent: string }
+  | { kind: "tab"; id: string; title: string; agent?: string }
+  | { kind: "pane"; slot: number; title: string; agent?: string };
+
+type Target = { slot: number; zone: Zone; rect: DOMRect } | { slot: number; zone: "insert"; rect: DOMRect; index: number };
 
 interface DragState {
   item: DragItem | null;
   x: number;
   y: number;
-  target: { slot: number; zone: Zone; rect: DOMRect } | null;
+  target: Target | null;
 }
 
 const useDrag = create<DragState>(() => ({ item: null, x: 0, y: 0, target: null }));
@@ -35,40 +39,52 @@ const EDGE = 0.25;
 const MIN_W = 240;
 const MIN_H = 160;
 
-function hitTest(x: number, y: number): DragState["target"] {
-  for (const el of document.querySelectorAll<HTMLElement>("[data-pane-index]")) {
-    const r = el.getBoundingClientRect();
-    if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
-    const slot = Number(el.dataset.paneIndex);
-    const rx = (x - r.left) / r.width;
-    const ry = (y - r.top) / r.height;
-    const d: [Zone, number][] = [
-      ["left", rx],
-      ["right", 1 - rx],
-      ["top", ry],
-      ["bottom", 1 - ry],
-    ];
-    d.sort((a, b) => a[1] - b[1]);
-    let zone: Zone = d[0][1] < EDGE ? d[0][0] : "center";
-    // Too small to split: drop in the center instead
-    if ((zone === "left" || zone === "right") && r.width / 2 < MIN_W) zone = "center";
-    if ((zone === "top" || zone === "bottom") && r.height / 2 < MIN_H) zone = "center";
-    return { slot, zone, rect: r };
+function hitTest(x: number, y: number, item: DragItem): Target | null {
+  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-pane-index]");
+  if (!el) return null;
+  const slot = Number(el.dataset.paneIndex);
+  const state = useStore.getState();
+  if (item.kind === "pane" && item.slot === slot) return null;
+
+  const bar = el.querySelector<HTMLElement>("[data-pane-tabbar]");
+  const barRect = bar?.getBoundingClientRect();
+  if (item.kind !== "pane" && bar && barRect && x >= barRect.left && x <= barRect.right && y >= barRect.top && y <= barRect.bottom) {
+    const tabs = Array.from(bar.querySelectorAll("[data-tab-item]"), (tab) => tab.getBoundingClientRect());
+    const before = tabs.findIndex((tab) => x < (tab.left + tab.right) / 2);
+    const index = before < 0 ? tabs.length : before;
+    const position = tabs[index]?.left ?? tabs.at(-1)?.right ?? barRect.left;
+    const left = Math.min(barRect.right - 2, Math.max(barRect.left, position - 1));
+    return { slot, zone: "insert", index, rect: new DOMRect(left, barRect.top + 4, 2, barRect.height - 8) };
   }
-  return null;
+
+  const rect = el.getBoundingClientRect();
+  const rx = (x - rect.left) / rect.width;
+  const ry = (y - rect.top) / rect.height;
+  const distances: [Edge, number][] = [
+    ["left", rx],
+    ["right", 1 - rx],
+    ["top", ry],
+    ["bottom", 1 - ry],
+  ];
+  const [edge, distance] = distances.reduce((nearest, current) => (current[1] < nearest[1] ? current : nearest));
+  const sizeOK = edge === "left" || edge === "right" ? rect.width / 2 >= MIN_W : rect.height / 2 >= MIN_H;
+  const zone = distance < EDGE && sizeOK ? edge : "center";
+  if (item.kind !== "pane" && paneOf(state, item.id) === slot) {
+    if (zone === "center" || tabsAt(state, slot).length === 1) return null;
+  }
+  return { slot, zone, rect };
 }
 
-function drop(item: DragItem, target: NonNullable<DragState["target"]>) {
+function drop(item: DragItem, target: Target) {
   const s = useStore.getState();
   const { slot, zone } = target;
-  if (item.kind === "session") {
-    const from = `session:${item.id}`;
-    if (zone === "center") void s.openInPane(item.id, slot, from);
-    else s.splitPane(slot, zone, item.id, from);
+  if (item.kind === "pane") {
+    if (zone !== "insert") s.movePane(item.slot, slot, zone);
     return;
   }
-  if (item.slot === slot) return;
-  s.movePane(item.slot, slot, zone);
+  if (item.kind === "tab" && paneOf(s, item.id) === undefined) return;
+  if (item.kind === "session" && !s.sessions[item.id]) return;
+  s.dropTab(item.id, slot, zone === "insert" ? target.index : zone === "center" ? undefined : zone);
 }
 
 /**
@@ -77,27 +93,37 @@ function drop(item: DragItem, target: NonNullable<DragState["target"]>) {
  */
 export function startDrag(e: React.PointerEvent, item: () => DragItem | null) {
   if (e.button !== 0) return;
-  if ((e.target as HTMLElement).closest("button, input, textarea, select, [role=separator]")) return;
+  const control = (e.target as HTMLElement).closest("button, input, textarea, select, [role=separator]");
+  if (control && !control.hasAttribute("data-pane-tab")) return;
+  const pointer = e.pointerId;
   const startX = e.clientX;
   const startY = e.clientY;
-  let started = false;
+  let dragging: DragItem | null = null;
   const move = (ev: PointerEvent) => {
-    if (!started) {
+    if (ev.pointerId !== pointer) return;
+    if (!dragging) {
       if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < THRESHOLD) return;
       const it = item();
       if (!it) return stop();
-      started = true;
+      dragging = it;
       document.body.classList.add("resizing", "dragging");
       useDrag.setState({ item: it });
     }
-    useDrag.setState({ x: ev.clientX, y: ev.clientY, target: hitTest(ev.clientX, ev.clientY) });
+    useDrag.setState({ x: ev.clientX, y: ev.clientY, target: hitTest(ev.clientX, ev.clientY, dragging) });
   };
-  const up = () => {
-    const { item: it, target } = useDrag.getState();
-    if (started && it && target) drop(it, target);
+  const up = (ev: PointerEvent) => {
+    if (ev.pointerId !== pointer) return;
+    if (dragging) {
+      const target = hitTest(ev.clientX, ev.clientY, dragging);
+      if (target) drop(dragging, target);
+      // Suppress the synthesized click from this release only.
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    }
     stop();
-    // The click that follows a drag must not also open the row
-    if (started) window.addEventListener("click", swallow, { capture: true, once: true });
+  };
+  const cancel = (ev: PointerEvent) => {
+    if (ev.pointerId === pointer) stop();
   };
   const key = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") {
@@ -112,14 +138,14 @@ export function startDrag(e: React.PointerEvent, item: () => DragItem | null) {
   const stop = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
-    window.removeEventListener("pointercancel", stop);
+    window.removeEventListener("pointercancel", cancel);
     window.removeEventListener("keydown", key, true);
     document.body.classList.remove("resizing", "dragging");
     useDrag.setState({ item: null, target: null });
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
-  window.addEventListener("pointercancel", stop);
+  window.addEventListener("pointercancel", cancel);
   window.addEventListener("keydown", key, true);
 }
 
@@ -146,7 +172,7 @@ function zoneRect(r: DOMRect, zone: Zone) {
     box.top = r.top + half(r.height);
     box.height = half(r.height);
   }
-  return { x: box.left + inset, y: box.top + inset, width: box.width - inset * 2, height: box.height - inset * 2 };
+  return { left: box.left + inset, top: box.top + inset, width: box.width - inset * 2, height: box.height - inset * 2 };
 }
 
 /** Mounted once in the app: the blurred target, the outlined drop area with its label, and the dragged card */
@@ -154,42 +180,48 @@ export function DragLayer() {
   const t = useT();
   const { item, x, y, target } = useDrag();
   const swap = item?.kind === "pane" && target?.zone === "center";
-  const same = item?.kind === "pane" && target?.slot === item.slot;
-  const label = target ? (swap ? { key: "pane.dropSwap" as MessageKey, Icon: ArrowLeftRight } : LABELS[target.zone]) : null;
+  const label =
+    target && target.zone !== "insert"
+      ? swap
+        ? { key: "pane.dropSwap" as MessageKey, Icon: ArrowLeftRight }
+        : item?.kind === "tab" && target.zone === "center"
+          ? { key: "pane.dropTab" as MessageKey, Icon: PanelTop }
+          : LABELS[target.zone]
+      : null;
   return (
     <>
-      <AnimatePresence>
-        {item && target && !same && (
-          <motion.div
-            key={`blur-${target.slot}`}
-            aria-hidden
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            className="pointer-events-none fixed z-[70] bg-background/40 backdrop-blur-[3px]"
-            style={{ left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {item && target && !same && label && (
-          <motion.div
-            key="zone"
-            role="status"
-            initial={{ opacity: 0, ...zoneRect(target.rect, target.zone) }}
-            animate={{ opacity: 1, ...zoneRect(target.rect, target.zone) }}
-            exit={{ opacity: 0 }}
-            transition={snappy}
-            className="pointer-events-none fixed top-0 left-0 z-[71] flex items-center justify-center rounded-[10px] border-2 border-foreground/40 bg-foreground/5"
-          >
-            <span className="flex items-center gap-1.5 rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-[0_4px_12px_rgba(0,0,0,.45)]">
-              <label.Icon className="size-3.5 text-muted-foreground" aria-hidden />
-              {t(label.key)}
-            </span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {item && target && target.zone !== "insert" && (
+        <div
+          key={`blur-${target.slot}`}
+          aria-hidden
+
+          className="pointer-events-none fixed z-[70] bg-background/40 backdrop-blur-[3px]"
+          style={{ left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}
+        />
+      )}
+
+      {item && target && target.zone !== "insert" && label && (
+        <div
+          key="zone"
+          role="status"
+          style={zoneRect(target.rect, target.zone)}
+          className="pointer-events-none fixed z-[71] flex items-center justify-center rounded-[10px] border-2 border-foreground/40 bg-foreground/5"
+        >
+          <span className="flex items-center gap-1.5 rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-[0_4px_12px_rgba(0,0,0,.45)]">
+            <label.Icon className="size-3.5 text-muted-foreground" aria-hidden />
+            {t(label.key)}
+          </span>
+        </div>
+      )}
+
+      {target?.zone === "insert" && (
+        <div
+          aria-hidden
+          style={{ left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}
+          className="pointer-events-none fixed z-[71] rounded-full bg-foreground"
+        />
+      )}
+
       {item && (
         <div
           aria-hidden

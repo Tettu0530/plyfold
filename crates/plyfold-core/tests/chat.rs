@@ -86,10 +86,27 @@ async fn a_conversation_auto_allows_safe_ops_and_confirms_commands_and_external_
     assert!(matches!(eng.set_by_category(&c.id, plyfold_core::Category::Mode, "plan").await, Err(plyfold_core::CoreError::ModeLocked)));
 
     // Default Ask mode: even safe requests wait for confirmation; switching to Auto approves them immediately
-    eng.prompt(&c.id, "permission fetch").await.unwrap();
-    wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &c.id)).await;
+    eng.prompt(&c.id, "permission parallel reads").await.unwrap();
+    let mut pending = Vec::new();
+    for _ in 0..2 {
+        if let EngineEvent::PermissionRequested { permission_id, .. } =
+            wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &c.id)).await
+        {
+            pending.push(permission_id);
+        }
+    }
+    assert_ne!(pending[0], pending[1]);
     eng.set_approval_mode(&c.id, plyfold_core::ApprovalMode::Auto).await.unwrap();
     assert_eq!(eng.approval_mode(&c.id), plyfold_core::ApprovalMode::Auto);
+    for _ in 0..2 {
+        if let EngineEvent::PermissionResolved { permission_id, option_id, .. } =
+            wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionResolved { session_id, .. } if session_id == &c.id)).await
+        {
+            assert_eq!(option_id.as_deref(), Some("allow"));
+            pending.retain(|id| *id != permission_id);
+        }
+    }
+    assert!(pending.is_empty());
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &c.id)).await;
 
     // Auto mode: fetch, chat-folder read/edit, skills, and Open Artifact MCP tools are auto-allowed
@@ -113,10 +130,19 @@ async fn a_conversation_auto_allows_safe_ops_and_confirms_commands_and_external_
     }
     assert!(dir.join("mock-output.txt").exists());
 
+    let before = eng.store().events(&c.id, None, 100_000).unwrap().len();
+    eng.prompt(&c.id, "permission parallel reads").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &c.id)).await;
+    let events = eng.store().events(&c.id, None, 100_000).unwrap();
+    let turn = &events[before..];
+    assert_eq!(turn.iter().filter(|e| e.payload.contains("read the notes")).count(), 2);
+    assert!(!turn.iter().any(|e| e.kind == plyfold_store::EventKind::Status && e.payload == "awaiting_permission"));
+
     // Commands, files outside the chat/artifact folders, and always-only requests ask the user instead of auto-declining
     for (prompt, allow_opt, needle) in [
         ("permission read with-command", Some("allow"), "read the notes"),
         ("permission read outside", Some("reject"), "permission rejected"),
+        ("permission read outside input-path", Some("reject"), "permission rejected"),
         ("permission run-test", Some("allow"), "ran cargo test"),
         ("permission fetch always-only", Some("reject"), "permission rejected"),
     ] {

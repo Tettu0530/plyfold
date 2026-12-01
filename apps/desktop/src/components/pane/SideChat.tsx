@@ -1,14 +1,12 @@
 // The side chat: a read-only fork of the session beside it, for questions that should not enter the main conversation.
-// It opens as a column at the pane's right edge (its width springs, so the main conversation reflows rather than scales)
+// It opens as a column at the pane's right edge
 
 import { MessageCircleQuestionMark, Trash2, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
-import { smooth } from "../motion";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionForms } from "./QuestionForms";
@@ -53,22 +51,13 @@ export function SideChatButton({ mainId, className }: { mainId: string; classNam
 
 export function SideChatColumn({ mainId, pane }: { mainId: string; pane: React.RefObject<HTMLElement | null> }) {
   const side = useStore((s) => s.sideChats[mainId]);
-  const [resizing, setResizing] = useState(false);
   const [width, setWidth, resetWidth] = useSideColumnWidth(pane, "plyfold.sideChatWidth");
+  if (!side) return null;
   return (
-    <motion.div
-      initial={false}
-      animate={{ width: side ? width : 0 }}
-      transition={resizing ? { duration: 0 } : smooth}
-      inert={!side}
-      className={cn("flex shrink-0 overflow-hidden", side && "border-l")}
-    >
-      {/* Keeps its own width while the column opens and closes, so its text never reflows */}
-      <div style={{ width }} className="relative flex shrink-0 flex-col">
-        {side && <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} onActiveChange={setResizing} />}
-        {side && <SideChatBody mainId={mainId} />}
-      </div>
-    </motion.div>
+    <div style={{ width }} className="relative flex shrink-0 flex-col overflow-hidden border-l">
+      <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} />
+      <SideChatBody mainId={mainId} />
+    </div>
   );
 }
 
@@ -180,17 +169,15 @@ function SideChatBody({ mainId }: { mainId: string }) {
             onQuote={{ label: t("side.quote"), run: (text) => insertIntoComposer(mainId, text) }}
           />
           <div className="px-3">
-            <AnimatePresence>
-              {view.permission && (
-                <PermissionCard
-                  key={view.permission.permissionId}
-                  permission={view.permission}
-                  agent={r.agent}
-                  onRespond={(o) => void respondPermission(r.id, o)}
-                  onStop={() => void cancel(r.id)}
-                />
-              )}
-            </AnimatePresence>
+            {view.permissions.slice(0, 1).map((permission) => (
+              <PermissionCard
+                key={permission.permissionId}
+                permission={permission}
+                agent={r.agent}
+                onRespond={(o) => void respondPermission(r.id, permission.permissionId, o)}
+                onStop={() => void cancel(r.id)}
+              />
+            ))}
             <QuestionForms session={r.id} forms={view.forms} />
           </div>
           <Composer
@@ -199,7 +186,7 @@ function SideChatBody({ mainId }: { mainId: string }) {
             info={view.info}
             disabled={r.status === "starting"}
             busy={view.transcript.inTurn}
-            placeholder={view.permission ? t("pane.placeholderPermission") : t("side.placeholder")}
+            placeholder={view.permissions.length ? t("pane.placeholderPermission") : t("side.placeholder")}
             // Mid-turn, a question waits in the queue like in the main pane
             onSend={(text, a) => (view.transcript.inTurn ? enqueue(r.id, text, a) : void sendPrompt(r.id, text, a))}
             queue={queue ?? []}

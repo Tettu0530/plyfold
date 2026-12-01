@@ -1,47 +1,85 @@
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { Fragment, lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { leaves, type LayoutNode } from "@/state/layout";
+import { tabsAt } from "@/state/paneTabs";
 import { isTerminal, useStore } from "@/state/store";
-import { smooth } from "../motion";
-import { Pane } from "./Pane";
+import { EmptyPane, Pane } from "./Pane";
+import { PaneTabBar, panelDomId, tabDomId } from "./PaneTabs";
 
 const TerminalPane = memo(lazy(() => import("./TerminalPane")));
 
-/** Keep tabs and PTYs mounted when a terminal slot moves to a different parent in the layout tree. */
-function TerminalPanePortal({ index, id, layout }: { index: number; id: string; layout: LayoutNode }) {
+const StablePane = memo(Pane);
+
+/** The portal keeps a conversation, draft or terminal mounted even when its slot changes in the split tree. */
+function TabContent({ index, id, layout, active }: { index: number; id: string; layout: LayoutNode; active: boolean }) {
   const [container] = useState(() => {
     const element = document.createElement("div");
-    element.className = "flex min-h-0 min-w-0 grow";
+    element.className = "flex min-h-0 min-w-0 grow [&>section]:min-w-0 [&>section]:grow";
     return element;
   });
 
   useLayoutEffect(() => {
-    const selector = `[data-terminal-pane-host="${index}"]`;
-    const current = container.parentElement;
-    if (current?.isConnected && current.matches(selector)) return;
-    document.querySelector(selector)?.appendChild(container);
-  }, [container, index, layout]);
+    const host = document.getElementById(panelDomId(id));
+    if (!host || container.parentElement === host) return;
+    const scrollers = Array.from(container.querySelectorAll<HTMLElement>("[data-transcript-scroll], textarea"), (element) => ({
+      element,
+      top: element.scrollTop,
+      left: element.scrollLeft,
+    }));
+    host.appendChild(container);
+    for (const { element, top, left } of scrollers) {
+      element.scrollTop = top;
+      element.scrollLeft = left;
+    }
+  }, [container, id, index, layout]);
 
   useLayoutEffect(() => () => container.remove(), [container]);
 
   return createPortal(
-    <Suspense fallback={null}>
-      <TerminalPane index={index} id={id} />
-    </Suspense>,
+    isTerminal(id) ? (
+      <Suspense fallback={null}>
+        <TerminalPane index={index} id={id} />
+      </Suspense>
+    ) : (
+      <StablePane index={index} id={id} active={active} />
+    ),
     container,
   );
 }
 
-function TerminalPanes({ layout }: { layout: LayoutNode }) {
+function TabContents({ layout }: { layout: LayoutNode }) {
   const panes = useStore((s) => s.panes);
-  return leaves(layout).map((index) => {
-    const id = panes[index];
-    return isTerminal(id) ? <TerminalPanePortal key={`${index}:${id}`} index={index} id={id} layout={layout} /> : null;
-  });
+  const paneTabs = useStore((s) => s.paneTabs);
+  return leaves(layout).flatMap((index) =>
+    tabsAt({ panes, paneTabs }, index).map((id) => <TabContent key={id} index={index} id={id} layout={layout} active={panes[index] === id} />),
+  );
+}
+
+function PaneGroup({ slot }: { slot: number }) {
+  const selected = useStore((s) => s.panes[slot] ?? null);
+  const extraTabs = useStore((s) => s.paneTabs[slot]);
+  const tabs = extraTabs ?? (selected ? [selected] : []);
+  return (
+    <>
+      <PaneTabBar slot={slot} tabs={tabs} selected={selected} />
+      <div className="relative flex min-h-0 min-w-0 grow">
+        {tabs.map((id) => (
+          <div
+            key={id}
+            id={panelDomId(id)}
+            role="tabpanel"
+            aria-labelledby={tabDomId(id)}
+            inert={id !== selected}
+            className={cn("absolute inset-0 flex min-w-0 overflow-hidden", id !== selected && "invisible")}
+          />
+        ))}
+        {!selected && <EmptyPane index={slot} />}
+      </div>
+    </>
+  );
 }
 
 /** Panes never get narrower or shorter than this while dragging a divider (px) */
@@ -61,14 +99,12 @@ function Divider({
   axis,
   sizes,
   container,
-  onDragging,
 }: {
   path: number[];
   index: number;
   axis: "row" | "column";
   sizes: number[];
   container: React.RefObject<HTMLElement | null>;
-  onDragging: (d: boolean) => void;
 }) {
   const t = useT();
   const setSplitSizes = useStore((s) => s.setSplitSizes);
@@ -98,7 +134,6 @@ function Divider({
     drag.current = null;
     document.body.classList.remove("resizing");
     setActive(false);
-    onDragging(false);
   };
   useEffect(
     () => () => {
@@ -107,9 +142,8 @@ function Divider({
       if (current.frame !== null) cancelAnimationFrame(current.frame);
       drag.current = null;
       document.body.classList.remove("resizing");
-      onDragging(false);
     },
-    [onDragging],
+    [],
   );
   return (
     <div className={cn("relative z-10 shrink-0", vertical ? "w-0" : "h-0")}>
@@ -145,7 +179,6 @@ function Divider({
           };
           document.body.classList.add("resizing");
           setActive(true);
-          onDragging(true);
         }}
         onPointerMove={(e) => {
           const current = drag.current;
@@ -192,78 +225,48 @@ function Divider({
   );
 }
 
-/**
- * One node of the layout tree. Like Apple's Split View, panes animate their actual size (flex-grow) rather than
- * scaling, so their content is laid out at the real width every frame and text never stretches
- */
-type NodeProps = { node: LayoutNode; path: number[]; dragging: boolean; setDragging: (d: boolean) => void; present: boolean };
+type NodeProps = { node: LayoutNode; path: number[] };
 
-/**
- * A child of a split. While it shrinks away (removed, or moved to another split) the same pane may already be
- * growing in elsewhere, so a leaving child gives up its data-pane-index (drop targets and animations find one pane)
- */
 function Child({ size, ...props }: NodeProps & { size: number }) {
-  const isPresent = useIsPresent();
   return (
-    <motion.div
-      // A new pane grows from nothing; a removed one shrinks away
-      initial={{ flexGrow: 0, opacity: 0 }}
-      animate={{ flexGrow: size, opacity: 1 }}
-      exit={{ flexGrow: 0, opacity: 0 }}
-      transition={props.dragging ? { duration: 0 } : smooth}
-      style={{ flexBasis: 0 }}
-      className="flex min-h-0 min-w-0 overflow-hidden"
-    >
-      <Node {...props} present={props.present && isPresent} />
-    </motion.div>
+    <div style={{ flexBasis: 0, flexGrow: size }} className="flex min-h-0 min-w-0 overflow-hidden">
+      <Node {...props} />
+    </div>
   );
 }
 
-const StablePane = memo(Pane);
-
-function Node({ node, path, dragging, setDragging, present }: NodeProps) {
+function Node({ node, path }: NodeProps) {
   const ref = useRef<HTMLDivElement>(null);
   if (node.kind === "leaf")
     return (
       <div
-        data-pane-index={present ? node.slot : undefined}
-        aria-hidden={present ? undefined : true}
-        className="relative flex min-h-0 min-w-0 grow overflow-hidden border-r border-b [&>div>section]:min-w-0 [&>div>section]:grow"
+        data-pane-index={node.slot}
+        className="relative flex min-h-0 min-w-0 grow flex-col overflow-hidden border-r border-b [&>div>section]:min-w-0 [&>div>section]:grow"
         style={{ contain: "layout paint" }}
       >
-        <StablePane index={node.slot} present={present} />
+        <PaneGroup slot={node.slot} />
       </div>
     );
   return (
     <div ref={ref} className={cn("flex min-h-0 min-w-0 grow", node.axis === "row" ? "flex-row" : "flex-col")}>
-      <AnimatePresence initial={false}>
-        {node.children.map((child, i) => (
-          <Fragment key={keyOf(child)}>
-            {i > 0 && <Divider path={path} index={i} axis={node.axis} sizes={node.sizes} container={ref} onDragging={setDragging} />}
-            <Child size={node.sizes[i]} node={child} path={[...path, i]} dragging={dragging} setDragging={setDragging} present={present} />
-          </Fragment>
-        ))}
-      </AnimatePresence>
+      {node.children.map((child, i) => (
+        <Fragment key={keyOf(child)}>
+          {i > 0 && <Divider path={path} index={i} axis={node.axis} sizes={node.sizes} container={ref} />}
+          <Child size={node.sizes[i]} node={child} path={[...path, i]} />
+        </Fragment>
+      ))}
     </div>
   );
 }
 
 export function PaneGrid() {
   const layout = useStore((s) => s.layout);
-  // While a divider is dragged, panes follow the pointer instead of springing to it
-  const [dragging, setDragging] = useState(false);
   return (
     <main className="relative flex min-w-0 grow overflow-hidden">
       {/* A lone pane is drawn as a split with one child, so splitting it keeps the pane's component (and its
           scroll position and typed text) instead of rebuilding it under a new parent */}
-      <Node
-        node={layout.kind === "leaf" ? { kind: "split", axis: "row", sizes: [1], children: [layout] } : layout}
-        path={[]}
-        dragging={dragging}
-        setDragging={setDragging}
-        present
-      />
-      <TerminalPanes layout={layout} />
+      <Node node={layout.kind === "leaf" ? { kind: "split", axis: "row", sizes: [1], children: [layout] } : layout} path={[]} />
+      <TabContents layout={layout} />
     </main>
   );
 }

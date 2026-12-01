@@ -24,15 +24,12 @@ import type { AppInfo, AppSettings, EditorChoice, SettingsView as Paths } from "
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { Keys } from "./Keys";
-import { useLiquidClip, useLiquidRevealed } from "./liquid/stage";
 import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
 import { SharedMcp } from "./SharedMcp";
 import { checkForUpdate, installUpdate, useUpdate } from "@/state/update";
 import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo } from "./icons";
-import { useLiquidMenu } from "./liquid/stage";
-import { liquidAnchor } from "./liquid/liquid";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SCALES } from "@/lib/scale";
 import { PlyfoldMark } from "./Logo";
@@ -69,10 +66,7 @@ export function SettingsView() {
   const close = useStore((s) => s.closeSettings);
   const settings = useStore((s) => s.settings);
   const save = useStore((s) => s.saveSettings);
-  const setLabOpen = useStore((s) => s.setLabOpen);
-  const revealed = useLiquidRevealed("settings");
-  const surface = useRef<HTMLDivElement>(null);
-  const moving = useLiquidClip("settings", surface, { cover: true });
+
   const [paths, setPaths] = useState<Paths | null>(null);
   const [error, setError] = useState<string | null>(null);
   // One section at a time; the list on the left picks it (remembered for the next time settings open)
@@ -120,25 +114,13 @@ export function SettingsView() {
   }, [view, close]);
 
   if (!view) return null;
-  const visible = revealed && !view.closing;
   const change = (patch: Partial<AppSettings>) => {
     setError(null);
     save(patch).catch((e) => setError(String(e)));
   };
 
   return (
-    <div
-      ref={surface}
-      data-settings-view
-      role="dialog"
-      aria-label={t("settings.title")}
-      aria-hidden={!visible}
-      className={cn(
-        "fixed inset-x-0 top-10 bottom-0 flex flex-col bg-background transition-opacity duration-150",
-        moving ? "pointer-events-none z-[56]" : "z-40",
-        visible ? "opacity-100" : "pointer-events-none opacity-0",
-      )}
-    >
+    <div data-settings-view role="dialog" aria-label={t("settings.title")} className="fixed inset-x-0 top-10 bottom-0 z-40 flex flex-col bg-background">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-2">
         <button
           type="button"
@@ -379,19 +361,6 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
-                {/* Development builds only (see App.tsx) */}
-                {import.meta.env.DEV && (
-                  <Row label={t("settings.motionLab")} detail={t("settings.motionLabDetail")}>
-                    <button
-                      type="button"
-                      onClick={() => setLabOpen(true)}
-                      className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent"
-                    >
-                      <Sparkles className="size-3.5" aria-hidden />
-                      {t("settings.open")}
-                    </button>
-                  </Row>
-                )}
               </Section>
 
               {error && <p className="text-xs whitespace-pre-wrap text-error">{t("settings.saveFailed", { error })}</p>}
@@ -454,21 +423,14 @@ const START_MODES = ["default", "acceptEdits", "plan", "read-only", "workspace-w
 /** Permission mode a new coding session starts in: the agent's own default, or one of the common modes */
 function ModePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const t = useT();
-  const menu = useLiquidMenu("menu:settings:mode", "settings:mode");
+
   const AGENT = "__agent__";
   return (
-    <Select value={value || AGENT} onValueChange={(v) => onChange(v === AGENT ? "" : v)} onOpenChange={menu.onOpenChange}>
-      <SelectTrigger ref={liquidAnchor("settings:mode")} aria-label={t("settings.defaultMode")} className="h-8 min-w-40">
+    <Select value={value || AGENT} onValueChange={(v) => onChange(v === AGENT ? "" : v)}>
+      <SelectTrigger aria-label={t("settings.defaultMode")} className="h-8 min-w-40">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent
-        ref={menu.ref as React.Ref<HTMLDivElement>}
-        style={menu.style}
-        position="popper"
-        align="end"
-        sideOffset={6}
-        className={cn("z-[58]", menu.moving && "opacity-0")}
-      >
+      <SelectContent position="popper" align="end" sideOffset={6} className={cn("z-[58]")}>
         <SelectItem value={AGENT}>{t("settings.defaultModeAgent")}</SelectItem>
         {START_MODES.map((m) => (
           <SelectItem key={m} value={m}>
@@ -483,25 +445,18 @@ function ModePicker({ value, onChange }: { value: string; onChange: (v: string) 
   );
 }
 
-/** Profile for new sessions: "last used" or one profile (opens with the same liquid motion as other menus) */
+/** Profile for new sessions: "last used" or one profile */
 function ProfilePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const t = useT();
   const profiles = useStore((s) => s.profiles);
-  const menu = useLiquidMenu("menu:settings:profile", "settings:profile");
+
   const LAST = "__last__";
   return (
-    <Select value={value || LAST} onValueChange={(v) => onChange(v === LAST ? "" : v)} onOpenChange={menu.onOpenChange}>
-      <SelectTrigger ref={liquidAnchor("settings:profile")} aria-label={t("settings.defaultProfile")} className="h-8 min-w-40">
+    <Select value={value || LAST} onValueChange={(v) => onChange(v === LAST ? "" : v)}>
+      <SelectTrigger aria-label={t("settings.defaultProfile")} className="h-8 min-w-40">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent
-        ref={menu.ref as React.Ref<HTMLDivElement>}
-        style={menu.style}
-        position="popper"
-        align="end"
-        sideOffset={6}
-        className={cn("z-[58]", menu.moving && "opacity-0")}
-      >
+      <SelectContent position="popper" align="end" sideOffset={6} className={cn("z-[58]")}>
         <SelectItem value={LAST}>{t("settings.defaultProfileLast")}</SelectItem>
         {profiles.map((p) => (
           <SelectItem key={p.name} value={p.name}>

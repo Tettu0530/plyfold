@@ -4,12 +4,12 @@
 // 2. Localize Open Artifact Home & Shell into Japanese (and sync with Plyfold's UI language via `?lang=ja|en|zh-CN`).
 // All chrome changes are strictly gated on `?plyfold=1` (and `window.parent !== window`) so opening Open Artifact in an
 // external browser remains completely untouched.
+import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const PATCH_REV = "plyfold-chrome-6";
-
 const JA_DICT_PATH = join(import.meta.dirname, "artifact-ja.json");
+const UI_TOKENS = await readFile(join(import.meta.dirname, "../src/ui-tokens.css"), "utf8");
 
 const BUILTIN_TYPES_JA = {
   docs: {
@@ -131,7 +131,7 @@ function makeLocaleResolver(fnName) {
 
 const PLYFOLD_DETECT_SNIPPET = `(()=>{try{const u=new URL(location.href),f=parent!==window;if(f&&u.searchParams.get("plyfold")==="1")sessionStorage.setItem("plyfold_embed","1");const l=u.searchParams.get("lang");if(f&&l)sessionStorage.setItem("plyfold_lang",l);if(f&&(u.searchParams.get("plyfold")==="1"||sessionStorage.getItem("plyfold_embed")==="1"))document.documentElement.dataset.plyfold="1"}catch{}})()`;
 
-const PLYFOLD_THEME_CSS = `
+const PLYFOLD_THEME_CSS = String.raw`
 /* Plyfold dark surface harmonization when embedded with ?plyfold=1 */
 :root[data-plyfold="1"],
 :root[data-plyfold="1"]:not([data-theme="light"]),
@@ -139,7 +139,7 @@ const PLYFOLD_THEME_CSS = `
   --open-artifact-canvas: #0a0a0a;
   --open-artifact-surface: #171717;
   --open-artifact-surface-2: #262626;
-  --open-artifact-hover: rgb(255 255 255 / 0.08);
+  --open-artifact-hover: var(--plyfold-hover);
   --open-artifact-line: rgb(255 255 255 / 0.1);
   --open-artifact-line-strong: rgb(255 255 255 / 0.18);
   --open-artifact-fg: #fafafa;
@@ -147,7 +147,61 @@ const PLYFOLD_THEME_CSS = `
   --open-artifact-fg-subtle: #737373;
   --open-artifact-danger: #f87171;
 }
+
+/* Match the desktop controls while leaving the rendered artifact document in its own frame. */
+:root[data-plyfold="1"] :is(button:not([role="switch"], .rounded-full), button.size-8.rounded-full, button.rounded-control) {
+  border-radius: var(--plyfold-control-radius);
+}
+
+:root[data-plyfold="1"] button.bg-accent.text-accent-fg {
+  background-color: var(--plyfold-primary);
+  color: var(--plyfold-primary-foreground);
+}
+
+:root[data-plyfold="1"] button.bg-accent.text-accent-fg:hover:not(:disabled, [aria-disabled="true"]) {
+  filter: brightness(0.9);
+}
+
+:root[data-plyfold="1"] :is(button, [role="menuitem"], [role="option"], input, textarea):focus-visible {
+  outline-color: var(--plyfold-focus);
+}
+
+:root[data-plyfold="1"] :is([role="menu"], [role="listbox"]) {
+  padding: var(--plyfold-menu-inset);
+  border: var(--plyfold-border-width) solid var(--open-artifact-line);
+  border-radius: calc(var(--plyfold-control-radius) + var(--plyfold-menu-inset) + var(--plyfold-border-width));
+}
+
+:root[data-plyfold="1"] :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], input.rounded-control, textarea.rounded-lg) {
+  border-radius: var(--plyfold-control-radius);
+}
+
+:root[data-plyfold="1"] .rounded-control.bg-surface-2.p-0\.5 {
+  border-radius: calc(var(--plyfold-control-radius) + 0.125rem);
+}
+
+:root[data-plyfold="1"] .rounded-xl.border.bg-surface:is(.p-3\.5, :has(> .p-3\.5)) {
+  border-radius: calc(var(--plyfold-control-radius) + 0.875rem + var(--plyfold-border-width));
+}
+
+:root[data-plyfold="1"] .max-w-\[1040px\] {
+  max-width: none;
+  padding: 0.75rem 0.75rem 1rem;
+}
+
+/* The tab already names the page, and its description reads the same every time */
+:root[data-plyfold="1"] .max-w-\[1040px\] h1,
+:root[data-plyfold="1"] .max-w-\[1040px\] h1 + p {
+  display: none;
+}
+
+:root[data-plyfold="1"] [role="dialog"].p-5 {
+  border: var(--plyfold-border-width) solid var(--open-artifact-line);
+  border-radius: calc(var(--plyfold-control-radius) + 1.25rem + var(--plyfold-border-width));
+}
 `;
+
+export const PATCH_REV = `plyfold-chrome-7-${createHash("sha256").update(UI_TOKENS).update(PLYFOLD_THEME_CSS).digest("hex").slice(0, 12)}`;
 
 const PLYFOLD_SHELL_CSS = `
 /* Keep Open Artifact's <header> mounted (so its Share/Export popover and Delete modal portals keep working)
@@ -293,13 +347,14 @@ export async function patchBundledArtifact(cliRoot) {
   await writeFile(homeHtmlPath, homeHtml, "utf8");
 
   // 3. Patch shell & home CSS
+  const themeCss = "\n" + UI_TOKENS + PLYFOLD_THEME_CSS;
   const shellCssPath = await singleAsset(join(shellDir, "assets"), "index-", ".css");
   const shellCss = await readFile(shellCssPath, "utf8");
-  await writeFile(shellCssPath, shellCss + PLYFOLD_THEME_CSS + PLYFOLD_SHELL_CSS, "utf8");
+  await writeFile(shellCssPath, shellCss + themeCss + PLYFOLD_SHELL_CSS, "utf8");
 
   const homeCssPath = await singleAsset(join(homeDir, "assets"), "index-", ".css");
   const homeCss = await readFile(homeCssPath, "utf8");
-  await writeFile(homeCssPath, homeCss + PLYFOLD_THEME_CSS, "utf8");
+  await writeFile(homeCssPath, homeCss + themeCss, "utf8");
 
   // 4. Patch home JS: Japanese i18n + ?lang= sync + built-in type names + preserve ?plyfold=1&lang=... on navigation
   const homeJsPath = await singleAsset(join(homeDir, "assets"), "index-", ".js");
