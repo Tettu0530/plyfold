@@ -1,5 +1,5 @@
 // Pane header buttons: plan, background shells, touched files (the preview and the terminal are in the app header; Git and
-// the changes are one view, opened from the button next to these). Click to show the contents in a liquid menu
+// the changes are one view, opened from the button next to these). Click to show the contents in a menu
 // Always shown (so you know where they are). With nothing inside, only the icon is shown, no count
 import { Activity, Check, Circle, CircleHelp, CirclePause, CircleX, FileText, Globe, ListChecks, SquareStop, SquareTerminal } from "lucide-react";
 import { createContext, useContext, useMemo, useState } from "react";
@@ -11,8 +11,6 @@ import { backgroundShells, currentPlan, touchedFiles, type BackgroundShell, type
 import { localUrls } from "@/lib/urls";
 import { filesPaneOf, leavesShowing, useStore } from "@/state/store";
 import { isBackgroundTaskOutcome, type Transcript } from "@/state/transcript";
-import { liquidAnchor } from "../liquid/liquid";
-import { useLiquidActiveAnchors, useLiquidMenu } from "../liquid/stage";
 import { Spinner } from "../icons";
 
 const TRIGGER =
@@ -23,47 +21,32 @@ const TRIGGER =
 export const CloseMenu = createContext<() => void>(() => {});
 
 function ToolButton({
-  scope,
-  name,
   label,
   icon,
   badge,
   width,
   children,
 }: {
-  scope: string;
-  name: string;
   label: string;
   icon: React.ReactNode;
   badge: React.ReactNode | null;
   width: string;
   children: React.ReactNode;
 }) {
-  const anchor = `${scope}:${name}`;
-  const menu = useLiquidMenu(`menu:${anchor}`, anchor);
-  const raised = useLiquidActiveAnchors().has(anchor);
   const [open, setOpen] = useState(false);
   const change = (o: boolean) => {
-    menu.onOpenChange(o);
     setOpen(o);
   };
   return (
     <CloseMenu.Provider value={() => change(false)}>
       <Popover open={open} onOpenChange={change}>
         <PopoverTrigger asChild>
-          <button ref={liquidAnchor(anchor)} type="button" aria-label={label} title={label} className={cn(TRIGGER, raised && "z-[57]")}>
+          <button type="button" aria-label={label} title={label} className={cn(TRIGGER)}>
             {icon}
             {badge !== null && <span className="font-mono tabular">{badge}</span>}
           </button>
         </PopoverTrigger>
-        <PopoverContent
-          ref={menu.ref as React.Ref<HTMLDivElement>}
-          style={menu.style}
-          side="bottom"
-          align="end"
-          sideOffset={6}
-          className={cn("z-[58] flex max-h-96 flex-col gap-0.5 overflow-y-auto p-1.5", width, menu.moving && "opacity-0")}
-        >
+        <PopoverContent inset="compact" side="bottom" align="end" sideOffset={6} className={cn("z-[58] flex max-h-96 flex-col gap-0.5 overflow-y-auto", width)}>
           <div className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">{label}</div>
           {children}
         </PopoverContent>
@@ -79,20 +62,18 @@ function Empty({ children }: { children: React.ReactNode }) {
 /** A path shown from the session's folder when it is inside it */
 export const relative = (path: string, base: string | null) => (base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path);
 
-/** Opens the touched files as a pane beside the session (it grows out of this button) */
+/** Opens the touched files as a pane beside the session */
 function FilesButton({ scope, count }: { scope: string; count: number }) {
   const t = useT();
-  const anchor = `${scope}:files`;
-  const raised = useLiquidActiveAnchors().has(anchor);
+
   const open = useStore((s) => leavesShowing(s, filesPaneOf(scope)));
   return (
     <button
-      ref={liquidAnchor(anchor)}
       type="button"
       aria-label={t("pane.files")}
       title={t("pane.files")}
       onClick={() => useStore.getState().openFiles(scope)}
-      className={cn(TRIGGER, (raised || open) && "bg-accent text-foreground", raised && "z-[57]")}
+      className={cn(TRIGGER, open && "bg-accent text-foreground")}
     >
       <FileText className="size-3.5" aria-hidden />
       {count > 0 && <span className="font-mono tabular">{count}</span>}
@@ -198,8 +179,6 @@ export function PaneTools({ scope, transcript, alive }: { scope: string; transcr
   return (
     <>
       <ToolButton
-        scope={scope}
-        name="plan"
         label={t("pane.plan")}
         icon={<ListChecks className="size-3.5" aria-hidden />}
         badge={plan.length ? `${done}/${plan.length}` : null}
@@ -217,8 +196,6 @@ export function PaneTools({ scope, transcript, alive }: { scope: string; transcr
         })}
       </ToolButton>
       <ToolButton
-        scope={scope}
-        name="shells"
         label={t("pane.shells")}
         icon={<SquareTerminal className={cn("size-3.5", running > 0 && "text-working")} aria-hidden />}
         badge={running || rows.length || null}

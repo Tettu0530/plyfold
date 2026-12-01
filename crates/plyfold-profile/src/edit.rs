@@ -32,6 +32,12 @@ pub struct ProfileForm {
     pub auth: AuthKind,
     pub base_url: Option<String>,
     pub isolate: bool,
+    /// An existing config directory to use as it is (`~/.codex-work`); takes the place of `isolate`
+    #[serde(default)]
+    pub config_dir: Option<String>,
+    /// Program to launch instead of the agent's own (empty: the agent's standard)
+    #[serde(default)]
+    pub command: Option<String>,
     /// MCP servers. `transport` is `stdio`, `http` or `sse`. `args` is only used for stdio
     #[serde(default)]
     pub mcp: Vec<McpForm>,
@@ -222,6 +228,8 @@ pub fn describe(name: &str, def: &ProfileDef) -> ProfileForm {
         auth,
         base_url,
         isolate: def.isolate,
+        config_dir: def.config_dir.clone(),
+        command: def.command.clone(),
         mcp: def.mcp.iter().map(McpForm::from).collect(),
         fallback: def.fallback.clone(),
         model: match def.agent.as_str() {
@@ -254,7 +262,10 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
     let changed_agent = def.agent != form.agent;
     def.agent = form.agent.clone();
     def.label = form.label.clone().filter(|l| !l.trim().is_empty());
-    def.isolate = form.isolate;
+    let config_dir = form.config_dir.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    def.config_dir = config_dir.map(str::to_string);
+    def.command = form.command.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+    def.isolate = form.isolate && config_dir.is_none();
     def.fallback = form.fallback.clone().filter(|f| !f.trim().is_empty() && *f != form.name);
 
     let s = spec(&form.agent);
@@ -352,6 +363,14 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
             }
             _ => {}
         }
+    }
+    if config_dir.is_some() && def.isolate {
+        // A custom provider or a model written for Codex or OpenCode lives in a directory of Plyfold's own
+        return Err(ProfileError::Form(plyfold_i18n::tr!(
+            "このプロファイルの設定は専用ディレクトリに書き込むため、既存の設定ディレクトリとは併用できません",
+            "This profile's settings are written to a directory of its own, so it cannot use an existing config directory",
+            "此配置文件的设置会写入专用目录，因此不能与现有设置目录一起使用"
+        )));
     }
     def.mcp = mcp_servers(&form.mcp)?;
     Ok(def)
@@ -607,6 +626,8 @@ mod tests {
             auth,
             base_url: url.map(str::to_string),
             isolate: true,
+            config_dir: None,
+            command: None,
             mcp: Vec::new(),
             fallback: None,
             model: None,

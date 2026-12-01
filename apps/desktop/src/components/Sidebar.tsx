@@ -1,19 +1,15 @@
-import { ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Play, Plus, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
+import { ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
 import { Spinner } from "./icons";
-import { motion, useReducedMotionConfig } from "motion/react";
 import { useId, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, visibleSessions, isListed, isTrashed } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, openTabs, isListed, isTrashed } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { SessionRecord } from "@/lib/types";
 import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
-import { liquidAnchor } from "./liquid/liquid";
-import { useLiquidActiveAnchors, useLiquidMenu, useLiquidMovingAnchors } from "./liquid/stage";
-import { smooth, snappy } from "./motion";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
 import { keysOf } from "@/lib/keymap";
@@ -27,23 +23,20 @@ const CHAT_GROUP = "\0chat";
 export function Sidebar() {
   const t = useT();
   const bindings = useBindings();
-  const keys = { newSession: keysOf(bindings.newSession), search: keysOf(bindings.search), settings: keysOf(bindings.settings) };
+  const keys = { search: keysOf(bindings.search), settings: keysOf(bindings.settings) };
   const sessions = useStore((s) => s.sessions);
   const panes = useStore((s) => s.panes);
+  const paneTabs = useStore((s) => s.paneTabs);
+  const focusedTab = useStore((s) => s.panes[s.focusedPane]);
   const layout = useStore((s) => s.layout);
   const openInPane = useStore((s) => s.openInPane);
   const setSearchOpen = useStore((s) => s.setSearchOpen);
-  const newDraft = useStore((s) => s.newDraft);
   const openSettings = useStore((s) => s.openSettings);
   const settingsOpen = useStore((s) => !!s.settingsView);
   const openProfiles = useStore((s) => s.openProfiles);
   const profilesOpen = useStore((s) => !!s.profilesView);
-  // The blob emerges from behind its anchor (button or row) only. Blob sits above the sidebar background (55), the anchor above that (57)
-  const searchLayer = useStore((s) => s.searchLayerActive);
   const unread = useStore((s) => s.unread);
-  const active = useLiquidActiveAnchors();
-  // The context menu lowers the row beneath the blob midway. Even then it keeps the selected color while animating
-  const moving = useLiquidMovingAnchors();
+
   // Compact: one line per session; profile and age move to the row's tooltip
   const compact = useStore((s) => s.settings.sidebar_density === "compact");
   const sidebarWidth = useStore((s) => s.sidebarWidth);
@@ -70,7 +63,7 @@ export function Sidebar() {
     return [...byRepo.entries()];
   }, [sessions]);
 
-  const open = new Set(visibleSessions({ panes, layout }).filter(Boolean));
+  const open = new Set(openTabs({ panes, paneTabs, layout }));
   const trashed = useMemo(
     () =>
       Object.values(sessions)
@@ -84,48 +77,29 @@ export function Sidebar() {
     <nav aria-label={t("sidebar.label")} style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r bg-sidebar">
       <SidebarResizer />
       <div className="flex flex-col p-2">
-        <motion.button
-          ref={liquidAnchor("new-session")}
-          type="button"
-          whileTap={{ scale: 1.06 }}
-          transition={snappy}
-          onClick={() => newDraft()}
-          className={cn(
-            "relative flex h-7 items-center gap-2 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground",
-            active.has("new-session") && "z-[57] bg-accent text-foreground",
-          )}
-        >
-          <Plus className="size-4" aria-hidden />
-          <span className="grow text-left">{t("sidebar.newSession")}</span>
-          <Keys keys={keys.newSession} />
-        </motion.button>
-        <motion.button
-          ref={liquidAnchor("search")}
+        <button
           type="button"
           onClick={() => setSearchOpen(true)}
           aria-haspopup="dialog"
           aria-expanded={searchOpen}
           // Anchor: pops up when pressed and stays in the selected color (not dimmed) while open, to show where it came from
-          animate={searchOpen ? { scale: [1, 1.06, 1] } : { scale: 1 }}
-          transition={snappy}
+
           className={cn(
             "relative flex h-7 items-center gap-2 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground",
-            searchLayer && "z-[57]",
+
             searchOpen && "bg-accent text-foreground",
           )}
         >
           <Search className="size-4" aria-hidden />
           <span className="grow text-left">{t("sidebar.search")}</span>
           <Keys keys={keys.search} />
-        </motion.button>
+        </button>
         <button
-          ref={liquidAnchor(COMPARISON_HISTORY_PANE)}
           type="button"
           aria-pressed={open.has(COMPARISON_HISTORY_PANE)}
           onClick={() => void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE)}
           className={cn(
             "relative flex h-7 items-center gap-2 rounded-lg px-2 text-left text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
-            active.has(COMPARISON_HISTORY_PANE) && "z-[57]",
           )}
         >
           <History className="size-4" aria-hidden />
@@ -157,18 +131,15 @@ export function Sidebar() {
                   const quiet = r.status === "idle" || r.status === "closed" || r.status === "starting";
                   return (
                     <SessionMenu key={r.id} record={r} onRename={() => setRenaming(r.id)}>
-                      <motion.a
-                        layout="position"
-                        transition={smooth}
-                        ref={liquidAnchor(`session:${r.id}`)}
+                      <a
                         href="#"
                         // Drag a row onto a pane to open it there, or onto a pane's edge to open it in a new split
                         draggable={false}
                         onPointerDown={(e) => {
                           if (renaming !== r.id) startDrag(e, () => ({ kind: "session", id: r.id, title: r.title, agent: r.agent }));
                         }}
-                        whileTap={{ scale: 1.03 }}
-                        aria-current={open.has(r.id) ? "true" : undefined}
+
+                        aria-current={focusedTab === r.id ? "true" : undefined}
                         title={
                           compact
                             ? t("sidebar.rowTitle", { title: r.title, profile: r.profile === r.agent ? agentName(r.agent) : r.profile, age: age(r.updated_at) })
@@ -181,8 +152,7 @@ export function Sidebar() {
                         className={cn(
                           "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",
                           compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2",
-                          (open.has(r.id) || moving.has(`session:${r.id}`)) && "bg-accent",
-                          active.has(`session:${r.id}`) && "z-[57]",
+                          focusedTab === r.id ? "bg-accent" : open.has(r.id) && "bg-accent/45",
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-2">
@@ -234,7 +204,7 @@ export function Sidebar() {
                             <span className="font-mono tabular">{age(r.updated_at)}</span>
                           </span>
                         )}
-                      </motion.a>
+                      </a>
                     </SessionMenu>
                   );
                 })}
@@ -246,37 +216,31 @@ export function Sidebar() {
       <div className="flex flex-col border-t p-2">
         <UpdateRow />
         {trashed.length > 0 && <TrashGroup items={trashed} />}
-        <motion.button
-          ref={liquidAnchor("profiles")}
+        <button
           type="button"
-          whileTap={{ scale: 1.06 }}
-          transition={snappy}
+
           onClick={() => openProfiles()}
           className={cn(
             "relative flex h-7 items-center gap-2 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground",
             profilesOpen && "bg-accent text-foreground",
-            active.has("profiles") && "z-[57] bg-accent text-foreground",
           )}
         >
           <KeyRound className="size-4" aria-hidden />
           <span className="grow text-left">{t("sidebar.profiles")}</span>
-        </motion.button>
-        <motion.button
-          ref={liquidAnchor("settings")}
+        </button>
+        <button
           type="button"
-          whileTap={{ scale: 1.06 }}
-          transition={snappy}
+
           onClick={() => openSettings()}
           className={cn(
             "relative flex h-7 items-center gap-2 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground",
             settingsOpen && "bg-accent text-foreground",
-            active.has("settings") && "z-[57] bg-accent text-foreground",
           )}
         >
           <Settings className="size-4" aria-hidden />
           <span className="grow text-left">{t("sidebar.settings")}</span>
           <Keys keys={keys.settings} />
-        </motion.button>
+        </button>
       </div>
     </nav>
   );
@@ -302,7 +266,6 @@ function SidebarResizer() {
     pending.current = null;
     document.body.classList.remove("resizing");
     setActive(false);
-    useStore.setState({ sidebarResizing: false });
     if (d?.collapse) {
       // Hide it, and reopen later at the width it had before this drag
       useStore.getState().setSidebarWidth(d.from);
@@ -330,7 +293,6 @@ function SidebarResizer() {
         dragging.current = { left: nav?.left ?? 0, from: useStore.getState().sidebarWidth, collapse: false };
         document.body.classList.add("resizing");
         setActive(true);
-        useStore.setState({ sidebarResizing: true });
       }}
       onPointerMove={(e) => {
         const d = dragging.current;
@@ -408,7 +370,7 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
   };
   const anyWorktree = !!items.find((r) => r.id === confirm)?.worktree_path;
   const choices = confirm && (
-    <div className="flex flex-col gap-0.5 rounded-lg border p-1">
+    <div className="flex flex-col gap-0.5 nested-surface-1 border">
       {anyWorktree && (
         <button
           type="button"
@@ -443,9 +405,9 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
         <Trash2 className="size-4" aria-hidden />
         <span className="grow text-left">{t("sidebar.trash")}</span>
         <span className="font-mono text-xs tabular">{items.length}</span>
-        <motion.span animate={{ rotate: open ? 90 : 0 }} transition={snappy} className="flex">
+        <span style={{ rotate: `${open ? 90 : 0}deg` }} className="flex">
           <ChevronRight className="size-3.5" aria-hidden />
-        </motion.span>
+        </span>
       </button>
       {open && (
         <div className="flex flex-col gap-0.5 pb-2">
@@ -492,16 +454,12 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
 function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees: boolean }) {
   const t = useT();
   const description = useId();
-  const reduced = useReducedMotionConfig();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const anchor = "sidebar-empty-trash";
-  const menu = useLiquidMenu(`menu:${anchor}`, anchor, { hold: false });
-  const raised = useLiquidActiveAnchors().has(anchor);
+
   const changeOpen = (next: boolean) => {
-    if (!reduced) menu.onOpenChange(next);
     setOpen(next);
     if (next) setError(null);
   };
@@ -521,22 +479,18 @@ function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees
   return (
     <Popover open={open} onOpenChange={(next) => !busy && changeOpen(next)}>
       <PopoverTrigger asChild>
-        <motion.button
-          ref={liquidAnchor(anchor)}
+        <button
           type="button"
-          whileTap={{ scale: 1.06 }}
-          transition={snappy}
+
           className={cn(
             "relative flex h-7 items-center gap-2 rounded-lg px-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-error data-[state=open]:bg-accent",
-            raised && "z-[57]",
           )}
         >
           {t("sidebar.emptyTrash")}
-        </motion.button>
+        </button>
       </PopoverTrigger>
       <PopoverContent
-        ref={menu.ref as React.Ref<HTMLDivElement>}
-        style={reduced ? undefined : menu.style}
+        inset="compact"
         side="right"
         align="end"
         sideOffset={8}
@@ -547,12 +501,7 @@ function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees
           event.preventDefault();
           cancel.current?.focus();
         }}
-        className={cn(
-          "z-[58] flex w-64 flex-col gap-0.5 p-1.5 text-xs",
-          menu.moving && "opacity-0",
-          reduced &&
-            "duration-150 data-[side=bottom]:slide-in-from-top-0 data-[side=left]:slide-in-from-right-0 data-[side=right]:slide-in-from-left-0 data-[side=top]:slide-in-from-bottom-0 data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100",
-        )}
+        className="z-[58] flex w-64 flex-col gap-0.5 text-xs"
       >
         <p id={description} className="px-2 py-1.5 text-muted-foreground">
           {t("sidebar.emptyTrashConfirm", { count })}
@@ -648,9 +597,9 @@ function GroupHeader({
           onDoubleClick={() => setEditing(true)}
           className="flex h-7 min-w-0 grow items-center gap-1 rounded-md pl-1"
         >
-          <motion.span animate={{ rotate: closed ? 0 : 90 }} transition={snappy} className="flex shrink-0">
+          <span style={{ rotate: `${closed ? 0 : 90}deg` }} className="flex shrink-0">
             <ChevronRight className="size-3.5" aria-hidden />
-          </motion.span>
+          </span>
           <span className="min-w-0 grow truncate text-left">{label}</span>
         </button>
         <button
@@ -687,9 +636,9 @@ function TaskQueue() {
         onClick={() => setOpen((o) => !o)}
         className="mt-1 flex h-7 w-full items-center gap-1 rounded-md pr-2 pl-1 text-xs text-muted-foreground hover:text-foreground"
       >
-        <motion.span animate={{ rotate: open ? 90 : 0 }} transition={snappy} className="flex">
+        <span style={{ rotate: `${open ? 90 : 0}deg` }} className="flex">
           <ChevronRight className="size-3.5" aria-hidden />
-        </motion.span>
+        </span>
         <ListTodo className="size-3.5" aria-hidden />
         <span className="grow text-left">{t("sidebar.queue")}</span>
         <span className="font-mono tabular">{tasks.length}</span>

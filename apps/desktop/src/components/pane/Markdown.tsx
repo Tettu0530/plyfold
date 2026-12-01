@@ -21,12 +21,11 @@ import { openArtifactLink } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { markHast } from "@/state/find";
 import { useStore } from "@/state/store";
-import { liquidAnchor } from "../liquid/liquid";
 import { CopyButton } from "./MessageActions";
 import { imageSource } from "@/lib/imageSrc";
 import { PreviewGroup, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
-import { FadingText, markStreamingText, useStreamingFade, useStreamingReveal, type FadeNode } from "./StreamingText";
+import { FadingText, markStreamingText, useStreamingFade, type FadeNode } from "./StreamingText";
 
 /** Open a link in the default browser (inside the WebView it would replace the app) */
 export function openLink(href: string | undefined) {
@@ -114,7 +113,6 @@ function OpenArtifactLink({ href, resolve, children }: { href: string; resolve: 
   return (
     <span>
       <button
-        ref={liquidAnchor(anchor)}
         type="button"
         title={t("transcript.openArtifact")}
         aria-busy={busy}
@@ -315,15 +313,14 @@ export const Markdown = memo(function Markdown({
   const reduced = !!useReducedMotionConfig();
   const animate = !reduced && !finding;
   const batches = useStreamingFade(source, streaming, animate);
-  const reveal = useStreamingReveal(source, animate && (!!streaming || batches.length > 0), animate);
   const plugins = finding
     ? [...rehypePlugins, () => (tree: HastNode) => markHast(tree, source, needle, activeOccurrence ?? null)]
     : batches.length
       ? [...rehypePlugins, () => (tree: HastNode) => markStreamingText(tree, source, batches)]
       : rehypePlugins;
   return (
-    <div ref={reveal.viewport} lang={contentLang(text)} className="min-w-0 break-words select-text">
-      <div ref={reveal.content} className={cn("flow-root", streaming && "md-streaming")}>
+    <div lang={contentLang(text)} className="min-w-0 break-words select-text">
+      <div className={cn("flow-root", streaming && "md-streaming")}>
         <ImageBase.Provider value={base}>
           <PreviewGroup>
             <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>

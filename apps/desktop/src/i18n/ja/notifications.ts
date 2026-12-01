@@ -5,6 +5,8 @@ export const notifications = {
   stoppedWithError: "エラーで止まりました",
   turnEndedWithError: "ターンがエラーで終わりました",
   turnEnded: "ターンが終わりました",
+  markRead: "既読にする",
+  markAllRead: "すべて既読",
   backgroundCompleted: "バックグラウンド処理が完了しました",
   backgroundFailed: "バックグラウンド処理が失敗しました",
   backgroundStopped: "バックグラウンド処理が停止しました",

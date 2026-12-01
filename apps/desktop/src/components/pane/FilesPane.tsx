@@ -11,7 +11,6 @@ import {
   PanelLeftOpen,
   PanelTopOpen,
   Pencil,
-  X,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -25,8 +24,7 @@ import { filesSessionOf, useStore } from "@/state/store";
 import { isImagePreviewOpen, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./GitPane";
-import { startDrag } from "./dnd";
-import { PaneMenu, paneHeadAnchor } from "./PaneMenu";
+import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -43,7 +41,7 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   const sid = filesSessionOf(id);
   const view = useStore((s) => s.sessions[sid]);
   const focused = useStore((s) => s.focusedPane === index);
-  const { focusPane, closePane } = useStore.getState();
+  const { focusPane, closeTab } = useStore.getState();
   const pane = useRef<HTMLElement>(null);
   const width = useWidth(pane);
   const narrow = width < NARROW_PX;
@@ -59,7 +57,7 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
     return (
       <section ref={pane} className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
         <p>{t("diff.sessionGone")}</p>
-        <button type="button" onClick={() => closePane(index)} className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground">
+        <button type="button" onClick={() => closeTab(index, id)} className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground">
           {t("pane.closePane")}
         </button>
       </section>
@@ -103,40 +101,22 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
       className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
     >
       {focused && (!narrow || reading) && <StepKeys onStep={step} />}
-      <PaneMenu slot={index}>
-        <div
-          ref={paneHeadAnchor(index)}
-          onPointerDown={(e) => startDrag(e, () => ({ kind: "pane", slot: index, title: t("pane.filesOf", { title: r.title }), agent: r.agent }))}
-          className="flex h-9 shrink-0 cursor-grab items-center gap-2 border-b pr-1.5 pl-3"
-        >
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="truncate font-medium">{r.title}</span>
-          <span className="hidden truncate text-xs text-muted-foreground @[22rem]:inline">{t("pane.files")}</span>
-          <span className="grow" />
-          {files.length > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{files.length}</span>}
-          {!narrow && files.length > 0 && (
-            <button
-              type="button"
-              aria-label={sidebarLabel}
-              title={sidebarLabel}
-              aria-expanded={sidebarOpen}
-              aria-controls={sidebarId}
-              onClick={() => setSidebarOpen((open) => !open)}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              {sidebarOpen ? <PanelLeftClose className="size-3.5" aria-hidden /> : <PanelLeftOpen className="size-3.5" aria-hidden />}
-            </button>
-          )}
+      <PaneActions slot={index} id={id}>
+        {files.length > 0 && <span className="shrink-0 px-1 font-mono text-xs text-muted-foreground tabular">{files.length}</span>}
+        {!narrow && files.length > 0 && (
           <button
             type="button"
-            aria-label={t("pane.closePane")}
-            onClick={() => closePane(index)}
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            aria-label={sidebarLabel}
+            title={sidebarLabel}
+            aria-expanded={sidebarOpen}
+            aria-controls={sidebarId}
+            onClick={() => setSidebarOpen((open) => !open)}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <X className="size-3.5" aria-hidden />
+            {sidebarOpen ? <PanelLeftClose className="size-3.5" aria-hidden /> : <PanelLeftOpen className="size-3.5" aria-hidden />}
           </button>
-        </div>
-      </PaneMenu>
+        )}
+      </PaneActions>
 
       {files.length === 0 ? (
         <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>

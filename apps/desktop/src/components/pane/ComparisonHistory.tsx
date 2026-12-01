@@ -57,7 +57,7 @@ export function ComparisonHistory({ initialRepo, collapsible = false }: { initia
     setPageIndex(0);
   };
   return (
-    <section aria-label={t("compare.history")} className={cn("flex min-w-0 flex-col gap-3", collapsible && "rounded-[10px] border p-3")}>
+    <section aria-label={t("compare.history")} className={cn("flex min-w-0 flex-col gap-3", collapsible && "nested-surface-3 border")}>
       {collapsible && (
         <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 text-left text-xs font-medium">
           <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />

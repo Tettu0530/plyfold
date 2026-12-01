@@ -18,7 +18,6 @@ import { attach } from "./attach";
 import { profiles } from "./profiles";
 import { diff } from "./diff";
 import { settings } from "./settings";
-import { motionLab } from "./motionLab";
 import { store } from "./store";
 import { shell } from "./shell";
 import { side } from "./side";
@@ -43,7 +42,6 @@ export const en = {
   profiles,
   diff,
   settings,
-  motionLab,
   store,
   shell,
   side,

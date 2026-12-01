@@ -8,7 +8,6 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { ProfileOption } from "./icons";
 import { Keys } from "./Keys";
-import { useLiquidMenu } from "./liquid/stage";
 
 export const MENU_ITEM =
   "flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-accent";
@@ -52,12 +51,10 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
   // The models a profile offered last time it ran (nothing to choose when it has not run yet)
   const models = useStore((s) => (rerunProfile ? s.infoCache[rerunProfile]?.config.find((o) => o.category === "model")?.choices : undefined)) ?? [];
   // The menu expands out of the right-clicked row and shrinks back into it on close
-  const menu = useLiquidMenu(`menu:session:${record.id}`, `session:${record.id}`);
 
   return (
     <ContextMenu.Root
       onOpenChange={(o) => {
-        menu.onOpenChange(o);
         if (!o) {
           setView("main");
           setError(null);
@@ -67,12 +64,7 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content
-          ref={menu.ref as React.Ref<HTMLDivElement>}
-          style={menu.style}
-          className={cn(
-            "z-[80] flex min-w-52 flex-col gap-0.5 rounded-[10px] border bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]",
-            menu.moving && "opacity-0",
-          )}
+          className={cn("z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]")}
           onKeyDown={(e) => {
             // esc in the delete options goes back to the first menu instead of closing it
             if (view !== "main" && e.key === "Escape") {

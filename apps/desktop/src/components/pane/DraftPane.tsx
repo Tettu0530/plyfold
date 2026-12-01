@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlus, MessageSquare, Plus, Repeat2, Search, Sparkles, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlus, MessageSquare, Repeat2, Search, Sparkles } from "lucide-react";
 import { canList } from "@/lib/agents";
 import { useEffect, useRef, useState } from "react";
 
@@ -13,8 +13,6 @@ import { MentionMenu, removeMention, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { RepoPicker } from "./RepoPicker";
-import { liquidAnchor } from "../liquid/liquid";
-import { useLiquidActiveAnchors, useLiquidMenu } from "../liquid/stage";
 import { withChoices } from "@/state/infoCache";
 import type { Category, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { api } from "@/lib/api";
@@ -22,9 +20,7 @@ import type { CliSession } from "@/lib/types";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useT, type MessageKey } from "@/i18n";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON } from "./chip";
-import { startDrag } from "./dnd";
-import { PaneMenu, paneHeadAnchor } from "./PaneMenu";
+import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS } from "./chip";
 
 function StartModeIcon({ mode }: { mode: "conversation" | "coding" | "parallel" | "continue" }) {
   const Icon = mode === "conversation" ? MessageSquare : mode === "coding" ? Code2 : mode === "parallel" ? Sparkles : Repeat2;
@@ -69,7 +65,7 @@ function ProfileRow({
       tabIndex={selected || multi ? 0 : -1}
       data-profile={p.name}
       onClick={onSelect}
-      className={cn("flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-accent", selected && "bg-accent")}
+      className={cn("flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-left hover:bg-accent", selected && "bg-accent")}
     >
       <ProviderLogo agent={p.agent} className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 grow flex-col">
@@ -119,7 +115,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const draft = useStore((s) => s.drafts[id]);
   const profiles = useStore((s) => s.profiles);
-  const { updateDraft, startDraft, startCompare, queueTask, closePane, focusPane } = useStore.getState();
+  const { updateDraft, startDraft, startCompare, queueTask, focusPane } = useStore.getState();
   const waiting = useStore((s) => s.tasks.length);
   // Shown for a moment after a prompt went into the queue
   const [queued, setQueued] = useState(false);
@@ -138,7 +134,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   useEffect(() => {
     if (!insert) return;
     if (insert.text) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${insert.text}` : insert.text));
-    textRef.current?.focus();
+    textRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
   const [query, setQuery] = useState("");
@@ -149,8 +145,6 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     text,
     setText,
     textRef,
-    boxRef: att.boxRef,
-    scope: id,
     onPick: (h) => att.addMention(h.abs, h.path),
   });
   useEffect(() => {
@@ -168,14 +162,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     if (startKind === "parallel") setStartKind("coding");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGit, draft?.worktree, draft?.compare, startKind]);
-  const repoAnchor = `${id}:repo`;
-  const repoMenu = useLiquidMenu(`menu:${repoAnchor}`, repoAnchor);
-  const repoRaised = useLiquidActiveAnchors().has(repoAnchor);
-  const modeAnchor = `${id}:start-mode`;
-  const modeMenu = useLiquidMenu(`menu:${modeAnchor}`, modeAnchor);
-  const modeRaised = useLiquidActiveAnchors().has(modeAnchor);
+
   const toggleRepo = (o: boolean) => {
-    repoMenu.onOpenChange(o);
     setRepoOpen(o);
   };
   const cached = useStore((s) => (draft?.profile ? s.infoCache[draft.profile] : undefined));
@@ -188,7 +176,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     void useStore.getState().loadUsage();
   }, []);
   // "/" at the start lists the agent's slash commands (remembered from the profile's last session)
-  const slash = useSlash({ commands: cached?.commands ?? [], text, setText, textRef, boxRef: att.boxRef, scope: id });
+  const slash = useSlash({ commands: cached?.commands ?? [], text, setText, textRef });
   if (!draft) return null;
   const sorted = [...profiles].sort((a, b) => Number(a.name === a.agent) - Number(b.name === b.agent) || a.name.localeCompare(b.name));
   const current = profiles.find((p) => p.name === draft.profile);
@@ -242,27 +230,6 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
 
   return (
     <section aria-label={t("draft.paneLabel", { n: index + 1 })} onMouseDown={() => focusPane(index)} className="flex min-w-0 flex-col">
-      {/* Right-click: split, even out, close */}
-      <PaneMenu slot={index}>
-        <div
-          ref={paneHeadAnchor(index)}
-          onPointerDown={(e) => startDrag(e, () => ({ kind: "pane", slot: index, title: t("draft.title") }))}
-          className="flex h-9 shrink-0 cursor-grab items-center gap-2 border-b pr-1.5 pl-3"
-        >
-          <Plus className="size-3.5 text-muted-foreground" aria-hidden />
-          <span className="font-medium">{t("draft.title")}</span>
-          <span className="grow" />
-          <button
-            type="button"
-            aria-label={t("common.close")}
-            onClick={() => closePane(index)}
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3.5" aria-hidden />
-          </button>
-        </div>
-      </PaneMenu>
-
       {/* List sits in the middle of the pane; scrolls vertically if it doesn't fit (my-auto keeps the top from being cut off) */}
       <div className="flex min-h-0 grow flex-col overflow-y-auto px-3 py-4">
         <div className="mx-auto my-auto w-full max-w-xl">
@@ -288,7 +255,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     // Settle on the first match (unless the current choice is among them) and go on to the message
                     e.preventDefault();
                     if (!picks && shown.length > 0 && !shown.some((p) => p.name === draft.profile)) select(shown[0].name);
-                    textRef.current?.focus();
+                    textRef.current?.focus({ preventScroll: true });
                   } else if (e.key === "Escape" && query) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -336,7 +303,6 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
               <div className="flex flex-wrap items-center gap-x-0.5 gap-y-1 text-xs">
                 <Select
                   value={startKind}
-                  onOpenChange={modeMenu.onOpenChange}
                   onValueChange={(value) => {
                     const next = value as typeof startKind;
                     setStartKind(next);
@@ -348,9 +314,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                   }}
                 >
                   <SelectTrigger
-                    ref={liquidAnchor(modeAnchor)}
                     aria-label={t("draft.startMode")}
-                    className={cn(CHIP_TRIGGER, "relative w-fit border border-transparent", "data-[state=open]:bg-accent", modeRaised && "z-[57]")}
+                    className={cn(CHIP_TRIGGER, "relative w-fit border border-transparent", "data-[state=open]:bg-accent")}
                   >
                     <SelectValue>
                       <span className="flex items-center gap-1.5">
@@ -359,14 +324,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                       </span>
                     </SelectValue>
                   </SelectTrigger>
-                  <SelectContent
-                    ref={modeMenu.ref as React.Ref<HTMLDivElement>}
-                    style={modeMenu.style}
-                    position="popper"
-                    side="top"
-                    align="start"
-                    className={cn("z-[58] min-w-52 p-1", modeMenu.moving && "opacity-0")}
-                  >
+                  <SelectContent position="popper" side="top" align="start" className={cn("z-[58] min-w-52")}>
                     {(["conversation", "coding", "parallel", "continue"] as const).map((value) => (
                       <SelectItem key={value} value={value} disabled={value === "parallel" && !isGit} className="h-8 text-xs">
                         <StartModeIcon mode={value} />
@@ -378,11 +336,10 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                 {startKind !== "conversation" && (
                   <PopoverTrigger asChild>
                     <button
-                      ref={liquidAnchor(repoAnchor)}
                       type="button"
                       aria-label={t("draft.repo")}
                       title={draft.repo}
-                      className={cn("relative flex h-7 items-center gap-1.5 rounded-md px-2 hover:bg-accent", repoRaised && "z-[57]")}
+                      className={cn("relative flex h-7 items-center gap-1.5 rounded-md px-2 hover:bg-accent")}
                     >
                       <FolderOpen className="size-3 text-muted-foreground" aria-hidden />
                       <span className="font-mono">{repoName(draft.repo)}</span>
@@ -406,7 +363,6 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                 <span className="grow" />
                 {!activePicks && (
                   <ControlRow
-                    scope={id}
                     agent={current?.agent ?? ""}
                     info={info}
                     onSet={choose}
@@ -443,7 +399,6 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                           <span className="truncate">{profile ? profileTitle(profile) : name}</span>
                         </span>
                         <ControlRow
-                          scope={`${id}:${name}`}
                           agent={profile?.agent ?? ""}
                           info={shown}
                           onSet={(c, v) => updateDraft(id, { compareChoices: { ...draft.compareChoices, [name]: { ...chosen, [c]: v } } })}
@@ -490,7 +445,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                       choose("mode", modes[(i + 1) % modes.length]);
                     }
                   }}
-                  className="min-h-0 grow resize-none bg-transparent py-1 text-sm leading-relaxed outline-none placeholder:text-muted-foreground"
+                  className={cn("min-h-0 grow resize-none bg-transparent outline-none placeholder:text-muted-foreground", COMPOSER_TEXT_METRICS)}
                 />
                 {!draft.chat && !activePicks && !continueMode && (
                   <button
@@ -505,7 +460,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                         setTimeout(() => setQueued(false), 2000);
                       })
                     }
-                    className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
                   >
                     {queued ? <Check className="size-3.5" aria-hidden /> : <ListPlus className="size-3.5" aria-hidden />}
                   </button>
@@ -517,14 +472,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
             </div>
           </div>
         </PopoverAnchor>
-        <PopoverContent
-          ref={repoMenu.ref as React.Ref<HTMLDivElement>}
-          style={repoMenu.style}
-          side="top"
-          align="start"
-          sideOffset={6}
-          className={cn("z-[58] w-[min(32rem,var(--radix-popper-anchor-width))] p-1.5", repoMenu.moving && "opacity-0")}
-        >
+        <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className={cn("z-[58] w-[min(32rem,var(--radix-popper-anchor-width))]")}>
           <div className="flex flex-col gap-1">
             <RepoPicker value={draft.repo} onPick={(repo) => updateDraft(id, { repo })} />
             {!isGit && <p className="border-t border-border px-2 py-1 text-xs text-muted-foreground">{t("draft.notGit")}</p>}
@@ -583,9 +531,7 @@ function CliSessions({
   const [loading, setLoading] = useState(open);
   const [error, setError] = useState<string | null>(null);
   const [items, setItems] = useState<CliSession[]>([]);
-  const anchor = `${draftId}:cli`;
-  const menu = useLiquidMenu(`menu:${anchor}`, anchor);
-  const raised = useLiquidActiveAnchors().has(anchor);
+
   useEffect(() => {
     if (!open) return;
     let current = true;
@@ -607,7 +553,6 @@ function CliSessions({
   }, [open, profile, repo]);
 
   const toggle = (value: boolean) => {
-    menu.onOpenChange(value);
     if (value) {
       setLoading(true);
       setError(null);
@@ -619,26 +564,17 @@ function CliSessions({
     <Popover open={open} onOpenChange={toggle}>
       <PopoverTrigger asChild>
         <button
-          ref={liquidAnchor(anchor)}
           type="button"
           disabled={busy || !repo}
           className={cn(
             "relative flex h-6 items-center gap-1.5 rounded-md px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 data-[state=open]:bg-accent",
-            raised && "z-[57]",
           )}
         >
           <MessageSquare className="size-3" aria-hidden />
           {t("draft.cliSessions")}
         </button>
       </PopoverTrigger>
-      <PopoverContent
-        ref={menu.ref as React.Ref<HTMLDivElement>}
-        style={menu.style}
-        side="top"
-        align="start"
-        sideOffset={6}
-        className={cn("z-[58] w-80 p-1.5", menu.moving && "opacity-0")}
-      >
+      <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className={cn("z-[58] w-80")}>
         <p className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">{t("draft.cliSessionsHint")}</p>
         {loading && <p className="px-2 py-1 text-xs text-muted-foreground">{t("draft.cliSessionsLoading")}</p>}
         {error && <p className="max-w-72 px-2 py-1 text-xs whitespace-pre-wrap text-error">{error}</p>}

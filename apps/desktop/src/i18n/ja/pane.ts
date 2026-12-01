@@ -1,5 +1,11 @@
 // pane/Pane.tsx, pane/PaneTools.tsx (pane header and buttons)
 export const pane = {
+  tabs: "ペイン {n} のタブ",
+  closeTab: "{title} を閉じる",
+  dropTab: "ここにタブを移動",
+  tabAttention: "{title}（確認待ち）",
+  sessionActions: "セッション操作",
+  moreActions: "その他の操作",
   emptyLabel: "ペイン {n}（空き）",
   emptyHint: "サイドバーからセッションを選択するか、新規セッションを開始してください。",
   newSession: "新しいセッション",
@@ -22,8 +28,6 @@ export const pane = {
   openTerminalHome: "ターミナルを開く（ホームフォルダ）",
   terminal: "ターミナル",
   terminalTab: "ターミナル {n}",
-  closeTerminalTab: "ターミナル {n} を閉じる",
-  newTerminalTab: "新しいターミナルタブ",
   terminalExited: "シェルが終了しました",
   shellsEmpty: "バックグラウンドタスクはありません。",
   files: "操作したファイル",

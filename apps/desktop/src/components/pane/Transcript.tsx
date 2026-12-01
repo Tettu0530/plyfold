@@ -1,6 +1,26 @@
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ChevronUp, Clock, Coins, Gauge, Info, ListChecks, X } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotionConfig } from "motion/react";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CircleAlert,
+  CloudDownload,
+  CloudUpload,
+  GitCommitHorizontal,
+  GitMerge,
+  GitPullRequest,
+  CircleCheck,
+  Clock,
+  Coins,
+  Gauge,
+  Info,
+  ListChecks,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { useReducedMotionConfig } from "motion/react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
@@ -16,7 +36,6 @@ import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
 import { BackgroundTaskCall, ToolCalls } from "./ToolCall";
-import { bouncy, smooth } from "../motion";
 import { useStore } from "@/state/store";
 import { commandAt } from "./Slash";
 
@@ -29,8 +48,46 @@ function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; 
   );
 }
 
-/** One line right under a turn (tok/s, input, output, cost, time) */
 /** Time the answer finished. Just the time for today, with the date for other days */
+const NOTICE_STYLE = {
+  info: { Icon: Info, className: "text-muted-foreground" },
+  success: { Icon: CircleCheck, className: "text-working" },
+  warning: { Icon: TriangleAlert, className: "text-permission" },
+  error: { Icon: CircleAlert, className: "text-error" },
+  commit: { Icon: GitCommitHorizontal, className: "text-working" },
+  merge: { Icon: GitMerge, className: "text-working" },
+  push: { Icon: CloudUpload, className: "text-working" },
+  pull: { Icon: CloudDownload, className: "text-working" },
+  pull_request: { Icon: GitPullRequest, className: "text-working" },
+} as const;
+
+/** Plyfold's own message in the conversation: plain, something that went well, a caution, or a failure. The icon says which */
+function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice" }> }) {
+  const { Icon, className } = NOTICE_STYLE[item.level ?? "info"];
+  return (
+    <p className={cn("m-0 flex gap-2 text-xs whitespace-pre-wrap", className)}>
+      <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <span className={item.level && item.level !== "info" ? "text-foreground" : undefined}>{item.text}</span>
+    </p>
+  );
+}
+
+/** A divider between turns that are hours apart, like the time stamps in a chat app */
+const GAP_MS = 3 * 60 * 60 * 1000;
+
+function TimeDivider({ at }: { at: number }) {
+  return (
+    <div className="flex items-center gap-3 py-1 text-xs text-muted-foreground">
+      <span className="h-px grow bg-border" />
+      <time dateTime={new Date(at).toISOString()} className="font-mono tabular">
+        {clock(at)}
+      </time>
+      <span className="h-px grow bg-border" />
+    </div>
+  );
+}
+
+/** One line right under a turn (tok/s, input, output, cost, time) */
 function clock(ms: number): string {
   const d = new Date(ms);
   const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -51,7 +108,6 @@ export function TurnStatsRow({
   cost,
   error,
   stopReason,
-  endedAt,
   actions,
   showMissingRate = false,
 }: {
@@ -60,7 +116,6 @@ export function TurnStatsRow({
   cost?: string;
   error?: string | null;
   stopReason?: string | null;
-  endedAt?: number | null;
   /** The answer's buttons (copy…), on the left of the numbers */
   actions?: React.ReactNode;
 }) {
@@ -98,11 +153,6 @@ export function TurnStatsRow({
       )}
       {stopReason === "cancelled" && <span>{t("transcript.stopped")}</span>}
       {stopReason === INTERRUPTED && <span>{t("transcript.interrupted")}</span>}
-      {endedAt != null && (
-        <time dateTime={new Date(endedAt).toISOString()} title={t("transcript.endedAt")}>
-          {clock(endedAt)}
-        </time>
-      )}
     </div>
   );
 }
@@ -159,28 +209,22 @@ function ToBottomButton({ unseen, label, title, onClick }: { unseen: boolean; la
       onClick={onClick}
       className="relative flex size-8 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-[0_4px_12px_rgba(0,0,0,.45)] hover:bg-accent hover:text-foreground"
     >
-      <motion.span
+      <span
         key={unseen ? "new" : "idle"}
-        initial={unseen ? { y: 0 } : false}
-        animate={unseen ? { y: [0, 3, 0] } : { y: 0 }}
-        transition={{ duration: 0.45 }}
+
         className="flex"
       >
         <ArrowDown className="size-4" aria-hidden />
-      </motion.span>
-      <AnimatePresence>
-        {unseen && (
-          <motion.span
-            key="dot"
-            aria-hidden
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            exit={{ scale: 0 }}
-            transition={bouncy}
-            className="absolute top-0.5 right-0.5 size-2 rounded-full border-2 border-card bg-foreground"
-          />
-        )}
-      </AnimatePresence>
+      </span>
+
+      {unseen && (
+        <span
+          key="dot"
+          aria-hidden
+
+          className="absolute top-0.5 right-0.5 size-2 rounded-full border-2 border-card bg-foreground"
+        />
+      )}
     </button>
   );
 }
@@ -338,6 +382,8 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
 }
 
 interface SegmentProps {
+  /** When the turn began, if it came hours after the one before it (or it is the first): a divider is drawn above it */
+  dividerAt?: number | null;
   /** One turn: a user message and what followed it (or the items before the first message) */
   blocks: Block[];
   isLast: boolean;
@@ -376,6 +422,7 @@ const showStats = (b: Extract<TranscriptItem, { kind: "stats" }>) =>
  */
 const Segment = memo(
   function Segment({
+    dividerAt,
     blocks,
     isLast,
     eager,
@@ -443,6 +490,7 @@ const Segment = memo(
         className="flex shrink-0 flex-col gap-3"
         style={shown ? undefined : { height: lazy?.height(key) ?? DEFAULT_HEIGHT }}
       >
+        {dividerAt != null && <TimeDivider at={dividerAt} />}
         {shown &&
           blocks.map((b, i) => {
             switch (b.kind) {
@@ -457,6 +505,7 @@ const Segment = memo(
                     {editing === b.itemIndex ? (
                       <EditBox
                         initial={b.text}
+
                         onCancel={() => setEditing(null)}
                         onSend={(t) => {
                           setEditing(null);
@@ -505,11 +554,7 @@ const Segment = memo(
                       activeOccurrence={occurrenceIn(b.itemIndex)}
                     />
                     {finalAnswers.has(i) &&
-                      (st && showStats(st) ? (
-                        <TurnStatsRow stats={st.stats} stopReason={st.stopReason} cost={undefined} endedAt={st.endedAt} actions={actions} />
-                      ) : (
-                        actions
-                      ))}
+                      (st && showStats(st) ? <TurnStatsRow stats={st.stats} stopReason={st.stopReason} cost={undefined} actions={actions} /> : actions)}
                   </div>
                 );
               }
@@ -543,9 +588,7 @@ const Segment = memo(
                 return (
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     {/* Shown under the answer when there is one (see statsOf) */}
-                    {!attached.has(i) && showStats(b) && (
-                      <TurnStatsRow stats={b.stats} error={b.error} stopReason={b.stopReason} cost={undefined} endedAt={b.endedAt} />
-                    )}
+                    {!attached.has(i) && showStats(b) && <TurnStatsRow stats={b.stats} error={b.error} stopReason={b.stopReason} cost={undefined} />}
                     {!(isLast && i === blocks.length - 1) && <div className="h-px bg-border" />}
                   </div>
                 );
@@ -556,12 +599,7 @@ const Segment = memo(
                   </div>
                 );
               case "notice":
-                return (
-                  <p key={b.itemIndex} className="m-0 flex gap-2 text-xs whitespace-pre-wrap text-muted-foreground">
-                    <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                    {b.text}
-                  </p>
-                );
+                return <Notice key={b.itemIndex} item={b} />;
               case "background_result":
                 return <BackgroundTaskCall key={b.itemIndex} result={b} />;
             }
@@ -616,7 +654,6 @@ export function Transcript({
   const tr = useT();
   // The user message being edited (index in items)
   const [editing, setEditing] = useState<number | null>(null);
-  const end = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useEffect(() => setRoot(scroller.current), []);
@@ -637,7 +674,7 @@ export function Transcript({
     if (bottom) setUnseen(false);
   };
   const find = useStore((s) => (sessionId && s.find?.sessionId === sessionId ? s.find : null));
-  const permissionTool = useStore((s) => (sessionId ? s.sessions[sessionId]?.permission?.toolCall.toolCallId : undefined));
+  const permissionTool = useStore((s) => (sessionId ? s.sessions[sessionId]?.permissions[0]?.toolCall.toolCallId : undefined));
   const setFindQuery = useStore((s) => s.setFindQuery);
   const stepFind = useStore((s) => s.stepFind);
   const closeFind = useStore((s) => s.closeFind);
@@ -670,9 +707,18 @@ export function Transcript({
   const finding = !!find && find.query.trim().length >= MIN_QUERY;
   useEffect(() => {
     if (finding) return;
-    if (atBottom.current) end.current?.scrollIntoView({ block: "end" });
+    if (atBottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
     else setUnseen(true);
   }, [items.length, last, lastConversationItem, finding, busy, streaming]);
+  useLayoutEffect(() => {
+    if (!root || finding || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (atBottom.current) root.scrollTop = root.scrollHeight;
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [root, finding]);
+
   // The run of the button now going to the end; started again, or stopped by the reader scrolling
   const jumping = useRef<(() => void) | null>(null);
   useEffect(() => () => jumping.current?.(), []);
@@ -715,6 +761,18 @@ export function Transcript({
     }
     return out;
   }, [blocks]);
+  // Where a turn began (its stats say when it ended and how long it took), kept only when hours passed since the last one
+  const dividers = useMemo(() => {
+    let previousEnd: number | null = null;
+    return segments.map((segment) => {
+      const stats = segment.find((b): b is Extract<Block, { kind: "stats" }> => b.kind === "stats");
+      if (stats?.endedAt == null) return null;
+      const start = stats.endedAt - (stats.stats?.elapsed_ms ?? 0);
+      const show = previousEnd === null || start - previousEnd >= GAP_MS;
+      previousEnd = stats.endedAt;
+      return show ? start : null;
+    });
+  }, [segments]);
   const work = streaming ? workingLabel(items) : null;
   const thinking = work === "message.thinking";
   // The callbacks come from the parent as new closures on every render; the segments see steady ones
@@ -807,6 +865,7 @@ export function Transcript({
             return (
               <Segment
                 key={first}
+                dividerAt={dividers[s]}
                 blocks={segment}
                 isLast={isLast}
                 eager={s >= segments.length - 3}
@@ -853,31 +912,26 @@ export function Transcript({
             )}
           </div>
         )}
-        <div ref={end} />
+
         {info?.cost && <span className="sr-only">{tr("transcript.sessionCost", { cost: money(info.cost.amount, info.cost.currency) })}</span>}
       </div>
       {/* Shown only while scrolled up; a dot means new output arrived below */}
-      {/* Materializes in place (no travel): from nothing, slightly small and out of focus */}
-      <AnimatePresence>
-        {awayFromBottom && (
-          <motion.div
-            key="to-bottom"
-            initial={{ opacity: 0, scale: 0.6, filter: "blur(6px)" }}
-            animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-            exit={{ opacity: 0, scale: 0.6, filter: "blur(6px)" }}
-            transition={smooth}
-            data-transcript-jump
-            className="absolute bottom-3 left-1/2 -ml-4"
-          >
-            <ToBottomButton
-              unseen={unseen}
-              label={unseen ? `${tr("transcript.scrollToBottom")}. ${tr("transcript.newBelow")}` : tr("transcript.scrollToBottom")}
-              title={tr("transcript.scrollToBottom")}
-              onClick={jumpToBottom}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
+
+      {awayFromBottom && (
+        <div
+          key="to-bottom"
+
+          data-transcript-jump
+          className="absolute bottom-3 left-1/2 -ml-4"
+        >
+          <ToBottomButton
+            unseen={unseen}
+            label={unseen ? `${tr("transcript.scrollToBottom")}. ${tr("transcript.newBelow")}` : tr("transcript.scrollToBottom")}
+            title={tr("transcript.scrollToBottom")}
+            onClick={jumpToBottom}
+          />
+        </div>
+      )}
     </div>
   );
 }

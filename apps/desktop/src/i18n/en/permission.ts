@@ -11,6 +11,7 @@ export const permission: Record<keyof typeof source, string> = {
   questionInvalid: "Complete the required fields and check the answer formats",
   label: "Permission request",
   defaultTitle: "Allow this tool to run?",
+  details: "Operation details",
   allowOnce: "Allow once",
   allowAlways: "Always allow",
   denyAndEndTurn: "Deny and end turn",

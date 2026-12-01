@@ -47,7 +47,7 @@ cargo run -p plyfold-cli -- --state-dir /tmp/plyfold-dev sessions
 ```
 apps/desktop/
   src/                 React + TypeScript UI
-    components/        Views, panes, motion.ts, liquid/ (separation animations)
+    components/        Views and panes
     i18n/              UI dictionaries: ja/, en/, zh/
     state/             Zustand store and transcript building
     lib/               Tauri API bindings and helpers
@@ -124,8 +124,7 @@ It also works inside `#[error(...)]` for `thiserror`. Developer-only output (log
 
 - Follow [.claude/skills/no-ai-slop-ui/SKILL.md](.claude/skills/no-ai-slop-ui/SKILL.md): shadcn/ui tokens only, color only for status and diffs, lucide icons, no emoji, no gradients or glow, numbers in tabular figures. It ends with a checklist; go through it before submitting UI changes.
 - Status is never shown by color alone. Pair it with its icon and a word.
-- Animations use the springs in [apps/desktop/src/components/motion.ts](apps/desktop/src/components/motion.ts) and the separation components in [apps/desktop/src/components/liquid/](apps/desktop/src/components/liquid/). Don't add ad hoc spring values or easing curves. Everything has to respect Reduce motion.
-- The Motion lab (Settings, Motion; only in development builds, `npm run tauri dev`) is the place to try animation changes.
+- Open and close panes and menus without spring or morph effects. Any remaining visual feedback must respect Reduce motion.
 
 ### Rust
 

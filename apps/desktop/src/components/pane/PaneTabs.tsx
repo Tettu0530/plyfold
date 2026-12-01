@@ -1,0 +1,237 @@
+import { Plus, X } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+
+import { useT } from "@/i18n";
+import { isImeKey } from "@/lib/keys";
+import { cn } from "@/lib/utils";
+import {
+  COMPARISON_HISTORY_PANE,
+  HOME_TERMINAL,
+  isArtifact,
+  isCompare,
+  isDraft,
+  isFiles,
+  isGit,
+  isPreview,
+  isTerminal,
+  terminalNumberOf,
+  terminalSessionOf,
+  useStore,
+} from "@/state/store";
+import { agentName, ProviderLogo, StatusIcon, statusLabelKey } from "../icons";
+import { startDrag } from "./dnd";
+import { useWidth } from "./GitPane";
+import { PaneMenu } from "./PaneMenu";
+import { SessionPaneActions } from "./SessionPaneActions";
+
+export const tabDomId = (id: string) => `tab-${encodeURIComponent(id)}`;
+export const panelDomId = (id: string) => `panel-${encodeURIComponent(id)}`;
+
+function Tab({ id, slot, selected }: { id: string; slot: number; selected: boolean }) {
+  const t = useT();
+  const record = useStore((s) => s.sessions[id]?.record);
+  const previewUrl = useStore((s) => s.previews[id]?.url);
+  const terminalScope = useStore((s) => {
+    if (!isTerminal(id)) return undefined;
+    const session = terminalSessionOf(id);
+    return session === HOME_TERMINAL ? "~" : s.sessions[session]?.record.title;
+  });
+  const attention = useStore((s) => {
+    const needsResponse = (session: string) => {
+      const v = s.sessions[session];
+      return !!v && (v.permissions.length > 0 || v.forms.length > 0 || v.record.status === "awaiting_permission");
+    };
+    const side = s.sideChats[id]?.id;
+    return needsResponse(id) || (!!side && needsResponse(side));
+  });
+  const unread = useStore((s) => !!s.unread[id]);
+  const draftAgent = useStore((s) => {
+    const profile = s.drafts[id]?.profile;
+    return profile ? s.profiles.find((p) => p.name === profile)?.agent : undefined;
+  });
+  const agent = record?.agent ?? draftAgent;
+  const [editing, setEditing] = useState(false);
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  const cancelledRename = useRef(false);
+  const openTab = () => useStore.getState().selectTab(id, slot);
+  const closeTab = () => useStore.getState().closeTab(slot, id);
+  const title =
+    record?.title ||
+    (isDraft(id)
+      ? t("draft.title")
+      : isPreview(id)
+        ? previewUrl || t("pane.preview")
+        : isArtifact(id)
+          ? t("pane.artifact")
+          : isGit(id)
+            ? t("pane.git")
+            : isFiles(id)
+              ? t("pane.files")
+              : isTerminal(id)
+                ? t("pane.terminalTab", { n: terminalNumberOf(id) })
+                : id === COMPARISON_HISTORY_PANE
+                  ? t("compare.history")
+                  : isCompare(id)
+                    ? t("compare.title")
+                    : id);
+
+  const tabLabel = attention ? t("pane.tabAttention", { title }) : title;
+  const profile = record && agentName(record.agent);
+  const detail =
+    record && profile
+      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(record.status, record.chat))}`
+      : terminalScope;
+
+  useEffect(() => {
+    const tab = selectedTab.current?.closest("[data-tab-item]");
+    const bar = tab?.parentElement;
+    if (!selected || !tab || !bar) return;
+    const item = tab.getBoundingClientRect();
+    const row = bar.getBoundingClientRect();
+    if (item.left < row.left) bar.scrollLeft += item.left - row.left;
+    else if (item.right > row.right) bar.scrollLeft += item.right - row.right;
+  }, [selected, slot]);
+
+  const edit = () => {
+    if (!record) return;
+    cancelledRename.current = false;
+    setEditing(true);
+  };
+
+  const save = (value: string) => {
+    setEditing(false);
+    const name = value.trim();
+    if (!cancelledRename.current && name && name !== title) void useStore.getState().renameSession(id, name);
+  };
+
+  return (
+    <div data-tab-item data-selected={selected} className="pane-tab">
+      {editing ? (
+        <input
+          aria-label={t("pane.renameLabel")}
+          defaultValue={title}
+          autoFocus
+          onFocus={(e) => e.currentTarget.select()}
+          onKeyDown={(e) => {
+            if (isImeKey(e)) return;
+            if (e.key === "Escape") {
+              e.preventDefault();
+              cancelledRename.current = true;
+            } else if (e.key !== "Enter") return;
+            e.preventDefault();
+            e.currentTarget.blur();
+            requestAnimationFrame(() => selectedTab.current?.focus({ preventScroll: true }));
+          }}
+          onBlur={(e) => save(e.currentTarget.value)}
+          className="mx-1 min-w-0 max-w-40 rounded-sm bg-background px-1 text-xs outline outline-ring"
+        />
+      ) : (
+        <button
+          ref={selectedTab}
+          type="button"
+          id={tabDomId(id)}
+          role="tab"
+          aria-controls={panelDomId(id)}
+          aria-selected={selected}
+          aria-label={attention ? tabLabel : undefined}
+          title={detail ? `${tabLabel}\n${detail}` : tabLabel}
+          tabIndex={selected ? 0 : -1}
+          data-pane-tab
+          draggable={false}
+          onClick={openTab}
+          onPointerDown={(e) => startDrag(e, () => ({ kind: "tab", id, title, agent: record?.agent }))}
+          onDoubleClick={edit}
+          onKeyDown={(e) => {
+            if (e.key === "F2" && record) {
+              e.preventDefault();
+              edit();
+            }
+            if (e.key === "Delete" && !isImeKey(e)) {
+              e.preventDefault();
+              closeTab();
+              requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pane-index="${slot}"] [role=tab][aria-selected=true]`)?.focus());
+            }
+          }}
+          className="pane-tab-label max-w-40 cursor-grab"
+        >
+          {agent && <ProviderLogo agent={agent} className="size-3.5 shrink-0" />}
+          {record && record.status !== "idle" && record.status !== "closed" && <StatusIcon status={record.status} chat={record.chat} />}
+          <span className="truncate">{title}</span>
+          {(attention || unread) && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", attention ? "bg-permission" : "bg-foreground")} />}
+        </button>
+      )}
+      <button type="button" onClick={closeTab} title={t("pane.closeTab", { title })} aria-label={t("pane.closeTab", { title })} className="pane-tab-close">
+        <X className="size-3" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+export function PaneTabBar({ slot, tabs, selected }: { slot: number; tabs: readonly string[]; selected: string | null }) {
+  const t = useT();
+  const focused = useStore((s) => s.focusedPane === slot);
+  const record = useStore((s) => (selected ? s.sessions[selected]?.record : undefined));
+  const header = useRef<HTMLDivElement>(null);
+  const width = useWidth(header);
+  const onTabKey = (e: KeyboardEvent) => {
+    if (!selected || (e.target as HTMLElement).getAttribute("role") !== "tab" || e.altKey || e.metaKey || e.ctrlKey) return;
+    const index = tabs.indexOf(selected);
+    const next =
+      e.key === "ArrowLeft"
+        ? (index + tabs.length - 1) % tabs.length
+        : e.key === "ArrowRight"
+          ? (index + 1) % tabs.length
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? tabs.length - 1
+              : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    const id = tabs[next];
+    useStore.getState().selectTab(id, slot);
+    document.getElementById(tabDomId(id))?.focus({ preventScroll: true });
+  };
+
+  return (
+    <PaneMenu slot={slot}>
+      <div ref={header} onMouseDown={() => useStore.getState().focusPane(slot)} className={cn("pane-tab-strip", focused && "bg-accent/45")}>
+        <div
+          data-pane-tabbar
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest("[data-tab-item]")) return;
+            startDrag(e, () => ({
+              kind: "pane",
+              slot,
+              title: record?.title ?? t("pane.tabs", { n: slot + 1 }),
+              agent: record?.agent,
+            }));
+          }}
+          className="flex min-w-0 flex-1 cursor-grab"
+        >
+          <div
+            role={tabs.length > 0 ? "tablist" : undefined}
+            aria-label={tabs.length > 0 ? t("pane.tabs", { n: slot + 1 }) : undefined}
+            onKeyDown={onTabKey}
+            className="pane-tab-list"
+          >
+            {tabs.map((id) => (
+              <Tab key={id} id={id} slot={slot} selected={selected === id} />
+            ))}
+          </div>
+          <button
+            type="button"
+            title={t("pane.newSession")}
+            aria-label={t("pane.newSession")}
+            onClick={() => useStore.getState().newDraft(undefined, slot, true)}
+            className="pane-tab-add"
+          >
+            <Plus className="size-3.5" aria-hidden />
+          </button>
+        </div>
+        <div data-pane-actions={slot} className="flex min-w-0 shrink items-center gap-0.5 pr-1 empty:hidden" />
+        {selected && record && <SessionPaneActions key={selected} id={selected} compact={width < 480} />}
+      </div>
+    </PaneMenu>
+  );
+}

@@ -1,7 +1,7 @@
 // The browser pane's page as a native webview laid over the pane (see src-tauri/src/browser.rs).
 // A native view is always drawn above the page's HTML, so this keeps it on the pane's rectangle, and hides it while
 // something of the app is drawn over that rectangle (a menu, a dialog, a pane being dragged).
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { browser, type BrowserRect } from "@/lib/api";
 import { useStore } from "@/state/store";
@@ -20,14 +20,26 @@ function serial(label: string, call: () => Promise<unknown>) {
 function coveredBy(box: DOMRect, own: HTMLElement): boolean {
   if (document.body.classList.contains("dragging")) return true;
   for (const o of document.querySelectorAll<HTMLElement>(OVERLAYS)) {
-    if (own.contains(o) || o.querySelector('[role="tooltip"]')) continue;
+    if (own.contains(o) || o.closest("[inert]") || o.querySelector('[role="tooltip"]')) continue;
     const b = o.getBoundingClientRect();
     if (b.width > 0 && b.height > 0 && b.left < box.right && b.right > box.left && b.top < box.bottom && b.bottom > box.top) return true;
   }
   return false;
 }
 
-export function BrowserView({ label, url, nonce, current }: { label: string; url: string; nonce: number; current: React.RefObject<string> }) {
+export function BrowserView({
+  label,
+  url,
+  nonce,
+  current,
+  active,
+}: {
+  label: string;
+  url: string;
+  nonce: number;
+  current: React.RefObject<string>;
+  active: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const scale = useStore((s) => (s.settings.ui_scale ?? 100) / 100);
   const scaleRef = useRef(scale);
@@ -36,6 +48,11 @@ export function BrowserView({ label, url, nonce, current }: { label: string; url
   const urlRef = useRef(url);
   urlRef.current = url;
   const rect = useRef<(() => BrowserRect) | null>(null);
+  const syncView = useRef<(() => void) | null>(null);
+
+  useLayoutEffect(() => {
+    syncView.current?.();
+  }, [active]);
 
   useEffect(() => {
     const el = box.current;
@@ -53,7 +70,7 @@ export function BrowserView({ label, url, nonce, current }: { label: string; url
     const tick = () => {
       raf = 0;
       const r = el.getBoundingClientRect();
-      const hide = r.width < 2 || r.height < 2 || coveredBy(r, el);
+      const hide = !!el.closest("[inert]") || r.width < 2 || r.height < 2 || coveredBy(r, el);
       if (!hide) {
         const m = measure();
         const key = `${m.x.toFixed(1)},${m.y.toFixed(1)},${m.width.toFixed(1)},${m.height.toFixed(1)}`;
@@ -74,6 +91,10 @@ export function BrowserView({ label, url, nonce, current }: { label: string; url
       until = Math.max(until, performance.now() + ms);
       if (!raf) raf = requestAnimationFrame(tick);
     };
+    syncView.current = () => {
+      if (raf) cancelAnimationFrame(raf);
+      tick();
+    };
     void serial(label, () => browser.open(label, urlRef.current, measure()));
     current.current = urlRef.current;
     const ro = new ResizeObserver(() => wake());
@@ -85,6 +106,7 @@ export function BrowserView({ label, url, nonce, current }: { label: string; url
     window.addEventListener("resize", onResize);
     // Layout moves that raise no event (animated panes)
     const poll = setInterval(() => wake(60), 400);
+    syncView.current();
     wake();
     return () => {
       cancelAnimationFrame(raf);
@@ -93,6 +115,7 @@ export function BrowserView({ label, url, nonce, current }: { label: string; url
       mo.disconnect();
       window.removeEventListener("resize", onResize);
       rect.current = null;
+      syncView.current = null;
       void serial(label, () => browser.close(label));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- opens once per pane; later changes arrive through the effects below

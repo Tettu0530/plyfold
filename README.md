@@ -15,7 +15,6 @@ Plyfold does not implement its own agent loop. It is an ACP client: the agent CL
 - **Multiple keys per CLI.** A *profile* is a CLI plus credentials plus a config directory. You can have a `work` and a `default` profile for Claude Code, each with its own key or endpoint, and pick one per session. Keys live in the macOS Keychain (the Credential Manager on Windows, the Secret Service on Linux) and are passed to the agent only as environment variables at launch.
 - **One worktree per session.** Agents work in their own git worktree, so parallel sessions don't edit the same files and your checkout stays as it is. Diffs come from git, not from the agent, so they look the same for every CLI.
 - **Panes.** A session is the record (ACP log, worktree, profile). A pane only shows a running session. Close a pane and the session is still there in the sidebar.
-- **Motion.** Springs use the same formula as SwiftUI, and popovers and permission cards separate from the element they come from, like liquid. With Reduce motion turned on in macOS, animations become fades.
 
 ![The new session screen with three profiles and their usage over the last 30 days](docs/assets/new-session.png)
 
@@ -161,7 +160,7 @@ crates/
   plyfold-cli          Development CLI (plyfold profiles / sessions / start / resume / log / diff / rm / keys)
   plyfold-probe        ACP checks and benchmarks across agents
 docs/                  Design notes, i18n rules, probe findings, screenshots
-tools/liquid-probe/    Measures Apple's Liquid Glass motion to tune the animations
+tools/liquid-probe/    Historical Liquid Glass motion experiments
 ```
 
 See [DESIGN.md](DESIGN.md) for the design decisions and [docs/probe-findings.md](docs/probe-findings.md) for how the agents differ over ACP.

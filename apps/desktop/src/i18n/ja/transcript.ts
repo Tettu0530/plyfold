@@ -8,7 +8,6 @@ export const transcript = {
   elapsed: "所要時間",
   stopped: "停止しました",
   interrupted: "中断されました",
-  endedAt: "完了時刻",
   thought: "考えた内容",
   empty: "メッセージはありません。",
   plan: "計画",

@@ -7,6 +7,8 @@ export const notifications: Record<keyof typeof source, string> = {
   stoppedWithError: "Stopped with an error",
   turnEndedWithError: "Turn ended with an error",
   turnEnded: "Turn ended",
+  markRead: "Mark as read",
+  markAllRead: "Mark all as read",
   backgroundCompleted: "Background task completed",
   backgroundFailed: "Background task failed",
   backgroundStopped: "Background task stopped",

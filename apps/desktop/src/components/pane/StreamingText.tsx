@@ -1,8 +1,6 @@
-import { useSpring } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { SMOOTH, springConstants } from "../motion";
 
-const FADE_MS = SMOOTH.duration * 1000;
+const FADE_MS = 180;
 // Updates normally arrive in 40 ms batches. Bound the number of spans even if updates are flushed more often.
 const MAX_BATCHES = 12;
 
@@ -59,80 +57,6 @@ export function FadingText({ startedAt, children }: { startedAt: number; childre
       {children}
     </span>
   );
-}
-
-const revealSpring = { ...springConstants(SMOOTH), restDelta: 0.5 };
-
-/** Open space for new lines and fade their lower edge as it is revealed. */
-export function useStreamingReveal(source: string, active: boolean, enabled: boolean) {
-  const viewport = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const height = useSpring(0, revealSpring);
-  const measured = useRef({ target: 0, from: 0, width: null as number | null });
-  const options = useRef({ active, enabled });
-  options.current = { active, enabled };
-
-  useLayoutEffect(() => {
-    const view = viewport.current;
-    if (!view) return;
-    return height.on("change", (visible) => {
-      const { target, from } = measured.current;
-      const remaining = target - visible;
-      if (remaining <= 0.5) {
-        clearReveal(view);
-        return;
-      }
-      view.style.height = `${Math.max(0, visible)}px`;
-      // Only fade newly revealed space. The completed part of the message stays at full opacity.
-      const edge = Math.min(16, visible - from, remaining);
-      view.style.maskImage = edge > 0 ? `linear-gradient(black calc(100% - ${edge}px), transparent)` : "";
-    });
-  }, [height]);
-
-  const measure = useRef<() => void>(() => {});
-  measure.current = () => {
-    const view = viewport.current;
-    const body = content.current;
-    if (!view || !body) return;
-    const { active, enabled } = options.current;
-    const { target, width } = measured.current;
-    const size = body.getBoundingClientRect();
-    if (!enabled || (width !== null && width !== size.width) || size.height < target) {
-      measured.current = { target: size.height, from: size.height, width: size.width };
-      height.jump(size.height);
-      clearReveal(view);
-      return;
-    }
-    if (size.height === target) return;
-    if (!active && !view.style.height) {
-      measured.current = { target: size.height, from: size.height, width: size.width };
-      height.jump(size.height);
-      return;
-    }
-    const current = height.get();
-    measured.current = { target: size.height, from: view.style.height ? measured.current.from : current, width: size.width };
-    view.style.height = `${current}px`;
-    view.style.overflow = "clip";
-    height.set(size.height);
-  };
-
-  useLayoutEffect(() => {
-    measure.current();
-  }, [source, active, enabled]);
-  useEffect(() => {
-    if (!active || !content.current || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => measure.current());
-    observer.observe(content.current);
-    return () => observer.disconnect();
-  }, [active]);
-
-  return { viewport, content };
-}
-
-function clearReveal(view: HTMLDivElement) {
-  view.style.removeProperty("height");
-  view.style.removeProperty("overflow");
-  view.style.removeProperty("mask-image");
 }
 
 interface Position {

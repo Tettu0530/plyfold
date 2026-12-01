@@ -3,9 +3,9 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
-import type { LiquidStyle } from "@/components/liquid/liquid";
 import type { Attached } from "@/lib/attachments";
 import { evenSizes, freeSlot, leaves, moveSlot, preset, removeSlot, setSizes, splitAt, swapSlots, validLayout, type Edge, type LayoutNode } from "./layout";
+import { detachTab, paneOf, placeTab, replaceTab, setTabs, tabsAt, type PaneTabs } from "./paneTabs";
 import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { notify } from "@/lib/notify";
@@ -47,6 +47,11 @@ interface BackgroundNotice {
   at: number;
 }
 
+export type NotificationReadTarget =
+  | { kind: "turn"; sessionId: string; at: number }
+  | { kind: "background"; sessionId: string; taskId: string; at: number }
+  | { kind: "attention"; sessionId: string; status: SessionRecord["status"]; at: number };
+
 export interface SideChat {
   /** The fork's session id, once it has started */
   id: string | null;
@@ -72,7 +77,7 @@ export interface SessionView {
   record: SessionRecord;
   info: SessionInfo | null;
   transcript: Transcript;
-  permission: PendingPermission | null;
+  permissions: PendingPermission[];
   forms: AgentForm[];
   /** Whether the conversation has been loaded from the log */
   historyLoaded: boolean;
@@ -141,12 +146,14 @@ export const filesPaneOf = (sessionId: string) => `files:${sessionId}`;
 export const isTerminal = (id: string | null | undefined): id is string => !!id && id.startsWith("terminal:");
 /** The terminal that is in no session's folder: it opens in the home folder (the id after "terminal:") */
 export const HOME_TERMINAL = "~";
-export const terminalPaneOf = (sessionId: string) => `terminal:${sessionId}`;
-export const terminalSessionOf = (id: string) => id.slice("terminal:".length);
+/** One shell is one tab: `terminal:<session>#<n>` (n counts the shells of that session that are open) */
+export const terminalPaneOf = (sessionId: string, n = 1) => `terminal:${sessionId}#${n}`;
+export const terminalSessionOf = (id: string) => id.slice("terminal:".length).replace(/#\d+$/, "");
+export const terminalNumberOf = (id: string) => Number(/#(\d+)$/.exec(id)?.[1] ?? 1);
 
 export interface PreviewPage {
   url: string;
-  /** liquidAnchor of the button it was opened from (the pane grows out of it and shrinks back into it) */
+  /** Origin of the pane */
   anchor: string;
 }
 
@@ -157,7 +164,7 @@ export interface ArtifactPage {
   libraryUrl: string;
   /** Whether the pane started from the library (determines if editor close returns to library or closes the pane) */
   fromLibrary: boolean;
-  /** liquidAnchor of the button or link it was opened from */
+  /** Origin of the pane */
   anchor: string;
 }
 
@@ -270,9 +277,7 @@ let initStarted = false;
 
 // Pane layout and the sessions shown in panes (restored at launch)
 const LAYOUT_KEY = "plyfold.layout";
-export interface Layout {
-  /** Pane slots: what each slot shows (a session id), indexed by the leaves of `layout` */
-  panes: (string | null)[];
+export interface Layout extends PaneTabs {
   /** The split tree (state/layout.ts) */
   layout: LayoutNode;
   /** The focused slot */
@@ -297,25 +302,29 @@ export function restoreLayout(saved: unknown, exists: (id: string) => boolean): 
   const legacy = o.paneCount === 1 || o.paneCount === 2 || o.paneCount === 4 ? preset(o.paneCount) : null;
   const layout = validLayout(o.layout) ?? legacy;
   if (!layout) return null;
-  const size = Math.max(4, ...leaves(layout).map((i) => i + 1));
-  const panes = Array.from({ length: size }, (_, i) => {
-    const id = o.panes![i];
-    return typeof id === "string" &&
-      !isDraft(id) &&
-      !isPreview(id) &&
-      !isArtifact(id) &&
-      !isGit(id) &&
-      !isFiles(id) &&
-      !isTerminal(id) &&
-      !isCompare(id) &&
-      exists(id)
-      ? id
-      : null;
-  });
   const visible = leaves(layout);
+  const size = Math.max(4, ...visible.map((i) => i + 1));
+  const panes: (string | null)[] = Array.from({ length: size }, () => null);
+  const paneTabs: PaneTabs["paneTabs"] = {};
+  const seen = new Set<string>();
+  for (const slot of visible) {
+    const active = o.panes[slot];
+    const savedTabs = o.paneTabs?.[slot];
+    const candidates: unknown[] = Array.isArray(savedTabs) ? [...savedTabs, active] : [active];
+    const tabs = candidates.filter((id): id is string => {
+      if (typeof id !== "string" || !restorableTab(id) || !exists(id) || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    panes[slot] = active && tabs.includes(active) ? active : (tabs[0] ?? null);
+    if (tabs.length > 1) paneTabs[slot] = tabs;
+  }
   const focusedPane = typeof o.focusedPane === "number" && visible.includes(o.focusedPane) ? o.focusedPane : visible[0];
-  const sidebarOpen = o.sidebarOpen !== false;
-  return { panes, layout, focusedPane, sidebarOpen, sidebarWidth: clampSidebar(o.sidebarWidth) };
+  return { panes, paneTabs, layout, focusedPane, sidebarOpen: o.sidebarOpen !== false, sidebarWidth: clampSidebar(o.sidebarWidth) };
+}
+
+function restorableTab(id: string) {
+  return !isDraft(id) && !isPreview(id) && !isArtifact(id) && !isGit(id) && !isFiles(id) && !isTerminal(id) && !isCompare(id);
 }
 
 function readLayout(): unknown {
@@ -327,7 +336,7 @@ function readLayout(): unknown {
   }
 }
 
-interface State {
+interface State extends PaneTabs {
   sessions: Record<string, SessionView>;
   drafts: Record<string, Draft>;
   previews: Record<string, PreviewPage>;
@@ -335,7 +344,7 @@ interface State {
   /** The session that judged a comparison, by run group (kept on this machine, so the answer is found again) */
   verdicts: Record<string, string>;
   setVerdict: (group: string, session: string) => void;
-  /** Open a web page in a pane (a free one, or one more pane), growing out of the given anchor */
+  /** Open a web page in a pane (a free one, or one more pane) */
   openPreview: (url: string, anchor: string) => void;
   setPreviewUrl: (id: string, url: string) => void;
   /** Open Open Artifact (library or a specific artifact) in its dedicated pane */
@@ -344,20 +353,12 @@ interface State {
   /** Handle an event pushed from the Open Artifact harness bridge */
   applyArtifactEvent: (event: ArtifactEvent) => void;
   profiles: ProfileSummary[];
-  panes: (string | null)[];
   /** Number of panes the layout shows */
   paneCount: number;
   focusedPane: number;
   searchOpen: boolean;
   /** In-pane find (⌘F) for one session, or null when the bar is closed */
   find: ConversationFind | null;
-  labOpen: boolean;
-  /** Separation animation style (chosen in the motion lab) */
-  liquidStyle: LiquidStyle;
-  /** Whether the search card's separation animation is running (raises the sidebar above the blob) */
-  searchLayerActive: boolean;
-  /** Separation animation size lag (seconds) */
-  liquidLag: number;
   ready: boolean;
 
   init: () => Promise<void>;
@@ -381,12 +382,12 @@ interface State {
   toggleSidebar: () => void;
   sidebarWidth: number;
   setSidebarWidth: (px: number) => void;
-  /** True while the sidebar edge is being dragged (the width follows the pointer instead of springing) */
-  sidebarResizing: boolean;
-  /** With from, opens with a separation animation from that anchor */
   openInPane: (id: string, pane?: number, from?: string) => Promise<void>;
+  selectTab: (id: string, slot: number) => void;
+  dropTab: (id: string, slot: number, placement?: number | Edge) => void;
+  closeTab: (slot: number, id: string) => void;
   /** Open a new session draft in a free pane, optionally prefilled with a prompt */
-  newDraft: (initialPrompt?: string) => void;
+  newDraft: (initialPrompt?: string, slot?: number, fresh?: boolean) => void;
   /** Per-profile usage over the last 30 days (shown on the new session screen). null until fetched */
   usage: ProfileUsage[] | null;
   loadUsage: () => Promise<void>;
@@ -394,11 +395,11 @@ interface State {
   /** Start a draft as a real session (swapped in place in the same pane) */
   startDraft: (id: string, prompt: string, attachments?: Attached[]) => Promise<void>;
   closePane: (pane: number) => void;
-  /** Diff screen. Kept mounted while closing so it can shrink away */
+  /** Diff screen */
   openDiff: (id: string) => void;
   /** The files the session read or edited, as a pane beside it */
   openFiles: (id: string) => void;
-  /** Opens the session's terminal beside its pane. `anchor` is the button the pane grows out of (default: the shells button) */
+  /** Opens the session's terminal beside its pane. */
   openTerminal: (id: string, anchor?: string) => void;
   /** The comparison a session belongs to, as a pane beside it (it grows out of that session's compare button) */
   openCompare: (group: string, from: string) => void;
@@ -420,7 +421,8 @@ interface State {
   /** Sessions whose turn finished while unseen (cleared when opened in a pane). Value is the finish time */
   unread: Record<string, { at: number; error: boolean }>;
   backgroundNotices: BackgroundNotice[];
-  dismissBackgroundNotice: (sessionId: string, taskId: string) => void;
+  readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
+  markNotificationsRead: (targets: NotificationReadTarget[]) => void;
   openSettings: () => void;
   closeSettings: () => void;
   settings: AppSettings;
@@ -439,10 +441,6 @@ interface State {
   /** Move to another match. `count` is how many matches the open session has */
   stepFind: (delta: number, count: number) => void;
   closeFind: () => void;
-  setLabOpen: (open: boolean) => void;
-  setLiquidStyle: (s: LiquidStyle) => void;
-  setSearchLayerActive: (v: boolean) => void;
-  setLiquidLag: (v: number) => void;
   startSession: (args: { profile: string; repo: string; title: string; worktree: boolean; prompt?: string }) => Promise<void>;
   /** Fork into a new session. newWorktree is false only when the source agent is stopped */
   /** Hand the session over to another profile in the same workspace; the new session replaces it in its pane */
@@ -483,9 +481,9 @@ interface State {
   /** Send this queued message first, stopping the current turn if one is running */
   sendQueuedNow: (id: string, key: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
-  respondPermission: (id: string, optionId: string | null) => Promise<void>;
+  respondPermission: (id: string, permissionId: string, optionId: string | null) => Promise<void>;
   setCategory: (id: string, category: Category, value: string) => Promise<void>;
-  /** Per-session approval mode for everyday chats and side chats (default "auto") */
+  /** Per-session approval mode for everyday chats and side chats (default "ask") */
   approvalModes: Record<string, ApprovalMode>;
   setApprovalMode: (id: string, mode: ApprovalMode) => Promise<void>;
   reopen: (id: string) => Promise<void>;
@@ -521,7 +519,7 @@ const newView = (record: SessionRecord): SessionView => ({
   record,
   info: null,
   transcript: emptyTranscript(),
-  permission: null,
+  permissions: [],
   forms: [],
   historyLoaded: false,
   lastError: null,
@@ -620,16 +618,19 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
   switch (e.type) {
     case "status":
       next.record = { ...v.record, status: e.status, updated_at: Date.now() };
-      if (e.status === "closed" || e.status === "error") next.forms = [];
+      if (e.status === "closed" || e.status === "error") {
+        next.permissions = [];
+        next.forms = [];
+      }
       break;
     case "update":
       next.transcript = applyUpdate(v.transcript, e.update);
       break;
     case "permission_requested":
-      next.permission = { permissionId: e.permission_id, title: e.title, toolCall: e.tool_call, options: e.options };
+      next.permissions = [...v.permissions, { permissionId: e.permission_id, title: e.title, toolCall: e.tool_call, options: e.options }];
       break;
     case "permission_resolved":
-      if (v.permission?.permissionId === e.permission_id) next.permission = null;
+      next.permissions = v.permissions.filter((permission) => permission.permissionId !== e.permission_id);
       break;
     case "form_requested":
       next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema }];
@@ -639,11 +640,11 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       break;
     case "turn_ended":
       next.transcript = endTurn(v.transcript, v.info?.last_turn ?? null, e.stop_reason, e.error);
-      next.permission = null;
+      next.permissions = [];
       next.forms = [];
       break;
     case "notice":
-      if (!e.message.startsWith("起動:")) next.transcript = addNotice(v.transcript, e.message);
+      if (!e.message.startsWith("起動:")) next.transcript = addNotice(v.transcript, e.message, e.level);
       break;
     case "info":
       next.info = e.info;
@@ -675,15 +676,8 @@ export const useStore = create<State>((set, get) => ({
     const s = get();
     const id = `preview:${Date.now()}`;
     set({ previews: { ...s.previews, [id]: { url, anchor } } });
-    // An empty pane if there is one; otherwise a new pane to the right of the focused one
-    const empty = leaves(s.layout).find((i) => !s.panes[i]);
-    if (empty !== undefined) {
-      void get().openInPane(id, empty, anchor);
-      return;
-    }
-    get().splitPane(s.focusedPane, "right", null);
-    const slot = leaves(get().layout).find((i) => !get().panes[i]);
-    if (slot !== undefined) void get().openInPane(id, slot, anchor);
+    // A tab in the focused pane
+    void get().openInPane(id, s.focusedPane, anchor);
   },
   setPreviewUrl: (id, url) => set((s) => (s.previews[id] ? { previews: { ...s.previews, [id]: { ...s.previews[id], url } } } : s)),
   openArtifact: (url, anchor) => {
@@ -692,20 +686,13 @@ export const useStore = create<State>((set, get) => ({
     const id = artifactId ? `artifact:${artifactId}` : ARTIFACT_LIBRARY_PANE;
     const libraryUrl = artifactLibraryUrl(url) ?? url;
     const page: ArtifactPage = { url, libraryUrl, fromLibrary: !artifactId, anchor };
-    const existing = leaves(s.layout).find((i) => s.panes[i] === id);
+    const existing = paneOf(s, id);
     set({ artifacts: { ...s.artifacts, [id]: page } });
     if (existing !== undefined) {
-      set({ focusedPane: existing });
+      get().selectTab(id, existing);
       return;
     }
-    const empty = leaves(s.layout).find((i) => !s.panes[i]);
-    if (empty !== undefined) {
-      void get().openInPane(id, empty, anchor);
-      return;
-    }
-    get().splitPane(s.focusedPane, "right", null);
-    const slot = leaves(get().layout).find((i) => !get().panes[i]);
-    if (slot !== undefined) void get().openInPane(id, slot, anchor);
+    void get().openInPane(id, s.focusedPane, anchor);
   },
   setArtifactUrl: (id, url, fromLibrary) =>
     set((s) => {
@@ -751,11 +738,11 @@ export const useStore = create<State>((set, get) => ({
   },
   profiles: [],
   panes: [null, null, null, null],
+  paneTabs: {},
   paneCount: 2,
   layout: preset(2),
   sidebarOpen: true,
   sidebarWidth: SIDEBAR_DEFAULT,
-  sidebarResizing: false,
   focusedPane: 0,
   searchOpen: false,
   find: null,
@@ -763,7 +750,6 @@ export const useStore = create<State>((set, get) => ({
   tasks: [],
   resumes: {},
   approvalModes: {},
-  labOpen: false,
   diffVersion: 0,
   bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
   comparisonHistoryVersion: 0,
@@ -774,8 +760,31 @@ export const useStore = create<State>((set, get) => ({
   effort: loadEffort(),
   unread: {},
   backgroundNotices: [],
-  dismissBackgroundNotice: (sessionId, taskId) =>
-    set((s) => ({ backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== sessionId || notice.taskId !== taskId) })),
+  readAttention: {},
+  markNotificationsRead: (targets) =>
+    set((s) => {
+      if (!targets.length) return s;
+      const unread = { ...s.unread };
+      const readAttention = { ...s.readAttention };
+      let backgroundNotices = s.backgroundNotices;
+      for (const target of targets) {
+        const { sessionId, at } = target;
+        switch (target.kind) {
+          case "turn":
+            if (unread[sessionId]?.at === at) delete unread[sessionId];
+            break;
+          case "background":
+            backgroundNotices = backgroundNotices.filter((notice) => notice.sessionId !== sessionId || notice.taskId !== target.taskId || notice.at !== at);
+            break;
+          case "attention": {
+            const record = s.sessions[sessionId]?.record;
+            if (record?.status === target.status && record.updated_at === at) readAttention[sessionId] = { status: target.status, at };
+            break;
+          }
+        }
+      }
+      return { unread, backgroundNotices, readAttention };
+    }),
   settings: {
     editor: "auto",
     cleanup_after_merge: false,
@@ -794,9 +803,6 @@ export const useStore = create<State>((set, get) => ({
     default_profile: "",
     default_mode: "",
   },
-  liquidStyle: "pop",
-  searchLayerActive: false,
-  liquidLag: 0.12,
   ready: false,
 
   init: async () => {
@@ -860,10 +866,10 @@ export const useStore = create<State>((set, get) => ({
     const [profiles, records, sv] = await Promise.all([api.listProfiles(), api.listSessions(), api.getSettings()]);
     const sessions: Record<string, SessionView> = {};
     for (const r of records) sessions[r.id] = newView(r);
-    // Restore the previous layout and the sessions shown in panes (without separation animations)
-    const restored = restoreLayout(readLayout(), (id) => !!sessions[id]);
+    // Restore the previous layout and the sessions shown in panes
+    const restored = restoreLayout(readLayout(), (id) => !!sessions[id] && isListed(sessions[id]));
     // With "Reopen panes" off, keep the layout but start with empty panes
-    const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null) } : restored;
+    const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
     applyLang(sv.settings.language);
     applyScale(sv.settings.ui_scale);
     applyMotion(sv.settings.reduce_motion);
@@ -880,7 +886,7 @@ export const useStore = create<State>((set, get) => ({
       },
       () => {},
     );
-    for (const id of layout?.panes ?? []) if (id) void loadSession(id);
+    if (layout) for (const id of openTabs(layout)) void loadSession(id).catch(console.error);
   },
 
   splitFocused: (edge) => {
@@ -892,12 +898,8 @@ export const useStore = create<State>((set, get) => ({
   splitPane: (target, edge, id, from) => {
     const s = get();
     const slot = freeSlot(s.layout);
-    const panes = [...s.panes];
-    while (panes.length <= slot) panes.push(null);
-    // A slot that is not shown may still hold something from an earlier layout; it is replaced
-    panes[slot] = null;
     const layout = splitAt(s.layout, target, edge, slot);
-    set({ layout, panes, paneCount: leaves(layout).length });
+    set({ layout, ...setTabs(s, slot, [], null), paneCount: leaves(layout).length });
     if (id) void get().openInPane(id, slot, from);
     return slot;
   },
@@ -908,23 +910,19 @@ export const useStore = create<State>((set, get) => ({
       return { layout, paneCount: leaves(layout).length, focusedPane: slot };
     }),
   removePane: (slot) => {
-    const wasFocused = get().focusedPane === slot;
-    set((s) => {
-      const layout = removeSlot(s.layout, slot);
-      if (!layout) return s;
-      const panes = [...s.panes];
-      const gone = panes[slot];
-      panes[slot] = null;
-      const drafts = { ...s.drafts };
-      if (isDraft(gone)) delete drafts[gone];
-      const previews = { ...s.previews };
-      if (isPreview(gone)) delete previews[gone];
-      const artifacts = { ...s.artifacts };
-      if (isArtifact(gone)) delete artifacts[gone];
-      const shown = leaves(layout);
-      return { layout, panes, drafts, previews, artifacts, paneCount: shown.length, focusedPane: focusAfterClose(s.layout, layout, slot, s.focusedPane) };
+    const s = get();
+    const layout = removeSlot(s.layout, slot);
+    if (!layout || layout === s.layout) return;
+    const ids = tabsAt(s, slot);
+    set({
+      ...withoutTabResources(s, ids),
+      ...setTabs(s, slot, [], null),
+      layout,
+      paneCount: leaves(layout).length,
+      focusedPane: focusAfterClose(s.layout, layout, slot, s.focusedPane),
     });
-    if (wasFocused) get().focusPaneInput(get().focusedPane);
+    for (const id of ids) if (get().sideChats[id]) void get().closeSideChat(id);
+    if (s.focusedPane === slot) get().focusPaneInput(get().focusedPane);
   },
   focusPaneInput: (slot) => {
     const id = get().panes[slot];
@@ -934,48 +932,43 @@ export const useStore = create<State>((set, get) => ({
   setSidebarWidth: (px) => set({ sidebarWidth: clampSidebar(px) }),
 
   openInPane: async (id, pane) => {
-    if (get().unread[id]) {
-      const unread = { ...get().unread };
-      delete unread[id];
-      set({ unread });
-    }
-    const s = get();
-    const already = leaves(s.layout).find((i) => s.panes[i] === id);
-    if (already !== undefined && (pane === undefined || pane === already)) {
-      set({ focusedPane: already });
-    } else {
-      // Moving a session that is already shown to another pane leaves its old pane empty
-      const base = already !== undefined ? s.panes.map((p, i) => (i === already ? null : p)) : s.panes;
-      const target = pane ?? firstFreePane(base, leaves(s.layout), s.focusedPane);
-      const panes = [...base];
-      while (panes.length <= target) panes.push(null);
-      const displaced = panes[target];
-      panes[target] = id;
-      const drafts = { ...s.drafts };
-      if (isDraft(displaced)) delete drafts[displaced!];
-      const previews = { ...s.previews };
-      if (isPreview(displaced)) delete previews[displaced!];
-      const artifacts = { ...s.artifacts };
-      if (isArtifact(displaced)) delete artifacts[displaced!];
-      set({ panes, focusedPane: target, drafts, previews, artifacts });
-    }
-    if (isDraft(id) || isPreview(id) || isArtifact(id) || isGit(id) || isFiles(id) || isTerminal(id) || isCompare(id)) return;
+    const next = placeTab(get(), id, pane);
+    if (!next) return;
+    set(next);
+    markTabRead(get(), id);
+    if (!get().sessions[id]) return;
     await loadSession(id);
-    // A session opened (or brought forward) takes the cursor, as it would if the pane were clicked. Not when the user has
-    // moved on to another pane while it loaded
+    // The cursor follows a sidebar selection unless the user has moved on while it loaded.
     if (get().panes[get().focusedPane] === id) get().insertIntoComposer(id, "");
+  },
+
+  selectTab: (id, slot) => {
+    if (!tabsAt(get(), slot).includes(id)) return;
+    const next = placeTab(get(), id, slot);
+    if (!next) return;
+    set(next);
+    markTabRead(get(), id);
+    void loadSession(id).catch(console.error);
+  },
+
+  dropTab: (id, slot, placement) => {
+    const next = placeTab(get(), id, slot, placement);
+    if (!next) return;
+    set(next);
+    markTabRead(get(), id);
+    void loadSession(id).catch(console.error);
   },
 
   openDiff: (id) => {
     const s = get();
     const git = gitPaneOf(id);
-    const shown = leaves(s.layout).find((i) => s.panes[i] === git);
+    const shown = paneOf(s, git);
     if (shown !== undefined) {
-      set({ focusedPane: shown });
+      get().selectTab(git, shown);
       return;
     }
-    // Next to the session's pane (or the focused one), growing out of the session's Git button
-    const beside = leaves(s.layout).find((i) => s.panes[i] === id) ?? s.focusedPane;
+    // Next to the session's pane (or the focused one)
+    const beside = paneOf(s, id) ?? s.focusedPane;
     const slot = get().splitPane(beside, "right", null);
     void get().openInPane(git, slot, `diff:${id}`);
   },
@@ -983,12 +976,12 @@ export const useStore = create<State>((set, get) => ({
   openCompare: (group, from) => {
     const s = get();
     const pane = comparePaneOf(group);
-    const shown = leaves(s.layout).find((i) => s.panes[i] === pane);
+    const shown = paneOf(s, pane);
     if (shown !== undefined) {
-      set({ focusedPane: shown });
+      get().selectTab(pane, shown);
       return;
     }
-    const beside = leaves(s.layout).find((i) => s.panes[i] === from) ?? s.focusedPane;
+    const beside = paneOf(s, from) ?? s.focusedPane;
     const slot = get().splitPane(beside, "right", null);
     void get().openInPane(pane, slot, `compare:${group}`);
   },
@@ -1043,11 +1036,11 @@ export const useStore = create<State>((set, get) => ({
           if (placed.length > 0) return { sessions };
           const drafts = { ...s.drafts };
           delete drafts[id];
-          return { sessions, drafts, panes: s.panes.map((p) => (p === id ? rec.id : p)) };
+          return { sessions, drafts, ...replaceTab(s, id, rec.id) };
         });
         if (placed.length > 0) {
           const last = placed[placed.length - 1];
-          const slot = leaves(get().layout).find((i) => get().panes[i] === last) ?? get().focusedPane;
+          const slot = paneOf(get(), last) ?? get().focusedPane;
           get().splitPane(slot, "right", rec.id, `session:${rec.id}`);
         }
         placed.push(rec.id);
@@ -1079,28 +1072,28 @@ export const useStore = create<State>((set, get) => ({
   openFiles: (id) => {
     const s = get();
     const pane = filesPaneOf(id);
-    const shown = leaves(s.layout).find((i) => s.panes[i] === pane);
+    const shown = paneOf(s, pane);
     if (shown !== undefined) {
-      set({ focusedPane: shown });
+      get().selectTab(pane, shown);
       return;
     }
-    // Next to the session's pane, growing out of its touched-files button
-    const beside = leaves(s.layout).find((i) => s.panes[i] === id) ?? s.focusedPane;
+    // Next to the session's pane
+    const beside = paneOf(s, id) ?? s.focusedPane;
     const slot = get().splitPane(beside, "right", null);
     void get().openInPane(pane, slot, `${id}:files`);
   },
 
   openTerminal: (id, anchor) => {
     const s = get();
-    const pane = terminalPaneOf(id);
-    const slots = leaves(s.layout);
-    const shown = slots.find((slot) => s.panes[slot] === pane);
-    if (shown !== undefined) {
-      set({ focusedPane: shown });
-      return;
-    }
-    const beside = slots.find((slot) => s.panes[slot] === id) ?? s.focusedPane;
-    get().splitPane(beside, "right", pane, anchor ?? `${id}:shells`);
+    // A new shell each time, in the focused pane: the lowest number not in use for this session
+    const used = new Set(
+      openTabs(s)
+        .filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)
+        .map(terminalNumberOf),
+    );
+    let n = 1;
+    while (used.has(n)) n++;
+    void get().openInPane(terminalPaneOf(id, n), s.focusedPane, anchor ?? `${id}:shells`);
   },
 
   openProfiles: () => {
@@ -1156,26 +1149,24 @@ export const useStore = create<State>((set, get) => ({
     set({ profiles: await api.listProfiles() });
   },
 
-  closePane: (pane) => {
-    const id = get().panes[pane];
-    const wasFocused = get().focusedPane === pane;
-    // A side chat lives only beside its pane
-    if (id && get().sideChats[id]) void get().closeSideChat(id);
-    set((s) => {
-      const panes = [...s.panes];
-      panes[pane] = null;
-      const drafts = { ...s.drafts };
-      if (isDraft(id)) delete drafts[id];
-      const previews = { ...s.previews };
-      if (isPreview(id)) delete previews[id];
-      const artifacts = { ...s.artifacts };
-      if (isArtifact(id)) delete artifacts[id];
-      // Closing a pane removes it from the layout; the last pane stays, empty
-      const layout = leaves(s.layout).length > 1 ? (removeSlot(s.layout, pane) ?? s.layout) : s.layout;
-      const shown = leaves(layout);
-      return { panes, drafts, previews, artifacts, layout, paneCount: shown.length, focusedPane: focusAfterClose(s.layout, layout, pane, s.focusedPane) };
-    });
-    if (wasFocused) get().focusPaneInput(get().focusedPane);
+  closePane: (slot) => {
+    const id = get().panes[slot];
+    if (id) get().closeTab(slot, id);
+    else get().removePane(slot);
+  },
+
+  closeTab: (slot, id) => {
+    const s = get();
+    if (!tabsAt(s, slot).includes(id)) return;
+    const next = detachTab(s, slot, id);
+    const focusedPane = next.layout === s.layout ? s.focusedPane : focusAfterClose(s.layout, next.layout, slot, s.focusedPane);
+    set({ ...next, ...withoutTabResources(s, [id]), focusedPane });
+    if (get().sideChats[id]) void get().closeSideChat(id);
+    if (s.panes[slot] === id && s.focusedPane === slot) {
+      const active = get().panes[focusedPane];
+      if (active) markTabRead(get(), active);
+      get().focusPaneInput(focusedPane);
+    }
   },
 
   sideChats: {},
@@ -1351,17 +1342,17 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  newDraft: (initialPrompt?: string) => {
+  newDraft: (initialPrompt, slot, fresh) => {
     const prompt = typeof initialPrompt === "string" ? initialPrompt : "";
     const s = get();
     // A new session that is already open and not started is brought forward rather than opened again
-    const open = leaves(s.layout).find((i) => isDraft(s.panes[i]) && !s.drafts[s.panes[i]!]?.busy);
+    const open = fresh ? undefined : (slot === undefined ? openTabs(s) : tabsAt(s, slot)).find((id) => isDraft(id) && !s.drafts[id]?.busy);
     if (open !== undefined) {
-      set({ focusedPane: open });
-      get().insertIntoComposer(s.panes[open]!, prompt);
+      void get().openInPane(open);
+      get().insertIntoComposer(open, prompt);
       return;
     }
-    const id = `draft:${Date.now()}`;
+    const id = `draft:${crypto.randomUUID()}`;
     set({
       drafts: {
         ...s.drafts,
@@ -1376,7 +1367,7 @@ export const useStore = create<State>((set, get) => ({
         },
       },
     });
-    void get().openInPane(id, undefined, "new-session");
+    void get().openInPane(id, slot, "new-session");
     if (prompt) get().insertIntoComposer(id, prompt);
   },
 
@@ -1397,7 +1388,7 @@ export const useStore = create<State>((set, get) => ({
       set((s) => {
         const cur = s.sessions[record.id] ?? { ...newView(record), historyLoaded: true };
         return {
-          panes: s.panes.map((pane) => (pane === id ? record.id : pane)),
+          ...replaceTab(s, id, record.id),
           sessions: { ...s.sessions, [record.id]: { ...cur, sendingFirstPrompt: true } },
         };
       });
@@ -1421,13 +1412,13 @@ export const useStore = create<State>((set, get) => ({
         await get().setApprovalMode(rec.id, d.approvalMode);
       }
       set((s) => {
-        const panes = s.panes.map((p) => (p === id ? rec.id : p));
+        const tabs = replaceTab(s, id, rec.id);
         const drafts = { ...s.drafts };
         delete drafts[id];
         // The view may already be there from SessionCreated, made before the workspace was set: keep it, with this record
         const cur = s.sessions[rec.id];
         const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
-        return { panes, drafts, sessions };
+        return { ...tabs, drafts, sessions };
       });
       if (prompt.trim() || attachments.length) await get().sendPrompt(rec.id, prompt, attachments);
     } catch (e) {
@@ -1438,7 +1429,7 @@ export const useStore = create<State>((set, get) => ({
           if (!view) return s;
           // Preserve the draft and allow a retry if workspace setup or startup failed.
           return {
-            panes: s.panes.map((pane) => (pane === session ? id : pane)),
+            ...replaceTab(s, session, id),
             sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false } },
             drafts: { ...s.drafts, [id]: { ...d, busy: false, error: String(e), retryInput: { text: prompt, attachments } } },
           };
@@ -1470,10 +1461,6 @@ export const useStore = create<State>((set, get) => ({
       return { find: { ...s.find, active: (s.find.active + delta + count) % count, token: s.find.token + 1 } };
     }),
   closeFind: () => set({ find: null }),
-  setLabOpen: (labOpen) => set({ labOpen }),
-  setLiquidStyle: (liquidStyle) => set({ liquidStyle }),
-  setSearchLayerActive: (searchLayerActive) => set({ searchLayerActive }),
-  setLiquidLag: (liquidLag) => set({ liquidLag }),
 
   startSession: async ({ prompt, ...args }) => {
     const rec = await api.startSession(args);
@@ -1485,8 +1472,8 @@ export const useStore = create<State>((set, get) => ({
   handOver: async (id, profile) => {
     const rec = await api.handOver(id, profile);
     // The new session takes the old one's pane
-    const slot = get().panes.indexOf(id);
-    if (slot >= 0) set((s) => ({ panes: s.panes.map((p) => (p === id ? rec.id : p)) }));
+    const slot = paneOf(get(), id);
+    if (slot !== undefined) set((s) => ({ ...replaceTab(s, id, rec.id) }));
     else await get().openInPane(rec.id, undefined, `session:${id}`);
   },
 
@@ -1510,7 +1497,7 @@ export const useStore = create<State>((set, get) => ({
       createdId = record.id;
       set((s) => {
         const cur = s.sessions[record.id] ?? { ...newView(record), historyLoaded: true };
-        return { panes: s.panes.map((pane) => (pane === draftId ? record.id : pane)), sessions: { ...s.sessions, [record.id]: cur } };
+        return { ...replaceTab(s, draftId, record.id), sessions: { ...s.sessions, [record.id]: cur } };
       });
     };
     try {
@@ -1524,13 +1511,13 @@ export const useStore = create<State>((set, get) => ({
       });
       if (createdId) await loadSession(rec.id);
       else {
-        const pane = leaves(get().layout).find((i) => get().panes[i] === draftId);
+        const pane = paneOf(get(), draftId);
         await get().openInPane(rec.id, pane, `${draftId}:cli`);
       }
     } catch (e) {
       // Back to the draft with the reason, so another conversation can be picked
       const session = createdId;
-      if (session) set((s) => ({ panes: s.panes.map((pane) => (pane === session ? draftId : pane)) }));
+      if (session) set((s) => ({ ...replaceTab(s, session, draftId) }));
       get().updateDraft(draftId, { busy: false, error: String(e) });
     }
   },
@@ -1571,10 +1558,9 @@ export const useStore = create<State>((set, get) => ({
     await api.cancel(id);
   },
 
-  respondPermission: async (id, optionId) => {
-    const p = get().sessions[id]?.permission;
-    if (!p) return;
-    await api.respondPermission(id, p.permissionId, optionId);
+  respondPermission: async (id, permissionId, optionId) => {
+    if (!get().sessions[id]?.permissions.some((permission) => permission.permissionId === permissionId)) return;
+    await api.respondPermission(id, permissionId, optionId);
   },
 
   setCategory: async (id, category, value) => {
@@ -1674,11 +1660,11 @@ export const useStore = create<State>((set, get) => ({
   },
 
   trashSession: async (id) => {
-    for (const pane of [id, gitPaneOf(id), filesPaneOf(id), terminalPaneOf(id)]) {
-      const slot = leaves(get().layout).find((i) => get().panes[i] === pane);
-      if (slot !== undefined) get().closePane(slot);
-    }
     const rec = await api.trashSession(id);
+    for (const pane of [id, gitPaneOf(id), filesPaneOf(id), ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)]) {
+      const slot = paneOf(get(), pane);
+      if (slot !== undefined) get().closeTab(slot, pane);
+    }
     set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: rec } } } : s));
   },
 
@@ -1692,22 +1678,19 @@ export const useStore = create<State>((set, get) => ({
     set((s) => {
       const sessions = { ...s.sessions };
       const unread = { ...s.unread };
+      const readAttention = { ...s.readAttention };
       const approvalModes = { ...s.approvalModes };
       for (const id of gone) {
         delete sessions[id];
         delete unread[id];
+        delete readAttention[id];
         delete approvalModes[id];
       }
-      return { sessions, unread, approvalModes, backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)) };
+      return { sessions, unread, readAttention, approvalModes, backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)) };
     });
   },
 
   removeSession: async (id, removeWorktree) => {
-    // Remove it from any open pane with a close animation
-    for (const pane of [id, gitPaneOf(id), filesPaneOf(id), terminalPaneOf(id)]) {
-      const slot = leaves(get().layout).find((i) => get().panes[i] === pane);
-      if (slot !== undefined) get().closePane(slot);
-    }
     await api.deleteSession(id, removeWorktree);
     set((s) => {
       const sessions = { ...s.sessions };
@@ -1724,15 +1707,21 @@ export const useStore = create<State>((set, get) => ({
       delete sideChats[id];
       const unread = { ...s.unread };
       delete unread[id];
+      const readAttention = { ...s.readAttention };
+      delete readAttention[id];
       return {
         sessions,
         unread,
+        readAttention,
         approvalModes,
         backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== id),
         sideChats,
-        panes: s.panes.map((p) => (p === id ? null : p)),
       };
     });
+    for (const pane of [id, gitPaneOf(id), filesPaneOf(id), ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)]) {
+      const slot = paneOf(get(), pane);
+      if (slot !== undefined) get().closeTab(slot, pane);
+    }
   },
 }));
 
@@ -1770,7 +1759,17 @@ async function runTask(queued: QueuedTask) {
 }
 
 /** For a stopped session, load the conversation from the log, and fetch config options if missing */
-async function loadSession(id: string) {
+const sessionLoads = new Map<string, Promise<void>>();
+
+function loadSession(id: string): Promise<void> {
+  const pending = sessionLoads.get(id);
+  if (pending) return pending;
+  const load = readSession(id).finally(() => sessionLoads.delete(id));
+  sessionLoads.set(id, load);
+  return load;
+}
+
+async function readSession(id: string) {
   const v = useStore.getState().sessions[id];
   if (!v) return;
   if (!v.historyLoaded) {
@@ -1820,16 +1819,14 @@ function saveLayout() {
   clearTimeout(layoutSaveTimer);
   layoutSaveTimer = undefined;
   const st = useStore.getState();
-  const layout: Layout = {
-    // Only conversation panes are restored on the next launch
-    panes: st.panes.map((p) => (isDraft(p) || isPreview(p) || isArtifact(p) || isGit(p) || isFiles(p) || isTerminal(p) || isCompare(p) ? null : p)),
-    layout: st.layout,
-    focusedPane: st.focusedPane,
-    sidebarOpen: st.sidebarOpen,
-    sidebarWidth: st.sidebarWidth,
-  };
+  const { layout, focusedPane, sidebarOpen, sidebarWidth } = st;
+  // Reuse the restoration filter so transient tabs never displace a saved conversation.
+  const saved = restoreLayout(
+    { panes: st.panes, paneTabs: st.paneTabs, layout, focusedPane, sidebarOpen, sidebarWidth },
+    (id) => !!st.sessions[id] && isListed(st.sessions[id]),
+  );
   try {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(saved));
   } catch {
     // Failing to save doesn't affect behavior
   }
@@ -1840,6 +1837,7 @@ useStore.subscribe((st, prev) => {
   if (
     !st.ready ||
     (st.panes === prev.panes &&
+      st.paneTabs === prev.paneTabs &&
       st.layout === prev.layout &&
       st.focusedPane === prev.focusedPane &&
       st.sidebarOpen === prev.sidebarOpen &&
@@ -1881,13 +1879,25 @@ function focusAfterClose(before: LayoutNode, after: LayoutNode, closed: number, 
   return [...order.slice(0, Math.max(at, 0)).reverse(), ...order.slice(at + 1)].find((i) => shown.includes(i)) ?? shown[0];
 }
 
-/** The first empty pane in layout order, or the focused one */
-function firstFreePane(panes: (string | null)[], shown: number[], focused: number): number {
-  return shown.find((i) => !panes[i]) ?? focused;
+function withoutTabResources(s: State, ids: readonly string[]) {
+  const drafts = { ...s.drafts };
+  const previews = { ...s.previews };
+  const artifacts = { ...s.artifacts };
+  for (const id of ids) {
+    if (isDraft(id)) delete drafts[id];
+    if (isPreview(id)) delete previews[id];
+    if (isArtifact(id)) delete artifacts[id];
+  }
+  return { drafts, previews, artifacts };
 }
 
-/** Session ids shown in panes right now */
-/** Whether a pane in the layout shows this id */
+function markTabRead(s: State, id: string) {
+  const notification = s.unread[id];
+  if (notification) s.markNotificationsRead([{ kind: "turn", sessionId: id, at: notification.at }]);
+}
+
+/** Tabs can be open in the background. Only selected tabs are visible on screen. */
+export const openTabs = (s: PaneTabs & { layout: LayoutNode }) => leaves(s.layout).flatMap((slot) => tabsAt(s, slot));
 export const leavesShowing = (s: { panes: (string | null)[]; layout: LayoutNode }, id: string) => leaves(s.layout).some((i) => s.panes[i] === id);
 export const visibleSessions = (s: { panes: (string | null)[]; layout: LayoutNode }) => leaves(s.layout).map((i) => s.panes[i]);
 

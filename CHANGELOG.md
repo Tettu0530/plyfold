@@ -4,6 +4,30 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-01
+
+### Added
+
+- Panes hold tabs, like an editor's groups. Every pane has a tab bar with a `+` button; sessions, new sessions, the browser, artifacts, Git, files and shells open as tabs, and tabs can be dragged between panes or onto an edge to split. The top bar of each pane is gone: its actions sit at the right end of the tab bar.
+- Each shell is a tab of its own, in the focused pane. The browser and artifacts also open in the focused pane.
+- A tab shows the agent's logo, with its status next to it while it works.
+- Profiles can use an existing config directory (for example `~/.codex-work` for a work account) with `config_dir`, and launch another program than the agent's own with `command`. Both are fields in the profile editor.
+- Notifications can be marked read, one by one or all at once.
+- Messages in the conversation come in four kinds (plain, success, warning, error), and commits, merges, pushes, pulls and pull requests have icons of their own.
+- A time divider appears in the conversation when hours pass between turns, in place of a time on every answer.
+
+### Changed
+
+- Corner radii of nested elements follow one rule (the outer radius is the inner radius plus the padding), and the artifact pages use the same buttons and menus.
+- The profile editor drops most of its explanatory text.
+- The "New session" item in the sidebar is gone; the `+` in the tab bar replaces it, and each press opens another new session.
+- The spring and liquid animations (and the Motion lab) are removed. Panes, menus and popovers open without them.
+
+### Fixed
+
+- Dragging a pane no longer shows its preview in the wrong place.
+- The message box no longer collapses to a sliver in a pane that has just been moved into a tab.
+
 ## [0.10.0] - 2026-11-30
 
 ### Added
@@ -388,6 +412,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.11.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.9.0
 [0.8.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.8.2

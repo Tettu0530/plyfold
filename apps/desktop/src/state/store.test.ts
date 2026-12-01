@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 
 import type { SessionInfo, SessionRecord } from "@/lib/types";
-import { preset } from "./layout";
+import { leaves, preset } from "./layout";
+import { tabsAt } from "./paneTabs";
 import { ARTIFACT_LIBRARY_PANE, defaultProfile, modeIds, reduceEvent, restoreLayout, useStore, type SessionView } from "./store";
 
 const record: SessionRecord = {
@@ -33,7 +34,62 @@ const info = (tps: number): SessionInfo => ({
   live: null,
 });
 
+it("marks selected notifications as read without clearing newer or unrelated notifications", () => {
+  const { sessions, unread, backgroundNotices, readAttention } = useStore.getState();
+  const current = { ...record, status: "stalled" as const, updated_at: 30 };
+  useStore.setState({
+    sessions: reduceEvent({}, { type: "session_created", session: current }),
+    unread: { s1: { at: 20, error: false }, other: { at: 21, error: false } },
+    backgroundNotices: [
+      { sessionId: "s1", taskId: "a", at: 22 },
+      { sessionId: "s1", taskId: "b", at: 23 },
+    ],
+    readAttention: {},
+  });
+  try {
+    const { markNotificationsRead } = useStore.getState();
+    markNotificationsRead([
+      { kind: "turn", sessionId: "s1", at: 19 },
+      { kind: "background", sessionId: "s1", taskId: "a", at: 22 },
+      { kind: "attention", sessionId: "s1", status: "stalled", at: 29 },
+    ]);
+    expect(useStore.getState().unread.s1.at).toBe(20);
+    expect(useStore.getState().backgroundNotices.map((notice) => notice.taskId)).toEqual(["b"]);
+    expect(useStore.getState().readAttention).toEqual({});
+
+    markNotificationsRead([
+      { kind: "turn", sessionId: "s1", at: 20 },
+      { kind: "background", sessionId: "s1", taskId: "b", at: 23 },
+      { kind: "attention", sessionId: "s1", status: "stalled", at: 30 },
+    ]);
+    expect(useStore.getState().unread).toEqual({ other: { at: 21, error: false } });
+    expect(useStore.getState().backgroundNotices).toEqual([]);
+    expect(useStore.getState().readAttention).toEqual({ s1: { status: "stalled", at: 30 } });
+    expect(useStore.getState().sessions.s1.record.status).toBe("stalled");
+  } finally {
+    useStore.setState({ sessions, unread, backgroundNotices, readAttention });
+  }
+});
+
 describe("reduceEvent", () => {
+  it("keeps overlapping permissions until each request is resolved", () => {
+    let sessions = reduceEvent({}, { type: "session_created", session: record });
+    for (const permission_id of ["p1", "p2", "p3"]) {
+      sessions = reduceEvent(sessions, {
+        type: "permission_requested",
+        session_id: "s1",
+        permission_id,
+        title: "Read",
+        tool_call: {},
+        options: [],
+      });
+    }
+    expect(sessions.s1.permissions.map((request) => request.permissionId)).toEqual(["p1", "p2", "p3"]);
+    sessions = reduceEvent(sessions, { type: "permission_resolved", session_id: "s1", permission_id: "p2", option_id: "allow" });
+    sessions = reduceEvent(sessions, { type: "permission_resolved", session_id: "s1", permission_id: "p1", option_id: "allow" });
+    expect(sessions.s1.permissions.map((request) => request.permissionId)).toEqual(["p3"]);
+  });
+
   it("runs a whole turn with a permission request", () => {
     let s: Record<string, SessionView> = reduceEvent({}, { type: "session_created", session: record });
     s = reduceEvent(s, { type: "status", session_id: "s1", status: "working" });
@@ -45,9 +101,9 @@ describe("reduceEvent", () => {
       tool_call: {},
       options: [{ option_id: "allow", name: "Allow", kind: "allow_once" }],
     });
-    expect(s.s1.permission?.permissionId).toBe("p1");
+    expect(s.s1.permissions[0]?.permissionId).toBe("p1");
     s = reduceEvent(s, { type: "permission_resolved", session_id: "s1", permission_id: "p1", option_id: "allow" });
-    expect(s.s1.permission).toBeNull();
+    expect(s.s1.permissions).toEqual([]);
     s = reduceEvent(s, { type: "update", session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } });
     // Info arrives before the turn ends; the turn-end numbers use it
     s = reduceEvent(s, { type: "info", session_id: "s1", info: info(42) });
@@ -75,6 +131,16 @@ describe("restoreLayout", () => {
     expect(l?.layout).toEqual(preset(4));
     expect(l?.focusedPane).toBe(3);
     expect(l?.sidebarOpen).toBe(true);
+  });
+
+  it("restores tab order and selection while skipping transient, missing and duplicate tabs", () => {
+    const layout = restoreLayout(
+      { layout: preset(2), panes: ["b", "draft:1"], paneTabs: { 0: ["a", "b", "missing", "a"], 1: ["draft:1", "b", "c"] }, focusedPane: 1 },
+      (id) => id !== "missing",
+    );
+    expect(layout?.panes.slice(0, 2)).toEqual(["b", "c"]);
+    expect(layout?.paneTabs).toEqual({ 0: ["a", "b"] });
+    expect(layout?.focusedPane).toBe(1);
   });
 
   it("reads older saves with a pane count, and rejects broken data", () => {
@@ -346,6 +412,56 @@ describe("closing a pane", () => {
   });
 });
 
+describe("pane tabs", () => {
+  it("reuses a background tab, moves and reorders individual tabs, and removes a group only when it empties", async () => {
+    const original = useStore.getState();
+    useStore.setState({ layout: preset(2), panes: ["a", "d"], paneTabs: {}, focusedPane: 0, paneCount: 2, sessions: {}, unread: {} });
+    try {
+      await useStore.getState().openInPane("b");
+      await useStore.getState().openInPane("c");
+      const tabs = (slot: number) => tabsAt(useStore.getState(), slot);
+      expect(tabs(0)).toEqual(["a", "b", "c"]);
+
+      await useStore.getState().openInPane("a");
+      expect(useStore.getState().panes[0]).toBe("a");
+      useStore.getState().dropTab("a", 0, 3);
+      expect(tabs(0)).toEqual(["b", "c", "a"]);
+
+      useStore.getState().dropTab("b", 1);
+      expect(tabs(0)).toEqual(["c", "a"]);
+      expect(tabs(1)).toEqual(["d", "b"]);
+      expect(useStore.getState().panes.slice(0, 2)).toEqual(["a", "b"]);
+      useStore.getState().closeTab(1, "d");
+      expect(useStore.getState().focusedPane).toBe(1);
+
+      useStore.getState().dropTab("b", 0, 0);
+      expect(tabs(0)).toEqual(["b", "c", "a"]);
+      expect(leaves(useStore.getState().layout)).toEqual([0]);
+      useStore.getState().dropTab("c", 0, "bottom");
+      expect(leaves(useStore.getState().layout)).toEqual([0, 1]);
+      expect(tabs(0)).toEqual(["b", "a"]);
+      expect(tabs(1)).toEqual(["c"]);
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
+  it("selects the adjacent tab without shifting focus to another pane", () => {
+    const original = useStore.getState();
+    useStore.setState({ layout: preset(2), panes: ["b", "d"], paneTabs: { 0: ["a", "b", "c"] }, focusedPane: 0, paneCount: 2, sessions: {} });
+    try {
+      useStore.getState().closeTab(0, "b");
+      expect(useStore.getState().panes[0]).toBe("a");
+      expect(useStore.getState().focusedPane).toBe(0);
+      useStore.getState().closeTab(0, "a");
+      expect(useStore.getState().panes[0]).toBe("c");
+      expect(useStore.getState().focusedPane).toBe(0);
+    } finally {
+      useStore.setState(original);
+    }
+  });
+});
+
 describe("a new session", () => {
   it("is brought forward, not opened again, when one is already open", () => {
     useStore.setState({ layout: preset(2), panes: [null, null, null, null], focusedPane: 0, drafts: {}, composerInsert: null, previews: {} });
@@ -459,21 +575,23 @@ describe("dedicated artifact panes", () => {
     expect(Object.keys(st.previews)).toHaveLength(0);
     expect(st.artifacts[ARTIFACT_LIBRARY_PANE]).toMatchObject({ url: library, libraryUrl: library, fromLibrary: true });
 
-    // Opening a specific artifact uses a separate artifact pane keyed by artifact id
+    // Opening a specific artifact adds a tab keyed by artifact id to the focused pane
     useStore.getState().openArtifact(item, "artifact:link");
     st = useStore.getState();
-    expect(st.panes[1]).toBe("artifact:art_0123456789abc");
-    expect(st.focusedPane).toBe(1);
+    expect(st.panes[0]).toBe("artifact:art_0123456789abc");
+    expect(st.paneTabs[0]).toEqual([ARTIFACT_LIBRARY_PANE, "artifact:art_0123456789abc"]);
+    expect(st.focusedPane).toBe(0);
     expect(st.artifacts["artifact:art_0123456789abc"]).toMatchObject({ url: item, libraryUrl: library, fromLibrary: false });
 
-    // Re-opening the library focuses the existing library pane rather than opening a duplicate
+    // Re-opening the library selects the existing library tab rather than opening a duplicate
     useStore.getState().openArtifact(library, "app:artifacts");
     st = useStore.getState();
-    expect(st.focusedPane).toBe(0);
+    expect(st.panes[0]).toBe(ARTIFACT_LIBRARY_PANE);
+    expect(st.paneTabs[0]).toHaveLength(2);
     expect(Object.keys(st.artifacts)).toHaveLength(2);
 
-    // Closing cleans up the artifact state
-    useStore.getState().closePane(1);
+    // Closing the tab cleans up the artifact state
+    useStore.getState().closeTab(0, "artifact:art_0123456789abc");
     st = useStore.getState();
     expect(st.artifacts["artifact:art_0123456789abc"]).toBeUndefined();
 
@@ -593,5 +711,22 @@ describe("approval modes", () => {
         effort: original.effort,
       });
     }
+  });
+});
+
+describe("shells", () => {
+  it("opens each shell as a tab of the focused pane, numbered per session", () => {
+    useStore.setState({ layout: preset(2), panes: [null, null, null, null], paneTabs: {}, focusedPane: 1 });
+    useStore.getState().openTerminal("s1");
+    useStore.getState().openTerminal("s1");
+    useStore.getState().openTerminal("s2");
+    let st = useStore.getState();
+    expect(st.paneTabs[1]).toEqual(["terminal:s1#1", "terminal:s1#2", "terminal:s2#1"]);
+    expect(st.panes[0]).toBeNull();
+    // A closed number is used again
+    useStore.getState().closeTab(1, "terminal:s1#1");
+    useStore.getState().openTerminal("s1");
+    st = useStore.getState();
+    expect(tabsAt(st, 1)).toContain("terminal:s1#1");
   });
 });

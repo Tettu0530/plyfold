@@ -46,7 +46,7 @@ function QuestionForm({ session, form }: { session: string; form: AgentForm }) {
   return (
     <form
       aria-labelledby={title}
-      className="space-y-3 rounded-[10px] border bg-card p-3 text-sm"
+      className="space-y-3 nested-surface-3 border bg-card text-sm"
       onSubmit={(event) => {
         event.preventDefault();
         if (
@@ -95,7 +95,7 @@ function QuestionForm({ session, form }: { session: string; form: AgentForm }) {
         <button
           type="submit"
           disabled={busy}
-          className="flex h-7 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-primary-foreground disabled:opacity-40"
+          className="flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-primary-foreground disabled:opacity-40"
         >
           <Check className="size-3.5" aria-hidden />
           {t("permission.questionSend")}
@@ -104,7 +104,7 @@ function QuestionForm({ session, form }: { session: string; form: AgentForm }) {
           type="button"
           disabled={busy}
           onClick={() => void answer({ action: "decline" })}
-          className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-muted-foreground hover:bg-accent disabled:opacity-40"
+          className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-muted-foreground hover:bg-accent disabled:opacity-40"
         >
           <SkipForward className="size-3.5" aria-hidden />
           {t("permission.questionSkip")}
@@ -195,7 +195,7 @@ function QuestionField({
                 })
               }
               className={cn(
-                "flex w-full items-start gap-2 rounded-lg border px-2.5 py-1.5 text-left hover:bg-accent disabled:opacity-40",
+                "flex w-full items-start gap-2 rounded-md border px-2.5 py-1.5 text-left hover:bg-accent disabled:opacity-40",
                 checked ? "border-foreground/40 bg-muted" : "border-input",
               )}
             >
@@ -233,7 +233,7 @@ function QuestionField({
           aria-describedby={descId}
           value={value === undefined ? "" : String(value)}
           onChange={(event) => onChange(event.target.value ? event.target.value === "true" : undefined)}
-          className="h-8 self-start rounded-lg border border-input bg-background px-2"
+          className="h-8 self-start rounded-md border border-input bg-background px-2"
         >
           <option value="">—</option>
           <option value="true">{t("permission.questionYes")}</option>

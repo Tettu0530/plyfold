@@ -152,6 +152,22 @@ pub enum ApprovalMode {
     Auto,
 }
 
+/// How a notice is shown: plain, as something that went well, as a caution, or as a failure
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeLevel {
+    Info,
+    Success,
+    Warning,
+    Error,
+    /// Something that went well, with its own icon
+    Commit,
+    Merge,
+    Push,
+    Pull,
+    PullRequest,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineEvent {
@@ -199,6 +215,8 @@ pub enum EngineEvent {
     Notice {
         session_id: String,
         message: String,
+        /// `info`, `success`, `warning` or `error`
+        level: NoticeLevel,
     },
     /// Config options and usage (sent in full on every change; every 0.5 s while streaming)
     Info {
@@ -455,9 +473,36 @@ impl Inner {
     }
 
     fn notice(&self, id: &str, message: impl Into<String>) {
+        self.notice_at(NoticeLevel::Info, id, message);
+    }
+
+    fn notice_ok(&self, id: &str, message: impl Into<String>) {
+        self.notice_at(NoticeLevel::Success, id, message);
+    }
+
+    fn notice_warn(&self, id: &str, message: impl Into<String>) {
+        self.notice_at(NoticeLevel::Warning, id, message);
+    }
+
+    fn notice_err(&self, id: &str, message: impl Into<String>) {
+        self.notice_at(NoticeLevel::Error, id, message);
+    }
+
+    fn notice_at(&self, level: NoticeLevel, id: &str, message: impl Into<String>) {
         let message = message.into();
-        let _ = self.store.append_event(id, EventKind::Note, &message);
-        self.emit(EngineEvent::Notice { session_id: id.into(), message });
+        let kind = match level {
+            NoticeLevel::Info => EventKind::Note,
+            NoticeLevel::Success => EventKind::NoteSuccess,
+            NoticeLevel::Warning => EventKind::NoteWarning,
+            NoticeLevel::Error => EventKind::NoteError,
+            NoticeLevel::Commit => EventKind::NoteCommit,
+            NoticeLevel::Merge => EventKind::NoteMerge,
+            NoticeLevel::Push => EventKind::NotePush,
+            NoticeLevel::Pull => EventKind::NotePull,
+            NoticeLevel::PullRequest => EventKind::NotePullRequest,
+        };
+        let _ = self.store.append_event(id, kind, &message);
+        self.emit(EngineEvent::Notice { session_id: id.into(), message, level });
     }
 
     fn live(&self, id: &str) -> Result<Arc<Live>, CoreError> {
@@ -587,7 +632,7 @@ impl Engine {
         let cwd = match prepared {
             Ok(c) => c,
             Err(e) => {
-                inner.notice(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
+                inner.notice_err(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
                 inner.set_status(&rec.id, SessionStatus::Error);
                 return Err(e);
             }
@@ -615,7 +660,7 @@ impl Engine {
             return;
         }
         if let Err(e) = self.set_reviewer(id, Some(reviewer)).await {
-            inner.notice(
+            inner.notice_err(
                 id,
                 plyfold_i18n::tr!(
                     "このリポジトリの既定のレビュー担当を設定できません: {e}",
@@ -634,10 +679,13 @@ impl Engine {
         if !settings.copy.is_empty() {
             let (done, problems) = repos::copy_files(repo, worktree, &settings.copy);
             if !done.is_empty() {
-                inner.notice(id, plyfold_i18n::tr!("worktree にコピーしました: {}", "Copied into the worktree: {}", "已复制到 worktree：{}", done.join(", ")));
+                inner.notice_ok(
+                    id,
+                    plyfold_i18n::tr!("worktree にコピーしました: {}", "Copied into the worktree: {}", "已复制到 worktree：{}", done.join(", ")),
+                );
             }
             for p in problems {
-                inner.notice(id, plyfold_i18n::tr!("コピーできませんでした: {p}", "Could not copy: {p}", "无法复制：{p}"));
+                inner.notice_warn(id, plyfold_i18n::tr!("コピーできませんでした: {p}", "Could not copy: {p}", "无法复制：{p}"));
             }
         }
         let script = settings.setup.trim().to_string();
@@ -808,7 +856,7 @@ impl Engine {
                     wt.path
                 }
                 Err(e) => {
-                    inner.notice(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
+                    inner.notice_err(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
                     inner.set_status(&rec.id, SessionStatus::Error);
                     inner.emit(EngineEvent::SessionCreated { session: inner.store.get_session(&rec.id)? });
                     return Err(e.into());
@@ -893,8 +941,8 @@ impl Engine {
         self.launch(&rec.id, profile, Path::new(&cwd), Resume::New).await?;
         let diff = self.diff(&rec.id).unwrap_or_default();
         let from = src.profile.clone();
-        inner.notice(&rec.id, plyfold_i18n::tr!("{from} から引き継ぎました", "Taken over from {from}", "已从 {from} 接手"));
-        inner.notice(id, plyfold_i18n::tr!("{profile} に引き継ぎました", "Handed over to {profile}", "已交给 {profile}"));
+        inner.notice_ok(&rec.id, plyfold_i18n::tr!("{from} から引き継ぎました", "Taken over from {from}", "已从 {from} 接手"));
+        inner.notice_ok(id, plyfold_i18n::tr!("{profile} に引き継ぎました", "Handed over to {profile}", "已交给 {profile}"));
         self.prompt(&rec.id, &handover_prompt(&self.instructions_of(id), summary.as_deref(), &diff)).await?;
         Ok(inner.store.get_session(&rec.id)?)
     }
@@ -1125,7 +1173,7 @@ impl Engine {
                 wt.path
             }
             Err(e) => {
-                inner.notice(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
+                inner.notice_err(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
                 inner.set_status(&rec.id, SessionStatus::Error);
                 return Err(e);
             }
@@ -1278,7 +1326,7 @@ impl Engine {
                                         },
                                     );
                                 } else {
-                                    inner.notice(id, plyfold_i18n::tr!("session/load で開き直しました（履歴はエージェントから再送されます）", "Reopened with session/load (the agent resends the history)", "已通过 session/load 重新打开（历史记录由代理重新发送）"));
+                                    inner.notice_ok(id, plyfold_i18n::tr!("session/load で開き直しました（履歴はエージェントから再送されます）", "Reopened with session/load (the agent resends the history)", "已通过 session/load 重新打开（历史记录由代理重新发送）"));
                                 }
                                 return Ok(old.clone());
                             }
@@ -1352,7 +1400,7 @@ impl Engine {
                 Ok(())
             }
             Err(e) => {
-                inner.notice(id, plyfold_i18n::tr!("エージェントを起動できません: {e}", "Cannot start the agent: {e}", "无法启动代理：{e}"));
+                inner.notice_err(id, plyfold_i18n::tr!("エージェントを起動できません: {e}", "Cannot start the agent: {e}", "无法启动代理：{e}"));
                 inner.set_status(id, SessionStatus::Error);
                 Err(e)
             }
@@ -1487,7 +1535,7 @@ impl Engine {
                 }
                 Err(e) => {
                     finish_turn(&inner, &id, &live, &Value::Null);
-                    inner.notice(&id, plyfold_i18n::tr!("ターンがエラーで終わりました: {e}", "The turn ended with an error: {e}", "轮次因错误而结束：{e}"));
+                    inner.notice_err(&id, plyfold_i18n::tr!("ターンがエラーで終わりました: {e}", "The turn ended with an error: {e}", "轮次因错误而结束：{e}"));
                     inner.emit(EngineEvent::TurnEnded { session_id: id.clone(), stop_reason: None, error: Some(e.to_string()), limited });
                 }
             }
@@ -1745,7 +1793,7 @@ impl Engine {
                 }
                 (None, None) => {}
                 // One side uses the usual config, which Plyfold does not write to
-                _ => inner.notice(
+                _ => inner.notice_warn(
                     id,
                     plyfold_i18n::tr!(
                         "片方のプロファイルが通常の設定を使うため、会話のファイルを写せません。エージェントが会話を開けないときは、新しい会話で続けます",
@@ -1808,7 +1856,7 @@ impl Engine {
             entry.token = token;
         }
         let when = local_time(at);
-        inner.notice(
+        inner.notice_ok(
             id,
             if found.is_some() {
                 plyfold_i18n::tr!(
@@ -1865,7 +1913,7 @@ impl Engine {
             if inner.live(id)?.in_turn.load(Ordering::SeqCst) {
                 return Err(CoreError::Busy(id.into()));
             }
-            inner.notice(id, plyfold_i18n::tr!("利用上限が解けたので、再開します", "The limit has lifted; resuming", "上限已解除，正在继续"));
+            inner.notice_ok(id, plyfold_i18n::tr!("利用上限が解けたので、再開します", "The limit has lifted; resuming", "上限已解除，正在继续"));
             let again = plyfold_i18n::tr!(
                 "利用上限が解けたので、上限で止まった指示を続けてください。止まったときの指示:\n{text}",
                 "The usage limit has lifted. Carry on with the instruction that stopped at the limit:\n{text}",
@@ -1876,7 +1924,7 @@ impl Engine {
         .await;
         if let Err(e) = result {
             inner.resumes.lock().unwrap().remove(id);
-            inner.notice(id, plyfold_i18n::tr!("自動で再開できませんでした: {e}", "Could not resume by itself: {e}", "无法自动继续：{e}"));
+            inner.notice_err(id, plyfold_i18n::tr!("自動で再開できませんでした: {e}", "Could not resume by itself: {e}", "无法自动继续：{e}"));
         }
     }
 
@@ -1958,7 +2006,7 @@ impl Engine {
         self.inner.live(id).ok().map(|l| l.info.lock().unwrap().clone())
     }
 
-    /// Approval mode for a conversation or side chat (`Auto` by default).
+    /// Approval mode for a conversation or side chat (`Ask` by default).
     pub fn approval_mode(&self, id: &str) -> ApprovalMode {
         self.inner.approval_modes.lock().unwrap().get(id).copied().unwrap_or_default()
     }
@@ -2310,7 +2358,7 @@ impl Engine {
     pub fn git_push(&self, id: &str) -> Result<String, CoreError> {
         let (dir, _) = self.git_dir(id)?;
         let upstream = plyfold_worktree::remote::push(&dir)?;
-        self.inner.notice(id, plyfold_i18n::tr!("{upstream} に push しました", "Pushed to {upstream}", "已推送到 {upstream}"));
+        self.inner.notice_at(NoticeLevel::Push, id, plyfold_i18n::tr!("{upstream} に push しました", "Pushed to {upstream}", "已推送到 {upstream}"));
         Ok(upstream)
     }
 
@@ -2322,7 +2370,11 @@ impl Engine {
         }
         let (dir, _) = self.git_dir(id)?;
         plyfold_worktree::remote::pull(&dir)?;
-        self.inner.notice(id, plyfold_i18n::tr!("リモートの新しいコミットを pull しました", "Pulled the new commits from the remote", "已拉取远程的新提交"));
+        self.inner.notice_at(
+            NoticeLevel::Pull,
+            id,
+            plyfold_i18n::tr!("リモートの新しいコミットを pull しました", "Pulled the new commits from the remote", "已拉取远程的新提交"),
+        );
         Ok(())
     }
 
@@ -2341,8 +2393,11 @@ impl Engine {
     pub fn commit(&self, id: &str, message: &str) -> Result<String, CoreError> {
         let wt = self.idle_worktree(id)?;
         let hash = plyfold_worktree::ops::commit(&wt, message)?;
-        self.inner
-            .notice(id, plyfold_i18n::tr!("コミットしました: {hash} {}", "Committed: {hash} {}", "已提交：{hash} {}", message.lines().next().unwrap_or("")));
+        self.inner.notice_at(
+            NoticeLevel::Commit,
+            id,
+            plyfold_i18n::tr!("コミットしました: {hash} {}", "Committed: {hash} {}", "已提交：{hash} {}", message.lines().next().unwrap_or("")),
+        );
         Ok(hash)
     }
 
@@ -2350,7 +2405,11 @@ impl Engine {
     pub fn merge(&self, id: &str) -> Result<String, CoreError> {
         let wt = self.idle_worktree(id)?;
         let target = plyfold_worktree::ops::merge(&wt)?;
-        self.inner.notice(id, plyfold_i18n::tr!("{} を {target} にマージしました", "Merged {} into {target}", "已将 {} 合并到 {target}", wt.branch));
+        self.inner.notice_at(
+            NoticeLevel::Merge,
+            id,
+            plyfold_i18n::tr!("{} を {target} にマージしました", "Merged {} into {target}", "已将 {} 合并到 {target}", wt.branch),
+        );
         Ok(target)
     }
 
@@ -2359,7 +2418,7 @@ impl Engine {
         let wt = self.idle_worktree(id)?;
         let title = self.inner.store.get_session(id)?.title;
         let url = plyfold_worktree::ops::create_pr(&wt, &title)?;
-        self.inner.notice(id, plyfold_i18n::tr!("PR を作りました: {url}", "Created a PR: {url}", "已创建 PR：{url}"));
+        self.inner.notice_at(NoticeLevel::PullRequest, id, plyfold_i18n::tr!("PR を作りました: {url}", "Created a PR: {url}", "已创建 PR：{url}"));
         Ok(url)
     }
 
@@ -2779,6 +2838,24 @@ fn is_read_only_command(v: &Value, roots: &[PathBuf]) -> bool {
     }
 }
 
+/// Agents sometimes send the target only in the read tool's input, omitting toolCall.locations.
+fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
+    let paths = locations(v);
+    if !paths.is_empty() {
+        return Some(paths);
+    }
+    let input = &v["toolCall"]["rawInput"];
+    ["file_path", "filePath", "path"]
+        .iter()
+        .filter_map(|key| input[*key].as_str())
+        .map(|raw| {
+            let path = Path::new(raw);
+            let relative = !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)));
+            (!raw.is_empty() && !raw.starts_with('~') && (path.is_absolute() || relative)).then(|| cwd.join(path))
+        })
+        .collect()
+}
+
 /// Requests an everyday conversation allows automatically in `ApprovalMode::Auto`.
 fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     if is_artifact_tool(v) {
@@ -2786,7 +2863,8 @@ fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     }
     match effective_kind(v) {
         Some("fetch" | "think") => true,
-        Some("read" | "search" | "edit" | "delete" | "move") => inside(&locations(v), chat_roots),
+        Some("read" | "search") => chat_roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| inside(&paths, chat_roots)),
+        Some("edit" | "delete" | "move") => inside(&locations(v), chat_roots),
         Some("execute") => false,
         _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
     }
@@ -2800,8 +2878,8 @@ fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path)
     match effective_kind(v) {
         Some("fetch" | "think") => true,
         Some("read" | "search") => {
-            let locs = locations(v);
-            locs.is_empty() || inside(&locs, read_roots)
+            let cwd = read_roots.first().map_or(artifact_dir, PathBuf::as_path);
+            read_locations(v, cwd).is_some_and(|paths| paths.is_empty() || inside(&paths, read_roots))
         }
         Some("edit" | "delete" | "move") => inside(&locations(v), &[artifact_dir.to_path_buf()]),
         Some("execute") => is_read_only_command(v, read_roots),
@@ -2957,7 +3035,6 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 };
                 let title = v["toolCall"]["title"].as_str().unwrap_or_default().to_string();
                 let once = allow_once(&v);
-                let approval_mode = inner.approval_modes.lock().unwrap().get(&id).copied().unwrap_or_default();
 
                 let mut auto_allow_once: Option<String> = None;
                 match live.policy {
@@ -2999,24 +3076,12 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         }
                         read_roots.push(artifact_dir.clone());
                         if side_chat_auto_allows(&v, &read_roots, &artifact_dir) {
-                            if approval_mode == ApprovalMode::Auto
-                                && let Some(opt) = once.as_deref()
-                            {
-                                let _ = live.client.respond_permission(request_id, Some(opt)).await;
-                                return;
-                            }
                             auto_allow_once = once.clone();
                         }
                     }
                     Policy::Chat => {
                         let chat_roots = [self_chat_dir(inner, &id), self_artifact_dir(inner, &id)];
                         if chat_auto_allows(&v, &chat_roots) {
-                            if approval_mode == ApprovalMode::Auto
-                                && let Some(opt) = once.as_deref()
-                            {
-                                let _ = live.client.respond_permission(request_id, Some(opt)).await;
-                                return;
-                            }
                             auto_allow_once = once.clone();
                         }
                     }
@@ -3054,30 +3119,41 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         .map(str::to_string)
                 });
                 let kind = v["toolCall"]["kind"].as_str().map(str::to_string);
-                live.permissions.lock().unwrap().insert(pid.clone(), Pending { request_id, allow, auto_allow_once, kind });
-                let options = v["options"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .map(|o| PermissionChoice {
-                                option_id: o["optionId"].as_str().unwrap_or_default().into(),
-                                name: o["name"].as_str().unwrap_or_default().into(),
-                                kind: o["kind"].as_str().unwrap_or_default().into(),
+                let automatic = {
+                    let modes = inner.approval_modes.lock().unwrap();
+                    if modes.get(&id) == Some(&ApprovalMode::Auto) && auto_allow_once.is_some() {
+                        Some((request_id, auto_allow_once))
+                    } else {
+                        live.permissions.lock().unwrap().insert(pid.clone(), Pending { request_id, allow, auto_allow_once, kind });
+                        let options = v["options"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .map(|o| PermissionChoice {
+                                        option_id: o["optionId"].as_str().unwrap_or_default().into(),
+                                        name: o["name"].as_str().unwrap_or_default().into(),
+                                        kind: o["kind"].as_str().unwrap_or_default().into(),
+                                    })
+                                    .collect()
                             })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                inner.set_status(&id, SessionStatus::AwaitingPermission);
-                inner.emit(EngineEvent::PermissionRequested {
-                    session_id: id.clone(),
-                    permission_id: pid,
-                    title: v["toolCall"]["title"]
-                        .as_str()
-                        .map(str::to_string)
-                        .unwrap_or_else(|| plyfold_i18n::tr!("（タイトルなし）", "(untitled)", "（无标题）")),
-                    tool_call: v["toolCall"].clone(),
-                    options,
-                });
+                            .unwrap_or_default();
+                        inner.set_status(&id, SessionStatus::AwaitingPermission);
+                        inner.emit(EngineEvent::PermissionRequested {
+                            session_id: id.clone(),
+                            permission_id: pid,
+                            title: v["toolCall"]["title"]
+                                .as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| plyfold_i18n::tr!("（タイトルなし）", "(untitled)", "（无标题）")),
+                            tool_call: v["toolCall"].clone(),
+                            options,
+                        });
+                        None
+                    }
+                };
+                if let Some((request_id, option)) = automatic {
+                    let _ = live.client.respond_permission(request_id, option.as_deref()).await;
+                }
             }
             AgentMessage::OtherRequest { request_id, method, params } if method == "elicitation/create" => {
                 elicitation::request(inner, &id, live, request_id, params).await;

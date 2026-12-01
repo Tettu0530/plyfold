@@ -174,6 +174,9 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
                    "name": "Monitor", "description": "Wait for a build", "showInTranscript": false, "canStop": false}),
         );
         "end_turn"
+    } else if text == "permission parallel reads" {
+        let (first, second) = tokio::join!(permission_flow(&st, &sid, "read", "input-path"), permission_flow(&st, &sid, "read", "second input-path"),);
+        if first == "cancelled" || second == "cancelled" { "cancelled" } else { "end_turn" }
     } else if text.contains("permission") {
         let kind = if text.contains("fetch") {
             "fetch"
@@ -295,8 +298,16 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
         _ => "Write mock-output.txt",
     };
     st.update(sid, json!({"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": title, "kind": acp_kind, "status": "pending"}));
-    let target = if text.contains("outside") { cwd.parent().unwrap_or(&cwd).join("outside.txt") } else { cwd.join("notes.txt") };
+    let target = if text.contains("outside") {
+        cwd.parent().unwrap_or(&cwd).join("outside.txt")
+    } else {
+        cwd.join(if text.contains("second") { "other.txt" } else { "notes.txt" })
+    };
     let mut call = json!({"toolCallId": tool_id, "title": title, "kind": acp_kind, "locations": [{"path": target}]});
+    if text.contains("input-path") {
+        call.as_object_mut().unwrap().remove("locations");
+        call["rawInput"] = json!({"file_path": target});
+    }
     if kind == "other" {
         call["name"] = json!("Skill");
     } else if kind == "artifact" {

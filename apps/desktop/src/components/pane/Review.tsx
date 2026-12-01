@@ -2,7 +2,6 @@
 // Chosen per session from the header; the reviewer's answers open as a column at the pane's right edge, like the side chat
 
 import { ScanSearch, RefreshCw, X } from "lucide-react";
-import { motion } from "motion/react";
 import { useState } from "react";
 
 import { Select as SelectPrimitive } from "radix-ui";
@@ -13,9 +12,6 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { ProfileOption, ProviderLogo, profileTitle } from "../icons";
-import { liquidAnchor } from "../liquid/liquid";
-import { useLiquidMenu } from "../liquid/stage";
-import { smooth } from "../motion";
 import { Composer } from "./Composer";
 import { ColumnResizer } from "./GitPane";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
@@ -28,12 +24,11 @@ export function ReviewButton({ mainId }: { mainId: string }) {
   const t = useT();
   const reviewer = useStore((s) => s.sessions[mainId]?.record.reviewer ?? null);
   const profiles = useStore((s) => s.profiles);
-  const menu = useLiquidMenu(`menu:review:${mainId}`, `review:${mainId}`);
+
   return (
-    <Select value={reviewer ?? OFF} onValueChange={(v) => void api.setReviewer(mainId, v === OFF ? null : v)} onOpenChange={menu.onOpenChange}>
+    <Select value={reviewer ?? OFF} onValueChange={(v) => void api.setReviewer(mainId, v === OFF ? null : v)}>
       {/* The bare trigger, so it looks like the header's other buttons (the styled one brings a box, a height and a chevron) */}
       <SelectPrimitive.Trigger
-        ref={liquidAnchor(`review:${mainId}`)}
         aria-label={t("side.review")}
         title={reviewer ? t("side.reviewBy", { profile: reviewer }) : t("side.review")}
         className={cn(
@@ -43,14 +38,7 @@ export function ReviewButton({ mainId }: { mainId: string }) {
       >
         <ScanSearch className="size-3.5" aria-hidden />
       </SelectPrimitive.Trigger>
-      <SelectContent
-        ref={menu.ref as React.Ref<HTMLDivElement>}
-        style={menu.style}
-        position="popper"
-        align="end"
-        sideOffset={6}
-        className={cn("z-[58]", menu.moving && "opacity-0")}
-      >
+      <SelectContent position="popper" align="end" sideOffset={6} className={cn("z-[58]")}>
         <SelectItem value={OFF}>{t("side.reviewOff")}</SelectItem>
         {profiles.map((p) => (
           <SelectItem key={p.name} value={p.name}>
@@ -64,21 +52,14 @@ export function ReviewButton({ mainId }: { mainId: string }) {
 
 export function ReviewColumn({ mainId, pane }: { mainId: string; pane: React.RefObject<HTMLElement | null> }) {
   const on = useStore((s) => !!s.sessions[mainId]?.record.reviewer);
-  const [resizing, setResizing] = useState(false);
   const [width, setWidth, resetWidth] = useSideColumnWidth(pane, "plyfold.reviewWidth");
   return (
-    <motion.div
-      initial={false}
-      animate={{ width: on ? width : 0 }}
-      transition={resizing ? { duration: 0 } : smooth}
-      inert={!on}
-      className={cn("flex shrink-0 overflow-hidden", on && "border-l")}
-    >
+    <div style={{ width: on ? width : 0 }} inert={!on} className={cn("flex shrink-0 overflow-hidden", on && "border-l")}>
       <div style={{ width }} className="relative flex shrink-0 flex-col">
-        {on && <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} onActiveChange={setResizing} />}
+        {on && <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} />}
         {on && <ReviewBody mainId={mainId} />}
       </div>
-    </motion.div>
+    </div>
   );
 }
 

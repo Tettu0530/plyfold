@@ -1,7 +1,6 @@
 // Attachments for the input: paste images (⌘V), drop files onto the pane. Shown before sending; × removes one
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { FileText, ImageIcon, Paperclip, Plus, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { DropdownMenu } from "radix-ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
@@ -12,10 +11,7 @@ import { hasMention } from "./Mention";
 import { openImagePreview, PreviewGroup, useImageSrc, usePreviewGroup } from "../ImagePreview";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
-import { bouncy, smooth } from "../motion";
 import { Keys } from "../Keys";
-import { liquidAnchor } from "../liquid/liquid";
-import { useLiquidActiveAnchors, useLiquidMenu } from "../liquid/stage";
 import { useT } from "@/i18n";
 import { actionFor } from "@/lib/keymap";
 import { currentBindings, useKeys } from "@/state/keys";
@@ -100,7 +96,7 @@ export function useAttachments({
 
 export type AttachmentsState = ReturnType<typeof useAttachments>;
 
-/** A clickable image thumbnail that opens the large preview (growing out of the thumbnail) */
+/** A clickable image thumbnail that opens the large preview */
 export function Thumb({ src, name, anchor, className }: { src: string; name: string; anchor: string; className?: string }) {
   const t = useT();
   const el = useRef<HTMLButtonElement | null>(null);
@@ -110,7 +106,6 @@ export function Thumb({ src, name, anchor, className }: { src: string; name: str
     <button
       ref={(node) => {
         el.current = node;
-        liquidAnchor(anchor)(node);
       }}
       type="button"
       aria-label={t("attach.preview", { name })}
@@ -159,7 +154,7 @@ function Chip({ a, onRemove }: { a: Attached; onRemove: () => void }) {
 
 const MENU_ITEM = "flex h-8 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none select-none data-[highlighted]:bg-accent";
 
-/** The + left of the input: attachment menu (opens with the same separation animation as other menus) */
+/** The + left of the input: attachment menu */
 function AddMenu({ att }: { att: AttachmentsState }) {
   const t = useT();
   const attachKeys = useKeys("attach");
@@ -167,19 +162,15 @@ function AddMenu({ att }: { att: AttachmentsState }) {
   const [hintBefore, hintAfter = ""] = t("attach.pasteHint")
     .split("{keys}")
     .map((s) => s.trim());
-  const anchor = `add:${useId()}`;
-  const menu = useLiquidMenu(`menu:${anchor}`, anchor);
-  const raised = useLiquidActiveAnchors().has(anchor);
+
   return (
-    <DropdownMenu.Root onOpenChange={menu.onOpenChange}>
+    <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <button
-          ref={liquidAnchor(anchor)}
           type="button"
           aria-label={t("attach.add")}
           className={cn(
-            "relative flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground",
-            raised && "z-[57]",
+            "relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground",
           )}
         >
           <Plus className="size-4" aria-hidden />
@@ -187,12 +178,10 @@ function AddMenu({ att }: { att: AttachmentsState }) {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          ref={menu.ref as React.Ref<HTMLDivElement>}
-          style={menu.style}
           side="top"
           align="start"
           sideOffset={6}
-          className={cn("z-[58] flex min-w-56 flex-col gap-0.5 rounded-[10px] border bg-popover p-1 text-popover-foreground", menu.moving && "opacity-0")}
+          className={cn("z-[58] flex min-w-56 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground")}
         >
           <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void att.pick()}>
             <Paperclip className="size-3.5 text-muted-foreground" aria-hidden />
@@ -219,43 +208,33 @@ export function AttachBox({ att, lead, children }: { att: AttachmentsState; lead
       ref={att.boxRef}
       onPaste={att.onPaste}
       className={cn(
-        "flex flex-col rounded-[calc(var(--radius-lg)+var(--composer-padding)+1px)] border border-input bg-card transition-colors [--composer-padding:calc(var(--spacing)*1.5)] focus-within:border-ring",
+        "flex flex-col nested-radius border border-input bg-card transition-colors [--nested-padding:calc(var(--spacing)*1.5)] focus-within:border-ring",
         att.over && "border-ring bg-accent",
       )}
     >
-      <AnimatePresence initial={false}>
-        {att.items.length > 0 && (
-          <motion.div
-            key="chips"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={smooth}
-            className="overflow-hidden"
-          >
-            <PreviewGroup>
-              <div className="flex flex-wrap items-center gap-2 px-2 pt-2.5">
-                <AnimatePresence initial={false}>
-                  {att.items.map((a) => (
-                    <motion.span
-                      key={a.key}
-                      layout="position"
-                      initial={{ scale: 0.6, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={{ scale: 0.6, opacity: 0 }}
-                      transition={bouncy}
-                      className="flex"
-                    >
-                      <Chip a={a} onRemove={() => att.remove(a.key)} />
-                    </motion.span>
-                  ))}
-                </AnimatePresence>
-              </div>
-            </PreviewGroup>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <div className="flex items-end gap-1.5 p-[var(--composer-padding)]">
+      {att.items.length > 0 && (
+        <div
+          key="chips"
+
+          className="overflow-hidden"
+        >
+          <PreviewGroup>
+            <div className="flex flex-wrap items-center gap-2 px-2 pt-2.5">
+              {att.items.map((a) => (
+                <span
+                  key={a.key}
+
+                  className="flex"
+                >
+                  <Chip a={a} onRemove={() => att.remove(a.key)} />
+                </span>
+              ))}
+            </div>
+          </PreviewGroup>
+        </div>
+      )}
+
+      <div className="flex items-end gap-1.5 p-(--nested-padding) has-[textarea[data-single-line]]:items-center">
         {lead ?? <AddMenu att={att} />}
         {children}
       </div>

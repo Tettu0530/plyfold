@@ -7,8 +7,6 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { previewUrls } from "@/state/paneData";
 import { useStore, visibleSessions } from "@/state/store";
-import { liquidAnchor } from "./liquid/liquid";
-import { useLiquidActiveAnchors } from "./liquid/stage";
 
 const ANCHOR = "app:browser";
 
@@ -40,19 +38,15 @@ export function useSessionPorts(): { url: string; title: string }[] {
 
 export function BrowserButton() {
   const t = useT();
-  const raised = useLiquidActiveAnchors().has(ANCHOR);
+
   const found = useFoundUrls().length > 0;
   return (
     <button
-      ref={liquidAnchor(ANCHOR)}
       type="button"
       aria-label={t("pane.previewNew")}
       title={t("pane.previewNew")}
       onClick={() => useStore.getState().openPreview("", ANCHOR)}
-      className={cn(
-        "relative flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground",
-        raised && "z-[57]",
-      )}
+      className={cn("relative flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground")}
     >
       <Globe className="size-4" aria-hidden />
       {/* A dot when an agent has printed a local URL (listed in the new pane) */}

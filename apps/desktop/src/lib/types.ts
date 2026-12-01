@@ -149,7 +149,7 @@ export type EngineEvent =
   | { type: "form_requested"; session_id: string; form_id: string; message: string; schema: AgentForm["schema"] }
   | { type: "form_resolved"; session_id: string; form_id: string }
   | { type: "turn_ended"; session_id: string; stop_reason: string | null; error: string | null; limited?: boolean }
-  | { type: "notice"; session_id: string; message: string }
+  | { type: "notice"; session_id: string; message: string; level?: NoticeLevel }
   | { type: "info"; session_id: string; info: SessionInfo }
   | { type: "renamed"; session_id: string; title: string }
   /** Where the session works changed (its worktree folder was removed, so it continues in the repository) */
@@ -173,7 +173,7 @@ export interface EventRecord {
   id: number;
   session_id: string;
   ts: number;
-  kind: "frame_in" | "frame_out" | "fork_in" | "fork_out" | "status" | "note";
+  kind: "frame_in" | "frame_out" | "fork_in" | "fork_out" | "status" | "note" | `note_${Exclude<NoticeLevel, "info">}`;
   payload: string;
 }
 
@@ -322,6 +322,10 @@ export interface ProfileForm {
   auth: AuthKind;
   base_url: string | null;
   isolate: boolean;
+  /** An existing config directory to use as it is (e.g. ~/.codex-work); takes the place of isolate */
+  config_dir?: string | null;
+  /** Program to launch instead of the agent's own (empty: the agent's standard) */
+  command?: string | null;
   mcp: McpServerForm[];
   /** Profile to continue with when this one's key hits a rate or usage limit (same agent) */
   fallback?: string | null;
@@ -526,3 +530,6 @@ export interface DirCandidate {
   name: string;
   git: boolean;
 }
+
+/** How a notice in the conversation is shown */
+export type NoticeLevel = "info" | "success" | "warning" | "error" | "commit" | "merge" | "push" | "pull" | "pull_request";

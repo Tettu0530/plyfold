@@ -1,40 +1,26 @@
-// Image preview: clicking an attached or sent image opens it large, growing out of the thumbnail with the same
-// separation motion as other surfaces (the image is clipped to the liquid body while it grows). Click anywhere or
-// press esc to close; it shrinks back into the thumbnail.
+// Image preview with keyboard navigation and pinch to zoom.
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import type { AttachmentPreview } from "@/lib/attachments";
-import { cn } from "@/lib/utils";
-import { smooth } from "./motion";
-import { liquidCloseFrom, liquidOpen, useLiquidClip } from "./liquid/stage";
 
 interface Preview {
   src: string;
   name: string;
-  /** liquidAnchor name of the thumbnail it opened from */
+  /** Identifies the thumbnail within its group */
   anchor: string;
 }
 
-/** The open image, the images it can step through (its group, in page order) and the last step's direction */
-const usePreview = create<{ current: Preview | null; items: Preview[]; index: number; dir: number; closing: boolean }>(() => ({
+/** The open image, the images it can step through (its group, in page order) */
+const usePreview = create<{ current: Preview | null; items: Preview[]; index: number }>(() => ({
   current: null,
   items: [],
   index: 0,
-  dir: 0,
-  closing: false,
 }));
-const ID = "image-preview";
 const MAX_ZOOM = 5;
-// The body fades to nothing as it expands: the image itself becomes the surface, so a spring overshoot never shows a
-// grey frame around it
-const CLEAR = { background: "rgba(23, 23, 23, 0)", border: "rgba(255, 255, 255, 0)", shadow: "0px 0px 0px rgba(0, 0, 0, 0)", blur: 0 };
-// The shown image (while stepping, the one leaving is still in the page for a moment)
-const target = () => document.querySelector<HTMLElement>(`[data-image-preview="${usePreview.getState().index}"]`);
 
 /** Whether the large preview is open (it takes ← and → for itself) */
 export const isImagePreviewOpen = () => usePreview.getState().current !== null;
@@ -45,16 +31,15 @@ export function openImagePreview(p: Preview, items: Preview[] = [p]) {
     0,
     items.findIndex((i) => i.anchor === p.anchor),
   );
-  usePreview.setState({ current: items[index] ?? p, items: items.length ? items : [p], index, dir: 0, closing: false });
-  liquidOpen(ID, { anchor: p.anchor, target, radius: 10, anchorRadius: 6, toLook: CLEAR });
+  usePreview.setState({ current: items[index] ?? p, items: items.length ? items : [p], index });
 }
 
-/** Move to the previous or next image of the group (stops at the ends). Closing then shrinks into that one's thumbnail */
+/** Move to the previous or next image of the group (stops at the ends).  */
 function stepImagePreview(d: number) {
-  const { items, index, closing } = usePreview.getState();
+  const { items, index } = usePreview.getState();
   const next = index + d;
-  if (closing || next < 0 || next >= items.length) return;
-  usePreview.setState({ current: items[next], index: next, dir: d });
+  if (next < 0 || next >= items.length) return;
+  usePreview.setState({ current: items[next], index: next });
 }
 
 // ---- groups: thumbnails in one answer or one message step through each other in the preview
@@ -93,17 +78,7 @@ export function usePreviewGroup(anchor: string, preview: Preview, el: () => HTML
 }
 
 function closeImagePreview() {
-  const { current, closing } = usePreview.getState();
-  if (!current || closing) return;
-  usePreview.setState({ closing: true });
-  liquidCloseFrom(ID, {
-    anchor: current.anchor,
-    target,
-    radius: 10,
-    anchorRadius: 6,
-    toLook: CLEAR,
-    onDone: () => usePreview.setState({ current: null, closing: false }),
-  });
+  usePreview.setState({ current: null });
 }
 
 // ---- thumbnails of images that were attached by path (dropped or picked): loaded once per path
@@ -150,12 +125,10 @@ export function useImageSrc(preview: AttachmentPreview): string | null {
 /** Mounted once in the app */
 export function ImagePreview() {
   const t = useT();
-  const { current, items, index, dir, closing } = usePreview();
+  const { current, items, index } = usePreview();
   const ref = useRef<HTMLImageElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const many = items.length > 1;
-  // While it grows or shrinks, only the part inside the liquid body shows (hidden until the clip takes over)
-  const moving = useLiquidClip(ID, ref);
   useEffect(() => {
     const el = viewport.current;
     const image = ref.current;
@@ -166,7 +139,7 @@ export function ImagePreview() {
     let zoom = 1;
     let gestureScale: number | null = null;
     const zoomAt = (factor: number, x: number, y: number) => {
-      if (usePreview.getState().closing || !image.naturalWidth || !Number.isFinite(factor) || factor <= 0) return;
+      if (!image.naturalWidth || !Number.isFinite(factor) || factor <= 0) return;
       const next = Math.min(MAX_ZOOM, Math.max(1, zoom * factor));
       if (zoom === next) return;
       const before = image.getBoundingClientRect();
@@ -178,7 +151,7 @@ export function ImagePreview() {
       const relativeX = Math.min(1, Math.max(0, (x - before.left) / before.width));
       const relativeY = Math.min(1, Math.max(0, (y - before.top) / before.height));
       zoom = next;
-      // Resize the layout box so the enlarged image has a scrollable area and the liquid animation can measure it.
+      // Resize the layout box so the enlarged image has a scrollable area.
       image.style.setProperty("--preview-zoom", String(zoom));
       const ratio = image.naturalWidth / image.naturalHeight;
       image.style.setProperty("--preview-width", `calc(${zoom} * min(${image.naturalWidth}px, 100dvw - 5rem, (100dvh - 5rem) * ${ratio}))`);
@@ -235,85 +208,64 @@ export function ImagePreview() {
     return () => window.removeEventListener("keydown", onKey);
   }, [current]);
   return (
-    <AnimatePresence>
-      {current && (
-        <>
-          {/* The dimmed backdrop sits below the liquid body (z 55); the image sits above it */}
-          <motion.div
-            key="backdrop"
-            aria-hidden
-            initial={{ opacity: 0 }}
-            animate={{ opacity: closing ? 0 : 1 }}
-            exit={{ opacity: 0 }}
-            transition={smooth}
-            onClick={closeImagePreview}
-            className="fixed inset-0 z-[54] bg-black/60"
-          />
-          <div
-            key="image"
-            ref={viewport}
-            role="dialog"
-            aria-label={current.name}
-            className="fixed inset-0 z-[58] overflow-auto overscroll-contain [overflow-anchor:none] [scrollbar-width:none]"
-            onClick={closeImagePreview}
-          >
-            <div className="relative flex h-max min-h-full w-max min-w-full items-center justify-center p-10">
-              {/* Stepping slides the next image in from the side it comes from */}
-              <AnimatePresence initial={false} mode="popLayout" custom={dir}>
-                <motion.img
-                  key={index}
-                  ref={(el) => {
-                    if (el) ref.current = el;
-                  }}
-                  data-image-preview={index}
-                  src={current.src}
-                  alt={current.name}
-                  draggable={false}
-                  title={t("attach.closePreview")}
-                  custom={dir}
-                  variants={{
-                    enter: (d: number) => ({ opacity: 0, x: d * 32 }),
-                    center: { opacity: 1, x: 0 },
-                    leave: (d: number) => ({ opacity: 0, x: d * -32 }),
-                  }}
-                  initial="enter"
-                  animate="center"
-                  exit="leave"
-                  transition={smooth}
-                  className={cn("h-auto max-w-none shrink-0 cursor-zoom-out rounded-[10px] select-none", moving && "opacity-0")}
-                  style={{
-                    width: "var(--preview-width, auto)",
-                    // Before the first pinch the image uses its intrinsic size, constrained to fit the viewport.
-                    maxWidth: "calc((100dvw - 5rem) * var(--preview-zoom, 1))",
-                    maxHeight: "calc((100dvh - 5rem) * var(--preview-zoom, 1))",
-                  }}
-                />
-              </AnimatePresence>
-            </div>
+    current && (
+      <>
+        <div
+          key="backdrop"
+          aria-hidden
+
+          onClick={closeImagePreview}
+          className="fixed inset-0 z-[54] bg-black/60"
+        />
+        <div
+          key="image"
+          ref={viewport}
+          role="dialog"
+          aria-label={current.name}
+          className="fixed inset-0 z-[58] overflow-auto overscroll-contain [overflow-anchor:none] [scrollbar-width:none]"
+          onClick={closeImagePreview}
+        >
+          <div className="relative flex h-max min-h-full w-max min-w-full items-center justify-center p-10">
+            <img
+              key={index}
+              ref={(el) => {
+                if (el) ref.current = el;
+              }}
+              data-image-preview={index}
+              src={current.src}
+              alt={current.name}
+              draggable={false}
+              title={t("attach.closePreview")}
+
+              className="h-auto max-w-none shrink-0 cursor-zoom-out rounded-[10px] select-none"
+              style={{
+                width: "var(--preview-width, auto)",
+                // Before the first pinch the image uses its intrinsic size, constrained to fit the viewport.
+                maxWidth: "calc((100dvw - 5rem) * var(--preview-zoom, 1))",
+                maxHeight: "calc((100dvh - 5rem) * var(--preview-zoom, 1))",
+              }}
+            />
           </div>
-          {many && !moving && !closing && (
-            <motion.div
-              key="steps"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={smooth}
-              className="pointer-events-none fixed inset-0 z-[59] flex items-center justify-between px-3"
-            >
-              <StepButton label={t("attach.previousImage")} disabled={index === 0} onClick={() => stepImagePreview(-1)}>
-                <ChevronLeft className="size-5" aria-hidden />
-              </StepButton>
-              <span className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-md bg-black/60 px-2 py-0.5 font-mono text-xs text-muted-foreground tabular">
-                {index + 1} / {items.length}
-              </span>
-              <StepButton label={t("attach.nextImage")} disabled={index === items.length - 1} onClick={() => stepImagePreview(1)}>
-                <ChevronRight className="size-5" aria-hidden />
-              </StepButton>
-            </motion.div>
-          )}
-        </>
-      )}
-    </AnimatePresence>
+        </div>
+        {many && (
+          <div
+            key="steps"
+
+            className="pointer-events-none fixed inset-0 z-[59] flex items-center justify-between px-3"
+          >
+            <StepButton label={t("attach.previousImage")} disabled={index === 0} onClick={() => stepImagePreview(-1)}>
+              <ChevronLeft className="size-5" aria-hidden />
+            </StepButton>
+            <span className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-md bg-black/60 px-2 py-0.5 font-mono text-xs text-muted-foreground tabular">
+              {index + 1} / {items.length}
+            </span>
+            <StepButton label={t("attach.nextImage")} disabled={index === items.length - 1} onClick={() => stepImagePreview(1)}>
+              <ChevronRight className="size-5" aria-hidden />
+            </StepButton>
+          </div>
+        )}
+      </>
+    )
   );
 }
 

@@ -106,7 +106,7 @@ export function EditBox({ initial, onSend, onCancel }: { initial: string; onSend
     if (text.trim()) onSend(text.trim());
   };
   return (
-    <div className="flex w-full flex-col gap-1.5 rounded-[10px] border border-input bg-card p-2 focus-within:border-ring">
+    <div className="flex w-full flex-col gap-1.5 nested-surface-2 border border-input bg-card focus-within:border-ring">
       <textarea
         ref={ref}
         aria-label={t("message.editLabel")}
