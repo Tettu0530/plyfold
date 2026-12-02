@@ -29,6 +29,10 @@ export interface SessionRecord {
   run_group?: string | null;
   /** An everyday conversation (no repository; it may look things up but not edit or run commands) */
   chat?: boolean;
+  /** When it was pinned to the top of the sidebar (ms) */
+  pinned_at?: number | null;
+  /** Place in the sidebar's manual order (smaller is higher) */
+  sort_rank?: number | null;
 }
 
 export type Category = "model" | "thought_level" | "mode" | "other";
@@ -218,6 +222,10 @@ export interface AppSettings {
   default_mode?: string;
   /** Name of the sidebar group for everyday conversations ("" = the default) */
   chat_group_name?: string;
+  /** Order of sessions inside a sidebar group: latest activity first, or placed by hand */
+  sidebar_sort?: "recent" | "manual";
+  /** Sidebar groups in the order the user placed them (repository paths) */
+  sidebar_group_order?: string[];
   /** How many queued tasks may run at once */
   max_parallel?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */

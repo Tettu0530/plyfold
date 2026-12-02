@@ -1,4 +1,4 @@
-import { ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
+import { ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
 import { Spinner } from "./icons";
 import { useId, useMemo, useRef, useState } from "react";
 
@@ -12,13 +12,11 @@ import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
+import { CHAT_GROUP, groupsOf, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
 import { keysOf } from "@/lib/keymap";
 import { useBindings } from "@/state/keys";
 import { downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-
-/** Group key for everyday conversations (no repository name can contain a NUL) */
-const CHAT_GROUP = "\0chat";
 
 export function Sidebar() {
   const t = useT();
@@ -48,22 +46,21 @@ export function Sidebar() {
   const chatGroupName = useStore((s) => s.settings.chat_group_name);
   const renameSession = useStore((s) => s.renameSession);
 
-  // Grouped by repository, most recently updated first
-  const groups = useMemo(() => {
-    const byRepo = new Map<string, typeof list>();
-    const list = Object.values(sessions)
+  // The pinned sessions on top; the rest grouped by repository (in the order the user placed the groups, else latest first)
+  const sidebarSort = useStore((s) => s.settings.sidebar_sort ?? "recent");
+  const groupOrder = useStore((s) => s.settings.sidebar_group_order);
+  const { pinned, groups } = useMemo(() => {
+    const records = Object.values(sessions)
       .filter(isListed)
-      .sort((a, b) => b.record.updated_at - a.record.updated_at);
-    // Everyday conversations are a group of their own, apart from the repositories
-    for (const v of list) {
-      // By the repository's path (two repositories with the same folder name are two groups); named below
-      const repo = v.record.chat ? CHAT_GROUP : (v.record.repo_path ?? "");
-      byRepo.set(repo, [...(byRepo.get(repo) ?? []), v]);
-    }
-    return [...byRepo.entries()];
-  }, [sessions]);
+      .map((v) => v.record);
+    return {
+      pinned: pinnedOf(records).map((r) => sessions[r.id]),
+      groups: groupsOf(records, sidebarSort, groupOrder).map(([k, l]) => [k, l.map((r) => sessions[r.id])] as const),
+    };
+  }, [sessions, sidebarSort, groupOrder]);
 
   const open = new Set(openTabs({ panes, paneTabs, layout }));
+  const rowProps = { compact, renaming, setRenaming, focusedTab, open, unread, repoNames, renameSession, openInPane };
   const trashed = useMemo(
     () =>
       Object.values(sessions)
@@ -74,7 +71,7 @@ export function Sidebar() {
   );
 
   return (
-    <nav aria-label={t("sidebar.label")} style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r bg-sidebar">
+    <nav data-sidebar aria-label={t("sidebar.label")} style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r bg-sidebar">
       <SidebarResizer />
       <div className="flex flex-col p-2">
         <button
@@ -107,14 +104,34 @@ export function Sidebar() {
         </button>
       </div>
 
-      <div className="flex min-h-0 grow flex-col overflow-y-auto px-2">
+      <div data-sidebar-list className="flex min-h-0 grow flex-col overflow-y-auto px-2">
+        {pinned.length > 0 && (
+          <div data-reorder-zone={PINNED_ZONE}>
+            <div data-reorder-head className="group/head mt-1 flex h-7 items-center rounded-md text-xs text-muted-foreground hover:text-foreground">
+              <button
+                type="button"
+                aria-expanded={!closed[PINNED_ZONE]}
+                onClick={() => setClosed((c) => ({ ...c, [PINNED_ZONE]: !c[PINNED_ZONE] }))}
+                className="flex h-7 min-w-0 grow items-center gap-1 rounded-md pl-1"
+              >
+                <span style={{ rotate: `${closed[PINNED_ZONE] ? 0 : 90}deg` }} className="flex shrink-0">
+                  <ChevronRight className="size-3.5" aria-hidden />
+                </span>
+                <Pin className="size-3 shrink-0" aria-hidden />
+                <span className="min-w-0 grow truncate text-left">{t("sidebar.pinned")}</span>
+              </button>
+              <span className="shrink-0 pr-2 pl-1 font-mono tabular">{pinned.length}</span>
+            </div>
+            {!closed[PINNED_ZONE] && pinned.map((v) => <SessionRow key={v.record.id} record={v.record} showRepo {...rowProps} />)}
+          </div>
+        )}
         <TaskQueue />
-        {groups.length === 0 && <p className="px-2 py-4 text-xs text-muted-foreground">{t("sidebar.empty")}</p>}
+        {groups.length === 0 && pinned.length === 0 && <p className="px-2 py-4 text-xs text-muted-foreground">{t("sidebar.empty")}</p>}
         {groups.map(([repo, items]) => {
           const isClosed = !!closed[repo];
           const label = repo === CHAT_GROUP ? chatGroupName || t("sidebar.conversations") : repoNames[repo] || repoName(repo || null);
           return (
-            <div key={repo}>
+            <div key={repo} data-group-key={repo} data-reorder-zone={zoneOfGroup(repo)}>
               <GroupHeader
                 label={label}
                 count={items.length}
@@ -124,90 +141,9 @@ export function Sidebar() {
                 onRename={(name) =>
                   repo === CHAT_GROUP ? useStore.getState().saveSettings({ chat_group_name: name.trim() }) : useStore.getState().renameRepoGroup(repo, name)
                 }
+                onPointerDown={(e) => startDrag(e, () => ({ kind: "group", key: repo, title: label }))}
               />
-              {!isClosed &&
-                items.map(({ record: r }) => {
-                  const st = STATUS[r.status];
-                  const quiet = r.status === "idle" || r.status === "closed" || r.status === "starting";
-                  return (
-                    <SessionMenu key={r.id} record={r} onRename={() => setRenaming(r.id)}>
-                      <a
-                        href="#"
-                        // Drag a row onto a pane to open it there, or onto a pane's edge to open it in a new split
-                        draggable={false}
-                        onPointerDown={(e) => {
-                          if (renaming !== r.id) startDrag(e, () => ({ kind: "session", id: r.id, title: r.title, agent: r.agent }));
-                        }}
-
-                        aria-current={focusedTab === r.id ? "true" : undefined}
-                        title={
-                          compact
-                            ? t("sidebar.rowTitle", { title: r.title, profile: r.profile === r.agent ? agentName(r.agent) : r.profile, age: age(r.updated_at) })
-                            : undefined
-                        }
-                        onClick={(e) => {
-                          e.preventDefault();
-                          void openInPane(r.id, undefined, `session:${r.id}`);
-                        }}
-                        className={cn(
-                          "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",
-                          compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2",
-                          focusedTab === r.id ? "bg-accent" : open.has(r.id) && "bg-accent/45",
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <ProviderLogo agent={r.agent} className="text-muted-foreground" />
-                          {renaming === r.id ? (
-                            <input
-                              aria-label={t("sidebar.renameLabel")}
-                              defaultValue={r.title}
-                              autoFocus
-                              onFocus={(e) => e.currentTarget.select()}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                              }}
-                              onKeyDown={(e) => {
-                                e.stopPropagation();
-                                if (e.key === "Enter" && !isImeKey(e)) {
-                                  const v = e.currentTarget.value;
-                                  setRenaming(null);
-                                  void renameSession(r.id, v);
-                                } else if (e.key === "Escape") setRenaming(null);
-                              }}
-                              onBlur={(e) => {
-                                const v = e.currentTarget.value;
-                                setRenaming(null);
-                                if (v.trim() && v !== r.title) void renameSession(r.id, v);
-                              }}
-                              className="min-w-0 grow rounded-sm bg-background px-1 outline outline-ring"
-                            />
-                          ) : (
-                            <span className="min-w-0 grow truncate">{r.title}</span>
-                          )}
-                          {unread[r.id] && (
-                            <span
-                              role="img"
-                              aria-label={t("sidebar.unread")}
-                              className={cn("size-1.5 shrink-0 rounded-full", unread[r.id].error ? "bg-error" : "bg-foreground")}
-                            />
-                          )}
-                          <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
-                            <StatusIcon status={r.status} chat={r.chat} className="size-3" />
-                            {/* Compact rows keep the state icon (with its accessible label) but drop the word */}
-                            {!compact && t(statusLabelKey(r.status, r.chat))}
-                          </span>
-                        </span>
-                        {!compact && (
-                          <span className="flex items-center gap-2 pl-[22px] text-xs text-muted-foreground">
-                            <span className="min-w-0 grow truncate">{r.profile === r.agent ? agentName(r.agent) : r.profile}</span>
-                            <span className="font-mono tabular">{age(r.updated_at)}</span>
-                          </span>
-                        )}
-                      </a>
-                    </SessionMenu>
-                  );
-                })}
+              {!isClosed && items.map((v) => <SessionRow key={v.record.id} record={v.record} {...rowProps} />)}
             </div>
           );
         })}
@@ -243,6 +179,107 @@ export function Sidebar() {
         </button>
       </div>
     </nav>
+  );
+}
+
+type RowProps = {
+  record: SessionRecord;
+  /** Name the repository on the second line (in the pinned section, where sessions of several repositories mix) */
+  showRepo?: boolean;
+  compact: boolean;
+  renaming: string | null;
+  setRenaming: (id: string | null) => void;
+  focusedTab: string | null | undefined;
+  open: Set<string>;
+  unread: Record<string, { error?: boolean } | undefined>;
+  repoNames: Record<string, string>;
+  renameSession: (id: string, title: string) => Promise<void>;
+  openInPane: (id: string, slot?: number, key?: string) => Promise<void> | void;
+};
+
+/**
+ * One session. First line: agent, title, unread dot and the state icon (with its word only while something is going on).
+ * Second line: the profile (and the repository in the pinned section), and how long ago it was active.
+ * Drag it onto a pane to open it there, or inside the sidebar to pin and place it
+ */
+function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focusedTab, open, unread, repoNames, renameSession, openInPane }: RowProps) {
+  const t = useT();
+  const st = STATUS[r.status];
+  const quiet = r.status === "idle" || r.status === "closed" || r.status === "starting";
+  const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
+  const repo = r.chat ? null : repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null);
+  return (
+    <SessionMenu record={r} onRename={() => setRenaming(r.id)}>
+      <a
+        href="#"
+        data-reorder-row={r.id}
+        draggable={false}
+        onPointerDown={(e) => {
+          if (renaming !== r.id) startDrag(e, () => ({ kind: "session", id: r.id, title: r.title, agent: r.agent }));
+        }}
+        aria-current={focusedTab === r.id ? "true" : undefined}
+        title={compact ? t("sidebar.rowTitle", { title: r.title, profile, age: age(r.updated_at) }) : undefined}
+        onClick={(e) => {
+          e.preventDefault();
+          void openInPane(r.id, undefined, `session:${r.id}`);
+        }}
+        className={cn(
+          "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",
+          compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2",
+          focusedTab === r.id ? "bg-accent" : open.has(r.id) && "bg-accent/45",
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <ProviderLogo agent={r.agent} className="text-muted-foreground" />
+          {renaming === r.id ? (
+            <input
+              aria-label={t("sidebar.renameLabel")}
+              defaultValue={r.title}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter" && !isImeKey(e)) {
+                  const v = e.currentTarget.value;
+                  setRenaming(null);
+                  void renameSession(r.id, v);
+                } else if (e.key === "Escape") setRenaming(null);
+              }}
+              onBlur={(e) => {
+                const v = e.currentTarget.value;
+                setRenaming(null);
+                if (v.trim() && v !== r.title) void renameSession(r.id, v);
+              }}
+              className="min-w-0 grow rounded-sm bg-background px-1 outline outline-ring"
+            />
+          ) : (
+            <span className="min-w-0 grow truncate">{r.title}</span>
+          )}
+          {unread[r.id] && (
+            <span
+              role="img"
+              aria-label={t("sidebar.unread")}
+              className={cn("size-1.5 shrink-0 rounded-full", unread[r.id]?.error ? "bg-error" : "bg-foreground")}
+            />
+          )}
+          <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
+            <StatusIcon status={r.status} chat={r.chat} className="size-3" />
+            {/* The word only while something is going on; a quiet session shows just its icon (compact never shows it) */}
+            {!compact && !quiet && t(statusLabelKey(r.status, r.chat))}
+          </span>
+        </span>
+        {!compact && (
+          <span className="flex items-center gap-2 pl-[22px] text-xs text-muted-foreground">
+            <span className="min-w-0 grow truncate">{showRepo && repo ? `${profile} · ${repo}` : profile}</span>
+            <span className="font-mono tabular">{age(r.updated_at)}</span>
+          </span>
+        )}
+      </a>
+    </SessionMenu>
   );
 }
 
@@ -550,6 +587,7 @@ function GroupHeader({
   path,
   onToggle,
   onRename,
+  onPointerDown,
 }: {
   label: string;
   count: number;
@@ -558,6 +596,8 @@ function GroupHeader({
   path: string | null;
   onToggle: () => void;
   onRename: (name: string) => Promise<void>;
+  /** Press on the header: the sidebar starts dragging the group from here */
+  onPointerDown?: (e: React.PointerEvent) => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -590,9 +630,14 @@ function GroupHeader({
   }
   return (
     <>
-      <div className="group/head mt-1 flex h-7 items-center rounded-md text-xs text-muted-foreground hover:text-foreground">
+      <div
+        data-reorder-head
+        onPointerDown={onPointerDown}
+        className="group/head mt-1 flex h-7 items-center rounded-md text-xs text-muted-foreground hover:text-foreground"
+      >
         <button
           type="button"
+          data-drag-ok
           aria-expanded={!closed}
           title={path ?? undefined}
           onClick={onToggle}

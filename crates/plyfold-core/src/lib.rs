@@ -2258,6 +2258,17 @@ impl Engine {
         Ok(rec)
     }
 
+    /// Pin a session to the sidebar's top (`pinned` true) or unpin it, and set its place in the manual order
+    pub fn arrange_session(&self, id: &str, pinned: bool, sort_rank: Option<f64>) -> Result<SessionRecord, CoreError> {
+        let current = self.inner.store.get_session(id)?;
+        // Keep the time of an existing pin, so the order between pins that share no rank stays what it was
+        let pinned_at = pinned.then(|| current.pinned_at.unwrap_or_else(plyfold_store::now_ms));
+        self.inner.store.set_arrangement(id, pinned_at, sort_rank)?;
+        let rec = self.inner.store.get_session(id)?;
+        self.inner.emit(EngineEvent::WorkspaceChanged { session: rec.clone() });
+        Ok(rec)
+    }
+
     /// Take a session out of the trash (it stays stopped until it is opened)
     pub fn restore_session(&self, id: &str) -> Result<SessionRecord, CoreError> {
         self.inner.store.set_trashed(id, None)?;

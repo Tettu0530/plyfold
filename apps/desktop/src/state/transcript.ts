@@ -10,7 +10,8 @@ export interface DiffPreview {
 }
 
 export type TranscriptItem =
-  | { kind: "user"; text: string; attachments?: AttachmentPreview[] }
+  /** `at` is when it was sent (ms) */
+  | { kind: "user"; text: string; attachments?: AttachmentPreview[]; at?: number }
   | { kind: "agent"; text: string }
   | { kind: "thought"; text: string }
   | ToolCall
@@ -347,8 +348,13 @@ export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null
   }
 }
 
-export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = []): Transcript {
-  const item: TranscriptItem = attachments.length ? { kind: "user", text: prompt, attachments } : { kind: "user", text: prompt };
+export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = [], at: number | null = Date.now()): Transcript {
+  const item: TranscriptItem = {
+    kind: "user",
+    text: prompt,
+    ...(attachments.length ? { attachments } : {}),
+    ...(at ? { at } : {}),
+  };
   return { ...t, inTurn: true, items: [...t.items, item] };
 }
 
@@ -394,6 +400,9 @@ export function fromHistory(events: EventRecord[]): Transcript {
   let replaying = false;
   let loadId: unknown = null;
   let startedAt = 0;
+  // First streamed text and the characters since, as the engine's turn clock counts them (message and thought chunks)
+  let firstTextAt = 0;
+  let chars = 0;
   for (const e of events) {
     if (e.kind === "note" && (e.payload === REPLAY_BEGIN || e.payload === REPLAY_END)) {
       replaying = e.payload === REPLAY_BEGIN;
@@ -437,16 +446,31 @@ export function fromHistory(events: EventRecord[]): Transcript {
       const params = msg.params as { prompt?: { type?: string; text?: string }[] } | undefined;
       const blocks = params?.prompt ?? [];
       const prompt = blocks.map((b) => (b.type === undefined || b.type === "text" ? (b.text ?? "") : "")).join("");
-      t = beginTurn(t, prompt, previewsOfPrompt(blocks));
+      t = beginTurn(t, prompt, previewsOfPrompt(blocks), e.ts || null);
       startedAt = e.ts;
+      firstTextAt = 0;
+      chars = 0;
     } else if (inbound && msg.method === "session/update") {
       const params = msg.params as { update?: AcpUpdate } | undefined;
-      if (params?.update) t = applyUpdate(t, params.update, e.ts || null);
+      if (params?.update) {
+        t = applyUpdate(t, params.update, e.ts || null);
+        const u = params.update as { sessionUpdate?: string; content?: { text?: unknown } };
+        if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && typeof u.content?.text === "string") {
+          if (firstTextAt === 0) firstTextAt = e.ts;
+          chars += [...u.content.text].length;
+        }
+      }
     } else if (inbound && t.inTurn && msg.result && typeof msg.result === "object") {
       const result = msg.result as { stopReason?: string; usage?: Record<string, number> };
       if (typeof result.stopReason === "string") {
         const u = result.usage;
         const elapsed = startedAt > 0 ? Math.max(0, e.ts - startedAt) : 0;
+        // Same rule as the engine: tokens over the time since the first text, or characters / 4 when no count came
+        const genSecs = firstTextAt > 0 ? Math.max(0, e.ts - firstTextAt) / 1000 : 0;
+        const ttft = firstTextAt > 0 && startedAt > 0 ? Math.max(0, firstTextAt - startedAt) : null;
+        const outTokens = u?.outputTokens ?? 0;
+        const estimated = !(outTokens > 0);
+        const rate = genSecs < 0.2 ? null : outTokens > 0 ? outTokens / genSecs : chars > 0 ? chars / 4 / genSecs : null;
         const stats: TurnStats | null =
           u || elapsed > 0
             ? {
@@ -461,13 +485,15 @@ export function fromHistory(events: EventRecord[]): Transcript {
                     }
                   : null,
                 elapsed_ms: elapsed,
-                ttft_ms: null,
-                tokens_per_sec: null,
-                estimated: false,
+                ttft_ms: ttft,
+                tokens_per_sec: rate,
+                estimated: rate != null && estimated,
               }
             : null;
         t = endTurn(t, stats, result.stopReason, null, e.ts || null);
         startedAt = 0;
+        firstTextAt = 0;
+        chars = 0;
       }
     }
   }

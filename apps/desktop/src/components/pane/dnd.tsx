@@ -13,14 +13,17 @@ import type { Edge } from "@/state/layout";
 import { paneOf, tabsAt } from "@/state/paneTabs";
 import { useStore } from "@/state/store";
 import { ProviderLogo } from "../icons";
+import { sidebarTarget, type ReorderTarget } from "../sidebarDrop";
 
 export type Zone = Edge | "center";
 export type DragItem =
   | { kind: "session"; id: string; title: string; agent: string }
   | { kind: "tab"; id: string; title: string; agent?: string }
-  | { kind: "pane"; slot: number; title: string; agent?: string };
+  | { kind: "pane"; slot: number; title: string; agent?: string }
+  /** A sidebar group header, dragged to reorder the groups */
+  | { kind: "group"; key: string; title: string; agent?: undefined };
 
-type Target = { slot: number; zone: Zone; rect: DOMRect } | { slot: number; zone: "insert"; rect: DOMRect; index: number };
+type Target = { slot: number; zone: Zone; rect: DOMRect } | { slot: number; zone: "insert"; rect: DOMRect; index: number } | ReorderTarget;
 
 interface DragState {
   item: DragItem | null;
@@ -40,6 +43,10 @@ const MIN_W = 240;
 const MIN_H = 160;
 
 function hitTest(x: number, y: number, item: DragItem): Target | null {
+  // Over the sidebar a drop reorders; it never opens a pane from there
+  const inSidebar = sidebarTarget(x, y, item);
+  if (inSidebar !== undefined) return inSidebar;
+  if (item.kind === "group") return null;
   const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-pane-index]");
   if (!el) return null;
   const slot = Number(el.dataset.paneIndex);
@@ -76,6 +83,8 @@ function hitTest(x: number, y: number, item: DragItem): Target | null {
 }
 
 function drop(item: DragItem, target: Target) {
+  if (target.zone === "reorder") return target.apply();
+  if (item.kind === "group") return;
   const s = useStore.getState();
   const { slot, zone } = target;
   if (item.kind === "pane") {
@@ -94,7 +103,7 @@ function drop(item: DragItem, target: Target) {
 export function startDrag(e: React.PointerEvent, item: () => DragItem | null) {
   if (e.button !== 0) return;
   const control = (e.target as HTMLElement).closest("button, input, textarea, select, [role=separator]");
-  if (control && !control.hasAttribute("data-pane-tab")) return;
+  if (control && !control.hasAttribute("data-pane-tab") && !control.hasAttribute("data-drag-ok")) return;
   const pointer = e.pointerId;
   const startX = e.clientX;
   const startY = e.clientY;
@@ -179,32 +188,32 @@ function zoneRect(r: DOMRect, zone: Zone) {
 export function DragLayer() {
   const t = useT();
   const { item, x, y, target } = useDrag();
+  const paneTarget = target && target.zone !== "insert" && target.zone !== "reorder" ? target : null;
   const swap = item?.kind === "pane" && target?.zone === "center";
-  const label =
-    target && target.zone !== "insert"
-      ? swap
-        ? { key: "pane.dropSwap" as MessageKey, Icon: ArrowLeftRight }
-        : item?.kind === "tab" && target.zone === "center"
-          ? { key: "pane.dropTab" as MessageKey, Icon: PanelTop }
-          : LABELS[target.zone]
-      : null;
+  const label = paneTarget
+    ? swap
+      ? { key: "pane.dropSwap" as MessageKey, Icon: ArrowLeftRight }
+      : item?.kind === "tab" && paneTarget.zone === "center"
+        ? { key: "pane.dropTab" as MessageKey, Icon: PanelTop }
+        : LABELS[paneTarget.zone]
+    : null;
   return (
     <>
-      {item && target && target.zone !== "insert" && (
+      {item && paneTarget && (
         <div
-          key={`blur-${target.slot}`}
+          key={`blur-${paneTarget.slot}`}
           aria-hidden
 
           className="pointer-events-none fixed z-[70] bg-background/40 backdrop-blur-[3px]"
-          style={{ left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}
+          style={{ left: paneTarget.rect.left, top: paneTarget.rect.top, width: paneTarget.rect.width, height: paneTarget.rect.height }}
         />
       )}
 
-      {item && target && target.zone !== "insert" && label && (
+      {item && paneTarget && label && (
         <div
           key="zone"
           role="status"
-          style={zoneRect(target.rect, target.zone)}
+          style={zoneRect(paneTarget!.rect, paneTarget!.zone)}
           className="pointer-events-none fixed z-[71] flex items-center justify-center rounded-[10px] border-2 border-foreground/40 bg-foreground/5"
         >
           <span className="flex items-center gap-1.5 rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-[0_4px_12px_rgba(0,0,0,.45)]">
@@ -214,7 +223,7 @@ export function DragLayer() {
         </div>
       )}
 
-      {target?.zone === "insert" && (
+      {(target?.zone === "insert" || target?.zone === "reorder") && (
         <div
           aria-hidden
           style={{ left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}

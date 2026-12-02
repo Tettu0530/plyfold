@@ -35,6 +35,8 @@ export const composer = {
   slashArgLabel: "{command} の引数",
   slashEmpty: "一致するコマンドはありません",
   modelLabel: "モデル",
+  modelSearch: "モデルを検索",
+  modelEmpty: "一致するモデルはありません",
   effortLabel: "エフォート",
   approvalAuto: "自動",
   approvalAsk: "デフォルト",

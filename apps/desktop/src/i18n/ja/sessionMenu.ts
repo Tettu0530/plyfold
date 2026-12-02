@@ -21,4 +21,10 @@ export const sessionMenu = {
   rerunTitle: "「{title}」と同じプロンプトを、別のプロファイルで新しい worktree に実行し、並べて比較します",
   rerunModelTitle: "「{profile}」のモデルを選択",
   rerunDefaultModel: "既定のモデル",
+  pin: "固定する",
+  unpin: "固定を解除",
+  handOverConfirm: "「{title}」を「{target}」に引き継ぎます。現在のエージェントは引き継ぎメモを書いて停止します。実行しますか？",
+  rerunConfirm: "「{title}」と同じプロンプトを、「{target}」で新しい worktree に実行します。実行しますか？",
+  handOverRun: "引き継ぐ",
+  rerunRun: "再実行する",
 } satisfies Record<string, string>;

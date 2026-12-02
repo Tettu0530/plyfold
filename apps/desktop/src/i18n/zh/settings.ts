@@ -151,4 +151,9 @@ export const settings: Record<keyof typeof source, string> = {
   sharedMcpSave: "保存",
   resumeAfterLimit: "上限解除后继续",
   resumeAfterLimitDetail: "因用量上限而停止的指令，会在上限解除时用同一密钥自动重新发送。不知道解除时间时，30 分钟后重试。若设置了切换目标配置文件，则优先切换",
+  sidebarSort: "会话顺序",
+  sidebarSortRecent: "最近",
+  sidebarSortManual: "手动",
+  sidebarSortRecentDetail: "每个分组内，最近有动态的会话排在最前。已固定的会话仍可手动排序",
+  sidebarSortManualDetail: "每个分组内，会话保持你拖放的顺序。尚未排序的新会话显示在最前",
 };

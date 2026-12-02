@@ -175,7 +175,7 @@ export function ControlRow({
                 <Keys keys={["shift", "tab"]} />
               </SelectTrigger>
             </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))] text-pretty">
+            <TooltipContent side="top" className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))]">
               {modeDescription || t("composer.modeHint")}
             </TooltipContent>
           </Tooltip>

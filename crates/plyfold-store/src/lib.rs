@@ -122,6 +122,12 @@ pub struct SessionRecord {
     /// A side session that reviews the session in side_of (rather than a side chat)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub review: bool,
+    /// When it was pinned to the top of the sidebar (ms); None when it is not pinned
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<i64>,
+    /// Place in the sidebar's manual order (smaller is higher); None until the session has been placed by hand
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_rank: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -280,7 +286,7 @@ CREATE TABLE IF NOT EXISTS comparisons (
 );
 ";
 
-const SESSION_COLS: &str = "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review";
+const SESSION_COLS: &str = "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank";
 
 fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {
@@ -303,6 +309,8 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         run_group: r.get(16)?,
         reviewer: r.get(17)?,
         review: r.get::<_, i64>(18)? != 0,
+        pinned_at: r.get(19)?,
+        sort_rank: r.get(20)?,
     })
 }
 
@@ -364,6 +372,10 @@ impl Store {
         if !has_reviewer {
             conn.execute_batch("ALTER TABLE sessions ADD COLUMN reviewer TEXT; ALTER TABLE sessions ADD COLUMN review INTEGER NOT NULL DEFAULT 0")?;
         }
+        let has_pin: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'pinned_at'")?.exists([])?;
+        if !has_pin {
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN pinned_at INTEGER; ALTER TABLE sessions ADD COLUMN sort_rank REAL")?;
+        }
         let has_event_profile = conn.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'profile'")?.exists([])?;
         if !has_event_profile {
             conn.execute_batch("ALTER TABLE events ADD COLUMN profile TEXT")?;
@@ -397,9 +409,13 @@ impl Store {
             run_group: None,
             reviewer: None,
             review: s.review,
+            pinned_at: None,
+            sort_rank: None,
         };
         self.conn.lock().unwrap().execute(
-            &format!("INSERT INTO sessions ({SESSION_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"),
+            &format!(
+                "INSERT INTO sessions ({SESSION_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
+            ),
             params![
                 rec.id,
                 rec.title,
@@ -419,7 +435,9 @@ impl Store {
                 rec.port,
                 rec.run_group,
                 rec.reviewer,
-                rec.review as i64
+                rec.review as i64,
+                rec.pinned_at,
+                rec.sort_rank
             ],
         )?;
         Ok(rec)
@@ -491,6 +509,16 @@ impl Store {
     /// Move to the trash (Some(now)) or back out of it (None)
     pub fn set_trashed(&self, id: &str, at: Option<i64>) -> Result<(), StoreError> {
         self.update(id, "trashed_at", &at)
+    }
+
+    /// Pin to the sidebar's top (Some(at)) or unpin (None), and place it in the manual order. Leaves updated_at alone:
+    /// arranging the list is not activity in the session
+    pub fn set_arrangement(&self, id: &str, pinned_at: Option<i64>, sort_rank: Option<f64>) -> Result<(), StoreError> {
+        let n = self.conn.lock().unwrap().execute("UPDATE sessions SET pinned_at = ?1, sort_rank = ?2 WHERE id = ?3", params![pinned_at, sort_rank, id])?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id.into()));
+        }
+        Ok(())
     }
 
     pub fn set_acp_session_id(&self, id: &str, acp_session_id: &str) -> Result<(), StoreError> {
@@ -932,6 +960,21 @@ mod tests {
 
     fn new(store: &Store, title: &str) -> SessionRecord {
         store.create_session(NewSession { title: title.into(), profile: "p".into(), agent: "mock".into(), ..Default::default() }).unwrap()
+    }
+
+    #[test]
+    fn pinning_and_placing_a_session_is_not_activity() {
+        let store = Store::open_in_memory().unwrap();
+        let rec = new(&store, "t");
+        assert_eq!((rec.pinned_at, rec.sort_rank), (None, None));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store.set_arrangement(&rec.id, Some(42), Some(1.5)).unwrap();
+        let after = store.get_session(&rec.id).unwrap();
+        assert_eq!((after.pinned_at, after.sort_rank), (Some(42), Some(1.5)));
+        assert_eq!(after.updated_at, rec.updated_at);
+        store.set_arrangement(&rec.id, None, None).unwrap();
+        assert_eq!(store.get_session(&rec.id).unwrap().pinned_at, None);
+        assert!(matches!(store.set_arrangement("missing", None, None), Err(StoreError::NotFound(_))));
     }
 
     #[test]

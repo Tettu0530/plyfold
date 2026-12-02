@@ -81,6 +81,10 @@ struct AppSettings {
     default_mode: String,
     /// Name of the sidebar group for everyday conversations ("" = the default)
     chat_group_name: String,
+    /// How sessions are ordered inside a sidebar group: "recent" (latest activity first) / "manual" (placed by hand)
+    sidebar_sort: String,
+    /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
+    sidebar_group_order: Vec<String>,
     /// How many queued tasks may run at once
     max_parallel: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
@@ -106,6 +110,8 @@ impl Default for AppSettings {
             default_profile: String::new(),
             default_mode: String::new(),
             chat_group_name: String::new(),
+            sidebar_sort: "recent".into(),
+            sidebar_group_order: Vec::new(),
             max_parallel: 2,
             resume_after_limit: true,
         }
@@ -539,6 +545,11 @@ async fn trash_session(state: State<'_, AppState>, id: String) -> CmdResult<Sess
 #[tauri::command]
 fn set_run_group(state: State<'_, AppState>, id: String, group: Option<String>) -> CmdResult<SessionRecord> {
     state.engine.set_run_group(&id, group.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+fn arrange_session(state: State<'_, AppState>, id: String, pinned: bool, sort_rank: Option<f64>) -> CmdResult<SessionRecord> {
+    state.engine.arrange_session(&id, pinned, sort_rank).map_err(err)
 }
 
 #[tauri::command]
@@ -1206,6 +1217,7 @@ pub fn run() {
             trash_session,
             restore_session,
             set_run_group,
+            arrange_session,
             empty_trash,
             list_repos,
             folder_is_git,

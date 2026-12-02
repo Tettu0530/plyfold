@@ -22,4 +22,10 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunTitle: "Run the same instruction as “{title}” with another profile in a new worktree, and compare them side by side",
   rerunModelTitle: "Choose a model for “{profile}”",
   rerunDefaultModel: "Default model",
+  pin: "Pin to top",
+  unpin: "Unpin",
+  handOverConfirm: "Hand “{title}” over to “{target}”? The current agent writes a handover note and stops.",
+  rerunConfirm: "Run the same instruction as “{title}” with “{target}” in a new worktree?",
+  handOverRun: "Hand over",
+  rerunRun: "Run again",
 };

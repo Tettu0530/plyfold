@@ -155,4 +155,9 @@ export const settings: Record<keyof typeof source, string> = {
   resumeAfterLimit: "Resume when a limit lifts",
   resumeAfterLimitDetail:
     "A prompt stopped by a usage limit is sent again with the same key when the limit lifts. When the time is not known, it is tried after 30 minutes. A fallback profile, if there is one, comes first",
+  sidebarSort: "Session order",
+  sidebarSortRecent: "Recent",
+  sidebarSortManual: "Manual",
+  sidebarSortRecentDetail: "Within each group, the session with the latest activity comes first. Pinned sessions can still be placed by hand",
+  sidebarSortManualDetail: "Within each group, sessions stay where you drag them. New ones you have not placed show at the top",
 };

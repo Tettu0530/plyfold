@@ -153,4 +153,9 @@ export const settings = {
   resumeAfterLimit: "上限解除後に自動再開",
   resumeAfterLimitDetail:
     "利用上限で停止したプロンプトを、上限が解除される時刻に同じキーで自動的に再送します。時刻が不明な場合は 30 分後に再試行します。フォールバック先のプロファイルがある場合は、そちらを優先します",
+  sidebarSort: "セッションの並び順",
+  sidebarSortRecent: "更新順",
+  sidebarSortManual: "手動",
+  sidebarSortRecentDetail: "各グループ内を、最近動きのあったセッションから順に並べます。固定したセッションは手動で並べられます",
+  sidebarSortManualDetail: "各グループ内を、ドラッグで置いた順に並べます。まだ置いていない新しいセッションは先頭に出ます",
 } satisfies Record<string, string>;

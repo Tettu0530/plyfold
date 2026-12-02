@@ -1,4 +1,4 @@
-import { ArrowRightLeft, GitFork, Pencil, Repeat2, Square, Trash2 } from "lucide-react";
+import { ArrowRightLeft, GitFork, Pencil, Pin, PinOff, Repeat2, Square, Trash2 } from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import { useState } from "react";
 
@@ -33,9 +33,11 @@ export function pickByKey(e: React.KeyboardEvent<HTMLDivElement>) {
 /** Context menu for sidebar rows: rename, stop, delete (with a choice to keep the worktree) */
 export function SessionMenu({ record, onRename, children }: { record: SessionRecord; onRename: () => void; children: React.ReactNode }) {
   const t = useT();
-  const { stopSession, trashSession, forkSession, handOver, rerunSession } = useStore.getState();
+  const { stopSession, trashSession, forkSession, handOver, rerunSession, arrangeSessions } = useStore.getState();
   const profiles = useStore((s) => s.profiles);
-  const [view, setView] = useState<"main" | "fork" | "hand" | "rerun" | "model">("main");
+  const [view, setView] = useState<"main" | "fork" | "hand" | "rerun" | "model" | "confirm">("main");
+  // What is waiting for a yes in the confirm view, and the view a no goes back to
+  const [confirm, setConfirm] = useState<{ kind: "hand" | "rerun"; profile: string; model?: string; back: "hand" | "rerun" | "model" } | null>(null);
   // The profile picked in "Run again", while its model is being chosen
   const [rerunProfile, setRerunProfile] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +50,10 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
   // Running again needs a worktree to compare against (and a finished turn)
   const canRerun = !!record.worktree_path && !record.chat && !record.review && !record.side_of && !inTurn;
   const rerun = (profile: string, model?: string) => run(() => rerunSession(record.id, profile, model));
+  const ask = (next: NonNullable<typeof confirm>) => {
+    setConfirm(next);
+    setView("confirm");
+  };
   // The models a profile offered last time it ran (nothing to choose when it has not run yet)
   const models = useStore((s) => (rerunProfile ? s.infoCache[rerunProfile]?.config.find((o) => o.category === "model")?.choices : undefined)) ?? [];
   // The menu expands out of the right-clicked row and shrinks back into it on close
@@ -81,6 +87,19 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 <Pencil className="size-3.5 text-muted-foreground" aria-hidden />
                 {t("sessionMenu.rename")}
                 <Shortcut k="r" />
+              </ContextMenu.Item>
+              <ContextMenu.Item
+                data-key="p"
+                className={MENU_ITEM}
+                onSelect={() => run(() => arrangeSessions([{ id: record.id, pinned: record.pinned_at == null, rank: null }]))}
+              >
+                {record.pinned_at == null ? (
+                  <Pin className="size-3.5 text-muted-foreground" aria-hidden />
+                ) : (
+                  <PinOff className="size-3.5 text-muted-foreground" aria-hidden />
+                )}
+                {record.pinned_at == null ? t("sessionMenu.pin") : t("sessionMenu.unpin")}
+                <Shortcut k="p" />
               </ContextMenu.Item>
               <ContextMenu.Item data-key="s" className={MENU_ITEM} disabled={!running} onSelect={() => run(() => stopSession(record.id))}>
                 <Square className="size-3.5 text-muted-foreground" aria-hidden />
@@ -184,7 +203,14 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 .filter((p) => p.name !== record.profile)
                 .map((p) => (
                   // Fire and forget: the old agent's note can take minutes; a failure is told on the session
-                  <ContextMenu.Item key={p.name} className={MENU_ITEM} onSelect={() => void handOver(record.id, p.name).catch(() => {})}>
+                  <ContextMenu.Item
+                    key={p.name}
+                    className={MENU_ITEM}
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      ask({ kind: "hand", profile: p.name, back: "hand" });
+                    }}
+                  >
                     <ProfileOption profile={p} />
                   </ContextMenu.Item>
                 ))}
@@ -215,7 +241,10 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                       e.preventDefault();
                       setRerunProfile(p.name);
                       setView("model");
-                    } else rerun(p.name);
+                    } else {
+                      e.preventDefault();
+                      ask({ kind: "rerun", profile: p.name, back: "rerun" });
+                    }
                   }}
                 >
                   <ProfileOption profile={p} />
@@ -237,11 +266,24 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
               <ContextMenu.Label className="max-w-64 px-2 pt-1 pb-1.5 text-xs leading-relaxed text-muted-foreground">
                 {t("sessionMenu.rerunModelTitle", { profile: rerunProfile })}
               </ContextMenu.Label>
-              <ContextMenu.Item className={MENU_ITEM} onSelect={() => rerun(rerunProfile)}>
+              <ContextMenu.Item
+                className={MENU_ITEM}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  ask({ kind: "rerun", profile: rerunProfile, back: "model" });
+                }}
+              >
                 {t("sessionMenu.rerunDefaultModel")}
               </ContextMenu.Item>
               {models.map((m) => (
-                <ContextMenu.Item key={m.value} className={MENU_ITEM} onSelect={() => rerun(rerunProfile, m.value)}>
+                <ContextMenu.Item
+                  key={m.value}
+                  className={MENU_ITEM}
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    ask({ kind: "rerun", profile: rerunProfile, model: m.value, back: "model" });
+                  }}
+                >
                   {m.name}
                 </ContextMenu.Item>
               ))}
@@ -250,6 +292,36 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 onSelect={(e) => {
                   e.preventDefault();
                   setView("rerun");
+                }}
+              >
+                {t("sessionMenu.cancel")}
+                <Shortcut k="esc" />
+              </ContextMenu.Item>
+            </>
+          ) : view === "confirm" && confirm ? (
+            <>
+              <ContextMenu.Label className="max-w-64 px-2 pt-1 pb-1.5 text-xs leading-relaxed text-muted-foreground">
+                {t(confirm.kind === "hand" ? "sessionMenu.handOverConfirm" : "sessionMenu.rerunConfirm", {
+                  title: record.title,
+                  target: confirm.model ? `${confirm.profile} · ${models.find((m) => m.value === confirm.model)?.name ?? confirm.model}` : confirm.profile,
+                })}
+              </ContextMenu.Label>
+              <ContextMenu.Item
+                data-key="y"
+                className={MENU_ITEM}
+                onSelect={() => {
+                  if (confirm.kind === "hand") void handOver(record.id, confirm.profile).catch(() => {});
+                  else rerun(confirm.profile, confirm.model);
+                }}
+              >
+                {t(confirm.kind === "hand" ? "sessionMenu.handOverRun" : "sessionMenu.rerunRun")}
+                <Shortcut k="y" />
+              </ContextMenu.Item>
+              <ContextMenu.Item
+                className={MENU_ITEM}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setView(confirm.back);
                 }}
               >
                 {t("sessionMenu.cancel")}
