@@ -3,6 +3,8 @@
 mod browser;
 mod dirs;
 mod files;
+#[cfg(target_os = "macos")]
+mod menu;
 mod open_artifact;
 mod platform;
 mod registry;
@@ -36,7 +38,7 @@ struct AppState {
     shells: shell::Shells,
     /// Where sessions (and the task queue) are kept: see data_dir
     data_dir: PathBuf,
-    config: RwLock<Config>,
+    config: Arc<RwLock<Config>>,
     config_path: PathBuf,
     secrets: Arc<dyn SecretStore>,
     state_dir: PathBuf,
@@ -69,8 +71,6 @@ struct AppSettings {
     keybindings: std::collections::BTreeMap<String, String>,
     /// Size of the whole UI in percent (webview zoom)
     ui_scale: u32,
-    /// "system" (follow macOS Reduce motion) / "reduce" (always reduce)
-    reduce_motion: String,
     /// Show the agent's thinking expanded instead of collapsed
     thoughts_expanded: bool,
     /// Reopen the sessions that were in panes when the app quit
@@ -101,7 +101,6 @@ impl Default for AppSettings {
             notify_permission: true,
             keybindings: Default::default(),
             ui_scale: 100,
-            reduce_motion: "system".into(),
             thoughts_expanded: false,
             restore_panes: true,
             default_profile: String::new(),
@@ -206,8 +205,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
             "显示大小须在 80% 到 150% 之间"
         ));
     }
-    if !["system", "reduce"].contains(&settings.reduce_motion.as_str())
-        || settings.default_profile.len() > 128
+    if settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
         || !(1..=8).contains(&settings.max_parallel)
@@ -349,6 +347,12 @@ fn remove_registry_agent(state: State<'_, AppState>, id: String) -> CmdResult<()
     state.reload()
 }
 
+/// How much of the subscription's 5-hour and weekly windows a profile has used
+#[tauri::command]
+async fn profile_quota(state: State<'_, AppState>, profile: String) -> CmdResult<plyfold_core::quota::QuotaReport> {
+    Ok(state.engine.profile_quota(&profile).await)
+}
+
 #[tauri::command]
 fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
     state.engine.store().list_sessions().map_err(err)
@@ -488,6 +492,17 @@ async fn adopt_cli_session(
 async fn compare_verdict(state: State<'_, AppState>, group: String, profile: String, instruction: String, facts: Vec<(String, String)>) -> CmdResult<String> {
     let facts: std::collections::HashMap<String, String> = facts.into_iter().collect();
     state.engine.compare_verdict(&group, &profile, &instruction, &facts).await.map_err(err)
+}
+
+#[tauri::command]
+async fn compare_summary(
+    state: State<'_, AppState>,
+    group: String,
+    profile: String,
+    instruction: String,
+    checks: std::collections::HashMap<String, Vec<(String, String)>>,
+) -> CmdResult<plyfold_core::compare_summary::ComparisonSummary> {
+    state.engine.compare_summary(&group, &profile, &instruction, &checks).await.map_err(err)
 }
 
 /// Keep the record of a comparison once a run was taken (its runs' numbers are copied, so they outlive the sessions)
@@ -1090,7 +1105,10 @@ pub fn run() {
             window.incognito = true;
         }
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::with_tab_shortcuts).on_menu_event(menu::handle_tab_shortcut);
+    builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1104,6 +1122,7 @@ pub fn run() {
             let mut config = Config::load(&config_path)?;
             resolve_mock_agent(&mut config);
             let settings = load_settings(&state_dir.join("settings.json"));
+            let shared_config = Arc::new(RwLock::new(config.clone()));
             let engine = Engine::open(EngineOptions {
                 state_dir: state_dir.clone(),
                 data_dir: Some(data_dir.clone()),
@@ -1111,6 +1130,11 @@ pub fn run() {
                 secrets: secrets.clone(),
                 stall_after: Duration::from_secs(settings.stall_seconds),
             })?;
+            engine.set_provisioner(Arc::new(registry::Provisioner {
+                state_dir: state_dir.clone(),
+                config_path: config_path.clone(),
+                shared: shared_config.clone(),
+            }));
             engine.set_resume_after_limit(settings.resume_after_limit);
             engine.enable_forms();
             engine.enable_background_tasks();
@@ -1146,7 +1170,7 @@ pub fn run() {
                 terminals: terminal::Terminals::default(),
                 shells: shell::Shells::default(),
                 data_dir,
-                config: RwLock::new(config),
+                config: shared_config,
                 config_path,
                 secrets,
                 state_dir,
@@ -1171,6 +1195,7 @@ pub fn run() {
             shell::start_shell,
             shell::stop_shell,
             list_profiles,
+            profile_quota,
             list_sessions,
             session_history,
             usage_summary,
@@ -1207,6 +1232,7 @@ pub fn run() {
             close_side_chat,
             list_cli_sessions,
             compare_verdict,
+            compare_summary,
             record_comparison,
             comparison_history,
             set_comparison_reason,

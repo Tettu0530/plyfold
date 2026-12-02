@@ -1,0 +1,15 @@
+// QuotaSection.tsx (remaining limit windows)
+export const quota = {
+  title: "残り枠",
+  defaultProfile: "既定のプロファイル",
+  refresh: "再取得",
+  loading: "取得中",
+  fiveHours: "5時間",
+  week: "週",
+  month: "月",
+  used: "{percent}% 使用",
+  resetsIn: "あと {time} でリセット",
+  signed_out: "ログインしていません",
+  unsupported: "このプロファイルでは利用上限を表示できません。",
+  unavailable: "利用上限を取得できませんでした。CLI のインストールとログイン状態を確認してください。",
+} satisfies Record<string, string>;

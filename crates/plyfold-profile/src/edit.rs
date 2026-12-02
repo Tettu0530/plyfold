@@ -165,11 +165,25 @@ fn codex_base_url(files: &BTreeMap<String, String>) -> Option<String> {
 
 /// OpenCode's opencode.json: the custom provider (when there is a base URL) and the model (when one is set).
 /// The key is not written here: the file names the environment variable it arrives in, as Codex's config.toml does
+/// The base to give the Anthropic SDK for an Anthropic-format endpoint such as `https://gw.example.com/v1/messages`: the SDK adds
+/// `/messages` itself. None for anything else (an OpenAI-compatible base, which gets `/chat/completions`)
+fn anthropic_base(url: &str) -> Option<&str> {
+    url.trim_end_matches('/').strip_suffix("/messages")
+}
+
+const OPENCODE_OPENAI_PACKAGE: &str = "@ai-sdk/openai-compatible";
+const OPENCODE_ANTHROPIC_PACKAGE: &str = "@ai-sdk/anthropic";
+
 fn opencode_json(base_url: Option<&str>, model: Option<&str>) -> String {
     let mut doc = serde_json::Map::new();
     if let Some(url) = base_url {
         let mut provider = serde_json::Map::new();
-        provider.insert("npm".into(), serde_json::Value::String("@ai-sdk/openai-compatible".into()));
+        // A URL ending in /messages is Anthropic's format; OpenCode would otherwise append /chat/completions to it
+        let (package, url) = match anthropic_base(url) {
+            Some(base) => (OPENCODE_ANTHROPIC_PACKAGE, base),
+            None => (OPENCODE_OPENAI_PACKAGE, url),
+        };
+        provider.insert("npm".into(), serde_json::Value::String(package.into()));
         provider.insert("name".into(), serde_json::Value::String("Plyfold".into()));
         let mut options = serde_json::Map::new();
         options.insert("baseURL".into(), serde_json::Value::String(url.into()));
@@ -201,7 +215,10 @@ fn opencode_parts(files: &BTreeMap<String, String>) -> (Option<String>, Option<S
     let Some(doc) = files.get(OPENCODE_CONFIG_FILE).and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) else {
         return (None, None);
     };
-    let base = doc["provider"]["plyfold"]["options"]["baseURL"].as_str().map(str::to_string);
+    let anthropic = doc["provider"]["plyfold"]["npm"].as_str() == Some(OPENCODE_ANTHROPIC_PACKAGE);
+    let base = doc["provider"]["plyfold"]["options"]["baseURL"]
+        .as_str()
+        .map(|b| if anthropic { format!("{}/messages", b.trim_end_matches('/')) } else { b.to_string() });
     let model = doc["provider"]["plyfold"]["models"]
         .as_object()
         .and_then(|m| m.keys().next().cloned())
@@ -866,5 +883,18 @@ mod tests {
         assert!(Config::load(&path).unwrap().mcp.is_empty());
         let dup = McpForm { transport: "http".into(), name: "docs".into(), command: String::new(), args: Vec::new(), url: "https://a.example.com".into() };
         assert!(mcp_servers(&[dup.clone(), dup]).is_err());
+    }
+
+    /// A URL that ends in /messages is Anthropic's format: OpenCode gets the Anthropic SDK with the base before /messages
+    #[test]
+    fn opencode_anthropic_format_gateway_uses_the_anthropic_sdk() {
+        let mut f = form("opencode", AuthKind::Custom, Some("https://gw.example.com/v1/messages"));
+        f.model = Some("m".into());
+        let def = to_def(&f, None).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(def.files.get(OPENCODE_CONFIG_FILE).unwrap()).unwrap();
+        assert_eq!(doc["provider"]["plyfold"]["npm"], "@ai-sdk/anthropic");
+        assert_eq!(doc["provider"]["plyfold"]["options"]["baseURL"], "https://gw.example.com/v1");
+        // The form shows what was typed
+        assert_eq!(describe("p", &def), f);
     }
 }

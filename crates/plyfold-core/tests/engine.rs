@@ -268,6 +268,60 @@ async fn verdict_session_is_asked_with_every_run() {
 }
 
 #[tokio::test]
+async fn comparison_summary_captures_candidate_evidence_in_an_isolated_session() {
+    use plyfold_core::compare_summary::DiffCoverage;
+    use std::collections::HashMap;
+
+    let base = tmp("compare-summary");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true };
+    let a = eng.start_session(request("one")).await.unwrap();
+    let b = eng.start_session(request("two")).await.unwrap();
+    eng.set_run_group(&a.id, Some("g")).unwrap();
+    eng.set_run_group(&b.id, Some("g")).unwrap();
+
+    std::fs::write(Path::new(a.worktree_path.as_deref().unwrap()).join("candidate.txt"), "unique candidate change\n").unwrap();
+    std::fs::write(repo.join("unrelated.txt"), "must not be included\n").unwrap();
+    eng.close_session(&b.id).await.unwrap();
+    std::fs::remove_dir_all(b.worktree_path.as_deref().unwrap()).unwrap();
+
+    let checks = HashMap::from([(a.id.clone(), vec![("cargo test".to_string(), "passed".to_string())])]);
+    let summary = eng.compare_summary("g", "mock", "implement the feature", &checks).await.unwrap();
+    let available = summary.candidates.iter().find(|candidate| candidate.session_id == a.id).unwrap();
+    let missing = summary.candidates.iter().find(|candidate| candidate.session_id == b.id).unwrap();
+    assert!(matches!(available.diff, DiffCoverage::Full) && available.has_checks);
+    assert!(matches!(missing.diff, DiffCoverage::Unavailable) && !missing.has_checks);
+    wait_for(&mut rx, |e| {
+        matches!(e, EngineEvent::Update { session_id, update }
+            if session_id == &summary.session_id && update["sessionUpdate"] == "user_message_chunk")
+    })
+    .await;
+    let session = eng.store().get_session(&summary.session_id).unwrap();
+    assert!(session.chat && session.review && session.worktree_path.is_none() && session.run_group.is_none());
+    let summary_dir = Path::new(session.repo_path.as_deref().unwrap());
+    assert!(summary_dir.ends_with(Path::new("chats").join(&session.id)) && !summary_dir.starts_with(&repo));
+    let events = eng.store().events(&session.id, None, 2000).unwrap();
+    let request = events
+        .iter()
+        .filter(|e| e.kind == plyfold_store::EventKind::FrameOut)
+        .find_map(|e| {
+            let frame: serde_json::Value = serde_json::from_str(&e.payload).ok()?;
+            (frame["method"] == "session/prompt").then_some(frame)
+        })
+        .unwrap();
+    let text = request["params"]["prompt"][0]["text"].as_str().unwrap();
+    let evidence: serde_json::Value = serde_json::from_str(text.split_once("Evidence:\n").unwrap().1).unwrap();
+    assert_eq!(evidence["task"], "implement the feature");
+    assert!(text.contains("unique candidate change") && !text.contains("must not be included"));
+    assert!(evidence["candidates"].as_array().unwrap().iter().any(|candidate| candidate["checks"][0]["status"] == "passed"));
+    eng.close_session(&session.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn worktree_session_with_permission_and_diff() {
     let base = tmp("perm");
     let repo = base.join("repo");

@@ -9,6 +9,7 @@ export const store: Record<keyof typeof source, string> = {
   newSessionTitle: "New session",
   skippedLines: "… {count, plural, one {# line} other {# lines}}",
   newChatTitle: "New conversation",
+  startModelFailed: "Could not switch to {model}. Check the model before sending the queued prompt.",
   compareStartFailed: "One of the sessions started side by side could not start: {error}",
   rerunUnavailable: "This session has no worktree or first instruction, so it cannot be run again",
   rerunFailed: "Could not start the run again: {error}",

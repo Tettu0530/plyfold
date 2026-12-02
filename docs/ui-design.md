@@ -65,7 +65,7 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 
 ## Keyboard
 
-⌘N new session, ⌘K search, ⌘1–4 move between panes, ⇧⇥ cycle modes, ⌘. stop, ⏎ allow permission once, ⌘, profiles
+⌘N new session, ⌘K search, ⌘1–9 switch tabs in the focused pane, ⌘W close the active tab, ⇧⇥ cycle modes, ⌘. stop, ⏎ allow permission once, ⌘, profiles
 
 ## Open questions
 

@@ -9,32 +9,34 @@ import { money, seconds, tokens } from "@/lib/format";
 import type { VerifyResult, ComparisonRecord, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { verdictChoice } from "@/lib/verdict";
-import { COMPARISON_HISTORY_PANE, compareGroupOf, isListed, useStore, type SessionView } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, compareGroupOf, isListed, loadSession, useStore, type SessionView } from "@/state/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon } from "../icons";
 import { CheckResults, ChecksBar, useCompareChecks } from "./CompareChecks";
 import { ComparisonHistory, runName } from "./ComparisonHistory";
+import { CompareAction as Action } from "./CompareAction";
+import { CompareSummary } from "./CompareSummary";
 import { Textarea } from "@/components/ui/textarea";
 
 const BUSY = new Set(["starting", "working", "awaiting_permission", "stalled"]);
 
 /** What a session's turns add up to (from the transcript in memory) */
-export function totals(v: SessionView): { ms: number; input: number; output: number; turns: number } {
+export function totals(v: SessionView): { ms: number; input: number; output: number; hasUsage: boolean } {
   let ms = 0;
   let input = 0;
   let output = 0;
-  let turns = 0;
+  let hasUsage = false;
   for (const it of v.transcript.items) {
     if (it.kind !== "stats" || !it.stats) continue;
-    turns += 1;
     ms += it.stats.elapsed_ms;
     const u = it.stats.usage;
     if (u) {
+      hasUsage = true;
       input += u.input + u.cached_read + u.cached_write;
       output += u.output;
     }
   }
-  return { ms, input, output, turns };
+  return { ms, input, output, hasUsage };
 }
 
 type DiffSum = { files: number; added: number; removed: number };
@@ -91,7 +93,7 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
         : null,
     [answer, members],
   );
-  const checks = useCompareChecks(members[0]?.record.repo_path ?? null, members);
+  const checks = useCompareChecks(group, members[0]?.record.repo_path ?? null, members);
   // After one is merged: which, and where it went
   const [merged, setMerged] = useState<{ id: string; target: string } | null>(null);
   const [merging, setMerging] = useState(false);
@@ -101,8 +103,11 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
 
   // Capture diff metrics before committing or cleaning up the selected worktree.
   const snapshot = async (taken: string, reason: string): Promise<ComparisonRecord> => {
+    await Promise.all(members.filter((m) => !m.historyLoaded).map((m) => loadSession(m.record.id).catch(() => {})));
+    const savedViews = useStore.getState().sessions;
     const runs = await Promise.all(
-      members.map(async (m) => {
+      members.map(async (member) => {
+        const m = savedViews[member.record.id] ?? member;
         const sum = totals(m);
         const diff = await api.sessionDiff(m.record.id).catch(() => null);
         return {
@@ -113,16 +118,18 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
           elapsed_ms: Math.round(sum.ms),
           input_tokens: sum.input,
           output_tokens: sum.output,
+          tokens_available: sum.hasUsage,
           cost_amount: m.info?.cost?.amount ?? null,
           cost_currency: m.info?.cost?.currency ?? null,
           files: diff?.files.length ?? 0,
           added: diff?.files.reduce((n, f) => n + f.added, 0) ?? 0,
           removed: diff?.files.reduce((n, f) => n + f.removed, 0) ?? 0,
+          diff_available: diff !== null,
           checks: checks.results[m.record.id] ?? [],
         };
       }),
     );
-    const first = members[0].transcript.items.find((it) => it.kind === "user");
+    const first = (savedViews[members[0].record.id] ?? members[0]).transcript.items.find((it) => it.kind === "user");
     return {
       run_group: group,
       repo_path: members[0].record.repo_path,
@@ -182,6 +189,15 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
       <div className="flex min-h-0 grow flex-col gap-2 overflow-y-auto p-3">
         {historyOnly && <ComparisonHistory />}
         {!historyOnly && members.length === 0 && <p className="p-1 text-xs text-muted-foreground">{t("compare.empty")}</p>}
+        {!historyOnly && (
+          <CompareSummary
+            key={group}
+            group={group}
+            members={members}
+            checks={checks.results}
+            blocked={merging || checks.running || members.some((m) => BUSY.has(m.record.status))}
+          />
+        )}
         {members.length >= 2 && (
           <VerdictBar
             group={group}
@@ -255,7 +271,8 @@ function VerdictBar({
       const facts: [string, string][] = members.map((m) => {
         const sum = totals(m);
         const cost = m.info?.cost ? money(m.info.cost.amount, m.info.cost.currency) : "—";
-        return [m.record.id, `time ${sum.ms > 0 ? seconds(sum.ms) : "—"} · tokens ↑${tokens(sum.input)} ↓${tokens(sum.output)} · cost ${cost}`];
+        const tokenCounts = sum.hasUsage ? `↑${tokens(sum.input)} ↓${tokens(sum.output)}` : "—";
+        return [m.record.id, `time ${sum.ms > 0 ? seconds(sum.ms) : "—"} · tokens ${tokenCounts} · cost ${cost}`];
       });
       const id = await api.compareVerdict(group, profile, first?.kind === "user" ? first.text : "", facts);
       useStore.getState().setVerdict(group, id);
@@ -378,7 +395,7 @@ function Row({
       </div>
       <dl className="m-0 grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-x-4 gap-y-1 text-xs">
         <Fact label={t("compare.time")}>{sum.ms > 0 ? seconds(sum.ms) : "—"}</Fact>
-        <Fact label={t("compare.tokens")}>{sum.turns > 0 ? `↑${tokens(sum.input)} ↓${tokens(sum.output)}` : "—"}</Fact>
+        <Fact label={t("compare.tokens")}>{sum.hasUsage ? `↑${tokens(sum.input)} ↓${tokens(sum.output)}` : "—"}</Fact>
         <Fact label={t("compare.cost")}>{v.info?.cost ? money(v.info.cost.amount, v.info.cost.currency) : "—"}</Fact>
         <Fact label={t("compare.changes")}>
           {diff ? (
@@ -472,37 +489,5 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="m-0 truncate font-mono tabular">{children}</dd>
     </div>
-  );
-}
-
-function Action({
-  icon,
-  onClick,
-  disabled,
-  primary,
-  title,
-  children,
-}: {
-  icon?: React.ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  primary?: boolean;
-  title?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      className={cn(
-        "flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs disabled:pointer-events-none disabled:opacity-40",
-        primary ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border border-input hover:bg-accent",
-      )}
-    >
-      {icon}
-      {children}
-    </button>
   );
 }

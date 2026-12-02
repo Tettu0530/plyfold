@@ -9,6 +9,10 @@ import { Spinner } from "./icons";
 
 const ARTIFACT_ANCHOR = "app:artifacts";
 
+/** The artifact library, as a tab of the focused pane */
+export const openArtifactLibrary = async (slot = useStore.getState().focusedPane) =>
+  useStore.getState().openArtifact(await api.openArtifactLibrary(), ARTIFACT_ANCHOR, slot);
+
 export function ArtifactLibraryButton() {
   const t = useT();
   const pressed = useStore((s) => visibleSessions(s).includes(ARTIFACT_LIBRARY_PANE));
@@ -19,7 +23,7 @@ export function ArtifactLibraryButton() {
     setBusy(true);
     setError("");
     try {
-      useStore.getState().openArtifact(await api.openArtifactLibrary(), ARTIFACT_ANCHOR);
+      await openArtifactLibrary();
     } catch (problem) {
       setError(String(problem));
     } finally {

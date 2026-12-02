@@ -1,4 +1,4 @@
-import { Check, ChevronRight, History, Pencil, X } from "lucide-react";
+import { Check, ChevronRight, GitBranch, History, Pencil, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { Textarea } from "@/components/ui/textarea";
@@ -194,6 +194,12 @@ function HistoryEntry({ record, onDelete }: { record: ComparisonRecord; onDelete
           <X className="size-3" aria-hidden />
         </button>
       </div>
+      {record.instruction.includes("\n") && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">{t("compare.historyInstruction")}</summary>
+          <p className="m-0 pt-1 leading-relaxed wrap-anywhere whitespace-pre-wrap">{record.instruction}</p>
+        </details>
+      )}
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {record.runs.map((run) => {
           const taken = run.session_id === record.taken_session;
@@ -208,14 +214,30 @@ function HistoryEntry({ record, onDelete }: { record: ComparisonRecord; onDelete
                 </span>
                 {taken && <span className="font-sans text-working">{t("compare.historyTaken")}</span>}
                 <span title={t("compare.time")}>{run.elapsed_ms > 0 ? seconds(run.elapsed_ms) : "—"}</span>
-                <span title={t("compare.tokens")}>{`↑${tokens(run.input_tokens)} ↓${tokens(run.output_tokens)}`}</span>
+                <span title={t("compare.tokens")}>{run.tokens_available === false ? "—" : `↑${tokens(run.input_tokens)} ↓${tokens(run.output_tokens)}`}</span>
                 <span title={t("compare.cost")}>{run.cost_amount !== null ? money(run.cost_amount, run.cost_currency ?? "USD") : "—"}</span>
-                <span title={t("compare.changes")}>
-                  <span className="text-working">+{run.added}</span> <span className="text-error">−{run.removed}</span>{" "}
-                  <span className="font-sans text-muted-foreground">{t("compare.files", { count: run.files })}</span>
-                </span>
+                {run.diff_available === false ? (
+                  <span className="font-sans text-muted-foreground">{t("compare.historyDiffMissing")}</span>
+                ) : (
+                  <span title={t("compare.changes")}>
+                    <span className="text-working">+{run.added}</span> <span className="text-error">−{run.removed}</span>{" "}
+                    <span className="font-sans text-muted-foreground">{t("compare.files", { count: run.files })}</span>
+                  </span>
+                )}
               </div>
-              <CheckResults results={run.checks ?? []} />
+              {run.branch && (
+                <span className="flex items-center gap-1.5 px-1.5 font-mono text-muted-foreground">
+                  <GitBranch className="size-3 shrink-0" aria-label={t("compare.historyBranch")} />
+                  <span className="truncate" title={run.branch}>
+                    {run.branch}
+                  </span>
+                </span>
+              )}
+              {run.checks?.length ? (
+                <CheckResults results={run.checks} />
+              ) : (
+                <span className="px-1.5 text-muted-foreground">{t("compare.summaryNoChecks")}</span>
+              )}
             </li>
           );
         })}

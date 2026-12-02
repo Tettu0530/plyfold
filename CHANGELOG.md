@@ -4,6 +4,34 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-02
+
+### Added
+
+- Antigravity is a built-in agent. Plyfold downloads it from the ACP Registry the first time a session needs it. Gemini CLI stays built in.
+- The menu beside the pane tab bar's `+` opens a session, shell, browser or artifact library.
+- Right-click a tab to close it, the other tabs, or all tabs in its pane. Command+1 through Command+9 switch tabs in the focused pane, and Command+W closes the active tab.
+- The header shows subscription usage limits in agent tabs for profiles with open session tabs. Usage is also available in Profiles. Codex and Claude Code support CLI sign-ins, and Antigravity supports the default CLI sign-in.
+- Generate a summary of comparison candidates from their diffs and recorded check results, with links to each candidate's original diff.
+- The OpenCode tab shows OpenCode Go's 5-hour, weekly and monthly usage limits through the CLI's Console sign-in.
+- The composer explains permission modes in a tooltip for coding sessions and conversations.
+
+### Changed
+
+- Plyfold asks before restarting to apply a downloaded update. You can defer the restart and return to it from the sidebar or Settings.
+
+### Removed
+
+- The Motion page in Settings. Plyfold follows the system’s reduced-motion preference.
+
+### Fixed
+
+- Comparison checks and their results stay with the comparison when you close its tab, so they can still be saved to history when you adopt a candidate. History shows unavailable evidence and the full prompt for multiline tasks.
+- New sessions use the model shown on the start screen. Antigravity holds the first prompt if it cannot switch to that model.
+- The profile name field no longer capitalizes or corrects what you type.
+- The message box no longer makes the conversation jump while you type.
+- OpenCode profiles with a custom base URL that ends in `/messages` (an Anthropic-format gateway) use OpenCode's Anthropic provider, instead of having `/chat/completions` added to the URL.
+
 ## [0.11.0] - 2026-12-01
 
 ### Added
@@ -412,6 +440,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.12.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.9.0

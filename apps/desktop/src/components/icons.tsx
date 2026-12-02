@@ -1,5 +1,6 @@
 import claudeLogo from "@/assets/claude.svg";
 import codexLogo from "@/assets/codex.svg";
+import antigravityIcon from "@/assets/antigravity.svg?raw";
 import geminiLogo from "@/assets/gemini.svg";
 import opencodeLogo from "@/assets/opencode.svg";
 import {
@@ -39,6 +40,9 @@ export function taskOutcomePresentation(type: string, state: BackgroundTaskOutco
   return { label: type === "monitor" ? monitor : task, Icon, color };
 }
 
+/** Icons that take the text color (drawn as a mask), for agents Plyfold ships with that are not in PROVIDER_LOGOS */
+const BUNDLED_MASKS: Record<string, string> = { "antigravity-acp": antigravityIcon };
+
 const PROVIDER_LOGOS = new Map([
   ["claude", claudeLogo],
   ["codex", codexLogo],
@@ -51,6 +55,7 @@ export const AGENT_NAMES: Record<string, string> = {
   codex: "Codex",
   opencode: "OpenCode",
   gemini: "Gemini CLI",
+  "antigravity-acp": "Google Antigravity",
   // Look up in the current language at render time (resolving at load time would ignore language changes)
   get mock() {
     return t("status.agentMock");
@@ -79,7 +84,8 @@ export function ProfileOption({ profile, className }: { profile: { name: string;
 
 export function ProviderLogo({ agent, className }: { agent: string; className?: string }) {
   const logo = PROVIDER_LOGOS.get(agent);
-  const icon = useStore((s) => (logo ? null : (s.profiles.find((p) => p.agent === agent && p.agent_icon)?.agent_icon ?? null)));
+  const registryIcon = useStore((s) => (logo ? null : (s.profiles.find((p) => p.agent === agent && p.agent_icon)?.agent_icon ?? null)));
+  const icon = registryIcon ?? (logo ? null : (BUNDLED_MASKS[agent] ?? null));
   const size = cn("size-3.5 shrink-0", className);
   if (logo) return <img src={logo} alt="" aria-hidden className={cn("object-contain", size)} />;
   // Registry icons inherit the text color.

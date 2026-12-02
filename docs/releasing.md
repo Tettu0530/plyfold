@@ -12,7 +12,7 @@ Every release also gets `SHA256SUMS.txt`, which `install.sh` and `install.ps1` (
 
 ## Updates from inside the app
 
-Installed copies check `https://github.com/Tettu0530/plyfold/releases/download/updater/latest.json` a little after they start and every six hours (Settings → Info checks on demand). The Release workflow signs the update files (`.app.tar.gz` for macOS, the NSIS `-setup.exe` for Windows, the AppImage for Linux) and replaces `latest.json` in the release tagged `updater` once a version is published. The app installs an update only when its signature matches the public key in `tauri.conf.json`.
+Installed copies check `https://github.com/Tettu0530/plyfold/releases/download/updater/latest.json` a little after they start and every six hours (Settings → Info checks on demand). The Release workflow signs the update files (`.app.tar.gz` for macOS, the NSIS `-setup.exe` for Windows, the AppImage for Linux) and replaces `latest.json` in the release tagged `updater` once a version is published. The app installs an update only when its signature matches the public key in `tauri.conf.json`. After a verified download, Plyfold asks whether to restart and apply the update. If you choose Later, reopen the prompt from the sidebar or Settings → Info while the app is running.
 
 The signing key is kept out of the repository:
 

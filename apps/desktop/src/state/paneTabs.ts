@@ -41,10 +41,22 @@ export function replaceTab(s: TabLayout, from: string, to: string): PaneTabs {
 }
 
 export function detachTab(s: TabLayout, slot: number, id: string) {
+  return detachTabs(s, slot, [id]);
+}
+
+export function detachTabs(s: TabLayout, slot: number, ids: readonly string[]) {
   const tabs = tabsAt(s, slot);
-  const at = tabs.indexOf(id);
-  const remaining = tabs.filter((tab) => tab !== id);
-  const active = s.panes[slot] === id ? (remaining[at - 1] ?? remaining[at] ?? null) : s.panes[slot];
+  const selected = s.panes[slot];
+  const remaining = tabs.filter((tab) => !ids.includes(tab));
+  const active =
+    selected && ids.includes(selected)
+      ? (tabs
+          .slice(0, tabs.indexOf(selected))
+          .reverse()
+          .find((tab) => !ids.includes(tab)) ??
+        remaining[0] ??
+        null)
+      : selected;
   const layout = remaining.length ? s.layout : (removeSlot(s.layout, slot) ?? s.layout);
   return { ...setTabs(s, slot, remaining, active), layout, paneCount: leaves(layout).length };
 }

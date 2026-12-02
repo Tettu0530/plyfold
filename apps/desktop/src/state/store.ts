@@ -5,7 +5,7 @@ import { create } from "zustand";
 
 import type { Attached } from "@/lib/attachments";
 import { evenSizes, freeSlot, leaves, moveSlot, preset, removeSlot, setSizes, splitAt, swapSlots, validLayout, type Edge, type LayoutNode } from "./layout";
-import { detachTab, paneOf, placeTab, replaceTab, setTabs, tabsAt, type PaneTabs } from "./paneTabs";
+import { detachTabs, paneOf, placeTab, replaceTab, setTabs, tabsAt, type PaneTabs } from "./paneTabs";
 import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { notify } from "@/lib/notify";
@@ -18,6 +18,7 @@ import type {
   AppSettings,
   ApprovalMode,
   Category,
+  ComparisonSummary,
   SessionStatus,
   EngineEvent,
   ProfileSummary,
@@ -170,10 +171,11 @@ export interface ArtifactPage {
 
 /** A pane listing the files a session read or edited, with the picked one's contents ("files:<session id>") */ const LAST_REPO_KEY = "plyfold.lastRepo";
 const VERDICTS_KEY = "plyfold.verdicts";
-function readVerdicts(): Record<string, string> {
+const SUMMARIES_KEY = "plyfold.comparisonSummaries";
+function readComparisonSessions<T>(key: string): Record<string, T> {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(VERDICTS_KEY) ?? "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : {};
+    const v: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {};
   } catch {
     return {};
   }
@@ -196,11 +198,6 @@ function applyScale(percent: number | undefined) {
   } else {
     document.documentElement.style.zoom = f === 1 ? "" : String(f);
   }
-}
-
-/** "Reduce motion" in Settings: CSS reads the class (Motion reads the setting through MotionConfig) */
-function applyMotion(setting: AppSettings["reduce_motion"] | undefined) {
-  document.documentElement.classList.toggle("reduce-motion", setting === "reduce");
 }
 
 /** Set the UI language and tell the engine to use it too (for error and notice text) */
@@ -344,11 +341,13 @@ interface State extends PaneTabs {
   /** The session that judged a comparison, by run group (kept on this machine, so the answer is found again) */
   verdicts: Record<string, string>;
   setVerdict: (group: string, session: string) => void;
+  comparisonSummaries: Record<string, ComparisonSummary>;
+  setComparisonSummary: (group: string, summary: ComparisonSummary) => void;
   /** Open a web page in a pane (a free one, or one more pane) */
   openPreview: (url: string, anchor: string) => void;
   setPreviewUrl: (id: string, url: string) => void;
   /** Open Open Artifact (library or a specific artifact) in its dedicated pane */
-  openArtifact: (url: string, anchor: string) => void;
+  openArtifact: (url: string, anchor: string, slot?: number) => void;
   setArtifactUrl: (id: string, url: string, fromLibrary?: boolean) => void;
   /** Handle an event pushed from the Open Artifact harness bridge */
   applyArtifactEvent: (event: ArtifactEvent) => void;
@@ -386,6 +385,7 @@ interface State extends PaneTabs {
   selectTab: (id: string, slot: number) => void;
   dropTab: (id: string, slot: number, placement?: number | Edge) => void;
   closeTab: (slot: number, id: string) => void;
+  closeTabs: (slot: number, ids: readonly string[]) => void;
   /** Open a new session draft in a free pane, optionally prefilled with a prompt */
   newDraft: (initialPrompt?: string, slot?: number, fresh?: boolean) => void;
   /** Per-profile usage over the last 30 days (shown on the new session screen). null until fetched */
@@ -559,9 +559,38 @@ export function modeIds(info: Pick<SessionInfo, "config" | "modes"> | null | und
   return info.config.find((o) => o.category === "mode")?.choices.map((c) => c.value) ?? info.modes.map((m) => m.value);
 }
 
+/** A draft shows the last model used for its profile until the user picks another one. */
+function draftModelChoice(info: SessionInfo | undefined, choices: Partial<Record<Category, string>>) {
+  const model = choices.model ?? info?.config.find((o) => o.category === "model")?.current;
+  return model ? { ...choices, model } : choices;
+}
+
 async function applyStartingChoices(record: SessionRecord, choices: Partial<Record<Category, string>> = {}, softMode?: string) {
   const effort = choices.thought_level ?? useStore.getState().effort.profiles[record.profile];
-  return applyChoices(record.id, effort === undefined ? choices : { ...choices, thought_level: effort }, record, choices.thought_level !== undefined, softMode);
+  await applyChoices(record.id, effort === undefined ? choices : { ...choices, thought_level: effort }, record, choices.thought_level !== undefined, softMode);
+  if (record.agent === "antigravity-acp" && choices.model) {
+    const info = await api.sessionInfo(record.id).catch(() => null);
+    const model = info?.config.find((o) => o.category === "model");
+    if (model?.current !== choices.model) {
+      return t("store.startModelFailed", { model: model?.choices.find((c) => c.value === choices.model)?.name ?? choices.model });
+    }
+  }
+  return null;
+}
+
+async function sendStartingPrompt(id: string, text: string, attachments: Attached[], modelError: string | null) {
+  const store = useStore.getState();
+  const hasPrompt = !!text.trim() || attachments.length > 0;
+  if (!modelError) {
+    if (hasPrompt) await store.sendPrompt(id, text, attachments);
+    return;
+  }
+  // Keep the live session and its unsent input so the user can choose a model there.
+  useStore.setState((s) => {
+    const view = s.sessions[id];
+    return view ? { sessions: { ...s.sessions, [id]: { ...view, transcript: addNotice(view.transcript, modelError, "warning") } } } : s;
+  });
+  if (hasPrompt) store.enqueue(id, text, attachments);
 }
 
 async function reopenWithChoices(id: string) {
@@ -576,7 +605,7 @@ async function reopenWithChoices(id: string) {
 /** Right after start, apply the preselected model / effort / mode (skipped if unchanged) */
 async function applyChoices(id: string, choices: Partial<Record<Category, string>>, record?: SessionRecord, updateEffortDefault = false, softMode?: string) {
   const { thought_level: effort, ...otherChoices } = choices;
-  const wanted = Object.entries(otherChoices) as [Category, string][];
+  const wanted = Object.entries(otherChoices).filter(([, value]) => value !== undefined) as [Category, string][];
   if (effort !== undefined) wanted.push(["thought_level", effort]);
   let info = wanted.length > 0 || softMode ? await api.sessionInfo(id) : null;
   // The mode from Settings, only if the agent has it and none was chosen on the draft
@@ -661,7 +690,18 @@ export const useStore = create<State>((set, get) => ({
   drafts: {},
   previews: {},
   artifacts: {},
-  verdicts: readVerdicts(),
+  verdicts: readComparisonSessions(VERDICTS_KEY),
+  comparisonSummaries: readComparisonSessions(SUMMARIES_KEY),
+  setComparisonSummary: (group, summary) =>
+    set((s) => {
+      const comparisonSummaries = { ...s.comparisonSummaries, [group]: summary };
+      try {
+        localStorage.setItem(SUMMARIES_KEY, JSON.stringify(comparisonSummaries));
+      } catch {
+        // Still available for this app run.
+      }
+      return { comparisonSummaries };
+    }),
   setVerdict: (group, session) =>
     set((s) => {
       const verdicts = { ...s.verdicts, [group]: session };
@@ -680,7 +720,7 @@ export const useStore = create<State>((set, get) => ({
     void get().openInPane(id, s.focusedPane, anchor);
   },
   setPreviewUrl: (id, url) => set((s) => (s.previews[id] ? { previews: { ...s.previews, [id]: { ...s.previews[id], url } } } : s)),
-  openArtifact: (url, anchor) => {
+  openArtifact: (url, anchor, slot) => {
     const s = get();
     const artifactId = artifactIdOfUrl(url);
     const id = artifactId ? `artifact:${artifactId}` : ARTIFACT_LIBRARY_PANE;
@@ -692,7 +732,7 @@ export const useStore = create<State>((set, get) => ({
       get().selectTab(id, existing);
       return;
     }
-    void get().openInPane(id, s.focusedPane, anchor);
+    void get().openInPane(id, slot ?? s.focusedPane, anchor);
   },
   setArtifactUrl: (id, url, fromLibrary) =>
     set((s) => {
@@ -797,7 +837,6 @@ export const useStore = create<State>((set, get) => ({
     notify_permission: true,
     keybindings: {},
     ui_scale: 100,
-    reduce_motion: "system",
     thoughts_expanded: false,
     restore_panes: true,
     default_profile: "",
@@ -872,7 +911,6 @@ export const useStore = create<State>((set, get) => ({
     const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
     applyLang(sv.settings.language);
     applyScale(sv.settings.ui_scale);
-    applyMotion(sv.settings.reduce_motion);
     set({ profiles, sessions, settings: sv.settings, ready: true, ...(layout ? { ...layout, paneCount: leaves(layout.layout).length } : {}) });
     void get().loadRepoNames();
     void api.scheduledResumes().then(
@@ -998,7 +1036,7 @@ export const useStore = create<State>((set, get) => ({
       const srcRecord = src.record.run_group ? src.record : await api.setRunGroup(id, group);
       const started = await api.startSession({ profile, repo, title: src.record.title, worktree: true });
       const rec = await api.setRunGroup(started.id, group);
-      await applyStartingChoices(rec, model ? { model } : {});
+      const modelError = await applyStartingChoices(rec, model ? { model } : {});
       set((s) => {
         const sessions = { ...s.sessions };
         sessions[id] = { ...sessions[id], record: srcRecord };
@@ -1006,14 +1044,15 @@ export const useStore = create<State>((set, get) => ({
         return { sessions };
       });
       get().openCompare(group, id);
-      await get().sendPrompt(rec.id, first.text);
+      await sendStartingPrompt(rec.id, first.text, [], modelError);
     } catch (e) {
       throw new Error(t("store.rerunFailed", { error: String(e) }), { cause: e });
     }
   },
 
   startCompare: async (id, prompt, attachments = []) => {
-    const d = get().drafts[id];
+    const { drafts, infoCache } = get();
+    const d = drafts[id];
     const picks = d?.compare ?? [];
     if (!d || d.busy || d.chat || picks.length < 2) return;
     get().updateDraft(id, { busy: true, error: null });
@@ -1051,8 +1090,9 @@ export const useStore = create<State>((set, get) => ({
           const rec = await api.setRunGroup(started.id, group);
           place(rec);
           // The profile's own model, effort and mode go in before the prompt does
-          await applyStartingChoices(rec, d.compareChoices?.[rec.profile] ?? {}, get().settings.default_mode);
-          if (prompt.trim() || attachments.length) void get().sendPrompt(rec.id, prompt, attachments);
+          const choices = draftModelChoice(infoCache[profile], d.compareChoices?.[profile] ?? {});
+          const modelError = await applyStartingChoices(rec, choices, get().settings.default_mode);
+          void sendStartingPrompt(rec.id, prompt, attachments, modelError);
           return rec;
         }),
       );
@@ -1124,13 +1164,11 @@ export const useStore = create<State>((set, get) => ({
     set({ settings: next });
     if (patch.language) applyLang(next.language);
     if (patch.ui_scale) applyScale(next.ui_scale);
-    if (patch.reduce_motion) applyMotion(next.reduce_motion);
     try {
       await api.saveSettings(next);
     } catch (e) {
       set({ settings: prev });
       if (patch.ui_scale) applyScale(prev.ui_scale);
-      if (patch.reduce_motion) applyMotion(prev.reduce_motion);
       throw e;
     }
   },
@@ -1155,14 +1193,16 @@ export const useStore = create<State>((set, get) => ({
     else get().removePane(slot);
   },
 
-  closeTab: (slot, id) => {
+  closeTab: (slot, id) => get().closeTabs(slot, [id]),
+  closeTabs: (slot, ids) => {
     const s = get();
-    if (!tabsAt(s, slot).includes(id)) return;
-    const next = detachTab(s, slot, id);
+    const closing = tabsAt(s, slot).filter((id) => ids.includes(id));
+    if (closing.length === 0) return;
+    const next = detachTabs(s, slot, closing);
     const focusedPane = next.layout === s.layout ? s.focusedPane : focusAfterClose(s.layout, next.layout, slot, s.focusedPane);
-    set({ ...next, ...withoutTabResources(s, [id]), focusedPane });
-    if (get().sideChats[id]) void get().closeSideChat(id);
-    if (s.panes[slot] === id && s.focusedPane === slot) {
+    set({ ...next, ...withoutTabResources(s, closing), focusedPane });
+    for (const id of closing) if (get().sideChats[id]) void get().closeSideChat(id);
+    if (s.focusedPane === slot && s.panes[slot] !== next.panes[slot]) {
       const active = get().panes[focusedPane];
       if (active) markTabRead(get(), active);
       get().focusPaneInput(focusedPane);
@@ -1374,8 +1414,10 @@ export const useStore = create<State>((set, get) => ({
   updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
   startDraft: async (id, prompt, attachments = []) => {
-    const d = get().drafts[id];
+    const { drafts, infoCache } = get();
+    const d = drafts[id];
     if (!d?.profile || d.busy) return;
+    const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
     // A folder that is not a git repository has no worktree to start in
     if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
       get().updateDraft(id, { worktree: false, compare: null, error: t("draft.notGit") });
@@ -1406,8 +1448,7 @@ export const useStore = create<State>((set, get) => ({
         : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
       if (!createdId) showSession(rec);
       // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
-      const startingChoices = d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices;
-      await applyStartingChoices(rec, startingChoices, d.chat ? undefined : get().settings.default_mode);
+      const modelError = await applyStartingChoices(rec, choices, d.chat ? undefined : get().settings.default_mode);
       if (d.chat && d.approvalMode && d.approvalMode !== "ask") {
         await get().setApprovalMode(rec.id, d.approvalMode);
       }
@@ -1420,7 +1461,7 @@ export const useStore = create<State>((set, get) => ({
         const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
         return { ...tabs, drafts, sessions };
       });
-      if (prompt.trim() || attachments.length) await get().sendPrompt(rec.id, prompt, attachments);
+      await sendStartingPrompt(rec.id, prompt, attachments, modelError);
     } catch (e) {
       const session = createdId;
       if (session) {
@@ -1761,7 +1802,7 @@ async function runTask(queued: QueuedTask) {
 /** For a stopped session, load the conversation from the log, and fetch config options if missing */
 const sessionLoads = new Map<string, Promise<void>>();
 
-function loadSession(id: string): Promise<void> {
+export function loadSession(id: string): Promise<void> {
   const pending = sessionLoads.get(id);
   if (pending) return pending;
   const load = readSession(id).finally(() => sessionLoads.delete(id));

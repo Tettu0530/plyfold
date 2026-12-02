@@ -10,6 +10,7 @@ import type {
   CheckResult,
   DailyLimit,
   ComparisonRecord,
+  ComparisonSummary,
   ComparisonFilter,
   ComparisonHistoryPage,
   CliSession,
@@ -26,6 +27,7 @@ import type {
   ProfileForm,
   ProfileSummary,
   ProfileUsage,
+  QuotaReport,
   PullRequest,
   RegistryAgent,
   SessionInfo,
@@ -72,6 +74,8 @@ export const api = {
   deleteComparison: (runGroup: string) => invoke<void>("delete_comparison", { runGroup }),
   compareVerdict: (group: string, profile: string, instruction: string, facts: [string, string][]) =>
     invoke<string>("compare_verdict", { group, profile, instruction, facts }),
+  compareSummary: (group: string, profile: string, instruction: string, checks: Record<string, [string, string][]>) =>
+    invoke<ComparisonSummary>("compare_summary", { group, profile, instruction, checks }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<void>("delete_session", { id, removeWorktree }),
@@ -101,6 +105,7 @@ export const api = {
   readImage: (path: string) => invoke<string>("read_image", { path }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
   completeDirs: (input: string) => invoke<DirCandidate[]>("complete_dirs", { input }),
+  profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
   prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
   cancel: (id: string) => invoke<void>("cancel", { id }),

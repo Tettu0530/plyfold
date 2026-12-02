@@ -9,14 +9,19 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use plyfold_profile::AgentDef;
+use std::sync::{Arc, RwLock};
+
+use plyfold_profile::{AgentDef, Config};
 use serde::{Deserialize, Serialize};
 
 const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 /// Icons are fetched only from the registry's own CDN
 const ICON_PREFIX: &str = "https://cdn.agentclientprotocol.com/";
 /// Registry entries that are Plyfold's built-in agents (already set up, with their own sign-in and key handling)
-const BUILT_IN: [(&str, &str); 4] = [("claude-acp", "claude"), ("codex-acp", "codex"), ("gemini", "gemini"), ("opencode", "opencode")];
+const BUILT_IN: [(&str, &str); 5] =
+    [("claude-acp", "claude"), ("codex-acp", "codex"), ("gemini", "gemini"), ("opencode", "opencode"), ("antigravity-acp", "antigravity-acp")];
+/// Built-in agents that are binaries: downloaded from the registry the first time a session needs them
+pub const DOWNLOADED_ON_USE: [&str; 1] = ["antigravity-acp"];
 
 #[derive(Debug, Deserialize)]
 struct Registry {
@@ -365,7 +370,7 @@ pub fn add(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), String>
         .iter()
         .find(|e| e.id == id)
         .ok_or_else(|| plyfold_i18n::tr!("ACP Registry に {id} がありません", "{id} is not in the ACP Registry", "ACP Registry 中没有 {id}"))?;
-    if BUILT_IN.iter().any(|(rid, _)| *rid == id) {
+    if BUILT_IN.iter().any(|(rid, _)| *rid == id) && !DOWNLOADED_ON_USE.contains(&id) {
         return Err(plyfold_i18n::tr!("{id} は組み込み済みです", "{id} is built in", "{id} 已内置"));
     }
     let def = match definition(e) {
@@ -383,6 +388,38 @@ pub fn add(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), String>
         let _ = std::fs::write(path, svg);
     }
     Ok(())
+}
+
+/// Downloads the built-in agents that are binaries (Antigravity) the first time a session needs one
+pub struct Provisioner {
+    pub state_dir: PathBuf,
+    pub config_path: PathBuf,
+    /// The copy of the config the UI reads, kept in step with the engine's
+    pub shared: Arc<RwLock<Config>>,
+}
+
+impl Provisioner {
+    fn agent_of(config: &Config, profile: &str) -> String {
+        config.profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string())
+    }
+}
+
+impl plyfold_core::AgentProvisioner for Provisioner {
+    fn pending(&self, config: &Config, profile: &str) -> Option<String> {
+        let id = Self::agent_of(config, profile);
+        let agent = config.agents.get(&id)?;
+        // Not downloaded yet: the built-in entry has no registry version, a downloaded one has
+        (DOWNLOADED_ON_USE.contains(&id.as_str()) && agent.registry_version.is_none()).then(|| agent.name.clone().unwrap_or(id))
+    }
+
+    fn install(&self, profile: &str) -> Result<Config, String> {
+        let id = Self::agent_of(&self.shared.read().unwrap(), profile);
+        add(&self.state_dir, &self.config_path, &id)?;
+        let mut config = Config::load(&self.config_path).map_err(|e| e.to_string())?;
+        crate::resolve_mock_agent(&mut config);
+        *self.shared.write().unwrap() = config.clone();
+        Ok(config)
+    }
 }
 
 /// Remove an agent added from the registry (only those: built-in and hand-written agents stay)
@@ -435,6 +472,17 @@ mod tests {
         let d = definition(&f).unwrap();
         assert_eq!((d.command.as_str(), d.args.clone()), ("uvx", vec!["fast-agent-acp==0.10.1".into(), "-x".into()]));
         assert_eq!(d.env.get("FAST_AGENT_MODEL").map(String::as_str), Some("m"));
+    }
+
+    #[test]
+    fn antigravity_is_downloaded_when_first_needed() {
+        use plyfold_core::AgentProvisioner;
+        let p = Provisioner { state_dir: "/tmp/x".into(), config_path: "/tmp/x/config.toml".into(), shared: Default::default() };
+        let config = Config::from_toml("").unwrap();
+        assert_eq!(p.pending(&config, "antigravity-acp").as_deref(), Some("Google Antigravity"));
+        assert_eq!(p.pending(&config, "claude"), None);
+        let done = Config::from_toml("[agents.antigravity-acp]\ncommand = \"/x/agy\"\nregistry_version = \"1.5.2\"\n").unwrap();
+        assert_eq!(p.pending(&done, "antigravity-acp"), None);
     }
 
     /// Against the real registry (network): `cargo test -p plyfold-desktop live_registry -- --ignored`

@@ -24,12 +24,14 @@ pub use plyfold_store::SessionStatus as Status;
 
 pub mod attach;
 pub mod check;
+pub mod compare_summary;
 pub use attach::Attachment;
 pub use elicitation::FormAnswer;
 mod daily_limits;
 mod elicitation;
 pub mod info;
 mod limits;
+pub mod quota;
 pub mod repos;
 pub mod usage;
 use info::TurnClock;
@@ -52,6 +54,9 @@ pub enum CoreError {
     DailyUsageTime(#[from] jiff::Error),
     #[error("{0}")]
     DailyLimit(String),
+    /// An agent that is downloaded when first needed could not be got ready
+    #[error("{0}")]
+    Provision(String),
     #[error("{}", plyfold_i18n::tr!("この質問の受付は終了しました", "This question has closed", "此问题已关闭"))]
     FormClosed,
     #[error("{}", plyfold_i18n::tr!("質問にある選択肢を選んでください", "Select an option from the question", "请选择问题中的一个选项"))]
@@ -150,6 +155,14 @@ pub enum ApprovalMode {
     /// Automatically allow safe operations (chat: chat folder, artifacts, web/skills;
     /// side chat: workspace reads, artifacts, read-only inspection commands), asking for the rest.
     Auto,
+}
+
+/// Gets an agent ready the first time a session needs it (the desktop app downloads built-in agents that are binaries)
+pub trait AgentProvisioner: Send + Sync {
+    /// The name of the agent to download for this profile, if it is not there yet
+    fn pending(&self, config: &Config, profile: &str) -> Option<String>;
+    /// Download it. Returns the config to use from now on
+    fn install(&self, profile: &str) -> Result<Config, String>;
 }
 
 /// How a notice is shown: plain, as something that went well, as a caution, or as a failure
@@ -389,6 +402,8 @@ struct Inner {
     store: Store,
     /// Replaced when profiles are edited from the UI (running sessions are unaffected)
     config: RwLock<Config>,
+    provisioner: RwLock<Option<Arc<dyn AgentProvisioner>>>,
+    provisioning: tokio::sync::Mutex<()>,
     artifact_mcp: RwLock<Option<McpServerStdio>>,
     secrets: Arc<dyn SecretStore>,
     state_dir: PathBuf,
@@ -546,6 +561,8 @@ impl Engine {
             inner: Arc::new(Inner {
                 store,
                 config: RwLock::new(opts.config),
+                provisioner: RwLock::new(None),
+                provisioning: tokio::sync::Mutex::new(()),
                 artifact_mcp: RwLock::new(None),
                 secrets: opts.secrets,
                 worktrees: Worktrees::new(data_dir.join("worktrees")),
@@ -586,6 +603,34 @@ impl Engine {
     pub async fn check_profile(&self, profile: &str) -> check::CheckResult {
         let config = self.inner.config.read().unwrap().clone();
         check::check_profile(&config, profile, &self.inner.state_dir, self.inner.secrets.as_ref()).await
+    }
+
+    /// The subscription's limit windows for a profile, read from its CLI
+    pub async fn profile_quota(&self, profile: &str) -> quota::QuotaReport {
+        let (agent, home, custom_auth) = {
+            let config = self.inner.config.read().unwrap();
+            let def = config.profiles.get(profile);
+            let agent = def.map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
+            let custom_auth = def.is_some_and(|p| {
+                !p.keys.is_empty() || config.agents.get(&agent).is_some_and(|a| a.key_envs.iter().any(|key| p.env.contains_key(key) || a.env.contains_key(key)))
+            });
+            (agent, config.data_dir_of(profile, &self.inner.state_dir), custom_auth)
+        };
+        if custom_auth {
+            return quota::QuotaReport::only(quota::QuotaStatus::Unsupported);
+        }
+        match agent.as_str() {
+            "codex" => quota::read_codex("codex", home.as_deref()).await,
+            "claude" => quota::read_claude("claude", home.as_deref()).await,
+            "opencode" => quota::read_opencode("opencode", home.as_deref()).await,
+            // Standalone agy can use the machine's sign-in even with GEMINI_HOME set.
+            "antigravity-acp" if home.is_none() && std::env::var_os("GEMINI_API_KEY").is_none_or(|key| key.is_empty()) => quota::read_antigravity("agy").await,
+            _ => quota::QuotaReport::only(quota::QuotaStatus::Unsupported),
+        }
+    }
+
+    pub fn set_provisioner(&self, provisioner: Arc<dyn AgentProvisioner>) {
+        *self.inner.provisioner.write().unwrap() = Some(provisioner);
     }
 
     /// Replace the profile config (takes effect for the next session launched)
@@ -749,9 +794,26 @@ impl Engine {
     }
 
     pub async fn start_chat_with_created(&self, profile: &str, title: &str, created: impl FnOnce(&SessionRecord) + Send) -> Result<SessionRecord, CoreError> {
+        self.start_chat_session(profile, title, false, created).await
+    }
+
+    async fn start_chat_session(
+        &self,
+        profile: &str,
+        title: &str,
+        review: bool,
+        created: impl FnOnce(&SessionRecord) + Send,
+    ) -> Result<SessionRecord, CoreError> {
         let inner = &self.inner;
         let agent = inner.config.read().unwrap().profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
-        let rec = inner.store.create_session(NewSession { title: title.to_string(), profile: profile.to_string(), agent, chat: true, ..Default::default() })?;
+        let rec = inner.store.create_session(NewSession {
+            title: title.to_string(),
+            profile: profile.to_string(),
+            agent,
+            chat: true,
+            review,
+            ..Default::default()
+        })?;
         let dir = self.chat_dir(&rec.id);
         if let Err(e) = std::fs::create_dir_all(&dir) {
             inner.store.delete_session(&rec.id)?;
@@ -765,7 +827,7 @@ impl Engine {
         // A mode in which the agent asks before acting (so Plyfold's policy answers) or only reads, rather than one that
         // acts on its own (Claude Code's auto, for example)
         let info = self.session_info(&rec.id);
-        match info.as_ref().and_then(chat_mode) {
+        match info.as_ref().and_then(|info| review.then(|| read_only_mode(info)).flatten().or_else(|| chat_mode(info))) {
             Some(mode) => {
                 let _ = self.set_category(&rec.id, Category::Mode, &mode).await;
             }
@@ -1187,6 +1249,23 @@ impl Engine {
         let inner = self.inner.clone();
         inner.set_status(id, SessionStatus::Starting);
         let result: Result<(), CoreError> = async {
+            let provisioner = inner.provisioner.read().unwrap().clone();
+            if let Some(p) = provisioner {
+                let pending = p.pending(&inner.config.read().unwrap(), profile);
+                if let Some(name) = pending {
+                    inner.notice(id, plyfold_i18n::tr!("{name} をダウンロードしています", "Downloading {name}", "正在下载 {name}"));
+                    let _installing = inner.provisioning.lock().await;
+                    let still_pending = p.pending(&inner.config.read().unwrap(), profile).is_some();
+                    if still_pending {
+                        let profile = profile.to_string();
+                        let config = tokio::task::spawn_blocking(move || p.install(&profile))
+                            .await
+                            .map_err(|e| CoreError::Provision(e.to_string()))?
+                            .map_err(CoreError::Provision)?;
+                        *inner.config.write().unwrap() = config;
+                    }
+                }
+            }
             let mut resolved = inner.config.read().unwrap().resolve(profile, &inner.state_dir, cwd, inner.secrets.as_ref())?;
             // A port of its own for dev servers, so sessions side by side do not fight over 3000 (most dev servers
             // read PORT; PLYFOLD_PORT is there for scripts that want to know it)

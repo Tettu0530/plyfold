@@ -36,6 +36,7 @@ export type Category = "model" | "thought_level" | "mode" | "other";
 export interface Choice {
   value: string;
   name: string;
+  description?: string;
 }
 
 export interface ConfigOption {
@@ -207,7 +208,6 @@ export interface AppSettings {
   /** Size of the whole UI in percent */
   ui_scale: number;
   /** "system" follows macOS Reduce motion */
-  reduce_motion: "system" | "reduce";
   /** Show the agent's thinking expanded */
   thoughts_expanded: boolean;
   /** Reopen the sessions that were in panes when the app quit */
@@ -464,11 +464,13 @@ export interface ComparisonRun {
   elapsed_ms: number;
   input_tokens: number;
   output_tokens: number;
+  tokens_available?: boolean;
   cost_amount: number | null;
   cost_currency: string | null;
   files: number;
   added: number;
   removed: number;
+  diff_available?: boolean;
   /** How the verification commands went in this run's worktree (empty when none were run) */
   checks: VerifyResult[];
 }
@@ -482,6 +484,18 @@ export interface VerifyResult {
   /** The end of what it printed */
   output: string;
   truncated: boolean;
+}
+
+export interface ComparisonSummary {
+  session_id: string;
+  candidates: {
+    session_id: string;
+    profile: string;
+    branch: string | null;
+    diff: "full" | "partial" | "unavailable";
+    failed: boolean;
+    has_checks: boolean;
+  }[];
 }
 
 /** A comparison once one of its runs was taken (kept in the database, apart from the sessions) */
@@ -533,3 +547,19 @@ export interface DirCandidate {
 
 /** How a notice in the conversation is shown */
 export type NoticeLevel = "info" | "success" | "warning" | "error" | "commit" | "merge" | "push" | "pull" | "pull_request";
+
+/** How much of a subscription's limit windows (5 hours, a week) a profile has used */
+export interface QuotaWindow {
+  minutes: number | null;
+  used_percent: number;
+  /** Epoch milliseconds */
+  resets_at: number | null;
+  /** The limit's own name when there is more than one (a model family) */
+  name: string | null;
+}
+
+export interface QuotaReport {
+  status: "ready" | "signed_out" | "unsupported" | "unavailable";
+  plan: string | null;
+  windows: QuotaWindow[];
+}

@@ -22,11 +22,17 @@ describe("comparing sessions", () => {
     const v = {
       transcript: { items: [{ kind: "user", text: "go" }, stats(100, 10, 2000, 50), { kind: "agent", text: "ok" }, stats(200, 20, 3000)], inTurn: false },
     } as unknown as SessionView;
-    expect(totals(v)).toEqual({ ms: 5000, input: 350, output: 30, turns: 2 });
+    expect(totals(v)).toEqual({ ms: 5000, input: 350, output: 30, hasUsage: true });
   });
 
   it("is empty before any turn has ended", () => {
     const v = { transcript: { items: [{ kind: "user", text: "go" }], inTurn: true } } as unknown as SessionView;
-    expect(totals(v)).toEqual({ ms: 0, input: 0, output: 0, turns: 0 });
+    expect(totals(v)).toEqual({ ms: 0, input: 0, output: 0, hasUsage: false });
+  });
+
+  it("keeps elapsed time when the agent did not report tokens", () => {
+    const turn = stats(0, 0, 2_000);
+    const v = { transcript: { items: [{ ...turn, stats: { ...turn.stats, usage: null } }], inTurn: false } } as unknown as SessionView;
+    expect(totals(v)).toEqual({ ms: 2000, input: 0, output: 0, hasUsage: false });
   });
 });

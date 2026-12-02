@@ -117,13 +117,19 @@ export function ShortcutSettings({ onError }: { onError: (e: string) => void }) 
           </div>
         );
       })}
-      {/* ⌘1–⌘9 can't be changed */}
+      {/* Tab shortcuts are fixed */}
       <div className="flex h-9 items-center gap-2" title={t("settings.kbFixed")}>
-        <span className="grow">{t("settings.kbFocusPane")}</span>
+        <span className="grow">{t("settings.kbSelectTab")}</span>
         <span className="flex h-7 min-w-28 items-center justify-center gap-1 px-2 text-xs text-muted-foreground">
           <Keys keys={["cmd", "1"]} />
           –
           <Keys keys={["cmd", "9"]} />
+        </span>
+      </div>
+      <div className="flex h-9 items-center gap-2" title={t("settings.kbFixed")}>
+        <span className="grow">{t("settings.kbCloseTab")}</span>
+        <span className="flex h-7 min-w-28 items-center justify-center px-2 text-xs text-muted-foreground">
+          <Keys keys={["cmd", "w"]} />
         </span>
       </div>
       {changed && (
