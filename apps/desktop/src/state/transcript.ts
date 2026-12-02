@@ -393,6 +393,7 @@ export function fromHistory(events: EventRecord[]): Transcript {
   // Between these notes the agent was resending history for session/load; the conversation is already here once
   let replaying = false;
   let loadId: unknown = null;
+  let startedAt = 0;
   for (const e of events) {
     if (e.kind === "note" && (e.payload === REPLAY_BEGIN || e.payload === REPLAY_END)) {
       replaying = e.payload === REPLAY_BEGIN;
@@ -401,7 +402,10 @@ export function fromHistory(events: EventRecord[]): Transcript {
     // The agent stopped (or the app quit, and marked it closed on the next start) in the middle of a turn: that turn
     // will never get its answer, so close it as interrupted rather than leave it looking like it is still generating
     if (e.kind === "status") {
-      if (t.inTurn && (e.payload === "closed" || e.payload === "error")) t = endTurn(t, null, INTERRUPTED, null, e.ts || null);
+      if (t.inTurn && (e.payload === "closed" || e.payload === "error")) {
+        t = endTurn(t, null, INTERRUPTED, null, e.ts || null);
+        startedAt = 0;
+      }
       continue;
     }
     if (e.kind.startsWith("note")) {
@@ -434,6 +438,7 @@ export function fromHistory(events: EventRecord[]): Transcript {
       const blocks = params?.prompt ?? [];
       const prompt = blocks.map((b) => (b.type === undefined || b.type === "text" ? (b.text ?? "") : "")).join("");
       t = beginTurn(t, prompt, previewsOfPrompt(blocks));
+      startedAt = e.ts;
     } else if (inbound && msg.method === "session/update") {
       const params = msg.params as { update?: AcpUpdate } | undefined;
       if (params?.update) t = applyUpdate(t, params.update, e.ts || null);
@@ -441,23 +446,28 @@ export function fromHistory(events: EventRecord[]): Transcript {
       const result = msg.result as { stopReason?: string; usage?: Record<string, number> };
       if (typeof result.stopReason === "string") {
         const u = result.usage;
-        const stats: TurnStats | null = u
-          ? {
-              usage: {
-                input: u.inputTokens ?? 0,
-                output: u.outputTokens ?? 0,
-                cached_read: u.cachedReadTokens ?? 0,
-                cached_write: u.cachedWriteTokens ?? 0,
-                thought: u.thoughtTokens ?? 0,
-                total: u.totalTokens ?? 0,
-              },
-              elapsed_ms: 0,
-              ttft_ms: null,
-              tokens_per_sec: null,
-              estimated: false,
-            }
-          : null;
+        const elapsed = startedAt > 0 ? Math.max(0, e.ts - startedAt) : 0;
+        const stats: TurnStats | null =
+          u || elapsed > 0
+            ? {
+                usage: u
+                  ? {
+                      input: u.inputTokens ?? 0,
+                      output: u.outputTokens ?? 0,
+                      cached_read: u.cachedReadTokens ?? 0,
+                      cached_write: u.cachedWriteTokens ?? 0,
+                      thought: u.thoughtTokens ?? 0,
+                      total: u.totalTokens ?? 0,
+                    }
+                  : null,
+                elapsed_ms: elapsed,
+                ttft_ms: null,
+                tokens_per_sec: null,
+                estimated: false,
+              }
+            : null;
         t = endTurn(t, stats, result.stopReason, null, e.ts || null);
+        startedAt = 0;
       }
     }
   }

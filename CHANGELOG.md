@@ -13,8 +13,17 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Generate a summary of comparison candidates from their diffs and recorded check results, with links to each candidate's original diff.
 - The OpenCode tab shows OpenCode Go's 5-hour, weekly and monthly usage limits through the CLI's Console sign-in.
 
+### Changed
+
+- Plyfold asks before restarting to apply a downloaded update. You can defer the restart and return to it from the sidebar or Settings.
+
+### Removed
+
+- The Motion page in Settings. Plyfold follows the system’s reduced-motion preference.
+
 ### Fixed
 
+- Comparison checks and their results stay with the comparison when you close its tab, so they can still be saved to history when you adopt a candidate. History shows unavailable evidence and the full prompt for multiline tasks.
 - New sessions use the model shown on the start screen. Antigravity holds the first prompt if it cannot switch to that model.
 - The profile name field no longer capitalizes or corrects what you type.
 - The message box no longer makes the conversation jump while you type.

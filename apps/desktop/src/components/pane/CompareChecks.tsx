@@ -1,25 +1,22 @@
 // Verification commands in a comparison: pick or type commands, run them in every candidate's worktree, and show each
 // one's status, duration and output next to the usual numbers (a pass is evidence, not a verdict)
 import { Ban, Check, CircleAlert, Clock, ListChecks, Play, Square, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
-import { notRun, parseCommands, runCheck, type CheckRun } from "@/lib/checks";
+import { parseCommands } from "@/lib/checks";
 import { seconds } from "@/lib/format";
 import type { VerifyResult, RepoSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { stopVerification, useVerification, verifyComparison, type Verification } from "@/state/compareChecks";
 import type { SessionView } from "@/state/store";
 import { Spinner } from "../icons";
 
-export interface CompareChecks {
+export interface CompareChecks extends Verification {
   commands: string[];
   selected: Set<string>;
-  results: Record<string, VerifyResult[]>;
-  /** The command now running in a session */
-  current: Record<string, string>;
-  running: boolean;
   toggle: (command: string) => void;
   add: (text: string) => void;
   remove: (command: string) => void;
@@ -28,16 +25,10 @@ export interface CompareChecks {
 }
 
 /** The repository's verification commands, which of them are picked, and the results of running them per session */
-export function useCompareChecks(repo: string | null, members: SessionView[]): CompareChecks {
+export function useCompareChecks(group: string, repo: string | null, members: SessionView[]): CompareChecks {
   const [settings, setSettings] = useState<RepoSettings | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [results, setResults] = useState<Record<string, VerifyResult[]>>({});
-  const [current, setCurrent] = useState<Record<string, string>>({});
-  const [running, setRunning] = useState(false);
-  const active = useRef(new Map<string, CheckRun>());
-  const interrupted = useRef(false);
-  const membersRef = useRef(members);
-  membersRef.current = members;
+  const verification = useVerification(group);
 
   useEffect(() => {
     if (!inTauri || !repo) return;
@@ -88,52 +79,15 @@ export function useCompareChecks(repo: string | null, members: SessionView[]): C
     });
   };
 
-  const run = () => {
-    const picked = commands.filter((c) => selected.has(c));
-    const sessions = membersRef.current.map((m) => m.record.id);
-    if (picked.length === 0 || sessions.length === 0 || running) return;
-    interrupted.current = false;
-    setRunning(true);
-    setResults({});
-    setCurrent({});
-    // Every candidate runs its commands one after another in its own worktree; candidates run side by side
-    void Promise.all(
-      sessions.map(async (id) => {
-        for (const command of picked) {
-          let result: VerifyResult;
-          if (interrupted.current) {
-            result = notRun(command);
-          } else {
-            setCurrent((c) => ({ ...c, [id]: command }));
-            const job = runCheck(id, command);
-            active.current.set(id, job);
-            result = await job.done;
-            active.current.delete(id);
-          }
-          setResults((r) => ({ ...r, [id]: [...(r[id] ?? []), result] }));
-        }
-        setCurrent((c) => {
-          const next = { ...c };
-          delete next[id];
-          return next;
-        });
-      }),
-    ).finally(() => setRunning(false));
-  };
-  const stop = () => {
-    interrupted.current = true;
-    for (const job of active.current.values()) job.stop();
-  };
-  // Leaving the comparison stops what is running
-  useEffect(
-    () => () => {
-      interrupted.current = true;
-      for (const job of active.current.values()) job.stop();
-    },
-    [],
-  );
+  const run = () =>
+    verifyComparison(
+      group,
+      members.map((m) => m.record.id),
+      commands.filter((c) => selected.has(c)),
+    );
+  const stop = () => stopVerification(group);
 
-  return { commands, selected, results, current, running, toggle, add, remove, run, stop };
+  return { commands, selected, ...verification, toggle, add, remove, run, stop };
 }
 
 export function ChecksBar({ checks, busy }: { checks: CompareChecks; busy: boolean }) {

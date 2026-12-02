@@ -663,7 +663,6 @@ export function Transcript({
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   // Output arrived while scrolled up (shown as a dot on the button)
   const [unseen, setUnseen] = useState(false);
-  // Follows Settings → Reduce motion as well as macOS (through MotionConfig)
   const reduced = !!useReducedMotionConfig();
   const onScroll = () => {
     const el = scroller.current;

@@ -208,7 +208,6 @@ export interface AppSettings {
   /** Size of the whole UI in percent */
   ui_scale: number;
   /** "system" follows macOS Reduce motion */
-  reduce_motion: "system" | "reduce";
   /** Show the agent's thinking expanded */
   thoughts_expanded: boolean;
   /** Reopen the sessions that were in panes when the app quit */
@@ -465,11 +464,13 @@ export interface ComparisonRun {
   elapsed_ms: number;
   input_tokens: number;
   output_tokens: number;
+  tokens_available?: boolean;
   cost_amount: number | null;
   cost_currency: string | null;
   files: number;
   added: number;
   removed: number;
+  diff_available?: boolean;
   /** How the verification commands went in this run's worktree (empty when none were run) */
   checks: VerifyResult[];
 }

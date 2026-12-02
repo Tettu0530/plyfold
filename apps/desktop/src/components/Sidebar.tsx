@@ -14,7 +14,7 @@ import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
 import { keysOf } from "@/lib/keymap";
 import { useBindings } from "@/state/keys";
-import { installUpdate, useUpdate } from "@/state/update";
+import { downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 /** Group key for everyday conversations (no repository name can contain a NUL) */
@@ -331,22 +331,24 @@ function SidebarResizer() {
   );
 }
 
-/** A newer version: one click downloads it, installs it and restarts (shown only when there is one) */
+/** Download an available update or return to the restart prompt. */
 function UpdateRow() {
   const t = useT();
   const state = useUpdate((s) => s.state);
-  if (state.kind !== "available" && state.kind !== "downloading") return null;
+  if (state.kind !== "available" && state.kind !== "downloading" && state.kind !== "downloaded") return null;
   const percent = state.kind === "downloading" && state.total ? Math.min(100, Math.round((state.done / state.total) * 100)) : null;
   return (
     <button
       type="button"
       disabled={state.kind === "downloading"}
-      onClick={() => void installUpdate()}
+      onClick={() => (state.kind === "downloaded" ? showUpdatePrompt(true) : void downloadUpdate())}
       className="flex h-7 items-center gap-2 rounded-lg px-2 text-foreground hover:bg-accent disabled:hover:bg-transparent"
     >
       {state.kind === "downloading" ? <Spinner className="size-4" /> : <CircleArrowUp className="size-4" aria-hidden />}
       <span className="grow truncate text-left">
-        {state.kind === "downloading" ? t("sidebar.updating", { version: state.version }) : t("sidebar.updateAvailable", { version: state.version })}
+        {t(state.kind === "downloading" ? "settings.updateDownloading" : state.kind === "downloaded" ? "settings.updateReady" : "sidebar.updateAvailable", {
+          version: state.version,
+        })}
       </span>
       {percent !== null && <span className="font-mono text-xs text-muted-foreground tabular">{percent}%</span>}
     </button>

@@ -12,7 +12,6 @@ import {
   Keyboard,
   MessagesSquare,
   SlidersHorizontal,
-  Sparkles,
   Plug,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -28,7 +27,7 @@ import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
 import { SharedMcp } from "./SharedMcp";
-import { checkForUpdate, installUpdate, useUpdate } from "@/state/update";
+import { checkForUpdate, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo } from "./icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SCALES } from "@/lib/scale";
@@ -56,7 +55,6 @@ const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "repos", label: "settings.sectionRepos", Icon: FolderGit2 },
   { id: "mcp", label: "settings.sectionMcp", Icon: Plug },
   { id: "storage", label: "settings.sectionStorage", Icon: HardDrive },
-  { id: "motion", label: "settings.sectionMotion", Icon: Sparkles },
 ];
 
 /** Settings screen. Expands out of the sidebar's Settings item. Changes are saved immediately */
@@ -107,7 +105,7 @@ export function SettingsView() {
       .then(setPaths)
       .catch(() => setPaths(null));
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape" && !e.defaultPrevented) close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -346,23 +344,6 @@ export function SettingsView() {
                 <p className="text-xs leading-relaxed text-muted-foreground">{t("settings.keychainNote")}</p>
               </Section>
 
-              <Section id="motion" title={t("settings.sectionMotion")}>
-                <Row
-                  label={t("settings.reduceMotion")}
-                  detail={settings.reduce_motion === "reduce" ? t("settings.reduceMotionDetailOn") : t("settings.reduceMotionDetailSystem")}
-                >
-                  <Segmented<"system" | "reduce">
-                    label={t("settings.reduceMotion")}
-                    value={settings.reduce_motion ?? "system"}
-                    onChange={(v) => change({ reduce_motion: v })}
-                    options={[
-                      { value: "system", label: <span className="px-2">{t("settings.reduceSystem")}</span> },
-                      { value: "reduce", label: <span className="px-2">{t("settings.reduceAlways")}</span> },
-                    ]}
-                  />
-                </Row>
-              </Section>
-
               {error && <p className="text-xs whitespace-pre-wrap text-error">{t("settings.saveFailed", { error })}</p>}
             </div>
           </CurrentSection.Provider>
@@ -549,34 +530,48 @@ function UpdateCheck() {
   const t = useT();
   const state = useUpdate((s) => s.state);
   if (!inTauri) return null;
-  const detail = import.meta.env.DEV
-    ? t("settings.updateDev")
-    : state.kind === "checking"
-      ? t("settings.updateChecking")
-      : state.kind === "current"
-        ? t("settings.updateCurrent")
-        : state.kind === "available"
-          ? t("settings.updateFound", { version: state.version })
-          : state.kind === "downloading"
-            ? t("settings.updateDownloading", { version: state.version })
-            : state.kind === "error"
-              ? t("settings.updateError", { error: state.message })
-              : t("settings.updateDetail");
+  let detail: string;
+  switch (state.kind) {
+    case "checking":
+      detail = t("settings.updateChecking");
+      break;
+    case "current":
+      detail = t("settings.updateCurrent");
+      break;
+    case "available":
+      detail = state.error ? t("settings.updateDownloadError", { error: state.error }) : t("settings.updateFound", { version: state.version });
+      break;
+    case "downloading":
+      detail = t("settings.updateDownloading", { version: state.version });
+      break;
+    case "downloaded":
+      detail = t("settings.updateReady", { version: state.version });
+      break;
+    case "installing":
+      detail = t("settings.updateInstalling");
+      break;
+    case "error":
+      detail = t("settings.updateError", { error: state.message });
+      break;
+    default:
+      detail = t(import.meta.env.DEV ? "settings.updateDev" : "settings.updateDetail");
+  }
+  const canProceed = state.kind === "available" || state.kind === "downloaded";
   return (
     <Row label={t("settings.update")} detail={detail}>
-      {state.kind === "available" ? (
+      {canProceed ? (
         <button
           type="button"
-          onClick={() => void installUpdate()}
+          onClick={() => (state.kind === "downloaded" ? showUpdatePrompt(true) : void downloadUpdate())}
           className="flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-primary-foreground hover:bg-primary/90"
         >
           <CircleArrowUp className="size-3.5" aria-hidden />
-          {t("settings.updateInstall")}
+          {t(state.kind === "downloaded" ? "settings.updateRestart" : "settings.updateDownload")}
         </button>
       ) : (
         <button
           type="button"
-          disabled={import.meta.env.DEV || state.kind === "checking" || state.kind === "downloading"}
+          disabled={import.meta.env.DEV || state.kind === "checking" || state.kind === "downloading" || state.kind === "installing"}
           onClick={() => void checkForUpdate()}
           className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent disabled:opacity-50 disabled:hover:bg-transparent"
         >

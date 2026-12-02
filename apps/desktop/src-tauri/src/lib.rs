@@ -71,8 +71,6 @@ struct AppSettings {
     keybindings: std::collections::BTreeMap<String, String>,
     /// Size of the whole UI in percent (webview zoom)
     ui_scale: u32,
-    /// "system" (follow macOS Reduce motion) / "reduce" (always reduce)
-    reduce_motion: String,
     /// Show the agent's thinking expanded instead of collapsed
     thoughts_expanded: bool,
     /// Reopen the sessions that were in panes when the app quit
@@ -103,7 +101,6 @@ impl Default for AppSettings {
             notify_permission: true,
             keybindings: Default::default(),
             ui_scale: 100,
-            reduce_motion: "system".into(),
             thoughts_expanded: false,
             restore_panes: true,
             default_profile: String::new(),
@@ -208,8 +205,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
             "显示大小须在 80% 到 150% 之间"
         ));
     }
-    if !["system", "reduce"].contains(&settings.reduce_motion.as_str())
-        || settings.default_profile.len() > 128
+    if settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
         || !(1..=8).contains(&settings.max_parallel)

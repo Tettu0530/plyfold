@@ -200,11 +200,6 @@ function applyScale(percent: number | undefined) {
   }
 }
 
-/** "Reduce motion" in Settings: CSS reads the class (Motion reads the setting through MotionConfig) */
-function applyMotion(setting: AppSettings["reduce_motion"] | undefined) {
-  document.documentElement.classList.toggle("reduce-motion", setting === "reduce");
-}
-
 /** Set the UI language and tell the engine to use it too (for error and notice text) */
 function applyLang(setting: AppSettings["language"] | undefined) {
   const lang = resolveLang(setting);
@@ -842,7 +837,6 @@ export const useStore = create<State>((set, get) => ({
     notify_permission: true,
     keybindings: {},
     ui_scale: 100,
-    reduce_motion: "system",
     thoughts_expanded: false,
     restore_panes: true,
     default_profile: "",
@@ -917,7 +911,6 @@ export const useStore = create<State>((set, get) => ({
     const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
     applyLang(sv.settings.language);
     applyScale(sv.settings.ui_scale);
-    applyMotion(sv.settings.reduce_motion);
     set({ profiles, sessions, settings: sv.settings, ready: true, ...(layout ? { ...layout, paneCount: leaves(layout.layout).length } : {}) });
     void get().loadRepoNames();
     void api.scheduledResumes().then(
@@ -1171,13 +1164,11 @@ export const useStore = create<State>((set, get) => ({
     set({ settings: next });
     if (patch.language) applyLang(next.language);
     if (patch.ui_scale) applyScale(next.ui_scale);
-    if (patch.reduce_motion) applyMotion(next.reduce_motion);
     try {
       await api.saveSettings(next);
     } catch (e) {
       set({ settings: prev });
       if (patch.ui_scale) applyScale(prev.ui_scale);
-      if (patch.reduce_motion) applyMotion(prev.reduce_motion);
       throw e;
     }
   },

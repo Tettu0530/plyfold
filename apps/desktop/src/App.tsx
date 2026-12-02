@@ -10,6 +10,8 @@ import { ProfilesView } from "./components/ProfilesView";
 import { Notifications } from "./components/Notifications";
 import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { SettingsView } from "./components/SettingsView";
+import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
+import { updatePromptIsOpen, useUpdate } from "./state/update";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { tabDomId } from "./components/pane/PaneTabs";
 import { SearchCard } from "./components/SearchCard";
@@ -35,6 +37,7 @@ function useShortcuts() {
   useEffect(() => {
     const nativeTabShortcuts = isMac && inTauri;
     const tabShortcut = (index: number | null) => {
+      if (updatePromptIsOpen(useUpdate.getState().state)) return;
       const s = useStore.getState();
       const slot = s.focusedPane;
       if (index === null) {
@@ -52,6 +55,7 @@ function useShortcuts() {
     // Native menu accelerators also work when a browser or artifact has keyboard focus.
     const shortcutListener = nativeTabShortcuts ? listen<number | null>("pane-tab-shortcut", ({ payload }) => tabShortcut(payload)) : undefined;
     const onKey = (e: KeyboardEvent) => {
+      if (updatePromptIsOpen(useUpdate.getState().state)) return;
       const combo = comboOf(e);
       if (combo === "cmd+w" || (combo && /^cmd\+[1-9]$/.test(combo))) {
         e.preventDefault();
@@ -127,8 +131,6 @@ export default function App() {
   const t = useT();
   const init = useStore((s) => s.init);
   const sidebarOpen = useStore((s) => s.sidebarOpen);
-  // Settings → Reduce motion: "system" follows macOS
-  const reduceMotion = useStore((s) => s.settings.reduce_motion);
   const toggleSidebar = useStore((s) => s.toggleSidebar);
   const sidebarWidth = useStore((s) => s.sidebarWidth);
   const focusedRepo = useStore((s) => {
@@ -155,7 +157,7 @@ export default function App() {
   }, [init]);
 
   return (
-    <MotionConfig reducedMotion={reduceMotion === "reduce" ? "always" : "user"}>
+    <MotionConfig reducedMotion="user">
       <TooltipProvider>
         <div className="flex h-full flex-col">
           {/* On macOS the window's traffic lights sit over the header's left end (not in full screen, where they are
@@ -206,6 +208,7 @@ export default function App() {
         <SearchCard />
         <ImagePreview />
         <DragLayer />
+        <UpdateRestartDialog />
       </TooltipProvider>
     </MotionConfig>
   );

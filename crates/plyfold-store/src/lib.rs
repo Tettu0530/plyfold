@@ -667,11 +667,16 @@ pub struct ComparisonRun {
     pub elapsed_ms: i64,
     pub input_tokens: i64,
     pub output_tokens: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens_available: Option<bool>,
     pub cost_amount: Option<f64>,
     pub cost_currency: Option<String>,
     pub files: i64,
     pub added: i64,
     pub removed: i64,
+    /// None for older records, which kept counts without recording whether the diff could be read
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff_available: Option<bool>,
     /// How the verification commands went in this run's worktree (empty when none were run)
     pub checks: Vec<CheckRecord>,
 }
@@ -934,13 +939,24 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let check =
             CheckRecord { command: "npm test".into(), status: "failed".into(), exit_code: Some(1), duration_ms: 1200, output: "boom".into(), truncated: false };
-        let run = ComparisonRun { session_id: "a".into(), checks: vec![check.clone()], ..Default::default() };
+        let run = ComparisonRun {
+            session_id: "a".into(),
+            tokens_available: Some(false),
+            diff_available: Some(false),
+            checks: vec![check.clone()],
+            ..Default::default()
+        };
         let rec = ComparisonRecord { run_group: "g".into(), title: "t".into(), runs: vec![run], ..Default::default() };
         store.save_comparison(&rec).unwrap();
-        assert_eq!(store.list_comparisons(None, 10).unwrap()[0].runs[0].checks, vec![check]);
+        let saved = &store.list_comparisons(None, 10).unwrap()[0].runs[0];
+        assert_eq!(saved.checks, vec![check]);
+        assert_eq!(saved.diff_available, Some(false));
+        assert_eq!(saved.tokens_available, Some(false));
         // A run recorded before verification existed has no `checks`
         let old: ComparisonRun = serde_json::from_str(r#"{"session_id":"b","profile":"p"}"#).unwrap();
         assert!(old.checks.is_empty());
+        assert_eq!(old.diff_available, None);
+        assert_eq!(old.tokens_available, None);
     }
 
     #[test]

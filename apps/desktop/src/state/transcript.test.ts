@@ -163,7 +163,7 @@ describe("transcript", () => {
     const ev = (id: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
       id,
       session_id: "s",
-      ts: 0,
+      ts: id * 1_000,
       kind,
       payload: typeof payload === "string" ? payload : JSON.stringify(payload),
     });
@@ -184,7 +184,7 @@ describe("transcript", () => {
     const t = fromHistory(events);
     expect(t.items.map((i) => i.kind)).toEqual(["user", "agent", "stats", "notice", "user"]);
     const stats = t.items[2];
-    if (stats.kind === "stats") expect(stats.stats?.usage?.input).toBe(100);
+    expect(stats).toMatchObject({ kind: "stats", stats: { elapsed_ms: 3_000, usage: { input: 100 } } });
   });
 
   it("rebuilds a forked conversation from the copied frames", () => {
