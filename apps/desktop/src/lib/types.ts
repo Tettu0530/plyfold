@@ -485,6 +485,18 @@ export interface VerifyResult {
   truncated: boolean;
 }
 
+export interface ComparisonSummary {
+  session_id: string;
+  candidates: {
+    session_id: string;
+    profile: string;
+    branch: string | null;
+    diff: "full" | "partial" | "unavailable";
+    failed: boolean;
+    has_checks: boolean;
+  }[];
+}
+
 /** A comparison once one of its runs was taken (kept in the database, apart from the sessions) */
 export interface ComparisonRecord {
   run_group: string;

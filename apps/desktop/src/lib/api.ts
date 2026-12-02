@@ -10,6 +10,7 @@ import type {
   CheckResult,
   DailyLimit,
   ComparisonRecord,
+  ComparisonSummary,
   ComparisonFilter,
   ComparisonHistoryPage,
   CliSession,
@@ -73,6 +74,8 @@ export const api = {
   deleteComparison: (runGroup: string) => invoke<void>("delete_comparison", { runGroup }),
   compareVerdict: (group: string, profile: string, instruction: string, facts: [string, string][]) =>
     invoke<string>("compare_verdict", { group, profile, instruction, facts }),
+  compareSummary: (group: string, profile: string, instruction: string, checks: Record<string, [string, string][]>) =>
+    invoke<ComparisonSummary>("compare_summary", { group, profile, instruction, checks }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<void>("delete_session", { id, removeWorktree }),

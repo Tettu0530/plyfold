@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - The menu beside the pane tab bar's `+` opens a session, shell, browser or artifact library.
 - Right-click a tab to close it, the other tabs, or all tabs in its pane. Command+1 through Command+9 switch tabs in the focused pane, and Command+W closes the active tab.
 - The header shows subscription usage limits in agent tabs for profiles with open session tabs. Usage is also available in Profiles. Codex and Claude Code support CLI sign-ins, and Antigravity supports the default CLI sign-in.
+- Generate a summary of comparison candidates from their diffs and recorded check results, with links to each candidate's original diff.
 - The OpenCode tab shows OpenCode Go's 5-hour, weekly and monthly usage limits through the CLI's Console sign-in.
 
 ### Fixed

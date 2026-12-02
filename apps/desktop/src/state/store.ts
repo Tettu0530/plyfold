@@ -18,6 +18,7 @@ import type {
   AppSettings,
   ApprovalMode,
   Category,
+  ComparisonSummary,
   SessionStatus,
   EngineEvent,
   ProfileSummary,
@@ -170,10 +171,11 @@ export interface ArtifactPage {
 
 /** A pane listing the files a session read or edited, with the picked one's contents ("files:<session id>") */ const LAST_REPO_KEY = "plyfold.lastRepo";
 const VERDICTS_KEY = "plyfold.verdicts";
-function readVerdicts(): Record<string, string> {
+const SUMMARIES_KEY = "plyfold.comparisonSummaries";
+function readComparisonSessions<T>(key: string): Record<string, T> {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(VERDICTS_KEY) ?? "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : {};
+    const v: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {};
   } catch {
     return {};
   }
@@ -344,6 +346,8 @@ interface State extends PaneTabs {
   /** The session that judged a comparison, by run group (kept on this machine, so the answer is found again) */
   verdicts: Record<string, string>;
   setVerdict: (group: string, session: string) => void;
+  comparisonSummaries: Record<string, ComparisonSummary>;
+  setComparisonSummary: (group: string, summary: ComparisonSummary) => void;
   /** Open a web page in a pane (a free one, or one more pane) */
   openPreview: (url: string, anchor: string) => void;
   setPreviewUrl: (id: string, url: string) => void;
@@ -691,7 +695,18 @@ export const useStore = create<State>((set, get) => ({
   drafts: {},
   previews: {},
   artifacts: {},
-  verdicts: readVerdicts(),
+  verdicts: readComparisonSessions(VERDICTS_KEY),
+  comparisonSummaries: readComparisonSessions(SUMMARIES_KEY),
+  setComparisonSummary: (group, summary) =>
+    set((s) => {
+      const comparisonSummaries = { ...s.comparisonSummaries, [group]: summary };
+      try {
+        localStorage.setItem(SUMMARIES_KEY, JSON.stringify(comparisonSummaries));
+      } catch {
+        // Still available for this app run.
+      }
+      return { comparisonSummaries };
+    }),
   setVerdict: (group, session) =>
     set((s) => {
       const verdicts = { ...s.verdicts, [group]: session };
@@ -1796,7 +1811,7 @@ async function runTask(queued: QueuedTask) {
 /** For a stopped session, load the conversation from the log, and fetch config options if missing */
 const sessionLoads = new Map<string, Promise<void>>();
 
-function loadSession(id: string): Promise<void> {
+export function loadSession(id: string): Promise<void> {
   const pending = sessionLoads.get(id);
   if (pending) return pending;
   const load = readSession(id).finally(() => sessionLoads.delete(id));

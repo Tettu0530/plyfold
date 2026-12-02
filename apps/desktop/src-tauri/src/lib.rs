@@ -498,6 +498,17 @@ async fn compare_verdict(state: State<'_, AppState>, group: String, profile: Str
     state.engine.compare_verdict(&group, &profile, &instruction, &facts).await.map_err(err)
 }
 
+#[tauri::command]
+async fn compare_summary(
+    state: State<'_, AppState>,
+    group: String,
+    profile: String,
+    instruction: String,
+    checks: std::collections::HashMap<String, Vec<(String, String)>>,
+) -> CmdResult<plyfold_core::compare_summary::ComparisonSummary> {
+    state.engine.compare_summary(&group, &profile, &instruction, &checks).await.map_err(err)
+}
+
 /// Keep the record of a comparison once a run was taken (its runs' numbers are copied, so they outlive the sessions)
 #[tauri::command]
 fn record_comparison(state: State<'_, AppState>, record: plyfold_store::ComparisonRecord) -> CmdResult<()> {
@@ -1225,6 +1236,7 @@ pub fn run() {
             close_side_chat,
             list_cli_sessions,
             compare_verdict,
+            compare_summary,
             record_comparison,
             comparison_history,
             set_comparison_reason,

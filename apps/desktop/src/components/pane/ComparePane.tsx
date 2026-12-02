@@ -14,6 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon } from "../icons";
 import { CheckResults, ChecksBar, useCompareChecks } from "./CompareChecks";
 import { ComparisonHistory, runName } from "./ComparisonHistory";
+import { CompareAction as Action } from "./CompareAction";
+import { CompareSummary } from "./CompareSummary";
 import { Textarea } from "@/components/ui/textarea";
 
 const BUSY = new Set(["starting", "working", "awaiting_permission", "stalled"]);
@@ -182,6 +184,15 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
       <div className="flex min-h-0 grow flex-col gap-2 overflow-y-auto p-3">
         {historyOnly && <ComparisonHistory />}
         {!historyOnly && members.length === 0 && <p className="p-1 text-xs text-muted-foreground">{t("compare.empty")}</p>}
+        {!historyOnly && (
+          <CompareSummary
+            key={group}
+            group={group}
+            members={members}
+            checks={checks.results}
+            blocked={merging || checks.running || members.some((m) => BUSY.has(m.record.status))}
+          />
+        )}
         {members.length >= 2 && (
           <VerdictBar
             group={group}
@@ -472,37 +483,5 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="m-0 truncate font-mono tabular">{children}</dd>
     </div>
-  );
-}
-
-function Action({
-  icon,
-  onClick,
-  disabled,
-  primary,
-  title,
-  children,
-}: {
-  icon?: React.ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  primary?: boolean;
-  title?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      className={cn(
-        "flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs disabled:pointer-events-none disabled:opacity-40",
-        primary ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border border-input hover:bg-accent",
-      )}
-    >
-      {icon}
-      {children}
-    </button>
   );
 }

@@ -24,6 +24,7 @@ pub use plyfold_store::SessionStatus as Status;
 
 pub mod attach;
 pub mod check;
+pub mod compare_summary;
 pub use attach::Attachment;
 pub use elicitation::FormAnswer;
 mod daily_limits;
@@ -793,9 +794,26 @@ impl Engine {
     }
 
     pub async fn start_chat_with_created(&self, profile: &str, title: &str, created: impl FnOnce(&SessionRecord) + Send) -> Result<SessionRecord, CoreError> {
+        self.start_chat_session(profile, title, false, created).await
+    }
+
+    async fn start_chat_session(
+        &self,
+        profile: &str,
+        title: &str,
+        review: bool,
+        created: impl FnOnce(&SessionRecord) + Send,
+    ) -> Result<SessionRecord, CoreError> {
         let inner = &self.inner;
         let agent = inner.config.read().unwrap().profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
-        let rec = inner.store.create_session(NewSession { title: title.to_string(), profile: profile.to_string(), agent, chat: true, ..Default::default() })?;
+        let rec = inner.store.create_session(NewSession {
+            title: title.to_string(),
+            profile: profile.to_string(),
+            agent,
+            chat: true,
+            review,
+            ..Default::default()
+        })?;
         let dir = self.chat_dir(&rec.id);
         if let Err(e) = std::fs::create_dir_all(&dir) {
             inner.store.delete_session(&rec.id)?;
@@ -809,7 +827,7 @@ impl Engine {
         // A mode in which the agent asks before acting (so Plyfold's policy answers) or only reads, rather than one that
         // acts on its own (Claude Code's auto, for example)
         let info = self.session_info(&rec.id);
-        match info.as_ref().and_then(chat_mode) {
+        match info.as_ref().and_then(|info| review.then(|| read_only_mode(info)).flatten().or_else(|| chat_mode(info))) {
             Some(mode) => {
                 let _ = self.set_category(&rec.id, Category::Mode, &mode).await;
             }
