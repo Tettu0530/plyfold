@@ -1,0 +1,84 @@
+// How the sidebar lists sessions: a pinned section on top (across repositories), then one group per repository.
+// Pure functions, so the order can be tested without the UI.
+import type { SessionRecord } from "@/lib/types";
+
+/** Group key for everyday conversations (no repository path can contain a NUL) */
+export const CHAT_GROUP = "\0chat";
+/** Zone name of the pinned section (group zones are `group:<key>`) */
+export const PINNED_ZONE = "pinned";
+
+export type SidebarSort = "recent" | "manual";
+
+export const groupKeyOf = (r: SessionRecord) => (r.chat ? CHAT_GROUP : (r.repo_path ?? ""));
+export const zoneOfGroup = (key: string) => `group:${key}`;
+
+/** Smaller ranks first; sessions without a rank come after those with one */
+const byRank = (a: SessionRecord, b: SessionRecord) => {
+  if (a.sort_rank != null && b.sort_rank != null) return a.sort_rank - b.sort_rank;
+  return (a.sort_rank == null ? 1 : 0) - (b.sort_rank == null ? 1 : 0);
+};
+const byRecent = (a: SessionRecord, b: SessionRecord) => b.updated_at - a.updated_at;
+
+/** The pinned sessions in the order they were placed (the most recent pin first among those never placed) */
+export function pinnedOf(records: SessionRecord[]): SessionRecord[] {
+  return records.filter((r) => r.pinned_at != null).sort((a, b) => byRank(a, b) || (b.pinned_at ?? 0) - (a.pinned_at ?? 0));
+}
+
+/**
+ * The unpinned sessions by group. Within a group, "recent" puts the latest activity first. "manual" puts the sessions
+ * never placed by hand first (a new session shows at the top), then the placed ones in their order.
+ */
+export function groupsOf(records: SessionRecord[], sort: SidebarSort, savedOrder: string[] = []): [string, SessionRecord[]][] {
+  const byGroup = new Map<string, SessionRecord[]>();
+  for (const r of [...records].filter((r) => r.pinned_at == null).sort(byRecent)) {
+    const key = groupKeyOf(r);
+    byGroup.set(key, [...(byGroup.get(key) ?? []), r]);
+  }
+  if (sort === "manual") {
+    for (const [key, list] of byGroup) {
+      // Array sort is stable: the unplaced keep their recent order
+      byGroup.set(
+        key,
+        [...list].sort((a, b) => (a.sort_rank == null ? 0 : 1) - (b.sort_rank == null ? 0 : 1) || byRank(a, b)),
+      );
+    }
+  }
+  return orderGroups([...byGroup.keys()], savedOrder).map((key) => [key, byGroup.get(key)!]);
+}
+
+/** Groups the user placed come first in that order; the rest follow in the order given (latest activity first) */
+export function orderGroups(keys: string[], saved: string[]): string[] {
+  const present = new Set(keys);
+  const placed = saved.filter((k, i) => present.has(k) && saved.indexOf(k) === i);
+  return [...placed, ...keys.filter((k) => !placed.includes(k))];
+}
+
+/** One session's new state after a drop */
+export interface Arrangement {
+  id: string;
+  pinned: boolean;
+  rank: number | null;
+}
+
+/**
+ * Put `moved` at `index` among `others` (the ids already in the zone, without it) and give the whole zone ranks
+ * 0, 1, 2…, so the order holds even where some sessions had no rank. Returns only what changed.
+ */
+export function placeIn(others: SessionRecord[], moved: SessionRecord, index: number, pinned: boolean): Arrangement[] {
+  const order = [...others];
+  order.splice(Math.max(0, Math.min(index, order.length)), 0, moved);
+  const out: Arrangement[] = [];
+  order.forEach((r, rank) => {
+    const wasPinned = r.pinned_at != null;
+    const isMoved = r.id === moved.id;
+    if (isMoved ? r.sort_rank !== rank || wasPinned !== pinned : r.sort_rank !== rank) out.push({ id: r.id, pinned: isMoved ? pinned : wasPinned, rank });
+  });
+  return out;
+}
+
+/** The group order after dragging `key` to `index` among the other groups */
+export function placeGroup(keys: string[], key: string, index: number): string[] {
+  const others = keys.filter((k) => k !== key);
+  others.splice(Math.max(0, Math.min(index, others.length)), 0, key);
+  return others;
+}

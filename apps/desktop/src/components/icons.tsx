@@ -15,7 +15,7 @@ import {
   Repeat,
   Shield,
   ShieldOff,
-  Square,
+  PowerOff,
   SquareStop,
   SquareTerminal,
   type LucideIcon,
@@ -160,7 +160,7 @@ export const STATUS: Record<SessionStatus, StatusMeta> = {
   stalled: statusMeta("status.stalled", { Icon: Hourglass, color: "text-stalled" }),
   error: statusMeta("status.error", { Icon: CircleX, color: "text-error" }),
   idle: statusMeta("status.idle", { Icon: Circle, color: "text-muted-foreground" }),
-  closed: statusMeta("status.closed", { Icon: Square, color: "text-muted-foreground" }),
+  closed: statusMeta("status.closed", { Icon: PowerOff, color: "text-muted-foreground" }),
 };
 
 /** A conversation is answering rather than working (the same state, said the way a chat would) */

@@ -22,4 +22,10 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunTitle: "用另一个配置文件在新 worktree 中运行与「{title}」相同的指令，并并排比较",
   rerunModelTitle: "为「{profile}」选择模型",
   rerunDefaultModel: "默认模型",
+  pin: "固定到顶部",
+  unpin: "取消固定",
+  handOverConfirm: "将「{title}」交接给「{target}」？当前智能体会先写交接说明再停止。",
+  rerunConfirm: "用「{target}」在新 worktree 中运行与「{title}」相同的指令？",
+  handOverRun: "交接",
+  rerunRun: "再运行",
 };

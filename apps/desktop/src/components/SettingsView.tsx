@@ -201,6 +201,20 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
+                <Row
+                  label={t("settings.sidebarSort")}
+                  detail={settings.sidebar_sort === "manual" ? t("settings.sidebarSortManualDetail") : t("settings.sidebarSortRecentDetail")}
+                >
+                  <Segmented<"recent" | "manual">
+                    label={t("settings.sidebarSort")}
+                    value={settings.sidebar_sort ?? "recent"}
+                    onChange={(v) => change({ sidebar_sort: v })}
+                    options={[
+                      { value: "recent", label: <span className="px-2">{t("settings.sidebarSortRecent")}</span> },
+                      { value: "manual", label: <span className="px-2">{t("settings.sidebarSortManual")}</span> },
+                    ]}
+                  />
+                </Row>
                 <Row label={t("settings.uiScale")} detail={t("settings.uiScaleDetail")}>
                   <Segmented<number>
                     label={t("settings.uiScale")}

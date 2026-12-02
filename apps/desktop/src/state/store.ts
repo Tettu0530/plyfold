@@ -512,6 +512,8 @@ interface State extends PaneTabs {
   /** Move to the trash: stops the agent and closes its panes; the record and worktree stay */
   trashSession: (id: string) => Promise<void>;
   restoreSession: (id: string) => Promise<void>;
+  /** Pin, unpin and place sessions in the sidebar (each entry says whether it is pinned and its rank; null leaves it unplaced) */
+  arrangeSessions: (updates: { id: string; pinned: boolean; rank: number | null }[]) => Promise<void>;
   emptyTrash: (removeWorktree: boolean) => Promise<void>;
 }
 
@@ -1707,6 +1709,15 @@ export const useStore = create<State>((set, get) => ({
       if (slot !== undefined) get().closeTab(slot, pane);
     }
     set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: rec } } } : s));
+  },
+
+  arrangeSessions: async (updates) => {
+    const records = await Promise.all(updates.map((u) => api.arrangeSession(u.id, u.pinned, u.rank)));
+    set((s) => {
+      const sessions = { ...s.sessions };
+      for (const rec of records) if (sessions[rec.id]) sessions[rec.id] = { ...sessions[rec.id], record: rec };
+      return { sessions };
+    });
   },
 
   restoreSession: async (id) => {

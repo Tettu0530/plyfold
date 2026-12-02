@@ -30,4 +30,5 @@ export const sidebar: Record<keyof typeof source, string> = {
   startNow: "立即开始「{title}」",
   cancelTask: "从队列中移除「{title}」",
   taskFailed: "无法开始：{error}",
+  pinned: "已固定",
 };

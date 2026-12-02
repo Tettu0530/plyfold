@@ -28,4 +28,5 @@ export const sidebar = {
   startNow: "「{title}」をすぐに開始",
   cancelTask: "「{title}」をキューから削除",
   taskFailed: "開始できませんでした: {error}",
+  pinned: "固定",
 } satisfies Record<string, string>;
