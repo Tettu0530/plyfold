@@ -708,7 +708,7 @@ describe("dedicated artifact panes", () => {
     useStore.getState().applyArtifactEvent({ kind: "turn_started", session: "s-art", text: "Refine slide 2" });
     const started = useStore.getState().sessions["s-art"];
     expect(started.transcript.inTurn).toBe(true);
-    expect(started.transcript.items.at(-1)).toEqual({ kind: "user", text: "Refine slide 2" });
+    expect(started.transcript.items.at(-1)).toMatchObject({ kind: "user", text: "Refine slide 2" });
 
     // While inTurn, enqueue_prompt appends to the session queue without sending immediately
     useStore.getState().applyArtifactEvent({ kind: "enqueue_prompt", session: "s-art", text: "Add speaker notes" });

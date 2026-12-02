@@ -22,7 +22,7 @@ import {
 import { useReducedMotionConfig } from "motion/react";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { useT, contentLang } from "@/i18n";
+import { currentLang, useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
 import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
@@ -72,26 +72,42 @@ function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice" }> })
   );
 }
 
-/** A divider between turns that are hours apart, like the time stamps in a chat app */
-const GAP_MS = 3 * 60 * 60 * 1000;
+/** Local calendar day of a time, as a number that changes at midnight */
+const dayOf = (ms: number) => {
+  const d = new Date(ms);
+  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+};
 
+/** Today and yesterday by name, else the date (with the year when it is not this one) */
+function dayLabel(ms: number): string {
+  const lang = currentLang();
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days === 0 || days === 1) return new Intl.RelativeTimeFormat(lang, { numeric: "auto" }).format(-days, "day");
+  const sameYear = new Date(ms).getFullYear() === new Date().getFullYear();
+  return new Date(ms).toLocaleDateString(lang, { ...(sameYear ? {} : { year: "numeric" }), month: "long", day: "numeric", weekday: "short" });
+}
+
+/** A divider where the day changes, like the date stamps in a chat app */
 function TimeDivider({ at }: { at: number }) {
   return (
     <div className="flex items-center gap-3 py-1 text-xs text-muted-foreground">
       <span className="h-px grow bg-border" />
-      <time dateTime={new Date(at).toISOString()} className="font-mono tabular">
-        {clock(at)}
-      </time>
+      <time dateTime={new Date(at).toISOString()}>{dayLabel(at)}</time>
       <span className="h-px grow bg-border" />
     </div>
   );
 }
 
-/** One line right under a turn (tok/s, input, output, cost, time) */
-function clock(ms: number): string {
-  const d = new Date(ms);
-  const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return d.toDateString() === new Date().toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+/** A time of day (24-hour, no seconds) */
+const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(currentLang(), { hour: "2-digit", minute: "2-digit", hour12: false });
+const fullTime = (ms: number) => new Date(ms).toLocaleString(currentLang(), { dateStyle: "medium", timeStyle: "medium" });
+
+function SentAt({ at }: { at: number }) {
+  return (
+    <time dateTime={new Date(at).toISOString()} title={fullTime(at)} className="shrink-0 pb-1.5 font-mono text-xs text-muted-foreground tabular">
+      {hhmm(at)}
+    </time>
+  );
 }
 
 /**
@@ -110,9 +126,12 @@ export function TurnStatsRow({
   stopReason,
   actions,
   showMissingRate = false,
+  endedAt,
 }: {
   stats: TurnStats | null;
   showMissingRate?: boolean;
+  /** When the turn ended (ms): shown at the left, before the buttons, without an icon, so it reads apart from the time taken */
+  endedAt?: number | null;
   cost?: string;
   error?: string | null;
   stopReason?: string | null;
@@ -124,6 +143,11 @@ export function TurnStatsRow({
   return (
     // The answer's buttons on the left, the numbers on the right
     <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground tabular">
+      {endedAt ? (
+        <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)}>
+          {hhmm(endedAt)}
+        </time>
+      ) : null}
       {actions}
       <span className="grow" />
       {stats?.tokens_per_sec != null || showMissingRate ? (
@@ -515,12 +539,15 @@ const Segment = memo(
                     ) : (
                       <>
                         {b.text && (
-                          <div lang={contentLang(b.text)} className="rounded-[10px] bg-muted px-3 py-1.5 leading-relaxed whitespace-pre-wrap select-text">
-                            {finding ? (
-                              <Marked text={b.text} query={find.query} active={occurrenceIn(b.itemIndex)} />
-                            ) : (
-                              <CommandText text={b.text} commands={commands} />
-                            )}
+                          <div className="flex items-end gap-2 self-end">
+                            {b.at ? <SentAt at={b.at} /> : null}
+                            <div lang={contentLang(b.text)} className="rounded-[10px] bg-muted px-3 py-1.5 leading-relaxed whitespace-pre-wrap select-text">
+                              {finding ? (
+                                <Marked text={b.text} query={find.query} active={occurrenceIn(b.itemIndex)} />
+                              ) : (
+                                <CommandText text={b.text} commands={commands} />
+                              )}
+                            </div>
                           </div>
                         )}
                         {onResend && (
@@ -554,7 +581,11 @@ const Segment = memo(
                       activeOccurrence={occurrenceIn(b.itemIndex)}
                     />
                     {finalAnswers.has(i) &&
-                      (st && showStats(st) ? <TurnStatsRow stats={st.stats} stopReason={st.stopReason} cost={undefined} actions={actions} /> : actions)}
+                      (st && showStats(st) ? (
+                        <TurnStatsRow stats={st.stats} stopReason={st.stopReason} cost={undefined} actions={actions} endedAt={st.endedAt} />
+                      ) : (
+                        actions
+                      ))}
                   </div>
                 );
               }
@@ -588,7 +619,9 @@ const Segment = memo(
                 return (
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     {/* Shown under the answer when there is one (see statsOf) */}
-                    {!attached.has(i) && showStats(b) && <TurnStatsRow stats={b.stats} error={b.error} stopReason={b.stopReason} cost={undefined} />}
+                    {!attached.has(i) && showStats(b) && (
+                      <TurnStatsRow stats={b.stats} error={b.error} stopReason={b.stopReason} cost={undefined} endedAt={b.endedAt} />
+                    )}
                     {!(isLast && i === blocks.length - 1) && <div className="h-px bg-border" />}
                   </div>
                 );
@@ -760,15 +793,17 @@ export function Transcript({
     }
     return out;
   }, [blocks]);
-  // Where a turn began (its stats say when it ended and how long it took), kept only when hours passed since the last one
+  // Where the day changes: each turn's start is its message's send time, or else its end less the time taken
   const dividers = useMemo(() => {
-    let previousEnd: number | null = null;
+    let previousDay: number | null = null;
     return segments.map((segment) => {
+      const first = segment[0];
       const stats = segment.find((b): b is Extract<Block, { kind: "stats" }> => b.kind === "stats");
-      if (stats?.endedAt == null) return null;
-      const start = stats.endedAt - (stats.stats?.elapsed_ms ?? 0);
-      const show = previousEnd === null || start - previousEnd >= GAP_MS;
-      previousEnd = stats.endedAt;
+      const start = first.kind === "user" && first.at ? first.at : stats?.endedAt != null ? stats.endedAt - (stats.stats?.elapsed_ms ?? 0) : null;
+      if (start == null) return null;
+      const day = dayOf(start);
+      const show = day !== previousDay;
+      previousDay = day;
       return show ? start : null;
     });
   }, [segments]);
