@@ -16,6 +16,7 @@ import { permission } from "./permission";
 import { draft } from "./draft";
 import { attach } from "./attach";
 import { profiles } from "./profiles";
+import { quota } from "./quota";
 import { diff } from "./diff";
 import { settings } from "./settings";
 import { store } from "./store";
@@ -40,6 +41,7 @@ export const en = {
   draft,
   attach,
   profiles,
+  quota,
   diff,
   settings,
   store,

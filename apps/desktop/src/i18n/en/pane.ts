@@ -10,6 +10,8 @@ export const pane: Record<keyof typeof source, string> = {
   moreActions: "More actions",
   emptyLabel: "Pane {n} (empty)",
   emptyHint: "Choose a session in the sidebar, or start a new one",
+  newTab: "New tab",
+  newShell: "New shell",
   newSession: "New session",
   label: "Pane {n}: {title}",
   profileTitle: "{agent} profile: {profile}",

@@ -348,7 +348,7 @@ interface State extends PaneTabs {
   openPreview: (url: string, anchor: string) => void;
   setPreviewUrl: (id: string, url: string) => void;
   /** Open Open Artifact (library or a specific artifact) in its dedicated pane */
-  openArtifact: (url: string, anchor: string) => void;
+  openArtifact: (url: string, anchor: string, slot?: number) => void;
   setArtifactUrl: (id: string, url: string, fromLibrary?: boolean) => void;
   /** Handle an event pushed from the Open Artifact harness bridge */
   applyArtifactEvent: (event: ArtifactEvent) => void;
@@ -680,7 +680,7 @@ export const useStore = create<State>((set, get) => ({
     void get().openInPane(id, s.focusedPane, anchor);
   },
   setPreviewUrl: (id, url) => set((s) => (s.previews[id] ? { previews: { ...s.previews, [id]: { ...s.previews[id], url } } } : s)),
-  openArtifact: (url, anchor) => {
+  openArtifact: (url, anchor, slot) => {
     const s = get();
     const artifactId = artifactIdOfUrl(url);
     const id = artifactId ? `artifact:${artifactId}` : ARTIFACT_LIBRARY_PANE;
@@ -692,7 +692,7 @@ export const useStore = create<State>((set, get) => ({
       get().selectTab(id, existing);
       return;
     }
-    void get().openInPane(id, s.focusedPane, anchor);
+    void get().openInPane(id, slot ?? s.focusedPane, anchor);
   },
   setArtifactUrl: (id, url, fromLibrary) =>
     set((s) => {

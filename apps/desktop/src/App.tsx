@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ImagePreview } from "./components/ImagePreview";
 import { ProfilesView } from "./components/ProfilesView";
 import { Notifications } from "./components/Notifications";
+import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { SettingsView } from "./components/SettingsView";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { SearchCard } from "./components/SearchCard";
@@ -163,6 +164,7 @@ export default function App() {
               <span className="truncate">{focusedRepo ? repoName(focusedRepo) : "Plyfold"}</span>
             </span>
             <span data-tauri-drag-region className="grow" />
+            <UsageLimitsButton />
             <ArtifactLibraryButton />
             <TerminalButton />
             <BrowserButton />

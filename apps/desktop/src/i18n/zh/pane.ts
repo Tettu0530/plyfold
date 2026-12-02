@@ -10,6 +10,8 @@ export const pane: Record<keyof typeof source, string> = {
   moreActions: "更多操作",
   emptyLabel: "窗格 {n}（空）",
   emptyHint: "从侧边栏选择会话，或新建会话",
+  newTab: "新建标签页",
+  newShell: "新建终端",
   newSession: "新建会话",
   label: "窗格 {n}：{title}",
   profileTitle: "{agent} 配置文件：{profile}",

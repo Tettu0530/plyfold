@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml/badge.svg)](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml)
 
-Plyfold is a desktop app for macOS (and, in preview, Windows and Linux) for running coding agents side by side. It drives existing agent CLIs (Claude Code, Codex, OpenCode and Gemini CLI) over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). Each session gets its own git worktree, and you can keep several API keys for the same CLI.
+Plyfold is a desktop app for macOS (and, in preview, Windows and Linux) for running coding agents side by side. It drives existing agent CLIs (Claude Code, Codex, OpenCode, Antigravity and Gemini CLI) over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). Each session gets its own git worktree, and you can keep several API keys for the same CLI.
 
 Plyfold does not implement its own agent loop. It is an ACP client: the agent CLI does the model calls, tool use and file edits, and Plyfold launches it, shows what it does, answers its permission requests and handles the git side.
 
@@ -56,13 +56,16 @@ These are built in. Plyfold starts each one as an ACP server over stdio.
 | Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.107.0` | `CLAUDE_CONFIG_DIR` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` |
 | Codex | `npx -y @agentclientprotocol/codex-acp@2.6.0` | `CODEX_HOME` | `OPENAI_API_KEY`, `CODEX_API_KEY` |
 | OpenCode | `opencode acp` | `XDG_DATA_HOME` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` |
+| Antigravity | `agy_acp_server`, downloaded from the ACP Registry the first time a session needs it | `GEMINI_HOME` | `GEMINI_API_KEY` |
 | Gemini CLI | `npx -y @google/gemini-cli@0.68.0 --experimental-acp` | none | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
 
 The adapter versions are pinned. OpenCode must already be installed and on your `PATH`. The others are fetched by `npx` on first use. Gemini CLI has no config directory variable, so its profiles cannot use a separate config directory.
 
-Google is moving Gemini CLI users to Antigravity CLI, and since 2026-06-18 Gemini CLI no longer serves free, Google AI Pro and Ultra sign-ins (API keys and Gemini Code Assist Standard/Enterprise are unaffected). Antigravity is in the ACP Registry as `antigravity-acp`: add it from the agent list. Sign in once in a terminal with `agy` (Plyfold then reuses that login; it signs in with `oauth-personal` when the agent asks). It has no fork, so no side chat. Profiles work as for the other agents: a Gemini API key (`GEMINI_API_KEY`), or a separate config directory through `GEMINI_HOME` so each profile signs in with its own Google account (Plyfold signs in when the agent asks: with the key if the profile has one, otherwise through the browser).
+Google is moving Gemini CLI users to Antigravity CLI, and since 2026-06-18 Gemini CLI no longer serves free, Google AI Pro and Ultra sign-ins (API keys and Gemini Code Assist Standard/Enterprise are unaffected). Antigravity is built in as `antigravity-acp`: Plyfold downloads it from the ACP Registry (checked against the registry's SHA-256) when you first start a session with it, so that start needs the network. Sign in once in a terminal with `agy` (Plyfold then reuses that login; it signs in with `oauth-personal` when the agent asks). It has no fork, so no side chat. Profiles work as for the other agents: a Gemini API key (`GEMINI_API_KEY`), or a separate config directory through `GEMINI_HOME` so each profile signs in with its own Google account (Plyfold signs in when the agent asks: with the key if the profile has one, otherwise through the browser).
 
 A default profile (just the agent name) passes your environment through unchanged and uses whatever login the CLI already has. A profile that sets keys or a separate config directory drops the variables in the last column from the inherited environment, so keys from your shell never leak into it.
+
+The header shows subscription usage limits for profiles with a session tab open. Profiles also shows these limits. Install the standalone `codex`, `claude`, or `agy` CLI on your `PATH` and sign in there. Codex and Claude Code support separate config directories for usage checks. Antigravity usage checks use the default `agy` sign-in.
 
 You can override these definitions or add other ACP agents in `config.toml` under `[agents.<name>]`. There is also a `mock` agent (`plyfold-mock-agent`) for development, which uses no tokens.
 

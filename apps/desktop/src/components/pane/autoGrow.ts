@@ -5,6 +5,61 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * Also refits when the input's width changes (a pane growing from zero width, or being resized), since the number of
  * wrapped lines depends on the width
  */
+/** A hidden copy of the input, to read how tall its text is without touching the real one */
+let mirror: HTMLTextAreaElement | null = null;
+const COPIED = [
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "fontStyle",
+  "fontVariantLigatures",
+  "letterSpacing",
+  "lineHeight",
+  "textTransform",
+  "wordSpacing",
+  "textIndent",
+  "tabSize",
+  "whiteSpace",
+  "wordBreak",
+  "overflowWrap",
+  "paddingTop",
+  "paddingBottom",
+  "paddingLeft",
+  "paddingRight",
+] as const;
+
+/**
+ * The height the text needs (padding included). Measured on a copy: shrinking the real input to "auto" to read its
+ * scrollHeight shrinks the box under the conversation for a moment, which moves the conversation's scroll position
+ * on every key
+ */
+function textHeight(el: HTMLTextAreaElement): number {
+  if (!mirror) {
+    mirror = document.createElement("textarea");
+    mirror.setAttribute("aria-hidden", "true");
+    mirror.tabIndex = -1;
+    mirror.rows = 1;
+    Object.assign(mirror.style, {
+      position: "fixed",
+      top: "0",
+      left: "-9999px",
+      visibility: "hidden",
+      pointerEvents: "none",
+      border: "0",
+      overflow: "hidden",
+      height: "auto",
+      boxSizing: "content-box",
+    });
+    document.body.appendChild(mirror);
+  }
+  const cs = getComputedStyle(el);
+  for (const key of COPIED) mirror.style[key] = cs[key];
+  // clientWidth leaves out the scrollbar, so the text wraps where it does in the real input
+  mirror.style.width = `${el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)}px`;
+  mirror.value = el.value;
+  return mirror.scrollHeight;
+}
+
 export function useAutoGrow(value: string, max = 200) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const fit = () => {
@@ -14,14 +69,15 @@ export function useAutoGrow(value: string, max = 200) {
     if (!el || el.clientWidth === 0) return;
     const scrollTop = el.scrollTop;
     const caretAtEnd = document.activeElement === el && el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
-    el.style.height = "auto";
-    const height = el.scrollHeight;
-    const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(el);
+    const cs = getComputedStyle(el);
+    const height = textHeight(el) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
     // WebKit rounds scrollHeight upward at fractional zoom. Allow rounding, but not another text line.
-    const singleLineHeight = parseFloat(lineHeight) + parseFloat(paddingTop) + parseFloat(paddingBottom);
+    const singleLineHeight = parseFloat(cs.lineHeight) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
     el.toggleAttribute("data-single-line", height <= singleLineHeight + 2);
-    el.style.height = `${Math.min(height, max)}px`;
-    el.style.overflowY = height > max ? "auto" : "hidden";
+    const next = `${Math.min(height, max)}px`;
+    if (el.style.height !== next) el.style.height = next;
+    const overflow = height > max ? "auto" : "hidden";
+    if (el.style.overflowY !== overflow) el.style.overflowY = overflow;
     el.scrollTop = caretAtEnd ? height : scrollTop;
   };
   useLayoutEffect(fit, [value, max]);

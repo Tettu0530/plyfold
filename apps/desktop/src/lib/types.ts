@@ -533,3 +533,19 @@ export interface DirCandidate {
 
 /** How a notice in the conversation is shown */
 export type NoticeLevel = "info" | "success" | "warning" | "error" | "commit" | "merge" | "push" | "pull" | "pull_request";
+
+/** How much of a subscription's limit windows (5 hours, a week) a profile has used */
+export interface QuotaWindow {
+  minutes: number | null;
+  used_percent: number;
+  /** Epoch milliseconds */
+  resets_at: number | null;
+  /** The limit's own name when there is more than one (a model family) */
+  name: string | null;
+}
+
+export interface QuotaReport {
+  status: "ready" | "signed_out" | "unsupported" | "unavailable";
+  plan: string | null;
+  windows: QuotaWindow[];
+}

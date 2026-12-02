@@ -1,0 +1,123 @@
+import { RotateCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+
+import { useT } from "@/i18n";
+import { api, inTauri } from "@/lib/api";
+import type { QuotaReport } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+/** "2 hours 15 minutes" from now, in the units that matter at that distance */
+export function remaining(t: ReturnType<typeof useT>, at: number, now: number): string {
+  const minutes = Math.max(0, Math.ceil((at - now) / 60_000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  const parts =
+    days > 0
+      ? [t("format.days", { n: days }), hours > 0 && t("format.hours", { n: hours })]
+      : [hours > 0 && t("format.hours", { n: hours }), mins > 0 && t("format.minutes", { n: mins })];
+  return parts.filter(Boolean).join(" ") || t("format.minutes", { n: 0 });
+}
+
+export function supportsQuota(agent: string): boolean {
+  return agent === "codex" || agent === "claude" || agent === "antigravity-acp";
+}
+
+function windowDuration(t: ReturnType<typeof useT>, minutes: number | null): string | null {
+  if (minutes === null) return null;
+  if (minutes === 300) return t("quota.fiveHours");
+  if (minutes === 10080) return t("quota.week");
+  if (minutes >= 43200) return t("quota.month");
+  return t("format.minutes", { n: minutes });
+}
+
+/** The windows of a report, or why there are none */
+export function QuotaWindows({ report }: { report: QuotaReport | null }) {
+  const t = useT();
+  const now = Date.now();
+  return (
+    <>
+      {report?.status === "ready" ? (
+        <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+          {report.windows.map((w, i) => {
+            const percent = Math.round(w.used_percent);
+            const duration = windowDuration(t, w.minutes);
+            const label = [w.name, duration].filter(Boolean).join(" ") || t("quota.title");
+            return (
+              <li key={i} className="flex flex-col gap-1">
+                <div className="flex items-baseline gap-2 text-xs">
+                  <span className="flex flex-wrap gap-x-2">
+                    {w.name && <span>{w.name}</span>}
+                    {(duration || !w.name) && <span className={cn(w.name && "text-muted-foreground")}>{duration ?? label}</span>}
+                  </span>
+                  <span className="grow" />
+                  <span className="font-mono tabular">{t("quota.used", { percent })}</span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={percent}
+                  aria-label={label}
+                  className="h-1 overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className={cn("h-full rounded-full", percent >= 100 ? "bg-error" : percent >= 80 ? "bg-permission" : "bg-foreground")}
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+                {w.resets_at != null && <span className="text-xs text-muted-foreground">{t("quota.resetsIn", { time: remaining(t, w.resets_at, now) })}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="m-0 text-xs text-muted-foreground">{report ? t(`quota.${report.status}`) : t("quota.loading")}</p>
+      )}
+    </>
+  );
+}
+
+/** The plan's limit windows for a profile, read from its CLI each time the screen opens */
+export function QuotaSection({ profile }: { profile: string }) {
+  const t = useT();
+  const [report, setReport] = useState<QuotaReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(() => {
+    setLoading(true);
+    void fetchQuota(profile).then((next) => {
+      setReport(next);
+      setLoading(false);
+    });
+  }, [profile]);
+  useEffect(() => {
+    if (inTauri) load();
+  }, [load]);
+  if (!inTauri) return null;
+  return (
+    <section aria-labelledby="pf-quota" className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <h3 id="pf-quota" className="font-medium">
+          {t("quota.title")}
+        </h3>
+        {report?.plan && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{report.plan}</span>}
+        <span className="grow" />
+        <button
+          type="button"
+          aria-label={t("quota.refresh")}
+          title={t("quota.refresh")}
+          disabled={loading}
+          onClick={load}
+          className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+        >
+          <RotateCw className="size-3.5" aria-hidden />
+        </button>
+      </div>
+      <QuotaWindows report={report} />
+    </section>
+  );
+}
+
+export function fetchQuota(profile: string): Promise<QuotaReport> {
+  return api.profileQuota(profile).catch(() => ({ status: "unavailable", plan: null, windows: [] }));
+}

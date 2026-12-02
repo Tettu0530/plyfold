@@ -10,13 +10,18 @@ import { HOME_TERMINAL, useStore } from "@/state/store";
 
 const ANCHOR = "app:terminal";
 
-/** The session whose folder the terminal opens in (the focused pane's), or the home folder */
+/** The session whose folder a terminal opens in (the focused pane's), or the home folder */
+const terminalTargetOf = (s: Parameters<Parameters<typeof useStore>[0]>[0]) => {
+  const focused = s.panes[s.focusedPane];
+  const record = focused ? s.sessions[focused]?.record : undefined;
+  return record && (record.worktree_path || record.repo_path) ? record.id : HOME_TERMINAL;
+};
+
+/** A new shell tab in the focused pane */
+export const openTerminalHere = () => useStore.getState().openTerminal(terminalTargetOf(useStore.getState()), ANCHOR);
+
 function useTerminalTarget(): { id: string; home: boolean } {
-  const id = useStore((s) => {
-    const focused = s.panes[s.focusedPane];
-    const record = focused ? s.sessions[focused]?.record : undefined;
-    return record && (record.worktree_path || record.repo_path) ? record.id : HOME_TERMINAL;
-  });
+  const id = useStore(terminalTargetOf);
   return { id, home: id === HOME_TERMINAL };
 }
 

@@ -1,7 +1,9 @@
-import { Plus, X } from "lucide-react";
+import { AppWindow, ChevronDown, Globe, MessageSquarePlus, Plus, SquareTerminal, X } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { useT } from "@/i18n";
+import { inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
 import { cn } from "@/lib/utils";
 import {
@@ -18,6 +20,9 @@ import {
   terminalSessionOf,
   useStore,
 } from "@/state/store";
+import { openArtifactLibrary } from "../ArtifactLibraryButton";
+import { MENU_ITEM } from "../SessionMenu";
+import { openTerminalHere } from "../TerminalButton";
 import { agentName, ProviderLogo, StatusIcon, statusLabelKey } from "../icons";
 import { startDrag } from "./dnd";
 import { useWidth } from "./GitPane";
@@ -167,6 +172,52 @@ function Tab({ id, slot, selected }: { id: string; slot: number; selected: boole
   );
 }
 
+/** What else a new tab can be: the choices that open in this pane */
+function AddMenu({ slot }: { slot: number }) {
+  const t = useT();
+  const here = (open: () => unknown) => () => {
+    useStore.getState().focusPane(slot);
+    void open();
+  };
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" title={t("pane.newTab")} aria-label={t("pane.newTab")} className="pane-tab-add w-5 data-[state=open]:bg-accent">
+          <ChevronDown className="size-3" aria-hidden />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="start"
+          sideOffset={2}
+          className="z-[80] flex min-w-48 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]"
+        >
+          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => useStore.getState().newDraft(undefined, slot, true)}>
+            <MessageSquarePlus className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("pane.newSession")}
+          </DropdownMenu.Item>
+          {inTauri && (
+            <DropdownMenu.Item className={MENU_ITEM} onSelect={here(openTerminalHere)}>
+              <SquareTerminal className="size-3.5 text-muted-foreground" aria-hidden />
+              {t("pane.newShell")}
+            </DropdownMenu.Item>
+          )}
+          <DropdownMenu.Item className={MENU_ITEM} onSelect={here(() => useStore.getState().openPreview("", "app:browser"))}>
+            <Globe className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("pane.previewNew")}
+          </DropdownMenu.Item>
+          {inTauri && (
+            <DropdownMenu.Item className={MENU_ITEM} onSelect={here(() => openArtifactLibrary(slot).catch(console.error))}>
+              <AppWindow className="size-3.5 text-muted-foreground" aria-hidden />
+              {t("pane.artifact")}
+            </DropdownMenu.Item>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
 export function PaneTabBar({ slot, tabs, selected }: { slot: number; tabs: readonly string[]; selected: string | null }) {
   const t = useT();
   const focused = useStore((s) => s.focusedPane === slot);
@@ -228,6 +279,7 @@ export function PaneTabBar({ slot, tabs, selected }: { slot: number; tabs: reado
           >
             <Plus className="size-3.5" aria-hidden />
           </button>
+          <AddMenu slot={slot} />
         </div>
         <div data-pane-actions={slot} className="flex min-w-0 shrink items-center gap-0.5 pr-1 empty:hidden" />
         {selected && record && <SessionPaneActions key={selected} id={selected} compact={width < 480} />}

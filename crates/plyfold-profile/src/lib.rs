@@ -216,6 +216,9 @@ pub fn builtin_agents() -> BTreeMap<String, AgentDef> {
         // XDG_DATA_HOME only moves the data (sessions, log): a profile that sets it still reads the usual
         // ~/.config/opencode and picks up the provider configured there
         ("opencode".into(), a("opencode", &["acp"], Some("XDG_CONFIG_HOME"), &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"])),
+        // A binary from the ACP Registry: the desktop app downloads it the first time it is needed and writes its path to
+        // config.toml, which replaces this entry. Until then the name is looked up on PATH
+        ("antigravity-acp".into(), AgentDef { name: Some("Google Antigravity".into()), ..a("agy_acp_server", &[], Some("GEMINI_HOME"), &["GEMINI_API_KEY"]) }),
         ("gemini".into(), a("npx", &["-y", "@google/gemini-cli@0.68.0", "--experimental-acp"], None, &["GEMINI_API_KEY", "GOOGLE_API_KEY"])),
     ])
 }
@@ -919,5 +922,16 @@ url = "https://own.example.com/docs"
         let r = cfg.resolve("other", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap();
         assert_eq!((r.spawn.command.as_str(), r.spawn.args), ("gemini", vec!["acp".to_string()]));
         assert_eq!(cfg.resolve("gemini", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap().spawn.command, "npx");
+    }
+
+    #[test]
+    fn antigravity_is_built_in_and_a_downloaded_copy_replaces_it() {
+        let built_in = Config::from_toml("").unwrap();
+        let a = &built_in.agents["antigravity-acp"];
+        assert_eq!((a.command.as_str(), a.config_dir_env.as_deref(), a.registry_version.as_deref()), ("agy_acp_server", Some("GEMINI_HOME"), None));
+        assert!(built_in.agents.contains_key("gemini"), "Gemini CLI stays built in until Google ends it");
+        let downloaded = Config::from_toml("[agents.antigravity-acp]\ncommand = \"/x/agy\"\nregistry_version = \"1.5.2\"\n").unwrap();
+        assert_eq!(downloaded.agents["antigravity-acp"].command, "/x/agy");
+        assert_eq!(downloaded.agents["antigravity-acp"].config_dir_env.as_deref(), Some("GEMINI_HOME"));
     }
 }

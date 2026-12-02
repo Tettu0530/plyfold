@@ -36,7 +36,7 @@ struct AppState {
     shells: shell::Shells,
     /// Where sessions (and the task queue) are kept: see data_dir
     data_dir: PathBuf,
-    config: RwLock<Config>,
+    config: Arc<RwLock<Config>>,
     config_path: PathBuf,
     secrets: Arc<dyn SecretStore>,
     state_dir: PathBuf,
@@ -347,6 +347,12 @@ fn remove_registry_agent(state: State<'_, AppState>, id: String) -> CmdResult<()
     };
     registry::remove(&state.state_dir, &state.config_path, &agents, &used_by, &id)?;
     state.reload()
+}
+
+/// How much of the subscription's 5-hour and weekly windows a profile has used
+#[tauri::command]
+async fn profile_quota(state: State<'_, AppState>, profile: String) -> CmdResult<plyfold_core::quota::QuotaReport> {
+    Ok(state.engine.profile_quota(&profile).await)
 }
 
 #[tauri::command]
@@ -1104,6 +1110,7 @@ pub fn run() {
             let mut config = Config::load(&config_path)?;
             resolve_mock_agent(&mut config);
             let settings = load_settings(&state_dir.join("settings.json"));
+            let shared_config = Arc::new(RwLock::new(config.clone()));
             let engine = Engine::open(EngineOptions {
                 state_dir: state_dir.clone(),
                 data_dir: Some(data_dir.clone()),
@@ -1111,6 +1118,11 @@ pub fn run() {
                 secrets: secrets.clone(),
                 stall_after: Duration::from_secs(settings.stall_seconds),
             })?;
+            engine.set_provisioner(Arc::new(registry::Provisioner {
+                state_dir: state_dir.clone(),
+                config_path: config_path.clone(),
+                shared: shared_config.clone(),
+            }));
             engine.set_resume_after_limit(settings.resume_after_limit);
             engine.enable_forms();
             engine.enable_background_tasks();
@@ -1146,7 +1158,7 @@ pub fn run() {
                 terminals: terminal::Terminals::default(),
                 shells: shell::Shells::default(),
                 data_dir,
-                config: RwLock::new(config),
+                config: shared_config,
                 config_path,
                 secrets,
                 state_dir,
@@ -1171,6 +1183,7 @@ pub fn run() {
             shell::start_shell,
             shell::stop_shell,
             list_profiles,
+            profile_quota,
             list_sessions,
             session_history,
             usage_summary,

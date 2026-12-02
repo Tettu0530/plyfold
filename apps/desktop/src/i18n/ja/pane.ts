@@ -8,6 +8,8 @@ export const pane = {
   moreActions: "その他の操作",
   emptyLabel: "ペイン {n}（空き）",
   emptyHint: "サイドバーからセッションを選択するか、新規セッションを開始してください。",
+  newTab: "新しいタブ",
+  newShell: "新しいシェル",
   newSession: "新しいセッション",
   label: "ペイン {n}: {title}",
   profileTitle: "{agent} のプロファイル {profile}",

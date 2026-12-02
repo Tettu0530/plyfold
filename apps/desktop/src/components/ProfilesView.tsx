@@ -14,6 +14,7 @@ import { useStore, isListed } from "@/state/store";
 import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
 import { Keys } from "./Keys";
 import { Segmented } from "./Segmented";
+import { QuotaSection, supportsQuota } from "./QuotaSection";
 import { RegistryList } from "./RegistryList";
 
 const AUTH_LABEL: Record<AuthKind, MessageKey> = { api: "profiles.authApi", login: "profiles.authLogin", custom: "profiles.authCustom" };
@@ -295,6 +296,11 @@ function DefaultProfile({ agent }: { agent: string }) {
     <div className="mx-auto flex max-w-[640px] flex-col gap-2 px-6 py-8">
       <h2 className="text-base font-semibold">default</h2>
       <p className="text-muted-foreground">{t("profiles.defaultDetail", { agent: agentName(agent) })}</p>
+      {supportsQuota(agent) && (
+        <div className="mt-4">
+          <QuotaSection key={agent} profile={agent} />
+        </div>
+      )}
       <div className="mt-4">
         <DailyLimitEditor name={agent} />
       </div>
@@ -651,9 +657,21 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
         <h2 className="text-base font-semibold">{name === undefined || name === null ? t("profiles.newProfile") : name === agent ? agentName(agent) : name}</h2>
       </div>
 
+      {supportsQuota(agent) && name && form.auth === "login" && <QuotaSection key={name} profile={name} />}
+
       <div className="grid grid-cols-2 gap-4">
         <Field label={t("profiles.name")} htmlFor="pf-name">
-          <Input id="pf-name" value={form.name} onChange={(e) => set({ name: e.target.value })} className="h-8 font-mono text-xs" autoFocus={!name} />
+          <Input
+            id="pf-name"
+            value={form.name}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => set({ name: e.target.value })}
+            className="h-8 font-mono text-xs"
+            autoFocus={!name}
+          />
         </Field>
         <Field label={t("profiles.displayName")} htmlFor="pf-label">
           <Input id="pf-label" value={form.label ?? ""} onChange={(e) => set({ label: e.target.value || null })} className="h-8 text-sm" />

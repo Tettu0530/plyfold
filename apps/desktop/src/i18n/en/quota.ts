@@ -1,0 +1,14 @@
+// QuotaSection.tsx (remaining limit windows)
+export const quota = {
+  title: "Remaining limit",
+  refresh: "Refresh",
+  loading: "Loading",
+  fiveHours: "5 hours",
+  week: "Weekly",
+  month: "Monthly",
+  used: "{percent}% used",
+  resetsIn: "Resets in {time}",
+  signed_out: "Not signed in",
+  unsupported: "Usage limits aren’t available for this profile.",
+  unavailable: "Could not read usage limits. Check the CLI installation and sign-in.",
+} satisfies Record<string, string>;

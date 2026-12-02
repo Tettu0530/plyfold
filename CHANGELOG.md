@@ -4,6 +4,18 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Antigravity is a built-in agent. Plyfold downloads it from the ACP Registry the first time a session needs it. Gemini CLI stays built in.
+- The menu beside the pane tab bar's `+` opens a session, shell, browser or artifact library.
+- The header shows subscription usage limits for profiles with open session tabs. Usage is also available in Profiles. Codex and Claude Code support CLI sign-ins, and Antigravity supports the default CLI sign-in.
+
+### Fixed
+
+- The profile name field no longer capitalizes or corrects what you type.
+- The message box no longer makes the conversation jump while you type.
+- OpenCode profiles with a custom base URL that ends in `/messages` (an Anthropic-format gateway) use OpenCode's Anthropic provider, instead of having `/chat/completions` added to the URL.
+
 ## [0.11.0] - 2026-12-01
 
 ### Added
