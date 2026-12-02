@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-02
+
 ### Added
 
 - Antigravity is a built-in agent. Plyfold downloads it from the ACP Registry the first time a session needs it. Gemini CLI stays built in.
@@ -12,6 +14,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - The header shows subscription usage limits in agent tabs for profiles with open session tabs. Usage is also available in Profiles. Codex and Claude Code support CLI sign-ins, and Antigravity supports the default CLI sign-in.
 - Generate a summary of comparison candidates from their diffs and recorded check results, with links to each candidate's original diff.
 - The OpenCode tab shows OpenCode Go's 5-hour, weekly and monthly usage limits through the CLI's Console sign-in.
+- The composer explains permission modes in a tooltip for coding sessions and conversations.
 
 ### Changed
 
@@ -437,6 +440,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.12.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.9.0
