@@ -37,6 +37,8 @@ export const composer: Record<keyof typeof source, string> = {
   slashArgLabel: "{command} 的参数",
   slashEmpty: "没有匹配的命令",
   modelLabel: "模型",
+  modelSearch: "搜索模型",
+  modelEmpty: "没有匹配的模型",
   effortLabel: "推理强度",
   approvalAuto: "自动",
   approvalAsk: "默认",

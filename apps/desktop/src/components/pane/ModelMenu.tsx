@@ -1,7 +1,8 @@
 // Model and effort in one chip and one menu: the models, then "Effort ›" opening the effort levels to the side.
 // Agents with only one of the two get just that list.
-import { Check, ChevronRight, ChevronsUpDown } from "lucide-react";
+import { Check, ChevronRight, ChevronsUpDown, Search } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
+import { useState } from "react";
 
 import { useT } from "@/i18n";
 import type { ConfigOption } from "@/lib/types";
@@ -9,17 +10,29 @@ import { cn } from "@/lib/utils";
 import { ProviderLogo } from "../icons";
 import { CHIP_TRIGGER } from "./chip";
 
-const CONTENT = "z-[58] min-w-[11rem] overflow-y-auto nested-surface-1 border bg-popover text-popover-foreground shadow-md";
+// Capped at the room Radix measures around the trigger. A long list scrolls inside SCROLL while the Effort row stays pinned below it.
+const MAX_HEIGHT = "max-h-[min(var(--radix-dropdown-menu-content-available-height),28rem)]";
+const SCROLL = "min-h-0 flex-1 overflow-y-auto overscroll-contain";
+const CONTENT = "z-[58] min-w-[11rem] flex flex-col overflow-hidden nested-surface-1 border bg-popover text-popover-foreground shadow-md";
+/** The search box appears once the list is long enough to need it */
+const SEARCH_FROM = 8;
 const ITEM =
-  "relative flex h-8 w-full cursor-default items-center gap-2 rounded-md pr-8 pl-2 text-sm outline-hidden select-none data-[highlighted]:bg-accent data-[state=open]:bg-accent";
+  "relative flex h-8 w-full shrink-0 cursor-default items-center gap-2 rounded-md pr-8 pl-2 text-sm outline-hidden select-none data-[highlighted]:bg-accent data-[state=open]:bg-accent";
 
 /** An effort level as the label shows it: the first letter in capitals (Medium, High, Xhigh) */
+const focusOnMount = (el: HTMLInputElement | null) => {
+  if (el) requestAnimationFrame(() => el.focus());
+};
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-function Choices({ option, onPick }: { option: ConfigOption; onPick: (v: string) => void }) {
+function Choices({ option, onPick, query = "" }: { option: ConfigOption; onPick: (v: string) => void; query?: string }) {
+  const t = useT();
+  const needle = query.trim().toLowerCase();
+  const choices = needle ? option.choices.filter((c) => `${c.name} ${c.value}`.toLowerCase().includes(needle)) : option.choices;
+  if (choices.length === 0) return <p className="px-2 py-2 text-sm text-muted-foreground">{t("composer.modelEmpty")}</p>;
   return (
     <DropdownMenu.RadioGroup value={option.current ?? ""} onValueChange={onPick}>
-      {option.choices.map((c) => (
+      {choices.map((c) => (
         <DropdownMenu.RadioItem key={c.value} value={c.value} className={ITEM}>
           {option.category === "thought_level" ? capitalize(c.name) : c.name}
           <DropdownMenu.ItemIndicator className="absolute right-2 flex size-3.5 items-center justify-center">
@@ -43,14 +56,16 @@ export function ModelMenu({
   onSet: (category: "model" | "thought_level", value: string) => void;
 }) {
   const t = useT();
+  const [query, setQuery] = useState("");
 
   if (!model && !effort) return null;
+  const searchable = !!model && model.choices.length >= SEARCH_FROM;
   const modelName = model ? (model.choices.find((c) => c.value === model.current)?.name ?? model.current) : null;
   const effortName = effort?.current ? capitalize(effort.current) : effort?.current;
   const label = [model && t("composer.modelLabel"), effort && t("composer.effortLabel")].filter(Boolean).join(" / ");
 
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={() => setQuery("")}>
       <DropdownMenu.Trigger asChild>
         <button type="button" aria-label={label} className={cn(CHIP_TRIGGER, "relative flex items-center gap-1.5 whitespace-nowrap")}>
           {model && (
@@ -67,15 +82,43 @@ export function ModelMenu({
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content side="top" align="start" sideOffset={6} className={cn(CONTENT)}>
-          {model ? (
-            <Choices option={model} onPick={(v) => onSet("model", v)} />
-          ) : (
-            effort && <Choices option={effort} onPick={(v) => onSet("thought_level", v)} />
+        <DropdownMenu.Content side="top" align="start" sideOffset={6} className={cn(CONTENT, MAX_HEIGHT)}>
+          {searchable && (
+            <div className="flex shrink-0 items-center gap-2 border-b px-2">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <input
+                // Radix moves focus to the menu itself once it opens, so take it back a frame later
+                ref={focusOnMount}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("composer.modelSearch")}
+                aria-label={t("composer.modelSearch")}
+                className="h-8 w-full bg-transparent text-sm outline-hidden placeholder:text-muted-foreground"
+                // Menu typeahead would swallow typed characters; only Esc and the arrows are left to the menu.
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" || e.key === "ArrowDown" || e.key === "ArrowUp") return;
+                  e.stopPropagation();
+                  if (e.key === "Enter" && model) {
+                    const first = model.choices.find((c) => `${c.name} ${c.value}`.toLowerCase().includes(query.trim().toLowerCase()));
+                    if (first) {
+                      onSet("model", first.value);
+                      e.currentTarget.blur();
+                    }
+                  }
+                }}
+              />
+            </div>
           )}
+          <div className={SCROLL}>
+            {model ? (
+              <Choices option={model} query={query} onPick={(v) => onSet("model", v)} />
+            ) : (
+              effort && <Choices option={effort} onPick={(v) => onSet("thought_level", v)} />
+            )}
+          </div>
           {model && effort && (
             <>
-              <DropdownMenu.Separator className="-mx-1 my-1 h-px bg-border" />
+              <DropdownMenu.Separator className="-mx-1 my-1 h-px shrink-0 bg-border" />
               <DropdownMenu.Sub>
                 <DropdownMenu.SubTrigger className={cn(ITEM, "pr-2")}>
                   {t("composer.effortLabel")}
@@ -85,8 +128,10 @@ export function ModelMenu({
                   </span>
                 </DropdownMenu.SubTrigger>
                 <DropdownMenu.Portal>
-                  <DropdownMenu.SubContent sideOffset={6} alignOffset={-4} className={cn(CONTENT, "min-w-[9rem]")}>
-                    <Choices option={effort} onPick={(v) => onSet("thought_level", v)} />
+                  <DropdownMenu.SubContent sideOffset={6} alignOffset={-4} className={cn(CONTENT, MAX_HEIGHT, "min-w-[9rem]")}>
+                    <div className={SCROLL}>
+                      <Choices option={effort} onPick={(v) => onSet("thought_level", v)} />
+                    </div>
                   </DropdownMenu.SubContent>
                 </DropdownMenu.Portal>
               </DropdownMenu.Sub>

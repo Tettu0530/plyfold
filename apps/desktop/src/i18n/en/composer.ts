@@ -37,6 +37,8 @@ export const composer: Record<keyof typeof source, string> = {
   slashArgLabel: "Arguments of {command}",
   slashEmpty: "No matching commands",
   modelLabel: "Model",
+  modelSearch: "Search models",
+  modelEmpty: "No matching models",
   effortLabel: "Effort",
   approvalAuto: "Auto",
   approvalAsk: "Default",
