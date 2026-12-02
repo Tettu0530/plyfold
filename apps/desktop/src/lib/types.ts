@@ -36,6 +36,7 @@ export type Category = "model" | "thought_level" | "mode" | "other";
 export interface Choice {
   value: string;
   name: string;
+  description?: string;
 }
 
 export interface ConfigOption {

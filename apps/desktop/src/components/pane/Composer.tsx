@@ -151,6 +151,10 @@ export function ControlRow({
   const renderModeIcon = (m: string | null) =>
     approvalOnly ? m === "auto" ? <Repeat className="size-3 shrink-0" aria-hidden /> : <Hand className="size-3 shrink-0" aria-hidden /> : <ModeIcon mode={m} />;
   const renderModeLabel = (m: string | null) => (approvalOnly ? (m === "auto" ? t("composer.approvalAuto") : t("composer.approvalAsk")) : modeLabel(m));
+  const modeDescription = approvalOnly
+    ? approvalHint
+    : option(info, "mode")?.choices.find((choice) => choice.value === mode)?.description?.trim() ||
+      info?.modes.find((choice) => choice.value === mode)?.description?.trim();
 
   return (
     <div data-composer-controls className="flex items-center gap-0.5 text-xs">
@@ -170,11 +174,9 @@ export function ControlRow({
                 <Keys keys={["shift", "tab"]} />
               </SelectTrigger>
             </TooltipTrigger>
-            {approvalOnly && approvalHint && (
-              <TooltipContent side="top" sideOffset={6} className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))] text-pretty">
-                {approvalHint}
-              </TooltipContent>
-            )}
+            <TooltipContent side="top" className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))] text-pretty">
+              {modeDescription || t("composer.modeHint")}
+            </TooltipContent>
           </Tooltip>
           <SelectContent position="popper" side="top" align="start" sideOffset={6} className={cn("z-[58]")}>
             {modes.map((m) => (

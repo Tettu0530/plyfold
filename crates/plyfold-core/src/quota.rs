@@ -1,6 +1,6 @@
 //! How much of a subscription's rate limit windows (the 5-hour and weekly ones) is used, read from the agent CLI itself.
 //!
-//! Each CLI uses its own sign-in. A profile's config directory is passed to Codex and Claude Code.
+//! Each CLI uses its own sign-in.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -236,19 +236,50 @@ fn antigravity_report(output: &Value) -> Option<QuotaReport> {
 /// Read the quota report from the standalone Antigravity CLI's `/usage` command.
 pub async fn read_antigravity(command: &str) -> QuotaReport {
     let mut cmd = Command::new(command);
-    cmd.args(["-p", "/usage", "--output-format", "json"])
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    if let Ok(Ok(output)) = tokio::time::timeout(TIMEOUT, cmd.output()).await
-        && output.status.success()
-        && let Ok(value) = serde_json::from_slice(&output.stdout)
-        && let Some(report) = antigravity_report(&value)
-    {
-        return report;
+    cmd.args(["-p", "/usage", "--output-format", "json"]).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    json_output(cmd).await.as_ref().and_then(antigravity_report).unwrap_or_else(|| QuotaReport::only(QuotaStatus::Unavailable))
+}
+
+fn opencode_report(output: &Value) -> Option<QuotaReport> {
+    let data = output.get("data")?;
+    if data.is_null() {
+        return Some(QuotaReport::only(QuotaStatus::SignedOut));
     }
-    QuotaReport::only(QuotaStatus::Unavailable)
+    let Some(go) = data.as_object()?.get("go").filter(|go| !go.is_null()) else {
+        return Some(QuotaReport::only(QuotaStatus::Unsupported));
+    };
+    let windows = [("rolling", 300), ("weekly", 10080), ("monthly", 43200)]
+        .into_iter()
+        .map(|(key, minutes)| {
+            let meter = &go[key];
+            Some(QuotaWindow {
+                minutes: Some(minutes),
+                used_percent: meter["percent"].as_f64()?.clamp(0.0, 100.0),
+                resets_at: meter["resetsAt"].as_i64().filter(|at| *at > 0),
+                name: None,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(QuotaReport { status: QuotaStatus::Ready, plan: Some("OpenCode Go".into()), windows })
+}
+
+/// Query the Go allowance through the OpenCode CLI's local API using its Console sign-in.
+pub async fn read_opencode(command: &str, home: Option<&Path>) -> QuotaReport {
+    let mut cmd = Command::new(command);
+    cmd.args(["--standalone", "api", "get", "/api/experimental/usage/limits"]).current_dir(std::env::temp_dir()).env("OPENCODE_DISABLE_AUTOUPDATE", "true");
+    if let Some(home) = home {
+        cmd.env("XDG_CONFIG_HOME", home);
+    }
+    json_output(cmd).await.as_ref().and_then(opencode_report).unwrap_or_else(|| QuotaReport::only(QuotaStatus::Unavailable))
+}
+
+async fn json_output(mut cmd: Command) -> Option<Value> {
+    cmd.stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(TIMEOUT, cmd.output()).await.ok()?.ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
 }
 
 #[cfg(test)]
@@ -325,6 +356,26 @@ mod tests {
         assert_eq!(report.windows[1].used_percent, 100.0);
         assert_eq!(report.windows[2].resets_at, None);
         assert!(antigravity_report(&json!({"status": "SUCCESS", "response": "text only"})).is_none());
+    }
+
+    #[test]
+    fn opencode_reads_go_windows_with_millisecond_resets() {
+        let report = opencode_report(&json!({"data": {
+            "go": {
+                "rolling": {"percent": 25, "limited": false, "resetsAt": 1_796_185_800_084_i64},
+                "weekly": {"percent": 100, "limited": true, "resetsAt": 1_796_697_763_000_i64},
+                "monthly": {"percent": 50, "limited": false, "resetsAt": 1_798_185_800_000_i64}
+            },
+            "budgets": []
+        }}))
+        .unwrap();
+        assert_eq!(report.status, QuotaStatus::Ready);
+        assert_eq!(report.plan.as_deref(), Some("OpenCode Go"));
+        assert_eq!(report.windows.iter().map(|w| w.minutes).collect::<Vec<_>>(), [Some(300), Some(10080), Some(43200)]);
+        assert_eq!((report.windows[0].used_percent, report.windows[0].resets_at), (25.0, Some(1_796_185_800_084)));
+        assert_eq!(opencode_report(&json!({"data": null})).unwrap().status, QuotaStatus::SignedOut);
+        assert_eq!(opencode_report(&json!({"data": {"budgets": []}})).unwrap().status, QuotaStatus::Unsupported);
+        assert!(opencode_report(&json!({"data": {"go": {}}})).is_none());
     }
 
     /// Against the installed Codex (needs `codex` on PATH and a sign-in): `cargo test -p plyfold-core live_codex -- --ignored`

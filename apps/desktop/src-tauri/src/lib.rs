@@ -3,6 +3,8 @@
 mod browser;
 mod dirs;
 mod files;
+#[cfg(target_os = "macos")]
+mod menu;
 mod open_artifact;
 mod platform;
 mod registry;
@@ -1096,7 +1098,10 @@ pub fn run() {
             window.incognito = true;
         }
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::with_tab_shortcuts).on_menu_event(menu::handle_tab_shortcut);
+    builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

@@ -1,11 +1,12 @@
-import { AppWindow, ChevronDown, Globe, MessageSquarePlus, Plus, SquareTerminal, X } from "lucide-react";
-import { DropdownMenu } from "radix-ui";
+import { AppWindow, ChevronDown, Globe, ListX, MessageSquarePlus, PanelTopClose, Plus, SquareTerminal, X } from "lucide-react";
+import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
 import { cn } from "@/lib/utils";
+import { tabsAt } from "@/state/paneTabs";
 import {
   COMPARISON_HISTORY_PANE,
   HOME_TERMINAL,
@@ -32,7 +33,7 @@ import { SessionPaneActions } from "./SessionPaneActions";
 export const tabDomId = (id: string) => `tab-${encodeURIComponent(id)}`;
 export const panelDomId = (id: string) => `panel-${encodeURIComponent(id)}`;
 
-function Tab({ id, slot, selected }: { id: string; slot: number; selected: boolean }) {
+function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; selected: boolean; hasOtherTabs: boolean }) {
   const t = useT();
   const record = useStore((s) => s.sessions[id]?.record);
   const previewUrl = useStore((s) => s.previews[id]?.url);
@@ -60,6 +61,13 @@ function Tab({ id, slot, selected }: { id: string; slot: number; selected: boole
   const cancelledRename = useRef(false);
   const openTab = () => useStore.getState().selectTab(id, slot);
   const closeTab = () => useStore.getState().closeTab(slot, id);
+  const closeTabs = (keep?: string) => {
+    const s = useStore.getState();
+    s.closeTabs(
+      slot,
+      tabsAt(s, slot).filter((tab) => tab !== keep),
+    );
+  };
   const title =
     record?.title ||
     (isDraft(id)
@@ -110,65 +118,85 @@ function Tab({ id, slot, selected }: { id: string; slot: number; selected: boole
   };
 
   return (
-    <div data-tab-item data-selected={selected} className="pane-tab">
-      {editing ? (
-        <input
-          aria-label={t("pane.renameLabel")}
-          defaultValue={title}
-          autoFocus
-          onFocus={(e) => e.currentTarget.select()}
-          onKeyDown={(e) => {
-            if (isImeKey(e)) return;
-            if (e.key === "Escape") {
-              e.preventDefault();
-              cancelledRename.current = true;
-            } else if (e.key !== "Enter") return;
-            e.preventDefault();
-            e.currentTarget.blur();
-            requestAnimationFrame(() => selectedTab.current?.focus({ preventScroll: true }));
-          }}
-          onBlur={(e) => save(e.currentTarget.value)}
-          className="mx-1 min-w-0 max-w-40 rounded-sm bg-background px-1 text-xs outline outline-ring"
-        />
-      ) : (
-        <button
-          ref={selectedTab}
-          type="button"
-          id={tabDomId(id)}
-          role="tab"
-          aria-controls={panelDomId(id)}
-          aria-selected={selected}
-          aria-label={attention ? tabLabel : undefined}
-          title={detail ? `${tabLabel}\n${detail}` : tabLabel}
-          tabIndex={selected ? 0 : -1}
-          data-pane-tab
-          draggable={false}
-          onClick={openTab}
-          onPointerDown={(e) => startDrag(e, () => ({ kind: "tab", id, title, agent: record?.agent }))}
-          onDoubleClick={edit}
-          onKeyDown={(e) => {
-            if (e.key === "F2" && record) {
-              e.preventDefault();
-              edit();
-            }
-            if (e.key === "Delete" && !isImeKey(e)) {
-              e.preventDefault();
-              closeTab();
-              requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pane-index="${slot}"] [role=tab][aria-selected=true]`)?.focus());
-            }
-          }}
-          className="pane-tab-label max-w-40 cursor-grab"
-        >
-          {agent && <ProviderLogo agent={agent} className="size-3.5 shrink-0" />}
-          {record && record.status !== "idle" && record.status !== "closed" && <StatusIcon status={record.status} chat={record.chat} />}
-          <span className="truncate">{title}</span>
-          {(attention || unread) && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", attention ? "bg-permission" : "bg-foreground")} />}
-        </button>
-      )}
-      <button type="button" onClick={closeTab} title={t("pane.closeTab", { title })} aria-label={t("pane.closeTab", { title })} className="pane-tab-close">
-        <X className="size-3" aria-hidden />
-      </button>
-    </div>
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>
+        <div data-tab-item data-selected={selected} className="pane-tab">
+          {editing ? (
+            <input
+              aria-label={t("pane.renameLabel")}
+              defaultValue={title}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              onKeyDown={(e) => {
+                if (isImeKey(e)) return;
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelledRename.current = true;
+                } else if (e.key !== "Enter") return;
+                e.preventDefault();
+                e.currentTarget.blur();
+                requestAnimationFrame(() => selectedTab.current?.focus({ preventScroll: true }));
+              }}
+              onBlur={(e) => save(e.currentTarget.value)}
+              className="mx-1 min-w-0 max-w-40 rounded-sm bg-background px-1 text-xs outline outline-ring"
+            />
+          ) : (
+            <button
+              ref={selectedTab}
+              type="button"
+              id={tabDomId(id)}
+              role="tab"
+              aria-controls={panelDomId(id)}
+              aria-selected={selected}
+              aria-label={attention ? tabLabel : undefined}
+              title={detail ? `${tabLabel}\n${detail}` : tabLabel}
+              tabIndex={selected ? 0 : -1}
+              data-pane-tab
+              draggable={false}
+              onClick={openTab}
+              onPointerDown={(e) => startDrag(e, () => ({ kind: "tab", id, title, agent: record?.agent }))}
+              onDoubleClick={edit}
+              onKeyDown={(e) => {
+                if (e.key === "F2" && record) {
+                  e.preventDefault();
+                  edit();
+                }
+                if (e.key === "Delete" && !isImeKey(e)) {
+                  e.preventDefault();
+                  closeTab();
+                  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pane-index="${slot}"] [role=tab][aria-selected=true]`)?.focus());
+                }
+              }}
+              className="pane-tab-label max-w-40 cursor-grab"
+            >
+              {agent && <ProviderLogo agent={agent} className="size-3.5 shrink-0" />}
+              {record && record.status !== "idle" && record.status !== "closed" && <StatusIcon status={record.status} chat={record.chat} />}
+              <span className="truncate">{title}</span>
+              {(attention || unread) && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", attention ? "bg-permission" : "bg-foreground")} />}
+            </button>
+          )}
+          <button type="button" onClick={closeTab} title={t("pane.closeTab", { title })} aria-label={t("pane.closeTab", { title })} className="pane-tab-close">
+            <X className="size-3" aria-hidden />
+          </button>
+        </div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content className="z-[80] flex min-w-44 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md">
+          <ContextMenu.Item className={MENU_ITEM} onSelect={closeTab}>
+            <X className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("common.close")}
+          </ContextMenu.Item>
+          <ContextMenu.Item className={MENU_ITEM} disabled={!hasOtherTabs} onSelect={() => closeTabs(id)}>
+            <PanelTopClose className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("pane.closeOtherTabs")}
+          </ContextMenu.Item>
+          <ContextMenu.Item className={MENU_ITEM} onSelect={() => closeTabs()}>
+            <ListX className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("pane.closeAllTabs")}
+          </ContextMenu.Item>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   );
 }
 
@@ -267,7 +295,7 @@ export function PaneTabBar({ slot, tabs, selected }: { slot: number; tabs: reado
             className="pane-tab-list"
           >
             {tabs.map((id) => (
-              <Tab key={id} id={id} slot={slot} selected={selected === id} />
+              <Tab key={id} id={id} slot={slot} selected={selected === id} hasOtherTabs={tabs.length > 1} />
             ))}
           </div>
           <button

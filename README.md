@@ -65,7 +65,7 @@ Google is moving Gemini CLI users to Antigravity CLI, and since 2026-06-18 Gemin
 
 A default profile (just the agent name) passes your environment through unchanged and uses whatever login the CLI already has. A profile that sets keys or a separate config directory drops the variables in the last column from the inherited environment, so keys from your shell never leak into it.
 
-The header shows subscription usage limits for profiles with a session tab open. Profiles also shows these limits. Install the standalone `codex`, `claude`, or `agy` CLI on your `PATH` and sign in there. Codex and Claude Code support separate config directories for usage checks. Antigravity usage checks use the default `agy` sign-in.
+The header shows subscription usage limits for profiles with a session tab open. Profiles also shows these limits. Install the corresponding CLI on your `PATH` and sign in there. Codex and Claude Code support separate config directories for usage checks. Antigravity usage checks use the default `agy` sign-in. OpenCode reads Go limits from the CLI's OpenCode Console sign-in and needs a CLI with the experimental usage limits API.
 
 You can override these definitions or add other ACP agents in `config.toml` under `[agents.<name>]`. There is also a `mock` agent (`plyfold-mock-agent`) for development, which uses no tokens.
 

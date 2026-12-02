@@ -8,10 +8,13 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Antigravity is a built-in agent. Plyfold downloads it from the ACP Registry the first time a session needs it. Gemini CLI stays built in.
 - The menu beside the pane tab bar's `+` opens a session, shell, browser or artifact library.
-- The header shows subscription usage limits for profiles with open session tabs. Usage is also available in Profiles. Codex and Claude Code support CLI sign-ins, and Antigravity supports the default CLI sign-in.
+- Right-click a tab to close it, the other tabs, or all tabs in its pane. Command+1 through Command+9 switch tabs in the focused pane, and Command+W closes the active tab.
+- The header shows subscription usage limits in agent tabs for profiles with open session tabs. Usage is also available in Profiles. Codex and Claude Code support CLI sign-ins, and Antigravity supports the default CLI sign-in.
+- The OpenCode tab shows OpenCode Go's 5-hour, weekly and monthly usage limits through the CLI's Console sign-in.
 
 ### Fixed
 
+- New sessions use the model shown on the start screen. Antigravity holds the first prompt if it cannot switch to that model.
 - The profile name field no longer capitalizes or corrects what you type.
 - The message box no longer makes the conversation jump while you type.
 - OpenCode profiles with a custom base URL that ends in `/messages` (an Anthropic-format gateway) use OpenCode's Anthropic provider, instead of having `/chat/completions` added to the URL.

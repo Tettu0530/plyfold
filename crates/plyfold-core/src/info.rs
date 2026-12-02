@@ -33,6 +33,8 @@ impl Category {
 pub struct Choice {
     pub value: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -149,7 +151,11 @@ impl SessionInfo {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|m| Choice { value: m["id"].as_str().unwrap_or_default().into(), name: m["name"].as_str().unwrap_or_default().into() })
+                .map(|m| Choice {
+                    value: m["id"].as_str().unwrap_or_default().into(),
+                    name: m["name"].as_str().unwrap_or_default().into(),
+                    description: m["description"].as_str().map(str::to_owned),
+                })
                 .collect();
             self.current_mode = modes["currentModeId"].as_str().map(str::to_string);
         }
@@ -235,7 +241,11 @@ fn flatten_choices(v: &Value) -> Vec<Choice> {
         if let Some(inner) = item.get("options").filter(|x| x.is_array()) {
             out.extend(flatten_choices(inner));
         } else if let Some(value) = item["value"].as_str() {
-            out.push(Choice { value: value.into(), name: item["name"].as_str().unwrap_or(value).into() });
+            out.push(Choice {
+                value: value.into(),
+                name: item["name"].as_str().unwrap_or(value).into(),
+                description: item["description"].as_str().map(str::to_owned),
+            });
         }
     }
     out
@@ -314,15 +324,21 @@ mod tests {
                 {"id": "model", "name": "Model", "category": "model", "currentValue": "gpt-a",
                  "options": [{"value": "gpt-a", "name": "A"}, {"group": "more", "options": [{"value": "gpt-b", "name": "B"}]}]},
                 {"id": "reasoning_effort", "category": "thought_level", "currentValue": "low", "options": [{"value": "low"}, {"value": "high"}]},
-                {"id": "fast-mode", "category": "model_config", "currentValue": "off", "options": [{"value": "off"}, {"value": "on"}]}
+                {"id": "fast-mode", "category": "model_config", "currentValue": "off", "options": [{"value": "off"}, {"value": "on"}]},
+                {"id": "approval", "category": "mode", "currentValue": "plan",
+                 "options": [{"value": "plan", "name": "Plan", "description": "Plan before editing"}, {"value": "build"}]}
             ],
-            "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}]}
+            "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default", "description": "Use default permissions"}]}
         }));
         let model = info.option(Category::Model).unwrap();
         assert_eq!(model.choices.iter().map(|c| c.value.as_str()).collect::<Vec<_>>(), ["gpt-a", "gpt-b"]);
         assert_eq!(info.option(Category::ThoughtLevel).unwrap().id, "reasoning_effort");
         assert_eq!(info.config[2].category, Category::Other);
         assert_eq!(info.current_mode.as_deref(), Some("default"));
+        let mode = info.option(Category::Mode).unwrap();
+        assert_eq!(mode.choices[0].description.as_deref(), Some("Plan before editing"));
+        assert!(mode.choices[1].description.is_none());
+        assert_eq!(info.modes[0].description.as_deref(), Some("Use default permissions"));
 
         assert!(info.apply_update(&json!({"sessionUpdate": "usage_update", "used": 9256, "size": 200000,
             "cost": {"amount": 0.12, "currency": "USD"}, "_meta": {"_claude/model": "real-model"}})));

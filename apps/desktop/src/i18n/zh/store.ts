@@ -9,6 +9,7 @@ export const store: Record<keyof typeof source, string> = {
   newSessionTitle: "新建会话",
   skippedLines: "… {count} 行",
   newChatTitle: "新对话",
+  startModelFailed: "无法切换至 {model}。请确认模型后再发送队列中的提示。",
   compareStartFailed: "并排启动的会话中有一个无法启动：{error}",
   rerunUnavailable: "此会话没有 worktree 或首条指令，无法重新运行",
   rerunFailed: "无法重新开始运行：{error}",

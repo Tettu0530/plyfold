@@ -15,6 +15,7 @@ export const composer: Record<keyof typeof source, string> = {
   context: "上下文",
   reportedModel: "响应模型",
   switchMode: "模式（当前为{mode}；⇧⇥ 依次切换）",
+  modeHint: "切换模式",
   queueSendAfterTurn: "本轮结束后发送",
   queueUnsent: "未发送的消息",
   sendNow: "立即发送",

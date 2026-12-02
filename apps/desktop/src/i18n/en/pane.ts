@@ -4,6 +4,8 @@ import type { pane as source } from "../ja/pane";
 export const pane: Record<keyof typeof source, string> = {
   tabs: "Tabs in pane {n}",
   closeTab: "Close {title}",
+  closeOtherTabs: "Close other tabs",
+  closeAllTabs: "Close all tabs",
   dropTab: "Move tab here",
   tabAttention: "{title}: action required",
   sessionActions: "Session actions",

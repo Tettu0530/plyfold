@@ -19,8 +19,10 @@ export function remaining(t: ReturnType<typeof useT>, at: number, now: number): 
   return parts.filter(Boolean).join(" ") || t("format.minutes", { n: 0 });
 }
 
+export const QUOTA_AGENTS = ["antigravity-acp", "codex", "claude", "opencode"];
+
 export function supportsQuota(agent: string): boolean {
-  return agent === "codex" || agent === "claude" || agent === "antigravity-acp";
+  return QUOTA_AGENTS.includes(agent);
 }
 
 function windowDuration(t: ReturnType<typeof useT>, minutes: number | null): string | null {

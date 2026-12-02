@@ -621,6 +621,7 @@ impl Engine {
         match agent.as_str() {
             "codex" => quota::read_codex("codex", home.as_deref()).await,
             "claude" => quota::read_claude("claude", home.as_deref()).await,
+            "opencode" => quota::read_opencode("opencode", home.as_deref()).await,
             // Standalone agy can use the machine's sign-in even with GEMINI_HOME set.
             "antigravity-acp" if home.is_none() && std::env::var_os("GEMINI_API_KEY").is_none_or(|key| key.is_empty()) => quota::read_antigravity("agy").await,
             _ => quota::QuotaReport::only(quota::QuotaStatus::Unsupported),

@@ -6,7 +6,7 @@ import { isMac } from "./platform";
 // A combo is written "cmd+shift+\\": modifiers in a fixed order (cmd, ctrl, option, shift) and then one key. Keys come
 // from KeyboardEvent.code (the physical key), so ⌥ and ⇧ don't change which key was pressed; the ¥ key on Japanese
 // keyboards counts as "\\". Settings store only the overrides; "" unbinds an action.
-// ⌘1–⌘9 (focus a pane) and the keys inside the composer stay fixed.
+// ⌘1–⌘9 and ⌘W (tab shortcuts) and the keys inside the composer stay fixed.
 
 export const ACTIONS = [
   "newSession",
@@ -132,7 +132,7 @@ export function actionFor(e: KeyEventLike, bindings: Bindings, mac = isMac): Act
   return ACTIONS.find((a) => bindings[a] === c) ?? null;
 }
 
-/** Combos that macOS or text editing already use (and ⌘1–⌘9, which focus panes) */
+/** Combos reserved for the OS, text editing, or fixed tab shortcuts */
 const RESERVED = new Set([
   "cmd+c",
   "cmd+v",

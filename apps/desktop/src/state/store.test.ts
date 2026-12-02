@@ -290,6 +290,74 @@ it("opens the new session pane while the agent is still starting", async () => {
   }
 });
 
+it.each([
+  { chosen: undefined, accepts: true },
+  { chosen: "gemini-4-neon", accepts: false },
+])("honors the model shown on a new Antigravity draft ($chosen, accepts: $accepts)", async ({ chosen, accepts }) => {
+  const draftId = "draft:antigravity";
+  const profile = "antigravity-acp";
+  const started = { ...record, id: "agy", agent: profile, profile, status: "idle" as const };
+  const neon = "gemini-4-neon";
+  const flash = "gemini-3.8-flash";
+  const modelInfo = (current: string): SessionInfo => ({
+    ...info(0),
+    config: [
+      {
+        id: "model",
+        category: "model",
+        name: "Model",
+        current,
+        choices: [
+          { value: neon, name: "Gemini 4 Neon" },
+          { value: flash, name: "Gemini 3.8 Flash" },
+        ],
+      },
+    ],
+  });
+  const original = useStore.getState();
+  useStore.setState({
+    layout: preset(1),
+    panes: [draftId],
+    paneTabs: {},
+    focusedPane: 0,
+    drafts: { [draftId]: { profile, repo: "/repo", chat: false, worktree: false, choices: chosen ? { model: chosen } : {}, busy: false, error: null } },
+    sessions: {},
+    queues: {},
+    infoCache: { [profile]: modelInfo(chosen ? flash : neon) },
+    effort: { profiles: {}, sessions: {} },
+  });
+  let current = flash;
+  vi.spyOn(api, "startSession").mockImplementation(async () => {
+    // The agent's startup event can update the cache before the start command returns.
+    useStore.setState({ infoCache: { [profile]: modelInfo(flash) } });
+    return started;
+  });
+  vi.spyOn(api, "sessionInfo").mockImplementation(async () => modelInfo(current));
+  const change = vi.spyOn(api, "setByCategory").mockImplementation(async (_id, _category, value) => {
+    if (accepts) current = value;
+  });
+  const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
+  try {
+    await useStore.getState().startDraft(draftId, "Hello");
+    expect(change).toHaveBeenCalledWith("agy", "model", neon);
+    const state = useStore.getState();
+    expect(state.panes[0]).toBe("agy");
+    if (accepts) {
+      expect(prompt).toHaveBeenCalledWith("agy", "Hello", []);
+      expect(change.mock.invocationCallOrder[0]).toBeLessThan(prompt.mock.invocationCallOrder[0]);
+    } else {
+      expect(prompt).not.toHaveBeenCalled();
+      expect(state.queues.agy[0].text).toBe("Hello");
+      expect(state.sessions.agy.transcript.items).toContainEqual(
+        expect.objectContaining({ kind: "notice", level: "warning", text: expect.stringContaining("Gemini 4 Neon") }),
+      );
+    }
+  } finally {
+    vi.restoreAllMocks();
+    useStore.setState(original);
+  }
+});
+
 describe("rerunSession", () => {
   const source: SessionRecord = { ...record, id: "src", title: "Add a flag", repo_path: "/repo", worktree_path: "/wt/src", status: "idle", run_group: null };
 
@@ -456,6 +524,24 @@ describe("pane tabs", () => {
       useStore.getState().closeTab(0, "a");
       expect(useStore.getState().panes[0]).toBe("c");
       expect(useStore.getState().focusedPane).toBe(0);
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
+  it("closes tabs as a group and keeps the other pane and its tabs", () => {
+    const original = useStore.getState();
+    useStore.setState({ layout: preset(2), panes: ["b", "d"], paneTabs: { 0: ["a", "b", "c"], 1: ["d", "e"] }, focusedPane: 0, paneCount: 2, sessions: {} });
+    try {
+      useStore.getState().closeTabs(0, ["a", "b", "d"]);
+      expect(tabsAt(useStore.getState(), 0)).toEqual(["c"]);
+      expect(tabsAt(useStore.getState(), 1)).toEqual(["d", "e"]);
+      useStore.getState().closeTabs(0, ["c"]);
+      expect(leaves(useStore.getState().layout)).toEqual([1]);
+      expect(useStore.getState().focusedPane).toBe(1);
+      useStore.getState().closeTabs(1, ["d", "e"]);
+      expect(leaves(useStore.getState().layout)).toEqual([1]);
+      expect(tabsAt(useStore.getState(), 1)).toEqual([]);
     } finally {
       useStore.setState(original);
     }

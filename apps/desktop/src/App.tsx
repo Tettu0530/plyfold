@@ -1,4 +1,5 @@
 import { PanelLeft } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { canFork } from "@/lib/agents";
 import { MotionConfig } from "motion/react";
 import { useEffect } from "react";
@@ -10,38 +11,54 @@ import { Notifications } from "./components/Notifications";
 import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { SettingsView } from "./components/SettingsView";
 import { PaneGrid } from "./components/pane/PaneGrid";
+import { tabDomId } from "./components/pane/PaneTabs";
 import { SearchCard } from "./components/SearchCard";
 import { Sidebar } from "./components/Sidebar";
 import { useT } from "./i18n";
 import { inTauri } from "./lib/api";
 import { repoName } from "./lib/format";
 import { leaves } from "./state/layout";
+import { tabsAt } from "./state/paneTabs";
 import { useStore } from "./state/store";
 import { DragLayer } from "./components/pane/dnd";
-import { actionFor, type Action } from "./lib/keymap";
+import { actionFor, comboOf, type Action } from "./lib/keymap";
 import { currentBindings } from "./state/keys";
 import { nextScale } from "./lib/scale";
 import { ArtifactLibraryButton } from "./components/ArtifactLibraryButton";
 import { BrowserButton } from "./components/BrowserButton";
 import { TerminalButton } from "./components/TerminalButton";
 import { PlyfoldMark } from "./components/Logo";
-import { isMac, primaryKey, useFullscreen } from "./lib/platform";
+import { isMac, useFullscreen } from "./lib/platform";
 import { cn } from "./lib/utils";
 
 function useShortcuts() {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const nativeTabShortcuts = isMac && inTauri;
+    const tabShortcut = (index: number | null) => {
       const s = useStore.getState();
-      // ⌘1–⌘9 focus panes in layout order (left to right, top to bottom); fixed, not in the keymap
-      if (primaryKey(e) && !(isMac ? e.ctrlKey : e.metaKey) && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-        const slot = leaves(s.layout)[Number(e.code.slice(5)) - 1];
-        if (slot !== undefined) {
-          e.preventDefault();
-          s.focusPane(slot);
-          s.focusPaneInput(slot);
-        }
+      const slot = s.focusedPane;
+      if (index === null) {
+        const active = s.panes[slot];
+        if (active) s.closeTab(slot, active);
         return;
       }
+      const id = tabsAt(s, slot)[index - 1];
+      if (id !== undefined) {
+        s.selectTab(id, slot);
+        document.getElementById(tabDomId(id))?.focus({ preventScroll: true });
+        s.focusPaneInput(slot);
+      }
+    };
+    // Native menu accelerators also work when a browser or artifact has keyboard focus.
+    const shortcutListener = nativeTabShortcuts ? listen<number | null>("pane-tab-shortcut", ({ payload }) => tabShortcut(payload)) : undefined;
+    const onKey = (e: KeyboardEvent) => {
+      const combo = comboOf(e);
+      if (combo === "cmd+w" || (combo && /^cmd\+[1-9]$/.test(combo))) {
+        e.preventDefault();
+        if (!nativeTabShortcuts && !e.repeat) tabShortcut(combo === "cmd+w" ? null : Number(combo.slice(4)));
+        return;
+      }
+      const s = useStore.getState();
       const action = actionFor(e, currentBindings());
       // ⌘U (attach) is handled by the focused composer
       if (!action || action === "attach") return;
@@ -99,7 +116,10 @@ function useShortcuts() {
       run[action]();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      void shortcutListener?.then((off) => off());
+    };
   }, []);
 }
 

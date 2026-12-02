@@ -4,6 +4,8 @@ import type { pane as source } from "../ja/pane";
 export const pane: Record<keyof typeof source, string> = {
   tabs: "窗格 {n} 的标签页",
   closeTab: "关闭 {title}",
+  closeOtherTabs: "关闭其他标签页",
+  closeAllTabs: "关闭所有标签页",
   dropTab: "将标签页移到这里",
   tabAttention: "{title}（等待确认）",
   sessionActions: "会话操作",

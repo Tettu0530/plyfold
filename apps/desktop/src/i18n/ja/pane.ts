@@ -2,6 +2,8 @@
 export const pane = {
   tabs: "ペイン {n} のタブ",
   closeTab: "{title} を閉じる",
+  closeOtherTabs: "他のタブを閉じる",
+  closeAllTabs: "すべてのタブを閉じる",
   dropTab: "ここにタブを移動",
   tabAttention: "{title}（確認待ち）",
   sessionActions: "セッション操作",
