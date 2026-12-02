@@ -153,8 +153,9 @@ export function ControlRow({
   const renderModeLabel = (m: string | null) => (approvalOnly ? (m === "auto" ? t("composer.approvalAuto") : t("composer.approvalAsk")) : modeLabel(m));
   const modeDescription = approvalOnly
     ? approvalHint
-    : option(info, "mode")?.choices.find((choice) => choice.value === mode)?.description?.trim() ||
-      info?.modes.find((choice) => choice.value === mode)?.description?.trim();
+    : option(info, "mode")
+        ?.choices.find((choice) => choice.value === mode)
+        ?.description?.trim() || info?.modes.find((choice) => choice.value === mode)?.description?.trim();
 
   return (
     <div data-composer-controls className="flex items-center gap-0.5 text-xs">
