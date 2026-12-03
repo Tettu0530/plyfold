@@ -172,8 +172,13 @@ impl Runtime {
         })
     }
 
-    fn env(&self) -> [(&str, String); 2] {
-        [("OPEN_ARTIFACT_HOME", self.inner.home.to_string_lossy().into_owned()), ("OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY", "1".into())]
+    fn env(&self) -> [(&str, String); 3] {
+        [
+            ("OPEN_ARTIFACT_HOME", self.inner.home.to_string_lossy().into_owned()),
+            ("OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY", "1".into()),
+            // Plyfold ships a patched Shell. Update the runtime with the app so the Shell and its host stay compatible.
+            ("OPEN_ARTIFACT_RUNTIME_UPDATE", "off".into()),
+        ]
     }
 
     fn workspace_dir(&self, session: &str) -> String {

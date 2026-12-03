@@ -137,6 +137,7 @@ export const pane = {
   artifactAll: "すべてのアーティファクト",
   artifactShare: "共有",
   artifactExport: "書き出し",
+  artifactModels: "AI モデル",
   artifactComments: "コメント",
   artifactHistory: "変更履歴",
   artifactOpenSession: "セッションを開く",
