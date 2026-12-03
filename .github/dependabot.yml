@@ -1,4 +1,4 @@
-# Weekly dependency updates, grouped so each ecosystem opens one pull request
+# Weekly dependency updates, with a dedicated pull request for Open Artifact
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -14,6 +14,8 @@ updates:
     schedule:
       interval: weekly
     groups:
+      open-artifact:
+        patterns: ["@open-artifact/cli"]
       npm:
         patterns: ["*"]
 
