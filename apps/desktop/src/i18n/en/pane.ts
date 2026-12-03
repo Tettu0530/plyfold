@@ -139,6 +139,7 @@ export const pane: Record<keyof typeof source, string> = {
   artifactAll: "All artifacts",
   artifactShare: "Share",
   artifactExport: "Export",
+  artifactModels: "AI models",
   artifactComments: "Comments",
   artifactHistory: "Version history",
   artifactOpenSession: "Open session",

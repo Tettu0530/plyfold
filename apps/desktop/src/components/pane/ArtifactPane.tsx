@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
   FolderOpen,
@@ -108,6 +109,7 @@ export interface ArtifactShellState {
   canDuplicate: boolean;
   canDelete: boolean;
   canExport: boolean;
+  canManageModels: boolean;
   shareOpen: boolean;
   shared: boolean;
   agentName: string;
@@ -198,6 +200,7 @@ function parseShellState(record: Record<string, unknown>): ArtifactShellState | 
     canDuplicate: record.canDuplicate === true,
     canDelete: record.canDelete === true,
     canExport: record.canExport === true,
+    canManageModels: record.canManageModels === true,
     shareOpen: record.shareOpen === true,
     shared: record.shared === true,
     agentName: typeof record.agentName === "string" && record.agentName.trim() ? record.agentName.trim() : "Agent",
@@ -608,6 +611,12 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
                           <Download className="size-3.5 text-muted-foreground" aria-hidden />
                           {t("pane.artifactExport")}
                         </DropdownMenu.Item>
+                        {shell?.canManageModels && (
+                          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "open_models" })}>
+                            <Cpu className="size-3.5 text-muted-foreground" aria-hidden />
+                            {t("pane.artifactModels")}
+                          </DropdownMenu.Item>
+                        )}
                       </>
                     )}
 

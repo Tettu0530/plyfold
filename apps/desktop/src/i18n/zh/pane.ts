@@ -139,6 +139,7 @@ export const pane: Record<keyof typeof source, string> = {
   artifactAll: "全部成果物",
   artifactShare: "分享",
   artifactExport: "导出",
+  artifactModels: "AI 模型",
   artifactComments: "评论",
   artifactHistory: "版本历史",
   artifactOpenSession: "打开会话",
