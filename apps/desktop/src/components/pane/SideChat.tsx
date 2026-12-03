@@ -67,19 +67,8 @@ function SideChatBody({ mainId }: { mainId: string }) {
   const view = useStore((s) => (side?.id ? s.sessions[side.id] : undefined));
   const queue = useStore((s) => (side?.id ? s.queues[side.id] : undefined));
   const approvalMode = useStore((s) => (side?.id ? (s.approvalModes[side.id] ?? "ask") : "ask"));
-  const {
-    closeSideChat,
-    refreshSideChat,
-    sendPrompt,
-    cancel,
-    respondPermission,
-    setCategory,
-    setApprovalMode,
-    insertIntoComposer,
-    enqueue,
-    unqueue,
-    sendQueuedNow,
-  } = useStore.getState();
+  const { closeSideChat, refreshSideChat, submitPrompt, cancel, respondPermission, setCategory, setApprovalMode, insertIntoComposer, unqueue, sendQueuedNow } =
+    useStore.getState();
   const age = useAge(side?.openedAt ?? Date.now());
   const focused = useRef<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -188,7 +177,7 @@ function SideChatBody({ mainId }: { mainId: string }) {
             busy={view.transcript.inTurn}
             placeholder={view.permissions.length ? t("pane.placeholderPermission") : t("side.placeholder")}
             // Mid-turn, a question waits in the queue like in the main pane
-            onSend={(text, a) => (view.transcript.inTurn ? enqueue(r.id, text, a) : void sendPrompt(r.id, text, a))}
+            onSend={(text, attachments) => submitPrompt(r.id, text, attachments)}
             queue={queue ?? []}
             onUnqueue={(k) => unqueue(r.id, k)}
             onSendQueued={(key) => sendQueuedNow(r.id, key)}

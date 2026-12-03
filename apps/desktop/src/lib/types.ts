@@ -86,6 +86,7 @@ export interface SessionInfo {
   last_turn: TurnStats | null;
   total: TokenUsage;
   live: LiveTurn | null;
+  supports_steering?: boolean;
   /** Slash commands the agent offers (missing in info remembered by older versions) */
   commands?: SlashCommand[];
 }
@@ -226,6 +227,10 @@ export interface AppSettings {
   sidebar_sort?: "recent" | "manual";
   /** Sidebar groups in the order the user placed them (repository paths) */
   sidebar_group_order?: string[];
+  /** Maximum number of 5-hour balances in the header */
+  quota_summary_count?: number;
+  /** Add messages to a running turn when the agent supports it */
+  steer_while_working?: boolean;
   /** How many queued tasks may run at once */
   max_parallel?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */

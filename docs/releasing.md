@@ -47,6 +47,20 @@ To build a tag again (for example after a runner failure), run the workflow by h
 
 A pull request that changes the workflow builds all three systems without publishing, so changes to it can be tried first.
 
-## Not done yet
+## macOS distribution signing
 
-The builds are not signed (the macOS bundle is signed ad hoc, which avoids the "damaged" message but not the Gatekeeper warning). macOS needs an Apple Developer ID and notarization; Windows needs a code signing certificate. Until then the install steps in the notes explain how to get past the warnings.
+To sign and notarize macOS releases, set the GitHub Actions repository variable `MACOS_SIGNING_TEAM_ID` to the Apple Developer Team ID and add these Actions secrets:
+
+| Secret | Value |
+|---|---|
+| `APPLE_CERTIFICATE` | Base64-encoded password-protected Developer ID Application `.p12`, including the private key |
+| `APPLE_CERTIFICATE_PASSWORD` | Password set when exporting the `.p12` |
+| `APPLE_API_ISSUER` | Issuer ID for the App Store Connect team API key |
+| `APPLE_API_KEY` | Key ID for the App Store Connect team API key |
+| `APPLE_API_PRIVATE_KEY` | Text of the corresponding `.p8` private key, including its header and footer |
+
+The release runner checks the app bundle's Developer ID signature, team, bundle ID and stapled notarization ticket before uploading it. Keep the same Team ID and `dev.plyfold.app` bundle ID across releases so macOS can match privacy grants to the updated app. The first switch from an ad hoc build may prompt again for permissions. macOS can still prompt the first time the app accesses a different protected location.
+
+With no team configured, macOS releases use ad hoc signing. The workflow also builds pull requests with ad hoc signing and passes Apple credentials only to the signed release step. Windows installers currently ship without Authenticode signatures.
+
+[Apple's code-signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) and [Tauri's signing and notarization guide](https://v2.tauri.app/distribute/sign/macos/) describe how to obtain the certificate and API credentials.

@@ -2,6 +2,8 @@
 import type { transcript as source } from "../ja/transcript";
 
 export const transcript: Record<keyof typeof source, string> = {
+  expandPrompt: "Show full prompt",
+  foldPrompt: "Collapse prompt",
   tokPerSecEstimated: "Output tokens per second (estimated)",
   tokPerSec: "Output tokens per second",
   inputTokens: "Input tokens",

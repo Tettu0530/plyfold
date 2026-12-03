@@ -59,6 +59,8 @@ struct AppSettings {
     worktree_default: bool,
     /// Send key in the composer: "enter" (Enter sends, Shift+Enter inserts a newline) / "cmd_enter" (⌘Enter sends, Enter inserts a newline)
     send_key: String,
+    /// Add messages to a running turn when the agent supports it
+    steer_while_working: bool,
     /// UI language: "auto" (the macOS language) / "ja" / "en" / "zh"
     language: String,
     /// Sidebar density: "comfortable" (two lines per session) / "compact" (one line)
@@ -85,6 +87,8 @@ struct AppSettings {
     sidebar_sort: String,
     /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
     sidebar_group_order: Vec<String>,
+    /// Maximum number of profiles whose 5-hour balance appears in the header
+    quota_summary_count: u32,
     /// How many queued tasks may run at once
     max_parallel: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
@@ -99,6 +103,7 @@ impl Default for AppSettings {
             stall_seconds: 120,
             worktree_default: true,
             send_key: "enter".into(),
+            steer_while_working: true,
             language: "auto".into(),
             sidebar_density: "comfortable".into(),
             notify_turn_end: true,
@@ -112,6 +117,7 @@ impl Default for AppSettings {
             chat_group_name: String::new(),
             sidebar_sort: "recent".into(),
             sidebar_group_order: Vec::new(),
+            quota_summary_count: 2,
             max_parallel: 2,
             resume_after_limit: true,
         }
@@ -214,6 +220,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
     if settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
+        || !(1..=3).contains(&settings.quota_summary_count)
         || !(1..=8).contains(&settings.max_parallel)
     {
         return Err(plyfold_i18n::tr!("設定の値が正しくありません", "A setting has an invalid value", "某项设置的值无效"));
@@ -570,6 +577,11 @@ async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree:
 #[tauri::command]
 async fn prompt(state: State<'_, AppState>, id: String, text: String, attachments: Option<Vec<plyfold_core::Attachment>>) -> CmdResult<()> {
     state.engine.prompt_with(&id, &text, &attachments.unwrap_or_default()).await.map_err(err)
+}
+
+#[tauri::command]
+async fn steer_prompt(state: State<'_, AppState>, id: String, text: String, attachments: Vec<plyfold_core::Attachment>) -> CmdResult<bool> {
+    state.engine.steer(&id, &text, &attachments).await.map_err(err)
 }
 
 #[tauri::command]
@@ -1256,6 +1268,7 @@ pub fn run() {
             close_session,
             delete_session,
             prompt,
+            steer_prompt,
             cancel,
             answer_form,
             respond_permission,

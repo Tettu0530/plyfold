@@ -109,6 +109,7 @@ export const api = {
   profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
   prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
+  steerPrompt: (id: string, text: string, attachments: AttachmentWire[]) => invoke<boolean>("steer_prompt", { id, text, attachments }),
   cancel: (id: string) => invoke<void>("cancel", { id }),
   answerForm: (id: string, formId: string, answer: FormAnswer) => invoke<void>("answer_form", { id, formId, answer }),
   respondPermission: (id: string, permissionId: string, optionId: string | null) => invoke<void>("respond_permission", { id, permissionId, optionId }),

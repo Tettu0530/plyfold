@@ -198,23 +198,33 @@ export function ControlRow({
   );
 }
 
-/** Messages sent mid-turn. Sent in order from the front once the turn ends */
 function QueueList({
   scope,
   items,
   busy,
+  steer,
   onRemove,
   onSendNow,
 }: {
   scope: string;
   items: Queued[];
   busy: boolean;
+  steer: boolean;
   onRemove: (key: string) => void;
   onSendNow: (key: string) => void;
 }) {
   const t = useT();
   const { editQueued, saveQueued } = useStore.getState();
   const held = items[0]?.editing;
+  const label = items[0]?.deliveryUncertain
+    ? t("composer.queueUnconfirmed")
+    : held
+      ? t("composer.queueHeldWhileEditing")
+      : busy
+        ? steer
+          ? t("composer.queuedFollowups")
+          : t("composer.queueSendAfterTurn")
+        : t("composer.queueUnsent");
   return (
     items.length > 0 && (
       <div
@@ -226,7 +236,7 @@ function QueueList({
         <div className="mb-2 flex flex-col gap-2 nested-surface-2.5 border bg-card/60">
           <div className="flex items-center gap-1.5 px-0.5 text-xs text-muted-foreground">
             <ListOrdered className="size-3.5" aria-hidden />
-            {held ? t("composer.queueHeldWhileEditing") : busy ? t("composer.queueSendAfterTurn") : t("composer.queueUnsent")}
+            {label}
             <span className="font-mono tabular">{items.length}</span>
           </div>
 
@@ -420,6 +430,7 @@ export function Composer({
   // A chip added with @ and its "@path" in the text are kept together: removing either removes the other
   const att = useAttachments({ scope: scope, onMentionRemoved: (path) => setText((cur) => removeMention(cur, path)) });
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
+  const steer = useStore((s) => s.settings.steer_while_working !== false) && !!info?.supports_steering;
   const textRef = useAutoGrow(text);
   const mention = useMention({ root, text: shellMode ? "" : text, setText, textRef, onPick: (h) => att.addMention(h.abs, h.path) });
   // "/" at the start lists the agent's slash commands
@@ -465,7 +476,7 @@ export function Composer({
   return (
     // Same width as the conversation above in a wide pane (its edges line up with the messages, as in a narrow one)
     <div data-session-composer className="flex shrink-0 flex-col gap-1 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-3">
-      <QueueList scope={scope} items={queue} busy={busy} onRemove={(k) => onUnqueue?.(k)} onSendNow={(key) => onSendQueued?.(key)} />
+      <QueueList scope={scope} items={queue} busy={busy} steer={steer} onRemove={(k) => onUnqueue?.(k)} onSendNow={(key) => onSendQueued?.(key)} />
       <ControlRow
         agent={agent}
         info={info}
@@ -564,7 +575,7 @@ export function Composer({
           <button
             type="button"
             aria-label={busy ? t("composer.addToQueue") : t("composer.send")}
-            title={busy ? t("composer.addToQueueHint") : undefined}
+            title={busy ? t(steer && !command ? "composer.addFollowupHint" : "composer.addToQueueHint") : undefined}
             disabled={!canSend}
             onClick={send}
             className={COMPOSER_PRIMARY_BUTTON}

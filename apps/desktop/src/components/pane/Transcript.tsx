@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useReducedMotionConfig } from "motion/react";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { currentLang, useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
@@ -41,8 +41,8 @@ import { commandAt } from "./Slash";
 
 function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; children: React.ReactNode; title: string; className?: string }) {
   return (
-    <span title={title} className={cn("flex items-center gap-[3px]", className)}>
-      <Icon className="size-3" aria-hidden />
+    <span title={title} className={cn("flex shrink-0 items-center gap-[3px] whitespace-nowrap", className)}>
+      <Icon className="size-3 shrink-0" aria-hidden />
       {children}
     </span>
   );
@@ -141,42 +141,46 @@ export function TurnStatsRow({
   const t = useT();
   if (error) return <p className="text-xs text-error">{error}</p>;
   return (
-    // The answer's buttons on the left, the numbers on the right
-    <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground tabular">
-      {endedAt ? (
-        <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)}>
-          {hhmm(endedAt)}
-        </time>
-      ) : null}
-      {actions}
-      <span className="grow" />
-      {stats?.tokens_per_sec != null || showMissingRate ? (
-        <Stat icon={Gauge} title={stats?.estimated && !showMissingRate ? t("transcript.tokPerSecEstimated") : t("transcript.tokPerSec")}>
-          {stats?.tokens_per_sec == null ? "-" : `${stats.estimated ? "~" : ""}${Math.round(stats.tokens_per_sec)} tok/s`}
-        </Stat>
-      ) : null}
-      {stats?.usage && (
-        <>
-          <Stat icon={ArrowUp} title={t("transcript.inputTokens")}>
-            {tokens(stats.usage.input + stats.usage.cached_read + stats.usage.cached_write)}
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground tabular">
+      {(endedAt || actions) && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {endedAt ? (
+            <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)} className="whitespace-nowrap">
+              {hhmm(endedAt)}
+            </time>
+          ) : null}
+          {actions}
+        </div>
+      )}
+      <div className="ml-auto flex w-max max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 empty:hidden">
+        {stats?.tokens_per_sec != null || showMissingRate ? (
+          <Stat icon={Gauge} title={stats?.estimated && !showMissingRate ? t("transcript.tokPerSecEstimated") : t("transcript.tokPerSec")}>
+            {stats?.tokens_per_sec == null ? "-" : `${stats.estimated ? "~" : ""}${Math.round(stats.tokens_per_sec)} tok/s`}
           </Stat>
-          <Stat icon={ArrowDown} title={t("transcript.outputTokens")}>
-            {tokens(stats.usage.output)}
+        ) : null}
+        {stats?.usage && (
+          <>
+            <Stat icon={ArrowUp} title={t("transcript.inputTokens")}>
+              {tokens(stats.usage.input + stats.usage.cached_read + stats.usage.cached_write)}
+            </Stat>
+            <Stat icon={ArrowDown} title={t("transcript.outputTokens")}>
+              {tokens(stats.usage.output)}
+            </Stat>
+          </>
+        )}
+        {cost && (
+          <Stat icon={Coins} title={t("transcript.turnCost")}>
+            {cost}
           </Stat>
-        </>
-      )}
-      {cost && (
-        <Stat icon={Coins} title={t("transcript.turnCost")}>
-          {cost}
-        </Stat>
-      )}
-      {stats && stats.elapsed_ms > 0 && (
-        <Stat icon={Clock} title={t("transcript.elapsed")}>
-          {seconds(stats.elapsed_ms)}
-        </Stat>
-      )}
-      {stopReason === "cancelled" && <span>{t("transcript.stopped")}</span>}
-      {stopReason === INTERRUPTED && <span>{t("transcript.interrupted")}</span>}
+        )}
+        {stats && stats.elapsed_ms > 0 && (
+          <Stat icon={Clock} title={t("transcript.elapsed")}>
+            {seconds(stats.elapsed_ms)}
+          </Stat>
+        )}
+        {stopReason === "cancelled" && <span>{t("transcript.stopped")}</span>}
+        {stopReason === INTERRUPTED && <span>{t("transcript.interrupted")}</span>}
+      </div>
     </div>
   );
 }
@@ -217,6 +221,70 @@ function CommandText({ text, commands }: { text: string; commands: SlashCommand[
       <span className="text-command">{text.slice(0, head)}</span>
       {text.slice(head)}
     </>
+  );
+}
+
+const PROMPT_PREVIEW_LINES = 16;
+
+function UserPrompt({
+  text,
+  commands,
+  query,
+  active,
+  expanded,
+  setExpanded,
+}: {
+  text: string;
+  commands: SlashCommand[];
+  query: string;
+  active: number | null;
+  expanded: boolean;
+  setExpanded: (expanded: boolean) => void;
+}) {
+  const tr = useT();
+  const id = useId();
+  const content = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const revealingMatch = active !== null;
+  const open = expanded || revealingMatch;
+
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!el) return;
+    const measure = () => {
+      const limit = PROMPT_PREVIEW_LINES * parseFloat(getComputedStyle(el).lineHeight);
+      setLong(el.getBoundingClientRect().height > limit + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+
+  return (
+    <div className="min-w-0 rounded-[10px] bg-muted px-3 py-1.5">
+      {long && !revealingMatch && (
+        <button
+          type="button"
+          aria-controls={id}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="mb-1 flex items-center gap-1 rounded-md py-0.5 text-xs text-muted-foreground hover:text-foreground"
+        >
+          {expanded ? <ChevronUp className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
+          {tr(expanded ? "transcript.foldPrompt" : "transcript.expandPrompt")}
+        </button>
+      )}
+      <div
+        id={id}
+        lang={contentLang(text)}
+        className="overflow-hidden leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+        style={open ? undefined : { maxHeight: `${PROMPT_PREVIEW_LINES}lh` }}
+      >
+        <div ref={content}>{query ? <Marked text={text} query={query} active={active} /> : <CommandText text={text} commands={commands} />}</div>
+      </div>
+    </div>
   );
 }
 
@@ -474,6 +542,7 @@ const Segment = memo(
     const ref = useRef<HTMLDivElement>(null);
     const key = blocks[0].itemIndex;
     const [near, setNear] = useState(eager);
+    const [promptExpanded, setPromptExpanded] = useState(false);
     // Without IntersectionObserver (tests, server rendering) everything is rendered. The observer exists a moment after
     // the first render; until then only the turns at the end are, so the view does not open on a screenful of the wrong height
     const shown = !CAN_LAZY || near || pinned || isLast;
@@ -539,15 +608,16 @@ const Segment = memo(
                     ) : (
                       <>
                         {b.text && (
-                          <div className="flex items-end gap-2 self-end">
+                          <div className="flex max-w-full min-w-0 items-end gap-2 self-end">
                             {b.at ? <SentAt at={b.at} /> : null}
-                            <div lang={contentLang(b.text)} className="rounded-[10px] bg-muted px-3 py-1.5 leading-relaxed whitespace-pre-wrap select-text">
-                              {finding ? (
-                                <Marked text={b.text} query={find.query} active={occurrenceIn(b.itemIndex)} />
-                              ) : (
-                                <CommandText text={b.text} commands={commands} />
-                              )}
-                            </div>
+                            <UserPrompt
+                              text={b.text}
+                              commands={commands}
+                              query={finding ? find.query : ""}
+                              active={finding ? occurrenceIn(b.itemIndex) : null}
+                              expanded={promptExpanded}
+                              setExpanded={setPromptExpanded}
+                            />
                           </div>
                         )}
                         {onResend && (
@@ -926,7 +996,7 @@ export function Transcript({
           })}
         </LazyContext.Provider>
         {work && (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Working label={tr(work)} />
             {(info?.live || thinking) && (
               <TurnStatsRow

@@ -126,6 +126,7 @@ jobs:
         run: npm ci
 
       - name: Build
+        if: ${{ matrix.name != 'macOS' || github.event_name == 'pull_request' || vars.MACOS_SIGNING_TEAM_ID == '' }}
         working-directory: apps/desktop
         shell: bash
         env:
@@ -137,6 +138,48 @@ jobs:
           updater=()
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then updater=(--config '{"bundle":{"createUpdaterArtifacts":true}}'); fi
           npm run tauri build -- ${{ matrix.args }} "${updater[@]}"
+
+      - name: Sign and notarize macOS
+        if: ${{ matrix.name == 'macOS' && github.event_name != 'pull_request' && vars.MACOS_SIGNING_TEAM_ID != '' }}
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          MACOS_SIGNING_TEAM_ID: ${{ vars.MACOS_SIGNING_TEAM_ID }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ ! "$MACOS_SIGNING_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "::error::MACOS_SIGNING_TEAM_ID must be a 10-character Apple Team ID"
+            exit 1
+          fi
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing macOS signing secret: $name"
+              exit 1
+            fi
+          done
+
+          umask 077
+          APPLE_API_KEY_PATH=$(mktemp "$RUNNER_TEMP/plyfold-notary.XXXXXX")
+          export APPLE_API_KEY_PATH
+          trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH"
+          unset APPLE_API_PRIVATE_KEY
+          umask 022
+
+          updater=()
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then updater=(--config '{"bundle":{"createUpdaterArtifacts":true}}'); fi
+          npm run tauri build -- ${{ matrix.args }} "${updater[@]}"
+
+          app=../../target/universal-apple-darwin/release/bundle/macos/Plyfold.app
+          requirement="anchor apple generic and identifier \"dev.plyfold.app\" and certificate leaf[subject.OU] = \"$MACOS_SIGNING_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+          codesign --verify --deep --strict -R "$requirement" "$app"
+          xcrun stapler validate "$app"
 
       - name: Upload
         uses: actions/upload-artifact@v7

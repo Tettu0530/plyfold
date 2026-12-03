@@ -23,7 +23,7 @@ export const pane: Record<keyof typeof source, string> = {
   closePane: "Close pane (the session is kept)",
   placeholderRestart: "Send to restart the agent and continue",
   placeholderPermission: "Answer the permission request to continue (messages are sent afterward)",
-  placeholderWorking: "Working. Messages are sent when the turn ends",
+  placeholderWorking: "Working. Enter a follow-up",
   placeholder: "Message",
   plan: "Plan",
   planEmpty: "No plan",

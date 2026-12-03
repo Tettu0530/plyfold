@@ -26,6 +26,8 @@ const SAVED_LOGIN: &str = "oauth-personal";
 /// The auth method that uses `GEMINI_API_KEY` from the agent's environment, and that variable
 const KEY_LOGIN: &str = "gemini-api-key";
 const GEMINI_KEY: &str = "GEMINI_API_KEY";
+const STEERING_METHOD: &str = "_session/steering";
+const STEERING_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Notifications and requests from the agent, in a form that is easy to handle
 #[derive(Debug, Clone)]
@@ -118,6 +120,21 @@ impl AcpClient {
     /// Whether prompts may contain image blocks (if not, images are passed as file links)
     pub fn supports_images(&self) -> bool {
         self.init.agent_capabilities.prompt_capabilities.image
+    }
+
+    pub fn supports_steering(&self) -> bool {
+        if self.init.meta.as_ref().and_then(|meta| meta.get("steering")).and_then(|steering| steering["supported"].as_bool()) != Some(true) {
+            return false;
+        }
+        // These adapters advertised steering before they could leave an idle prompt with the client.
+        let Some(info) = &self.init.agent_info else { return true };
+        let minimum = match info.name.as_str() {
+            "@agentclientprotocol/claude-agent-acp" | "claude-agent-acp" => (0, 64),
+            "@agentclientprotocol/codex-acp" | "codex-acp" => (2, 4),
+            _ => return true,
+        };
+        let mut version = info.version.split('.');
+        version.next().and_then(|major| Some((major.parse::<u32>().ok()?, version.next()?.parse::<u32>().ok()?))).is_some_and(|version| version >= minimum)
     }
 
     /// The agent accepts HTTP MCP servers (`mcpCapabilities.http`)
@@ -256,6 +273,31 @@ impl AcpClient {
         let (v, barrier) = self.conn.request_with_barrier("session/prompt", params, None).await?;
         let response = serde_json::from_value(v.clone()).map_err(|source| AcpError::Decode { method: "session/prompt".into(), source })?;
         Ok(TurnResult { response, raw: v, barrier })
+    }
+
+    /// A missing barrier means the agent left the input with the client.
+    pub async fn steer(&self, session_id: &str, blocks: &[ContentBlock]) -> Result<Option<u64>, AcpError> {
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "outcome", rename_all = "camelCase")]
+        enum Outcome {
+            Injected,
+            PromptRequired,
+        }
+
+        let params = json!({
+            "sessionId": session_id,
+            "prompt": blocks,
+            "_meta": { "steering": { "idleBehavior": "promptRequired" } },
+        });
+        let (value, barrier) = match self.conn.request_with_barrier(STEERING_METHOD, params, Some(STEERING_TIMEOUT)).await {
+            Err(e) if e.rpc_code() == Some(AcpError::METHOD_NOT_FOUND) => return Ok(None),
+            result => result?,
+        };
+        let outcome = serde_json::from_value(value).map_err(|source| AcpError::Decode { method: STEERING_METHOD.into(), source })?;
+        Ok(match outcome {
+            Outcome::Injected => Some(barrier),
+            Outcome::PromptRequired => None,
+        })
     }
 
     pub async fn cancel(&self, session_id: &str) -> Result<(), AcpError> {

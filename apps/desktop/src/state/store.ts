@@ -216,9 +216,70 @@ export interface Queued {
   editing?: boolean;
   /** "Send now" was chosen mid-turn: the turn is being stopped, and this goes out as soon as it has */
   now?: boolean;
+  /** The agent might already have received this message, so it needs an explicit resend */
+  deliveryUncertain?: boolean;
 }
 let queueSeq = 0;
+const steeringRequests = new Map<string, { sendAfterTurn: boolean }>();
+const deferredSteering = new Set<string>();
 const openingSideChats = new Map<string, Promise<SessionRecord>>();
+
+function isQueuedCommand(item: Queued) {
+  return /^\/[^\s/]+(?=\s|$)/.test(item.text);
+}
+
+function hasForegroundTools(transcript: Transcript) {
+  for (let index = transcript.items.length - 1; index >= 0; index--) {
+    const item = transcript.items[index];
+    if (item.kind === "stats") break;
+    if (item.kind === "tool" && !item.background && (item.status === "pending" || item.status === "in_progress")) return true;
+  }
+  return false;
+}
+
+function scheduleSteering(id: string) {
+  queueMicrotask(() => {
+    if (!useStore.getState().queues[id]?.length) return;
+    flushStreamEvents();
+    useStore.getState().sendQueued(id, true);
+  });
+}
+
+async function deliverSteer(id: string, batch: Queued[], text: string, attachments: Attached[]) {
+  const request = { sendAfterTurn: false };
+  steeringRequests.set(id, request);
+  let delivered = false;
+  let deliveryUncertain = false;
+  try {
+    delivered = await api.steerPrompt(
+      id,
+      text,
+      attachments.map((attachment) => attachment.wire),
+    );
+    if (!delivered && useStore.getState().sessions[id]?.transcript.inTurn) deferredSteering.add(id);
+  } catch {
+    deliveryUncertain = true;
+  } finally {
+    steeringRequests.delete(id);
+  }
+  if (!delivered) {
+    useStore.setState((s) => {
+      const view = s.sessions[id];
+      if (!view) return s;
+      const retry = deliveryUncertain ? batch.map((item) => ({ ...item, deliveryUncertain: true })) : batch;
+      const [first, ...rest] = s.queues[id] ?? [];
+      const queue = first?.now ? [first, ...retry, ...rest] : [...retry, ...(s.queues[id] ?? [])];
+      return {
+        queues: { ...s.queues, [id]: queue },
+        ...(deliveryUncertain
+          ? { sessions: { ...s.sessions, [id]: { ...view, transcript: addNotice(view.transcript, t("composer.steerUnconfirmed"), "warning") } } }
+          : {}),
+      };
+    });
+  }
+  if (request.sendAfterTurn) useStore.getState().sendQueued(id);
+  else if (delivered) scheduleSteering(id);
+}
 
 const STREAM_FLUSH_MS = 40;
 let pendingStreamEvents: Extract<EngineEvent, { type: "update" }>[] = [];
@@ -245,6 +306,10 @@ function flushStreamEvents() {
     if (notices.length) return { sessions, backgroundNotices: [...s.backgroundNotices, ...notices].slice(-100) };
     return sessions === s.sessions ? s : { sessions };
   });
+  const toolSessions = new Set(
+    events.filter((e) => e.update.sessionUpdate === "tool_call_update" || e.update.sessionUpdate === "tool_call").map((e) => e.session_id),
+  );
+  for (const id of toolSessions) scheduleSteering(id);
 }
 
 function scheduleStreamEvent(e: Extract<EngineEvent, { type: "update" }>) {
@@ -468,13 +533,15 @@ interface State extends PaneTabs {
   /** Instructions sent mid-turn (sent in order once the turn ends) */
   queues: Record<string, Queued[]>;
   enqueue: (id: string, text: string, attachments: Attached[]) => void;
+  /** Submit composer input, respecting a running turn and a pending steering acknowledgement */
+  submitPrompt: (id: string, text: string, attachments?: Attached[]) => void;
   unqueue: (id: string, key: string) => void;
   /** Start or stop editing a queued message (cancelling keeps the text it had) */
   editQueued: (id: string, key: string, editing: boolean) => void;
   /** Save an edited queued message. If the agent is idle and it is first, it goes now */
   saveQueued: (id: string, key: string, text: string) => void;
-  /** Send the head of the queue now (no-op mid-turn) */
-  sendQueued: (id: string) => void;
+  /** Send the ready prefix of the queue, optionally as an addition to the current turn */
+  sendQueued: (id: string, duringTurn?: boolean) => void;
   /** Whether a folder is inside a git repository (checked once per folder; a missing entry is not known yet) */
   gitFolders: Record<string, boolean>;
   checkGitFolder: (path: string) => Promise<boolean>;
@@ -833,6 +900,7 @@ export const useStore = create<State>((set, get) => ({
     stall_seconds: 120,
     worktree_default: true,
     send_key: "enter",
+    steer_while_working: true,
     language: "auto",
     sidebar_density: "comfortable",
     notify_turn_end: true,
@@ -854,6 +922,7 @@ export const useStore = create<State>((set, get) => ({
     // (with two, every event arrives twice and message text gets doubled)
     const prev = engineListener.current;
     const next = onEngineEvent((e) => {
+      if (e.type === "turn_ended" || (e.type === "status" && (e.status === "closed" || e.status === "error"))) deferredSteering.delete(e.session_id);
       // When a turn ends, send queued instructions (not after a cancel or error; they stay queued)
       // (a stop chosen by "send now" is the exception: the message that asked for it goes out)
       if (e.type === "turn_ended" && !e.error && !e.limited && (e.stop_reason !== "cancelled" || get().queues[e.session_id]?.[0]?.now))
@@ -896,6 +965,14 @@ export const useStore = create<State>((set, get) => ({
         }
         return { sessions };
       });
+      if (
+        e.type === "permission_resolved" ||
+        e.type === "form_resolved" ||
+        (e.type === "status" && e.status === "working") ||
+        (e.type === "info" && e.info.supports_steering)
+      ) {
+        scheduleSteering(e.session_id);
+      }
     });
     engineListener.current = next;
     if (prev) void prev.then((off) => off());
@@ -1168,6 +1245,7 @@ export const useStore = create<State>((set, get) => ({
     if (patch.ui_scale) applyScale(next.ui_scale);
     try {
       await api.saveSettings(next);
+      if (patch.steer_while_working) for (const id of Object.keys(get().queues)) scheduleSteering(id);
     } catch (e) {
       set({ settings: prev });
       if (patch.ui_scale) applyScale(prev.ui_scale);
@@ -1245,8 +1323,7 @@ export const useStore = create<State>((set, get) => ({
     if (!v || !item || item.kind !== "shell") return;
     const code = item.code === null ? "" : ` (exit ${item.code})`;
     const text = `I ran a command in the session folder${code}:\n\n~~~~\n$ ${item.command}\n${item.output.trimEnd()}\n~~~~`;
-    if (v.transcript.inTurn) get().enqueue(id, text, []);
-    else void get().sendPrompt(id, text);
+    get().submitPrompt(id, text);
   },
   insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
 
@@ -1335,27 +1412,74 @@ export const useStore = create<State>((set, get) => ({
   },
 
   queues: {},
-  enqueue: (id, text, attachments) => set((s) => ({ queues: { ...s.queues, [id]: [...(s.queues[id] ?? []), { key: `q${++queueSeq}`, text, attachments }] } })),
-  unqueue: (id, key) => set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).filter((q) => q.key !== key) } })),
+  enqueue: (id, text, attachments) => {
+    set((s) => ({ queues: { ...s.queues, [id]: [...(s.queues[id] ?? []), { key: `q${++queueSeq}`, text, attachments }] } }));
+    scheduleSteering(id);
+  },
+  submitPrompt: (id, text, attachments = []) => {
+    const session = get().sessions[id];
+    if (!session) return;
+    if (session.transcript.inTurn || steeringRequests.has(id)) {
+      get().enqueue(id, text, attachments);
+      if (!session.transcript.inTurn) get().sendQueued(id);
+    } else void get().sendPrompt(id, text, attachments);
+  },
+  unqueue: (id, key) => {
+    set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).filter((q) => q.key !== key) } }));
+    scheduleSteering(id);
+  },
   editQueued: (id, key, editing) => {
     set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, editing } : q)) } }));
-    // Cancelling an edit of the first message while idle: it was held back, so send it now
-    if (!editing) get().sendQueued(id);
+    if (editing) return;
+    if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
+    else get().sendQueued(id);
   },
   saveQueued: (id, key, text) => {
     set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, text, editing: false } : q)) } }));
-    get().sendQueued(id);
+    if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
+    else get().sendQueued(id);
   },
-  sendQueued: (id) => {
+  sendQueued: (id, duringTurn = false) => {
     const s = get();
-    const [next, ...rest] = s.queues[id] ?? [];
-    // Messages go in order, so one being edited holds back the ones after it too
-    if (!next || next.editing || s.sessions[id]?.transcript.inTurn) return;
+    const queue = s.queues[id] ?? [];
+    const [first] = queue;
+    const session = s.sessions[id];
+    if (!session || session.transcript.inTurn !== duringTurn) return;
+    const steering = steeringRequests.get(id);
+    if (steering) {
+      if (!duringTurn) steering.sendAfterTurn = true;
+      return;
+    }
+    if (!first || first.editing || first.deliveryUncertain) return;
+    if (duringTurn) {
+      if (first.now || isQueuedCommand(first) || deferredSteering.has(id) || s.settings.steer_while_working === false || !session.info?.supports_steering)
+        return;
+      if (session.permissions.length || session.forms.length || hasForegroundTools(session.transcript)) return;
+    }
+
+    // Commands and messages selected for immediate sending each get their own turn.
+    const boundary =
+      first.now || isQueuedCommand(first)
+        ? 1
+        : queue.findIndex((item, index) => index > 0 && (item.editing || item.now || item.deliveryUncertain || isQueuedCommand(item)));
+    const batch = queue.slice(0, boundary === -1 ? queue.length : boundary);
+    const rest = queue.slice(batch.length);
+    const text = batch
+      .map((item) => item.text)
+      .filter(Boolean)
+      .join("\n\n");
+    const attachments = batch.flatMap((item) => item.attachments);
     set({ queues: { ...s.queues, [id]: rest } });
+    if (duringTurn) {
+      void deliverSteer(id, batch, text, attachments);
+      return;
+    }
     void get()
-      .sendPrompt(id, next.text, next.attachments)
+      .sendPrompt(id, text, attachments)
       .then((error) => {
-        if (error) set((s) => (s.sessions[id] ? { queues: { ...s.queues, [id]: [next, ...(s.queues[id] ?? [])] } } : s));
+        if (!error) return;
+        const retry = first.now ? [{ ...first, now: false }] : batch;
+        set((s) => (s.sessions[id] ? { queues: { ...s.queues, [id]: [...retry, ...(s.queues[id] ?? [])] } } : s));
       });
   },
 
@@ -1364,7 +1488,7 @@ export const useStore = create<State>((set, get) => ({
     const picked = queue.find((q) => q.key === key);
     if (!picked) return;
     const busy = !!get().sessions[id]?.transcript.inTurn;
-    set({ queues: { ...get().queues, [id]: [{ ...picked, editing: false, now: busy }, ...queue.filter((q) => q.key !== key)] } });
+    set({ queues: { ...get().queues, [id]: [{ ...picked, editing: false, deliveryUncertain: false, now: true }, ...queue.filter((q) => q.key !== key)] } });
     if (!busy) return get().sendQueued(id);
     try {
       await api.cancel(id);
@@ -1598,7 +1722,14 @@ export const useStore = create<State>((set, get) => ({
   },
 
   cancel: async (id) => {
-    await api.cancel(id);
+    const alreadyDeferred = deferredSteering.has(id);
+    deferredSteering.add(id);
+    try {
+      await api.cancel(id);
+    } catch (error) {
+      if (!alreadyDeferred) deferredSteering.delete(id);
+      throw error;
+    }
   },
 
   respondPermission: async (id, permissionId, optionId) => {
