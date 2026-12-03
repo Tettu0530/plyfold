@@ -134,6 +134,7 @@ pub struct SessionInfo {
     pub live: Option<LiveTurn>,
     /// Slash commands the agent offers
     pub commands: Vec<SlashCommand>,
+    pub supports_steering: bool,
 }
 
 impl SessionInfo {

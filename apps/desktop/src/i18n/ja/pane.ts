@@ -21,7 +21,7 @@ export const pane = {
   closePane: "ペインを閉じる（セッションは保持されます）",
   placeholderRestart: "送信するとエージェントを再起動して続行します",
   placeholderPermission: "権限リクエストに応答すると続行します（入力したプロンプトはその後に送信されます）",
-  placeholderWorking: "実行中です。入力したプロンプトはターン終了後に送信されます",
+  placeholderWorking: "実行中です。追加入力を送信できます",
   placeholder: "プロンプトを入力",
   plan: "計画",
   planEmpty: "計画はありません。",

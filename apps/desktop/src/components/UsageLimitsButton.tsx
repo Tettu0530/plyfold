@@ -8,20 +8,25 @@ import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
 import type { QuotaReport } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { DEFAULT_QUOTA_SUMMARY_COUNT, fiveHourQuotaSummary, paneQuotaProfiles } from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "./icons";
 import { fetchQuota, QUOTA_AGENTS, QuotaWindows, supportsQuota } from "./QuotaSection";
 
 const POLL_MS = 5 * 60_000;
 
-/** The profiles of open session tabs whose CLI can report subscription limits */
+function profileOfTab(s: ReturnType<typeof useStore.getState>, id: string): string | undefined {
+  return s.sessions[id]?.record.profile || s.drafts[id]?.profile || undefined;
+}
+
+/** The profiles of open tabs whose CLI can report subscription limits */
 function useShownProfiles() {
   // Names only, so the selection compares by value and does not renew itself on every store change
   const names = useStore(
     useShallow((s) => {
       const seen = new Set<string>();
       for (const id of openTabs(s)) {
-        const profile = s.sessions[id]?.record.profile;
+        const profile = profileOfTab(s, id);
         if (profile) seen.add(profile);
       }
       return s.profiles.filter((p) => seen.has(p.name) && supportsQuota(p.agent) && !p.keyed).map((p) => p.name);
@@ -57,33 +62,40 @@ function useQuotas(names: string[]) {
   return { reports, loading: loadingKey === key, refresh };
 }
 
-/** In the header: the most used limit window, with a tab for each agent in the popover */
+/** The focused pane's 5-hour balances, with full limit reports in the popover. */
 export function UsageLimitsButton() {
   const t = useT();
   const profiles = useShownProfiles();
+  const paneProfiles = useStore(useShallow((s) => paneQuotaProfiles(s, (id) => profileOfTab(s, id))));
+  const count = useStore((s) => s.settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT);
   const names = useMemo(() => profiles.map((p) => p.name), [profiles]);
   const { reports, loading, refresh } = useQuotas(names);
   const [selected, setSelected] = useState<string | null>(null);
   if (!inTauri || profiles.length === 0) return null;
   const agents = QUOTA_AGENTS.filter((agent) => profiles.some((p) => p.agent === agent));
   const active = selected && agents.includes(selected) ? selected : agents[0];
-  const ready = profiles.flatMap((p) => (reports[p.name]?.status === "ready" ? reports[p.name].windows : []));
-  const top = ready.length ? Math.round(Math.max(...ready.map((w) => w.used_percent))) : null;
-  const tone = top == null ? "text-muted-foreground" : top >= 100 ? "text-error" : top >= 80 ? "text-permission" : "text-muted-foreground";
+  const orderedProfiles = paneProfiles.flatMap((name) => profiles.find((profile) => profile.name === name) ?? []);
+  const balances = fiveHourQuotaSummary(orderedProfiles, reports, count).map((entry) => ({
+    ...entry,
+    label: [profileTitle(entry.profile), entry.window, t("quota.fiveHours"), t("quota.remaining", { percent: entry.remaining })].filter(Boolean).join(" "),
+  }));
+  const summaryLabel = [t("quota.title"), ...balances.map(({ label }) => label)].join("\n");
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={top == null ? t("quota.title") : `${t("quota.title")}: ${t("quota.used", { percent: top })}`}
-          title={t("quota.title")}
-          className={cn(
-            "flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
-            tone,
-          )}
+          aria-label={summaryLabel}
+          title={summaryLabel}
+          className="flex h-7 shrink-0 items-center gap-2 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
         >
-          <Gauge className="size-4" aria-hidden />
-          {top != null && <span className="font-mono tabular">{top}%</span>}
+          {balances.length === 0 && <Gauge className="size-4" aria-hidden />}
+          {balances.map(({ profile, remaining, label }) => (
+            <span key={profile.name} title={label} aria-hidden className="flex items-center gap-1">
+              <ProviderLogo agent={profile.agent} className="size-3" />
+              <span className={cn("font-mono tabular", remaining <= 0 ? "text-error" : remaining <= 20 && "text-permission")}>{remaining}%</span>
+            </span>
+          ))}
         </button>
       </PopoverTrigger>
       <PopoverContent

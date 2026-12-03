@@ -69,17 +69,16 @@ function ReviewBody({ mainId }: { mainId: string }) {
   const view = useStore((s) => Object.values(s.sessions).find((v) => v.record.review && v.record.side_of === mainId));
   const queue = useStore((s) => (view ? s.queues[view.record.id] : undefined));
   const profile = useStore((s) => s.profiles.find((p) => p.name === reviewer));
-  const { sendPrompt, cancel, setCategory, enqueue, unqueue, sendQueuedNow, insertIntoComposer } = useStore.getState();
+  const { submitPrompt, cancel, setCategory, unqueue, sendQueuedNow, insertIntoComposer } = useStore.getState();
   const [error, setError] = useState<string | null>(null);
   const r = view?.record;
   // The prompts that carry the diff are long; the answers are what matters here
   const items = view?.transcript.items.filter((i) => !(i.kind === "user" && i.text.includes("~~~~diff"))) ?? [];
 
-  // A finding goes to the reviewed session as its next instruction (queued while it is mid-turn)
+  // A finding goes to the reviewed session as a follow-up
   const sendBack = (review: string) => {
     const text = t("side.sendBackPrompt", { review });
-    if (useStore.getState().sessions[mainId]?.transcript.inTurn) enqueue(mainId, text, []);
-    else void sendPrompt(mainId, text);
+    submitPrompt(mainId, text);
   };
 
   const reviewNow = () => {
@@ -141,7 +140,7 @@ function ReviewBody({ mainId }: { mainId: string }) {
             disabled={r.status === "starting"}
             busy={view.transcript.inTurn}
             placeholder={t("side.reviewPlaceholder")}
-            onSend={(text, a) => (view.transcript.inTurn ? enqueue(r.id, text, a) : void sendPrompt(r.id, text, a))}
+            onSend={(text, attachments) => submitPrompt(r.id, text, attachments)}
             queue={queue ?? []}
             onUnqueue={(k) => unqueue(r.id, k)}
             onSendQueued={(key) => sendQueuedNow(r.id, key)}

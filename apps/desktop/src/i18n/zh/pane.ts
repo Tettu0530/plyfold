@@ -23,7 +23,7 @@ export const pane: Record<keyof typeof source, string> = {
   closePane: "关闭窗格（会话会保留）",
   placeholderRestart: "发送后将重新启动智能体并继续",
   placeholderPermission: "回应权限请求后继续（消息稍后发送）",
-  placeholderWorking: "运行中，消息将在本轮结束后发送",
+  placeholderWorking: "运行中，可输入追加消息",
   placeholder: "输入消息",
   plan: "计划",
   planEmpty: "没有计划",

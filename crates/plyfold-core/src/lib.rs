@@ -326,6 +326,8 @@ struct Live {
     forms: Mutex<HashMap<String, elicitation::PendingForm>>,
     last_activity: Mutex<Instant>,
     in_turn: AtomicBool,
+    /// Accepted follow-ups and the acknowledgement currently being awaited for this turn.
+    turn_followups: tokio::sync::Mutex<Vec<(String, Vec<Attachment>)>>,
     stalled: AtomicBool,
     closing: AtomicBool,
     /// Number of AgentMessages the pump has finished processing (compared against a barrier)
@@ -1296,6 +1298,7 @@ impl Engine {
                 inner.background_task_support.load(Ordering::SeqCst),
             )
             .await?;
+            let info = SessionInfo { supports_steering: client.supports_steering(), ..SessionInfo::default() };
             let live = Arc::new(Live {
                 antigravity: resolved.agent == "antigravity-acp"
                     || client.init.agent_info.as_ref().is_some_and(|info| matches!(info.name.as_str(), "antigravity-acp" | "Antigravity ACP Server")),
@@ -1305,11 +1308,12 @@ impl Engine {
                 forms: Mutex::new(HashMap::new()),
                 last_activity: Mutex::new(Instant::now()),
                 in_turn: AtomicBool::new(false),
+                turn_followups: tokio::sync::Mutex::new(Vec::new()),
                 stalled: AtomicBool::new(false),
                 closing: AtomicBool::new(false),
                 processed: AtomicU64::new(0),
                 progress: tokio::sync::Notify::new(),
-                info: Mutex::new(SessionInfo::default()),
+                info: Mutex::new(info),
                 clock: Mutex::new(None),
                 last_live_emit: Mutex::new(Instant::now()),
                 replaying: AtomicBool::new(false),
@@ -1499,6 +1503,23 @@ impl Engine {
         self.start_checked_turn(id, text, attachments, Vec::new(), starting).await
     }
 
+    /// Add to the current turn, leaving the prompt with the caller if the agent could not take it.
+    pub async fn steer(&self, id: &str, text: &str, attachments: &[Attachment]) -> Result<bool, CoreError> {
+        let Ok(live) = self.inner.live(id) else { return Ok(false) };
+        let mut followups = live.turn_followups.lock().await;
+        if !live.in_turn.load(Ordering::SeqCst) || live.closing.load(Ordering::SeqCst) || !live.client.supports_steering() {
+            return Ok(false);
+        }
+        let blocks = attach::prompt_blocks(text, attachments, live.client.supports_images(), &self.inner.data_dir.join("attachments"))
+            .map_err(|e| CoreError::Attachment(e.to_string()))?;
+        let Some(barrier) = live.client.steer(&live.sid(), &blocks).await? else { return Ok(false) };
+        live.wait_processed(barrier).await;
+        followups.push((text.to_string(), attachments.to_vec()));
+        self.inner
+            .emit(EngineEvent::Update { session_id: id.into(), update: serde_json::json!({ "sessionUpdate": "plyfold_prompt_injected", "prompt": blocks }) });
+        Ok(true)
+    }
+
     fn reserve_turn_start<'a>(&'a self, id: &'a str) -> Result<StartingTurn<'a>, CoreError> {
         let starting = &self.inner.starting_turns;
         if !starting.lock().unwrap().insert(id.into()) {
@@ -1587,7 +1608,7 @@ impl Engine {
         drop(checkouts);
         drop(starting);
         let id = id.to_string();
-        let (text, attachments) = (text.to_string(), attachments.to_vec());
+        let (mut text, mut attachments) = (text.to_string(), attachments.to_vec());
         tokio::spawn(async move {
             let r = live.client.prompt_blocks(&live.sid(), blocks).await;
             // The turn is still on while its last notifications are handled (a stalled turn that gets its answer
@@ -1595,7 +1616,21 @@ impl Engine {
             if let Ok(turn) = &r {
                 live.wait_processed(turn.barrier).await;
             }
-            live.in_turn.store(false, Ordering::SeqCst);
+            let followups = {
+                // An accepted input belongs to this turn's transcript and any retry of the turn.
+                let mut followups = live.turn_followups.lock().await;
+                live.in_turn.store(false, Ordering::SeqCst);
+                std::mem::take(&mut *followups)
+            };
+            for (followup, files) in followups {
+                if !followup.is_empty() {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(&followup);
+                }
+                attachments.extend(files);
+            }
             live.permissions.lock().unwrap().clear();
             elicitation::cancel_forms(&inner, &id, &live).await;
             let limit_text = match &r {

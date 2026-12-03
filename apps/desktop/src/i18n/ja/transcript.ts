@@ -1,5 +1,7 @@
 // pane/Transcript.tsx, pane/ToolCall.tsx, pane/Markdown.tsx (conversation)
 export const transcript = {
+  expandPrompt: "全文を表示",
+  foldPrompt: "折りたたむ",
   tokPerSecEstimated: "出力トークン/秒（推定）",
   tokPerSec: "出力トークン/秒",
   inputTokens: "入力トークン",

@@ -305,6 +305,8 @@ function mergeTool(prev: ToolCall | null, update: AcpUpdate, now: number | null)
 export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null = Date.now()): Transcript {
   const kind = update.sessionUpdate;
   switch (kind) {
+    case "plyfold_prompt_injected":
+      return addPromptBlocks(t, update.prompt, now);
     case "user_message_chunk":
       // Skip your own messages echoed back during a turn; they were added when sent
       if (t.inTurn) return t;
@@ -348,14 +350,24 @@ export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null
   }
 }
 
-export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = [], at: number | null = Date.now()): Transcript {
+function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPreview[], at: number | null): Transcript {
   const item: TranscriptItem = {
     kind: "user",
     text: prompt,
     ...(attachments.length ? { attachments } : {}),
     ...(at ? { at } : {}),
   };
-  return { ...t, inTurn: true, items: [...t.items, item] };
+  return { ...t, items: [...t.items, item] };
+}
+
+function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null): Transcript {
+  const blocks = Array.isArray(prompt) ? (prompt as { type?: string; text?: string }[]) : [];
+  const text = blocks.map((b) => (b.type === undefined || b.type === "text" ? (b.text ?? "") : "")).join("");
+  return addUserPrompt(t, text, previewsOfPrompt(blocks), at);
+}
+
+export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = [], at: number | null = Date.now()): Transcript {
+  return addUserPrompt({ ...t, inTurn: true }, prompt, attachments, at);
 }
 
 export function endTurn(
@@ -399,6 +411,7 @@ export function fromHistory(events: EventRecord[]): Transcript {
   // Between these notes the agent was resending history for session/load; the conversation is already here once
   let replaying = false;
   let loadId: unknown = null;
+  const steering = new Map<unknown, unknown>();
   let startedAt = 0;
   // First streamed text and the characters since, as the engine's turn clock counts them (message and thought chunks)
   let firstTextAt = 0;
@@ -442,11 +455,15 @@ export function fromHistory(events: EventRecord[]): Transcript {
       continue;
     }
     if (replaying || loadId !== null) continue;
-    if (outbound && msg.method === "session/prompt") {
-      const params = msg.params as { prompt?: { type?: string; text?: string }[] } | undefined;
-      const blocks = params?.prompt ?? [];
-      const prompt = blocks.map((b) => (b.type === undefined || b.type === "text" ? (b.text ?? "") : "")).join("");
-      t = beginTurn(t, prompt, previewsOfPrompt(blocks), e.ts || null);
+    const params = msg.params as { prompt?: unknown } | undefined;
+    if (outbound && msg.method === "initialize") steering.clear();
+    if (outbound && msg.method === "_session/steering") {
+      steering.set(msg.id, params?.prompt);
+    } else if (inbound && !msg.method && steering.has(msg.id)) {
+      if ((msg.result as { outcome?: string } | undefined)?.outcome === "injected") t = addPromptBlocks(t, steering.get(msg.id), e.ts || null);
+      steering.delete(msg.id);
+    } else if (outbound && msg.method === "session/prompt") {
+      t = addPromptBlocks({ ...t, inTurn: true }, params?.prompt, e.ts || null);
       startedAt = e.ts;
       firstTextAt = 0;
       chars = 0;

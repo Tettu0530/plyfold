@@ -81,7 +81,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const view = useStore((s) => (id ? s.sessions[id] : undefined));
   const focused = useStore((s) => s.focusedPane === index);
-  const { focusPane, sendPrompt, cancel, respondPermission, setCategory, setApprovalMode, enqueue, unqueue, sendQueuedNow, runShell } = useStore.getState();
+  const { focusPane, sendPrompt, submitPrompt, cancel, respondPermission, setCategory, setApprovalMode, unqueue, sendQueuedNow, runShell } =
+    useStore.getState();
   const queue = useStore((s) => (id ? s.queues[id] : undefined));
   const approvalMode = useStore((s) => (id ? (s.approvalModes[id] ?? "ask") : "ask"));
   const savedEffort = useStore((s) => (id ? s.effort.sessions[id] : undefined));
@@ -146,8 +147,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
                     ? t("pane.placeholderWorking")
                     : t("pane.placeholder")
             }
-            // Messages sent mid-turn are queued and sent later
-            onSend={(t, a) => (view.transcript.inTurn ? enqueue(id, t, a) : void sendPrompt(id, t, a))}
+            onSend={(text, attachments) => submitPrompt(id, text, attachments)}
             onStop={() => void cancel(id)}
             queue={queue ?? []}
             onUnqueue={(k) => unqueue(id, k)}

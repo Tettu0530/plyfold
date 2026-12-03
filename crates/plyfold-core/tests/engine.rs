@@ -89,6 +89,39 @@ fn is_status(e: &EngineEvent, want: Status) -> bool {
 }
 
 #[tokio::test]
+async fn steering_adds_a_follow_up_to_the_existing_turn() {
+    let base = tmp("steering");
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Steering".into(), repo: base, worktree: false }).await.unwrap();
+    assert!(eng.session_info(&s.id).unwrap().supports_steering);
+    assert!(!eng.steer(&s.id, "no turn yet", &[]).await.unwrap());
+    eng.prompt(&s.id, "wait for follow-up").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["content"]["text"] == "ready for follow-up")).await;
+    assert!(eng.steer(&s.id, "change direction", &[]).await.unwrap());
+    let mut accepted = false;
+    let mut answered = false;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+            EngineEvent::Update { update, .. } if update["sessionUpdate"] == "plyfold_prompt_injected" => {
+                assert_eq!(update["prompt"][0]["text"], "change direction");
+                accepted = true;
+            }
+            EngineEvent::Update { update, .. } if update["content"]["text"] == "follow-up: change direction" => answered = true,
+            EngineEvent::TurnEnded { stop_reason, error, .. } => {
+                assert_eq!(stop_reason.as_deref(), Some("end_turn"));
+                assert!(error.is_none());
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(accepted && answered);
+    assert!(!eng.steer(&s.id, "already ended", &[]).await.unwrap());
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn form_questions_can_be_answered_skipped_stopped_and_withdrawn() {
     use plyfold_core::FormAnswer;
     use serde_json::json;

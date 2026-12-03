@@ -204,6 +204,29 @@ describe("transcript", () => {
     expect(t.items[0]).toMatchObject({ kind: "user", text: "hi" });
   });
 
+  it("restores acknowledged follow-ups in the original turn without duplicating their echoes", () => {
+    const prompt = (id: number, method: string, text: string) => ({ id, method, params: { prompt: [{ type: "text", text }] } });
+    const ev = (id: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
+      id,
+      session_id: "s",
+      ts: id * 100,
+      kind,
+      payload: JSON.stringify(payload),
+    });
+    const t = fromHistory([
+      ev(1, "frame_out", prompt(1, "session/prompt", "original")),
+      ev(2, "frame_out", prompt(2, "_session/steering", "second")),
+      ev(3, "frame_in", { id: 2, result: { outcome: "injected" } }),
+      ev(4, "frame_in", { method: "session/update", params: { update: chunk("user_message_chunk", "second") } }),
+      ev(5, "frame_out", prompt(3, "_session/steering", "next turn")),
+      ev(6, "frame_in", { id: 3, result: { outcome: "promptRequired" } }),
+      ev(7, "frame_in", { id: 1, result: { stopReason: "end_turn" } }),
+    ]);
+    expect(t.items.map((item) => item.kind)).toEqual(["user", "user", "stats"]);
+    expect(t.items[1]).toMatchObject({ text: "second", at: 300 });
+    expect(t.inTurn).toBe(false);
+  });
+
   it("skips history resent by session/load between the replay markers", () => {
     const ev = (id: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
       id,

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
+import { fromPath } from "@/lib/attachments";
 
-import type { SessionInfo, SessionRecord } from "@/lib/types";
+import type { EngineEvent, SessionInfo, SessionRecord } from "@/lib/types";
 import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
 import { ARTIFACT_LIBRARY_PANE, defaultProfile, modeIds, reduceEvent, restoreLayout, useStore, type SessionView } from "./store";
@@ -181,22 +182,192 @@ describe("defaultProfile", () => {
 });
 
 describe("queue", () => {
-  it("holds back a message being edited, and sends it once saved", () => {
+  function idleQueue() {
     const view = reduceEvent({}, { type: "session_created", session: { ...record, status: "idle" } }).s1;
     useStore.setState({ sessions: { s1: view }, queues: { s1: [] } });
-    const st = useStore.getState();
-    st.enqueue("s1", "first", []);
-    st.enqueue("s1", "second", []);
-    const [a] = useStore.getState().queues.s1;
-    st.editQueued("s1", a.key, true);
-    // Idle, but the first message is being edited: nothing goes, in order
-    useStore.getState().sendQueued("s1");
-    expect(useStore.getState().queues.s1.map((q) => q.text)).toEqual(["first", "second"]);
-    // Saving sends the edited text first
-    useStore.getState().saveQueued("s1", a.key, "first, edited");
-    expect(useStore.getState().queues.s1.map((q) => q.text)).toEqual(["second"]);
-    const items = useStore.getState().sessions.s1.transcript.items;
-    expect(items.some((i) => i.kind === "user" && i.text === "first, edited")).toBe(true);
+    return useStore.getState();
+  }
+
+  function currentTurn(supportsSteering = true) {
+    idleQueue();
+    useStore.setState((s) => {
+      const view = s.sessions.s1;
+      return {
+        sessions: {
+          s1: { ...view, info: { ...info(0), supports_steering: supportsSteering }, transcript: { ...view.transcript, inTurn: true } },
+        },
+      };
+    });
+    return useStore.getState();
+  }
+
+  function event(event: EngineEvent) {
+    useStore.setState((s) => ({ sessions: reduceEvent(s.sessions, event) }));
+  }
+
+  it("holds back a message being edited and batches the ready messages once saved", () => {
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    try {
+      const st = idleQueue();
+      const firstFile = fromPath("/r/first.txt");
+      const secondFile = fromPath("/r/second.txt");
+      st.enqueue("s1", "first", [firstFile]);
+      st.enqueue("s1", "second", [secondFile]);
+      const [first] = useStore.getState().queues.s1;
+      st.editQueued("s1", first.key, true);
+      st.sendQueued("s1");
+      expect(prompt).not.toHaveBeenCalled();
+      expect(useStore.getState().queues.s1.map((item) => item.text)).toEqual(["first", "second"]);
+
+      st.saveQueued("s1", first.key, "first, edited");
+      expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "first, edited\n\nsecond", [firstFile.wire, secondFile.wire]);
+      expect(useStore.getState().queues.s1).toEqual([]);
+    } finally {
+      prompt.mockRestore();
+    }
+  });
+
+  it("leaves slash commands and subsequent messages in order", () => {
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    try {
+      const st = idleQueue();
+      for (const text of ["first", "second", "/compact", "third"]) st.enqueue("s1", text, []);
+      st.sendQueued("s1");
+      expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "first\n\nsecond", []);
+      expect(useStore.getState().queues.s1.map((item) => item.text)).toEqual(["/compact", "third"]);
+    } finally {
+      prompt.mockRestore();
+    }
+  });
+
+  it("restores a failed batch ahead of messages added in flight", async () => {
+    const prompt = vi.spyOn(api, "prompt").mockRejectedValue(new Error("Unavailable"));
+    try {
+      const st = idleQueue();
+      st.enqueue("s1", "first", []);
+      st.enqueue("s1", "second", []);
+      const original = useStore.getState().queues.s1;
+      st.sendQueued("s1");
+      st.enqueue("s1", "third", []);
+      await vi.waitFor(() => {
+        const queue = useStore.getState().queues.s1;
+        expect(queue.slice(0, 2)).toEqual(original);
+        expect(queue.map((item) => item.text)).toEqual(["first", "second", "third"]);
+      });
+    } finally {
+      prompt.mockRestore();
+    }
+  });
+
+  it("holds follow-ups during foreground tools and sends one batch with attachments when they finish", async () => {
+    const steer = vi.spyOn(api, "steerPrompt").mockResolvedValue(true);
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    try {
+      const st = currentTurn();
+      const file = fromPath("/r/detail.txt");
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "tool_call", toolCallId: "read", status: "in_progress" } });
+      st.submitPrompt("s1", "first");
+      st.submitPrompt("s1", "second", [file]);
+      await Promise.resolve();
+      expect(steer).not.toHaveBeenCalled();
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "read", status: "completed" } });
+      st.sendQueued("s1", true);
+      expect(steer).toHaveBeenCalledExactlyOnceWith("s1", "first\n\nsecond", [file.wire]);
+      expect(prompt).not.toHaveBeenCalled();
+      expect(useStore.getState().sessions.s1.transcript.inTurn).toBe(true);
+      await Promise.resolve();
+    } finally {
+      steer.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+
+  it.each(["setting", "capability"])("uses the next turn when the %s disallows steering", async (reason) => {
+    const steer = vi.spyOn(api, "steerPrompt");
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    const { settings } = useStore.getState();
+    try {
+      const st = currentTurn(reason !== "capability");
+      useStore.setState({ settings: { ...settings, steer_while_working: reason !== "setting" } });
+      st.submitPrompt("s1", "follow-up");
+      await Promise.resolve();
+      expect(steer).not.toHaveBeenCalled();
+      event({ type: "turn_ended", session_id: "s1", stop_reason: "end_turn", error: null });
+      st.sendQueued("s1");
+      expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "follow-up", []);
+    } finally {
+      useStore.setState({ settings });
+      steer.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+
+  it.each([false, true])("only retries after a turn-end race if steering did not consume the input (%s)", async (delivered) => {
+    let acknowledge!: (value: boolean) => void;
+    const acknowledgement = new Promise<boolean>((resolve) => {
+      acknowledge = resolve;
+    });
+    const steer = vi.spyOn(api, "steerPrompt").mockReturnValue(acknowledgement);
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    try {
+      const st = currentTurn();
+      st.submitPrompt("s1", "follow-up");
+      await Promise.resolve();
+      expect(steer).toHaveBeenCalledExactlyOnceWith("s1", "follow-up", []);
+      event({ type: "turn_ended", session_id: "s1", stop_reason: "end_turn", error: null });
+      st.sendQueued("s1");
+      expect(prompt).not.toHaveBeenCalled();
+      acknowledge(delivered);
+      await Promise.resolve();
+      if (delivered) expect(prompt).not.toHaveBeenCalled();
+      else expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "follow-up", []);
+    } finally {
+      steer.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+
+  it("keeps a follow-up for review after an unconfirmed delivery", async () => {
+    const steer = vi.spyOn(api, "steerPrompt").mockRejectedValue(new Error("Timed out"));
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    try {
+      const st = currentTurn();
+      st.submitPrompt("s1", "follow-up");
+      await vi.waitFor(() => expect(useStore.getState().queues.s1[0]).toMatchObject({ text: "follow-up", deliveryUncertain: true }));
+      event({ type: "turn_ended", session_id: "s1", stop_reason: "end_turn", error: null });
+      st.sendQueued("s1");
+      expect(prompt).not.toHaveBeenCalled();
+    } finally {
+      steer.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+
+  it("honors an explicit send-now choice when an earlier follow-up comes back to the queue", async () => {
+    let acknowledge!: (value: boolean) => void;
+    const acknowledgement = new Promise<boolean>((resolve) => {
+      acknowledge = resolve;
+    });
+    const steer = vi.spyOn(api, "steerPrompt").mockReturnValue(acknowledgement);
+    const cancel = vi.spyOn(api, "cancel").mockResolvedValue(undefined);
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    try {
+      const st = currentTurn();
+      st.submitPrompt("s1", "earlier follow-up");
+      await Promise.resolve();
+      st.submitPrompt("s1", "send this now");
+      await st.sendQueuedNow("s1", useStore.getState().queues.s1[0].key);
+      event({ type: "turn_ended", session_id: "s1", stop_reason: "cancelled", error: null });
+      st.sendQueued("s1");
+      acknowledge(false);
+      await Promise.resolve();
+      expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "send this now", []);
+      expect(useStore.getState().queues.s1.map((item) => item.text)).toEqual(["earlier follow-up"]);
+    } finally {
+      steer.mockRestore();
+      cancel.mockRestore();
+      prompt.mockRestore();
+    }
   });
 });
 
