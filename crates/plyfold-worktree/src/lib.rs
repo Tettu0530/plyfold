@@ -3,6 +3,7 @@
 //! Each agent gets its own working directory, so agents touching the same repository do not collide.
 //! Diffs come from git rather than ACP diffs (Codex and OpenCode do not return diffs).
 
+pub mod combine;
 pub mod history;
 pub mod ops;
 pub mod remote;
@@ -319,6 +320,53 @@ mod tests {
     }
 
     #[test]
+    fn combining_selected_files_preserves_candidate_indexes_and_binary_content() {
+        let root = tmp("combine-selection");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        let manager = Worktrees::new(root.join("trees"));
+        let base = manager.create(&repo, "base", None).unwrap();
+        let source = manager.create(&repo, "source", None).unwrap();
+        std::fs::write(base.path.join("a.txt"), "base\ntwo\n").unwrap();
+        let bytes = b"\0image\xFF";
+        std::fs::write(source.path.join("binary file.bin"), bytes).unwrap();
+        std::fs::write(source.path.join("skip.txt"), "not selected").unwrap();
+        let outstanding = git(&source.path, &["status", "--porcelain"]).unwrap();
+        let preview = combine::selection(&source).unwrap();
+        assert_eq!(preview.files, vec!["binary file.bin", "skip.txt"]);
+        let result = manager.create(&repo, "result", None).unwrap();
+        combine::apply(&base, &source, &preview.tree, &["binary file.bin".into()], &result).unwrap();
+        assert_eq!(std::fs::read(result.path.join("binary file.bin")).unwrap(), bytes);
+        assert_eq!(std::fs::read_to_string(result.path.join("a.txt")).unwrap(), "base\ntwo\n");
+        assert!(!result.path.join("skip.txt").exists());
+        assert_eq!(git(&source.path, &["status", "--porcelain"]).unwrap(), outstanding);
+        assert_eq!(git(&base.path, &["diff", "--cached", "--name-only"]).unwrap(), "");
+    }
+
+    #[test]
+    fn combining_detects_stale_selections_and_conflicts_without_changing_the_candidates() {
+        let root = tmp("combine-conflict");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        let manager = Worktrees::new(root.join("trees"));
+        let base = manager.create(&repo, "base", None).unwrap();
+        let source = manager.create(&repo, "source", None).unwrap();
+        let result = manager.create(&repo, "result", None).unwrap();
+        std::fs::write(base.path.join("a.txt"), "from base\ntwo\n").unwrap();
+        std::fs::write(source.path.join("a.txt"), "from source\ntwo\n").unwrap();
+        let before = combine::selection(&source).unwrap();
+        std::fs::write(source.path.join("a.txt"), "new source\ntwo\n").unwrap();
+        assert!(combine::apply(&base, &source, &before.tree, &["a.txt".into()], &result).is_err());
+        assert_eq!(std::fs::read_to_string(result.path.join("a.txt")).unwrap(), "one\ntwo\n");
+        let current = combine::selection(&source).unwrap();
+        assert!(combine::apply(&base, &source, &current.tree, &["a.txt".into()], &result).is_err());
+        assert_eq!(std::fs::read_to_string(base.path.join("a.txt")).unwrap(), "from base\ntwo\n");
+        assert_eq!(std::fs::read_to_string(source.path.join("a.txt")).unwrap(), "new source\ntwo\n");
+    }
+
+    #[test]
     fn checkout_and_history_keep_the_workspace_and_remote_refs_distinct() {
         use history::Checkout;
 
@@ -340,13 +388,33 @@ mod tests {
         history::checkout(&wt.path, Checkout::NewBranch { name: "new-branch".into() }).unwrap();
         assert_eq!(history::history(&wt.path).unwrap().branch.as_deref(), Some("new-branch"));
 
-        history::checkout(&wt.path, Checkout::Commit { sha: first }).unwrap();
+        history::checkout(&wt.path, Checkout::Commit { sha: first.clone() }).unwrap();
         git(&wt.path, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "detached commit"]).unwrap();
         let log = history::history(&wt.path).unwrap();
         assert!(log.branch.is_none());
         assert!(log.branches.iter().any(|b| b.remote && b.name == "origin/topic"));
         assert!(!log.branches.iter().any(|b| b.name == "origin/HEAD"));
-        assert!(log.rows.iter().filter_map(|r| r.commit.as_ref()).any(|c| Some(&c.sha) == log.head.as_ref() && c.subject == "detached commit"));
+        let detached = log.commits.iter().find(|c| Some(&c.sha) == log.head.as_ref()).unwrap();
+        assert_eq!(detached.subject, "detached commit");
+        assert_eq!(detached.parents, [first]);
+        assert_eq!(detached.author, "t");
+        assert!(detached.time > 0);
+    }
+
+    #[test]
+    fn commit_history_includes_annotated_and_lightweight_tags_and_tag_only_commits() {
+        let dir = tmp("history-tags");
+        init_repo(&dir);
+        let head = head(&dir).unwrap();
+        let tree = git(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        let tag_only = git(&dir, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit-tree", tree.trim(), "-m", "tag only"]).unwrap();
+        let tag_only = tag_only.trim();
+        git(&dir, &["tag", "lightweight", tag_only]).unwrap();
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "tag", "-a", "annotated", "-m", "Release", &head]).unwrap();
+        let history = history::history(&dir).unwrap();
+        assert!(history.tags.iter().any(|t| t.name == "lightweight" && t.sha == tag_only));
+        assert!(history.tags.iter().any(|t| t.name == "annotated" && t.sha == head));
+        assert!(history.commits.iter().any(|c| c.sha == tag_only && c.subject == "tag only"));
     }
 
     #[test]

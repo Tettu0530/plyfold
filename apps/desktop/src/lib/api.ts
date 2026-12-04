@@ -76,6 +76,10 @@ export const api = {
     invoke<string>("compare_verdict", { group, profile, instruction, facts }),
   compareSummary: (group: string, profile: string, instruction: string, checks: Record<string, [string, string][]>) =>
     invoke<ComparisonSummary>("compare_summary", { group, profile, instruction, checks }),
+  comparisonSelection: (id: string) => invoke<{ tree: string; files: string[] }>("comparison_selection", { id }),
+  combineComparison: (base: string, source: string, sourceTree: string, paths: string[]) =>
+    invoke<SessionRecord>("combine_comparison", { base, source, sourceTree, paths }),
+  comparisonReview: (id: string, profile: string) => invoke<string | null>("comparison_review", { id, profile }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<void>("delete_session", { id, removeWorktree }),

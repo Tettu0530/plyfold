@@ -91,7 +91,7 @@ impl Engine {
         }
 
         let prompt = summary_prompt(instruction, &evidence);
-        let session = self.start_chat_session(profile, &title, true, |_| {}).await?;
+        let session = self.start_chat_session(profile, &title, true, None, |_| {}).await?;
         if let Err(error) = self.prompt(&session.id, &prompt).await {
             let _ = self.close_session(&session.id).await;
             return Err(error);

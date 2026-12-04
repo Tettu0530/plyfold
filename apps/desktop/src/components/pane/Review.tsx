@@ -66,7 +66,7 @@ export function ReviewColumn({ mainId, pane }: { mainId: string; pane: React.Ref
 function ReviewBody({ mainId }: { mainId: string }) {
   const t = useT();
   const reviewer = useStore((s) => s.sessions[mainId]?.record.reviewer);
-  const view = useStore((s) => Object.values(s.sessions).find((v) => v.record.review && v.record.side_of === mainId));
+  const view = useStore((s) => Object.values(s.sessions).find((v) => v.record.review && !v.record.chat && v.record.side_of === mainId));
   const queue = useStore((s) => (view ? s.queues[view.record.id] : undefined));
   const profile = useStore((s) => s.profiles.find((p) => p.name === reviewer));
   const { submitPrompt, cancel, setCategory, unqueue, sendQueuedNow, insertIntoComposer } = useStore.getState();

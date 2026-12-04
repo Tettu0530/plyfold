@@ -202,7 +202,7 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
             "edit"
         };
         permission_flow(&st, &sid, kind, &text).await
-    } else if text.contains("hang") {
+    } else if text.split_whitespace().any(|word| word == "hang") {
         st.update(&sid, text_chunk("agent_message_chunk", "working forever..."));
         loop {
             tokio::time::sleep(Duration::from_millis(50)).await;

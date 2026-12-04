@@ -56,3 +56,13 @@ export function stopVerification(group: string): void {
   batch.interrupted = true;
   for (const job of batch.commands) job.stop();
 }
+
+export function invalidateVerification(group: string, id: string): void {
+  useVerifications.setState((all) => {
+    const state = all[group];
+    if (!state?.results[id]) return all;
+    const results = { ...state.results };
+    delete results[id];
+    return { [group]: { ...state, results } };
+  });
+}

@@ -16,6 +16,8 @@ import { CheckResults, ChecksBar, useCompareChecks } from "./CompareChecks";
 import { ComparisonHistory, runName } from "./ComparisonHistory";
 import { CompareAction as Action } from "./CompareAction";
 import { CompareSummary } from "./CompareSummary";
+import { CombineCandidates } from "./CombineCandidates";
+import { CompareReview } from "./CompareReview";
 import { Textarea } from "@/components/ui/textarea";
 
 const BUSY = new Set(["starting", "working", "awaiting_permission", "stalled"]);
@@ -97,6 +99,7 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
   // After one is merged: which, and where it went
   const [merged, setMerged] = useState<{ id: string; target: string } | null>(null);
   const [merging, setMerging] = useState(false);
+  const [combining, setCombining] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
   const [recordError, setRecordError] = useState<{ record: ComparisonRecord; message: string } | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -183,21 +186,15 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
   };
   const title = historyOnly ? t("compare.history") : (members[0]?.record.title ?? t("compare.title"));
   const label = historyOnly ? title : t("compare.paneLabel", { title });
+  const working = members.some((m) => BUSY.has(m.record.status));
+  const changing = merging || combining || checks.running;
 
   return (
     <section aria-label={label} onMouseDown={() => focusPane(index)} className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}>
       <div className="flex min-h-0 grow flex-col gap-2 overflow-y-auto p-3">
         {historyOnly && <ComparisonHistory />}
         {!historyOnly && members.length === 0 && <p className="p-1 text-xs text-muted-foreground">{t("compare.empty")}</p>}
-        {!historyOnly && (
-          <CompareSummary
-            key={group}
-            group={group}
-            members={members}
-            checks={checks.results}
-            blocked={merging || checks.running || members.some((m) => BUSY.has(m.record.status))}
-          />
-        )}
+        {!historyOnly && <CompareSummary key={`summary:${group}`} group={group} members={members} checks={checks.results} blocked={changing || working} />}
         {members.length >= 2 && (
           <VerdictBar
             group={group}
@@ -205,8 +202,9 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
             verdict={verdictView ? { id: verdictView.record.id, pending: verdictPending, choice, answered: answer !== "" } : null}
           />
         )}
-        {members.length >= 2 && <ChecksBar checks={checks} busy={merging || members.some((m) => BUSY.has(m.record.status))} />}
-        {members.map((v) => (
+        {members.length >= 2 && <ChecksBar checks={checks} busy={merging || combining || working} />}
+        {!merged && <CombineCandidates key={`combine:${group}`} members={members} blocked={changing || working} onBusy={setCombining} />}
+        {members.map((v, position) => (
           <Row
             key={v.record.id}
             checks={checks.results[v.record.id] ?? []}
@@ -214,7 +212,9 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
             v={v}
             merged={merged}
             recommended={choice === v.record.id}
-            mergeBlocked={merging || checks.running}
+            number={position + 1}
+            title={v.record.title !== title ? v.record.title : undefined}
+            mergeBlocked={changing}
             onMerge={(reason) => merge(v.record.id, reason)}
           />
         ))}
@@ -345,6 +345,8 @@ function Row({
   checking,
   merged,
   recommended,
+  number,
+  title,
   mergeBlocked,
   onMerge,
 }: {
@@ -355,6 +357,8 @@ function Row({
   merged: { id: string; target: string } | null;
   /** The verdict names this run to take */
   recommended: boolean;
+  number: number;
+  title?: string;
   mergeBlocked: boolean;
   onMerge: (reason: string) => Promise<boolean>;
 }) {
@@ -374,7 +378,9 @@ function Row({
     <div className={cn("flex flex-col gap-2 nested-surface-3 border", (isMerged || recommended) && "border-working/40")}>
       <div className="flex min-w-0 items-center gap-2">
         <ProviderLogo agent={r.agent} className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 truncate font-medium">{profile}</span>
+        <span className="min-w-0 truncate font-medium" title={title}>
+          {t("compare.summaryCandidate", { number, profile })}
+        </span>
         <span className={cn("flex shrink-0 items-center gap-1 text-xs", r.status === "idle" || r.status === "closed" ? "text-muted-foreground" : st.color)}>
           <StatusIcon status={r.status} className="size-3" />
           {st.label}
@@ -393,6 +399,11 @@ function Row({
           </span>
         )}
       </div>
+      {title && (
+        <p className="m-0 truncate text-xs text-muted-foreground" title={title}>
+          {title}
+        </p>
+      )}
       <dl className="m-0 grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-x-4 gap-y-1 text-xs">
         <Fact label={t("compare.time")}>{sum.ms > 0 ? seconds(sum.ms) : "—"}</Fact>
         <Fact label={t("compare.tokens")}>{sum.hasUsage ? `↑${tokens(sum.input)} ↓${tokens(sum.output)}` : "—"}</Fact>
@@ -453,6 +464,7 @@ function Row({
             </Action>
           ))}
       </div>
+      <CompareReview candidate={v} blocked={mergeBlocked || busy || !!merged || !r.worktree_path} />
     </div>
   );
 }

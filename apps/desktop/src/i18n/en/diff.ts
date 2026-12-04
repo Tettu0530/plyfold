@@ -36,6 +36,8 @@ export const diff: Record<keyof typeof source, string> = {
   gitBranchName: "Branch name",
   gitCreateAndCheckout: "Create and switch",
   gitCheckoutCommit: "Check out {hash} (detach HEAD)",
+  gitCopyCommit: "Copy commit ID",
+  gitMergeCommit: "Merge commit",
   viewUnified: "Unified",
   viewSplit: "Split",
   binaryFile: "Binary file. Contents aren't shown.",

@@ -36,6 +36,8 @@ export const diff: Record<keyof typeof source, string> = {
   gitBranchName: "分支名称",
   gitCreateAndCheckout: "创建并切换",
   gitCheckoutCommit: "检出 {hash}（分离 HEAD）",
+  gitCopyCommit: "复制提交 ID",
+  gitMergeCommit: "合并提交",
   viewUnified: "统一",
   viewSplit: "并排",
   binaryFile: "这是二进制文件，不显示内容",

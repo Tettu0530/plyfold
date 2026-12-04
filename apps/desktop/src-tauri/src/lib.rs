@@ -518,6 +518,21 @@ async fn compare_summary(
     state.engine.compare_summary(&group, &profile, &instruction, &checks).await.map_err(err)
 }
 
+#[tauri::command]
+async fn comparison_selection(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::combine::Selection> {
+    blocking(&state, move |engine| engine.comparison_selection(&id)).await
+}
+
+#[tauri::command]
+async fn combine_comparison(state: State<'_, AppState>, base: String, source: String, source_tree: String, paths: Vec<String>) -> CmdResult<SessionRecord> {
+    blocking(&state, move |engine| engine.combine_comparison(&base, &source, &source_tree, &paths)).await
+}
+
+#[tauri::command]
+async fn comparison_review(state: State<'_, AppState>, id: String, profile: String) -> CmdResult<Option<String>> {
+    state.engine.comparison_review(&id, &profile).await.map_err(err)
+}
+
 /// Keep the record of a comparison once a run was taken (its runs' numbers are copied, so they outlive the sessions)
 #[tauri::command]
 fn record_comparison(state: State<'_, AppState>, record: plyfold_store::ComparisonRecord) -> CmdResult<()> {
@@ -1257,6 +1272,9 @@ pub fn run() {
             list_cli_sessions,
             compare_verdict,
             compare_summary,
+            comparison_selection,
+            combine_comparison,
+            comparison_review,
             record_comparison,
             comparison_history,
             set_comparison_reason,

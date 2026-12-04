@@ -34,6 +34,8 @@ export const diff = {
   gitBranchName: "ブランチ名",
   gitCreateAndCheckout: "作成してチェックアウト",
   gitCheckoutCommit: "{hash} をチェックアウト（detached HEAD）",
+  gitCopyCommit: "コミット ID をコピー",
+  gitMergeCommit: "マージコミット",
   viewUnified: "Unified",
   viewSplit: "Split",
   binaryFile: "バイナリファイルのため、内容は表示しません。",
