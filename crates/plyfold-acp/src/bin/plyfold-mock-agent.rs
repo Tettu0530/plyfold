@@ -28,6 +28,7 @@ struct State {
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     cancelled: Mutex<HashSet<String>>,
+    steering: Mutex<HashMap<String, oneshot::Sender<String>>>,
     cwds: Mutex<HashMap<String, PathBuf>>,
     seq: AtomicU64,
     /// sessionId → (configId → value)
@@ -163,7 +164,16 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
     let text: String = params["prompt"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
     st.update(&sid, text_chunk("user_message_chunk", &text));
 
-    let stop = if text.starts_with("form question") {
+    let stop = if text == "wait for follow-up" {
+        let (tx, rx) = oneshot::channel();
+        st.steering.lock().unwrap().insert(sid.clone(), tx);
+        st.update(&sid, text_chunk("agent_message_chunk", "ready for follow-up"));
+        if let Ok(Ok(text)) = tokio::time::timeout(Duration::from_secs(5), rx).await {
+            st.update(&sid, text_chunk("agent_message_chunk", &format!("follow-up: {text}")));
+        }
+        st.steering.lock().unwrap().remove(&sid);
+        "end_turn"
+    } else if text.starts_with("form question") {
         question(&st, &sid, text.ends_with("withdraw")).await
     } else if text.starts_with("antigravity question") {
         antigravity_question(&st, &sid, text.ends_with("command")).await
@@ -192,7 +202,7 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
             "edit"
         };
         permission_flow(&st, &sid, kind, &text).await
-    } else if text.contains("hang") {
+    } else if text.split_whitespace().any(|word| word == "hang") {
         st.update(&sid, text_chunk("agent_message_chunk", "working forever..."));
         loop {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -391,7 +401,8 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": true, "promptCapabilities": {}, "mcpCapabilities": {"http": true}, "sessionCapabilities": {"fork": {}, "list": {}}},
             "authMethods": if needs_auth() { json!([{"id": "oauth-personal", "name": "Log in with Google"}, {"id": "gemini-api-key", "name": "Gemini API key"}]) } else { json!([]) },
-            "agentInfo": {"name": std::env::var("MOCK_AGENT_NAME").unwrap_or_else(|_| "plyfold-mock-agent".into()), "version": env!("CARGO_PKG_VERSION")}
+            "agentInfo": {"name": std::env::var("MOCK_AGENT_NAME").unwrap_or_else(|_| "plyfold-mock-agent".into()), "version": env!("CARGO_PKG_VERSION")},
+            "_meta": {"steering": {"supported": true}}
             }));
         }
         "authenticate" => {
@@ -506,6 +517,17 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
         }
         "session/prompt" => {
             tokio::spawn(prompt(st.clone(), id, params));
+        }
+        "_session/steering" => {
+            assert_eq!(params["_meta"]["steering"]["idleBehavior"], "promptRequired");
+            let sid = params["sessionId"].as_str().unwrap_or_default();
+            if let Some(tx) = st.steering.lock().unwrap().remove(sid) {
+                reply(json!({"outcome": "injected"}));
+                let text = params["prompt"][0]["text"].as_str().unwrap_or_default();
+                let _ = tx.send(text.to_string());
+            } else {
+                reply(json!({"outcome": "promptRequired", "reason": "noRunningTurn"}));
+            }
         }
         "session/set_config_option" => {
             let sid = params["sessionId"].as_str().unwrap_or_default().to_string();

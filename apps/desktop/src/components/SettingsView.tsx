@@ -21,6 +21,7 @@ import { useT, LANGS, type Lang, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import type { AppInfo, AppSettings, EditorChoice, SettingsView as Paths } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { DEFAULT_QUOTA_SUMMARY_COUNT, QUOTA_SUMMARY_COUNTS } from "@/state/quotaSummary";
 import { useStore } from "@/state/store";
 import { Keys } from "./Keys";
 import { Segmented } from "./Segmented";
@@ -215,6 +216,14 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
+                <Row label={t("settings.quotaSummaryCount")} detail={t("settings.quotaSummaryCountDetail")}>
+                  <Segmented<number>
+                    label={t("settings.quotaSummaryCount")}
+                    value={settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT}
+                    onChange={(v) => change({ quota_summary_count: v })}
+                    options={QUOTA_SUMMARY_COUNTS.map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
+                  />
+                </Row>
                 <Row label={t("settings.uiScale")} detail={t("settings.uiScaleDetail")}>
                   <Segmented<number>
                     label={t("settings.uiScale")}
@@ -229,6 +238,17 @@ export function SettingsView() {
               </Section>
 
               <Section id="session" title={t("settings.sectionSession")}>
+                <Row label={t("settings.busySend")} detail={t("settings.busySendDetail")}>
+                  <Segmented<"steer" | "queue">
+                    label={t("settings.busySend")}
+                    value={settings.steer_while_working === false ? "queue" : "steer"}
+                    onChange={(value) => change({ steer_while_working: value === "steer" })}
+                    options={[
+                      { value: "steer", label: <span className="px-2">{t("settings.busySendSteer")}</span> },
+                      { value: "queue", label: <span className="px-2">{t("settings.busySendQueue")}</span> },
+                    ]}
+                  />
+                </Row>
                 <Row label={t("settings.workspace")} detail={settings.worktree_default ? t("settings.workspaceWorktree") : t("settings.workspaceInPlace")}>
                   <Segmented<string>
                     label={t("settings.workspace")}

@@ -3,6 +3,7 @@ export const quota = {
   title: "Remaining limit",
   defaultProfile: "Default profile",
   refresh: "Refresh",
+  remaining: "{percent}% remaining",
   loading: "Loading",
   fiveHours: "5 hours",
   week: "Weekly",

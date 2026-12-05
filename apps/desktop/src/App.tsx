@@ -31,7 +31,6 @@ import { BrowserButton } from "./components/BrowserButton";
 import { TerminalButton } from "./components/TerminalButton";
 import { PlyfoldMark } from "./components/Logo";
 import { isMac, useFullscreen } from "./lib/platform";
-import { cn } from "./lib/utils";
 
 function useShortcuts() {
   useEffect(() => {
@@ -164,33 +163,33 @@ export default function App() {
               hidden); Windows has a regular title bar */}
           <header
             data-tauri-drag-region
-            className={cn("relative flex h-10 shrink-0 items-center gap-2 border-b pr-2", isMac && !fullscreen ? "pl-[84px]" : "pl-2")}
+            className="grid h-10 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)] items-center gap-2 border-b"
           >
-            <button
-              type="button"
-              aria-label={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
-              title={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
-              aria-pressed={sidebarOpen}
-              onClick={toggleSidebar}
-              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <PanelLeft className="size-4" aria-hidden />
-            </button>
+            <div data-tauri-drag-region className={isMac && !fullscreen ? "pl-[84px]" : "pl-2"}>
+              <button
+                type="button"
+                aria-label={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
+                title={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
+                aria-pressed={sidebarOpen}
+                onClick={toggleSidebar}
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <PanelLeft className="size-4" aria-hidden />
+              </button>
+            </div>
             {/* The repository of the focused session, or the app's name and mark when there is none. Centred in the
                 window like a macOS title (clicks pass through to the drag region; long names are cut off) */}
-            <span
-              data-tauri-drag-region
-              className="pointer-events-none absolute top-1/2 left-1/2 flex max-w-[40%] -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 font-medium"
-            >
+            <span data-tauri-drag-region className="pointer-events-none flex min-w-0 items-center justify-self-center gap-1.5 font-medium">
               {!focusedRepo && <PlyfoldMark className="size-4 shrink-0" />}
               <span className="truncate">{focusedRepo ? repoName(focusedRepo) : "Plyfold"}</span>
             </span>
-            <span data-tauri-drag-region className="grow" />
-            <UsageLimitsButton />
-            <ArtifactLibraryButton />
-            <TerminalButton />
-            <BrowserButton />
-            <Notifications />
+            <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
+              <UsageLimitsButton />
+              <ArtifactLibraryButton />
+              <TerminalButton />
+              <BrowserButton />
+              <Notifications />
+            </div>
           </header>
 
           <div className="flex min-h-0 grow">

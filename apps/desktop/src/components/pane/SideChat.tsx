@@ -25,7 +25,7 @@ function useAge(since: number) {
   return Math.max(0, Math.floor((now - since) / 60_000));
 }
 
-export function SideChatButton({ mainId, className }: { mainId: string; className?: string }) {
+export function SideChatButton({ mainId, showLabel = false }: { mainId: string; showLabel?: boolean }) {
   const t = useT();
   const open = useStore((s) => !!s.sideChats[mainId]);
   const openSideChat = useStore((s) => s.openSideChat);
@@ -39,12 +39,13 @@ export function SideChatButton({ mainId, className }: { mainId: string; classNam
       aria-pressed={open}
       onClick={() => (open ? sideId && insert(sideId, "") : void openSideChat(mainId))}
       className={cn(
-        "flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+        "flex h-6 items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+        showLabel ? "w-full gap-2 px-1.5 text-xs" : "w-6 justify-center",
         open && "bg-accent text-foreground",
-        className,
       )}
     >
       <MessageCircleQuestionMark className="size-3.5" aria-hidden />
+      {showLabel && t("side.open")}
     </button>
   );
 }
@@ -67,19 +68,8 @@ function SideChatBody({ mainId }: { mainId: string }) {
   const view = useStore((s) => (side?.id ? s.sessions[side.id] : undefined));
   const queue = useStore((s) => (side?.id ? s.queues[side.id] : undefined));
   const approvalMode = useStore((s) => (side?.id ? (s.approvalModes[side.id] ?? "ask") : "ask"));
-  const {
-    closeSideChat,
-    refreshSideChat,
-    sendPrompt,
-    cancel,
-    respondPermission,
-    setCategory,
-    setApprovalMode,
-    insertIntoComposer,
-    enqueue,
-    unqueue,
-    sendQueuedNow,
-  } = useStore.getState();
+  const { closeSideChat, refreshSideChat, submitPrompt, cancel, respondPermission, setCategory, setApprovalMode, insertIntoComposer, unqueue, sendQueuedNow } =
+    useStore.getState();
   const age = useAge(side?.openedAt ?? Date.now());
   const focused = useRef<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -188,7 +178,7 @@ function SideChatBody({ mainId }: { mainId: string }) {
             busy={view.transcript.inTurn}
             placeholder={view.permissions.length ? t("pane.placeholderPermission") : t("side.placeholder")}
             // Mid-turn, a question waits in the queue like in the main pane
-            onSend={(text, a) => (view.transcript.inTurn ? enqueue(r.id, text, a) : void sendPrompt(r.id, text, a))}
+            onSend={(text, attachments) => submitPrompt(r.id, text, attachments)}
             queue={queue ?? []}
             onUnqueue={(k) => unqueue(r.id, k)}
             onSendQueued={(key) => sendQueuedNow(r.id, key)}

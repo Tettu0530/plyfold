@@ -5,6 +5,7 @@ import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import type { QuotaReport } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { FIVE_HOUR_MINUTES } from "@/state/quotaSummary";
 
 /** "2 hours 15 minutes" from now, in the units that matter at that distance */
 export function remaining(t: ReturnType<typeof useT>, at: number, now: number): string {
@@ -27,7 +28,7 @@ export function supportsQuota(agent: string): boolean {
 
 function windowDuration(t: ReturnType<typeof useT>, minutes: number | null): string | null {
   if (minutes === null) return null;
-  if (minutes === 300) return t("quota.fiveHours");
+  if (minutes === FIVE_HOUR_MINUTES) return t("quota.fiveHours");
   if (minutes === 10080) return t("quota.week");
   if (minutes >= 43200) return t("quota.month");
   return t("format.minutes", { n: minutes });

@@ -76,6 +76,10 @@ export const api = {
     invoke<string>("compare_verdict", { group, profile, instruction, facts }),
   compareSummary: (group: string, profile: string, instruction: string, checks: Record<string, [string, string][]>) =>
     invoke<ComparisonSummary>("compare_summary", { group, profile, instruction, checks }),
+  comparisonSelection: (id: string) => invoke<{ tree: string; files: string[] }>("comparison_selection", { id }),
+  combineComparison: (base: string, source: string, sourceTree: string, paths: string[]) =>
+    invoke<SessionRecord>("combine_comparison", { base, source, sourceTree, paths }),
+  comparisonReview: (id: string, profile: string) => invoke<string | null>("comparison_review", { id, profile }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<void>("delete_session", { id, removeWorktree }),
@@ -109,6 +113,7 @@ export const api = {
   profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
   prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
+  steerPrompt: (id: string, text: string, attachments: AttachmentWire[]) => invoke<boolean>("steer_prompt", { id, text, attachments }),
   cancel: (id: string) => invoke<void>("cancel", { id }),
   answerForm: (id: string, formId: string, answer: FormAnswer) => invoke<void>("answer_form", { id, formId, answer }),
   respondPermission: (id: string, permissionId: string, optionId: string | null) => invoke<void>("respond_permission", { id, permissionId, optionId }),
@@ -116,7 +121,8 @@ export const api = {
   getApprovalMode: (id: string) => invoke<ApprovalMode>("get_approval_mode", { id }),
   setApprovalMode: (id: string, mode: ApprovalMode) => invoke<void>("set_approval_mode", { id, mode }),
   sessionInfo: (id: string) => invoke<SessionInfo | null>("session_info", { id }),
-  sessionDiff: (id: string) => invoke<Diff>("session_diff", { id }),
+  sessionDiff: (id: string, scope?: { kind: "working" | "session" } | { kind: "branch"; target: string }) => invoke<Diff>("session_diff", { id, scope }),
+  diffBranches: (id: string) => invoke<[string | null, GitHistory["branches"]]>("diff_branches", { id }),
   worktreeStatus: (id: string) => invoke<WtStatus>("worktree_status", { id }),
   commitSession: (id: string, message: string) => invoke<string>("commit_session", { id, message }),
   mergeSession: (id: string, comparison?: ComparisonRecord) =>

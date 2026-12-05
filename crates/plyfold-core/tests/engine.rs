@@ -89,6 +89,100 @@ fn is_status(e: &EngineEvent, want: Status) -> bool {
 }
 
 #[tokio::test]
+async fn combined_candidate_is_saved_in_its_own_worktree() {
+    let root = tmp("combine-candidates");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let start = || eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo: repo.clone(), worktree: true });
+    let base = start().await.unwrap();
+    let source = start().await.unwrap();
+    for record in [&base, &source] {
+        eng.set_run_group(&record.id, Some("comparison")).unwrap();
+    }
+    let base_path = Path::new(base.worktree_path.as_deref().unwrap());
+    let source_path = Path::new(source.worktree_path.as_deref().unwrap());
+    std::fs::write(base_path.join("base.txt"), "base").unwrap();
+    std::fs::write(source_path.join("extra.txt"), "extra").unwrap();
+    std::fs::write(source_path.join("omit.txt"), "omit").unwrap();
+    let preview = eng.comparison_selection(&source.id).unwrap();
+    let result = eng.combine_comparison(&base.id, &source.id, &preview.tree, &["extra.txt".into()]).unwrap();
+    assert_eq!(result.run_group.as_deref(), Some("comparison"));
+    assert_eq!(result.status, Status::Closed);
+    assert!(!eng.is_running(&result.id));
+    assert!(eng.worktree_status(&result.id).unwrap().dirty);
+    let files = eng.diff(&result.id).unwrap().files.into_iter().map(|file| file.path).collect::<Vec<_>>();
+    assert_eq!(files, ["base.txt", "extra.txt"]);
+    assert!(!base_path.join("extra.txt").exists());
+    assert!(!source_path.join("base.txt").exists());
+    assert!(!repo.join("base.txt").exists());
+    eng.close_session(&base.id).await.unwrap();
+    eng.close_session(&source.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn comparison_review_is_separate_and_keeps_a_snapshot_of_its_candidate() {
+    let root = tmp("comparison-review");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let candidate = eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo, worktree: true }).await.unwrap();
+    eng.set_run_group(&candidate.id, Some("comparison")).unwrap();
+    assert!(eng.comparison_review(&candidate.id, "mock-keyed").await.unwrap().is_none());
+    let worktree = Path::new(candidate.worktree_path.as_deref().unwrap());
+    std::fs::write(worktree.join("review-me.txt"), "candidate change").unwrap();
+    let review = eng.comparison_review(&candidate.id, "mock-keyed").await.unwrap().unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &review)).await;
+    let record = eng.store().get_session(&review).unwrap();
+    assert_eq!(record.side_of.as_deref(), Some(candidate.id.as_str()));
+    assert_eq!(record.profile, "mock-keyed");
+    assert!(record.chat && record.review && record.worktree_path.is_none());
+    assert_ne!(record.repo_path.as_deref(), candidate.worktree_path.as_deref());
+    assert!(eng.store().get_session(&candidate.id).unwrap().reviewer.is_none());
+    assert!(eng.store().events(&review, None, 500).unwrap().iter().any(|event| {
+        event.payload.contains("\"session/prompt\"") && event.payload.contains("review-me.txt") && event.payload.contains("candidate change")
+    }));
+    eng.close_side_chat(&review).await.unwrap();
+    eng.close_session(&candidate.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn steering_adds_a_follow_up_to_the_existing_turn() {
+    let base = tmp("steering");
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Steering".into(), repo: base, worktree: false }).await.unwrap();
+    assert!(eng.session_info(&s.id).unwrap().supports_steering);
+    assert!(!eng.steer(&s.id, "no turn yet", &[]).await.unwrap());
+    eng.prompt(&s.id, "wait for follow-up").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["content"]["text"] == "ready for follow-up")).await;
+    assert!(eng.steer(&s.id, "change direction", &[]).await.unwrap());
+    let mut accepted = false;
+    let mut answered = false;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+            EngineEvent::Update { update, .. } if update["sessionUpdate"] == "plyfold_prompt_injected" => {
+                assert_eq!(update["prompt"][0]["text"], "change direction");
+                accepted = true;
+            }
+            EngineEvent::Update { update, .. } if update["content"]["text"] == "follow-up: change direction" => answered = true,
+            EngineEvent::TurnEnded { stop_reason, error, .. } => {
+                assert_eq!(stop_reason.as_deref(), Some("end_turn"));
+                assert!(error.is_none());
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(accepted && answered);
+    assert!(!eng.steer(&s.id, "already ended", &[]).await.unwrap());
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn form_questions_can_be_answered_skipped_stopped_and_withdrawn() {
     use plyfold_core::FormAnswer;
     use serde_json::json;

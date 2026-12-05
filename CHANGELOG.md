@@ -4,6 +4,46 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-05
+
+### Added
+
+- Combine selected files from comparison candidates in a new worktree. The original candidates stay available for review and adoption.
+- Run an independent review of each candidate and send the findings to that candidate as a revision request.
+- Open a dedicated diff pane from the session toolbar. Switch between uncommitted changes and committed changes against a selected branch. Candidate diff links show all changes since the session started.
+- The Git commit graph shows branch lanes, merge commits, authors, dates, branches, and tags.
+
+### Changed
+
+- Open review and side chat from the session toolbar's More actions menu. Use the composer to stop a running turn.
+
+### Fixed
+
+- The candidate summary stays in one section when the comparison refreshes.
+- The Open Artifact library creates its default workspace when you create your first artifact.
+
+## [0.13.0] - 2026-12-03
+
+### Added
+
+- Send follow-ups during the current turn on supported agents. Pending prompts are sent together when the agent is ready. Settings → Sessions lets you wait until after the turn instead.
+- Show the five-hour balances of agent profiles in the focused pane, starting with the selected tab. Settings → General lets you choose how many balances appear, with two by default.
+- Long user prompts show a 16-line preview with an option to reveal the full text. Conversation search opens the prompt when it finds a match inside.
+
+### Changed
+
+- Update the bundled Open Artifact runtime to 0.20.0, with an AI models menu entry and expanded Japanese translations.
+- Track bundled Open Artifact updates in dedicated Dependabot pull requests.
+- Support optional Developer ID signing and notarization for macOS releases.
+
+### Fixed
+
+- Turn statistics wrap in narrow panes and keep each number with its unit.
+
+### Security
+
+- Update Tauri and glib to pick up security fixes, and update `cross-spawn` to 7.1.2.
+
 ## [0.12.1] - 2026-12-02
 
 ### Added
@@ -458,6 +498,8 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.14.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.0
+[0.13.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.13.0
 [0.12.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.12.1
 [0.12.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.11.0

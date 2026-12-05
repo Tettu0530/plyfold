@@ -3,6 +3,7 @@ export const quota = {
   title: "残り枠",
   defaultProfile: "既定のプロファイル",
   refresh: "再取得",
+  remaining: "残り {percent}%",
   loading: "取得中",
   fiveHours: "5時間",
   week: "週",

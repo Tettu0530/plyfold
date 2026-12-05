@@ -59,6 +59,8 @@ struct AppSettings {
     worktree_default: bool,
     /// Send key in the composer: "enter" (Enter sends, Shift+Enter inserts a newline) / "cmd_enter" (⌘Enter sends, Enter inserts a newline)
     send_key: String,
+    /// Add messages to a running turn when the agent supports it
+    steer_while_working: bool,
     /// UI language: "auto" (the macOS language) / "ja" / "en" / "zh"
     language: String,
     /// Sidebar density: "comfortable" (two lines per session) / "compact" (one line)
@@ -85,6 +87,8 @@ struct AppSettings {
     sidebar_sort: String,
     /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
     sidebar_group_order: Vec<String>,
+    /// Maximum number of profiles whose 5-hour balance appears in the header
+    quota_summary_count: u32,
     /// How many queued tasks may run at once
     max_parallel: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
@@ -99,6 +103,7 @@ impl Default for AppSettings {
             stall_seconds: 120,
             worktree_default: true,
             send_key: "enter".into(),
+            steer_while_working: true,
             language: "auto".into(),
             sidebar_density: "comfortable".into(),
             notify_turn_end: true,
@@ -112,6 +117,7 @@ impl Default for AppSettings {
             chat_group_name: String::new(),
             sidebar_sort: "recent".into(),
             sidebar_group_order: Vec::new(),
+            quota_summary_count: 2,
             max_parallel: 2,
             resume_after_limit: true,
         }
@@ -214,6 +220,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
     if settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
+        || !(1..=3).contains(&settings.quota_summary_count)
         || !(1..=8).contains(&settings.max_parallel)
     {
         return Err(plyfold_i18n::tr!("設定の値が正しくありません", "A setting has an invalid value", "某项设置的值无效"));
@@ -511,6 +518,21 @@ async fn compare_summary(
     state.engine.compare_summary(&group, &profile, &instruction, &checks).await.map_err(err)
 }
 
+#[tauri::command]
+async fn comparison_selection(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::combine::Selection> {
+    blocking(&state, move |engine| engine.comparison_selection(&id)).await
+}
+
+#[tauri::command]
+async fn combine_comparison(state: State<'_, AppState>, base: String, source: String, source_tree: String, paths: Vec<String>) -> CmdResult<SessionRecord> {
+    blocking(&state, move |engine| engine.combine_comparison(&base, &source, &source_tree, &paths)).await
+}
+
+#[tauri::command]
+async fn comparison_review(state: State<'_, AppState>, id: String, profile: String) -> CmdResult<Option<String>> {
+    state.engine.comparison_review(&id, &profile).await.map_err(err)
+}
+
 /// Keep the record of a comparison once a run was taken (its runs' numbers are copied, so they outlive the sessions)
 #[tauri::command]
 fn record_comparison(state: State<'_, AppState>, record: plyfold_store::ComparisonRecord) -> CmdResult<()> {
@@ -573,6 +595,11 @@ async fn prompt(state: State<'_, AppState>, id: String, text: String, attachment
 }
 
 #[tauri::command]
+async fn steer_prompt(state: State<'_, AppState>, id: String, text: String, attachments: Vec<plyfold_core::Attachment>) -> CmdResult<bool> {
+    state.engine.steer(&id, &text, &attachments).await.map_err(err)
+}
+
+#[tauri::command]
 async fn cancel(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.engine.cancel(&id).await.map_err(err)
 }
@@ -607,9 +634,28 @@ fn session_info(state: State<'_, AppState>, id: String) -> Option<SessionInfo> {
     state.engine.session_info(&id)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum DiffScope {
+    Working,
+    Session,
+    Branch { target: String },
+}
+
 #[tauri::command]
-async fn session_diff(state: State<'_, AppState>, id: String) -> CmdResult<Diff> {
-    state.engine.diff(&id).map_err(err)
+async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>) -> CmdResult<Diff> {
+    blocking(&state, move |e| match scope {
+        Some(DiffScope::Branch { target }) => e.branch_diff(&id, &target),
+        Some(DiffScope::Working) => e.working_diff(&id),
+        Some(DiffScope::Session) => e.candidate_diff(&id),
+        None => e.diff(&id),
+    })
+    .await
+}
+
+#[tauri::command]
+async fn diff_branches(state: State<'_, AppState>, id: String) -> CmdResult<(Option<String>, Vec<plyfold_worktree::history::Branch>)> {
+    blocking(&state, move |e| e.diff_branches(&id)).await
 }
 
 /// Completion for the repository picker (dirs.rs)
@@ -1245,6 +1291,9 @@ pub fn run() {
             list_cli_sessions,
             compare_verdict,
             compare_summary,
+            comparison_selection,
+            combine_comparison,
+            comparison_review,
             record_comparison,
             comparison_history,
             set_comparison_reason,
@@ -1256,6 +1305,7 @@ pub fn run() {
             close_session,
             delete_session,
             prompt,
+            steer_prompt,
             cancel,
             answer_form,
             respond_permission,
@@ -1264,6 +1314,7 @@ pub fn run() {
             set_approval_mode,
             session_info,
             session_diff,
+            diff_branches,
             profile_detail,
             save_profile,
             save_daily_limit,

@@ -326,6 +326,8 @@ struct Live {
     forms: Mutex<HashMap<String, elicitation::PendingForm>>,
     last_activity: Mutex<Instant>,
     in_turn: AtomicBool,
+    /// Accepted follow-ups and the acknowledgement currently being awaited for this turn.
+    turn_followups: tokio::sync::Mutex<Vec<(String, Vec<Attachment>)>>,
     stalled: AtomicBool,
     closing: AtomicBool,
     /// Number of AgentMessages the pump has finished processing (compared against a barrier)
@@ -794,7 +796,7 @@ impl Engine {
     }
 
     pub async fn start_chat_with_created(&self, profile: &str, title: &str, created: impl FnOnce(&SessionRecord) + Send) -> Result<SessionRecord, CoreError> {
-        self.start_chat_session(profile, title, false, created).await
+        self.start_chat_session(profile, title, false, None, created).await
     }
 
     async fn start_chat_session(
@@ -802,6 +804,7 @@ impl Engine {
         profile: &str,
         title: &str,
         review: bool,
+        review_of: Option<&str>,
         created: impl FnOnce(&SessionRecord) + Send,
     ) -> Result<SessionRecord, CoreError> {
         let inner = &self.inner;
@@ -812,6 +815,7 @@ impl Engine {
             agent,
             chat: true,
             review,
+            side_of: review_of.map(str::to_owned),
             ..Default::default()
         })?;
         let dir = self.chat_dir(&rec.id);
@@ -1128,6 +1132,9 @@ impl Engine {
             self.inner.store.dismiss_conversation(acp)?;
         }
         self.inner.approval_modes.lock().unwrap().remove(id);
+        if rec.chat && rec.review {
+            let _ = std::fs::remove_dir_all(self.chat_dir(id));
+        }
         self.inner.store.delete_session(id)?;
         Ok(())
     }
@@ -1296,6 +1303,7 @@ impl Engine {
                 inner.background_task_support.load(Ordering::SeqCst),
             )
             .await?;
+            let info = SessionInfo { supports_steering: client.supports_steering(), ..SessionInfo::default() };
             let live = Arc::new(Live {
                 antigravity: resolved.agent == "antigravity-acp"
                     || client.init.agent_info.as_ref().is_some_and(|info| matches!(info.name.as_str(), "antigravity-acp" | "Antigravity ACP Server")),
@@ -1305,11 +1313,12 @@ impl Engine {
                 forms: Mutex::new(HashMap::new()),
                 last_activity: Mutex::new(Instant::now()),
                 in_turn: AtomicBool::new(false),
+                turn_followups: tokio::sync::Mutex::new(Vec::new()),
                 stalled: AtomicBool::new(false),
                 closing: AtomicBool::new(false),
                 processed: AtomicU64::new(0),
                 progress: tokio::sync::Notify::new(),
-                info: Mutex::new(SessionInfo::default()),
+                info: Mutex::new(info),
                 clock: Mutex::new(None),
                 last_live_emit: Mutex::new(Instant::now()),
                 replaying: AtomicBool::new(false),
@@ -1499,6 +1508,23 @@ impl Engine {
         self.start_checked_turn(id, text, attachments, Vec::new(), starting).await
     }
 
+    /// Add to the current turn, leaving the prompt with the caller if the agent could not take it.
+    pub async fn steer(&self, id: &str, text: &str, attachments: &[Attachment]) -> Result<bool, CoreError> {
+        let Ok(live) = self.inner.live(id) else { return Ok(false) };
+        let mut followups = live.turn_followups.lock().await;
+        if !live.in_turn.load(Ordering::SeqCst) || live.closing.load(Ordering::SeqCst) || !live.client.supports_steering() {
+            return Ok(false);
+        }
+        let blocks = attach::prompt_blocks(text, attachments, live.client.supports_images(), &self.inner.data_dir.join("attachments"))
+            .map_err(|e| CoreError::Attachment(e.to_string()))?;
+        let Some(barrier) = live.client.steer(&live.sid(), &blocks).await? else { return Ok(false) };
+        live.wait_processed(barrier).await;
+        followups.push((text.to_string(), attachments.to_vec()));
+        self.inner
+            .emit(EngineEvent::Update { session_id: id.into(), update: serde_json::json!({ "sessionUpdate": "plyfold_prompt_injected", "prompt": blocks }) });
+        Ok(true)
+    }
+
     fn reserve_turn_start<'a>(&'a self, id: &'a str) -> Result<StartingTurn<'a>, CoreError> {
         let starting = &self.inner.starting_turns;
         if !starting.lock().unwrap().insert(id.into()) {
@@ -1587,7 +1613,7 @@ impl Engine {
         drop(checkouts);
         drop(starting);
         let id = id.to_string();
-        let (text, attachments) = (text.to_string(), attachments.to_vec());
+        let (mut text, mut attachments) = (text.to_string(), attachments.to_vec());
         tokio::spawn(async move {
             let r = live.client.prompt_blocks(&live.sid(), blocks).await;
             // The turn is still on while its last notifications are handled (a stalled turn that gets its answer
@@ -1595,7 +1621,21 @@ impl Engine {
             if let Ok(turn) = &r {
                 live.wait_processed(turn.barrier).await;
             }
-            live.in_turn.store(false, Ordering::SeqCst);
+            let followups = {
+                // An accepted input belongs to this turn's transcript and any retry of the turn.
+                let mut followups = live.turn_followups.lock().await;
+                live.in_turn.store(false, Ordering::SeqCst);
+                std::mem::take(&mut *followups)
+            };
+            for (followup, files) in followups {
+                if !followup.is_empty() {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(&followup);
+                }
+                attachments.extend(files);
+            }
             live.permissions.lock().unwrap().clear();
             elicitation::cancel_forms(&inner, &id, &live).await;
             let limit_text = match &r {
@@ -1642,7 +1682,7 @@ impl Engine {
     /// sends the review that waited on it
     async fn after_turn(&self, id: &str, text: &str) {
         let Ok(rec) = self.inner.store.get_session(id) else { return };
-        let (main, instruction) = if rec.review {
+        let (main, instruction) = if rec.review && !rec.chat {
             let Some(main) = rec.side_of.clone() else { return };
             let waiting = self.inner.reviews.lock().unwrap().get_mut(&main).is_some_and(|s| std::mem::take(&mut s.pending));
             if !waiting {
@@ -1686,7 +1726,7 @@ impl Engine {
     }
 
     fn reviewers_of(&self, id: &str) -> Result<Vec<SessionRecord>, CoreError> {
-        Ok(self.inner.store.list_sessions()?.into_iter().filter(|s| s.review && s.side_of.as_deref() == Some(id)).collect())
+        Ok(self.inner.store.list_sessions()?.into_iter().filter(|s| s.review && !s.chat && s.side_of.as_deref() == Some(id)).collect())
     }
 
     /// Send the session's diff to its reviewer (started when needed, read-only). `instruction` is what the latest turn
@@ -1732,9 +1772,26 @@ impl Engine {
             return Ok(Some(reviewer));
         }
         let rules = rec.repo_path.as_deref().map(|repo| inner.repos.get(repo).review).unwrap_or_default();
-        self.prompt(&reviewer, &review_prompt(&diff, instruction.as_deref(), Some(&rules))).await?;
+        self.prompt(&reviewer, &review_prompt(&diff, instruction.as_deref(), Some(&rules), false)).await?;
         inner.reviews.lock().unwrap().entry(id.to_string()).or_default().last = Some(hash);
         Ok(Some(reviewer))
+    }
+
+    /// Take a candidate's diff and send it to an independent reviewer in its own chat directory.
+    pub async fn comparison_review(&self, id: &str, profile: &str) -> Result<Option<String>, CoreError> {
+        let (candidate, diff, instruction) = {
+            let _starting = self.reserve_turn_start(id)?;
+            let (candidate, wt) = self.comparison_worktree(id)?;
+            (candidate, plyfold_worktree::diff(&wt)?, self.instructions_of(id).pop())
+        };
+        if diff.files.is_empty() {
+            return Ok(None);
+        }
+        let rules = candidate.repo_path.as_deref().map(|r| self.inner.repos.get(r).review).unwrap_or_default();
+        let title = plyfold_i18n::tr!("候補のレビュー", "Candidate review", "候选审查");
+        let review = self.start_chat_session(profile, &title, true, Some(id), |_| {}).await?;
+        self.prompt(&review.id, &review_prompt(&diff, instruction.as_deref(), Some(&rules), true)).await?;
+        Ok(Some(review.id))
     }
 
     /// Ask a reviewer which of the runs started together from one prompt to take. It reads every run's diff and the
@@ -2384,6 +2441,76 @@ impl Engine {
         worktree_of(&rec).ok_or_else(|| CoreError::NoWorkspace(id.into()))
     }
 
+    fn comparison_worktree(&self, id: &str) -> Result<(SessionRecord, Worktree), CoreError> {
+        let record = self.inner.store.get_session(id)?;
+        if record.run_group.is_none() || record.side_of.is_some() || record.trashed_at.is_some() {
+            return Err(CoreError::NoWorkspace(id.into()));
+        }
+        Ok((record, self.idle_worktree(id)?))
+    }
+
+    pub fn comparison_selection(&self, id: &str) -> Result<plyfold_worktree::combine::Selection, CoreError> {
+        let _starting = self.reserve_turn_start(id)?;
+        let (_, worktree) = self.comparison_worktree(id)?;
+        Ok(plyfold_worktree::combine::selection(&worktree)?)
+    }
+
+    /// Create a new comparison candidate from selected files, leaving both source candidates intact.
+    pub fn combine_comparison(&self, base_id: &str, source_id: &str, source_tree: &str, paths: &[String]) -> Result<SessionRecord, CoreError> {
+        let _base_starting = self.reserve_turn_start(base_id)?;
+        let _source_starting = self.reserve_turn_start(source_id)?;
+        let (base, base_wt) = self.comparison_worktree(base_id)?;
+        let (source, source_wt) = self.comparison_worktree(source_id)?;
+        if base.run_group != source.run_group || base_wt.repo != source_wt.repo || base_wt.base != source_wt.base || base_wt.path == source_wt.path {
+            return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
+                "同じ比較内から、同じコミットを起点にした別々の候補を選んでください",
+                "Choose different candidates in the same comparison that started from the same commit",
+                "请选择同一比较中从同一提交开始的不同候选"
+            ))
+            .into());
+        }
+        let inner = &self.inner;
+        let rec = inner.store.create_session(NewSession {
+            title: plyfold_i18n::tr!("組み合わせた候補", "Combined candidate", "组合候选"),
+            profile: base.profile,
+            agent: base.agent,
+            ..Default::default()
+        })?;
+        let wt = match inner.worktrees.create(&base_wt.repo, &rec.id, Some(&base_wt.base)) {
+            Ok(wt) => wt,
+            Err(error) => {
+                inner.store.delete_session(&rec.id)?;
+                return Err(error.into());
+            }
+        };
+        let prepare = || -> Result<SessionRecord, CoreError> {
+            plyfold_worktree::combine::apply(&base_wt, &source_wt, source_tree, paths, &wt)?;
+            inner.store.set_workspace(&rec.id, Some(&wt.repo.display().to_string()), Some(&wt.path.display().to_string()), Some(&wt.branch), Some(&wt.base))?;
+            inner.store.set_run_group(&rec.id, base.run_group.as_deref())?;
+            inner.store.set_status(&rec.id, SessionStatus::Closed)?;
+            Ok(inner.store.get_session(&rec.id)?)
+        };
+        match prepare() {
+            Ok(record) => {
+                inner.emit(EngineEvent::SessionCreated { session: record.clone() });
+                Ok(record)
+            }
+            Err(error) => {
+                inner.store.delete_session(&rec.id)?;
+                if let Err(cleanup) = inner.worktrees.remove(&wt, true) {
+                    let path = wt.path.display();
+                    return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
+                        "{error}\n一時 worktree {path} を削除できませんでした: {cleanup}",
+                        "{error}\nCould not remove the temporary worktree {path}: {cleanup}",
+                        "{error}\n无法移除临时 worktree {path}：{cleanup}"
+                    ))
+                    .into());
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// The session's working directory, verifying a managed worktree before running Git in it.
     fn git_workspace(&self, id: &str) -> Result<(SessionRecord, PathBuf), CoreError> {
         let rec = self.reconcile_workspace(id)?;
@@ -2412,6 +2539,27 @@ impl Engine {
     pub fn git_history(&self, id: &str) -> Result<plyfold_worktree::history::History, CoreError> {
         let (_, dir) = self.git_workspace(id)?;
         Ok(plyfold_worktree::history::history(&dir)?)
+    }
+
+    pub fn working_diff(&self, id: &str) -> Result<Diff, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::working_diff(&dir)?)
+    }
+
+    pub fn candidate_diff(&self, id: &str) -> Result<Diff, CoreError> {
+        let record = self.reconcile_workspace(id)?;
+        let wt = worktree_of(&record).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        Ok(plyfold_worktree::candidate_diff(&wt)?)
+    }
+
+    pub fn branch_diff(&self, id: &str, target: &str) -> Result<Diff, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::branch_diff(&dir, target)?)
+    }
+
+    pub fn diff_branches(&self, id: &str) -> Result<(Option<String>, Vec<plyfold_worktree::history::Branch>), CoreError> {
+        let (dir, base) = self.git_dir(id)?;
+        Ok((base, plyfold_worktree::history::branches(&dir)?))
     }
 
     pub fn git_checkout(&self, id: &str, target: plyfold_worktree::history::Checkout) -> Result<(), CoreError> {
@@ -3406,7 +3554,7 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
 }
 
 /// What a reviewer is asked: the instruction behind the turn, the files changed and the diff, and the shape of the answer
-fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>) -> String {
+fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, snapshot_only: bool) -> String {
     let files = diff.files.iter().map(|f| format!("- {} (+{} -{})", f.path, f.added, f.removed)).collect::<Vec<_>>().join("\n");
     let mut patch = diff.patch.as_str();
     let cut = patch.len() > REVIEW_DIFF_MAX;
@@ -3419,11 +3567,17 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>) ->
     }
     let instruction = instruction.map(str::trim).filter(|i| !i.is_empty()).unwrap_or("—");
     let mut text = plyfold_i18n::tr!(
-        "別のエージェントがこの作業フォルダで行った変更をレビューしてください。ファイルの編集や、何かを変えるコマンドの実行はしないでください（ファイルを読むのはかまいません）。\n\nそのエージェントが受けた最後の指示:\n{instruction}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
-        "Review the changes another agent made in this working folder. Do not edit files or run commands that change anything (reading files is fine).\n\nThe last instruction that agent was given:\n{instruction}\n\nFiles changed:\n{files}\n\nDiff against the base:\n~~~~diff\n{patch}\n~~~~",
-        "请审查另一个代理在此工作文件夹中所做的更改。不要编辑文件，也不要运行会更改任何内容的命令（可以读取文件）。\n\n该代理收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~"
+        "次の候補の差分をレビューしてください。ファイルの編集や、何かを変えるコマンドの実行はしないでください。\n\nそのエージェントが受けた最後の指示:\n{instruction}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
+        "Review the candidate changes below. Do not edit files or run commands that change anything.\n\nThe last instruction that agent was given:\n{instruction}\n\nFiles changed:\n{files}\n\nDiff against the base:\n~~~~diff\n{patch}\n~~~~",
+        "请审查以下候选的更改。不要编辑文件，也不要运行会更改任何内容的命令。\n\n该代理收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~"
     );
-    if cut {
+    if cut && snapshot_only {
+        text += &plyfold_i18n::tr!(
+            "\n\n（差分は一部のみです。提示された範囲でレビューしてください）",
+            "\n\n(The diff is partial. Review the changes shown here.)",
+            "\n\n（差异仅展示了一部分，请审查此处所示的更改。）"
+        );
+    } else if cut {
         text += &plyfold_i18n::tr!(
             "\n\n（差分が長いので途中で切りました。残りはファイルを読んで確かめてください）",
             "\n\n(The diff is long and was cut here; read the files for the rest)",
@@ -3598,9 +3752,9 @@ mod background_tests {
     #[test]
     fn repository_review_rules_go_into_the_review_request() {
         let diff = Diff { files: vec![], patch: "+x".into() };
-        assert!(review_prompt(&diff, None, Some("Check SQL for injection")).contains("Check SQL for injection"));
-        assert!(!review_prompt(&diff, None, Some("  ")).contains("injection"));
-        assert_eq!(review_prompt(&diff, None, None), review_prompt(&diff, None, Some("")));
+        assert!(review_prompt(&diff, None, Some("Check SQL for injection"), false).contains("Check SQL for injection"));
+        assert!(!review_prompt(&diff, None, Some("  "), false).contains("injection"));
+        assert_eq!(review_prompt(&diff, None, None, false), review_prompt(&diff, None, Some(""), false));
     }
 
     #[test]

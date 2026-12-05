@@ -72,6 +72,7 @@ describe("ArtifactPane", () => {
         canDuplicate: true,
         canDelete: true,
         canExport: true,
+        canManageModels: true,
         shareOpen: false,
         shared: true,
         agentName: "Claude",
@@ -103,6 +104,7 @@ describe("ArtifactPane", () => {
         canDuplicate: true,
         canDelete: true,
         canExport: true,
+        canManageModels: true,
         shareOpen: false,
         shared: true,
         agentName: "Claude",
@@ -116,6 +118,10 @@ describe("ArtifactPane", () => {
         library: [{ id: "art_0123456789abc", title: "Sample", typeTitle: "Page" }],
         libraryTotal: 1,
       },
+    });
+    expect(parseArtifactMessage({ openArtifact: "plyfold_state", id: "art_0123456789abc" })).toMatchObject({
+      kind: "plyfold_state",
+      state: { canManageModels: false },
     });
     expect(parseArtifactMessage({ openArtifact: "plyfold_state", id: "../bad" })).toBeNull();
 
