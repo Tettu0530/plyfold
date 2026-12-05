@@ -634,9 +634,28 @@ fn session_info(state: State<'_, AppState>, id: String) -> Option<SessionInfo> {
     state.engine.session_info(&id)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum DiffScope {
+    Working,
+    Session,
+    Branch { target: String },
+}
+
 #[tauri::command]
-async fn session_diff(state: State<'_, AppState>, id: String) -> CmdResult<Diff> {
-    state.engine.diff(&id).map_err(err)
+async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>) -> CmdResult<Diff> {
+    blocking(&state, move |e| match scope {
+        Some(DiffScope::Branch { target }) => e.branch_diff(&id, &target),
+        Some(DiffScope::Working) => e.working_diff(&id),
+        Some(DiffScope::Session) => e.candidate_diff(&id),
+        None => e.diff(&id),
+    })
+    .await
+}
+
+#[tauri::command]
+async fn diff_branches(state: State<'_, AppState>, id: String) -> CmdResult<(Option<String>, Vec<plyfold_worktree::history::Branch>)> {
+    blocking(&state, move |e| e.diff_branches(&id)).await
 }
 
 /// Completion for the repository picker (dirs.rs)
@@ -1295,6 +1314,7 @@ pub fn run() {
             set_approval_mode,
             session_info,
             session_diff,
+            diff_branches,
             profile_detail,
             save_profile,
             save_daily_limit,

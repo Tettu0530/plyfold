@@ -234,7 +234,7 @@ function ReviewResult({ review, candidate, blocked }: { review: SessionView; can
             </Action>
           )}
           {revision > 0 && candidate.record.worktree_path && (
-            <Action icon={<GitBranch className="size-3.5" aria-hidden />} onClick={() => useStore.getState().openDiff(candidateId)}>
+            <Action icon={<GitBranch className="size-3.5" aria-hidden />} onClick={() => useStore.getState().openDiff(candidateId, "session")}>
               {t("compare.revisionDiff")}
             </Action>
           )}

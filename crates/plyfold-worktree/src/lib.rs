@@ -246,14 +246,54 @@ pub fn diff(wt: &Worktree) -> Result<Diff, WorktreeError> {
     } else {
         wt.base.clone()
     };
-    let mut out = Diff::default();
+    diff_from(dir, &comparison, None)
+}
 
-    for line in git(dir, &["diff", "--no-ext-diff", "--no-textconv", "--numstat", &comparison, "--"])?.lines() {
+/// Staged and unstaged changes since HEAD, including untracked files.
+pub fn working_diff(dir: &Path) -> Result<Diff, WorktreeError> {
+    let base = match head(dir) {
+        Some(head) => head,
+        None => git(dir, &["hash-object", "-t", "tree", "--stdin"])?.trim().to_owned(),
+    };
+    diff_from(dir, &base, None)
+}
+
+/// Candidate evidence is valid only with the session branch checked out.
+pub fn candidate_diff(wt: &Worktree) -> Result<Diff, WorktreeError> {
+    verify(wt)?;
+    ops::require_session_branch(wt)?;
+    diff_from(&wt.path, &wt.base, None)
+}
+
+/// Committed changes on HEAD since it diverged from the selected local or remote branch.
+pub fn branch_diff(dir: &Path, target: &str) -> Result<Diff, WorktreeError> {
+    if !(target.starts_with("refs/heads/") || target.starts_with("refs/remotes/")) {
+        return Err(WorktreeError::Op(plyfold_i18n::tr!("比較するブランチを選択してください", "Select a branch to compare", "请选择要比较的分支")));
+    }
+    let reference = git(dir, &["show-ref", "--verify", "--hash", "--", target])?;
+    let head = git(dir, &["rev-parse", "--verify", "HEAD"])?;
+    let base = git(dir, &["merge-base", reference.trim(), head.trim()])?;
+    diff_from(dir, base.trim(), Some(head.trim()))
+}
+
+fn diff_from(dir: &Path, base: &str, head: Option<&str>) -> Result<Diff, WorktreeError> {
+    let mut out = Diff::default();
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", base];
+    args.extend(head);
+    args.push("--");
+    let mut stat_args = args.clone();
+    stat_args.insert(1, "--numstat");
+
+    for line in git(dir, &stat_args)?.lines() {
         let mut parts = line.splitn(3, '\t');
         let (a, r, p) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
         out.files.push(FileStat { path: p.to_string(), added: a.parse().unwrap_or(0), removed: r.parse().unwrap_or(0), untracked: false, binary: a == "-" });
     }
-    out.patch = git(dir, &["diff", "--no-ext-diff", "--no-textconv", &comparison, "--"])?;
+    out.patch = git(dir, &args)?;
+    if head.is_some() {
+        out.files.sort_by(|a, b| a.path.cmp(&b.path));
+        return Ok(out);
+    }
 
     let untracked = git(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
     for p in untracked.split('\0').filter(|s| !s.is_empty()) {
@@ -317,6 +357,47 @@ mod tests {
         std::fs::write(dir.join(".gitignore"), "/target\n").unwrap();
         g(&["add", "-A"]);
         g(&["commit", "-qm", "init"]);
+    }
+
+    #[test]
+    fn working_branch_and_candidate_diffs_use_different_baselines() {
+        let root = tmp("diff-baselines");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        let wt = Worktrees::new(root.join("trees")).create(&repo, "candidate", None).unwrap();
+        let commit = |dir, message| {
+            git(dir, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", message]).unwrap();
+        };
+        std::fs::write(repo.join("only-main.txt"), "on main\n").unwrap();
+        git(&repo, &["add", "-A"]).unwrap();
+        commit(&repo, "main moved forward");
+        std::fs::write(wt.path.join("committed.txt"), "on the candidate branch\n").unwrap();
+        git(&wt.path, &["add", "-A"]).unwrap();
+        commit(&wt.path, "candidate commit");
+        assert!(working_diff(&wt.path).unwrap().files.is_empty());
+
+        std::fs::write(wt.path.join("a.txt"), "staged edit\ntwo\n").unwrap();
+        git(&wt.path, &["add", "--", "a.txt"]).unwrap();
+        std::fs::write(wt.path.join("untracked.txt"), "not committed\n").unwrap();
+        let paths = |diff: Diff| diff.files.into_iter().map(|file| file.path).collect::<Vec<_>>();
+        assert_eq!(paths(working_diff(&wt.path).unwrap()), ["a.txt", "untracked.txt"]);
+        assert_eq!(paths(branch_diff(&wt.path, "refs/heads/main").unwrap()), ["committed.txt"]);
+        assert!(branch_diff(&wt.path, "--help").is_err());
+        assert_eq!(paths(candidate_diff(&wt).unwrap()), ["a.txt", "committed.txt", "untracked.txt"]);
+        git(&wt.path, &["checkout", "--detach"]).unwrap();
+        assert!(candidate_diff(&wt).is_err());
+    }
+
+    #[test]
+    fn working_diff_reads_staged_files_before_the_first_commit() {
+        let repo = tmp("diff-unborn");
+        git(&repo, &["init", "-q", "-b", "main"]).unwrap();
+        std::fs::write(repo.join("first.txt"), "one\n").unwrap();
+        git(&repo, &["add", "--", "first.txt"]).unwrap();
+        let diff = working_diff(&repo).unwrap();
+        assert_eq!(diff.files[0].path, "first.txt");
+        assert!(diff.patch.contains("+one"));
     }
 
     #[test]

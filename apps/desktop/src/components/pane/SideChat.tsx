@@ -25,7 +25,7 @@ function useAge(since: number) {
   return Math.max(0, Math.floor((now - since) / 60_000));
 }
 
-export function SideChatButton({ mainId, className }: { mainId: string; className?: string }) {
+export function SideChatButton({ mainId, showLabel = false }: { mainId: string; showLabel?: boolean }) {
   const t = useT();
   const open = useStore((s) => !!s.sideChats[mainId]);
   const openSideChat = useStore((s) => s.openSideChat);
@@ -39,12 +39,13 @@ export function SideChatButton({ mainId, className }: { mainId: string; classNam
       aria-pressed={open}
       onClick={() => (open ? sideId && insert(sideId, "") : void openSideChat(mainId))}
       className={cn(
-        "flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+        "flex h-6 items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+        showLabel ? "w-full gap-2 px-1.5 text-xs" : "w-6 justify-center",
         open && "bg-accent text-foreground",
-        className,
       )}
     >
       <MessageCircleQuestionMark className="size-3.5" aria-hidden />
+      {showLabel && t("side.open")}
     </button>
   );
 }

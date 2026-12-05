@@ -1,4 +1,4 @@
-import { ArrowUp, Columns3, Ellipsis, GitBranch, Square, TriangleAlert } from "lucide-react";
+import { ArrowUp, Columns3, Diff, Ellipsis, GitBranch, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -6,7 +6,7 @@ import { useT } from "@/i18n";
 import { canFork } from "@/lib/agents";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { comparePaneOf, gitPaneOf, isListed, leavesShowing, useIsGitFolder, useStore } from "@/state/store";
+import { comparePaneOf, diffPaneOf, gitPaneOf, isListed, leavesShowing, useIsGitFolder, useStore } from "@/state/store";
 import { unpushed, useGitInfo } from "./GitMenu";
 import { PaneTools } from "./PaneTools";
 import { ReviewButton } from "./Review";
@@ -19,6 +19,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   const view = useStore((s) => s.sessions[id]);
   const sideOpen = useStore((s) => !!s.sideChats[id]);
   const gitOpen = useStore((s) => leavesShowing(s, gitPaneOf(id)));
+  const diffOpen = useStore((s) => leavesShowing(s, diffPaneOf(id)));
   const diffVersion = useStore((s) => s.diffVersion);
   const [diffStat, setDiffStat] = useState<{ added: number; removed: number } | null>(null);
   const r = view?.record;
@@ -33,7 +34,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
     let alive = true;
     const refresh = () =>
       api
-        .sessionDiff(id)
+        .sessionDiff(id, { kind: "working" })
         .then((d) => alive && setDiffStat({ added: d.files.reduce((a, f) => a + f.added, 0), removed: d.files.reduce((a, f) => a + f.removed, 0) }))
         .catch(() => alive && setDiffStat(null));
     void refresh();
@@ -50,8 +51,9 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   const model = view.info?.config.find((o) => o.category === "model")?.current;
   const reported = view.info?.reported_model;
   const mismatch = model && reported && !reported.toLowerCase().includes(model.toLowerCase());
-  const side = r.acp_session_id && canFork(r.agent) ? <SideChatButton mainId={id} /> : null;
-  const review = inRepo ? <ReviewButton mainId={id} /> : null;
+  const canSideChat = !!r.acp_session_id && canFork(r.agent);
+  const showSideChatInMenu = canSideChat && !sideOpen;
+  const showReviewInMenu = inRepo && !r.reviewer;
 
   const tools = (
     <>
@@ -61,16 +63,10 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
           type="button"
           aria-label={t("pane.openDiff", { branch: r.branch ?? git.info?.branch ?? "" })}
           title={t("pane.openDiff", { branch: r.branch ?? git.info?.branch ?? "" })}
-          onClick={() => useStore.getState().openDiff(id)}
-          className={cn(ACTION, "gap-1 font-mono text-xs", gitOpen && "bg-accent text-foreground")}
+          onClick={() => useStore.getState().openDiff(id, "git")}
+          className={cn(ACTION, "gap-1", gitOpen && "bg-accent text-foreground")}
         >
           <GitBranch className="size-3.5" aria-hidden />
-          {!compact && diffStat && diffStat.added + diffStat.removed > 0 && (
-            <>
-              <span className="text-working">+{diffStat.added}</span>
-              <span className="text-error">−{diffStat.removed}</span>
-            </>
-          )}
           {git.info && unpushed(git.info) > 0 && (
             <span title={t("pane.gitUnpushed")}>
               <ArrowUp className="size-3" aria-hidden />
@@ -78,9 +74,24 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
           )}
         </button>
       )}
+      {inRepo && (
+        <button
+          type="button"
+          aria-label={t("diff.workingChanges")}
+          title={t("diff.workingChanges")}
+          onClick={() => useStore.getState().openDiff(id)}
+          className={cn(ACTION, "gap-1 font-mono text-xs", diffOpen && "bg-accent text-foreground")}
+        >
+          <Diff className="size-3.5" aria-hidden />
+          {!compact && diffStat && diffStat.added + diffStat.removed > 0 && (
+            <>
+              <span className="text-working">+{diffStat.added}</span>
+              <span className="text-error">−{diffStat.removed}</span>
+            </>
+          )}
+        </button>
+      )}
       {r.run_group && <CompareButton group={r.run_group} from={id} />}
-      {(!compact || !sideOpen) && side}
-      {(!compact || !r.reviewer) && review}
     </>
   );
 
@@ -91,39 +102,27 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
           <TriangleAlert className="size-3.5" role="img" aria-label={t("pane.modelMismatch", { model })} />
         </span>
       )}
-      {compact ? (
-        <>
-          <Popover>
-            <PopoverTrigger asChild>
-              <button type="button" aria-label={t("pane.moreActions")} title={t("pane.moreActions")} className={cn(ACTION, "w-6")}>
-                <Ellipsis className="size-4" aria-hidden />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent
-              aria-label={t("pane.sessionActions")}
-              align="end"
-              inset="compact"
-              className="z-[57] flex w-max max-w-[calc(100vw-1rem)] flex-wrap items-center gap-0.5"
-            >
-              {tools}
-            </PopoverContent>
-          </Popover>
-          {sideOpen && side}
-          {r.reviewer && review}
-        </>
-      ) : (
-        tools
-      )}
-      {(busy || status === "starting") && (
-        <button
-          type="button"
-          aria-label={t("pane.stop")}
-          title={t("pane.stop")}
-          onClick={() => void useStore.getState().cancel(id)}
-          className={cn(ACTION, "w-6")}
-        >
-          <Square className="size-3.5" aria-hidden />
-        </button>
+      {!compact && tools}
+      {inRepo && r.reviewer && <ReviewButton mainId={id} />}
+      {canSideChat && sideOpen && <SideChatButton mainId={id} />}
+      {(compact || showReviewInMenu || showSideChatInMenu) && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button type="button" aria-label={t("pane.moreActions")} title={t("pane.moreActions")} className={cn(ACTION, "w-6")}>
+              <Ellipsis className="size-4" aria-hidden />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            aria-label={t("pane.sessionActions")}
+            align="end"
+            inset="compact"
+            className="z-[57] flex w-max max-w-[calc(100vw-1rem)] flex-col gap-0.5"
+          >
+            {compact && <div className="flex flex-wrap items-center gap-0.5">{tools}</div>}
+            {showReviewInMenu && <ReviewButton mainId={id} showLabel />}
+            {showSideChatInMenu && <SideChatButton mainId={id} showLabel />}
+          </PopoverContent>
+        </Popover>
       )}
     </div>
   );

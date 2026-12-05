@@ -13,6 +13,8 @@ import {
   isArtifact,
   isCompare,
   isDraft,
+  isDiff,
+  isSessionDiff,
   isFiles,
   isGit,
   isPreview,
@@ -78,15 +80,17 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
           ? t("pane.artifact")
           : isGit(id)
             ? t("pane.git")
-            : isFiles(id)
-              ? t("pane.files")
-              : isTerminal(id)
-                ? t("pane.terminalTab", { n: terminalNumberOf(id) })
-                : id === COMPARISON_HISTORY_PANE
-                  ? t("compare.history")
-                  : isCompare(id)
-                    ? t("compare.title")
-                    : id);
+            : isDiff(id)
+              ? t(isSessionDiff(id) ? "diff.sessionChanges" : "diff.diffTab")
+              : isFiles(id)
+                ? t("pane.files")
+                : isTerminal(id)
+                  ? t("pane.terminalTab", { n: terminalNumberOf(id) })
+                  : id === COMPARISON_HISTORY_PANE
+                    ? t("compare.history")
+                    : isCompare(id)
+                      ? t("compare.title")
+                      : id);
 
   const tabLabel = attention ? t("pane.tabAttention", { title }) : title;
   const profile = record && agentName(record.agent);

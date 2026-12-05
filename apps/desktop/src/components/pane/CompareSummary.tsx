@@ -141,7 +141,7 @@ export function CompareSummary({
                       <Action
                         key={number}
                         icon={<GitBranch className="size-3.5 shrink-0" aria-hidden />}
-                        onClick={() => useStore.getState().openDiff(candidate.session_id)}
+                        onClick={() => useStore.getState().openDiff(candidate.session_id, "session")}
                         disabled={!available}
                         title={available ? (candidate.branch ?? undefined) : t("compare.summaryDiffUnavailable")}
                       >

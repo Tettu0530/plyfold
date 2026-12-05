@@ -2541,6 +2541,27 @@ impl Engine {
         Ok(plyfold_worktree::history::history(&dir)?)
     }
 
+    pub fn working_diff(&self, id: &str) -> Result<Diff, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::working_diff(&dir)?)
+    }
+
+    pub fn candidate_diff(&self, id: &str) -> Result<Diff, CoreError> {
+        let record = self.reconcile_workspace(id)?;
+        let wt = worktree_of(&record).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        Ok(plyfold_worktree::candidate_diff(&wt)?)
+    }
+
+    pub fn branch_diff(&self, id: &str, target: &str) -> Result<Diff, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::branch_diff(&dir, target)?)
+    }
+
+    pub fn diff_branches(&self, id: &str) -> Result<(Option<String>, Vec<plyfold_worktree::history::Branch>), CoreError> {
+        let (dir, base) = self.git_dir(id)?;
+        Ok((base, plyfold_worktree::history::branches(&dir)?))
+    }
+
     pub fn git_checkout(&self, id: &str, target: plyfold_worktree::history::Checkout) -> Result<(), CoreError> {
         let (_, dir) = self.git_workspace(id)?;
         let root = plyfold_worktree::repo_root(&dir)?;

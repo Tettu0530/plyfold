@@ -160,7 +160,7 @@ export function CombineCandidates({ members, blocked, onBusy }: { members: Sessi
           {result && (
             <div role="status" className="flex flex-wrap items-center gap-2">
               <span className="text-xs">{t("compare.combineReady")}</span>
-              <Action icon={<GitBranch className="size-3.5" aria-hidden />} onClick={() => useStore.getState().openDiff(result.id)}>
+              <Action icon={<GitBranch className="size-3.5" aria-hidden />} onClick={() => useStore.getState().openDiff(result.id, "session")}>
                 {t("compare.diff")}
               </Action>
             </div>

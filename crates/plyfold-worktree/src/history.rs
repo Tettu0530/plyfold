@@ -50,11 +50,9 @@ pub enum Checkout {
     Commit { sha: String },
 }
 
-pub fn history(dir: &Path) -> Result<History, WorktreeError> {
-    let head = crate::head(dir);
-    let branch = git(dir, &["symbolic-ref", "--quiet", "HEAD"]).ok().and_then(|s| s.trim().strip_prefix("refs/heads/").map(str::to_owned));
+pub fn branches(dir: &Path) -> Result<Vec<Branch>, WorktreeError> {
     let refs = git(dir, &["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/heads", "refs/remotes"])?;
-    let branches: Vec<Branch> = refs
+    Ok(refs
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\0');
@@ -67,7 +65,13 @@ pub fn history(dir: &Path) -> Result<History, WorktreeError> {
                 reference.strip_prefix("refs/heads/").map(|name| (name, false)).or_else(|| reference.strip_prefix("refs/remotes/").map(|name| (name, true)))?;
             Some(Branch { name: name.to_owned(), sha, remote })
         })
-        .collect();
+        .collect())
+}
+
+pub fn history(dir: &Path) -> Result<History, WorktreeError> {
+    let head = crate::head(dir);
+    let branch = git(dir, &["symbolic-ref", "--quiet", "HEAD"]).ok().and_then(|s| s.trim().strip_prefix("refs/heads/").map(str::to_owned));
+    let branches = branches(dir)?;
     let raw_tags = git(dir, &["for-each-ref", "--format=%(refname:strip=2)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)", "refs/tags"])?;
     let tags = raw_tags
         .lines()

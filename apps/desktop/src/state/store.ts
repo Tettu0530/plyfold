@@ -130,6 +130,10 @@ export const ARTIFACT_LIBRARY_PANE = "artifact:library";
 export const isGit = (id: string | null | undefined): id is string => !!id && id.startsWith("git:");
 export const gitSessionOf = (id: string) => id.slice("git:".length);
 export const gitPaneOf = (sessionId: string) => `git:${sessionId}`;
+export const diffPaneOf = (id: string, scope: "working" | "session" = "working") => `diff:${scope}:${id}`;
+export const isDiff = (id: string | null | undefined): id is string => !!id && id.startsWith("diff:");
+export const diffSessionOf = (id: string) => id.slice(id.indexOf(":", "diff:".length) + 1);
+export const isSessionDiff = (id: string) => id.startsWith("diff:session:");
 
 /** A pane comparing the sessions started together from one prompt ("compare:<run group>") */
 export const isCompare = (id: string | null | undefined): id is string => !!id && id.startsWith("compare:");
@@ -386,7 +390,7 @@ export function restoreLayout(saved: unknown, exists: (id: string) => boolean): 
 }
 
 function restorableTab(id: string) {
-  return !isDraft(id) && !isPreview(id) && !isArtifact(id) && !isGit(id) && !isFiles(id) && !isTerminal(id) && !isCompare(id);
+  return !isDraft(id) && !isPreview(id) && !isArtifact(id) && !isGit(id) && !isDiff(id) && !isFiles(id) && !isTerminal(id) && !isCompare(id);
 }
 
 function readLayout(): unknown {
@@ -461,7 +465,7 @@ interface State extends PaneTabs {
   startDraft: (id: string, prompt: string, attachments?: Attached[]) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen */
-  openDiff: (id: string) => void;
+  openDiff: (id: string, scope?: "working" | "session" | "git") => void;
   /** The files the session read or edited, as a pane beside it */
   openFiles: (id: string) => void;
   /** Opens the session's terminal beside its pane. */
@@ -1076,18 +1080,18 @@ export const useStore = create<State>((set, get) => ({
     void loadSession(id).catch(console.error);
   },
 
-  openDiff: (id) => {
+  openDiff: (id, scope = "working") => {
     const s = get();
-    const git = gitPaneOf(id);
-    const shown = paneOf(s, git);
+    const pane = scope === "git" ? gitPaneOf(id) : diffPaneOf(id, scope);
+    const shown = paneOf(s, pane);
     if (shown !== undefined) {
-      get().selectTab(git, shown);
+      get().selectTab(pane, shown);
       return;
     }
     // Next to the session's pane (or the focused one)
     const beside = paneOf(s, id) ?? s.focusedPane;
     const slot = get().splitPane(beside, "right", null);
-    void get().openInPane(git, slot, `diff:${id}`);
+    void get().openInPane(pane, slot);
   },
 
   openCompare: (group, from) => {
@@ -1835,7 +1839,14 @@ export const useStore = create<State>((set, get) => ({
 
   trashSession: async (id) => {
     const rec = await api.trashSession(id);
-    for (const pane of [id, gitPaneOf(id), filesPaneOf(id), ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)]) {
+    for (const pane of [
+      id,
+      gitPaneOf(id),
+      diffPaneOf(id),
+      diffPaneOf(id, "session"),
+      filesPaneOf(id),
+      ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id),
+    ]) {
       const slot = paneOf(get(), pane);
       if (slot !== undefined) get().closeTab(slot, pane);
     }
@@ -1901,7 +1912,14 @@ export const useStore = create<State>((set, get) => ({
         sideChats,
       };
     });
-    for (const pane of [id, gitPaneOf(id), filesPaneOf(id), ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)]) {
+    for (const pane of [
+      id,
+      gitPaneOf(id),
+      diffPaneOf(id),
+      diffPaneOf(id, "session"),
+      filesPaneOf(id),
+      ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id),
+    ]) {
       const slot = paneOf(get(), pane);
       if (slot !== undefined) get().closeTab(slot, pane);
     }

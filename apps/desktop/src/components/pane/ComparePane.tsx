@@ -424,7 +424,7 @@ function Row({
         <Action icon={<ExternalLink className="size-3.5" aria-hidden />} onClick={() => void openInPane(r.id, undefined, `session:${r.id}`)}>
           {t("compare.open")}
         </Action>
-        <Action icon={<GitBranch className="size-3.5" aria-hidden />} onClick={() => openDiff(r.id)}>
+        <Action icon={<GitBranch className="size-3.5" aria-hidden />} onClick={() => openDiff(r.id, "session")}>
           {t("compare.diff")}
         </Action>
         <span className="grow" />
