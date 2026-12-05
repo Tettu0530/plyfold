@@ -527,6 +527,31 @@ async fn a_new_worktree_is_prepared_and_the_repository_rules_answer_for_it() {
 }
 
 #[tokio::test]
+async fn repository_read_permission_does_not_cover_command_metadata() {
+    use plyfold_core::repos::RepoSettings;
+
+    let base = tmp("typed-permission");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&base.join("state"), 60_000);
+    eng.set_repo_settings(&repo.display().to_string(), RepoSettings { allow: vec!["read".into()], ..Default::default() }).unwrap();
+    let mut rx = eng.subscribe();
+    let session = eng.start_session(StartSession { profile: "mock".into(), title: "permissions".into(), repo, worktree: true }).await.unwrap();
+
+    eng.prompt(&session.id, "permission read").await.unwrap();
+    let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. } | EngineEvent::PermissionRequested { .. })).await;
+    assert!(matches!(event, EngineEvent::TurnEnded { .. }), "the ordinary read should be allowed");
+
+    eng.prompt(&session.id, "permission read alternate-command-field").await.unwrap();
+    let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. } | EngineEvent::PermissionRequested { .. })).await;
+    let EngineEvent::PermissionRequested { permission_id, .. } = event else { panic!("the command should require confirmation") };
+    eng.respond_permission(&session.id, &permission_id, Some("reject")).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    eng.close_session(&session.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_trashed_session_keeps_its_work_until_the_trash_is_emptied() {
     let base = tmp("trash");
     let repo = base.join("repo");

@@ -48,6 +48,6 @@ export const composer: Record<keyof typeof source, string> = {
   approvalAsk: "Default",
   approvalChatAutoHint: "Auto: auto-allows web lookup, chat folder, and artifacts; asks for commands and external files",
   approvalChatAskHint: "Default: asks for confirmation on every operation",
-  approvalSideAutoHint: "Auto: auto-allows file reads, read-only commands, and artifacts; asks for other commands (workspace edits declined)",
+  approvalSideAutoHint: "Auto: allows file reads and artifacts. Commands require confirmation, and workspace file edits are declined.",
   approvalSideAskHint: "Default: asks for confirmation on reads and commands too (workspace edits declined)",
 };

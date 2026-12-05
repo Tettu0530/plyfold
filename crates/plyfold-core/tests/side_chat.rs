@@ -111,21 +111,19 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
     assert!(side_events.iter().any(|e| e.payload.contains("サイドチャットでは作業フォルダのファイルを変更しないため")));
     assert!(!eng.store().events(&main.id, None, 10_000).unwrap().iter().any(|e| e.payload.contains("permission please")));
 
-    // Default Ask mode: even read-only commands wait for confirmation; switching to Auto approves them immediately
+    // A queued command still needs confirmation when switching to Auto.
     assert_eq!(eng.approval_mode(&side.id), plyfold_core::ApprovalMode::Ask);
     eng.prompt(&side.id, "permission git-status").await.unwrap();
-    wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &side.id)).await;
+    let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &side.id)).await;
+    let EngineEvent::PermissionRequested { permission_id, .. } = event else { unreachable!() };
     eng.set_approval_mode(&side.id, plyfold_core::ApprovalMode::Auto).await.unwrap();
     assert_eq!(eng.approval_mode(&side.id), plyfold_core::ApprovalMode::Auto);
+    eng.respond_permission(&side.id, &permission_id, Some("reject")).await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
+    assert!(!eng.store().events(&side.id, None, 10_000).unwrap().iter().any(|e| e.payload.contains("ran git status")));
 
-    // Auto mode: reads, fetch, Open Artifact tools, and read-only commands are auto-allowed
-    for (prompt, needle) in [
-        ("permission read", "read the notes"),
-        ("permission fetch", "fetched the page"),
-        ("permission artifact", "created artifact"),
-        ("permission git-status", "ran git status"),
-    ] {
+    // Auto mode still allows file reads, fetches, and Open Artifact tools.
+    for (prompt, needle) in [("permission read", "read the notes"), ("permission fetch", "fetched the page"), ("permission artifact", "created artifact")] {
         let before = eng.store().events(&side.id, None, 100_000).unwrap().len();
         eng.prompt(&side.id, prompt).await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
@@ -138,15 +136,15 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
         );
     }
 
-    // Other commands ask the user for confirmation instead of being auto-declined
-    eng.prompt(&side.id, "permission run-test").await.unwrap();
-    let pid = match wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &side.id)).await {
-        EngineEvent::PermissionRequested { permission_id, .. } => permission_id,
-        _ => unreachable!(),
-    };
-    eng.respond_permission(&side.id, &pid, Some("allow")).await.unwrap();
-    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
-    assert!(eng.store().events(&side.id, None, 100_000).unwrap().iter().any(|e| e.payload.contains("ran cargo test")));
+    // All new commands still ask for confirmation in Auto, including read-only commands.
+    for (prompt, output) in [("permission git-status", "ran git status"), ("permission run-test", "ran cargo test")] {
+        eng.prompt(&side.id, prompt).await.unwrap();
+        let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &side.id)).await;
+        let EngineEvent::PermissionRequested { permission_id, .. } = event else { unreachable!() };
+        eng.respond_permission(&side.id, &permission_id, Some("allow")).await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
+        assert!(eng.store().events(&side.id, None, 100_000).unwrap().iter().any(|e| e.payload.contains(output)));
+    }
 
     // A read-only side chat does not block discarding the main worktree's changes
     eng.cancel(&main.id).await.unwrap();

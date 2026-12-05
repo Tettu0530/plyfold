@@ -352,7 +352,7 @@ enum Policy {
     Coding,
     /// Everyday conversation (chat folder + artifacts auto-allowed in Auto mode; commands/external ask)
     Chat,
-    /// Interactive side chat (workspace reads + artifacts + read-only commands auto-allowed in Auto mode;
+    /// Interactive side chat (workspace reads and artifacts auto-allowed in Auto mode;
     /// other commands ask; workspace edits declined to avoid racing with the main session)
     SideChat,
     /// Background automatic reviewer (non-interactive; declines all permission requests)
@@ -2763,13 +2763,21 @@ fn tool_name(v: &Value) -> Option<&str> {
     call["name"].as_str().or_else(|| call["_meta"]["claudeCode"]["toolName"].as_str())
 }
 
-/// The kind a request is treated as: "execute" when it carries a command, whatever the agent labelled it
+/// Interpret command-shaped requests as execution before considering the adapter's kind label.
 fn effective_kind(v: &Value) -> Option<&str> {
     let raw = &v["toolCall"]["rawInput"];
-    if raw.get("command").or_else(|| raw.get("cmd")).is_some_and(|c| !c.is_null()) {
-        return Some("execute");
-    }
-    v["toolCall"]["kind"].as_str()
+    let command_field = raw.as_object().is_some_and(|fields| {
+        fields.iter().any(|(key, value)| {
+            !value.is_null()
+                && ["command", "cmd", "commandline", "command_line", "cmdline", "cmd_line", "argv", "shellcommand", "shell_command", "script"]
+                    .iter()
+                    .any(|known| key.eq_ignore_ascii_case(known))
+        })
+    });
+    let shell_tool = tool_name(v).is_some_and(|name| {
+        ["bash", "shell", "terminal", "powershell", "exec_command", "run_command", "run_shell_command"].iter().any(|known| name.eq_ignore_ascii_case(known))
+    });
+    if command_field || shell_tool { Some("execute") } else { v["toolCall"]["kind"].as_str() }
 }
 
 /// The paths a request is about (toolCall.locations)
@@ -2844,238 +2852,6 @@ fn is_artifact_tool(v: &Value) -> bool {
     tool_name(v).is_some_and(matches) || (tool_name(v).is_none() && v["toolCall"]["title"].as_str().is_some_and(matches))
 }
 
-enum CommandSpec {
-    Shell(String),
-    Argv(Vec<String>),
-}
-
-fn command_spec(v: &Value) -> Option<CommandSpec> {
-    let raw = &v["toolCall"]["rawInput"];
-    let val = raw.get("command").or_else(|| raw.get("cmd"))?;
-    if let Some(s) = val.as_str() {
-        return Some(CommandSpec::Shell(s.to_string()));
-    }
-    let arr = val.as_array()?;
-    let argv: Vec<String> = arr.iter().map(|e| e.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
-    if argv.is_empty() {
-        return None;
-    }
-    let prog = Path::new(&argv[0]).file_name().and_then(|s| s.to_str()).unwrap_or(&argv[0]);
-    if argv.len() == 3 && matches!(prog, "sh" | "bash" | "zsh" | "dash") && matches!(argv[1].as_str(), "-c" | "-lc" | "-cl") {
-        return Some(CommandSpec::Shell(argv[2].clone()));
-    }
-    Some(CommandSpec::Argv(argv))
-}
-
-/// Split a simple shell pipeline into command segments, rejecting chaining, redirection,
-/// substitution, subshells, and backgrounding.
-fn parse_read_only_pipeline(cmd: &str) -> Option<Vec<Vec<String>>> {
-    if cmd.trim().is_empty() || cmd.contains(['\n', '\r', '\0']) {
-        return None;
-    }
-    let mut segments: Vec<Vec<String>> = Vec::new();
-    let mut current_seg: Vec<String> = Vec::new();
-    let mut current_tok = String::new();
-    let mut in_tok = false;
-    let mut quote: Option<char> = None;
-    let mut chars = cmd.chars().peekable();
-    while let Some(c) = chars.next() {
-        match quote {
-            Some('\'') => {
-                if c == '\'' {
-                    quote = None;
-                } else {
-                    current_tok.push(c);
-                }
-            }
-            Some('"') => match c {
-                '"' => quote = None,
-                '`' | '$' => return None,
-                '\\' => {
-                    let next = chars.next()?;
-                    current_tok.push(next);
-                }
-                _ => current_tok.push(c),
-            },
-            Some(_) => unreachable!(),
-            None => match c {
-                ';' | '&' | '<' | '>' | '`' | '$' | '(' | ')' | '{' | '}' => return None,
-                '|' => {
-                    if chars.peek() == Some(&'|') {
-                        return None;
-                    }
-                    if in_tok {
-                        current_seg.push(std::mem::take(&mut current_tok));
-                        in_tok = false;
-                    }
-                    if current_seg.is_empty() {
-                        return None;
-                    }
-                    segments.push(std::mem::take(&mut current_seg));
-                }
-                '\'' | '"' => {
-                    quote = Some(c);
-                    in_tok = true;
-                }
-                '\\' => {
-                    let next = chars.next()?;
-                    current_tok.push(next);
-                    in_tok = true;
-                }
-                c if c.is_whitespace() => {
-                    if in_tok {
-                        current_seg.push(std::mem::take(&mut current_tok));
-                        in_tok = false;
-                    }
-                }
-                _ => {
-                    current_tok.push(c);
-                    in_tok = true;
-                }
-            },
-        }
-    }
-    if quote.is_some() {
-        return None;
-    }
-    if in_tok {
-        current_seg.push(current_tok);
-    }
-    if current_seg.is_empty() {
-        return None;
-    }
-    segments.push(current_seg);
-    Some(segments)
-}
-
-fn safe_command_arg(arg: &str, roots: &[PathBuf]) -> bool {
-    if arg.contains(['$', '`', '\0']) {
-        return false;
-    }
-    let val = arg.split_once('=').map_or(arg, |(_, v)| v);
-    if val == "~" || val.starts_with("~/") || val.starts_with("~\\") {
-        return false;
-    }
-    let path = Path::new(val);
-    if path.components().any(|c| c == std::path::Component::ParentDir) {
-        return false;
-    }
-    if path.is_absolute() {
-        let abs = resolved(path);
-        return roots.iter().any(|r| abs.starts_with(resolved(r)));
-    }
-    // Windows also has rooted paths without a drive and drive-relative paths.
-    // Neither resolves relative to the approved workspace.
-    !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)))
-}
-
-fn is_read_only_git(args: &[String], roots: &[PathBuf]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if matches!(a, "--no-pager" | "--literal-pathspecs" | "--no-optional-locks") {
-            i += 1;
-        } else if a == "-C" {
-            let Some(dir) = args.get(i + 1) else { return false };
-            if !safe_command_arg(dir, roots) {
-                return false;
-            }
-            i += 2;
-        } else if a.starts_with("--git-dir=") || a.starts_with("--work-tree=") {
-            i += 1;
-        } else if a.starts_with('-') {
-            return false;
-        } else {
-            break;
-        }
-    }
-    let Some(sub) = args.get(i).map(String::as_str) else { return false };
-    let rest = &args[i + 1..];
-    if rest.iter().any(|a| a == "-o" || a == "--output" || a.starts_with("--output=")) {
-        return false;
-    }
-    match sub {
-        "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "ls-tree" | "cat-file" | "blame" | "shortlog" | "describe" | "merge-base"
-        | "diff-tree" | "rev-list" | "symbolic-ref" | "for-each-ref" | "name-rev" | "grep" => true,
-        "reflog" => rest.first().is_none_or(|a| a == "show" || a.starts_with('-')),
-        "stash" => matches!(rest.first().map(String::as_str), Some("list" | "show")),
-        "branch" => {
-            let mutates = rest.iter().any(|a| {
-                matches!(
-                    a.as_str(),
-                    "-d" | "-D"
-                        | "-m"
-                        | "-M"
-                        | "-c"
-                        | "-C"
-                        | "-f"
-                        | "-u"
-                        | "--delete"
-                        | "--move"
-                        | "--copy"
-                        | "--force"
-                        | "--unset-upstream"
-                        | "--edit-description"
-                ) || a.starts_with("--set-upstream-to")
-            });
-            let lists = rest.iter().any(|a| matches!(a.as_str(), "-l" | "--list")) || rest.iter().all(|a| a.starts_with('-'));
-            !mutates && lists
-        }
-        "tag" => {
-            let mutates = rest.iter().any(|a| {
-                matches!(a.as_str(), "-d" | "-a" | "-s" | "-u" | "-f" | "-m" | "--delete" | "--annotate" | "--sign" | "--force")
-                    || a.starts_with("-m")
-                    || a.starts_with("--message")
-            });
-            let lists = rest.iter().any(|a| matches!(a.as_str(), "-l" | "--list")) || rest.iter().all(|a| a.starts_with('-'));
-            !mutates && lists
-        }
-        "remote" => rest.is_empty() || matches!(rest[0].as_str(), "-v" | "--verbose" | "show" | "get-url"),
-        _ => false,
-    }
-}
-
-fn is_read_only_gh(args: &[String]) -> bool {
-    args.len() >= 2
-        && matches!(args[0].as_str(), "pr" | "issue" | "run" | "release" | "repo" | "workflow")
-        && matches!(args[1].as_str(), "view" | "list" | "status" | "diff" | "checks")
-}
-
-fn is_read_only_segment(argv: &[String], roots: &[PathBuf]) -> bool {
-    let Some(cmd) = argv.first() else { return false };
-    let args = &argv[1..];
-    if !args.iter().all(|a| safe_command_arg(a, roots)) {
-        return false;
-    }
-    let prog = Path::new(cmd).file_name().and_then(|s| s.to_str()).unwrap_or(cmd);
-    match prog {
-        "git" => is_read_only_git(args, roots),
-        "gh" => is_read_only_gh(args),
-        "find" => {
-            !args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete" | "-fprint" | "-fprint0" | "-fprintf" | "-fls"))
-        }
-        "fd" => !args.iter().any(|a| matches!(a.as_str(), "-x" | "-X" | "--exec" | "--exec-batch") || a.starts_with("--exec=")),
-        "sort" => !args.iter().any(|a| a == "-o" || a == "--output" || a.starts_with("--output=") || (a.starts_with("-o") && a.len() > 2)),
-        "ls" | "ll" | "pwd" | "cat" | "head" | "tail" | "wc" | "stat" | "file" | "tree" | "which" | "type" | "dirname" | "basename" | "realpath"
-        | "readlink" | "du" | "df" | "uname" | "id" | "whoami" | "date" | "true" | "false" | "echo" | "printf" | "uniq" | "cut" | "tr" | "nl" | "fold"
-        | "column" | "diff" | "cmp" | "comm" | "md5" | "md5sum" | "shasum" | "sha256sum" | "rg" | "grep" | "egrep" | "fgrep" | "ag" | "jq" => true,
-        _ => false,
-    }
-}
-
-/// Conservative check for read-only inspection commands allowed automatically in side chat Auto mode.
-fn is_read_only_command(v: &Value, roots: &[PathBuf]) -> bool {
-    let locs = locations(v);
-    if !locs.is_empty() && !inside(&locs, roots) {
-        return false;
-    }
-    match command_spec(v) {
-        Some(CommandSpec::Shell(cmd)) => parse_read_only_pipeline(&cmd).is_some_and(|segs| segs.iter().all(|s| is_read_only_segment(s, roots))),
-        Some(CommandSpec::Argv(argv)) => is_read_only_segment(&argv, roots),
-        None => false,
-    }
-}
-
 /// Agents sometimes send the target only in the read tool's input, omitting toolCall.locations.
 fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
     let paths = locations(v);
@@ -3120,7 +2896,9 @@ fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path)
             read_locations(v, cwd).is_some_and(|paths| paths.is_empty() || inside(&paths, read_roots))
         }
         Some("edit" | "delete" | "move") => inside(&locations(v), &[artifact_dir.to_path_buf()]),
-        Some("execute") => is_read_only_command(v, read_roots),
+        // ACP agents run commands in their own environment. Command text does not prove
+        // that its executable, configuration, or inputs are safe to approve.
+        Some("execute") => false,
         _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
     }
 }
@@ -3324,9 +3102,8 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         }
                     }
                     Policy::Coding => {
-                        // A kind the repository always allows is answered here, once, without showing the request: reads and
-                        // edits only inside the repository or its worktree, and a request carrying a command only when commands
-                        // are allowed (the kind is the agent's own label)
+                        // Match the repository's rule against the effective kind. File operations
+                        // must also target the repository or its worktree.
                         if let Ok(rec) = inner.store.get_session(&id)
                             && let Some(repo) = rec.repo_path.as_deref()
                             && let Some(opt) = once.as_deref()
@@ -3356,7 +3133,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         .and_then(|o| o["optionId"].as_str())
                         .map(str::to_string)
                 });
-                let kind = v["toolCall"]["kind"].as_str().map(str::to_string);
+                let kind = effective_kind(&v).map(str::to_owned);
                 let automatic = {
                     let modes = inner.approval_modes.lock().unwrap();
                     if modes.get(&id) == Some(&ApprovalMode::Auto) && auto_allow_once.is_some() {
@@ -3794,59 +3571,14 @@ mod policy_tests {
     }
 
     #[test]
-    fn allows_only_conservative_read_only_commands_within_roots() {
-        let root = std::env::temp_dir().join("plyfold-ro-cmd-test");
-        let roots = vec![root.clone()];
-        let cmd = |s: &str| json!({"toolCall": {"kind": "execute", "rawInput": {"command": s}}});
-        let argv = |a: &[&str]| json!({"toolCall": {"kind": "execute", "rawInput": {"command": a}}});
-
-        for ok in [
-            cmd("git status"),
-            cmd("git --no-pager diff HEAD..main"),
-            cmd("git log -n 10 --oneline | head -n 5"),
-            cmd("git branch --list"),
-            cmd("git branch -a"),
-            cmd("git stash list"),
-            cmd("ls -la src/"),
-            cmd("rg \"foo|bar\" src/ | wc -l"),
-            cmd("cat src/lib.rs | head -n 20"),
-            cmd("find src -name '*.rs'"),
-            cmd("gh pr view 42"),
-            argv(&["git", "-C", root.to_str().unwrap(), "status"]),
-            argv(&["/bin/zsh", "-lc", "git status --short"]),
-            argv(&["git", "diff", "--stat"]),
-        ] {
-            assert!(is_read_only_command(&ok, &roots), "expected read-only: {ok}");
+    fn command_metadata_takes_precedence_over_the_declared_kind() {
+        for key in ["command", "cmd", "commandLine", "cmdline", "command_line", "argv"] {
+            let call = json!({"toolCall": {"kind": "read", "rawInput": {"command": null, (key): ["pwd"]}}});
+            assert_eq!(effective_kind(&call), Some("execute"));
         }
-
-        for denied in [
-            cmd("git commit -m 'x'"),
-            cmd("git checkout main"),
-            cmd("git branch -D old"),
-            cmd("git branch new-branch"),
-            cmd("git -c core.fsmonitor=evil status"),
-            cmd("git diff --output=patch.txt"),
-            cmd("git status && rm -rf ."),
-            cmd("git status; ls"),
-            cmd("cat src/lib.rs > out.txt"),
-            cmd("echo $(whoami)"),
-            cmd("cat ~/.ssh/id_ed25519"),
-            cmd("cat /etc/passwd"),
-            cmd("cat ../secret.txt"),
-            cmd("ls $HOME"),
-            cmd("find . -delete"),
-            cmd("find . -exec rm {} \\;"),
-            cmd("sort -o file.txt file.txt"),
-            cmd("cargo test"),
-            cmd("npm test"),
-            cmd("python3 -c 'print(1)'"),
-            cmd("gh pr merge 42"),
-        ] {
-            assert!(!is_read_only_command(&denied, &roots), "expected non-read-only: {denied}");
-        }
-        #[cfg(windows)]
-        for path in [r"\Windows\system.ini", r"C:outside.txt"] {
-            assert!(!is_read_only_command(&argv(&["cat", path]), &roots), "expected confirmation for {path}");
-        }
+        let shell = json!({"toolCall": {"kind": "fetch", "name": "Bash"}});
+        assert_eq!(effective_kind(&shell), Some("execute"));
+        let read = json!({"toolCall": {"kind": "read", "rawInput": {"file_path": "notes.txt"}}});
+        assert_eq!(effective_kind(&read), Some("read"));
     }
 }

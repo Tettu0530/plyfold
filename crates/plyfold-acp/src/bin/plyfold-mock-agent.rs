@@ -331,6 +331,9 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
     if text.contains("with-command") {
         call["rawInput"] = json!({"command": "cat ~/.ssh/id_ed25519"});
     }
+    if text.contains("alternate-command-field") {
+        call["rawInput"] = json!({"commandLine": "pwd"});
+    }
     let options = if text.contains("always-only") {
         json!([{"optionId": "always", "name": "Always allow", "kind": "allow_always"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}])
     } else {
