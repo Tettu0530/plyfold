@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use plyfold_acp::agent_command;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -101,7 +102,7 @@ pub async fn read_codex(command: &str, home: Option<&Path>) -> QuotaReport {
 
 async fn read_codex_inner(command: &str, home: Option<&Path>) -> QuotaReport {
     let unavailable = || QuotaReport::only(QuotaStatus::Unavailable);
-    let mut cmd = Command::new(command);
+    let mut cmd = agent_command(command);
     cmd.arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     if let Some(home) = home {
         cmd.env("CODEX_HOME", home);
@@ -182,7 +183,7 @@ pub async fn read_claude(command: &str, home: Option<&Path>) -> QuotaReport {
 }
 
 async fn read_claude_inner(command: &str, home: Option<&Path>) -> Option<QuotaReport> {
-    let mut cmd = Command::new(command);
+    let mut cmd = agent_command(command);
     cmd.args(["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--no-session-persistence", "--setting-sources", "user"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -235,7 +236,7 @@ fn antigravity_report(output: &Value) -> Option<QuotaReport> {
 
 /// Read the quota report from the standalone Antigravity CLI's `/usage` command.
 pub async fn read_antigravity(command: &str) -> QuotaReport {
-    let mut cmd = Command::new(command);
+    let mut cmd = agent_command(command);
     cmd.args(["-p", "/usage", "--output-format", "json"]).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     json_output(cmd).await.as_ref().and_then(antigravity_report).unwrap_or_else(|| QuotaReport::only(QuotaStatus::Unavailable))
 }
@@ -265,7 +266,7 @@ fn opencode_report(output: &Value) -> Option<QuotaReport> {
 
 /// Query the Go allowance through the OpenCode CLI's local API using its Console sign-in.
 pub async fn read_opencode(command: &str, home: Option<&Path>) -> QuotaReport {
-    let mut cmd = Command::new(command);
+    let mut cmd = agent_command(command);
     cmd.args(["--standalone", "api", "get", "/api/experimental/usage/limits"]).current_dir(std::env::temp_dir()).env("OPENCODE_DISABLE_AUTOUPDATE", "true");
     if let Some(home) = home {
         cmd.env("XDG_CONFIG_HOME", home);
