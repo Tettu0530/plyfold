@@ -4,6 +4,12 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-05
+
+### Fixed
+
+- Keep Claude and other agent consoles hidden during background usage refreshes on Windows.
+
 ## [0.14.1] - 2026-12-05
 
 ### Security
@@ -506,6 +512,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.14.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.2
 [0.14.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.1
 [0.14.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.0
 [0.13.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.13.0

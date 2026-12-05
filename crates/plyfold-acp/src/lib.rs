@@ -11,4 +11,4 @@ pub mod transport;
 pub use agent_client_protocol_schema::v1 as schema;
 pub use client::{AcpClient, AgentMessage, TurnResult};
 pub use redact::Redactor;
-pub use transport::{AcpError, Connection, Direction, FrameSink, Incoming, SpawnSpec};
+pub use transport::{AcpError, Connection, Direction, FrameSink, Incoming, SpawnSpec, agent_command};

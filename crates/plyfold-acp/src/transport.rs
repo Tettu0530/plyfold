@@ -16,6 +16,22 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::redact::Redactor;
 
+/// Launch an agent CLI without opening a console window on Windows, including PATH launchers such as `npx.cmd`.
+pub fn agent_command(program: &str) -> Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let program = which::which(program).map(|path| path.into_os_string()).unwrap_or_else(|_| program.into());
+        let mut command = Command::new(program);
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new(program)
+    }
+}
+
 /// How to launch the agent
 #[derive(Debug, Clone, Default)]
 pub struct SpawnSpec {
@@ -101,17 +117,7 @@ impl Connection {
     pub async fn spawn(spec: &SpawnSpec, sink: Option<FrameSink>) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Incoming>), AcpError> {
         let redactor = Arc::new(Redactor::new(spec.secrets.clone()));
 
-        // On Windows `npx` is `npx.cmd`: look the program up the way a shell would, and don't flash a console window
-        #[cfg(windows)]
-        let mut cmd = {
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let program = which::which(&spec.command).map(|p| p.into_os_string()).unwrap_or_else(|_| spec.command.clone().into());
-            let mut c = Command::new(program);
-            c.creation_flags(CREATE_NO_WINDOW);
-            c
-        };
-        #[cfg(not(windows))]
-        let mut cmd = Command::new(&spec.command);
+        let mut cmd = agent_command(&spec.command);
         cmd.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         for var in &spec.env_remove {
             cmd.env_remove(var);
