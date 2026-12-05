@@ -46,6 +46,6 @@ export const composer = {
   approvalAsk: "デフォルト",
   approvalChatAutoHint: "自動: Web 検索・会話フォルダ・アーティファクトを自動許可し、コマンド実行やフォルダ外の操作は確認します",
   approvalChatAskHint: "デフォルト: すべての操作を毎回確認します",
-  approvalSideAutoHint: "自動: ファイル読み取り・読み取り専用コマンド・アーティファクトを自動許可し、その他のコマンドは確認します（作業フォルダの変更は拒否）",
+  approvalSideAutoHint: "自動: ファイルの読み取りやアーティファクト操作を自動許可します。コマンドは確認し、作業フォルダのファイル変更は拒否します。",
   approvalSideAskHint: "デフォルト: 読み取りやコマンドを含め毎回確認します（作業フォルダの変更は拒否）",
 } satisfies Record<string, string>;

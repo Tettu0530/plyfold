@@ -4,6 +4,14 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-05
+
+### Security
+
+- Require confirmation for shell commands in Side Chat Auto. File reads and Open Artifact tools still follow the existing Auto rules.
+- Treat command-shaped permission requests as execution, even when the adapter labels them as reads or another operation.
+- Restrict scripts and other resources in the desktop WebView with a Content Security Policy while allowing loopback Open Artifact frames.
+
 ## [0.14.0] - 2026-12-05
 
 ### Added
@@ -498,6 +506,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.14.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.1
 [0.14.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.0
 [0.13.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.13.0
 [0.12.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.12.1
