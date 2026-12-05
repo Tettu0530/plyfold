@@ -51,7 +51,7 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
     Ok(git(&wt.path, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
 }
 
-fn require_session_branch(wt: &Worktree) -> Result<(), WorktreeError> {
+pub(crate) fn require_session_branch(wt: &Worktree) -> Result<(), WorktreeError> {
     if !crate::on_session_branch(wt) {
         return Err(fail(plyfold_i18n::tr!(
             "セッションの元のブランチがチェックアウトされていません。ブランチを確認してください",

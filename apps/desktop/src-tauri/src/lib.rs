@@ -518,6 +518,21 @@ async fn compare_summary(
     state.engine.compare_summary(&group, &profile, &instruction, &checks).await.map_err(err)
 }
 
+#[tauri::command]
+async fn comparison_selection(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::combine::Selection> {
+    blocking(&state, move |engine| engine.comparison_selection(&id)).await
+}
+
+#[tauri::command]
+async fn combine_comparison(state: State<'_, AppState>, base: String, source: String, source_tree: String, paths: Vec<String>) -> CmdResult<SessionRecord> {
+    blocking(&state, move |engine| engine.combine_comparison(&base, &source, &source_tree, &paths)).await
+}
+
+#[tauri::command]
+async fn comparison_review(state: State<'_, AppState>, id: String, profile: String) -> CmdResult<Option<String>> {
+    state.engine.comparison_review(&id, &profile).await.map_err(err)
+}
+
 /// Keep the record of a comparison once a run was taken (its runs' numbers are copied, so they outlive the sessions)
 #[tauri::command]
 fn record_comparison(state: State<'_, AppState>, record: plyfold_store::ComparisonRecord) -> CmdResult<()> {
@@ -619,9 +634,28 @@ fn session_info(state: State<'_, AppState>, id: String) -> Option<SessionInfo> {
     state.engine.session_info(&id)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum DiffScope {
+    Working,
+    Session,
+    Branch { target: String },
+}
+
 #[tauri::command]
-async fn session_diff(state: State<'_, AppState>, id: String) -> CmdResult<Diff> {
-    state.engine.diff(&id).map_err(err)
+async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>) -> CmdResult<Diff> {
+    blocking(&state, move |e| match scope {
+        Some(DiffScope::Branch { target }) => e.branch_diff(&id, &target),
+        Some(DiffScope::Working) => e.working_diff(&id),
+        Some(DiffScope::Session) => e.candidate_diff(&id),
+        None => e.diff(&id),
+    })
+    .await
+}
+
+#[tauri::command]
+async fn diff_branches(state: State<'_, AppState>, id: String) -> CmdResult<(Option<String>, Vec<plyfold_worktree::history::Branch>)> {
+    blocking(&state, move |e| e.diff_branches(&id)).await
 }
 
 /// Completion for the repository picker (dirs.rs)
@@ -1257,6 +1291,9 @@ pub fn run() {
             list_cli_sessions,
             compare_verdict,
             compare_summary,
+            comparison_selection,
+            combine_comparison,
+            comparison_review,
             record_comparison,
             comparison_history,
             set_comparison_reason,
@@ -1277,6 +1314,7 @@ pub fn run() {
             set_approval_mode,
             session_info,
             session_diff,
+            diff_branches,
             profile_detail,
             save_profile,
             save_daily_limit,

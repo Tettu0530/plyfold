@@ -20,7 +20,7 @@ import { Transcript } from "./Transcript";
 const OFF = "__off__";
 
 /** Header button: pick the profile that reviews this session after each turn, or none */
-export function ReviewButton({ mainId }: { mainId: string }) {
+export function ReviewButton({ mainId, showLabel = false }: { mainId: string; showLabel?: boolean }) {
   const t = useT();
   const reviewer = useStore((s) => s.sessions[mainId]?.record.reviewer ?? null);
   const profiles = useStore((s) => s.profiles);
@@ -32,11 +32,13 @@ export function ReviewButton({ mainId }: { mainId: string }) {
         aria-label={t("side.review")}
         title={reviewer ? t("side.reviewBy", { profile: reviewer }) : t("side.review")}
         className={cn(
-          "flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+          "flex h-6 items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+          showLabel ? "w-full gap-2 px-1.5 text-xs" : "w-6 justify-center",
           reviewer && "bg-accent text-foreground",
         )}
       >
         <ScanSearch className="size-3.5" aria-hidden />
+        {showLabel && t("side.review")}
       </SelectPrimitive.Trigger>
       <SelectContent position="popper" align="end" sideOffset={6} className={cn("z-[58]")}>
         <SelectItem value={OFF}>{t("side.reviewOff")}</SelectItem>
@@ -66,7 +68,7 @@ export function ReviewColumn({ mainId, pane }: { mainId: string; pane: React.Ref
 function ReviewBody({ mainId }: { mainId: string }) {
   const t = useT();
   const reviewer = useStore((s) => s.sessions[mainId]?.record.reviewer);
-  const view = useStore((s) => Object.values(s.sessions).find((v) => v.record.review && v.record.side_of === mainId));
+  const view = useStore((s) => Object.values(s.sessions).find((v) => v.record.review && !v.record.chat && v.record.side_of === mainId));
   const queue = useStore((s) => (view ? s.queues[view.record.id] : undefined));
   const profile = useStore((s) => s.profiles.find((p) => p.name === reviewer));
   const { submitPrompt, cancel, setCategory, unqueue, sendQueuedNow, insertIntoComposer } = useStore.getState();

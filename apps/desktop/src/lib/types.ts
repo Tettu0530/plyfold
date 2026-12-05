@@ -291,11 +291,21 @@ export interface GitInfo {
 }
 
 /** crates/plyfold-worktree/src/history.rs */
+export interface HistoryCommit {
+  sha: string;
+  short_sha: string;
+  parents: string[];
+  author: string;
+  time: number;
+  subject: string;
+}
+
 export interface GitHistory {
   branch: string | null;
   head: string | null;
   branches: { name: string; sha: string; remote: boolean }[];
-  rows: { graph: string; commit: { sha: string; short_sha: string; subject: string } | null }[];
+  tags: { name: string; sha: string }[];
+  commits: HistoryCommit[];
   truncated: boolean;
 }
 

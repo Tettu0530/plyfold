@@ -3,11 +3,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "@/lib/api";
 import { parsePatch, toSplit, type FilePatch, type PatchLine } from "@/lib/patch";
-import type { Diff, FileStat, WtStatus } from "@/lib/types";
+import type { Diff, FileStat, GitHistory, WtStatus } from "@/lib/types";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useT, type MessageKey } from "@/i18n";
-import { gitSessionOf, useIsGitFolder, useStore } from "@/state/store";
+import { diffSessionOf, gitSessionOf, isDiff, isSessionDiff, useIsGitFolder, useStore } from "@/state/store";
 import { Num, ROW, Unified } from "../PatchLines";
 import { Segmented } from "../Segmented";
 import { GitPanel, useGitInfo } from "./GitMenu";
@@ -135,14 +135,13 @@ export function useWidth(ref: React.RefObject<HTMLElement | null>) {
 type FileRow = { stat: FileStat; patch: FilePatch | undefined };
 
 /**
- * Git and the changes of a session, as a pane (it opens next to the session's pane, out of its Git button).
- * Wide: the branch, remote, commits and changed files in a resizable column, the selected file's diff beside it.
- * Narrow: one column, the list, and a file's diff in its place once picked. Bottom (worktree sessions): commit,
- * merge, discard and pull requests
+ * The Git and diff-only tabs share the same responsive file list and diff viewer.
  */
 export function GitPane({ index, id }: { index: number; id: string }) {
   const t = useT();
-  const sid = gitSessionOf(id);
+  const diffOnly = isDiff(id);
+  const sessionDiff = isSessionDiff(id);
+  const sid = diffOnly ? diffSessionOf(id) : gitSessionOf(id);
   const view = useStore((s) => s.sessions[sid]);
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane, closeTab, bumpDiff } = useStore.getState();
@@ -150,17 +149,19 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   const pane = useRef<HTMLElement>(null);
   const width = useWidth(pane);
   const narrow = width < NARROW_PX;
-  const [data, setData] = useState<Diff | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; data: Diff | null; error: string | null }>();
   const [sel, setSel] = useState(0);
   // Narrow: whether a file's diff replaces the list
   const [reading, setReading] = useState(false);
   const [mode, setMode] = useState<View>("unified");
-  const [tab, setTab] = useState<"changes" | "history">("changes");
+  const [tab, setTab] = useState<"changes" | "branch" | "history">("changes");
+  const [branchInfo, setBranchInfo] = useState<{ base: string | null; branches: GitHistory["branches"] }>();
+  const [branchError, setBranchError] = useState<string | null>(null);
+  const [chosenTarget, setChosenTarget] = useState("");
   const [wt, setWt] = useState<WtStatus | null>(null);
   const status = view?.record.status;
   const busy = status === "working" || status === "awaiting_permission" || status === "starting" || status === "stalled";
-  const git = useGitInfo(sid, busy);
+  const git = useGitInfo(diffOnly ? "" : sid, busy);
   const [columnWidth, setColumnWidth] = useColumnWidth();
   const [gitHeight, setGitHeight] = useStoredSize(SECTION_KEY, SECTION_DEFAULT);
   const listBox = useRef<HTMLDivElement>(null);
@@ -168,32 +169,78 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   // Keep room for a few files below, however the pane is sized
   const sectionHeight = Math.round(Math.max(SECTION_MIN, Math.min(gitHeight, listHeight - 120)));
 
-  // The worktree status exists only for worktree sessions (one in the repository itself has no actions here)
-  const reload = () =>
-    Promise.all([
-      api.sessionDiff(sid).then(
-        (d) => {
-          setData(d);
-          setError(null);
+  const isGit = useIsGitFolder(view?.record.repo_path);
+  const canRead = !!view?.record.repo_path && !view.record.chat && !view.record.side_of && isGit;
+  const targets = branchInfo?.branches.map((b) => ({ ...b, ref: `refs/${b.remote ? "remotes" : "heads"}/${b.name}` })) ?? [];
+  const target =
+    targets.find((b) => b.ref === chosenTarget) ??
+    targets.find((b) => b.name === branchInfo?.base) ??
+    targets.find((b) => !b.remote && (b.name === "main" || b.name === "master"));
+  const targetRef = target?.ref;
+  const diffKey = `${tab}:${targetRef ?? ""}`;
+  const data = loaded?.key === diffKey ? loaded.data : null;
+  const error = tab === "branch" && branchError ? branchError : loaded?.key === diffKey ? loaded.error : null;
+
+  useEffect(() => {
+    if (tab !== "branch" || !canRead) return;
+    let alive = true;
+    const refresh = () => {
+      void api.diffBranches(sid).then(
+        ([base, branches]) => {
+          if (!alive) return;
+          setBranchInfo({ base, branches });
+          setBranchError(null);
         },
-        (e) => setError(String(e)),
-      ),
-      api.worktreeStatus(sid).then(setWt, () => setWt(null)),
-    ]).then(() => {});
+        (problem) => {
+          if (alive) setBranchError(String(problem));
+        },
+      );
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [canRead, diffVersion, sid, status, tab]);
 
   // On open, after worktree actions and status changes, when the window comes back, and every few seconds while the
   // agent works (it edits files mid-turn)
   useEffect(() => {
-    if (tab !== "changes") return;
-    void reload();
+    if (!canRead || tab === "history" || (tab === "branch" && !targetRef)) return;
+    let alive = true;
+    let request = 0;
+    const reload = () => {
+      const current = ++request;
+      const scope = tab === "branch" && targetRef ? ({ kind: "branch", target: targetRef } as const) : ({ kind: sessionDiff ? "session" : "working" } as const);
+      void api.sessionDiff(sid, scope).then(
+        (data) => {
+          if (alive && request === current) setLoaded({ key: diffKey, data, error: null });
+        },
+        (problem) => {
+          if (alive && request === current) setLoaded({ key: diffKey, data: null, error: String(problem) });
+        },
+      );
+      if (!diffOnly) {
+        void api.worktreeStatus(sid).then(
+          (value) => {
+            if (alive && request === current) setWt(value);
+          },
+          () => {
+            if (alive && request === current) setWt(null);
+          },
+        );
+      }
+    };
+    reload();
     window.addEventListener("focus", reload);
     const timer = busy ? setInterval(reload, 5000) : undefined;
     return () => {
+      alive = false;
       window.removeEventListener("focus", reload);
       if (timer) clearInterval(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sid, status, busy, diffVersion, tab]);
+  }, [sid, status, busy, diffVersion, tab, targetRef, diffOnly, diffKey, sessionDiff, canRead]);
 
   const files: FileRow[] = useMemo(() => {
     if (!data) return [];
@@ -205,9 +252,7 @@ export function GitPane({ index, id }: { index: number; id: string }) {
 
   // A conversation and a side chat have no repository, so there is no Git view for them. A pane opened before this
   // was checked (an older layout saved with one, say) says so rather than reading a folder that is not a repository
-  const isGit = useIsGitFolder(view?.record.repo_path);
-  const noRepo = view && (view.record.chat || view.record.side_of || !isGit);
-  if (!view || noRepo) {
+  if (!view || !canRead) {
     return (
       <section ref={pane} className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
         <p>{view ? (isGit ? t("diff.noRepository") : t("diff.notGit")) : t("diff.sessionGone")}</p>
@@ -219,23 +264,30 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   }
   const r = view.record;
   const current = files[Math.min(sel, files.length - 1)];
-  const empty =
-    data && files.length === 0 ? (
-      <p className="p-4 text-xs text-muted-foreground">
-        {r.base_ref && git.info?.branch === r.branch ? t("diff.noChangesSince", { base: r.base_ref.slice(0, 7) }) : t("diff.noChanges")}
-      </p>
-    ) : null;
+  const emptyLabel =
+    tab === "branch" && branchInfo && !target
+      ? t(targets.length ? "diff.chooseComparisonBranch" : "diff.noComparisonBranches")
+      : data && files.length === 0
+        ? t(tab === "changes" && !sessionDiff ? "diff.noWorkingChanges" : "diff.noChanges")
+        : null;
+  const empty = emptyLabel ? <p className="p-4 text-xs text-muted-foreground">{emptyLabel}</p> : null;
 
   // The Git section above, the changed files below, each scrolling on its own; the divider between them moves
   const list = (
     <div ref={listBox} className="flex min-h-0 grow flex-col">
-      <section aria-label={t("pane.git")} style={{ height: sectionHeight }} className="shrink-0 overflow-y-auto px-2 pt-3 pb-3">
-        <GitPanel key={sid} id={sid} git={git} busy={busy} title={r.title} />
-      </section>
-      <RowResizer height={sectionHeight} onChange={setGitHeight} />
+      {!diffOnly && (
+        <>
+          <section aria-label={t("pane.git")} style={{ height: sectionHeight }} className="shrink-0 overflow-y-auto px-2 pt-3 pb-3">
+            <GitPanel key={sid} id={sid} git={git} busy={busy} title={r.title} />
+          </section>
+          <RowResizer height={sectionHeight} onChange={setGitHeight} />
+        </>
+      )}
       <div className="flex min-h-0 grow flex-col overflow-y-auto">
         <div className="flex h-10 shrink-0 items-center gap-2 px-4 text-xs">
-          <span className="font-medium text-muted-foreground">{data ? t("diff.changedFilesCount", { count: files.length }) : t("diff.loading")}</span>
+          <span className="font-medium text-muted-foreground">
+            {data ? t("diff.changedFilesCount", { count: files.length }) : error || emptyLabel ? t("diff.changedFilesLabel") : t("diff.loading")}
+          </span>
           <span className="grow" />
           {data && (
             <span className="font-mono tabular">
@@ -260,28 +312,59 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   return (
     <section
       ref={pane}
-      aria-label={t("diff.dialogLabel", { title: r.title })}
+      aria-label={t(diffOnly ? "diff.diffPaneLabel" : "diff.dialogLabel", { title: r.title })}
       onMouseDown={() => focusPane(index)}
       className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
     >
       <PaneActions slot={index} id={id}>
-        {tab === "changes" && data && total.add + total.del > 0 && (
+        {tab !== "history" && data && total.add + total.del > 0 && (
           <span className="shrink-0 px-1 font-mono text-xs tabular">
             <span className="text-working">+{total.add}</span> <span className="text-error">−{total.del}</span>
           </span>
         )}
       </PaneActions>
 
-      <div className="flex shrink-0 border-b px-3 py-1.5">
-        <Segmented
-          label={t("diff.viewLabel")}
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "changes", label: t("diff.gitChanges") },
-            { value: "history", label: t("diff.gitHistory") },
-          ]}
-        />
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5">
+        {sessionDiff ? (
+          <span className="text-xs text-muted-foreground">{t("diff.sessionChanges")}</span>
+        ) : (
+          <Segmented<"changes" | "branch" | "history">
+            label={t("diff.viewLabel")}
+            className="flex-wrap"
+            value={tab}
+            onChange={(value) => {
+              setReading(false);
+              setSel(0);
+              setTab(value);
+            }}
+            options={[
+              { value: "changes", label: t("diff.workingChanges") },
+              { value: "branch", label: t("diff.branchChanges") },
+              ...(!diffOnly ? [{ value: "history" as const, label: t("diff.gitHistory") }] : []),
+            ]}
+          />
+        )}
+        {tab === "branch" && targets.length > 0 && (
+          <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            {t("diff.comparisonBranch")}
+            <select
+              className="h-6 min-w-0 truncate rounded-md border bg-background px-1.5 text-foreground"
+              value={targetRef ?? ""}
+              onChange={(event) => {
+                setReading(false);
+                setSel(0);
+                setChosenTarget(event.target.value);
+              }}
+            >
+              {!targetRef && <option value="">{t("diff.gitChooseBranch")}</option>}
+              {targets.map((b) => (
+                <option key={b.ref} value={b.ref}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       {tab === "history" ? (
@@ -317,17 +400,16 @@ export function GitPane({ index, id }: { index: number; id: string }) {
         </div>
       )}
 
-      {tab === "changes" && wt && (
+      {tab !== "history" && !diffOnly && wt && (
         <Actions
           key={sid}
           id={sid}
           title={r.title}
           status={wt}
           busy={busy}
-          onDone={() => {
+          onDone={async () => {
             bumpDiff();
             void git.refresh();
-            return reload();
           }}
         />
       )}

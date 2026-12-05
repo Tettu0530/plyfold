@@ -3,7 +3,7 @@ import { useRef } from "react";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { isArtifact, isCompare, isDraft, isFiles, isGit, isPreview, useStore } from "@/state/store";
+import { isArtifact, isCompare, isDraft, isFiles, isDiff, isGit, isPreview, useStore } from "@/state/store";
 import { ArtifactPane } from "./ArtifactPane";
 import { ComparePane } from "./ComparePane";
 import { FilesPane } from "./FilesPane";
@@ -71,7 +71,7 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
   if (isDraft(id)) return <DraftPane index={index} id={id} />;
   if (isPreview(id)) return <PreviewPane index={index} id={id} active={active} />;
   if (isArtifact(id)) return <ArtifactPane index={index} id={id} />;
-  if (isGit(id)) return <GitPane index={index} id={id} />;
+  if (isGit(id) || isDiff(id)) return <GitPane index={index} id={id} />;
   if (isFiles(id)) return <FilesPane index={index} id={id} />;
   if (isCompare(id)) return <ComparePane index={index} id={id} />;
   return <SessionPane index={index} id={id} />;

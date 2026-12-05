@@ -1,16 +1,43 @@
-import { GitBranch, GitCommitHorizontal, Plus, RefreshCw } from "lucide-react";
+import { CloudDownload, GitBranch, GitCommitHorizontal, GitMerge, Plus, RefreshCw, Tag } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useT } from "@/i18n";
+import { currentLang, useT } from "@/i18n";
 import { api } from "@/lib/api";
+import { commitGraph } from "@/lib/commitGraph";
 import type { GitCheckout, GitHistory } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
+import { CommitGraphCell, graphWidth } from "./CommitGraphCell";
+import { CopyButton } from "./MessageActions";
 
 const BUTTON = "flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-input px-2.5 text-xs hover:bg-accent disabled:opacity-40";
 const branchKey = (b: GitHistory["branches"][number]) => `${b.remote ? "remote" : "local"}:${b.name}`;
+type Ref = { name: string; kind: "branch" | "remote" | "tag" };
+const REF_ICON = { branch: GitBranch, remote: CloudDownload, tag: Tag };
+
+function CommitRefs({ labels }: { labels: Ref[] }) {
+  if (!labels.length) return null;
+  return (
+    <span className="mt-0.5 flex min-w-0 items-center gap-1">
+      {labels.slice(0, 3).map(({ name, kind }) => {
+        const Icon = REF_ICON[kind];
+        return (
+          <span
+            key={`${kind}:${name}`}
+            title={name}
+            className="flex min-w-0 items-center gap-1 rounded-sm border border-input px-1 font-mono text-xs text-muted-foreground"
+          >
+            <Icon className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{name}</span>
+          </span>
+        );
+      })}
+      {labels.length > 3 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">+{labels.length - 3}</span>}
+    </span>
+  );
+}
 
 export function GitHistoryView({
   id,
@@ -62,14 +89,24 @@ export function GitHistoryView({
   }, [id, version, runVersion, busy]);
 
   const refs = useMemo(() => {
-    const byCommit = new Map<string, string[]>();
+    const byCommit = new Map<string, Ref[]>();
+    const add = (sha: string, ref: Ref) => {
+      const labels = byCommit.get(sha);
+      if (labels) labels.push(ref);
+      else byCommit.set(sha, [ref]);
+    };
     for (const branch of history?.branches ?? []) {
-      const labels = byCommit.get(branch.sha);
-      if (labels) labels.push(branch.name);
-      else byCommit.set(branch.sha, [branch.name]);
+      add(branch.sha, { kind: branch.remote ? "remote" : "branch", name: branch.name });
     }
+    for (const tag of history?.tags ?? []) add(tag.sha, { kind: "tag", name: tag.name });
+    for (const labels of byCommit.values()) labels.sort((a, b) => Number(a.kind === "remote") - Number(b.kind === "remote"));
     return byCommit;
   }, [history]);
+  const lanes = useMemo(() => commitGraph(history?.commits ?? [], history?.head ?? null), [history]);
+  const width = graphWidth(lanes.width);
+  const language = currentLang();
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: "medium" }), [language]);
+  const fullDateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: "full", timeStyle: "short" }), [language]);
 
   const run = async (task: () => Promise<void>) => {
     if (pending) return;
@@ -97,9 +134,9 @@ export function GitHistoryView({
   const joined = branches.find((b) => !b.remote && b.name === history?.branch);
   const branch = branches.find((b) => branchKey(b) === selectedBranch) ?? joined;
   const activeBranch = branch && !branch.remote && branch.name === history?.branch;
-  const selected = history?.rows.find((row) => row.commit?.sha === selectedCommit)?.commit;
+  const selected = history?.commits.find((commit) => commit.sha === selectedCommit);
   const blocked = busy || pending;
-  const head = history?.branch ?? (history?.head ? `${t("pane.gitDetached")} · ${history.head.slice(0, 7)}` : t("diff.gitNoHistory"));
+  const head = history?.branch ?? (history?.head ? `${t("pane.gitDetached")} ${history.head.slice(0, 7)}` : t("diff.gitNoHistory"));
 
   return (
     <div className="flex min-h-0 min-w-0 grow flex-col">
@@ -192,15 +229,18 @@ export function GitHistoryView({
           </form>
         )}
         {selected && (
-          <button
-            type="button"
-            className={cn(BUTTON, "self-start")}
-            disabled={blocked || (!history?.branch && selected.sha === history?.head)}
-            onClick={() => void checkout({ kind: "commit", sha: selected.sha })}
-          >
-            <GitCommitHorizontal className="size-3.5" aria-hidden />
-            {t("diff.gitCheckoutCommit", { hash: selected.short_sha })}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={blocked || (!history?.branch && selected.sha === history?.head)}
+              onClick={() => void checkout({ kind: "commit", sha: selected.sha })}
+            >
+              <GitCommitHorizontal className="size-3.5" aria-hidden />
+              {t("diff.gitCheckoutCommit", { hash: selected.short_sha })}
+            </button>
+            <CopyButton key={selected.sha} text={selected.sha} label={t("diff.gitCopyCommit")} />
+          </div>
         )}
         {busy && <p className="text-xs text-muted-foreground">{t("diff.busyDuringTurn")}</p>}
         {history && sessionBranch && history.branch !== sessionBranch && <p className="text-xs text-muted-foreground">{t("diff.branchChanged")}</p>}
@@ -215,45 +255,50 @@ export function GitHistoryView({
           </p>
         )}
       </div>
-      <div aria-label={t("diff.gitHistory")} className="min-h-0 grow overflow-auto p-2">
+      <div aria-label={t("diff.gitHistory")} className="@container min-h-0 grow overflow-auto p-2">
         {!history && !loadError && <p className="px-2 py-1 text-xs text-muted-foreground">{t("diff.loading")}</p>}
-        {history && history.rows.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{t("diff.gitNoHistory")}</p>}
-        {history?.rows.map(({ graph, commit }, i) => {
-          const lane = (
-            <span aria-hidden className="shrink-0 font-mono text-xs whitespace-pre text-working">
-              {graph}
-            </span>
-          );
-          if (!commit) {
-            return (
-              <div key={`line-${i}`} className="flex h-3 items-center px-2">
-                {lane}
-              </div>
-            );
-          }
+        {history && history.commits.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{t("diff.gitNoHistory")}</p>}
+        {history?.commits.map((commit, i) => {
           const labels = refs.get(commit.sha) ?? [];
           const current = commit.sha === history.head;
-          const decoration = [...(current ? ["HEAD"] : []), ...labels].join(", ");
+          const merge = commit.parents.length > 1;
+          const date = new Date(commit.time * 1000);
+          const fullDate = Number.isFinite(date.getTime()) && commit.time > 0 ? fullDateFormat.format(date) : "";
+          const decoration = [...(current ? ["HEAD"] : []), ...labels.map(({ name }) => name)].join(", ");
           return (
             <button
               key={commit.sha}
               type="button"
+              aria-current={current || undefined}
               aria-pressed={selectedCommit === commit.sha}
-              title={`${commit.sha} ${commit.subject}${decoration ? ` · ${decoration}` : ""}`}
-              className={cn(
-                "flex h-7 w-full items-center overflow-hidden rounded-md px-2 text-left hover:bg-accent",
-                selectedCommit === commit.sha && "bg-muted",
-              )}
+              title={[commit.subject, commit.sha, commit.author, fullDate, decoration].filter(Boolean).join("\n")}
+              className={cn("flex w-full items-center rounded-md pr-2 text-left hover:bg-accent", selectedCommit === commit.sha && "bg-muted")}
+              style={{ minWidth: width + 160 }}
               onClick={() => setSelectedCommit((prev) => (prev === commit.sha ? undefined : commit.sha))}
             >
-              {lane}
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">{commit.short_sha}</span>
-              {decoration && (
-                <span className={cn("ml-2 max-w-[45%] min-w-0 truncate rounded-sm bg-muted px-1 font-mono text-xs", current && "text-working")}>
-                  {decoration}
+              <CommitGraphCell row={lanes.rows[i]} width={width} height={labels.length ? 64 : 48} head={current} merge={merge} />
+              <span className="flex min-w-0 grow flex-col gap-0.5 pl-1.5">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {merge && (
+                    <span title={t("diff.gitMergeCommit")} className="shrink-0 text-muted-foreground">
+                      <GitMerge className="size-3.5" aria-hidden />
+                      <span className="sr-only">{t("diff.gitMergeCommit")}</span>
+                    </span>
+                  )}
+                  <span className="min-w-0 grow truncate font-medium">{commit.subject}</span>
+                  {current && <span className="shrink-0 rounded-sm border border-working/30 px-1 font-mono text-xs text-working">HEAD</span>}
                 </span>
-              )}
-              <span className="ml-2 min-w-0 grow truncate text-xs">{commit.subject}</span>
+                <span className="flex min-w-0 items-center gap-2 overflow-hidden text-xs text-muted-foreground">
+                  <span className="shrink-0 font-mono tabular">{commit.short_sha}</span>
+                  {fullDate && (
+                    <time dateTime={date.toISOString()} title={fullDate} className="shrink-0 tabular">
+                      {dateFormat.format(date)}
+                    </time>
+                  )}
+                  {commit.author && <span className="min-w-0 truncate">{commit.author}</span>}
+                </span>
+                <CommitRefs labels={labels} />
+              </span>
             </button>
           );
         })}

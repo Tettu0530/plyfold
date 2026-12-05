@@ -1,7 +1,8 @@
-// Patches the bundled Open Artifact UI assets so Plyfold can:
+// Patches the bundled Open Artifact runtime and UI assets so Plyfold can:
 // 1. Render a single unified h-9 pane header (native drag, PaneMenu, i18n, harmonized dark theme) without losing any
 //    Open Artifact features (Share/Export popover, Comments, Version History, Rename, Duplicate, Pin, Delete, Switch).
 // 2. Localize Open Artifact Home & Shell into Japanese (and sync with Plyfold's UI language via `?lang=ja|en|zh-CN`).
+// 3. Create artifacts from the library on a fresh installation in workspace-only mode.
 // All chrome changes are strictly gated on `?plyfold=1` (and `window.parent !== window`) so opening Open Artifact in an
 // external browser remains completely untouched.
 import { createHash } from "node:crypto";
@@ -453,10 +454,25 @@ function __pfLocTypes(response){
   );
   await writeFile(shellJsPath, shellJs, "utf8");
 
-  // 6. Apache-2.0 Section 4(b): record modifications in NOTICE
+  // In workspace-only mode, the library's workspace must exist before the daemon resolves paths inside it.
+  const runtimePath = join(cliRoot, "vendor/open-artifact.mjs");
+  const runtime = await readFile(runtimePath, "utf8");
+  const libraryCaller = "const caller2 = { harness: HOME_HARNESS, session: null, workspace: this.settings.homeWorkspace };";
+  await writeFile(
+    runtimePath,
+    replaceExact(
+      runtime,
+      libraryCaller,
+      `if (this.store.enforceWorkspaceDirectories) mkdirSync9(this.settings.homeWorkspace, { recursive: true });\n            ${libraryCaller}`,
+      "initialize the library workspace before creating an artifact",
+    ),
+    "utf8",
+  );
+
+  // Apache-2.0 Section 4(b): record modifications in NOTICE
   const noticePath = join(cliRoot, "NOTICE");
   const notice = await readFile(noticePath, "utf8").catch(() => "");
-  const attribution = `\nModified by Plyfold (${PATCH_REV}): harmonized dark theme tokens, added Japanese localization with ?lang= sync, and added optional ?plyfold=1 host chrome bridge for embedded desktop panes.\n`;
+  const attribution = `\nModified by Plyfold (${PATCH_REV}): harmonized dark theme tokens, added Japanese localization with ?lang= sync, added optional ?plyfold=1 host chrome bridge for embedded desktop panes, and initialized the library workspace before creating an artifact in workspace-only mode.\n`;
   if (!notice.includes(PATCH_REV)) {
     await writeFile(noticePath, notice + attribution, "utf8");
   }
