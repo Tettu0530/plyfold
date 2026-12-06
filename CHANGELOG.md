@@ -4,6 +4,20 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-06
+
+### Added
+
+- Type `@` at the start of a prompt to select another session from the sidebar. The source agent sends the request and the recipient can reply to the original session. Received messages appear as events, and their highlighted session names open the corresponding conversations.
+
+### Changed
+
+- Move the plan, background tasks, and files touched into the session toolbar's More actions menu.
+
+### Fixed
+
+- Apply the Antigravity permission mode shown in the draft before sending the first prompt. If the mode cannot be applied, keep the prompt in the queue.
+
 ## [0.14.3] - 2026-12-06
 
 ### Changed
@@ -523,6 +537,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.15.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.15.0
 [0.14.3]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.3
 [0.14.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.2
 [0.14.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.1

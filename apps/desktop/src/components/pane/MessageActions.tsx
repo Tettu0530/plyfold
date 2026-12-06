@@ -151,7 +151,7 @@ export function EditBox({ initial, onSend, onCancel }: { initial: string; onSend
 /** Label for the generating indicator: what's happening now, based on the last thing received */
 export function workingLabel(items: TranscriptItem[]) {
   // If a tool is running in this turn, show "running" whatever arrived last
-  for (let i = items.length - 1; i >= 0 && items[i].kind !== "user"; i--) {
+  for (let i = items.length - 1; i >= 0 && items[i].kind !== "user" && items[i].kind !== "session_received"; i--) {
     const it = items[i];
     if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return "message.running";
   }

@@ -1,10 +1,6 @@
-// Pane header buttons: plan, background shells, touched files (the preview and the terminal are in the app header; Git and
-// the changes are one view, opened from the button next to these). Click to show the contents in a menu
-// Always shown (so you know where they are). With nothing inside, only the icon is shown, no count
-import { Activity, Check, Circle, CircleHelp, CirclePause, CircleX, FileText, Globe, ListChecks, SquareStop, SquareTerminal } from "lucide-react";
-import { createContext, useContext, useMemo, useState } from "react";
+import { Activity, Check, ChevronDown, Circle, CircleHelp, CirclePause, CircleX, FileText, Globe, ListChecks, SquareStop, SquareTerminal } from "lucide-react";
+import { useMemo, useState } from "react";
 
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT, type MessageKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { backgroundShells, currentPlan, touchedFiles, type BackgroundShell, type ShellState } from "@/state/paneData";
@@ -13,45 +9,35 @@ import { filesPaneOf, leavesShowing, useStore } from "@/state/store";
 import { isBackgroundTaskOutcome, type Transcript } from "@/state/transcript";
 import { Spinner } from "../icons";
 
-const TRIGGER =
-  "relative flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground";
+const ACTION = "flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-xs hover:bg-accent";
 
-/** Header button and the panel it opens */
-/** Lets menu contents close their own menu (after opening a preview, for example) */
-export const CloseMenu = createContext<() => void>(() => {});
-
-function ToolButton({
+function ToolSection({
   label,
   icon,
   badge,
   width,
+  open,
+  onToggle,
   children,
 }: {
   label: string;
   icon: React.ReactNode;
   badge: React.ReactNode | null;
   width: string;
+  open: boolean;
+  onToggle: () => void;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const change = (o: boolean) => {
-    setOpen(o);
-  };
   return (
-    <CloseMenu.Provider value={() => change(false)}>
-      <Popover open={open} onOpenChange={change}>
-        <PopoverTrigger asChild>
-          <button type="button" aria-label={label} title={label} className={cn(TRIGGER)}>
-            {icon}
-            {badge !== null && <span className="font-mono tabular">{badge}</span>}
-          </button>
-        </PopoverTrigger>
-        <PopoverContent inset="compact" side="bottom" align="end" sideOffset={6} className={cn("z-[58] flex max-h-96 flex-col gap-0.5 overflow-y-auto", width)}>
-          <div className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">{label}</div>
-          {children}
-        </PopoverContent>
-      </Popover>
-    </CloseMenu.Provider>
+    <div className="min-w-0">
+      <button type="button" aria-expanded={open} onClick={onToggle} className={cn(ACTION, open && "bg-accent")}>
+        {icon}
+        <span className="grow">{label}</span>
+        {badge !== null && <span className="font-mono text-muted-foreground tabular">{badge}</span>}
+        <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-180")} aria-hidden />
+      </button>
+      {open && <div className={cn("mt-0.5 max-w-full", width)}>{children}</div>}
+    </div>
   );
 }
 
@@ -63,7 +49,7 @@ function Empty({ children }: { children: React.ReactNode }) {
 export const relative = (path: string, base: string | null) => (base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path);
 
 /** Opens the touched files as a pane beside the session */
-function FilesButton({ scope, count }: { scope: string; count: number }) {
+function FilesButton({ scope, count, onClose }: { scope: string; count: number; onClose: () => void }) {
   const t = useT();
 
   const open = useStore((s) => leavesShowing(s, filesPaneOf(scope)));
@@ -72,11 +58,15 @@ function FilesButton({ scope, count }: { scope: string; count: number }) {
       type="button"
       aria-label={t("pane.files")}
       title={t("pane.files")}
-      onClick={() => useStore.getState().openFiles(scope)}
-      className={cn(TRIGGER, open && "bg-accent text-foreground")}
+      onClick={() => {
+        onClose();
+        useStore.getState().openFiles(scope);
+      }}
+      className={cn(ACTION, open && "bg-accent")}
     >
       <FileText className="size-3.5" aria-hidden />
-      {count > 0 && <span className="font-mono tabular">{count}</span>}
+      <span className="grow">{t("pane.files")}</span>
+      {count > 0 && <span className="font-mono text-muted-foreground tabular">{count}</span>}
     </button>
   );
 }
@@ -92,11 +82,11 @@ const SHELL: Record<BackgroundRow["state"], { label: MessageKey; Icon: typeof Ch
   unknown: { label: "pane.shellUnknown", Icon: CircleHelp, className: "text-muted-foreground" },
 };
 
-function ShellRow({ s, anchor }: { s: BackgroundRow; anchor: string }) {
+function ShellRow({ s, anchor, onClose }: { s: BackgroundRow; anchor: string; onClose: () => void }) {
   const t = useT();
-  const close = useContext(CloseMenu);
   const st = SHELL[s.state];
   const last = s.output.trim().split("\n").slice(-3).join("\n");
+  const url = localUrls(s.output)[0];
   return (
     <div className="flex flex-col gap-1 rounded-md px-1.5 py-1.5">
       <div className="flex items-center gap-2">
@@ -119,12 +109,12 @@ function ShellRow({ s, anchor }: { s: BackgroundRow; anchor: string }) {
       <div className="flex items-center gap-2">
         {s.id && <span className="font-mono text-xs text-muted-foreground">{s.id}</span>}
         {/* A dev server's address in its output can be opened in a preview pane */}
-        {localUrls(s.output)[0] && (
+        {url && (
           <button
             type="button"
             onClick={() => {
-              close();
-              useStore.getState().openPreview(localUrls(s.output)[0], anchor);
+              onClose();
+              useStore.getState().openPreview(url, anchor);
             }}
             className="ml-auto flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
           >
@@ -143,10 +133,9 @@ const PLAN_ICON: Record<string, { Icon: typeof Check; className: string; spin?: 
   pending: { Icon: Circle, className: "text-muted-foreground" },
 };
 
-/** Open a typed URL, or one of the localhost URLs the commands printed */
-
-export function PaneTools({ scope, transcript, alive }: { scope: string; transcript: Transcript; alive: boolean }) {
+export function PaneTools({ scope, transcript, alive, onClose }: { scope: string; transcript: Transcript; alive: boolean; onClose: () => void }) {
   const t = useT();
+  const [section, setSection] = useState<"plan" | "shells" | null>(null);
   const { items, backgroundTasks } = transcript;
   const files = useMemo(() => touchedFiles(items), [items]);
   const shells = useMemo(() => backgroundShells(items, alive), [items, alive]);
@@ -178,11 +167,13 @@ export function PaneTools({ scope, transcript, alive }: { scope: string; transcr
 
   return (
     <>
-      <ToolButton
+      <ToolSection
         label={t("pane.plan")}
         icon={<ListChecks className="size-3.5" aria-hidden />}
         badge={plan.length ? `${done}/${plan.length}` : null}
         width="w-80"
+        open={section === "plan"}
+        onToggle={() => setSection((current) => (current === "plan" ? null : "plan"))}
       >
         {plan.length === 0 && <Empty>{t("pane.planEmpty")}</Empty>}
         {plan.map((e, i) => {
@@ -194,19 +185,21 @@ export function PaneTools({ scope, transcript, alive }: { scope: string; transcr
             </div>
           );
         })}
-      </ToolButton>
-      <ToolButton
+      </ToolSection>
+      <ToolSection
         label={t("pane.shells")}
         icon={<SquareTerminal className={cn("size-3.5", running > 0 && "text-working")} aria-hidden />}
         badge={running || rows.length || null}
         width="w-96"
+        open={section === "shells"}
+        onToggle={() => setSection((current) => (current === "shells" ? null : "shells"))}
       >
         {rows.length === 0 && <Empty>{t("pane.shellsEmpty")}</Empty>}
         {rows.map(({ key, value }) => (
-          <ShellRow key={key} s={value} anchor={`${scope}:shells`} />
+          <ShellRow key={key} s={value} anchor={`${scope}:shells`} onClose={onClose} />
         ))}
-      </ToolButton>
-      <FilesButton scope={scope} count={files.length} />
+      </ToolSection>
+      <FilesButton scope={scope} count={files.length} onClose={onClose} />
     </>
   );
 }

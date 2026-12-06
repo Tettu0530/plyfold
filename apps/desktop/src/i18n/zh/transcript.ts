@@ -2,6 +2,9 @@
 import type { transcript as source } from "../ja/transcript";
 
 export const transcript: Record<keyof typeof source, string> = {
+  sessionMessageReceived: "收到消息",
+  sessionReplyReceived: "收到回复",
+  openMentionedSession: "打开 {title}",
   expandPrompt: "展开完整提示",
   foldPrompt: "收起提示",
   tokPerSecEstimated: "每秒输出 token 数（估算）",

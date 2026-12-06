@@ -600,6 +600,11 @@ async fn steer_prompt(state: State<'_, AppState>, id: String, text: String, atta
 }
 
 #[tauri::command]
+fn prepare_session_message(state: State<'_, AppState>, from: String, to: String, text: String) -> CmdResult<String> {
+    state.engine.prepare_session_message(&from, &to, &text).map_err(err)
+}
+
+#[tauri::command]
 async fn cancel(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.engine.cancel(&id).await.map_err(err)
 }
@@ -1195,6 +1200,9 @@ pub fn run() {
             engine.set_resume_after_limit(settings.resume_after_limit);
             engine.enable_forms();
             engine.enable_background_tasks();
+            if let Err(error) = std::env::current_exe().and_then(|exe| tauri::async_runtime::block_on(engine.enable_session_mailbox(exe))) {
+                eprintln!("Session mailbox could not start: {error}");
+            }
             let artifact = open_artifact::Runtime::find(app, &data_dir);
             if let Some(runtime) = &artifact {
                 engine.enable_artifact_mcp(runtime.mcp());
@@ -1306,6 +1314,7 @@ pub fn run() {
             delete_session,
             prompt,
             steer_prompt,
+            prepare_session_message,
             cancel,
             answer_form,
             respond_permission,

@@ -89,6 +89,72 @@ fn is_status(e: &EngineEvent, want: Status) -> bool {
 }
 
 #[tokio::test]
+async fn session_mailbox_routes_one_reply_to_the_original_sender() {
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let root = tmp("session-mailbox");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
+    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let source = start("Author").await.unwrap();
+    let target = start("Reviewer").await.unwrap();
+    let mut events = eng.subscribe();
+    let args = |id: &str| -> Vec<String> {
+        eng.store()
+            .events(id, None, 100)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+            .find_map(|value| {
+                let servers = value["params"]["mcpServers"].as_array()?;
+                let server = servers.iter().find(|server| server["name"] == "plyfold-mailbox")?;
+                serde_json::from_value(server["args"].clone()).ok()
+            })
+            .unwrap()
+    };
+    async fn send(args: &[String], grant: &str, text: &str) -> Value {
+        let mut socket = tokio::net::TcpStream::connect(format!("127.0.0.1:{}", args[1])).await.unwrap();
+        let message = json!({"session":args[2],"token":args[3],"grant":grant,"text":text});
+        socket.write_all(format!("{message}\n").as_bytes()).await.unwrap();
+        let mut result = String::new();
+        BufReader::new(socket).read_line(&mut result).await.unwrap();
+        serde_json::from_str(&result).unwrap()
+    }
+    fn grant(prompt: &str) -> &str {
+        prompt.split_once("with grant ").unwrap().1.split_ascii_whitespace().next().unwrap().trim_end_matches('.')
+    }
+    async fn received(events: &mut Receiver<EngineEvent>, recipient: &str) -> String {
+        let event = wait_for(
+            events,
+            |event| matches!(event, EngineEvent::Update { session_id, update } if session_id == recipient && update["sessionUpdate"] == "plyfold_mailbox_turn"),
+        )
+        .await;
+        let EngineEvent::Update { update, .. } = event else { unreachable!() };
+        update["text"].as_str().unwrap().into()
+    }
+
+    let source_args = args(&source.id);
+    let target_args = args(&target.id);
+    let handoff = eng.prepare_session_message(&source.id, &target.id, "Please request a review").unwrap();
+    assert!(handoff.contains(&target.id));
+    assert!(send(&target_args, grant(&handoff), "wrong sender").await.get("error").is_some());
+    assert_eq!(send(&source_args, grant(&handoff), "Review this patch").await["session_id"], target.id);
+    assert!(send(&source_args, grant(&handoff), "duplicate").await.get("error").is_some());
+    let request = received(&mut events, &target.id).await;
+    assert!(request.contains(&source.id) && request.contains("Author") && request.contains("Review this patch"));
+    assert_eq!(send(&target_args, grant(&request), "Review completed").await["session_id"], source.id);
+    assert!(send(&target_args, grant(&request), "duplicate reply").await.get("error").is_some());
+    let reply = received(&mut events, &source.id).await;
+    assert!(reply.contains(&target.id) && reply.contains("Review completed") && !reply.contains("with grant"));
+    eng.close_session(&source.id).await.unwrap();
+    eng.close_session(&target.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn combined_candidate_is_saved_in_its_own_worktree() {
     let root = tmp("combine-candidates");
     let repo = root.join("repo");

@@ -8,3 +8,4 @@ export const COMPOSER_PRIMARY_BUTTON =
 // A single 20px line plus 4px padding above and below matches the 28px buttons.
 export const COMPOSER_TEXT_METRICS = "py-1 text-sm leading-5";
 export const COMPOSER_TEXT_WRAP = "wrap-anywhere whitespace-pre-wrap";
+export const SESSION_MENTION = "rounded-sm bg-accent text-accent-foreground underline decoration-muted-foreground underline-offset-2";

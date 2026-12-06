@@ -1,9 +1,10 @@
 import { X } from "lucide-react";
 import { useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { isArtifact, isCompare, isDraft, isFiles, isDiff, isGit, isPreview, useStore } from "@/state/store";
+import { isArtifact, isCompare, isDraft, isFiles, isDiff, isGit, isListed, isPreview, useStore } from "@/state/store";
 import { ArtifactPane } from "./ArtifactPane";
 import { ComparePane } from "./ComparePane";
 import { FilesPane } from "./FilesPane";
@@ -87,6 +88,15 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const approvalMode = useStore((s) => (id ? (s.approvalModes[id] ?? "ask") : "ask"));
   const savedEffort = useStore((s) => (id ? s.effort.sessions[id] : undefined));
   const cached = useStore((s) => (view ? s.infoCache[view.record.profile] : undefined));
+  const recipients = useStore(
+    useShallow((s) => {
+      const source = s.sessions[id];
+      if (!source || !isListed(source)) return [];
+      return Object.values(s.sessions)
+        .filter((peer) => peer.record.id !== id && isListed(peer))
+        .map((peer) => peer.record);
+    }),
+  );
   const paneRef = useRef<HTMLElement>(null);
 
   if (!view) return null;
@@ -148,6 +158,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
                     : t("pane.placeholder")
             }
             onSend={(text, attachments) => submitPrompt(id, text, attachments)}
+            sessionRecipients={recipients}
+            onSendToSession={(peer, text, attachments) => useStore.getState().sendToSession(id, peer, text, attachments)}
             onStop={() => void cancel(id)}
             queue={queue ?? []}
             onUnqueue={(k) => unqueue(id, k)}

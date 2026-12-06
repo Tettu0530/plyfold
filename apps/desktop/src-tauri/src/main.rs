@@ -3,6 +3,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--session-mailbox")) {
+        let mut args = args.filter_map(|arg| arg.into_string().ok());
+        if let (Some(port), Some(session), Some(token)) = (args.next().and_then(|arg| arg.parse().ok()), args.next(), args.next()) {
+            let _ = plyfold_core::mailbox::run_stdio(port, session, token);
+        }
+        return;
+    }
     // WebKitGTK's DMA-BUF renderer draws a blank window on some GPUs (NVIDIA's driver in particular). Turn it off unless
     // the user has set it either way
     #[cfg(target_os = "linux")]

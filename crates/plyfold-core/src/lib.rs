@@ -31,6 +31,7 @@ mod daily_limits;
 mod elicitation;
 pub mod info;
 mod limits;
+pub mod mailbox;
 pub mod quota;
 pub mod repos;
 pub mod usage;
@@ -86,6 +87,8 @@ pub enum CoreError {
     NoSuchOption(Category),
     #[error("{}", plyfold_i18n::tr!("添えたものを読めません: {}", "Cannot read the attachment: {}", "无法读取附件：{}", .0))]
     Attachment(String),
+    #[error("{0}")]
+    SessionMessage(String),
     #[error("{}", plyfold_i18n::tr!("このエージェントは分岐に対応していません", "This agent cannot fork a session", "此代理不支持分叉会话"))]
     ForkUnsupported,
     #[error("{}", plyfold_i18n::tr!("セッション {} には引き継げる会話がありません", "Session {} has no conversation to fork", "会话 {} 没有可分叉的对话", .0))]
@@ -407,6 +410,7 @@ struct Inner {
     provisioner: RwLock<Option<Arc<dyn AgentProvisioner>>>,
     provisioning: tokio::sync::Mutex<()>,
     artifact_mcp: RwLock<Option<McpServerStdio>>,
+    mailbox: RwLock<Option<mailbox::Mailbox>>,
     secrets: Arc<dyn SecretStore>,
     state_dir: PathBuf,
     /// Where sessions are kept (see EngineOptions::data_dir)
@@ -566,6 +570,7 @@ impl Engine {
                 provisioner: RwLock::new(None),
                 provisioning: tokio::sync::Mutex::new(()),
                 artifact_mcp: RwLock::new(None),
+                mailbox: RwLock::new(None),
                 secrets: opts.secrets,
                 worktrees: Worktrees::new(data_dir.join("worktrees")),
                 repos: repos::Repos::new(&opts.state_dir),
@@ -1333,9 +1338,16 @@ impl Engine {
                 // The built-in replaces the earlier manual preset without registering two copies.
                 resolved.mcp.retain(|configured| configured.name().trim() != server.name);
             }
+            let mailbox = inner.mailbox.read().unwrap().as_ref().and_then(|mailbox| mailbox.server(id, live.policy));
+            if let Some(server) = &mailbox {
+                resolved.mcp.retain(|configured| configured.name().trim() != server.name);
+            }
             let (mut mcp_servers, skipped) = plyfold_profile::prepare_mcp(&resolved.mcp, live.client.supports_mcp_http(), live.client.supports_mcp_sse());
             if let Some(mut server) = artifact {
                 server.args.push(id.to_string());
+                mcp_servers.push(McpServer::Stdio(server));
+            }
+            if let Some(server) = mailbox {
                 mcp_servers.push(McpServer::Stdio(server));
             }
             for message in skipped {
@@ -1505,7 +1517,7 @@ impl Engine {
         let starting = self.reserve_turn_start(id)?;
         // A new prompt replaces one waiting for a limit to lift
         self.drop_resume(id);
-        self.start_checked_turn(id, text, attachments, Vec::new(), starting).await
+        self.start_checked_turn(id, text, attachments, Vec::new(), starting, false).await
     }
 
     /// Add to the current turn, leaving the prompt with the caller if the agent could not take it.
@@ -1563,6 +1575,7 @@ impl Engine {
         attachments: &[Attachment],
         mut tried: Vec<String>,
         starting: StartingTurn<'_>,
+        mailbox: bool,
     ) -> Result<(), CoreError> {
         if self.inner.live(id)?.in_turn.load(Ordering::SeqCst) {
             return Err(CoreError::Busy(id.into()));
@@ -1571,7 +1584,7 @@ impl Engine {
             let rec = self.inner.store.get_session(id)?;
             let to = self.profile_within_budget(&rec.profile, &mut tried)?;
             if to == rec.profile {
-                return self.start_turn(id, text, attachments, tried, starting);
+                return self.start_turn(id, text, attachments, tried, starting, mailbox);
             }
             self.inner.notice(
                 id,
@@ -1588,7 +1601,15 @@ impl Engine {
     }
 
     /// `tried`: profiles this prompt already hit a limit with (a fallback chain never goes round in a circle)
-    fn start_turn(&self, id: &str, text: &str, attachments: &[Attachment], tried: Vec<String>, starting: StartingTurn<'_>) -> Result<(), CoreError> {
+    fn start_turn(
+        &self,
+        id: &str,
+        text: &str,
+        attachments: &[Attachment],
+        tried: Vec<String>,
+        starting: StartingTurn<'_>,
+        mailbox: bool,
+    ) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         let live = inner.live(id)?;
         // For agents without image support, write images to the state dir and pass them as links
@@ -1609,6 +1630,9 @@ impl Engine {
         *live.clock.lock().unwrap() = Some(TurnClock::new());
         live.info.lock().unwrap().live = Some(LiveTurn::default());
         live.turn_text.lock().unwrap().clear();
+        if mailbox {
+            inner.emit(EngineEvent::Update { session_id: id.into(), update: serde_json::json!({ "sessionUpdate": "plyfold_mailbox_turn", "text": text }) });
+        }
         inner.set_status(id, SessionStatus::Working);
         drop(checkouts);
         drop(starting);
@@ -1902,7 +1926,7 @@ impl Engine {
         );
         let result = async {
             self.switch_to_fallback(&rec, &to).await?;
-            self.start_checked_turn(id, text, attachments, tried, starting).await
+            self.start_checked_turn(id, text, attachments, tried, starting, false).await
         }
         .await;
         match result {
@@ -2055,7 +2079,7 @@ impl Engine {
                 "The usage limit has lifted. Carry on with the instruction that stopped at the limit:\n{text}",
                 "用量上限已解除。请继续执行因上限而停止的指令：\n{text}"
             );
-            self.start_checked_turn(id, &again, &attachments, Vec::new(), starting).await
+            self.start_checked_turn(id, &again, &attachments, Vec::new(), starting, false).await
         }
         .await;
         if let Err(e) = result {

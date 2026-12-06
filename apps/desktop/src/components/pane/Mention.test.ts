@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { hasMention, insertMention, mentionAt, removeMention } from "./Mention";
+import { addressRange } from "@/lib/sessionAddress";
 
 describe("mentions", () => {
+  it("only treats the full leading session address as a recipient", () => {
+    expect(addressRange("  @reviewer Review the diff", "reviewer")).toEqual({ start: 2, end: 11 });
+    expect(addressRange("@reviewer.ts Review this file", "reviewer")).toBeNull();
+    expect(addressRange("Review @reviewer", "reviewer")).toBeNull();
+  });
   it("finds the @query right before the caret", () => {
     expect(mentionAt("fix @comp", 9)).toEqual({ start: 4, query: "comp" });
     expect(mentionAt("@", 1)).toEqual({ start: 0, query: "" });

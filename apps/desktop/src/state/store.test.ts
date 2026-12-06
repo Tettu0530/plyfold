@@ -35,6 +35,31 @@ const info = (tps: number): SessionInfo => ({
   live: null,
 });
 
+it("asks the source agent to send to the selected session and rejects a trashed session", async () => {
+  const original = useStore.getState();
+  const source = { ...record, status: "idle" as const };
+  const target = { ...source, id: "s2", title: "Renamed review session", repo_path: "/other", status: "closed" as const };
+  const trashed = { ...target, id: "s3", trashed_at: 123 };
+  const sessions = [source, target, trashed].reduce((views, session) => reduceEvent(views, { type: "session_created", session }), {});
+  const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
+  const prepare = vi.spyOn(api, "prepareSessionMessage").mockResolvedValue("Send the review request using the mailbox");
+  useStore.setState({ sessions, effort: { profiles: {}, sessions: {} } });
+  try {
+    const { sendToSession } = useStore.getState();
+    const file = fromPath("/r/detail.txt");
+    expect(await sendToSession("s1", "s3", "Review this", [file])).toBeTruthy();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(await sendToSession("s1", "s2", "Review this", [file])).toBeNull();
+    expect(prepare).toHaveBeenCalledExactlyOnceWith("s1", "s2", "Review this");
+    expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "Send the review request using the mailbox", [file.wire]);
+  } finally {
+    prompt.mockRestore();
+    prepare.mockRestore();
+    useStore.setState(original);
+  }
+});
+
 it("marks selected notifications as read without clearing newer or unrelated notifications", () => {
   const { sessions, unread, backgroundNotices, readAttention } = useStore.getState();
   const current = { ...record, status: "stalled" as const, updated_at: 30 };
@@ -521,6 +546,100 @@ it.each([
       expect(state.queues.agy[0].text).toBe("Hello");
       expect(state.sessions.agy.transcript.items).toContainEqual(
         expect.objectContaining({ kind: "notice", level: "warning", text: expect.stringContaining("Gemini 4 Neon") }),
+      );
+    }
+  } finally {
+    vi.restoreAllMocks();
+    useStore.setState(original);
+  }
+});
+
+it.each([
+  { explicit: false, accepts: true },
+  { explicit: true, accepts: true },
+  { explicit: true, accepts: false },
+])("preserves Antigravity's draft permission mode (explicit: $explicit, accepts: $accepts)", async ({ explicit, accepts }) => {
+  const draftId = "draft:antigravity-mode";
+  const profile = "antigravity-acp";
+  const started = { ...record, id: "agy-mode", agent: profile, profile, status: "idle" as const };
+  const modeInfo = (mode: string): SessionInfo => ({
+    ...info(0),
+    current_mode: mode,
+    config: [
+      {
+        id: "mode",
+        category: "mode",
+        name: "Mode",
+        current: mode,
+        choices: [
+          { value: "default", name: "Default" },
+          { value: "yolo", name: "YOLO" },
+        ],
+      },
+      { id: "model", category: "model", name: "Model", current: "initial", choices: [{ value: "initial", name: "Initial" }] },
+    ],
+  });
+  const original = useStore.getState();
+  useStore.setState({
+    layout: preset(1),
+    panes: [draftId],
+    paneTabs: {},
+    focusedPane: 0,
+    drafts: {
+      [draftId]: {
+        profile,
+        repo: "/repo",
+        chat: false,
+        worktree: false,
+        choices: explicit ? { mode: "yolo", model: "chosen" } : {},
+        busy: false,
+        error: null,
+      },
+    },
+    sessions: {},
+    queues: {},
+    infoCache: { [profile]: modeInfo(explicit ? "default" : "yolo") },
+    effort: { profiles: {}, sessions: {} },
+  });
+  let currentMode = "default";
+  let currentModel = "initial";
+  vi.spyOn(api, "startSession").mockImplementation(async () => {
+    useStore.setState({ infoCache: { [profile]: modeInfo("default") } });
+    return started;
+  });
+  vi.spyOn(api, "sessionInfo").mockImplementation(async () => {
+    const session = modeInfo(currentMode);
+    session.config[1].current = currentModel;
+    return session;
+  });
+  const change = vi.spyOn(api, "setByCategory").mockImplementation(async (_id, category, value) => {
+    if (category === "model") {
+      currentModel = value;
+      currentMode = "default";
+    } else if (accepts) {
+      currentMode = value;
+    }
+  });
+  const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
+  try {
+    await useStore.getState().startDraft(draftId, "Hello");
+    expect(change.mock.calls).toEqual(
+      explicit
+        ? [
+            [started.id, "model", "chosen"],
+            [started.id, "mode", "yolo"],
+          ]
+        : [[started.id, "mode", "yolo"]],
+    );
+    if (accepts) {
+      expect(prompt).toHaveBeenCalledWith(started.id, "Hello", []);
+      expect(change.mock.invocationCallOrder.at(-1)).toBeLessThan(prompt.mock.invocationCallOrder[0]);
+    } else {
+      const state = useStore.getState();
+      expect(prompt).not.toHaveBeenCalled();
+      expect(state.queues[started.id][0].text).toBe("Hello");
+      expect(state.sessions[started.id].transcript.items).toContainEqual(
+        expect.objectContaining({ kind: "notice", level: "warning", text: expect.stringContaining("YOLO") }),
       );
     }
   } finally {

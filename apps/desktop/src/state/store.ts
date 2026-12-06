@@ -222,14 +222,16 @@ export interface Queued {
   now?: boolean;
   /** The agent might already have received this message, so it needs an explicit resend */
   deliveryUncertain?: boolean;
+  /** This request needs a separate turn after the current work finishes */
+  ownTurn?: boolean;
 }
 let queueSeq = 0;
 const steeringRequests = new Map<string, { sendAfterTurn: boolean }>();
 const deferredSteering = new Set<string>();
 const openingSideChats = new Map<string, Promise<SessionRecord>>();
 
-function isQueuedCommand(item: Queued) {
-  return /^\/[^\s/]+(?=\s|$)/.test(item.text);
+function needsOwnTurn(item: Queued) {
+  return item.now || item.ownTurn || /^\/[^\s/]+(?=\s|$)/.test(item.text);
 }
 
 function hasForegroundTools(transcript: Transcript) {
@@ -404,6 +406,7 @@ function readLayout(): unknown {
 
 interface State extends PaneTabs {
   sessions: Record<string, SessionView>;
+  sendToSession: (from: string, to: string, text: string, attachments: Attached[]) => Promise<string | null>;
   drafts: Record<string, Draft>;
   previews: Record<string, PreviewPage>;
   artifacts: Record<string, ArtifactPage>;
@@ -536,7 +539,7 @@ interface State extends PaneTabs {
   sendShellOn: (id: string, run: number) => void;
   /** Instructions sent mid-turn (sent in order once the turn ends) */
   queues: Record<string, Queued[]>;
-  enqueue: (id: string, text: string, attachments: Attached[]) => void;
+  enqueue: (id: string, text: string, attachments: Attached[], ownTurn?: boolean) => void;
   /** Submit composer input, respecting a running turn and a pending steering acknowledgement */
   submitPrompt: (id: string, text: string, attachments?: Attached[]) => void;
   unqueue: (id: string, key: string) => void;
@@ -638,30 +641,45 @@ function draftModelChoice(info: SessionInfo | undefined, choices: Partial<Record
   return model ? { ...choices, model } : choices;
 }
 
-async function applyStartingChoices(record: SessionRecord, choices: Partial<Record<Category, string>> = {}, softMode?: string) {
+async function applyStartingChoices(record: SessionRecord, choices: Partial<Record<Category, string>> = {}, softMode?: string, draftInfo?: SessionInfo) {
+  const antigravity = record.agent === "antigravity-acp";
+  const draftMode = draftInfo?.config.find((o) => o.category === "mode")?.current ?? draftInfo?.current_mode;
+  const mode = choices.mode ?? (antigravity ? (softMode && modeIds(draftInfo).includes(softMode) ? softMode : draftMode) : undefined);
+  const requested = mode == null ? choices : { ...choices, mode };
   const effort = choices.thought_level ?? useStore.getState().effort.profiles[record.profile];
-  await applyChoices(record.id, effort === undefined ? choices : { ...choices, thought_level: effort }, record, choices.thought_level !== undefined, softMode);
-  if (record.agent === "antigravity-acp" && choices.model) {
+  await applyChoices(
+    record.id,
+    effort === undefined ? requested : { ...requested, thought_level: effort },
+    record,
+    choices.thought_level !== undefined,
+    softMode,
+  );
+  if (antigravity && (choices.model || mode)) {
     const info = await api.sessionInfo(record.id).catch(() => null);
     const model = info?.config.find((o) => o.category === "model");
-    if (model?.current !== choices.model) {
+    if (choices.model && model?.current !== choices.model) {
       return t("store.startModelFailed", { model: model?.choices.find((c) => c.value === choices.model)?.name ?? choices.model });
+    }
+    const modeOption = info?.config.find((o) => o.category === "mode");
+    if (mode && (modeOption?.current ?? info?.current_mode) !== mode) {
+      const label = modeOption?.choices.find((c) => c.value === mode)?.name ?? info?.modes.find((c) => c.value === mode)?.name ?? mode;
+      return t("store.startModeFailed", { mode: label });
     }
   }
   return null;
 }
 
-async function sendStartingPrompt(id: string, text: string, attachments: Attached[], modelError: string | null) {
+async function sendStartingPrompt(id: string, text: string, attachments: Attached[], choiceError: string | null) {
   const store = useStore.getState();
   const hasPrompt = !!text.trim() || attachments.length > 0;
-  if (!modelError) {
+  if (!choiceError) {
     if (hasPrompt) await store.sendPrompt(id, text, attachments);
     return;
   }
-  // Keep the live session and its unsent input so the user can choose a model there.
+  // Keep the live session and its unsent input so the user can correct the choice.
   useStore.setState((s) => {
     const view = s.sessions[id];
-    return view ? { sessions: { ...s.sessions, [id]: { ...view, transcript: addNotice(view.transcript, modelError, "warning") } } } : s;
+    return view ? { sessions: { ...s.sessions, [id]: { ...view, transcript: addNotice(view.transcript, choiceError, "warning") } } } : s;
   });
   if (hasPrompt) store.enqueue(id, text, attachments);
 }
@@ -677,12 +695,13 @@ async function reopenWithChoices(id: string) {
 
 /** Right after start, apply the preselected model / effort / mode (skipped if unchanged) */
 async function applyChoices(id: string, choices: Partial<Record<Category, string>>, record?: SessionRecord, updateEffortDefault = false, softMode?: string) {
-  const { thought_level: effort, ...otherChoices } = choices;
+  const { thought_level: effort, mode, ...otherChoices } = choices;
   const wanted = Object.entries(otherChoices).filter(([, value]) => value !== undefined) as [Category, string][];
   if (effort !== undefined) wanted.push(["thought_level", effort]);
-  let info = wanted.length > 0 || softMode ? await api.sessionInfo(id) : null;
+  let info = wanted.length > 0 || mode !== undefined || softMode ? await api.sessionInfo(id) : null;
   // The mode from Settings, only if the agent has it and none was chosen on the draft
-  if (softMode && choices.mode === undefined && modeIds(info).includes(softMode)) wanted.push(["mode", softMode]);
+  const startMode = mode ?? (softMode && modeIds(info).includes(softMode) ? softMode : undefined);
+  if (startMode !== undefined) wanted.push(["mode", startMode]);
   if (wanted.length === 0) return;
   for (const [cat, value] of wanted) {
     const opt = info?.config.find((o) => o.category === cat);
@@ -691,8 +710,9 @@ async function applyChoices(id: string, choices: Partial<Record<Category, string
     try {
       if (cur !== value) {
         await api.setByCategory(id, cat, value);
-        // The selected model may expose a different set of effort values.
-        if (cat === "model" && effort !== undefined) info = await api.sessionInfo(id);
+        // Model and effort changes can update the options needed by the next choice.
+        if ((cat === "model" && (effort !== undefined || startMode !== undefined)) || (cat === "thought_level" && startMode !== undefined))
+          info = await api.sessionInfo(id);
       }
       if (cat === "thought_level" && record) rememberEffort(record, value, updateEffortDefault);
     } catch {
@@ -1174,8 +1194,8 @@ export const useStore = create<State>((set, get) => ({
           place(rec);
           // The profile's own model, effort and mode go in before the prompt does
           const choices = draftModelChoice(infoCache[profile], d.compareChoices?.[profile] ?? {});
-          const modelError = await applyStartingChoices(rec, choices, get().settings.default_mode);
-          void sendStartingPrompt(rec.id, prompt, attachments, modelError);
+          const choiceError = await applyStartingChoices(rec, choices, get().settings.default_mode, infoCache[profile]);
+          void sendStartingPrompt(rec.id, prompt, attachments, choiceError);
           return rec;
         }),
       );
@@ -1415,10 +1435,33 @@ export const useStore = create<State>((set, get) => ({
     return git;
   },
 
+  sendToSession: async (from, to, text, attachments) => {
+    const state = get();
+    const target = state.sessions[to];
+    const source = state.sessions[from];
+    if (!source || !target || from === to || !isListed(source) || !isListed(target)) {
+      return t("composer.sessionRecipientUnavailable");
+    }
+    let instruction: string;
+    try {
+      instruction = await api.prepareSessionMessage(from, to, text);
+    } catch (error) {
+      return String(error);
+    }
+    const current = get();
+    if (!current.sessions[from]) return t("composer.sessionRecipientUnavailable");
+    if (current.sessions[from].transcript.inTurn || steeringRequests.has(from)) {
+      current.enqueue(from, instruction, attachments, true);
+      if (!current.sessions[from].transcript.inTurn) current.sendQueued(from);
+      return null;
+    }
+    return current.sendPrompt(from, instruction, attachments);
+  },
   queues: {},
-  enqueue: (id, text, attachments) => {
-    set((s) => ({ queues: { ...s.queues, [id]: [...(s.queues[id] ?? []), { key: `q${++queueSeq}`, text, attachments }] } }));
-    scheduleSteering(id);
+  enqueue: (id, text, attachments, ownTurn) => {
+    const item = { key: `q${++queueSeq}`, text, attachments, ...(ownTurn && { ownTurn }) };
+    set((s) => ({ queues: { ...s.queues, [id]: [...(s.queues[id] ?? []), item] } }));
+    if (!ownTurn) scheduleSteering(id);
   },
   submitPrompt: (id, text, attachments = []) => {
     const session = get().sessions[id];
@@ -1456,16 +1499,11 @@ export const useStore = create<State>((set, get) => ({
     }
     if (!first || first.editing || first.deliveryUncertain) return;
     if (duringTurn) {
-      if (first.now || isQueuedCommand(first) || deferredSteering.has(id) || s.settings.steer_while_working === false || !session.info?.supports_steering)
-        return;
+      if (needsOwnTurn(first) || deferredSteering.has(id) || s.settings.steer_while_working === false || !session.info?.supports_steering) return;
       if (session.permissions.length || session.forms.length || hasForegroundTools(session.transcript)) return;
     }
 
-    // Commands and messages selected for immediate sending each get their own turn.
-    const boundary =
-      first.now || isQueuedCommand(first)
-        ? 1
-        : queue.findIndex((item, index) => index > 0 && (item.editing || item.now || item.deliveryUncertain || isQueuedCommand(item)));
+    const boundary = needsOwnTurn(first) ? 1 : queue.findIndex((item, index) => index > 0 && (item.editing || item.deliveryUncertain || needsOwnTurn(item)));
     const batch = queue.slice(0, boundary === -1 ? queue.length : boundary);
     const rest = queue.slice(batch.length);
     const text = batch
@@ -1578,7 +1616,7 @@ export const useStore = create<State>((set, get) => ({
         : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
       if (!createdId) showSession(rec);
       // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
-      const modelError = await applyStartingChoices(rec, choices, d.chat ? undefined : get().settings.default_mode);
+      const choiceError = await applyStartingChoices(rec, choices, d.chat ? undefined : get().settings.default_mode, d.chat ? undefined : infoCache[d.profile]);
       if (d.chat && d.approvalMode && d.approvalMode !== "ask") {
         await get().setApprovalMode(rec.id, d.approvalMode);
       }
@@ -1591,7 +1629,7 @@ export const useStore = create<State>((set, get) => ({
         const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
         return { ...tabs, drafts, sessions };
       });
-      await sendStartingPrompt(rec.id, prompt, attachments, modelError);
+      await sendStartingPrompt(rec.id, prompt, attachments, choiceError);
     } catch (e) {
       const session = createdId;
       if (session) {

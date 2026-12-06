@@ -1,5 +1,8 @@
 // pane/Transcript.tsx, pane/ToolCall.tsx, pane/Markdown.tsx (conversation)
 export const transcript = {
+  sessionMessageReceived: "メッセージ受信",
+  sessionReplyReceived: "返信受信",
+  openMentionedSession: "{title} を開く",
   expandPrompt: "全文を表示",
   foldPrompt: "折りたたむ",
   tokPerSecEstimated: "出力トークン/秒（推定）",
