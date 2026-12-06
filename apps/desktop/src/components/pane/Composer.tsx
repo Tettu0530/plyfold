@@ -9,7 +9,7 @@ import type { ApprovalMode, Category, ConfigOption, SessionInfo, SlashCommand } 
 import { cn } from "@/lib/utils";
 import { isDangerMode, ModeIcon, modeLabel } from "../icons";
 import { Keys } from "../Keys";
-import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS } from "./chip";
+import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
 import type { Attached } from "@/lib/attachments";
 import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, removeMention, useMention } from "./Mention";
@@ -51,7 +51,7 @@ function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: Session
           type="button"
           aria-label={t("composer.contextDetails")}
           className={cn(
-            "relative flex h-6 items-center gap-1.5 rounded-md px-1.5 font-mono text-muted-foreground tabular hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            "relative flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 font-mono text-muted-foreground tabular hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
           )}
         >
           <span
@@ -158,7 +158,7 @@ export function ControlRow({
         ?.description?.trim() || info?.modes.find((choice) => choice.value === mode)?.description?.trim();
 
   return (
-    <div data-composer-controls className="flex items-center gap-0.5 text-xs">
+    <div data-composer-controls className="flex min-w-0 items-center gap-0.5 text-xs">
       {/* Model and effort: one chip, one menu (effort in a submenu) */}
       <ModelMenu agent={agent} model={model} effort={effort} onSet={onSet} />
       {/* Mode: agent modes in coding sessions, or Ask / Auto in everyday conversations and side chats; ⇧⇥ cycles through them */}
@@ -168,10 +168,14 @@ export function ControlRow({
             <TooltipTrigger asChild>
               <SelectTrigger
                 aria-label={t("composer.switchMode", { mode: renderModeLabel(mode) })}
-                className={cn(CHIP_TRIGGER, "relative gap-1.5 border", !approvalOnly && isDangerMode(mode) ? "border-error/40 text-error" : "border-border")}
+                className={cn(
+                  CHIP_TRIGGER,
+                  "relative min-w-0 gap-1.5 border",
+                  !approvalOnly && isDangerMode(mode) ? "border-error/40 text-error" : "border-border",
+                )}
               >
                 {renderModeIcon(mode)}
-                {renderModeLabel(mode)}
+                <span className="min-w-0 truncate">{renderModeLabel(mode)}</span>
                 <Keys keys={["shift", "tab"]} />
               </SelectTrigger>
             </TooltipTrigger>
@@ -252,7 +256,7 @@ function QueueList({
                   <QueueEdit initial={q.text} onSave={(text) => saveQueued(scope, q.key, text)} onCancel={() => editQueued(scope, q.key, false)} />
                 ) : (
                   <span
-                    className="line-clamp-4 min-w-0 grow cursor-text leading-relaxed whitespace-pre-wrap select-text"
+                    className="line-clamp-4 min-w-0 grow cursor-text leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
                     title={t("composer.editQueued")}
                     onDoubleClick={() => editQueued(scope, q.key, true)}
                   >
@@ -323,6 +327,7 @@ function QueueEdit({ initial, onSave, onCancel }: { initial: string; onSave: (te
       value={text}
       autoFocus
       rows={1}
+      wrap="soft"
       onChange={(e) => setText(e.target.value)}
       onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
       onKeyDown={(e) => {
@@ -336,7 +341,7 @@ function QueueEdit({ initial, onSave, onCancel }: { initial: string; onSave: (te
         }
       }}
       onBlur={save}
-      className="min-w-0 grow resize-none bg-transparent py-1 leading-relaxed outline-none"
+      className={cn("min-w-0 grow resize-none overflow-x-hidden bg-transparent py-1 leading-relaxed outline-none", COMPOSER_TEXT_WRAP)}
     />
   );
 }
@@ -364,7 +369,7 @@ function CommandLayer({
     if (ref.current && textRef.current) ref.current.scrollTop = textRef.current.scrollTop;
   });
   return (
-    <div ref={ref} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden break-words whitespace-pre-wrap", COMPOSER_TEXT_METRICS)}>
+    <div ref={ref} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden", COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP)}>
       <span className="text-command">{text.slice(0, head)}</span>
       {text.slice(head)}
       {ghost && <span className="text-muted-foreground">{ghost}</span>}
@@ -511,12 +516,13 @@ export function Composer({
           ) : undefined
         }
       >
-        <div className="relative flex min-h-0 grow">
+        <div className="relative flex min-h-0 min-w-0 grow">
           {(command || shellMode) && <CommandLayer text={text} head={head} ghost={command ? ghost : null} textRef={textRef} />}
           <textarea
             ref={textRef}
             aria-label={t("composer.message")}
             rows={1}
+            wrap="soft"
             value={text}
             placeholder={shellMode ? t("composer.shellPlaceholder") : placeholder}
             onChange={(e) => {
@@ -560,8 +566,9 @@ export function Composer({
               if (layer) layer.scrollTop = e.currentTarget.scrollTop;
             }}
             className={cn(
-              "relative min-h-0 w-full grow resize-none bg-transparent outline-none placeholder:text-muted-foreground",
+              "relative min-h-0 min-w-0 w-full grow resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-muted-foreground",
               COMPOSER_TEXT_METRICS,
+              COMPOSER_TEXT_WRAP,
               // The layer behind draws the text while a command is recognised; the caret and selection stay here
               (command || shellMode) && "text-transparent caret-foreground",
             )}

@@ -4,6 +4,17 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-06
+
+### Changed
+
+- Reopen long conversations faster, especially conversations with many tool updates.
+- Speed up conversation search by reusing recently loaded histories and stopping once the result limit is reached.
+
+### Fixed
+
+- Wrap long input in the prompt composer so the field no longer scrolls sideways in narrow panes.
+
 ## [0.14.2] - 2026-12-05
 
 ### Fixed
@@ -512,6 +523,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.14.3]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.3
 [0.14.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.2
 [0.14.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.1
 [0.14.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.0

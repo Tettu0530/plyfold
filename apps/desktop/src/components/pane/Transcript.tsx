@@ -780,7 +780,8 @@ export function Transcript({
   const setFindQuery = useStore((s) => s.setFindQuery);
   const stepFind = useStore((s) => s.stepFind);
   const closeFind = useStore((s) => s.closeFind);
-  const matches = useMemo(() => (find ? findMatches(items, find.query) : []), [find, items]);
+  const query = find?.query ?? "";
+  const matches = useMemo(() => findMatches(items, query), [items, query]);
   const activeIndex = find && matches.length ? Math.min(find.active, matches.length - 1) : 0;
   const current = matches[activeIndex];
   const findInput = useRef<HTMLInputElement>(null);

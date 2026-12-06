@@ -28,7 +28,10 @@ export interface FindMatch {
 /** Case-insensitive spans. `toLowerCase` can change the length (ß); offsets would then mark the wrong characters, so that text is skipped */
 export function spansIn(text: string, query: string): Span[] {
   const needle = query.trim().toLowerCase();
-  if (needle.length < MIN_QUERY || !text) return [];
+  return needle.length < MIN_QUERY || !text ? [] : spansWithNeedle(text, needle);
+}
+
+function spansWithNeedle(text: string, needle: string): Span[] {
   const folded = text.toLowerCase();
   if (folded.length !== text.length) return [];
   const spans: Span[] = [];
@@ -50,12 +53,14 @@ function searchedText(item: TranscriptItem): string | null {
 }
 
 export function findMatches(items: TranscriptItem[], query: string): FindMatch[] {
-  if (query.trim().length < MIN_QUERY) return [];
+  const trimmed = query.trim();
+  if (trimmed.length < MIN_QUERY) return [];
+  const needle = trimmed.toLowerCase();
   const out: FindMatch[] = [];
   items.forEach((item, itemIndex) => {
     const text = searchedText(item);
     if (!text) return;
-    spansIn(text, query).forEach((s, occurrence) => out.push({ itemIndex, occurrence, ...s, text }));
+    spansWithNeedle(text, needle).forEach((s, occurrence) => out.push({ itemIndex, occurrence, ...s, text }));
   });
   return out;
 }
@@ -79,15 +84,22 @@ export interface ItemHit {
 }
 
 /** The first match of each message, in order */
-export function firstHitPerItem(items: TranscriptItem[], query: string): ItemHit[] {
-  const matches = findMatches(items, query);
-  const seen = new Set<number>();
+export function firstHitPerItem(items: TranscriptItem[], query: string, limit = Infinity): ItemHit[] {
+  const trimmed = query.trim();
+  if (trimmed.length < MIN_QUERY || limit <= 0) return [];
+  const needle = trimmed.toLowerCase();
   const out: ItemHit[] = [];
-  matches.forEach((m, matchIndex) => {
-    if (seen.has(m.itemIndex)) return;
-    seen.add(m.itemIndex);
-    out.push({ itemIndex: m.itemIndex, matchIndex, excerpt: excerptAround(m.text, m.start, m.end) });
-  });
+  let matchIndex = 0;
+  for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+    const text = searchedText(items[itemIndex]);
+    if (!text) continue;
+    const spans = spansWithNeedle(text, needle);
+    const first = spans[0];
+    if (!first) continue;
+    out.push({ itemIndex, matchIndex, excerpt: excerptAround(text, first.start, first.end) });
+    if (out.length >= limit) break;
+    matchIndex += spans.length;
+  }
   return out;
 }
 
@@ -131,8 +143,7 @@ export async function searchSessions(
     );
     if (!isCurrent()) return [];
     for (let j = 0; j < batch.length && hits.length < limit; j++) {
-      for (const h of firstHitPerItem(loaded[j], query)) {
-        if (hits.length >= limit) break;
+      for (const h of firstHitPerItem(loaded[j], query, limit - hits.length)) {
         hits.push({ sessionId: batch[j].id, title: batch[j].title, ...h });
       }
     }
