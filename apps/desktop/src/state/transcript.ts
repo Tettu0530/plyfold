@@ -105,22 +105,32 @@ export interface Transcript {
 
 export const emptyTranscript = (): Transcript => ({ items: [], backgroundTasks: [], inTurn: false });
 
+// While replaying a log, the item array belongs to this reconstruction alone. Live updates still copy it
+// so the UI can detect changes by reference and keep earlier snapshots intact.
+function appendItem(items: TranscriptItem[], item: TranscriptItem, replay = false): TranscriptItem[] {
+  if (!replay) return [...items, item];
+  items.push(item);
+  return items;
+}
+
+function replaceItem(items: TranscriptItem[], index: number, item: TranscriptItem, replay: boolean): TranscriptItem[] {
+  const next = replay ? items : items.slice();
+  next[index] = item;
+  return next;
+}
+
 function text(update: AcpUpdate): string {
   const c = update.content as { type?: string; text?: string } | undefined;
   return c && c.type === "text" && typeof c.text === "string" ? c.text : "";
 }
 
 /** Merge consecutive text chunks of the same kind */
-function appendText(items: TranscriptItem[], kind: "user" | "agent" | "thought", t: string): TranscriptItem[] {
+function appendText(items: TranscriptItem[], kind: "user" | "agent" | "thought", t: string, replay: boolean): TranscriptItem[] {
   if (!t) return items;
   const index = lastConversationItemIndex(items);
   const last = items[index];
-  if (last && last.kind === kind) {
-    const next = items.slice();
-    next[index] = { kind, text: last.text + t };
-    return next;
-  }
-  return [...items, { kind, text: t }];
+  if (last?.kind === kind) return replaceItem(items, index, { kind, text: last.text + t }, replay);
+  return appendItem(items, { kind, text: t }, replay);
 }
 
 /** Background results can arrive between chunks of a single answer. Keep that answer together. */
@@ -184,7 +194,7 @@ function updateBackgroundTask(tasks: BackgroundTask[], update: AcpUpdate): Backg
   return next;
 }
 
-function recordBackgroundResult(items: TranscriptItem[], task: BackgroundTask): TranscriptItem[] {
+function recordBackgroundResult(items: TranscriptItem[], task: BackgroundTask, replay: boolean): TranscriptItem[] {
   if (!isBackgroundTaskOutcome(task.state)) return items;
   const description = task.description || task.name || task.id;
   const result: BackgroundTaskResult = {
@@ -196,12 +206,10 @@ function recordBackgroundResult(items: TranscriptItem[], task: BackgroundTask): 
     summary: task.summary === description ? "" : task.summary,
   };
   const index = items.findIndex((item) => item.kind === "background_result" && item.taskId === task.id);
-  if (index < 0) return [...items, result];
+  if (index < 0) return appendItem(items, result, replay);
   const previous = items[index] as BackgroundTaskResult;
   if (previous.state === result.state && previous.description === result.description && previous.summary === result.summary) return items;
-  const next = items.slice();
-  next[index] = result;
-  return next;
+  return replaceItem(items, index, result, replay);
 }
 
 /** Strip wrappers like `/bin/zsh -lc 'cat a'` */
@@ -303,38 +311,42 @@ function mergeTool(prev: ToolCall | null, update: AcpUpdate, now: number | null)
 
 /** now is the event time (ms). When rebuilding from the log, pass the logged time */
 export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null = Date.now()): Transcript {
+  return reduceUpdate(t, update, now);
+}
+
+function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, historyTools?: Map<string, number>): Transcript {
+  const replay = historyTools !== undefined;
   const kind = update.sessionUpdate;
   switch (kind) {
     case "plyfold_prompt_injected":
-      return addPromptBlocks(t, update.prompt, now);
+      return addPromptBlocks(t, update.prompt, now, replay);
     case "user_message_chunk":
       // Skip your own messages echoed back during a turn; they were added when sent
       if (t.inTurn) return t;
-      return { ...t, items: appendText(t.items, "user", text(update)) };
+      return { ...t, items: appendText(t.items, "user", text(update), replay) };
     case "agent_message_chunk":
-      return { ...t, items: appendText(t.items, "agent", text(update)) };
+      return { ...t, items: appendText(t.items, "agent", text(update), replay) };
     case "agent_thought_chunk":
-      return { ...t, items: appendText(t.items, "thought", text(update)) };
+      return { ...t, items: appendText(t.items, "thought", text(update), replay) };
     case "async_task_spawned":
     case "async_task_progress":
     case "async_task_state_update": {
       const backgroundTasks = updateBackgroundTask(t.backgroundTasks, update);
       if (backgroundTasks === t.backgroundTasks) return t;
       const task = kind === "async_task_state_update" ? backgroundTasks.find((task) => task.id === update.asyncTaskId) : undefined;
-      return { ...t, backgroundTasks, items: task ? recordBackgroundResult(t.items, task) : t.items };
+      return { ...t, backgroundTasks, items: task ? recordBackgroundResult(t.items, task, replay) : t.items };
     }
     case "tool_call":
     case "tool_call_update": {
       const id = String(update.toolCallId ?? "");
       // The same tool_call id can arrive twice (e.g. history replayed on reload); merge in that case
-      const at = t.items.findIndex((it) => it.kind === "tool" && it.id === id);
+      const at = historyTools ? (historyTools.get(id) ?? -1) : t.items.findIndex((it) => it.kind === "tool" && it.id === id);
       if (at < 0) {
         if (kind === "tool_call_update" && !id) return t;
-        return { ...t, items: [...t.items, mergeTool(null, update, now)] };
+        historyTools?.set(id, t.items.length);
+        return { ...t, items: appendItem(t.items, mergeTool(null, update, now), replay) };
       }
-      const items = t.items.slice();
-      items[at] = mergeTool(items[at] as ToolCall, update, now);
-      return { ...t, items };
+      return { ...t, items: replaceItem(t.items, at, mergeTool(t.items[at] as ToolCall, update, now), replay) };
     }
     case "plan": {
       const entries = (Array.isArray(update.entries) ? update.entries : []).map((e) => ({
@@ -342,28 +354,35 @@ export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null
         status: String((e as { status?: unknown }).status ?? "pending"),
       }));
       // Keep a single plan and replace it on update
-      const rest = t.items.filter((it) => it.kind !== "plan");
-      return { ...t, items: [...rest, { kind: "plan", entries }] };
+      const rest: TranscriptItem[] = t.items.filter((it) => it.kind !== "plan");
+      if (historyTools && rest.length !== t.items.length) {
+        historyTools.clear();
+        rest.forEach((item, index) => {
+          if (item.kind === "tool") historyTools.set(item.id, index);
+        });
+      }
+      rest.push({ kind: "plan", entries });
+      return { ...t, items: rest };
     }
     default:
       return t;
   }
 }
 
-function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPreview[], at: number | null): Transcript {
+function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPreview[], at: number | null, replay = false): Transcript {
   const item: TranscriptItem = {
     kind: "user",
     text: prompt,
     ...(attachments.length ? { attachments } : {}),
     ...(at ? { at } : {}),
   };
-  return { ...t, items: [...t.items, item] };
+  return { ...t, items: appendItem(t.items, item, replay) };
 }
 
-function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null): Transcript {
+function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean): Transcript {
   const blocks = Array.isArray(prompt) ? (prompt as { type?: string; text?: string }[]) : [];
   const text = blocks.map((b) => (b.type === undefined || b.type === "text" ? (b.text ?? "") : "")).join("");
-  return addUserPrompt(t, text, previewsOfPrompt(blocks), at);
+  return addUserPrompt(t, text, previewsOfPrompt(blocks), at, replay);
 }
 
 export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = [], at: number | null = Date.now()): Transcript {
@@ -377,11 +396,26 @@ export function endTurn(
   error: string | null,
   endedAt: number | null = Date.now(),
 ): Transcript {
-  return { ...t, inTurn: false, items: [...t.items, { kind: "stats", stats, stopReason, error, endedAt }] };
+  return finishTurn(t, stats, stopReason, error, endedAt, false);
+}
+
+function finishTurn(
+  t: Transcript,
+  stats: TurnStats | null,
+  stopReason: string | null,
+  error: string | null,
+  endedAt: number | null,
+  replay: boolean,
+): Transcript {
+  return { ...t, inTurn: false, items: appendItem(t.items, { kind: "stats", stats, stopReason, error, endedAt }, replay) };
 }
 
 export function addNotice(t: Transcript, message: string, level: NoticeLevel = "info"): Transcript {
-  return { ...t, items: [...t.items, level === "info" ? { kind: "notice", text: message } : { kind: "notice", text: message, level }] };
+  return { ...t, items: appendItem(t.items, noticeItem(message, level)) };
+}
+
+function noticeItem(message: string, level: NoticeLevel): TranscriptItem {
+  return level === "info" ? { kind: "notice", text: message } : { kind: "notice", text: message, level };
 }
 
 export function addShell(t: Transcript, run: number, command: string): Transcript {
@@ -408,6 +442,7 @@ export const REPLAY_END = "replay:end";
 /** Rebuild the conversation from stored ACP traffic (readable even when the agent is not running) */
 export function fromHistory(events: EventRecord[]): Transcript {
   let t = emptyTranscript();
+  const historyTools = new Map<string, number>();
   // Between these notes the agent was resending history for session/load; the conversation is already here once
   let replaying = false;
   let loadId: unknown = null;
@@ -425,14 +460,16 @@ export function fromHistory(events: EventRecord[]): Transcript {
     // will never get its answer, so close it as interrupted rather than leave it looking like it is still generating
     if (e.kind === "status") {
       if (t.inTurn && (e.payload === "closed" || e.payload === "error")) {
-        t = endTurn(t, null, INTERRUPTED, null, e.ts || null);
+        t = finishTurn(t, null, INTERRUPTED, null, e.ts || null, true);
         startedAt = 0;
       }
       continue;
     }
     if (e.kind.startsWith("note")) {
       // Skip boilerplate like the startup note
-      if (!e.payload.startsWith("起動:")) t = addNotice(t, e.payload, e.kind === "note" ? "info" : (e.kind.slice(5) as NoticeLevel));
+      if (!e.payload.startsWith("起動:")) {
+        appendItem(t.items, noticeItem(e.payload, e.kind === "note" ? "info" : (e.kind.slice(5) as NoticeLevel)), true);
+      }
       continue;
     }
     const inbound = e.kind === "frame_in" || e.kind === "fork_in";
@@ -460,17 +497,17 @@ export function fromHistory(events: EventRecord[]): Transcript {
     if (outbound && msg.method === "_session/steering") {
       steering.set(msg.id, params?.prompt);
     } else if (inbound && !msg.method && steering.has(msg.id)) {
-      if ((msg.result as { outcome?: string } | undefined)?.outcome === "injected") t = addPromptBlocks(t, steering.get(msg.id), e.ts || null);
+      if ((msg.result as { outcome?: string } | undefined)?.outcome === "injected") t = addPromptBlocks(t, steering.get(msg.id), e.ts || null, true);
       steering.delete(msg.id);
     } else if (outbound && msg.method === "session/prompt") {
-      t = addPromptBlocks({ ...t, inTurn: true }, params?.prompt, e.ts || null);
+      t = addPromptBlocks({ ...t, inTurn: true }, params?.prompt, e.ts || null, true);
       startedAt = e.ts;
       firstTextAt = 0;
       chars = 0;
     } else if (inbound && msg.method === "session/update") {
       const params = msg.params as { update?: AcpUpdate } | undefined;
       if (params?.update) {
-        t = applyUpdate(t, params.update, e.ts || null);
+        t = reduceUpdate(t, params.update, e.ts || null, historyTools);
         const u = params.update as { sessionUpdate?: string; content?: { text?: unknown } };
         if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && typeof u.content?.text === "string") {
           if (firstTextAt === 0) firstTextAt = e.ts;
@@ -507,7 +544,7 @@ export function fromHistory(events: EventRecord[]): Transcript {
                 estimated: rate != null && estimated,
               }
             : null;
-        t = endTurn(t, stats, result.stopReason, null, e.ts || null);
+        t = finishTurn(t, stats, result.stopReason, null, e.ts || null, true);
         startedAt = 0;
         firstTextAt = 0;
         chars = 0;

@@ -24,21 +24,25 @@ interface Entry {
 }
 
 /** Saved logs, keyed by session and its updated time, so typing again does not re-read them */
-const historyCache = new Map<string, TranscriptItem[]>();
+const historyCache = new Map<string, Promise<TranscriptItem[]>>();
 
 function loadHistory(v: SessionView): Promise<TranscriptItem[]> {
   const key = `${v.record.id}:${v.record.updated_at}`;
   const cached = historyCache.get(key);
-  if (cached) return Promise.resolve(cached);
-  return api.sessionHistory(v.record.id).then((events) => {
-    const items = fromHistory(events).items;
-    if (historyCache.size > 80) {
-      const first = historyCache.keys().next().value;
-      if (first) historyCache.delete(first);
-    }
-    historyCache.set(key, items);
-    return items;
-  });
+  if (cached) return cached;
+  if (historyCache.size >= 80) {
+    const first = historyCache.keys().next().value;
+    if (first) historyCache.delete(first);
+  }
+  const pending = api
+    .sessionHistory(v.record.id)
+    .then((events) => fromHistory(events).items)
+    .catch((error) => {
+      if (historyCache.get(key) === pending) historyCache.delete(key);
+      throw error;
+    });
+  historyCache.set(key, pending);
+  return pending;
 }
 
 /** The ⌘K search card. */
@@ -53,7 +57,6 @@ export function SearchCard() {
   const [sel, setSel] = useState(0);
   const [messageHits, setMessageHits] = useState<SessionHit[]>([]);
   const [searching, setSearching] = useState(false);
-  const req = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (open) {
@@ -80,7 +83,7 @@ export function SearchCard() {
       setSearching(false);
       return;
     }
-    const mine = ++req.current;
+    let current = true;
     const timer = setTimeout(() => {
       setSearching(true);
       void searchSessions(
@@ -90,14 +93,17 @@ export function SearchCard() {
           const v = listed.find((s) => s.record.id === id);
           return v ? loadHistory(v) : Promise.resolve([]);
         },
-        () => req.current === mine,
+        () => current,
       ).then((hits) => {
-        if (req.current !== mine) return;
+        if (!current) return;
         setMessageHits(hits);
         setSearching(false);
       });
     }, 200);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [q, open, listed]);
 
   const close = () => setSearchOpen(false);

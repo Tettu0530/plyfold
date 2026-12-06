@@ -20,7 +20,7 @@ import type { CliSession } from "@/lib/types";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useT, type MessageKey } from "@/i18n";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS } from "./chip";
+import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
 
 function StartModeIcon({ mode }: { mode: "conversation" | "coding" | "parallel" | "continue" }) {
   const Icon = mode === "conversation" ? MessageSquare : mode === "coding" ? Code2 : mode === "parallel" ? Sparkles : Repeat2;
@@ -417,6 +417,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                   ref={textRef}
                   aria-label={t("draft.firstPrompt")}
                   rows={1}
+                  wrap="soft"
                   autoFocus
                   value={text}
                   placeholder={
@@ -445,7 +446,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                       choose("mode", modes[(i + 1) % modes.length]);
                     }
                   }}
-                  className={cn("min-h-0 grow resize-none bg-transparent outline-none placeholder:text-muted-foreground", COMPOSER_TEXT_METRICS)}
+                  className={cn(
+                    "min-h-0 min-w-0 grow resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-muted-foreground",
+                    COMPOSER_TEXT_METRICS,
+                    COMPOSER_TEXT_WRAP,
+                  )}
                 />
                 {!draft.chat && !activePicks && !continueMode && (
                   <button

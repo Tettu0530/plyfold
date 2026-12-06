@@ -68,6 +68,24 @@ describe("findMatches", () => {
     expect(findMatches([{ kind: "user", text: "alpha alpha" }], "alpha")).toHaveLength(2);
   });
 
+  it("stops at the requested hit count and preserves the in-pane match index", () => {
+    const hits = firstHitPerItem(
+      [
+        { kind: "user", text: "alpha ".repeat(75) },
+        { kind: "agent", text: "another alpha" },
+        {
+          kind: "user",
+          get text(): string {
+            throw new Error("Should stop after the second hit");
+          },
+        },
+      ],
+      "alpha",
+      2,
+    );
+    expect(hits.map(({ matchIndex }) => matchIndex)).toEqual([0, 50]);
+  });
+
   it("clips the excerpt around the match", () => {
     const text = `${"x".repeat(40)}remember${"y".repeat(40)}`;
     const [m] = findMatches([{ kind: "user", text }], "remember");

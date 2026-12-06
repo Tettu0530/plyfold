@@ -56,6 +56,30 @@ describe("transcript", () => {
     expect(t.inTurn).toBe(false);
   });
 
+  it("replays updates for earlier tools after a replacement plan moves their positions", () => {
+    const updates = [
+      { sessionUpdate: "plan", entries: [{ content: "First plan", status: "pending" }] },
+      { sessionUpdate: "tool_call", toolCallId: "before", title: "First tool", status: "pending" },
+      chunk("agent_message_chunk", "Checking"),
+      { sessionUpdate: "plan", entries: [{ content: "Updated plan", status: "in_progress" }] },
+      { sessionUpdate: "tool_call", toolCallId: "after", title: "Second tool", status: "pending" },
+      { sessionUpdate: "tool_call_update", toolCallId: "before", status: "completed" },
+      { sessionUpdate: "tool_call_update", toolCallId: "after", status: "failed" },
+    ];
+    const events = updates.map((update, i): EventRecord => ({
+      id: i + 1,
+      session_id: "s",
+      ts: i + 1,
+      kind: "frame_in",
+      payload: JSON.stringify({ method: "session/update", params: { update } }),
+    }));
+    const live = updates.reduce((t, update, i) => applyUpdate(t, update, i + 1), emptyTranscript());
+    expect(fromHistory(events)).toEqual(live);
+    expect(live.items.map(({ kind }) => kind)).toEqual(["tool", "agent", "plan", "tool"]);
+    expect(live.items[0]).toMatchObject({ id: "before", status: "completed" });
+    expect(live.items[3]).toMatchObject({ id: "after", status: "failed" });
+  });
+
   it("tracks tool calls and attaches diffs from updates", () => {
     let t = applyUpdate(emptyTranscript(), { sessionUpdate: "tool_call", toolCallId: "t1", title: "Write", kind: "edit", status: "pending" });
     t = applyUpdate(t, {
