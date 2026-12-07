@@ -8,8 +8,10 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
-import type { FileHit } from "@/lib/types";
+import type { FileHit, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { sessionAddress } from "@/lib/sessionAddress";
+import { ProviderLogo } from "../icons";
 
 /** The "@query" being typed right before the caret, or null */
 export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
@@ -63,10 +65,14 @@ interface Options {
   setText: (t: string) => void;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Element the list rises from (the composer box) */
-  onPick: (hit: FileHit) => void;
+  onPick: (hit: FileHit, leading: boolean) => void;
+  sessions?: readonly SessionRecord[];
+  onPickSession?: (session: SessionRecord, address: string) => void;
 }
 
-export function useMention({ root, text, setText, textRef, onPick }: Options) {
+type MentionHit = { kind: "session"; session: SessionRecord; address: string } | { kind: "file"; file: FileHit };
+
+export function useMention({ root, text, setText, textRef, onPick, sessions, onPickSession }: Options) {
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<{ root: string | null; query: string; hits: FileHit[] } | null>(null);
   const [active, setActive] = useState(0);
@@ -78,19 +84,32 @@ export function useMention({ root, text, setText, textRef, onPick }: Options) {
   useEffect(() => setHidden(false), [text, caret]);
   const token = useMemo(() => mentionAt(text, caret), [text, caret]);
   const query = token?.query ?? "";
-  const open = !!token && (!!root || explicitPath(query)) && token.start !== dismissed && !hidden;
+  const searchSessions = !!token && !!sessions?.length && !text.slice(0, token.start).trim() && !explicitPath(query);
+  const searchFiles = !!root || explicitPath(query);
+  const open = !!token && (searchFiles || searchSessions) && token.start !== dismissed && !hidden;
   const current = result?.query === query && result.root === root ? result : null;
-  const hits = current?.hits ?? [];
-  const loaded = !inTauri || current !== null;
+  const hits: MentionHit[] = [];
+  if (searchSessions && sessions) {
+    const needle = query.toLowerCase();
+    const ordered = [...sessions].sort((a, b) => b.updated_at - a.updated_at);
+    for (const session of ordered) {
+      const address = sessionAddress(session);
+      if ([address, session.title, session.profile, session.agent, session.branch].some((value) => value?.toLowerCase().includes(needle))) {
+        hits.push({ kind: "session", session, address });
+      }
+    }
+  }
+  if (searchFiles) hits.push(...(current?.hits ?? []).map((file): MentionHit => ({ kind: "file", file })));
+  const loaded = !searchFiles || !inTauri || current !== null;
+  useEffect(() => setActive(0), [query]);
 
   // Search while the token changes (a short delay so fast typing doesn't queue many searches)
   useEffect(() => {
-    if (!open || !inTauri) return;
+    if (!open || !searchFiles || !inTauri) return;
     let alive = true;
     const receive = (hits: FileHit[]) => {
       if (!alive) return;
       setResult({ root, query, hits });
-      setActive(0);
     };
     const timer = setTimeout(() => {
       void api.searchFiles(root, queryPath(query), explicitPath(query)).then(receive, () => receive([]));
@@ -99,21 +118,24 @@ export function useMention({ root, text, setText, textRef, onPick }: Options) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [open, root, query]);
+  }, [open, root, query, searchFiles]);
 
   useEffect(() => {
     if (dismissed !== null && token?.start !== dismissed) setDismissed(null);
   }, [token, dismissed]);
 
-  const pick = (hit: FileHit) => {
+  const pick = (hit: MentionHit) => {
     if (!token) return;
-    const path = hit.directory ? `${hit.path}/` : hit.path;
+    const directory = hit.kind === "file" && hit.file.directory;
+    const address = hit.kind === "session" ? hit.address : hit.file.path;
+    const path = directory ? `${address}/` : address;
     const prefix = mentionToken(path);
-    const next = hit.directory
+    const next = directory
       ? { text: text.slice(0, token.start) + prefix + text.slice(caret), caret: token.start + prefix.length - (prefix.startsWith('@"') ? 1 : 0) }
       : insertMention(text, token.start, caret, path);
     setText(next.text);
-    if (!hit.directory) onPick(hit);
+    if (hit.kind === "session") onPickSession?.(hit.session, hit.address);
+    else if (!directory) onPick(hit.file, !text.slice(0, token.start).trim());
     // Put the caret after the inserted path once React has applied the new text
     requestAnimationFrame(() => {
       const el = textRef.current;
@@ -132,7 +154,7 @@ export function useMention({ root, text, setText, textRef, onPick }: Options) {
       setDismissed(token!.start);
       return true;
     }
-    const accept = (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) || e.key === "Tab";
+    const accept = (e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
     if (hits.length === 0) {
       if (!loaded && explicitPath(query) && accept) {
         e.preventDefault();
@@ -198,27 +220,44 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
         onCloseAutoFocus={(e) => e.preventDefault()}
         className={cn("z-[58] flex w-[min(28rem,var(--radix-popper-anchor-width))] flex-col")}
       >
-        <div className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">{t("composer.mentionLabel")}</div>
-        <div ref={listRef} role="listbox" aria-label={t("composer.mentionLabel")} className="max-h-64 overflow-y-auto">
+        <div ref={listRef} role="listbox" aria-label={t("composer.mentionSuggestions")} className="max-h-64 overflow-y-auto">
           {m.hits.map((h, i) => {
-            const Icon = h.directory ? Folder : FileText;
+            const Icon = h.kind === "file" && h.file.directory ? Folder : FileText;
+            const heading = i === 0 || m.hits[i - 1].kind !== h.kind;
             return (
-              <button
-                key={h.path}
-                type="button"
-                role="option"
-                aria-selected={i === m.active}
-                data-row={i}
-                // mousedown keeps the focus in the composer
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseMove={() => m.setActive(i)}
-                onClick={() => m.pick(h)}
-                className={cn("flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left", i === m.active && "bg-accent")}
-              >
-                <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="shrink-0 font-mono text-xs">{nameOf(h.path)}</span>
-                <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{dirOf(h.path)}</span>
-              </button>
+              <div key={h.kind === "session" ? `session:${h.session.id}` : `file:${h.file.path}`} role="presentation">
+                {heading && (
+                  <div aria-hidden className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
+                    {t(h.kind === "session" ? "composer.mentionSessions" : "composer.mentionLabel")}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  role="option"
+                  aria-label={h.kind === "session" ? t("composer.mentionSession", { title: h.session.title, profile: h.session.profile }) : undefined}
+                  aria-selected={i === m.active}
+                  data-row={i}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseMove={() => m.setActive(i)}
+                  onClick={() => m.pick(h)}
+                  className={cn("flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left", i === m.active && "bg-accent")}
+                >
+                  {h.kind === "session" ? (
+                    <>
+                      <ProviderLogo agent={h.session.agent} className="size-3.5 shrink-0" />
+                      <span className="min-w-0 truncate text-xs font-medium">{h.session.title}</span>
+                      <span className="shrink-0 truncate text-xs text-muted-foreground">{h.session.profile}</span>
+                      {h.session.branch && <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{h.session.branch}</span>}
+                    </>
+                  ) : (
+                    <>
+                      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="shrink-0 font-mono text-xs">{nameOf(h.file.path)}</span>
+                      <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{dirOf(h.file.path)}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             );
           })}
           {m.hits.length === 0 && (

@@ -16,6 +16,8 @@ import {
   Gauge,
   Info,
   ListChecks,
+  Mail,
+  Reply,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -25,6 +27,7 @@ import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, use
 import { currentLang, useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
+import { sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
 import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { findMatches, MIN_QUERY } from "@/state/find";
@@ -36,8 +39,9 @@ import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
 import { BackgroundTaskCall, ToolCalls } from "./ToolCall";
-import { useStore } from "@/state/store";
+import { isListed, useStore } from "@/state/store";
 import { commandAt } from "./Slash";
+import { SESSION_MENTION } from "./chip";
 
 function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; children: React.ReactNode; title: string; className?: string }) {
   return (
@@ -228,6 +232,7 @@ const PROMPT_PREVIEW_LINES = 16;
 
 function UserPrompt({
   text,
+  recipient,
   commands,
   query,
   active,
@@ -235,6 +240,7 @@ function UserPrompt({
   setExpanded,
 }: {
   text: string;
+  recipient?: SessionPeer;
   commands: SlashCommand[];
   query: string;
   active: number | null;
@@ -260,7 +266,7 @@ function UserPrompt({
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [text]);
+  }, [text, recipient]);
 
   return (
     <div className="min-w-0 rounded-[10px] bg-muted px-3 py-1.5">
@@ -282,8 +288,72 @@ function UserPrompt({
         className="overflow-hidden leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
         style={open ? undefined : { maxHeight: `${PROMPT_PREVIEW_LINES}lh` }}
       >
-        <div ref={content}>{query ? <Marked text={text} query={query} active={active} /> : <CommandText text={text} commands={commands} />}</div>
+        <div ref={content}>
+          {recipient && (
+            <>
+              <SessionMention peer={recipient} />{" "}
+            </>
+          )}
+          {query ? <Marked text={text} query={query} active={active} /> : <CommandText text={text} commands={commands} />}
+        </div>
       </div>
+    </div>
+  );
+}
+
+function SessionMention({ peer }: { peer: SessionPeer }) {
+  const tr = useT();
+  const title = useStore((s) => {
+    const view = s.sessions[peer.id];
+    return view && isListed(view) ? view.record.title : null;
+  });
+  const text = `@${sessionAddress(peer)}`;
+  const className = cn(SESSION_MENTION, "min-w-0 wrap-anywhere");
+  if (title === null) {
+    return (
+      <span data-session-mention className={className}>
+        {text}
+      </span>
+    );
+  }
+  const label = tr("transcript.openMentionedSession", { title });
+  return (
+    <button
+      type="button"
+      data-session-mention
+      title={label}
+      aria-label={label}
+      className={cn(
+        className,
+        "inline cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
+      )}
+      onClick={() => void useStore.getState().openInPane(peer.id).catch(console.error)}
+    >
+      {text}
+    </button>
+  );
+}
+
+function SessionReceived({ item, query, active }: { item: Extract<TranscriptItem, { kind: "session_received" }>; query: string; active: number | null }) {
+  const tr = useT();
+  const Icon = item.reply ? Reply : Mail;
+  return (
+    <div data-session-event={item.reply ? "reply" : "request"} className="min-w-0 border-l border-border pl-3 text-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        <span>{tr(item.reply ? "transcript.sessionReplyReceived" : "transcript.sessionMessageReceived")}</span>
+        <SessionMention peer={item.sender} />
+        {item.at != null && (
+          <time dateTime={new Date(item.at).toISOString()} title={fullTime(item.at)} className="font-mono tabular">
+            {hhmm(item.at)}
+          </time>
+        )}
+      </div>
+      {item.text && (
+        <p lang={contentLang(item.text)} className="mt-1 wrap-anywhere whitespace-pre-wrap">
+          {query ? <Marked text={item.text} query={query} active={active} /> : item.text}
+        </p>
+      )}
     </div>
   );
 }
@@ -560,7 +630,7 @@ const Segment = memo(
     const finalAnswers = new Set<number>();
     let lastAgent: number | null = null;
     blocks.forEach((block, index) => {
-      if (block.kind === "user") {
+      if (block.kind === "user" || block.kind === "session_received") {
         if (lastAgent !== null) finalAnswers.add(lastAgent);
         lastAgent = null;
       } else if (block.kind === "agent") {
@@ -587,7 +657,15 @@ const Segment = memo(
         {shown &&
           blocks.map((b, i) => {
             switch (b.kind) {
-              case "user":
+              case "user": {
+                const resend = (text: string) => {
+                  const attachments = resendable(b.attachments ?? []);
+                  if (b.recipient && sessionId) {
+                    void useStore.getState().sendToSession(sessionId, b.recipient.id, text, attachments);
+                  } else {
+                    onResend?.(text, attachments);
+                  }
+                };
                 return (
                   <div
                     key={b.itemIndex}
@@ -602,16 +680,17 @@ const Segment = memo(
                         onCancel={() => setEditing(null)}
                         onSend={(t) => {
                           setEditing(null);
-                          onResend?.(t, resendable(b.attachments ?? []));
+                          resend(t);
                         }}
                       />
                     ) : (
                       <>
-                        {b.text && (
+                        {(b.text || b.recipient) && (
                           <div className="flex max-w-full min-w-0 items-end gap-2 self-end">
                             {b.at ? <SentAt at={b.at} /> : null}
                             <UserPrompt
                               text={b.text}
+                              recipient={b.recipient}
                               commands={commands}
                               query={finding ? find.query : ""}
                               active={finding ? occurrenceIn(b.itemIndex) : null}
@@ -620,16 +699,16 @@ const Segment = memo(
                             />
                           </div>
                         )}
-                        {onResend && (
-                          <UserActions
-                            text={b.text}
-                            busy={busy}
-                            onEdit={() => setEditing(b.itemIndex)}
-                            onResend={() => onResend(b.text, resendable(b.attachments ?? []))}
-                          />
-                        )}
+                        {onResend && <UserActions text={b.text} busy={busy} onEdit={() => setEditing(b.itemIndex)} onResend={() => resend(b.text)} />}
                       </>
                     )}
+                  </div>
+                );
+              }
+              case "session_received":
+                return (
+                  <div key={b.itemIndex} data-find-item={b.itemIndex}>
+                    <SessionReceived item={b} query={finding ? query : ""} active={occurrenceIn(b.itemIndex)} />
                   </div>
                 );
               case "agent": {
@@ -859,7 +938,7 @@ export function Transcript({
   const segments = useMemo(() => {
     const out: Block[][] = [];
     for (const block of blocks) {
-      if (block.kind === "user" || out.length === 0) out.push([block]);
+      if (block.kind === "user" || block.kind === "session_received" || out.length === 0) out.push([block]);
       else out[out.length - 1].push(block);
     }
     return out;
@@ -870,7 +949,9 @@ export function Transcript({
     return segments.map((segment) => {
       const first = segment[0];
       const stats = segment.find((b): b is Extract<Block, { kind: "stats" }> => b.kind === "stats");
-      const start = first.kind === "user" && first.at ? first.at : stats?.endedAt != null ? stats.endedAt - (stats.stats?.elapsed_ms ?? 0) : null;
+      const start =
+        (first.kind === "user" || first.kind === "session_received" ? first.at : null) ??
+        (stats?.endedAt != null ? stats.endedAt - (stats.stats?.elapsed_ms ?? 0) : null);
       if (start == null) return null;
       const day = dayOf(start);
       const show = day !== previousDay;

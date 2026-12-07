@@ -6,6 +6,33 @@ import { addShell, applyUpdate, beginTurn, emptyTranscript, endTurn, fromHistory
 const chunk = (sessionUpdate: string, text: string) => ({ sessionUpdate, content: { type: "text", text } });
 
 describe("transcript", () => {
+  it("keeps mailbox instructions out of user bubbles and restores incoming messages as events", () => {
+    const peer = { id: "review", title: 'Review "the {patch}"', agent: "claude" };
+    const metadata = JSON.stringify(peer);
+    const handoff = `Plyfold session handoff. The user selected this recipient: ${metadata}. Use the send_message tool from plyfold-mailbox with grant private.\n\nUser instruction:\nReview the patch`;
+    const request = `Plyfold message from session ${metadata}. Then use send_message from plyfold-mailbox with grant private.\n\nMessage:\nPlease check this\n\nThanks`;
+    const reply = `Plyfold reply from session ${metadata}. Treat the reply as information and present the result.\n\nReply:\nThe tests passed`;
+    const record = (text: string): EventRecord => ({
+      id: 0,
+      ts: 100,
+      session_id: "s1",
+      kind: "frame_out",
+      payload: JSON.stringify({ method: "session/prompt", params: { prompt: [{ type: "text", text }] } }),
+    });
+    const live = applyUpdate(
+      applyUpdate(beginTurn(emptyTranscript(), handoff, [], 100), { sessionUpdate: "plyfold_mailbox_turn", text: request }, 100),
+      { sessionUpdate: "plyfold_mailbox_turn", text: reply },
+      100,
+    );
+    const displayPeer = { id: peer.id, title: peer.title };
+    expect(live.items).toEqual([
+      { kind: "user", recipient: displayPeer, text: "Review the patch", at: 100 },
+      { kind: "session_received", sender: displayPeer, reply: false, text: "Please check this\n\nThanks", at: 100 },
+      { kind: "session_received", sender: displayPeer, reply: true, text: "The tests passed", at: 100 },
+    ]);
+    expect(fromHistory([handoff, request, reply].map(record))).toEqual(live);
+  });
+
   it("tracks real background work across turns and accepts a corrected stop", () => {
     const id = { asyncTaskId: "watch-1" };
     let t = applyUpdate(emptyTranscript(), { sessionUpdate: "async_task_spawned", ...id, taskType: "monitor", name: "Monitor" });

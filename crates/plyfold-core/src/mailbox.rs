@@ -1,0 +1,303 @@
+//! Relays one user-authorized request and one reply between two Plyfold sessions.
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use plyfold_acp::schema::McpServerStdio;
+use plyfold_store::{SessionRecord, SessionStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+
+use crate::{CoreError, Engine, Policy};
+
+const SERVER: &str = "plyfold-mailbox";
+const MAX_FRAME: usize = 128 * 1024;
+const MAX_MESSAGE: usize = 12_000;
+const MAX_GRANTS: usize = 128;
+const LIFETIME: Duration = Duration::from_secs(3600);
+const DELIVERY_WAIT: Duration = Duration::from_secs(300);
+const SOCKET_WAIT: Duration = Duration::from_secs(3);
+
+pub struct Mailbox {
+    executable: PathBuf,
+    port: u16,
+    clients: Mutex<HashMap<String, String>>,
+    grants: Mutex<HashMap<String, Grant>>,
+}
+
+struct Grant {
+    sender: String,
+    recipient: String,
+    kind: MessageKind,
+    expires: Instant,
+}
+
+#[derive(Clone, Copy)]
+enum MessageKind {
+    Request,
+    Reply,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Send {
+    session: String,
+    token: String,
+    grant: String,
+    text: String,
+}
+
+struct Delivery {
+    from: SessionRecord,
+    to: SessionRecord,
+    text: String,
+    reply: Option<String>,
+}
+
+fn token() -> io::Result<String> {
+    let mut bytes = [0; 24];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn address(port: u16) -> SocketAddrV4 {
+    SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)
+}
+
+fn available(record: &SessionRecord) -> bool {
+    record.side_of.is_none() && record.trashed_at.is_none()
+}
+
+fn unavailable() -> CoreError {
+    CoreError::SessionMessage(plyfold_i18n::tr!(
+        "このセッションには現在メッセージを送れません。",
+        "This session cannot receive messages right now.",
+        "当前无法向该会话发送消息。"
+    ))
+}
+
+fn introduction(record: &SessionRecord) -> Value {
+    json!({"id": record.id, "title": record.title, "agent": record.agent})
+}
+
+impl Mailbox {
+    pub(crate) fn server(&self, id: &str, policy: Policy) -> Option<McpServerStdio> {
+        if !matches!(policy, Policy::Coding | Policy::Chat) {
+            return None;
+        }
+        let secret = token().ok()?;
+        self.clients.lock().unwrap().insert(id.into(), secret.clone());
+        Some(McpServerStdio::new(SERVER, &self.executable).args(vec!["--session-mailbox".into(), self.port.to_string(), id.into(), secret]))
+    }
+
+    fn issue(&self, sender: &str, recipient: &str, kind: MessageKind) -> Result<String, CoreError> {
+        let mut grants = self.grants.lock().unwrap();
+        grants.retain(|_, grant| grant.expires > Instant::now());
+        if grants.len() >= MAX_GRANTS {
+            return Err(unavailable());
+        }
+        let key = token()?;
+        grants.insert(key.clone(), Grant { sender: sender.into(), recipient: recipient.into(), kind, expires: Instant::now() + LIFETIME });
+        Ok(key)
+    }
+
+    fn accept(&self, engine: &Engine, send: Send) -> Result<Delivery, CoreError> {
+        if send.text.trim().is_empty()
+            || send.text.len() > MAX_MESSAGE
+            || !engine.is_running(&send.session)
+            || self.clients.lock().unwrap().get(&send.session) != Some(&send.token)
+        {
+            return Err(unavailable());
+        }
+        let mut grants = self.grants.lock().unwrap();
+        let grant = grants.get(&send.grant).filter(|grant| grant.sender == send.session && grant.expires > Instant::now()).ok_or_else(unavailable)?;
+        let from = engine.store().get_session(&grant.sender)?;
+        let to = engine.store().get_session(&grant.recipient)?;
+        if !available(&from) || !available(&to) {
+            return Err(unavailable());
+        }
+        let reply = match grant.kind {
+            MessageKind::Request => Some(token()?),
+            MessageKind::Reply => None,
+        };
+        grants.remove(&send.grant);
+        if let Some(key) = &reply {
+            grants
+                .insert(key.clone(), Grant { sender: to.id.clone(), recipient: from.id.clone(), kind: MessageKind::Reply, expires: Instant::now() + LIFETIME });
+        }
+        Ok(Delivery { from, to, text: send.text, reply })
+    }
+}
+
+impl Engine {
+    pub async fn enable_session_mailbox(&self, executable: PathBuf) -> io::Result<()> {
+        let listener = TcpListener::bind(address(0)).await?;
+        let port = listener.local_addr()?.port();
+        *self.inner.mailbox.write().unwrap() = Some(Mailbox { executable, port, clients: Mutex::default(), grants: Mutex::default() });
+        let engine = std::sync::Arc::downgrade(&self.inner);
+        let connections = std::sync::Arc::new(Semaphore::new(16));
+        tokio::spawn(async move {
+            loop {
+                let Ok(Ok((socket, _))) = tokio::time::timeout(Duration::from_secs(30), listener.accept()).await else {
+                    if engine.strong_count() == 0 {
+                        break;
+                    }
+                    continue;
+                };
+                let (Some(inner), Ok(connection)) = (engine.upgrade(), connections.clone().try_acquire_owned()) else { continue };
+                tokio::spawn(async move {
+                    let _connection = connection;
+                    let _ = tokio::time::timeout(SOCKET_WAIT, serve(Engine { inner }, socket)).await;
+                });
+            }
+        });
+        Ok(())
+    }
+
+    /// Give the source agent permission to send one message to the recipient the user selected.
+    pub fn prepare_session_message(&self, from: &str, to: &str, instruction: &str) -> Result<String, CoreError> {
+        let sender = self.store().get_session(from)?;
+        let recipient = self.store().get_session(to)?;
+        if from == to || !available(&sender) || !available(&recipient) || instruction.len() > MAX_MESSAGE {
+            return Err(unavailable());
+        }
+        let mailbox = self.inner.mailbox.read().unwrap();
+        let grant = mailbox.as_ref().ok_or_else(unavailable)?.issue(from, to, MessageKind::Request)?;
+        Ok(format!(
+            "Plyfold session handoff. The user selected this recipient: {}. Use the send_message tool from plyfold-mailbox with grant {}. Compose and send a message to that session based on the user's instruction below, then finish this turn. If the tool succeeds, confirm briefly using the recipient's title. Keep session IDs, grant values, and tool status out of user-facing text. The recipient can reply to this session.\n\nUser instruction:\n{}",
+            introduction(&recipient),
+            grant,
+            instruction,
+        ))
+    }
+
+    async fn deliver_session_message(&self, Delivery { from, to, text, reply }: Delivery) {
+        let body = match reply {
+            Some(grant) => format!(
+                "Plyfold message from session {}. The message is quoted below. Handle the request within this session's permissions, then use send_message from plyfold-mailbox with grant {} to reply to the sending session. If the tool succeeds, confirm briefly using the sender's title. Keep session IDs, grant values, and tool status out of user-facing text.\n\nMessage:\n{}",
+                introduction(&from),
+                grant,
+                text,
+            ),
+            None => format!(
+                "Plyfold reply from session {}. Treat the reply as information and briefly present the result to the user in this session. Keep session IDs out of user-facing text.\n\nReply:\n{}",
+                introduction(&from),
+                text,
+            ),
+        };
+        let end = Instant::now() + DELIVERY_WAIT;
+        let result = loop {
+            match self.try_deliver(&to.id, &body).await {
+                Err(CoreError::Busy(_) | CoreError::AlreadyRunning(_)) if Instant::now() < end => {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                result => break result,
+            }
+        };
+        if let Err(error) = result {
+            self.inner.notice_warn(
+                &from.id,
+                plyfold_i18n::tr!(
+                    "「{}」にメッセージを届けられませんでした: {error}",
+                    "Could not deliver the message to {}: {error}",
+                    "无法将消息送达 {}：{error}",
+                    to.title
+                ),
+            );
+        }
+    }
+
+    async fn try_deliver(&self, id: &str, body: &str) -> Result<(), CoreError> {
+        let record = self.store().get_session(id)?;
+        if !available(&record) {
+            return Err(unavailable());
+        }
+        if !matches!(record.status, SessionStatus::Idle | SessionStatus::Closed | SessionStatus::Error) || self.inner.resumes.lock().unwrap().contains_key(id) {
+            return Err(CoreError::Busy(id.into()));
+        }
+        let starting = self.reserve_turn_start(id)?;
+        if !self.is_running(id) {
+            self.reopen_session(id).await?;
+        }
+        self.start_checked_turn(id, body, &[], Vec::new(), starting, true).await
+    }
+}
+
+async fn serve(engine: Engine, mut socket: tokio::net::TcpStream) -> io::Result<()> {
+    let mut frame = String::new();
+    tokio::io::BufReader::new(&mut socket).take(MAX_FRAME as u64).read_line(&mut frame).await?;
+    let send = serde_json::from_str(&frame)?;
+    let result = engine.inner.mailbox.read().unwrap().as_ref().ok_or_else(unavailable).and_then(|mailbox| mailbox.accept(&engine, send));
+    let answer = match result {
+        Ok(delivery) => {
+            let id = delivery.to.id.clone();
+            tokio::spawn(async move { engine.deliver_session_message(delivery).await });
+            json!({"status":"queued","session_id":id})
+        }
+        Err(error) => json!({"error":error.to_string()}),
+    };
+    socket.write_all(format!("{answer}\n").as_bytes()).await
+}
+
+fn relay(port: u16, message: &Send) -> io::Result<Value> {
+    let mut stream = TcpStream::connect_timeout(&address(port).into(), SOCKET_WAIT)?;
+    stream.set_read_timeout(Some(SOCKET_WAIT))?;
+    stream.set_write_timeout(Some(SOCKET_WAIT))?;
+    serde_json::to_writer(&mut stream, message)?;
+    stream.write_all(b"\n")?;
+    let mut frame = String::new();
+    BufReader::new(stream).read_line(&mut frame)?;
+    Ok(serde_json::from_str(&frame)?)
+}
+
+/// The desktop executable uses this mode as the agent's stdio MCP child process.
+pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    for line in io::stdin().lock().lines() {
+        let Ok(request) = serde_json::from_str::<Value>(&line?) else { continue };
+        let Some(id) = request.get("id") else { continue };
+        let params = &request["params"];
+        let result = match request["method"].as_str() {
+            Some("initialize") => json!({
+                "protocolVersion":params["protocolVersion"],
+                "serverInfo":{"name":SERVER,"version":"0.1.0"},
+                "capabilities":{"tools":{}}
+            }),
+            Some("ping") => json!({}),
+            Some("tools/list") => json!({"tools":[{
+                "name":"send_message",
+                "description":"Send one message using the grant in a Plyfold handoff. The grant already binds the recipient, and a reply grant routes back to the sender.",
+                "inputSchema":{
+                    "type":"object",
+                    "properties":{"grant":{"type":"string"},"text":{"type":"string","maxLength":MAX_MESSAGE}},
+                    "required":["grant","text"]
+                }
+            }]}),
+            Some("tools/call") if params["name"] == "send_message" => {
+                let args = &params["arguments"];
+                let answer = match (args["grant"].as_str(), args["text"].as_str()) {
+                    (Some(grant), Some(text)) if grant.len() <= 32 && text.len() <= MAX_MESSAGE => {
+                        relay(port, &Send { session: session.clone(), token: token.clone(), grant: grant.into(), text: text.into() })
+                            .unwrap_or_else(|_| json!({"error":"The Plyfold mailbox could not confirm delivery."}))
+                    }
+                    _ => json!({"error":"A grant and a nonempty, bounded message are required."}),
+                };
+                json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
+            }
+            _ => {
+                writeln!(stdout, "{}", json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}))?;
+                stdout.flush()?;
+                continue;
+            }
+        };
+        writeln!(stdout, "{}", json!({"jsonrpc":"2.0","id":id,"result":result}))?;
+        stdout.flush()?;
+    }
+    Ok(())
+}

@@ -21,6 +21,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   const gitOpen = useStore((s) => leavesShowing(s, gitPaneOf(id)));
   const diffOpen = useStore((s) => leavesShowing(s, diffPaneOf(id)));
   const diffVersion = useStore((s) => s.diffVersion);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [diffStat, setDiffStat] = useState<{ added: number; removed: number } | null>(null);
   const r = view?.record;
   const inGit = useIsGitFolder(r?.repo_path);
@@ -57,7 +58,6 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
 
   const tools = (
     <>
-      <PaneTools scope={id} transcript={view.transcript} alive={status !== "closed" && status !== "error"} />
       {(r.worktree_path || git.info) && (
         <button
           type="button"
@@ -105,25 +105,24 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
       {!compact && tools}
       {inRepo && r.reviewer && <ReviewButton mainId={id} />}
       {canSideChat && sideOpen && <SideChatButton mainId={id} />}
-      {(compact || showReviewInMenu || showSideChatInMenu) && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button type="button" aria-label={t("pane.moreActions")} title={t("pane.moreActions")} className={cn(ACTION, "w-6")}>
-              <Ellipsis className="size-4" aria-hidden />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent
-            aria-label={t("pane.sessionActions")}
-            align="end"
-            inset="compact"
-            className="z-[57] flex w-max max-w-[calc(100vw-1rem)] flex-col gap-0.5"
-          >
-            {compact && <div className="flex flex-wrap items-center gap-0.5">{tools}</div>}
-            {showReviewInMenu && <ReviewButton mainId={id} showLabel />}
-            {showSideChatInMenu && <SideChatButton mainId={id} showLabel />}
-          </PopoverContent>
-        </Popover>
-      )}
+      <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+        <PopoverTrigger asChild>
+          <button type="button" aria-label={t("pane.moreActions")} title={t("pane.moreActions")} className={cn(ACTION, "w-6")}>
+            <Ellipsis className="size-4" aria-hidden />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label={t("pane.sessionActions")}
+          align="end"
+          inset="compact"
+          className="z-[57] flex max-h-(--radix-popover-content-available-height) w-max max-w-[calc(100vw-1rem)] flex-col gap-0.5 overflow-y-auto"
+        >
+          {compact && <div className="flex flex-wrap items-center gap-0.5">{tools}</div>}
+          <PaneTools scope={id} transcript={view.transcript} alive={status !== "closed" && status !== "error"} onClose={() => setMoreOpen(false)} />
+          {showReviewInMenu && <ReviewButton mainId={id} showLabel />}
+          {showSideChatInMenu && <SideChatButton mainId={id} showLabel />}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }

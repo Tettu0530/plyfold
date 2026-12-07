@@ -5,11 +5,11 @@ import { useEffect, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { money, tokens } from "@/lib/format";
-import type { ApprovalMode, Category, ConfigOption, SessionInfo, SlashCommand } from "@/lib/types";
+import type { ApprovalMode, Category, ConfigOption, SessionInfo, SessionRecord, SlashCommand } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isDangerMode, ModeIcon, modeLabel } from "../icons";
 import { Keys } from "../Keys";
-import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
+import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP, SESSION_MENTION } from "./chip";
 import type { Attached } from "@/lib/attachments";
 import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, removeMention, useMention } from "./Mention";
@@ -17,6 +17,7 @@ import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useStore, type Queued } from "@/state/store";
+import { addressRange, mailboxPrompt, sessionAddress } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
 
@@ -244,64 +245,77 @@ function QueueList({
             <span className="font-mono tabular">{items.length}</span>
           </div>
 
-          {items.map((q) => (
-            <div
-              key={q.key}
+          {items.map((q) => {
+            const handoff = q.ownTurn ? mailboxPrompt(q.text) : null;
+            const body = handoff?.text ?? q.text;
+            return (
+              <div
+                key={q.key}
 
-              className={cn("flex flex-col gap-2 rounded-lg border bg-background px-3 py-2", q.editing && "outline outline-ring")}
-            >
-              <div className="flex items-start gap-2">
-                <CornerDownRight className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                {q.editing ? (
-                  <QueueEdit initial={q.text} onSave={(text) => saveQueued(scope, q.key, text)} onCancel={() => editQueued(scope, q.key, false)} />
-                ) : (
-                  <span
-                    className="line-clamp-4 min-w-0 grow cursor-text leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
-                    title={t("composer.editQueued")}
-                    onDoubleClick={() => editQueued(scope, q.key, true)}
-                  >
-                    {q.text || q.attachments.map((a) => a.preview.name).join(" ")}
-                  </span>
-                )}
-              </div>
-              {!q.editing && (
-                <div className="flex items-center gap-1 text-xs">
-                  {q.attachments.length > 0 && (
-                    <span className="mr-1 flex items-center gap-1 text-muted-foreground">
-                      <Paperclip className="size-3" aria-hidden />
-                      {t("composer.attachmentsCount", { count: q.attachments.length })}
+                className={cn("flex flex-col gap-2 rounded-lg border bg-background px-3 py-2", q.editing && "outline outline-ring")}
+              >
+                <div className="flex items-start gap-2">
+                  <CornerDownRight className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  {q.editing ? (
+                    <QueueEdit
+                      initial={body}
+                      onSave={(text) => saveQueued(scope, q.key, (handoff?.header ?? "") + text)}
+                      onCancel={() => editQueued(scope, q.key, false)}
+                    />
+                  ) : (
+                    <span
+                      className="line-clamp-4 min-w-0 grow cursor-text leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
+                      title={t("composer.editQueued")}
+                      onDoubleClick={() => editQueued(scope, q.key, true)}
+                    >
+                      {handoff && (
+                        <>
+                          <span className={SESSION_MENTION}>@{sessionAddress(handoff.peer)}</span>{" "}
+                        </>
+                      )}
+                      {body || q.attachments.map((a) => a.preview.name).join(" ")}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onSendNow(q.key)}
-                    disabled={q.now}
-                    title={busy ? t("composer.sendNowInterruptHint") : undefined}
-                    className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-foreground hover:bg-accent disabled:opacity-50"
-                  >
-                    <ArrowUp className="size-3" aria-hidden />
-                    {busy ? t("composer.sendNowInterrupt") : t("composer.sendNow")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => editQueued(scope, q.key, true)}
-                    className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  >
-                    <Pencil className="size-3" aria-hidden />
-                    {t("composer.editQueued")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onRemove(q.key)}
-                    className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  >
-                    <X className="size-3" aria-hidden />
-                    {t("composer.removeFromQueue")}
-                  </button>
                 </div>
-              )}
-            </div>
-          ))}
+                {!q.editing && (
+                  <div className="flex items-center gap-1 text-xs">
+                    {q.attachments.length > 0 && (
+                      <span className="mr-1 flex items-center gap-1 text-muted-foreground">
+                        <Paperclip className="size-3" aria-hidden />
+                        {t("composer.attachmentsCount", { count: q.attachments.length })}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSendNow(q.key)}
+                      disabled={q.now}
+                      title={busy ? t("composer.sendNowInterruptHint") : undefined}
+                      className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-foreground hover:bg-accent disabled:opacity-50"
+                    >
+                      <ArrowUp className="size-3" aria-hidden />
+                      {busy ? t("composer.sendNowInterrupt") : t("composer.sendNow")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => editQueued(scope, q.key, true)}
+                      className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <Pencil className="size-3" aria-hidden />
+                      {t("composer.editQueued")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemove(q.key)}
+                      className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <X className="size-3" aria-hidden />
+                      {t("composer.removeFromQueue")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     )
@@ -356,12 +370,14 @@ function CommandLayer({
   head,
   ghost,
   textRef,
+  recipient,
 }: {
   text: string;
   /** How many leading characters are drawn in the command colour */
   head: number;
   ghost: string | null;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
+  recipient: { start: number; end: number } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Follow the textarea's scroll when it is taller than its box
@@ -370,8 +386,20 @@ function CommandLayer({
   });
   return (
     <div ref={ref} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden", COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP)}>
-      <span className="text-command">{text.slice(0, head)}</span>
-      {text.slice(head)}
+      {recipient ? (
+        <>
+          {text.slice(0, recipient.start)}
+          <span data-session-mention className={SESSION_MENTION}>
+            {text.slice(recipient.start, recipient.end)}
+          </span>
+          {text.slice(recipient.end)}
+        </>
+      ) : (
+        <>
+          <span className="text-command">{text.slice(0, head)}</span>
+          {text.slice(head)}
+        </>
+      )}
       {ghost && <span className="text-muted-foreground">{ghost}</span>}
     </div>
   );
@@ -385,6 +413,8 @@ export function Composer({
   busy = false,
   placeholder,
   onSend,
+  sessionRecipients,
+  onSendToSession,
   onSet,
   onStop,
   queue = [],
@@ -407,6 +437,8 @@ export function Composer({
   busy?: boolean;
   placeholder: string;
   onSend: (text: string, attachments: Attached[]) => void;
+  sessionRecipients?: readonly SessionRecord[];
+  onSendToSession?: (sessionId: string, text: string, attachments: Attached[]) => Promise<string | null>;
   onSet: (c: Category, v: string) => void;
   onStop?: () => void;
   queue?: Queued[];
@@ -429,15 +461,42 @@ export function Composer({
 }) {
   const t = useT();
   const [text, setText] = useState("");
+  const [recipient, setRecipient] = useState<{ id: string; address: string } | null>(null);
+  const [recipientError, setRecipientError] = useState<string | null>(null);
+  const [sendingToSession, setSendingToSession] = useState(false);
+  const range = recipient ? addressRange(text, recipient.address) : null;
+  const updateText = (value: string) => {
+    setText(value);
+    if (recipient && !addressRange(value, recipient.address)) setRecipient(null);
+    setRecipientError(null);
+  };
   // Shell mode: typing "!" into an empty input turns it into a command line. The "!" itself is not kept
   const [shell, setShell] = useState(false);
   const shellMode = shell && !!onShell;
   // A chip added with @ and its "@path" in the text are kept together: removing either removes the other
-  const att = useAttachments({ scope: scope, onMentionRemoved: (path) => setText((cur) => removeMention(cur, path)) });
+  const att = useAttachments({
+    scope,
+    onMentionRemoved: (path) =>
+      setText((cur) => {
+        const address = recipient ? addressRange(cur, recipient.address) : null;
+        return address ? cur.slice(0, address.end) + removeMention(cur.slice(address.end), path) : removeMention(cur, path);
+      }),
+  });
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const steer = useStore((s) => s.settings.steer_while_working !== false) && !!info?.supports_steering;
   const textRef = useAutoGrow(text);
-  const mention = useMention({ root, text: shellMode ? "" : text, setText, textRef, onPick: (h) => att.addMention(h.abs, h.path) });
+  const mention = useMention({
+    root,
+    text: shellMode || sendingToSession ? "" : text,
+    setText: updateText,
+    textRef,
+    sessions: sessionRecipients,
+    onPick: (h, leading) => {
+      if (leading) setRecipient(null);
+      att.addMention(h.abs, h.path);
+    },
+    onPickSession: (session, address) => setRecipient({ id: session.id, address }),
+  });
   // "/" at the start lists the agent's slash commands
   const cmds = commands ?? info?.commands ?? [];
   const supportsCompaction = cmds.some((command) => command.name === "compact");
@@ -449,9 +508,9 @@ export function Composer({
   const head = command ? command.name.length + 1 : shellMode ? (/^\s*\S*/.exec(text)?.[0].length ?? 0) : 0;
   const ghost = shellMode ? null : ghostHint(text, slash.caret, cmds);
   useEffect(() => {
-    att.syncMentions(text);
+    att.syncMentions(range ? text.slice(range.end) : text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text]);
+  }, [text, range?.end]);
   // Text sent here from elsewhere (an answer from the side chat), or just a request for focus (empty text)
   const insert = useStore((s) => (s.composerInsert?.scope === scope ? s.composerInsert : null));
   useEffect(() => {
@@ -460,10 +519,11 @@ export function Composer({
     textRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
-  const canSend = !disabled && (shellMode ? !!text.trim() : !!text.trim() || att.items.length > 0);
+  const body = (range ? text.slice(range.end) : text).trim();
+  const canSend = !disabled && !sendingToSession && (shellMode ? !!body : !!body || att.items.length > 0);
   // Mid-turn with empty text, the send button becomes stop
   const stopMode = !shellMode && busy && !text.trim() && att.items.length === 0 && !!onStop;
-  const send = () => {
+  const send = async () => {
     if (!canSend) return;
     if (shellMode) {
       onShell?.(text.trim());
@@ -471,8 +531,22 @@ export function Composer({
       setShell(false);
       return;
     }
-    onSend(text.trim(), att.items);
-    setText("");
+    if (recipient && range && onSendToSession) {
+      setSendingToSession(true);
+      try {
+        const error = await onSendToSession(recipient.id, body, att.items);
+        if (error) {
+          setRecipientError(error);
+          return;
+        }
+      } catch {
+        setRecipientError(t("composer.sessionRecipientUnavailable"));
+        return;
+      } finally {
+        setSendingToSession(false);
+      }
+    } else onSend(body, att.items);
+    updateText("");
     att.clear();
   };
   const modes = noPickers || noMode ? [] : modeChoices(info);
@@ -496,6 +570,11 @@ export function Composer({
       />
       <MentionMenu m={mention} boxRef={att.boxRef} />
       <SlashMenu m={slash} boxRef={att.boxRef} />
+      {recipientError && (
+        <p role="alert" className="px-1 text-xs text-error">
+          {recipientError}
+        </p>
+      )}
       <AttachBox
         att={att}
         lead={
@@ -517,20 +596,21 @@ export function Composer({
         }
       >
         <div className="relative flex min-h-0 min-w-0 grow">
-          {(command || shellMode) && <CommandLayer text={text} head={head} ghost={command ? ghost : null} textRef={textRef} />}
+          {(command || shellMode || range) && <CommandLayer text={text} head={head} ghost={command ? ghost : null} textRef={textRef} recipient={range} />}
           <textarea
             ref={textRef}
             aria-label={t("composer.message")}
             rows={1}
             wrap="soft"
             value={text}
+            readOnly={sendingToSession}
             placeholder={shellMode ? t("composer.shellPlaceholder") : placeholder}
             onChange={(e) => {
               const value = e.target.value;
               if (onShell && !shell && text === "" && value.startsWith("!")) {
                 setShell(true);
                 setText(value.slice(1));
-              } else setText(value);
+              } else updateText(value);
               mention.syncCaret();
               slash.syncCaret();
             }}
@@ -547,7 +627,7 @@ export function Composer({
                 setShell(false);
               } else if (isSendKey(e, sendKey)) {
                 e.preventDefault();
-                send();
+                void send();
               } else if (e.key === "Escape" && busy && onStop && !isImeKey(e)) {
                 // While working, esc interrupts (same as Claude Code)
                 e.preventDefault();
@@ -570,7 +650,7 @@ export function Composer({
               COMPOSER_TEXT_METRICS,
               COMPOSER_TEXT_WRAP,
               // The layer behind draws the text while a command is recognised; the caret and selection stay here
-              (command || shellMode) && "text-transparent caret-foreground",
+              (command || shellMode || range) && "text-transparent caret-foreground",
             )}
           />
         </div>
@@ -581,13 +661,13 @@ export function Composer({
         ) : (
           <button
             type="button"
-            aria-label={busy ? t("composer.addToQueue") : t("composer.send")}
-            title={busy ? t(steer && !command ? "composer.addFollowupHint" : "composer.addToQueueHint") : undefined}
+            aria-label={busy && !range ? t("composer.addToQueue") : t("composer.send")}
+            title={busy && !range ? t(steer && !command ? "composer.addFollowupHint" : "composer.addToQueueHint") : undefined}
             disabled={!canSend}
-            onClick={send}
+            onClick={() => void send()}
             className={COMPOSER_PRIMARY_BUTTON}
           >
-            {busy ? <ListPlus className="size-3.5" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
+            {busy && !range ? <ListPlus className="size-3.5" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
           </button>
         )}
       </AttachBox>

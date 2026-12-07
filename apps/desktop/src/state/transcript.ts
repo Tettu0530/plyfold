@@ -1,6 +1,7 @@
 // Builds a session's conversation from engine events (or the saved log). Pure functions only
 
 import { previewsOfPrompt, type AttachmentPreview } from "@/lib/attachments";
+import { mailboxPrompt, type SessionPeer } from "@/lib/sessionAddress";
 import type { AcpUpdate, EventRecord, NoticeLevel, PermissionChoice, TurnStats } from "@/lib/types";
 
 export interface DiffPreview {
@@ -11,7 +12,8 @@ export interface DiffPreview {
 
 export type TranscriptItem =
   /** `at` is when it was sent (ms) */
-  | { kind: "user"; text: string; attachments?: AttachmentPreview[]; at?: number }
+  | { kind: "user"; text: string; attachments?: AttachmentPreview[]; at?: number; recipient?: SessionPeer }
+  | { kind: "session_received"; sender: SessionPeer; reply: boolean; text: string; at: number | null }
   | { kind: "agent"; text: string }
   | { kind: "thought"; text: string }
   | ToolCall
@@ -318,6 +320,8 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
   const replay = historyTools !== undefined;
   const kind = update.sessionUpdate;
   switch (kind) {
+    case "plyfold_mailbox_turn":
+      return typeof update.text === "string" ? beginTurn(t, update.text, [], now) : t;
     case "plyfold_prompt_injected":
       return addPromptBlocks(t, update.prompt, now, replay);
     case "user_message_chunk":
@@ -370,9 +374,17 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
 }
 
 function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPreview[], at: number | null, replay = false): Transcript {
+  const message = mailboxPrompt(prompt);
+  if (message && message.kind !== "handoff") {
+    return {
+      ...t,
+      items: appendItem(t.items, { kind: "session_received", sender: message.peer, reply: message.kind === "reply", text: message.text, at }, replay),
+    };
+  }
   const item: TranscriptItem = {
     kind: "user",
-    text: prompt,
+    text: message?.text ?? prompt,
+    ...(message ? { recipient: message.peer } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(at ? { at } : {}),
   };
