@@ -12,28 +12,37 @@ const ANCHOR = "app:browser";
 
 /** Local URLs printed in the sessions shown in panes, the focused pane's first */
 export function useFoundUrls(): string[] {
-  const sessions = useStore((s) => s.sessions);
   const panes = useStore((s) => s.panes);
   const layout = useStore((s) => s.layout);
   const focused = useStore((s) => s.panes[s.focusedPane]);
+  const toolsKey = useStore((s) =>
+    visibleSessions(s)
+      .map((id) => {
+        const v = id ? s.sessions[id] : undefined;
+        return v ? `${id}:${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
+      })
+      .join("|"),
+  );
   return useMemo(() => {
+    void toolsKey;
+    const sessions = useStore.getState().sessions;
     const ids = visibleSessions({ panes, layout }).filter((id): id is string => !!id && !!sessions[id]);
     ids.sort((a, b) => Number(b === focused) - Number(a === focused));
     return [...new Set(ids.flatMap((id) => previewUrls(sessions[id].transcript.items)))];
-  }, [sessions, panes, layout, focused]);
+  }, [toolsKey, panes, layout, focused]);
 }
 
 /** The ports given to the sessions shown in panes (the focused pane's first), with their titles */
 export function useSessionPorts(): { url: string; title: string }[] {
-  const sessions = useStore((s) => s.sessions);
+  const records = useStore((s) => s.records);
   const panes = useStore((s) => s.panes);
   const layout = useStore((s) => s.layout);
   const focused = useStore((s) => s.panes[s.focusedPane]);
   return useMemo(() => {
-    const ids = visibleSessions({ panes, layout }).filter((id): id is string => !!id && !!sessions[id]?.record.port);
+    const ids = visibleSessions({ panes, layout }).filter((id): id is string => !!id && !!records[id]?.port);
     ids.sort((a, b) => Number(b === focused) - Number(a === focused));
-    return ids.map((id) => ({ url: `http://localhost:${sessions[id].record.port}/`, title: sessions[id].record.title }));
-  }, [sessions, panes, layout, focused]);
+    return ids.map((id) => ({ url: `http://localhost:${records[id].port}/`, title: records[id].title }));
+  }, [records, panes, layout, focused]);
 }
 
 export function BrowserButton() {

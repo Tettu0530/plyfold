@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { backgroundShells, currentPlan, touchedFiles, type BackgroundShell, type ShellState } from "@/state/paneData";
 import { localUrls } from "@/lib/urls";
 import { filesPaneOf, leavesShowing, useStore } from "@/state/store";
-import { isBackgroundTaskOutcome, type Transcript } from "@/state/transcript";
+import { isBackgroundTaskOutcome } from "@/state/transcript";
 import { Spinner } from "../icons";
 
 const ACTION = "flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-xs hover:bg-accent";
@@ -133,35 +133,45 @@ const PLAN_ICON: Record<string, { Icon: typeof Check; className: string; spin?: 
   pending: { Icon: Circle, className: "text-muted-foreground" },
 };
 
-export function PaneTools({ scope, transcript, alive, onClose }: { scope: string; transcript: Transcript; alive: boolean; onClose: () => void }) {
+export function PaneTools({ scope, alive, onClose }: { scope: string; alive: boolean; onClose: () => void }) {
   const t = useT();
   const [section, setSection] = useState<"plan" | "shells" | null>(null);
-  const { items, backgroundTasks } = transcript;
-  const files = useMemo(() => touchedFiles(items), [items]);
-  const shells = useMemo(() => backgroundShells(items, alive), [items, alive]);
-  const plan = useMemo(() => currentPlan(items), [items]);
-  const taskIds = new Set(backgroundTasks.map((task) => task.id));
-  const toolCallIds = new Set(backgroundTasks.map((task) => task.toolCallId));
-  const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
-  const shellsByCall = new Map(shells.map((shell) => [shell.toolCallId, shell]));
-  const rows: { key: string; value: BackgroundRow }[] = [
-    ...backgroundTasks.map((task) => {
-      const shell = shellsById.get(task.id) ?? (task.toolCallId ? shellsByCall.get(task.toolCallId) : undefined);
-      return {
-        key: `task:${task.id}`,
-        value: {
-          id: task.id,
-          command: shell?.command || task.description || task.name || task.id,
-          output: [shell?.output, task.summary].filter(Boolean).join("\n"),
-          state: task.state === "completed" ? "done" : alive || isBackgroundTaskOutcome(task.state) ? task.state : "unknown",
-          monitor: task.type === "monitor",
-        } satisfies BackgroundRow,
-      };
-    }),
-    ...shells
-      .filter((shell) => !toolCallIds.has(shell.toolCallId) && (!shell.id || !taskIds.has(shell.id)))
-      .map((shell) => ({ key: `shell:${shell.toolCallId}`, value: shell })),
-  ];
+  const toolsKey = useStore((s) => {
+    const v = s.sessions[scope];
+    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
+  });
+  const { files, rows, plan } = useMemo(() => {
+    void toolsKey;
+    const transcript = useStore.getState().sessions[scope]?.transcript;
+    const items = transcript?.items ?? [];
+    const backgroundTasks = transcript?.backgroundTasks ?? [];
+    const files = touchedFiles(items);
+    const shells = backgroundShells(items, alive);
+    const plan = currentPlan(items);
+    const taskIds = new Set(backgroundTasks.map((task) => task.id));
+    const toolCallIds = new Set(backgroundTasks.map((task) => task.toolCallId));
+    const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
+    const shellsByCall = new Map(shells.map((shell) => [shell.toolCallId, shell]));
+    const rows: { key: string; value: BackgroundRow }[] = [
+      ...backgroundTasks.map((task) => {
+        const shell = shellsById.get(task.id) ?? (task.toolCallId ? shellsByCall.get(task.toolCallId) : undefined);
+        return {
+          key: `task:${task.id}`,
+          value: {
+            id: task.id,
+            command: shell?.command || task.description || task.name || task.id,
+            output: [shell?.output, task.summary].filter(Boolean).join("\n"),
+            state: task.state === "completed" ? "done" : alive || isBackgroundTaskOutcome(task.state) ? task.state : "unknown",
+            monitor: task.type === "monitor",
+          } satisfies BackgroundRow,
+        };
+      }),
+      ...shells
+        .filter((shell) => !toolCallIds.has(shell.toolCallId) && (!shell.id || !taskIds.has(shell.id)))
+        .map((shell) => ({ key: `shell:${shell.toolCallId}`, value: shell })),
+    ];
+    return { files, rows, plan };
+  }, [scope, toolsKey, alive]);
   const running = rows.filter(({ value }) => value.state === "running").length;
   const done = plan.filter((e) => e.status === "completed").length;
 

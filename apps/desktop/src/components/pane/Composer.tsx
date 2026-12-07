@@ -1,6 +1,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ArrowUp, CornerDownRight, Hand, ListOrdered, ListPlus, Minimize2, Paperclip, Pencil, Repeat, Square, Terminal, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
@@ -108,7 +108,7 @@ function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: Session
 }
 
 /** Right above the input: model / effort / mode, and context usage */
-export function ControlRow({
+export const ControlRow = memo(function ControlRow({
   agent,
   info,
   onSet,
@@ -201,9 +201,9 @@ export function ControlRow({
       {showContext && ctxPct != null && info && <ContextMeter info={info} pct={ctxPct} onCompact={onCompact} compactDisabled={compactDisabled} />}
     </div>
   );
-}
+});
 
-function QueueList({
+const QueueList = memo(function QueueList({
   scope,
   items,
   busy,
@@ -320,7 +320,11 @@ function QueueList({
       </div>
     )
   );
-}
+});
+
+const EMPTY_QUEUE: Queued[] = [];
+const EMPTY_COMMANDS: SlashCommand[] = [];
+const EMPTY_MODELS: string[] = [];
 
 /** Editing a queued message in place: ⏎ saves (⇧⏎ for a new line), esc cancels, leaving the field saves */
 function QueueEdit({ initial, onSave, onCancel }: { initial: string; onSave: (text: string) => void; onCancel: () => void }) {
@@ -383,7 +387,7 @@ function CommandLayer({
   // Follow the textarea's scroll when it is taller than its box
   useEffect(() => {
     if (ref.current && textRef.current) ref.current.scrollTop = textRef.current.scrollTop;
-  });
+  }, [text, textRef]);
   return (
     <div ref={ref} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden", COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP)}>
       {recipient ? (
@@ -417,7 +421,7 @@ export function Composer({
   onSendToSession,
   onSet,
   onStop,
-  queue = [],
+  queue = EMPTY_QUEUE,
   onUnqueue,
   onSendQueued,
   onShell,
@@ -498,9 +502,12 @@ export function Composer({
     onPickSession: (session, address) => setRecipient({ id: session.id, address }),
   });
   // "/" at the start lists the agent's slash commands
-  const cmds = commands ?? info?.commands ?? [];
-  const supportsCompaction = cmds.some((command) => command.name === "compact");
-  const models = option(info, "model")?.choices.map((c) => c.value) ?? [];
+  const cmds = useMemo(() => commands ?? info?.commands ?? EMPTY_COMMANDS, [commands, info?.commands]);
+  const supportsCompaction = useMemo(() => cmds.some((command) => command.name === "compact"), [cmds]);
+  const models = useMemo(() => option(info, "model")?.choices.map((c) => c.value) ?? EMPTY_MODELS, [info]);
+  const handleRemoveQueued = useCallback((k: string) => onUnqueue?.(k), [onUnqueue]);
+  const handleSendQueued = useCallback((key: string) => onSendQueued?.(key), [onSendQueued]);
+  const handleCompact = useCallback(() => onSend("/compact", []), [onSend]);
   const slash = useSlash({ commands: cmds, models, text: shellMode ? "" : text, setText, textRef });
   // A whole command at the start is shown in blue, and its input hint faintly after "/name " (see CommandLayer)
   const command = shellMode ? null : commandAt(text, cmds);
@@ -555,7 +562,7 @@ export function Composer({
   return (
     // Same width as the conversation above in a wide pane (its edges line up with the messages, as in a narrow one)
     <div data-session-composer className="flex shrink-0 flex-col gap-1 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-3">
-      <QueueList scope={scope} items={queue} busy={busy} steer={steer} onRemove={(k) => onUnqueue?.(k)} onSendNow={(key) => onSendQueued?.(key)} />
+      <QueueList scope={scope} items={queue} busy={busy} steer={steer} onRemove={handleRemoveQueued} onSendNow={handleSendQueued} />
       <ControlRow
         agent={agent}
         info={info}
@@ -565,7 +572,7 @@ export function Composer({
         approvalMode={approvalMode}
         approvalHint={approvalHint}
         onApprovalMode={onApprovalMode}
-        onCompact={supportsCompaction ? () => onSend("/compact", []) : undefined}
+        onCompact={supportsCompaction ? handleCompact : undefined}
         compactDisabled={disabled || busy}
       />
       <MentionMenu m={mention} boxRef={att.boxRef} />

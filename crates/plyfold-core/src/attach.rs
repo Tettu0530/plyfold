@@ -144,15 +144,32 @@ pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
 /// point at) whose bytes are an image. A secret behind a link named like an image is refused, not read out
 pub fn read_image_file(path: &Path, max: u64) -> std::io::Result<Option<(Vec<u8>, &'static str)>> {
     use std::io::Read as _;
-    if !std::fs::metadata(path)?.is_file() {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() || meta.len() > max {
         return Ok(None);
     }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+    let mut file = std::fs::File::open(path)?;
+    let mut header = [0u8; 12];
+    let mut head_len = 0;
+    while head_len < header.len() {
+        let n = file.read(&mut header[head_len..])?;
+        if n == 0 {
+            break;
+        }
+        head_len += n;
+    }
+    let Some(mime) = sniff_image(&header[..head_len]) else {
+        return Ok(None);
+    };
+    let cap = usize::try_from(meta.len().min(max)).unwrap_or(head_len).max(head_len);
+    let mut bytes = Vec::with_capacity(cap);
+    bytes.extend_from_slice(&header[..head_len]);
+    let remaining = max.saturating_sub(head_len as u64);
+    file.take(remaining + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max {
         return Ok(None);
     }
-    Ok(sniff_image(&bytes).map(|mime| (bytes, mime)))
+    Ok(Some((bytes, mime)))
 }
 
 #[cfg(test)]

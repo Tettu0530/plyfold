@@ -1,7 +1,6 @@
 import { PanelLeft } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { canFork } from "@/lib/agents";
-import { MotionConfig } from "motion/react";
 import { useEffect } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -156,59 +155,57 @@ export default function App() {
   }, [init]);
 
   return (
-    <MotionConfig reducedMotion="user">
-      <TooltipProvider>
-        <div className="flex h-full flex-col">
-          {/* On macOS the window's traffic lights sit over the header's left end (not in full screen, where they are
-              hidden); Windows has a regular title bar */}
-          <header
-            data-tauri-drag-region
-            className="grid h-10 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)] items-center gap-2 border-b"
-          >
-            <div data-tauri-drag-region className={isMac && !fullscreen ? "pl-[84px]" : "pl-2"}>
-              <button
-                type="button"
-                aria-label={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
-                title={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
-                aria-pressed={sidebarOpen}
-                onClick={toggleSidebar}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <PanelLeft className="size-4" aria-hidden />
-              </button>
-            </div>
-            {/* The repository of the focused session, or the app's name and mark when there is none. Centred in the
-                window like a macOS title (clicks pass through to the drag region; long names are cut off) */}
-            <span data-tauri-drag-region className="pointer-events-none flex min-w-0 items-center justify-self-center gap-1.5 font-medium">
-              {!focusedRepo && <PlyfoldMark className="size-4 shrink-0" />}
-              <span className="truncate">{focusedRepo ? repoName(focusedRepo) : "Plyfold"}</span>
-            </span>
-            <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
-              <UsageLimitsButton />
-              <ArtifactLibraryButton />
-              <TerminalButton />
-              <BrowserButton />
-              <Notifications />
-            </div>
-          </header>
-
-          <div className="flex min-h-0 grow">
-            {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
-                While closed it is inert, so focus and screen readers skip it */}
-            <div style={{ width: sidebarOpen ? sidebarWidth : 0 }} inert={!sidebarOpen} className="flex shrink-0 overflow-hidden">
-              <Sidebar />
-            </div>
-            <PaneGrid />
+    <TooltipProvider>
+      <div className="flex h-full flex-col">
+        {/* On macOS the window's traffic lights sit over the header's left end (not in full screen, where they are
+            hidden); Windows has a regular title bar */}
+        <header
+          data-tauri-drag-region
+          className="grid h-10 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)] items-center gap-2 border-b"
+        >
+          <div data-tauri-drag-region className={isMac && !fullscreen ? "pl-[84px]" : "pl-2"}>
+            <button
+              type="button"
+              aria-label={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
+              title={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
+              aria-pressed={sidebarOpen}
+              onClick={toggleSidebar}
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <PanelLeft className="size-4" aria-hidden />
+            </button>
           </div>
-          {!inTauri && <p className="fixed right-3 bottom-3 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
+          {/* The repository of the focused session, or the app's name and mark when there is none. Centred in the
+              window like a macOS title (clicks pass through to the drag region; long names are cut off) */}
+          <span data-tauri-drag-region className="pointer-events-none flex min-w-0 items-center justify-self-center gap-1.5 font-medium">
+            {!focusedRepo && <PlyfoldMark className="size-4 shrink-0" />}
+            <span className="truncate">{focusedRepo ? repoName(focusedRepo) : "Plyfold"}</span>
+          </span>
+          <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
+            <UsageLimitsButton />
+            <ArtifactLibraryButton />
+            <TerminalButton />
+            <BrowserButton />
+            <Notifications />
+          </div>
+        </header>
+
+        <div className="flex min-h-0 grow">
+          {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
+              While closed it is inert, so focus and screen readers skip it */}
+          <div style={{ width: sidebarOpen ? sidebarWidth : 0 }} inert={!sidebarOpen} className="flex shrink-0 overflow-hidden">
+            <Sidebar />
+          </div>
+          <PaneGrid />
         </div>
-        <ProfilesView />
-        <SettingsView />
-        <SearchCard />
-        <ImagePreview />
-        <DragLayer />
-        <UpdateRestartDialog />
-      </TooltipProvider>
-    </MotionConfig>
+        {!inTauri && <p className="fixed right-3 bottom-3 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
+      </div>
+      <ProfilesView />
+      <SettingsView />
+      <SearchCard />
+      <ImagePreview />
+      <DragLayer />
+      <UpdateRestartDialog />
+    </TooltipProvider>
   );
 }

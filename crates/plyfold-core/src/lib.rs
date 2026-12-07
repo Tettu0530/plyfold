@@ -1064,19 +1064,19 @@ impl Engine {
 
     /// What the user asked the session, oldest first (the last HANDOVER_INSTRUCTIONS, each cut short)
     fn instructions_of(&self, id: &str) -> Vec<String> {
+        // Pull recent prompt events directly via the partial usage_kind index instead of paging the entire log
+        let limit = HANDOVER_INSTRUCTIONS.saturating_mul(3).max(HANDOVER_INSTRUCTIONS + 4);
+        let Ok(batch) = self.inner.store.recent_prompt_events(id, limit) else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
-        let mut after = None;
-        while let Ok(batch) = self.inner.store.events(id, after, 5000) {
-            let Some(last) = batch.last() else { break };
-            after = Some(last.id);
-            for e in batch.iter().filter(|e| e.kind == EventKind::FrameOut && e.payload.contains("\"session/prompt\"")) {
-                let Ok(v) = serde_json::from_str::<Value>(&e.payload) else { continue };
-                let text: String =
-                    v["params"]["prompt"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
-                let text = text.trim();
-                if !text.is_empty() {
-                    out.push(text.chars().take(2000).collect());
-                }
+        for e in batch {
+            let Ok(v) = serde_json::from_str::<Value>(&e.payload) else { continue };
+            let text: String =
+                v["params"]["prompt"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
+            let text = text.trim();
+            if !text.is_empty() {
+                out.push(text.chars().take(2000).collect());
             }
         }
         // The note asked for by hand_over is not one of the user's instructions
@@ -1149,7 +1149,14 @@ impl Engine {
     pub async fn list_cli_sessions(&self, profile: &str, repo: &Path) -> Result<Vec<CliSession>, CoreError> {
         let dir = plyfold_worktree::repo_root(repo).unwrap_or_else(|_| repo.to_path_buf());
         let inner = &self.inner;
-        let resolved = inner.config.read().unwrap().resolve(profile, &inner.state_dir, &dir, inner.secrets.as_ref())?;
+        let cfg = inner.config.read().unwrap().clone();
+        let profile_owned = profile.to_string();
+        let state_dir = inner.state_dir.clone();
+        let dir_clone = dir.clone();
+        let secrets = inner.secrets.clone();
+        let resolved = tokio::task::spawn_blocking(move || cfg.resolve(&profile_owned, &state_dir, &dir_clone, secrets.as_ref()))
+            .await
+            .map_err(|e| CoreError::Provision(e.to_string()))??;
         let (client, mut rx) = AcpClient::connect(&resolved.spawn, None).await?;
         let client = Arc::new(client);
         let reader = {
@@ -1278,7 +1285,14 @@ impl Engine {
                     }
                 }
             }
-            let mut resolved = inner.config.read().unwrap().resolve(profile, &inner.state_dir, cwd, inner.secrets.as_ref())?;
+            let cfg = inner.config.read().unwrap().clone();
+            let profile_owned = profile.to_string();
+            let state_dir = inner.state_dir.clone();
+            let cwd_owned = cwd.to_path_buf();
+            let secrets = inner.secrets.clone();
+            let mut resolved = tokio::task::spawn_blocking(move || cfg.resolve(&profile_owned, &state_dir, &cwd_owned, secrets.as_ref()))
+                .await
+                .map_err(|e| CoreError::Provision(e.to_string()))??;
             // A port of its own for dev servers, so sessions side by side do not fight over 3000 (most dev servers
             // read PORT; PLYFOLD_PORT is there for scripts that want to know it)
             if let Some(port) = session_port(&inner, id)? {
@@ -1291,14 +1305,16 @@ impl Engine {
             }
             inner.notice(id, msg);
 
-            // Hold a weak reference to avoid an Inner → Live → connection → sink → Inner cycle
+            // Hold a weak reference to avoid an Inner → Live → connection → sink → Inner cycle.
+            // `profile` is fixed for the lifetime of this Live connection (switching profiles relaunches).
             let sink: FrameSink = {
                 let weak = Arc::downgrade(&inner);
                 let id = id.to_string();
+                let profile = profile.to_string();
                 Arc::new(move |dir, line: &str| {
                     let Some(inner) = weak.upgrade() else { return };
                     let kind = if dir == Direction::In { EventKind::FrameIn } else { EventKind::FrameOut };
-                    let _ = inner.store.append_event(&id, kind, line);
+                    let _ = inner.store.append_event_with_profile(&id, &profile, kind, line);
                 })
             };
             let (client, rx) = AcpClient::connect_with_features(
@@ -1547,24 +1563,49 @@ impl Engine {
 
     /// Use the first profile in the configured chain whose daily budget is still available.
     fn profile_within_budget(&self, initial: &str, tried: &mut Vec<String>) -> Result<String, CoreError> {
-        let cfg = self.inner.config.read().unwrap();
-        let mut current = initial.to_string();
-        let mut daily = None;
-        let mut first_limit = None;
-        while let Some(limit) = cfg.daily_limits.get(&current).filter(|limit| !limit.is_empty()) {
-            if daily.is_none() {
-                daily = Some(daily_limits::DailyUsage::read(&self.inner.store)?);
+        // Snapshot the bounded fallback chain under a brief read lock so we never hold `config` across SQLite I/O.
+        let chain: Vec<(String, plyfold_profile::DailyLimit)> = {
+            let cfg = self.inner.config.read().unwrap();
+            let mut out = Vec::new();
+            let mut current = initial.to_string();
+            let mut seen = HashSet::new();
+            while let Some(limit) = cfg.daily_limits.get(&current).filter(|limit| !limit.is_empty()) {
+                out.push((current.clone(), limit.clone()));
+                seen.insert(current.clone());
+                let Some(next) = cfg.fallback_for(&current).filter(|to| !seen.contains(to)) else {
+                    break;
+                };
+                current = next;
             }
-            let Some(error) = daily.as_ref().and_then(|daily| daily.exceeded(&current, limit)) else { break };
-            let next = cfg.fallback_for(&current);
-            tried.push(current);
-            let Some(next) = next.filter(|to| !tried.contains(to)) else {
-                return Err(first_limit.unwrap_or(error));
+            if out.is_empty() {
+                return Ok(initial.to_string());
+            }
+            // Keep the final unlimited fallback target (if any) reachable after the loop.
+            if let Some((last, _)) = out.last()
+                && let Some(next) = cfg.fallback_for(last).filter(|to| !seen.contains(to) && !tried.contains(to))
+            {
+                out.push((next, plyfold_profile::DailyLimit::default()));
+            }
+            out
+        };
+        let daily = daily_limits::DailyUsage::read(&self.inner.store)?;
+        let mut first_limit = None;
+        for i in 0..chain.len() {
+            let (current, limit) = &chain[i];
+            if limit.is_empty() {
+                return Ok(current.clone());
+            }
+            let Some(error) = daily.exceeded(current, limit) else {
+                return Ok(current.clone());
             };
+            tried.push(current.clone());
+            let next = chain.get(i + 1).map(|(name, _)| name).filter(|to| !tried.contains(*to));
+            if next.is_none() {
+                return Err(first_limit.unwrap_or(error));
+            }
             first_limit.get_or_insert(error);
-            current = next;
         }
-        Ok(current)
+        Ok(initial.to_string())
     }
 
     /// The caller holds the session's turn-start reservation.
@@ -2587,10 +2628,19 @@ impl Engine {
     }
 
     pub fn git_checkout(&self, id: &str, target: plyfold_worktree::history::Checkout) -> Result<(), CoreError> {
+        struct CheckoutGuard<'a> {
+            set: &'a Mutex<HashSet<PathBuf>>,
+            root: PathBuf,
+        }
+        impl Drop for CheckoutGuard<'_> {
+            fn drop(&mut self) {
+                self.set.lock().unwrap().remove(&self.root);
+            }
+        }
         let (_, dir) = self.git_workspace(id)?;
         let root = plyfold_worktree::repo_root(&dir)?;
         let root = root.canonicalize().unwrap_or(root);
-        {
+        let _guard = {
             let mut checkouts = self.inner.checkouts.lock().unwrap();
             if checkouts.contains(&root)
                 || self.inner.store.list_sessions()?.iter().any(|record| {
@@ -2601,10 +2651,9 @@ impl Engine {
                 return Err(CoreError::Busy(id.into()));
             }
             checkouts.insert(root.clone());
-        }
-        let result = plyfold_worktree::history::checkout(&dir, target);
-        self.inner.checkouts.lock().unwrap().remove(&root);
-        result.map_err(Into::into)
+            CheckoutGuard { set: &self.inner.checkouts, root }
+        };
+        plyfold_worktree::history::checkout(&dir, target).map_err(Into::into)
     }
 
     pub fn git_info(&self, id: &str) -> Result<plyfold_worktree::remote::GitInfo, CoreError> {
@@ -3011,21 +3060,23 @@ async fn pump(inner: Arc<Inner>, id: String, live: Arc<Live>, mut rx: mpsc::Unbo
 }
 
 async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessage) {
-    let id = id.to_string();
     {
         match msg {
-            AgentMessage::Update { raw, .. } => {
+            AgentMessage::Update { mut raw, .. } => {
                 live.touch();
                 if live.stalled.swap(false, Ordering::SeqCst) && live.in_turn.load(Ordering::SeqCst) {
-                    inner.set_status(&id, SessionStatus::Working);
+                    inner.set_status(id, SessionStatus::Working);
                 }
                 let update = &raw["update"];
-                let changed = live.info.lock().unwrap().apply_update(update);
-                let text = matches!(update["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk"))
-                    .then(|| update["content"]["text"].as_str())
-                    .flatten();
+                let update_kind = update["sessionUpdate"].as_str();
+                let changed = if matches!(update_kind, Some("config_option_update" | "current_mode_update" | "available_commands_update" | "usage_update")) {
+                    live.info.lock().unwrap().apply_update(update)
+                } else {
+                    false
+                };
+                let text = matches!(update_kind, Some("agent_message_chunk" | "agent_thought_chunk")).then(|| update["content"]["text"].as_str()).flatten();
                 let mut live_due = false;
-                if update["sessionUpdate"] == "agent_message_chunk"
+                if update_kind == Some("agent_message_chunk")
                     && let Some(t) = text
                     && !live.replaying.load(Ordering::SeqCst)
                 {
@@ -3046,22 +3097,23 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     }
                 }
                 // Title set by the agent (Claude's session_info_update). Applied unless the user has renamed the session
-                if update["sessionUpdate"] == "session_info_update"
+                if update_kind == Some("session_info_update")
                     && let Some(title) = update["title"].as_str().map(str::trim).filter(|t| !t.is_empty())
-                    && matches!(inner.store.set_title_from_agent(&id, title), Ok(true))
+                    && matches!(inner.store.set_title_from_agent(id, title), Ok(true))
                 {
-                    inner.emit(EngineEvent::Renamed { session_id: id.clone(), title: title.to_string() });
+                    inner.emit(EngineEvent::Renamed { session_id: id.to_string(), title: title.to_string() });
                 }
                 // History resent by session/load stays out of the live transcript (see Live::replaying)
                 if !live.replaying.load(Ordering::SeqCst) {
-                    inner.emit(EngineEvent::Update { session_id: id.clone(), update: update.clone() });
+                    let update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
+                    inner.emit(EngineEvent::Update { session_id: id.to_string(), update });
                 }
                 if changed || live_due {
-                    emit_info(inner, &id, live);
+                    emit_info(inner, id, live);
                 }
             }
             AgentMessage::PermissionRequest { request_id, request } if elicitation::is_antigravity_question(live, &request) => {
-                elicitation::antigravity_question(inner, &id, live, request_id, &request).await;
+                elicitation::antigravity_question(inner, id, live, request_id, &request).await;
             }
             AgentMessage::PermissionRequest { request_id, request } => {
                 live.touch();
@@ -3081,7 +3133,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     Policy::DeclineAll => {
                         let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
                         inner.notice(
-                            &id,
+                            id,
                             plyfold_i18n::tr!(
                                 "自動レビューは読み取り専用なので、操作を断りました: {title}",
                                 "Declined, because automatic review is read-only: {title}",
@@ -3091,12 +3143,12 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         return;
                     }
                     Policy::SideChat => {
-                        let artifact_dir = self_artifact_dir(inner, &id);
+                        let artifact_dir = self_artifact_dir(inner, id);
                         // Side chats share the active worktree with the main session: never edit workspace files.
                         if matches!(effective_kind(&v), Some("edit" | "delete" | "move")) && !inside(&locations(&v), std::slice::from_ref(&artifact_dir)) {
                             let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
                             inner.notice(
-                                &id,
+                                id,
                                 plyfold_i18n::tr!(
                                     "サイドチャットでは作業フォルダのファイルを変更しないため、断りました: {title}",
                                     "Declined, because a side chat does not edit workspace files: {title}",
@@ -3106,7 +3158,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                             return;
                         }
                         let mut read_roots = Vec::new();
-                        if let Ok(rec) = inner.store.get_session(&id) {
+                        if let Ok(rec) = inner.store.get_session(id) {
                             if let Some(wt) = rec.worktree_path {
                                 read_roots.push(PathBuf::from(wt));
                             }
@@ -3120,7 +3172,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         }
                     }
                     Policy::Chat => {
-                        let chat_roots = [self_chat_dir(inner, &id), self_artifact_dir(inner, &id)];
+                        let chat_roots = [self_chat_dir(inner, id), self_artifact_dir(inner, id)];
                         if chat_auto_allows(&v, &chat_roots) {
                             auto_allow_once = once.clone();
                         }
@@ -3128,7 +3180,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     Policy::Coding => {
                         // Match the repository's rule against the effective kind. File operations
                         // must also target the repository or its worktree.
-                        if let Ok(rec) = inner.store.get_session(&id)
+                        if let Ok(rec) = inner.store.get_session(id)
                             && let Some(repo) = rec.repo_path.as_deref()
                             && let Some(opt) = once.as_deref()
                         {
@@ -3158,10 +3210,10 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         .map(str::to_string)
                 });
                 let kind = effective_kind(&v).map(str::to_owned);
-                let automatic = {
+                let pending_event = {
                     let modes = inner.approval_modes.lock().unwrap();
-                    if modes.get(&id) == Some(&ApprovalMode::Auto) && auto_allow_once.is_some() {
-                        Some((request_id, auto_allow_once))
+                    if modes.get(id) == Some(&ApprovalMode::Auto) && auto_allow_once.is_some() {
+                        Err((request_id, auto_allow_once))
                     } else {
                         live.permissions.lock().unwrap().insert(pid.clone(), Pending { request_id, allow, auto_allow_once, kind });
                         let options = v["options"]
@@ -3176,9 +3228,8 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                                     .collect()
                             })
                             .unwrap_or_default();
-                        inner.set_status(&id, SessionStatus::AwaitingPermission);
-                        inner.emit(EngineEvent::PermissionRequested {
-                            session_id: id.clone(),
+                        Ok(EngineEvent::PermissionRequested {
+                            session_id: id.to_string(),
                             permission_id: pid,
                             title: v["toolCall"]["title"]
                                 .as_str()
@@ -3186,30 +3237,35 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                                 .unwrap_or_else(|| plyfold_i18n::tr!("（タイトルなし）", "(untitled)", "（无标题）")),
                             tool_call: v["toolCall"].clone(),
                             options,
-                        });
-                        None
+                        })
                     }
                 };
-                if let Some((request_id, option)) = automatic {
-                    let _ = live.client.respond_permission(request_id, option.as_deref()).await;
+                match pending_event {
+                    Err((request_id, option)) => {
+                        let _ = live.client.respond_permission(request_id, option.as_deref()).await;
+                    }
+                    Ok(event) => {
+                        inner.set_status(id, SessionStatus::AwaitingPermission);
+                        inner.emit(event);
+                    }
                 }
             }
             AgentMessage::OtherRequest { request_id, method, params } if method == "elicitation/create" => {
-                elicitation::request(inner, &id, live, request_id, params).await;
+                elicitation::request(inner, id, live, request_id, params).await;
             }
             AgentMessage::OtherNotification { method, params } if method == "$/cancel_request" => {
-                elicitation::withdraw(inner, &id, live, &params["requestId"]);
+                elicitation::withdraw(inner, id, live, &params["requestId"]);
             }
             AgentMessage::OtherRequest { request_id, method, .. } => {
                 let _ = live.client.respond_unsupported(request_id).await;
                 inner.notice(
-                    &id,
+                    id,
                     plyfold_i18n::tr!("未対応のリクエスト {method} を断りました", "Declined the unsupported request {method}", "已拒绝不支持的请求 {method}"),
                 );
             }
             AgentMessage::OtherNotification { .. } => {}
             AgentMessage::Closed => {
-                inner.live.lock().unwrap().remove(&id);
+                inner.live.lock().unwrap().remove(id);
                 if !live.closing.load(Ordering::SeqCst) {
                     let tail = live.client.connection().stderr_tail();
                     let mut msg = plyfold_i18n::tr!("エージェントのプロセスが終了しました", "The agent process exited", "代理进程已退出");
@@ -3221,8 +3277,8 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                             tail.iter().rev().take(20).rev().cloned().collect::<Vec<_>>().join("\n")
                         );
                     }
-                    inner.notice(&id, msg);
-                    inner.set_status(&id, SessionStatus::Error);
+                    inner.notice(id, msg);
+                    inner.set_status(id, SessionStatus::Error);
                 }
             }
         }

@@ -40,6 +40,33 @@ export function snapshot(info: SessionInfo): SessionInfo {
   };
 }
 
+/** Fast structural equality for cached SessionInfo snapshots (avoids JSON.stringify on every info event) */
+export function sameSnapshot(a: SessionInfo | undefined, b: SessionInfo): boolean {
+  if (!a) return false;
+  if (a.current_mode !== b.current_mode || a.context_size !== b.context_size) return false;
+  if (a.config.length !== b.config.length || a.modes.length !== b.modes.length) return false;
+  const ac = a.commands ?? [];
+  const bc = b.commands ?? [];
+  if (ac.length !== bc.length) return false;
+  for (let i = 0; i < a.config.length; i++) {
+    const ao = a.config[i];
+    const bo = b.config[i];
+    if (ao.id !== bo.id || ao.category !== bo.category || ao.name !== bo.name || ao.current !== bo.current || ao.choices.length !== bo.choices.length) {
+      return false;
+    }
+    for (let j = 0; j < ao.choices.length; j++) {
+      if (ao.choices[j].value !== bo.choices[j].value || ao.choices[j].name !== bo.choices[j].name) return false;
+    }
+  }
+  for (let i = 0; i < a.modes.length; i++) {
+    if (a.modes[i].value !== b.modes[i].value || a.modes[i].name !== b.modes[i].name) return false;
+  }
+  for (let i = 0; i < ac.length; i++) {
+    if (ac[i].name !== bc[i].name || ac[i].description !== bc[i].description) return false;
+  }
+  return true;
+}
+
 /** Overlay values chosen in the draft onto the remembered config options */
 export function withChoices(info: SessionInfo, choices: Partial<Record<string, string>>): SessionInfo {
   return {

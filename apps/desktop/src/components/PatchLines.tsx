@@ -1,4 +1,6 @@
 // Rendering of diff lines (shared by the diff screen and inline diffs in conversations)
+import { memo } from "react";
+
 import type { PatchLine } from "@/lib/patch";
 import { cn } from "@/lib/utils";
 
@@ -14,7 +16,7 @@ export function Num({ n }: { n: number | null }) {
   return <span className="inline-block w-10 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{n ?? ""}</span>;
 }
 
-export function Unified({ lines }: { lines: PatchLine[] }) {
+export const Unified = memo(function Unified({ lines }: { lines: PatchLine[] }) {
   return (
     <div className="min-w-max">
       {lines.map((l, i) => (
@@ -27,4 +29,4 @@ export function Unified({ lines }: { lines: PatchLine[] }) {
       ))}
     </div>
   );
-}
+});

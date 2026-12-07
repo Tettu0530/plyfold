@@ -290,9 +290,16 @@ struct ProfileSummary {
 #[tauri::command]
 fn list_profiles(state: State<'_, AppState>) -> Vec<ProfileSummary> {
     let cfg = state.config.read().unwrap();
-    let meta = |agent: &str| {
+    let mut icon_cache: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::with_capacity(cfg.agents.len());
+    let mut meta = |agent: &str| {
         let name = cfg.agents.get(agent).and_then(|a| a.name.clone());
-        let icon = std::fs::read_to_string(registry::icon_path(&state.state_dir, agent)).ok();
+        let icon = if let Some(cached) = icon_cache.get(agent) {
+            cached.clone()
+        } else {
+            let loaded = std::fs::read_to_string(registry::icon_path(&state.state_dir, agent)).ok();
+            icon_cache.insert(agent.to_string(), loaded.clone());
+            loaded
+        };
         (name, icon)
     };
     let mut out: Vec<ProfileSummary> = cfg
@@ -675,16 +682,19 @@ async fn read_image(path: String) -> CmdResult<String> {
         return Err(plyfold_i18n::tr!("画像ではありません", "Not an image", "不是图片"));
     }
     // The name alone says nothing (a link named .png may point at any file): the bytes must be an image, and the
-    // type shown is theirs
-    let read = tauri::async_runtime::spawn_blocking(move || plyfold_core::attach::read_image_file(&p, 20 * 1024 * 1024)).await.map_err(err)?;
-    let Some((bytes, mime)) = read.map_err(err)? else {
-        return Err(plyfold_i18n::tr!(
-            "画像として読めません（画像でないか、20 MB を超えています）",
-            "Cannot be read as an image (not an image, or over 20 MB)",
-            "无法作为图片读取（不是图片，或超过 20 MB）"
-        ));
-    };
-    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    // type shown is theirs. Base64-encode on the blocking pool as well for large images.
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some((bytes, mime)) = plyfold_core::attach::read_image_file(&p, 20 * 1024 * 1024).map_err(err)? else {
+            return Err(plyfold_i18n::tr!(
+                "画像として読めません（画像でないか、20 MB を超えています）",
+                "Cannot be read as an image (not an image, or over 20 MB)",
+                "无法作为图片读取（不是图片，或超过 20 MB）"
+            ));
+        };
+        Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    })
+    .await
+    .map_err(err)?
 }
 
 /// A text file's contents for the touched-files pane: the first MiB, or nothing for a binary file
@@ -702,26 +712,31 @@ async fn read_text_file(path: String) -> CmdResult<TextFile> {
     use std::io::Read as _;
     const LIMIT: u64 = 1024 * 1024;
     let p = std::path::PathBuf::from(expand_home(&path));
-    let size = std::fs::metadata(&p).map_err(err)?.len();
-    let mut bytes = Vec::new();
-    std::fs::File::open(&p).map_err(err)?.take(LIMIT).read_to_end(&mut bytes).map_err(err)?;
-    let truncated = size > LIMIT;
-    // A cut may split a multi-byte character at the end
-    let text = if bytes.contains(&0) {
-        None
-    } else {
-        match String::from_utf8(bytes) {
-            Ok(t) => Some(t),
-            Err(e) if truncated && e.utf8_error().error_len().is_none() => {
-                let valid = e.utf8_error().valid_up_to();
-                let mut b = e.into_bytes();
-                b.truncate(valid);
-                String::from_utf8(b).ok()
+    tauri::async_runtime::spawn_blocking(move || {
+        let size = std::fs::metadata(&p).map_err(err)?.len();
+        let cap = usize::try_from(size.min(LIMIT)).unwrap_or(0);
+        let mut bytes = Vec::with_capacity(cap);
+        std::fs::File::open(&p).map_err(err)?.take(LIMIT).read_to_end(&mut bytes).map_err(err)?;
+        let truncated = size > LIMIT;
+        // A cut may split a multi-byte character at the end
+        let text = if bytes.contains(&0) {
+            None
+        } else {
+            match String::from_utf8(bytes) {
+                Ok(t) => Some(t),
+                Err(e) if truncated && e.utf8_error().error_len().is_none() => {
+                    let valid = e.utf8_error().valid_up_to();
+                    let mut b = e.into_bytes();
+                    b.truncate(valid);
+                    String::from_utf8(b).ok()
+                }
+                Err(_) => None,
             }
-            Err(_) => None,
-        }
-    };
-    Ok(TextFile { text, size, truncated })
+        };
+        Ok(TextFile { text, size, truncated })
+    })
+    .await
+    .map_err(err)?
 }
 
 /// A repository Plyfold knows, with its settings (Settings → Repositories)
@@ -740,9 +755,12 @@ async fn folder_is_git(path: String) -> bool {
 }
 
 #[tauri::command]
-fn list_repos(state: State<'_, AppState>) -> CmdResult<Vec<RepoEntry>> {
-    let repos = state.engine.known_repos().map_err(err)?;
-    Ok(repos.into_iter().map(|path| RepoEntry { settings: state.engine.repo_settings(&path), path }).collect())
+async fn list_repos(state: State<'_, AppState>) -> CmdResult<Vec<RepoEntry>> {
+    blocking(&state, |e| {
+        let repos = e.known_repos()?;
+        Ok(repos.into_iter().map(|path| RepoEntry { settings: e.repo_settings(&path), path }).collect())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -808,8 +826,12 @@ async fn search_files(root: Option<String>, query: String, exact: bool) -> Vec<f
 
 #[tauri::command]
 async fn complete_dirs(input: String) -> Vec<dirs::DirCandidate> {
-    let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    dirs::complete(&input, &home)
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        dirs::complete(&input, &home)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 fn expand_home(p: &str) -> String {
@@ -990,12 +1012,12 @@ fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<()> {
 
 #[tauri::command]
 async fn worktree_status(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::WtStatus> {
-    state.engine.worktree_status(&id).map_err(err)
+    blocking(&state, move |e| e.worktree_status(&id)).await
 }
 
 #[tauri::command]
 async fn commit_session(state: State<'_, AppState>, id: String, message: String) -> CmdResult<String> {
-    state.engine.commit(&id, &message).map_err(err)
+    blocking(&state, move |e| e.commit(&id, &message)).await
 }
 
 #[derive(Serialize)]
@@ -1019,7 +1041,8 @@ async fn merge_session(state: State<'_, AppState>, id: String, comparison: Optio
             ));
         }
     }
-    let target = state.engine.merge(&id).map_err(err)?;
+    let merge_id = id.clone();
+    let target = blocking(&state, move |e| e.merge(&merge_id)).await?;
     // Snapshot supplied by Compare before committing or cleaning up the candidate's worktree.
     let history_error = comparison.as_ref().and_then(|record| state.engine.store().save_comparison(record).err()).map(err);
     let cleanup = state.settings.read().unwrap().cleanup_after_merge;
@@ -1092,7 +1115,7 @@ async fn pull_request(state: State<'_, AppState>, id: String) -> CmdResult<Optio
 
 #[tauri::command]
 async fn create_pr(state: State<'_, AppState>, id: String) -> CmdResult<String> {
-    state.engine.create_pr(&id).map_err(err)
+    blocking(&state, move |e| e.create_pr(&id)).await
 }
 
 /// Open a link from the conversation in the default browser (opening it in the WebView would navigate the app away).
@@ -1125,7 +1148,7 @@ fn open_in_editor(state: State<'_, AppState>, id: String) -> CmdResult<String> {
 
 #[tauri::command]
 async fn discard_session_changes(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    state.engine.discard(&id).map_err(err)
+    blocking(&state, move |e| e.discard(&id)).await
 }
 
 /// Rename a session
@@ -1155,6 +1178,65 @@ fn data_dir(state_dir: &std::path::Path) -> PathBuf {
         return PathBuf::from(d);
     }
     if cfg!(debug_assertions) { state_dir.join("dev") } else { state_dir.to_path_buf() }
+}
+
+/// Extract a coalescable streaming text chunk (`agent_message_chunk` / `agent_thought_chunk`).
+fn extract_text_chunk(event: &plyfold_core::EngineEvent) -> Option<(&str, &'static str, &str)> {
+    let plyfold_core::EngineEvent::Update { session_id, update } = event else { return None };
+    let kind = match update.get("sessionUpdate").and_then(|v| v.as_str())? {
+        "agent_message_chunk" => "agent_message_chunk",
+        "agent_thought_chunk" => "agent_thought_chunk",
+        _ => return None,
+    };
+    let content = update.get("content")?;
+    if content.get("type").and_then(|v| v.as_str()) != Some("text") {
+        return None;
+    }
+    let text = content.get("text").and_then(|v| v.as_str())?;
+    Some((session_id.as_str(), kind, text))
+}
+
+fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
+    use plyfold_core::EngineEvent as E;
+    match event {
+        E::SessionCreated { session } | E::WorkspaceChanged { session } => &session.id,
+        E::Status { session_id, .. }
+        | E::Update { session_id, .. }
+        | E::PermissionRequested { session_id, .. }
+        | E::PermissionResolved { session_id, .. }
+        | E::FormRequested { session_id, .. }
+        | E::FormResolved { session_id, .. }
+        | E::TurnEnded { session_id, .. }
+        | E::Notice { session_id, .. }
+        | E::Info { session_id, .. }
+        | E::Renamed { session_id, .. }
+        | E::ResumeScheduled { session_id, .. }
+        | E::ApprovalMode { session_id, .. } => session_id,
+    }
+}
+
+fn emit_coalesced_chunk(handle: &tauri::AppHandle, session_id: String, kind: &'static str, text: String) {
+    let event =
+        plyfold_core::EngineEvent::Update { session_id, update: serde_json::json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } }) };
+    let _ = handle.emit_to("main", ENGINE_EVENT, &event);
+}
+
+fn flush_session_chunks(handle: &tauri::AppHandle, pending: &mut Vec<(String, &'static str, String)>, session_id: &str) {
+    let mut i = 0;
+    while i < pending.len() {
+        if pending[i].0 == session_id {
+            let (sid, kind, text) = pending.remove(i);
+            emit_coalesced_chunk(handle, sid, kind, text);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn flush_all_chunks(handle: &tauri::AppHandle, pending: &mut Vec<(String, &'static str, String)>) {
+    for (sid, kind, text) in pending.drain(..) {
+        emit_coalesced_chunk(handle, sid, kind, text);
+    }
 }
 
 pub fn run() {
@@ -1209,22 +1291,71 @@ pub fn run() {
                 runtime.start_bridge(engine.clone(), app.handle().clone());
             }
 
-            // Forward engine events to the UI and keep Open Artifact's session registry in sync
+            // Forward engine events to the main UI webview (never child browser webviews) and keep Open Artifact's
+            // session registry in sync. Coalesce high-frequency streaming text chunks over a ~16ms frame window.
             let mut rx = engine.subscribe();
             let handle = app.handle().clone();
             let artifact_events = artifact.clone();
             let engine_events = engine.clone();
             tauri::async_runtime::spawn(async move {
+                const COALESCE_WINDOW: Duration = Duration::from_millis(16);
+                const MAX_COALESCED_BYTES: usize = 64 * 1024;
+                let mut pending: Vec<(String, &'static str, String)> = Vec::new();
+                let mut flush_deadline: Option<tokio::time::Instant> = None;
                 loop {
-                    match rx.recv().await {
+                    let received = if let Some(deadline) = flush_deadline {
+                        match tokio::time::timeout_at(deadline, rx.recv()).await {
+                            Ok(res) => res,
+                            Err(_) => {
+                                flush_all_chunks(&handle, &mut pending);
+                                flush_deadline = None;
+                                continue;
+                            }
+                        }
+                    } else {
+                        rx.recv().await
+                    };
+                    match received {
                         Ok(event) => {
                             if let Some(runtime) = &artifact_events {
                                 runtime.on_engine_event(&event, &engine_events);
                             }
-                            let _ = handle.emit(ENGINE_EVENT, &event);
+                            if let Some((sid, kind, text)) = extract_text_chunk(&event) {
+                                if let Some(entry) = pending.iter_mut().find(|(s, _, _)| s == sid) {
+                                    if entry.1 == kind {
+                                        entry.2.push_str(text);
+                                        if entry.2.len() >= MAX_COALESCED_BYTES {
+                                            let sid_owned = sid.to_string();
+                                            flush_session_chunks(&handle, &mut pending, &sid_owned);
+                                            if pending.is_empty() {
+                                                flush_deadline = None;
+                                            }
+                                        }
+                                        continue;
+                                    }
+                                    // Kind switched within the same session (e.g., thought -> agent): preserve order
+                                    let sid_owned = sid.to_string();
+                                    flush_session_chunks(&handle, &mut pending, &sid_owned);
+                                }
+                                pending.push((sid.to_string(), kind, text.to_string()));
+                                if flush_deadline.is_none() {
+                                    flush_deadline = Some(tokio::time::Instant::now() + COALESCE_WINDOW);
+                                }
+                            } else {
+                                if !pending.is_empty() {
+                                    flush_session_chunks(&handle, &mut pending, event_session_id(&event));
+                                    if pending.is_empty() {
+                                        flush_deadline = None;
+                                    }
+                                }
+                                let _ = handle.emit_to("main", ENGINE_EVENT, &event);
+                            }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(_) => break,
+                        Err(_) => {
+                            flush_all_chunks(&handle, &mut pending);
+                            break;
+                        }
                     }
                 }
             });

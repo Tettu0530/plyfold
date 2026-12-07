@@ -10,7 +10,7 @@ import { money, seconds, tokens } from "@/lib/format";
 import { usagePeriodStart, type UsagePeriod } from "@/lib/profileUsage";
 import type { AuthKind, CheckResult, DailyLimit, McpServerForm, McpTransport, ProfileDetail, ProfileForm, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useStore, isListed } from "@/state/store";
+import { useStore, isListedRecord } from "@/state/store";
 import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
 import { Keys } from "./Keys";
 import { Segmented } from "./Segmented";
@@ -35,10 +35,15 @@ function summaryAuth(p: ProfileSummary): AuthKind {
 
 /** Profiles screen. Expands out of the sidebar's Profiles item */
 export function ProfilesView() {
-  const t = useT();
   const view = useStore((s) => s.profilesView);
+  if (!view) return null;
+  return <ProfilesViewContent view={view} />;
+}
+
+function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof useStore.getState>["profilesView"]> }) {
+  const t = useT();
   const profiles = useStore((s) => s.profiles);
-  const sessions = useStore((s) => s.sessions);
+  const records = useStore((s) => s.records);
   const close = useStore((s) => s.closeProfiles);
 
   const agents = useMemo(() => profiles.filter((p) => p.name === p.agent && (p.agent !== "mock" || import.meta.env.DEV)).map((p) => p.agent), [profiles]);
@@ -50,13 +55,12 @@ export function ProfilesView() {
   const [registry, setRegistry] = useState(false);
   const [usageRequest, setUsageRequest] = useState<{ period: UsagePeriod }>({ period: "today" });
   const [usageResponse, setUsageResponse] = useState<{
-    view: NonNullable<typeof view>;
+    view: typeof view;
     request: typeof usageRequest;
     byProfile: Map<string, ProfileUsage> | null;
   }>();
 
   useEffect(() => {
-    if (!view) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
@@ -64,10 +68,9 @@ export function ProfilesView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, close]);
+  }, [close]);
 
   useEffect(() => {
-    if (!view) return;
     let active = true;
     void api.usageSummary({ since: usagePeriodStart(usageRequest.period) }).then(
       (usage) => {
@@ -82,12 +85,20 @@ export function ProfilesView() {
     };
   }, [view, usageRequest]);
 
-  if (!view) return null;
+  const sessionCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const record of Object.values(records)) {
+      if (!isListedRecord(record)) continue;
+      counts.set(record.profile, (counts.get(record.profile) ?? 0) + 1);
+    }
+    return counts;
+  }, [records]);
+
   const usage = usageResponse?.view === view && usageResponse.request === usageRequest ? usageResponse.byProfile : undefined;
   const rows = profiles
     .filter((p) => p.agent === agent)
     .sort((a, b) => Number(b.name === b.agent) - Number(a.name === a.agent) || a.name.localeCompare(b.name));
-  const sessionCount = (name: string) => Object.values(sessions).filter((v) => isListed(v) && v.record.profile === name).length;
+  const sessionCount = (name: string) => sessionCounts.get(name) ?? 0;
   const pickAgent = (a: string) => {
     setRegistry(false);
     setAgent(a);

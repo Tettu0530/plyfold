@@ -11,8 +11,13 @@ const OVERLAYS = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="list
 
 /** Calls to one browser run in the order they were made (commands may otherwise overtake each other) */
 const chains = new Map<string, Promise<unknown>>();
-function serial(label: string, call: () => Promise<unknown>) {
-  const next = (chains.get(label) ?? Promise.resolve()).then(call, call).catch(() => {});
+function serial(label: string, call: () => Promise<unknown>, cleanup = false) {
+  const next = (chains.get(label) ?? Promise.resolve())
+    .then(call, call)
+    .catch(() => {})
+    .finally(() => {
+      if (cleanup && chains.get(label) === next) chains.delete(label);
+    });
   chains.set(label, next);
   return next;
 }
@@ -48,25 +53,48 @@ export function BrowserView({
   const urlRef = useRef(url);
   urlRef.current = url;
   const rect = useRef<(() => BrowserRect) | null>(null);
-  const syncView = useRef<(() => void) | null>(null);
-
-  useLayoutEffect(() => {
-    syncView.current?.();
-  }, [active]);
+  const visibleRef = useRef<boolean | null>(null);
+  const lastRectRef = useRef("");
 
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    let raf = 0;
-    let until = 0;
-    let lastRect = "";
-    let visible: boolean | null = null;
     const measure = (): BrowserRect => {
       const r = el.getBoundingClientRect();
       const f = scaleRef.current;
       return { x: r.left * f, y: r.top * f, width: r.width * f, height: r.height * f };
     };
     rect.current = measure;
+    visibleRef.current = null;
+    lastRectRef.current = "";
+    void serial(label, () => browser.open(label, urlRef.current, measure()));
+    current.current = urlRef.current;
+    return () => {
+      rect.current = null;
+      visibleRef.current = null;
+      lastRectRef.current = "";
+      void serial(label, () => browser.close(label), true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- opens once per pane; later changes arrive through the effects below
+  }, [label]);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    if (!active) {
+      if (visibleRef.current !== false) {
+        visibleRef.current = false;
+        void serial(label, () => browser.show(label, false));
+      }
+      return;
+    }
+    let raf = 0;
+    let until = 0;
+    const measure = (): BrowserRect => {
+      const r = el.getBoundingClientRect();
+      const f = scaleRef.current;
+      return { x: r.left * f, y: r.top * f, width: r.width * f, height: r.height * f };
+    };
     const tick = () => {
       raf = 0;
       const r = el.getBoundingClientRect();
@@ -74,13 +102,13 @@ export function BrowserView({
       if (!hide) {
         const m = measure();
         const key = `${m.x.toFixed(1)},${m.y.toFixed(1)},${m.width.toFixed(1)},${m.height.toFixed(1)}`;
-        if (key !== lastRect) {
-          lastRect = key;
+        if (key !== lastRectRef.current) {
+          lastRectRef.current = key;
           void serial(label, () => browser.bounds(label, m));
         }
       }
-      if (visible !== !hide) {
-        visible = !hide;
+      if (visibleRef.current !== !hide) {
+        visibleRef.current = !hide;
         void serial(label, () => browser.show(label, !hide));
       }
       // While panes are dragged or resized the rectangle changes every frame
@@ -91,12 +119,6 @@ export function BrowserView({
       until = Math.max(until, performance.now() + ms);
       if (!raf) raf = requestAnimationFrame(tick);
     };
-    syncView.current = () => {
-      if (raf) cancelAnimationFrame(raf);
-      tick();
-    };
-    void serial(label, () => browser.open(label, urlRef.current, measure()));
-    current.current = urlRef.current;
     const ro = new ResizeObserver(() => wake());
     ro.observe(el);
     const mo = new MutationObserver(() => wake(300));
@@ -104,22 +126,15 @@ export function BrowserView({
     mo.observe(document.body, { childList: true, attributes: true, attributeFilter: ["class"] });
     const onResize = () => wake();
     window.addEventListener("resize", onResize);
-    // Layout moves that raise no event (animated panes)
-    const poll = setInterval(() => wake(60), 400);
-    syncView.current();
+    tick();
     wake();
     return () => {
       cancelAnimationFrame(raf);
-      clearInterval(poll);
       ro.disconnect();
       mo.disconnect();
       window.removeEventListener("resize", onResize);
-      rect.current = null;
-      syncView.current = null;
-      void serial(label, () => browser.close(label));
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- opens once per pane; later changes arrive through the effects below
-  }, [label]);
+  }, [label, active]);
 
   // The address changed from the field (or a link that asked for a new window): not when the page itself navigated
   useEffect(() => {

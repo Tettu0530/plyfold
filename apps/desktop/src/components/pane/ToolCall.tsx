@@ -106,8 +106,18 @@ function Status({ t }: { t: ToolCall }) {
 function useClamp(text: string, first: number) {
   const t = useT();
   const [all, setAll] = useState(false);
-  const lines = useMemo(() => text.replace(/\n$/, "").split("\n"), [text]);
-  const rest = all ? 0 : Math.max(0, lines.length - first);
+  const { trimmed, head, hidden } = useMemo(() => {
+    const trimmed = text.endsWith("\n") ? text.slice(0, -1) : text;
+    let lines = 1;
+    let cut = -1;
+    let pos = -1;
+    while ((pos = trimmed.indexOf("\n", pos + 1)) !== -1) {
+      if (lines === first) cut = pos;
+      lines++;
+    }
+    return { trimmed, head: cut === -1 ? trimmed : trimmed.slice(0, cut), hidden: Math.max(0, lines - first) };
+  }, [text, first]);
+  const rest = all ? 0 : hidden;
   // The count is rendered in a monospace element, so split the translated text around {n}
   const [before, after = ""] = t("transcript.showMore", { count: rest }).split("{n}");
   const more = rest > 0 && (
@@ -121,7 +131,7 @@ function useClamp(text: string, first: number) {
       {after}
     </button>
   );
-  return { text: rest ? lines.slice(0, first).join("\n") : lines.join("\n"), more, folded: rest > 0 };
+  return { text: rest ? head : trimmed, more, folded: rest > 0 };
 }
 
 /** Result text */
@@ -322,7 +332,7 @@ export function BackgroundTaskCall({ result }: { result: BackgroundTaskResult })
 }
 
 /** A turn’s tool calls in one frame. `find` marks the command the in-pane find is on (`active` is that occurrence, or null) */
-export function ToolCalls({
+export const ToolCalls = memo(function ToolCalls({
   tools,
   find,
   permissionTool,
@@ -376,10 +386,10 @@ export function ToolCalls({
       )}
     </div>
   );
-}
+});
 
 /** A file diff in the transcript. Click the header to collapse */
-export function DiffBlock({ d }: { d: DiffPreview }) {
+export const DiffBlock = memo(function DiffBlock({ d }: { d: DiffPreview }) {
   const t = useT();
   const [open, setOpen] = useState(true);
   const diff = useMemo(() => lineDiff(d.oldText, d.newText), [d.oldText, d.newText]);
@@ -416,4 +426,4 @@ export function DiffBlock({ d }: { d: DiffPreview }) {
       )}
     </figure>
   );
-}
+});

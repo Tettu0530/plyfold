@@ -7,12 +7,12 @@
 // - Math ($…$, $$…$$, \(…\), \[…\]) is typeset with KaTeX
 import { AppWindow } from "lucide-react";
 import { createContext, memo, useContext, useId, useState } from "react";
-import { useReducedMotionConfig } from "motion/react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
+import { useReducedMotion } from "@/lib/reducedMotion";
 
 import { useT, contentLang } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
@@ -226,7 +226,7 @@ const components: Components = {
 // Math: $…$ inline and $$…$$ blocks (\(…\) and \[…\] are turned into those first). KaTeX runs with its defaults that
 // matter here: untrusted (no \href, \url or \includegraphics actions), and a formula it cannot read is shown as typed
 // instead of breaking the message
-const rehypePlugins: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [
+const rehypePlugins: NonNullable<Parameters<typeof ReactMarkdown>[0]["rehypePlugins"]> = [
   rehypeTableCells,
   [rehypeKatex, { throwOnError: false, strict: "ignore", trust: false }],
   rehypeGallery,
@@ -294,6 +294,174 @@ const urlTransform = (url: string, key: string) =>
     ? url
     : defaultUrlTransform(url);
 
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+
+const LIST_ITEM_RE = /^(?:[-*+]|\d+[.)])\s/;
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * Split streaming Markdown into finalized top-level blocks plus a growing tail block so completed paragraphs,
+ * code blocks, and tables are memoized and never re-parsed on subsequent streaming chunks.
+ */
+export function splitStreamingBlocks(text: string): string[] {
+  if (!text.includes("\n\n")) return [text];
+  const blocks: string[] = [];
+  let blockStart = 0;
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+  let inDollarMath = false;
+  let inBracketMath = false;
+  let prevWasList = false;
+  let prevWasQuote = false;
+  let hasContent = false;
+
+  let pos = 0;
+  const len = text.length;
+  while (pos < len) {
+    let nl = text.indexOf("\n", pos);
+    if (nl === -1) nl = len;
+    const rawLine = text.slice(pos, nl);
+    const trimmed = rawLine.trim();
+    const nextPos = nl < len ? nl + 1 : len;
+
+    if (fenceChar) {
+      const close = FENCE_RE.exec(rawLine);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen && rawLine.slice(close[0].length).trim() === "") {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      pos = nextPos;
+      continue;
+    }
+
+    if (inDollarMath) {
+      if (trimmed === "$$" || (trimmed.endsWith("$$") && trimmed !== "$$")) inDollarMath = false;
+      pos = nextPos;
+      continue;
+    }
+
+    if (inBracketMath) {
+      if (trimmed.includes("\\]")) inBracketMath = false;
+      pos = nextPos;
+      continue;
+    }
+
+    if (trimmed === "") {
+      if (hasContent && nextPos < len) {
+        let peek = nextPos;
+        while (peek < len) {
+          let pnl = text.indexOf("\n", peek);
+          if (pnl === -1) pnl = len;
+          if (text.slice(peek, pnl).trim() !== "") break;
+          peek = pnl < len ? pnl + 1 : len;
+        }
+        if (peek < len) {
+          let pnl = text.indexOf("\n", peek);
+          if (pnl === -1) pnl = len;
+          const nextLine = text.slice(peek, pnl);
+          const indented = nextLine.startsWith("  ") || nextLine.startsWith("\t");
+          const nextIsList = LIST_ITEM_RE.test(nextLine.trimStart());
+          const nextIsQuote = nextLine.trimStart().startsWith(">");
+          const nextIsRefDef = /^ {0,3}\[[^\]]+\]:/.test(nextLine);
+          if (!indented && !nextIsRefDef && !(prevWasList && nextIsList) && !(prevWasQuote && nextIsQuote)) {
+            blocks.push(text.slice(blockStart, pos).trimEnd());
+            blockStart = peek;
+            hasContent = false;
+            prevWasList = false;
+            prevWasQuote = false;
+            pos = peek;
+            continue;
+          }
+        }
+      }
+      pos = nextPos;
+      continue;
+    }
+
+    hasContent = true;
+    const openFence = FENCE_RE.exec(rawLine);
+    if (openFence) {
+      fenceChar = openFence[1][0];
+      fenceLen = openFence[1].length;
+      prevWasList = false;
+      prevWasQuote = false;
+    } else if (trimmed === "$$" || (trimmed.startsWith("$$") && !trimmed.slice(2).includes("$$"))) {
+      inDollarMath = true;
+      prevWasList = false;
+      prevWasQuote = false;
+    } else if (trimmed.includes("\\[") && !trimmed.includes("\\]")) {
+      inBracketMath = true;
+      prevWasList = false;
+      prevWasQuote = false;
+    } else {
+      const leadTrimmed = rawLine.trimStart();
+      if (LIST_ITEM_RE.test(leadTrimmed)) {
+        prevWasList = true;
+        prevWasQuote = false;
+      } else if (leadTrimmed.startsWith(">")) {
+        prevWasQuote = true;
+        prevWasList = false;
+      } else if (!rawLine.startsWith("  ") && !rawLine.startsWith("\t")) {
+        prevWasList = false;
+        prevWasQuote = false;
+      }
+    }
+    pos = nextPos;
+  }
+
+  if (blockStart < len) blocks.push(text.slice(blockStart));
+  return blocks.length ? blocks : [text];
+}
+
+const StaticBlock = memo(function StaticBlock({ text }: { text: string }) {
+  const source = normalizeMath(text);
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components} urlTransform={urlTransform}>
+      {source}
+    </ReactMarkdown>
+  );
+});
+
+const StreamingTail = memo(function StreamingTail({ text, animate }: { text: string; animate: boolean }) {
+  const source = normalizeMath(text);
+  const batches = useStreamingFade(source, true, animate);
+  const plugins = batches.length ? [...rehypePlugins, () => (tree: HastNode) => markStreamingText(tree, source, batches)] : rehypePlugins;
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>
+      {source}
+    </ReactMarkdown>
+  );
+});
+
+function FullMarkdown({
+  text,
+  streaming,
+  finding,
+  needle,
+  activeOccurrence,
+  animate,
+}: {
+  text: string;
+  streaming?: boolean;
+  finding: boolean;
+  needle?: string;
+  activeOccurrence?: number | null;
+  animate: boolean;
+}) {
+  const source = normalizeMath(text);
+  const batches = useStreamingFade(source, streaming, animate);
+  const plugins = finding
+    ? [...rehypePlugins, () => (tree: HastNode) => markHast(tree, source, needle!, activeOccurrence ?? null)]
+    : batches.length
+      ? [...rehypePlugins, () => (tree: HastNode) => markStreamingText(tree, source, batches)]
+      : rehypePlugins;
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>
+      {source}
+    </ReactMarkdown>
+  );
+}
+
 export const Markdown = memo(function Markdown({
   text,
   streaming,
@@ -308,24 +476,25 @@ export const Markdown = memo(function Markdown({
   needle?: string;
   activeOccurrence?: number | null;
 }) {
-  const source = normalizeMath(text);
   const finding = !!needle && needle.trim().length >= 2;
-  const reduced = !!useReducedMotionConfig();
+  const reduced = useReducedMotion();
   const animate = !reduced && !finding;
-  const batches = useStreamingFade(source, streaming, animate);
-  const plugins = finding
-    ? [...rehypePlugins, () => (tree: HastNode) => markHast(tree, source, needle, activeOccurrence ?? null)]
-    : batches.length
-      ? [...rehypePlugins, () => (tree: HastNode) => markStreamingText(tree, source, batches)]
-      : rehypePlugins;
+  const blocks = streaming && !finding ? splitStreamingBlocks(text) : null;
   return (
     <div lang={contentLang(text)} className="min-w-0 break-words select-text">
       <div className={cn("flow-root", streaming && "md-streaming")}>
         <ImageBase.Provider value={base}>
           <PreviewGroup>
-            <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>
-              {source}
-            </ReactMarkdown>
+            {blocks && blocks.length > 1 ? (
+              <>
+                {blocks.slice(0, -1).map((block, i) => (
+                  <StaticBlock key={i} text={block} />
+                ))}
+                <StreamingTail key={blocks.length - 1} text={blocks[blocks.length - 1]} animate={animate} />
+              </>
+            ) : (
+              <FullMarkdown text={text} streaming={streaming} finding={finding} needle={needle} activeOccurrence={activeOccurrence} animate={animate} />
+            )}
           </PreviewGroup>
         </ImageBase.Provider>
       </div>

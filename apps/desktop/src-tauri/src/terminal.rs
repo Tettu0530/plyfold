@@ -52,7 +52,7 @@ pub async fn start_terminal(
     session: String,
     rows: u16,
     cols: u16,
-    output: Channel<Option<Vec<u8>>>,
+    output: Channel<tauri::ipc::Response>,
 ) -> CmdResult<u32> {
     require_main(&window)?;
     // A session's worktree, else its folder; with neither (an everyday conversation), the home folder
@@ -79,12 +79,12 @@ pub async fn start_terminal(
 
     let sessions = Arc::downgrade(&state.terminals.sessions);
     std::thread::spawn(move || {
-        let mut buffer = [0; 8192];
+        let mut buffer = [0u8; 16384];
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(count) => {
-                    if output.send(Some(buffer[..count].to_vec())).is_err() {
+                    if output.send(tauri::ipc::Response::new(buffer[..count].to_vec())).is_err() {
                         break;
                     }
                 }
@@ -97,7 +97,8 @@ pub async fn start_terminal(
         }
         drop(reader);
         let _ = child.wait();
-        let _ = output.send(None);
+        // Empty binary frame signals EOF to the frontend terminal view
+        let _ = output.send(tauri::ipc::Response::new(Vec::new()));
     });
     Ok(id)
 }

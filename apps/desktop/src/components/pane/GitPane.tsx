@@ -142,7 +142,7 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   const diffOnly = isDiff(id);
   const sessionDiff = isSessionDiff(id);
   const sid = diffOnly ? diffSessionOf(id) : gitSessionOf(id);
-  const view = useStore((s) => s.sessions[sid]);
+  const record = useStore((s) => s.records[sid]);
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane, closeTab, bumpDiff } = useStore.getState();
   const diffVersion = useStore((s) => s.diffVersion);
@@ -159,7 +159,7 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   const [branchError, setBranchError] = useState<string | null>(null);
   const [chosenTarget, setChosenTarget] = useState("");
   const [wt, setWt] = useState<WtStatus | null>(null);
-  const status = view?.record.status;
+  const status = record?.status;
   const busy = status === "working" || status === "awaiting_permission" || status === "starting" || status === "stalled";
   const git = useGitInfo(diffOnly ? "" : sid, busy);
   const [columnWidth, setColumnWidth] = useColumnWidth();
@@ -169,8 +169,8 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   // Keep room for a few files below, however the pane is sized
   const sectionHeight = Math.round(Math.max(SECTION_MIN, Math.min(gitHeight, listHeight - 120)));
 
-  const isGit = useIsGitFolder(view?.record.repo_path);
-  const canRead = !!view?.record.repo_path && !view.record.chat && !view.record.side_of && isGit;
+  const isGit = useIsGitFolder(record?.repo_path);
+  const canRead = !!record?.repo_path && !record.chat && !record.side_of && isGit;
   const targets = branchInfo?.branches.map((b) => ({ ...b, ref: `refs/${b.remote ? "remotes" : "heads"}/${b.name}` })) ?? [];
   const target =
     targets.find((b) => b.ref === chosenTarget) ??
@@ -215,7 +215,11 @@ export function GitPane({ index, id }: { index: number; id: string }) {
       const scope = tab === "branch" && targetRef ? ({ kind: "branch", target: targetRef } as const) : ({ kind: sessionDiff ? "session" : "working" } as const);
       void api.sessionDiff(sid, scope).then(
         (data) => {
-          if (alive && request === current) setLoaded({ key: diffKey, data, error: null });
+          if (alive && request === current) {
+            setLoaded((prev) =>
+              prev && prev.key === diffKey && prev.error === null && prev.data && sameDiff(prev.data, data) ? prev : { key: diffKey, data, error: null },
+            );
+          }
         },
         (problem) => {
           if (alive && request === current) setLoaded({ key: diffKey, data: null, error: String(problem) });
@@ -252,17 +256,17 @@ export function GitPane({ index, id }: { index: number; id: string }) {
 
   // A conversation and a side chat have no repository, so there is no Git view for them. A pane opened before this
   // was checked (an older layout saved with one, say) says so rather than reading a folder that is not a repository
-  if (!view || !canRead) {
+  if (!record || !canRead) {
     return (
       <section ref={pane} className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
-        <p>{view ? (isGit ? t("diff.noRepository") : t("diff.notGit")) : t("diff.sessionGone")}</p>
+        <p>{record ? (isGit ? t("diff.noRepository") : t("diff.notGit")) : t("diff.sessionGone")}</p>
         <button type="button" onClick={() => closeTab(index, id)} className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground">
           {t("pane.closePane")}
         </button>
       </section>
     );
   }
-  const r = view.record;
+  const r = record;
   const current = files[Math.min(sel, files.length - 1)];
   const emptyLabel =
     tab === "branch" && branchInfo && !target
@@ -817,8 +821,18 @@ function Actions({ id, title, status, busy, onDone }: { id: string; title: strin
   );
 }
 
+function sameDiff(a: Diff, b: Diff): boolean {
+  if (a.patch !== b.patch || a.files.length !== b.files.length) return false;
+  for (let i = 0; i < a.files.length; i++) {
+    if (a.files[i].path !== b.files[i].path || a.files[i].added !== b.files[i].added || a.files[i].removed !== b.files[i].removed) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function Split({ lines }: { lines: PatchLine[] }) {
-  const rows = toSplit(lines);
+  const rows = useMemo(() => toSplit(lines), [lines]);
   const cell = (l: PatchLine | null, side: "old" | "new") => (
     <div className={cn("flex min-w-0 pr-3 pl-1", l ? ROW[l.kind] : "bg-card/40")}>
       <Num n={l ? l[side] : null} />

@@ -56,12 +56,18 @@ export const currentLang = () => useLangStore.getState().lang;
 
 // ---- Formatting
 
+const PLURAL_RULES: Record<Lang, Intl.PluralRules> = {
+  ja: new Intl.PluralRules("ja"),
+  en: new Intl.PluralRules("en"),
+  zh: new Intl.PluralRules("zh"),
+};
+
 /** Pick the branch of {count, plural, one {...} other {...}} using the language's plural rules */
 function plural(lang: Lang, n: number, body: string): string {
   const forms: Record<string, string> = {};
   const re = /(=\d+|zero|one|two|few|many|other)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g;
   for (let m = re.exec(body); m; m = re.exec(body)) forms[m[1]] = m[2];
-  const pick = forms[`=${n}`] ?? forms[new Intl.PluralRules(lang).select(n)] ?? forms.other ?? "";
+  const pick = forms[`=${n}`] ?? forms[PLURAL_RULES[lang].select(n)] ?? forms.other ?? "";
   return pick.replace(/#/g, String(n));
 }
 
@@ -84,22 +90,32 @@ export function t(key: MessageKey, params?: Params, lang: Lang = currentLang()):
 
 export type T = (key: MessageKey, params?: Params) => string;
 
+const BOUND_T: Record<Lang, T> = {
+  ja: (key, params) => t(key, params, "ja"),
+  en: (key, params) => t(key, params, "en"),
+  zh: (key, params) => t(key, params, "zh"),
+};
+
 /** For use in components. Re-renders when the language changes */
 export function useT(): T {
   const lang = useLangStore((s) => s.lang);
-  return (key, params) => t(key, params, lang);
+  return BOUND_T[lang];
 }
 
 export function useLang(): Lang {
   return useLangStore((s) => s.lang);
 }
 
+const KANA_RE = /[\u3040-\u30ff]/;
+const HANGUL_RE = /[\uac00-\ud7af]/;
+
 /**
  * Guess the language of conversation text (agent output or your own messages). Set as lang, separately from the UI language, to get the right glyphs
  * (so Japanese text isn't drawn with Chinese glyphs in the Chinese UI). Kana means Japanese, Hangul means Korean, otherwise undetermined
  */
 export function contentLang(text: string): string | undefined {
-  if (/[\u3040-\u30ff]/.test(text)) return "ja";
-  if (/[\uac00-\ud7af]/.test(text)) return "ko";
+  const sample = text.length > 512 ? text.slice(0, 512) : text;
+  if (KANA_RE.test(sample)) return "ja";
+  if (HANGUL_RE.test(sample)) return "ko";
   return undefined;
 }

@@ -169,6 +169,7 @@ interface HastNode {
 export function markHast(tree: HastNode, source: string, query: string, active: number | null): void {
   const spans = spansIn(source, query);
   if (spans.length === 0 || !tree.children) return;
+  let spanCursor = 0;
   const visit = (node: HastNode) => {
     if (!node.children) return;
     const next: HastNode[] = [];
@@ -196,23 +197,28 @@ export function markHast(tree: HastNode, source: string, query: string, active: 
         start += inside;
         end = start + child.value.length;
       }
-      const local = spans.map((s, index) => ({ ...s, index })).filter((s) => s.start < end && s.end > start);
-      if (local.length === 0) {
+      // Text nodes arrive in document order; advance cursor past spans ending at or before `start` (rewind if out-of-order)
+      while (spanCursor > 0 && spans[spanCursor - 1].end > start) spanCursor--;
+      while (spanCursor < spans.length && spans[spanCursor].end <= start) spanCursor++;
+      if (spanCursor >= spans.length || spans[spanCursor].start >= end) {
         next.push(child);
         continue;
       }
       let at = start;
-      for (const s of local) {
+      let idx = spanCursor;
+      while (idx < spans.length && spans[idx].start < end) {
+        const s = spans[idx];
         const from = Math.max(s.start, start);
         const to = Math.min(s.end, end);
         if (from > at) next.push({ type: "text", value: source.slice(at, from) });
         next.push({
           type: "element",
           tagName: "mark",
-          properties: { dataFindHit: String(s.index), ...(s.index === active ? { dataCurrent: "true" } : {}) },
+          properties: { dataFindHit: String(idx), ...(idx === active ? { dataCurrent: "true" } : {}) },
           children: [{ type: "text", value: source.slice(from, to) }],
         });
         at = to;
+        idx++;
       }
       if (at < end) next.push({ type: "text", value: source.slice(at, end) });
     }

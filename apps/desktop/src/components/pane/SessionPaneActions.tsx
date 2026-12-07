@@ -6,7 +6,7 @@ import { useT } from "@/i18n";
 import { canFork } from "@/lib/agents";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { comparePaneOf, diffPaneOf, gitPaneOf, isListed, leavesShowing, useIsGitFolder, useStore } from "@/state/store";
+import { comparePaneOf, diffPaneOf, gitPaneOf, isListedRecord, leavesShowing, useIsGitFolder, useStore } from "@/state/store";
 import { unpushed, useGitInfo } from "./GitMenu";
 import { PaneTools } from "./PaneTools";
 import { ReviewButton } from "./Review";
@@ -16,14 +16,15 @@ const ACTION = "flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 
 
 export function SessionPaneActions({ id, compact }: { id: string; compact: boolean }) {
   const t = useT();
-  const view = useStore((s) => s.sessions[id]);
+  const r = useStore((s) => s.records[id]);
+  const model = useStore((s) => s.sessions[id]?.info?.config.find((o) => o.category === "model")?.current);
+  const reported = useStore((s) => s.sessions[id]?.info?.reported_model);
   const sideOpen = useStore((s) => !!s.sideChats[id]);
   const gitOpen = useStore((s) => leavesShowing(s, gitPaneOf(id)));
   const diffOpen = useStore((s) => leavesShowing(s, diffPaneOf(id)));
   const diffVersion = useStore((s) => s.diffVersion);
   const [moreOpen, setMoreOpen] = useState(false);
   const [diffStat, setDiffStat] = useState<{ added: number; removed: number } | null>(null);
-  const r = view?.record;
   const inGit = useIsGitFolder(r?.repo_path);
   const inRepo = !!r?.repo_path && !r.chat && inGit;
   const status = r?.status;
@@ -48,9 +49,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
     };
   }, [id, status, inRepo, busy, diffVersion]);
 
-  if (!view || !r) return null;
-  const model = view.info?.config.find((o) => o.category === "model")?.current;
-  const reported = view.info?.reported_model;
+  if (!r) return null;
   const mismatch = model && reported && !reported.toLowerCase().includes(model.toLowerCase());
   const canSideChat = !!r.acp_session_id && canFork(r.agent);
   const showSideChatInMenu = canSideChat && !sideOpen;
@@ -118,7 +117,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
           className="z-[57] flex max-h-(--radix-popover-content-available-height) w-max max-w-[calc(100vw-1rem)] flex-col gap-0.5 overflow-y-auto"
         >
           {compact && <div className="flex flex-wrap items-center gap-0.5">{tools}</div>}
-          <PaneTools scope={id} transcript={view.transcript} alive={status !== "closed" && status !== "error"} onClose={() => setMoreOpen(false)} />
+          <PaneTools scope={id} alive={status !== "closed" && status !== "error"} onClose={() => setMoreOpen(false)} />
           {showReviewInMenu && <ReviewButton mainId={id} showLabel />}
           {showSideChatInMenu && <SideChatButton mainId={id} showLabel />}
         </PopoverContent>
@@ -130,7 +129,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
 function CompareButton({ group, from }: { group: string; from: string }) {
   const t = useT();
   const open = useStore((s) => leavesShowing(s, comparePaneOf(group)));
-  const count = useStore((s) => Object.values(s.sessions).filter((v) => isListed(v) && v.record.run_group === group).length);
+  const count = useStore((s) => Object.values(s.records).filter((r) => isListedRecord(r) && r.run_group === group).length);
   return (
     <button
       type="button"

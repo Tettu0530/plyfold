@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { repoName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { MIN_QUERY, searchSessions, type SessionHit } from "@/state/find";
-import { useStore, isListed, type SessionView } from "@/state/store";
+import { useStore, isListedRecord, type SessionView } from "@/state/store";
 import { fromHistory, type TranscriptItem } from "@/state/transcript";
 import { ProviderLogo } from "./icons";
 import { Keys } from "./Keys";
@@ -47,10 +47,15 @@ function loadHistory(v: SessionView): Promise<TranscriptItem[]> {
 
 /** The ⌘K search card. */
 export function SearchCard() {
+  const open = useStore((s) => s.searchOpen);
+  if (!open) return null;
+  return <SearchCardContent />;
+}
+
+function SearchCardContent() {
   const t = useT();
   const bindings = useBindings();
-  const open = useStore((s) => s.searchOpen);
-  const sessions = useStore((s) => s.sessions);
+  const records = useStore((s) => s.records);
   const { setSearchOpen, openInPane, newDraft, cancel, openSettings, openProfiles } = useStore.getState();
   const focusedId = useStore((s) => s.panes[s.focusedPane]);
   const [q, setQ] = useState("");
@@ -59,26 +64,20 @@ export function SearchCard() {
   const [searching, setSearching] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (open) {
-      setQ("");
-      setSel(0);
-    }
-  }, [open]);
-  useEffect(() => {
-    if (open) input.current?.focus({ preventScroll: true });
-  }, [open]);
+    input.current?.focus({ preventScroll: true });
+  }, []);
 
   const listed = useMemo(
     () =>
-      Object.values(sessions)
-        .filter(isListed)
-        .sort((a, b) => b.record.updated_at - a.record.updated_at),
-    [sessions],
+      Object.values(records)
+        .filter(isListedRecord)
+        .sort((a, b) => b.updated_at - a.updated_at),
+    [records],
   );
   // Message hits start at two characters. A newer keystroke drops the previous search
   useEffect(() => {
     const needle = q.trim();
-    if (!open || needle.length < MIN_QUERY) {
+    if (needle.length < MIN_QUERY) {
       setMessageHits([]);
       setSearching(false);
       return;
@@ -86,11 +85,15 @@ export function SearchCard() {
     let current = true;
     const timer = setTimeout(() => {
       setSearching(true);
+      const allSessions = useStore.getState().sessions;
       void searchSessions(
-        listed.map((v) => ({ id: v.record.id, title: v.record.title, items: v.historyLoaded ? v.transcript.items : null })),
+        listed.map((r) => {
+          const v = allSessions[r.id];
+          return { id: r.id, title: r.title, items: v?.historyLoaded ? v.transcript.items : null };
+        }),
         needle,
         (id) => {
-          const v = listed.find((s) => s.record.id === id);
+          const v = useStore.getState().sessions[id];
           return v ? loadHistory(v) : Promise.resolve([]);
         },
         () => current,
@@ -104,21 +107,21 @@ export function SearchCard() {
       current = false;
       clearTimeout(timer);
     };
-  }, [q, open, listed]);
+  }, [q, listed]);
 
   const close = () => setSearchOpen(false);
   const entries = useMemo<{ title: string; items: Entry[] }[]>(() => {
     const needle = q.trim().toLowerCase();
     const match = (s: string) => !needle || s.toLowerCase().includes(needle);
     const recent = listed
-      .filter((v) => match(v.record.title) || match(v.record.profile))
+      .filter((r) => match(r.title) || match(r.profile))
       .slice(0, needle ? 8 : 4)
-      .map<Entry>((v) => ({
-        key: v.record.id,
-        label: v.record.title,
-        hint: repoName(v.record.repo_path),
-        icon: <ProviderLogo agent={v.record.agent} className="text-muted-foreground" />,
-        run: () => void openInPane(v.record.id),
+      .map<Entry>((r) => ({
+        key: r.id,
+        label: r.title,
+        hint: repoName(r.repo_path),
+        icon: <ProviderLogo agent={r.agent} className="text-muted-foreground" />,
+        run: () => void openInPane(r.id),
       }));
     const messages: Entry[] =
       needle.length < MIN_QUERY
@@ -146,7 +149,7 @@ export function SearchCard() {
         run: () => focusedId && void cancel(focusedId),
       },
       // The focused session's changes (worktree sessions only)
-      ...(focusedId && sessions[focusedId]?.record.worktree_path
+      ...(focusedId && records[focusedId]?.worktree_path
         ? [
             {
               key: "diff",
@@ -186,7 +189,7 @@ export function SearchCard() {
       { title: t("search.messages"), items: messages },
       { title: t("search.commands"), items: commands },
     ].filter((g) => g.items.length > 0);
-  }, [q, listed, messageHits, focusedId, sessions, openInPane, newDraft, cancel, openSettings, openProfiles, t, bindings]);
+  }, [q, listed, messageHits, focusedId, records, openInPane, newDraft, cancel, openSettings, openProfiles, t, bindings]);
 
   const flat = entries.flatMap((g) => g.items);
   const choose = (e: Entry | undefined) => {
@@ -197,80 +200,78 @@ export function SearchCard() {
 
   return (
     <>
-      {open && <button key="backdrop" type="button" aria-label={t("search.close")} onClick={close} className="fixed inset-0 z-50 cursor-default bg-black/45" />}
+      <button key="backdrop" type="button" aria-label={t("search.close")} onClick={close} className="fixed inset-0 z-50 cursor-default bg-black/45" />
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label={t("search.label")}
-          className={cn(
-            "fixed top-24 left-1/2 z-[70] -ml-[280px] flex w-[560px] flex-col nested-radius [--nested-padding:calc(var(--spacing)*2)] border bg-card/85 shadow-[0_16px_48px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-2xl backdrop-saturate-150 transition-opacity duration-150",
-          )}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") close();
-            else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setSel((s) => Math.min(s + 1, flat.length - 1));
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setSel((s) => Math.max(s - 1, 0));
-            } else if (e.key === "Enter" && !isImeKey(e)) choose(flat[sel]);
-          }}
-        >
-          <div className="flex h-11 items-center gap-2.5 border-b px-3.5">
-            <Search className="size-4 text-muted-foreground" aria-hidden />
-            <input
-              ref={input}
-              aria-label={t("search.placeholder")}
-              placeholder={t("search.placeholder")}
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setSel(0);
-              }}
-              className="grow bg-transparent text-base outline-none placeholder:text-muted-foreground"
-            />
-            <Keys keys={["esc"]} />
-          </div>
-          <div className="flex max-h-[420px] flex-col gap-0.5 overflow-y-auto p-(--nested-padding)">
-            {searching && messageHits.length === 0 && q.trim().length >= MIN_QUERY && (
-              <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("search.searching")}</p>
-            )}
-            {flat.length === 0 && !searching && <p className="px-2 py-3 text-xs text-muted-foreground">{t("search.noResults")}</p>}
-            {entries.map((g) => (
-              <div key={g.title} className="flex flex-col gap-0.5">
-                <div className="px-2 pt-2 pb-1 text-xs text-muted-foreground">{g.title}</div>
-                {g.items.map((e) => {
-                  const i = flat.indexOf(e);
-                  return (
-                    <button
-                      key={e.key}
-                      type="button"
-                      onMouseEnter={() => setSel(i)}
-                      onClick={() => choose(e)}
-                      className={cn("flex h-8 w-full items-center gap-2.5 rounded-md px-2", i === sel && "bg-muted")}
-                    >
-                      <span className="flex text-muted-foreground">{e.icon}</span>
-                      <span className="grow truncate text-left">{e.label}</span>
-                      {e.keys ? <Keys keys={e.keys} /> : <span className="max-w-[40%] truncate text-xs text-muted-foreground">{e.hint}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-          <div className="flex h-8 items-center gap-4 border-t px-3.5 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <Keys keys={["up", "down"]} />
-              {t("search.navigate")}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <Keys keys={["enter"]} />
-              {t("search.open")}
-            </span>
-          </div>
+      <div
+        role="dialog"
+        aria-label={t("search.label")}
+        className={cn(
+          "fixed top-24 left-1/2 z-[70] -ml-[280px] flex w-[560px] flex-col nested-radius [--nested-padding:calc(var(--spacing)*2)] border bg-card/85 shadow-[0_16px_48px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-2xl backdrop-saturate-150 transition-opacity duration-150",
+        )}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") close();
+          else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setSel((s) => Math.min(s + 1, flat.length - 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setSel((s) => Math.max(s - 1, 0));
+          } else if (e.key === "Enter" && !isImeKey(e)) choose(flat[sel]);
+        }}
+      >
+        <div className="flex h-11 items-center gap-2.5 border-b px-3.5">
+          <Search className="size-4 text-muted-foreground" aria-hidden />
+          <input
+            ref={input}
+            aria-label={t("search.placeholder")}
+            placeholder={t("search.placeholder")}
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setSel(0);
+            }}
+            className="grow bg-transparent text-base outline-none placeholder:text-muted-foreground"
+          />
+          <Keys keys={["esc"]} />
         </div>
-      )}
+        <div className="flex max-h-[420px] flex-col gap-0.5 overflow-y-auto p-(--nested-padding)">
+          {searching && messageHits.length === 0 && q.trim().length >= MIN_QUERY && (
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("search.searching")}</p>
+          )}
+          {flat.length === 0 && !searching && <p className="px-2 py-3 text-xs text-muted-foreground">{t("search.noResults")}</p>}
+          {entries.map((g) => (
+            <div key={g.title} className="flex flex-col gap-0.5">
+              <div className="px-2 pt-2 pb-1 text-xs text-muted-foreground">{g.title}</div>
+              {g.items.map((e) => {
+                const i = flat.indexOf(e);
+                return (
+                  <button
+                    key={e.key}
+                    type="button"
+                    onMouseEnter={() => setSel(i)}
+                    onClick={() => choose(e)}
+                    className={cn("flex h-8 w-full items-center gap-2.5 rounded-md px-2", i === sel && "bg-muted")}
+                  >
+                    <span className="flex text-muted-foreground">{e.icon}</span>
+                    <span className="grow truncate text-left">{e.label}</span>
+                    {e.keys ? <Keys keys={e.keys} /> : <span className="max-w-[40%] truncate text-xs text-muted-foreground">{e.hint}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+        <div className="flex h-8 items-center gap-4 border-t px-3.5 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <Keys keys={["up", "down"]} />
+            {t("search.navigate")}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Keys keys={["enter"]} />
+            {t("search.open")}
+          </span>
+        </div>
+      </div>
     </>
   );
 }

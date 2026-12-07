@@ -1,10 +1,11 @@
 //! Settings per repository, kept in `<state dir>/repos.json` (shared by development and installed builds):
 //! what to prepare in a new worktree (files to copy, a setup script) and which tool kinds are always allowed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::RwLock;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -53,25 +54,81 @@ impl RepoSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+#[derive(Default)]
+struct CachedRepos {
+    stamp: Option<FileStamp>,
+    data: BTreeMap<String, RepoSettings>,
+    canonical: HashMap<PathBuf, String>,
+}
+
+impl CachedRepos {
+    fn from_map(stamp: Option<FileStamp>, data: BTreeMap<String, RepoSettings>) -> Self {
+        let mut canonical = HashMap::with_capacity(data.len());
+        for k in data.keys() {
+            if let Ok(p) = std::fs::canonicalize(k) {
+                canonical.insert(p, k.clone());
+            }
+        }
+        Self { stamp, data, canonical }
+    }
+
+    fn get(&self, repo: &str) -> Option<&RepoSettings> {
+        if let Some(settings) = self.data.get(repo) {
+            return Some(settings);
+        }
+        let want = std::fs::canonicalize(repo).ok()?;
+        self.canonical.get(&want).and_then(|k| self.data.get(k))
+    }
+}
+
 pub(crate) struct Repos {
     path: PathBuf,
+    cache: RwLock<Option<CachedRepos>>,
 }
 
 impl Repos {
     pub(crate) fn new(state_dir: &Path) -> Self {
-        Self { path: state_dir.join("repos.json") }
+        Self { path: state_dir.join("repos.json"), cache: RwLock::new(None) }
+    }
+
+    fn file_stamp(&self) -> Option<FileStamp> {
+        let meta = std::fs::metadata(&self.path).ok()?;
+        Some(FileStamp { modified: meta.modified().ok(), len: meta.len() })
+    }
+
+    fn with_cached<R>(&self, f: impl FnOnce(&CachedRepos) -> R) -> R {
+        let stamp = self.file_stamp();
+        {
+            let guard = self.cache.read().unwrap();
+            if let Some(cached) = guard.as_ref()
+                && cached.stamp == stamp
+            {
+                return f(cached);
+            }
+        }
+        let data = if stamp.is_some() {
+            std::fs::read_to_string(&self.path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
+        let fresh = CachedRepos::from_map(stamp, data);
+        let res = f(&fresh);
+        *self.cache.write().unwrap() = Some(fresh);
+        res
     }
 
     pub(crate) fn all(&self) -> BTreeMap<String, RepoSettings> {
-        std::fs::read_to_string(&self.path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        self.with_cached(|c| c.data.clone())
     }
 
     pub(crate) fn get(&self, repo: &str) -> RepoSettings {
-        let mut all = self.all();
-        match key_for(&all, repo) {
-            Some(k) => all.remove(&k).unwrap_or_default(),
-            None => RepoSettings::default(),
-        }
+        self.with_cached(|c| c.get(repo).cloned().unwrap_or_default())
     }
 
     pub(crate) fn set(&self, repo: &str, settings: RepoSettings) -> std::io::Result<()> {
@@ -90,7 +147,10 @@ impl Repos {
         }
         let tmp = self.path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_string_pretty(&all).map_err(std::io::Error::other)?)?;
-        std::fs::rename(tmp, &self.path)
+        std::fs::rename(tmp, &self.path)?;
+        let stamp = self.file_stamp();
+        *self.cache.write().unwrap() = Some(CachedRepos::from_map(stamp, all));
+        Ok(())
     }
 }
 

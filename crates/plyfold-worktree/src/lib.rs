@@ -95,19 +95,22 @@ pub struct Diff {
     pub patch: String,
 }
 
+fn bytes_to_string(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
 fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     let out = git_command().args(args).current_dir(dir).output()?;
     if !out.status.success() {
         return Err(WorktreeError::Git { args: args.join(" "), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    Ok(bytes_to_string(out.stdout))
 }
 
 /// Exit code 1 also counts as success (`git diff --no-index` returns 1 when there are differences)
 fn git_diff_ok(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     let out = git_command().args(args).current_dir(dir).output()?;
     match out.status.code() {
-        Some(0) | Some(1) => Ok(String::from_utf8_lossy(&out.stdout).to_string()),
+        Some(0) | Some(1) => Ok(bytes_to_string(out.stdout)),
         _ => Err(WorktreeError::Git { args: args.join(" "), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() }),
     }
 }
@@ -200,8 +203,10 @@ pub fn verify(wt: &Worktree) -> Result<(), WorktreeError> {
     let text = std::fs::read_to_string(&dotgit)?;
     let pointed = text.trim().strip_prefix("gitdir:").map(str::trim).ok_or_else(|| tampered("no gitdir line"))?;
     let pointed = wt.path.join(pointed);
-    let common = git(&wt.repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-    let entries = std::fs::canonicalize(PathBuf::from(common.trim()).join("worktrees")).map_err(|_| tampered("no worktrees in the repository"))?;
+    let repo_dotgit = wt.repo.join(".git");
+    let common_dir =
+        if repo_dotgit.is_dir() { repo_dotgit } else { PathBuf::from(git(&wt.repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()) };
+    let entries = std::fs::canonicalize(common_dir.join("worktrees")).map_err(|_| tampered("no worktrees in the repository"))?;
     let entry = std::fs::canonicalize(&pointed).map_err(|_| tampered("gitdir does not exist"))?;
     if entry.parent() != Some(entries.as_path()) {
         return Err(tampered("gitdir is not the repository's"));
@@ -276,6 +281,83 @@ pub fn branch_diff(dir: &Path, target: &str) -> Result<Diff, WorktreeError> {
     diff_from(dir, base.trim(), Some(head.trim()))
 }
 
+/// Matches git's 8000-byte NUL probe for binary detection.
+const BINARY_PROBE_BYTES: usize = 8000;
+
+fn read_untracked_file(dir: &Path, rel: &str, patch_out: &mut String) -> Result<FileStat, WorktreeError> {
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+
+    let full = dir.join(rel);
+    let meta = match std::fs::symlink_metadata(&full) {
+        Ok(m) => m,
+        Err(_) => return Ok(FileStat { path: rel.to_string(), added: 0, removed: 0, untracked: true, binary: false }),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        // Symlinks and special entries fall back to git so mode/target formatting matches git exactly.
+        let patch = git_diff_ok(dir, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", rel])?;
+        patch_out.push_str(&patch);
+        let numstat = git_diff_ok(dir, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--numstat", "--", "/dev/null", rel])?;
+        let added = numstat.split('\t').next().unwrap_or("");
+        return Ok(FileStat { path: rel.to_string(), added: added.parse().unwrap_or(0), removed: 0, untracked: true, binary: added == "-" });
+    }
+
+    let mut file = std::fs::File::open(&full)?;
+    let mut probe = [0u8; BINARY_PROBE_BYTES];
+    let mut probe_len = 0;
+    while probe_len < probe.len() {
+        let n = file.read(&mut probe[probe_len..])?;
+        if n == 0 {
+            break;
+        }
+        probe_len += n;
+    }
+    let head_slice = &probe[..probe_len];
+    if head_slice.contains(&0) {
+        let _ = writeln!(patch_out, "diff --git a/{rel} b/{rel}");
+        let _ = writeln!(patch_out, "new file mode 100644");
+        let _ = writeln!(patch_out, "Binary files /dev/null and b/{rel} differ");
+        return Ok(FileStat { path: rel.to_string(), added: 0, removed: 0, untracked: true, binary: true });
+    }
+
+    let mut bytes = Vec::with_capacity(meta.len().min(64 * 1024 * 1024) as usize);
+    bytes.extend_from_slice(head_slice);
+    file.read_to_end(&mut bytes)?;
+
+    let text = String::from_utf8_lossy(&bytes);
+    let mut line_count: u32 = 0;
+    for _ in text.split_inclusive('\n') {
+        line_count = line_count.saturating_add(1);
+    }
+
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt as _;
+        if meta.permissions().mode() & 0o111 != 0 { "100755" } else { "100644" }
+    };
+    #[cfg(not(unix))]
+    let mode = "100644";
+
+    let _ = writeln!(patch_out, "diff --git a/{rel} b/{rel}");
+    let _ = writeln!(patch_out, "new file mode {mode}");
+    if line_count > 0 {
+        let _ = writeln!(patch_out, "--- /dev/null");
+        let _ = writeln!(patch_out, "+++ b/{rel}");
+        let _ = writeln!(patch_out, "@@ -0,0 +1,{line_count} @@");
+        for raw_line in text.split_inclusive('\n') {
+            patch_out.push('+');
+            if let Some(stripped) = raw_line.strip_suffix('\n') {
+                patch_out.push_str(stripped);
+                patch_out.push('\n');
+            } else {
+                patch_out.push_str(raw_line);
+                patch_out.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+    }
+    Ok(FileStat { path: rel.to_string(), added: line_count, removed: 0, untracked: true, binary: false })
+}
+
 fn diff_from(dir: &Path, base: &str, head: Option<&str>) -> Result<Diff, WorktreeError> {
     let mut out = Diff::default();
     let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", base];
@@ -283,25 +365,35 @@ fn diff_from(dir: &Path, base: &str, head: Option<&str>) -> Result<Diff, Worktre
     args.push("--");
     let mut stat_args = args.clone();
     stat_args.insert(1, "--numstat");
+    stat_args.insert(2, "-z");
 
-    for line in git(dir, &stat_args)?.lines() {
-        let mut parts = line.splitn(3, '\t');
-        let (a, r, p) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-        out.files.push(FileStat { path: p.to_string(), added: a.parse().unwrap_or(0), removed: r.parse().unwrap_or(0), untracked: false, binary: a == "-" });
-    }
-    out.patch = git(dir, &args)?;
-    if head.is_some() {
-        out.files.sort_by(|a, b| a.path.cmp(&b.path));
-        return Ok(out);
-    }
+    let (stats, patch, untracked) = std::thread::scope(|s| {
+        let stat_h = s.spawn(|| git(dir, &stat_args));
+        let patch_h = s.spawn(|| git(dir, &args));
+        let untracked_h = head.is_none().then(|| s.spawn(|| git(dir, &["ls-files", "--others", "--exclude-standard", "-z"])));
+        let stats = stat_h.join().unwrap()?;
+        let patch = patch_h.join().unwrap()?;
+        let untracked = match untracked_h {
+            Some(h) => Some(h.join().unwrap()?),
+            None => None,
+        };
+        Ok::<_, WorktreeError>((stats, patch, untracked))
+    })?;
 
-    let untracked = git(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    for p in untracked.split('\0').filter(|s| !s.is_empty()) {
-        let patch = git_diff_ok(dir, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", p])?;
-        let numstat = git_diff_ok(dir, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--numstat", "--", "/dev/null", p])?;
-        let added = numstat.split('\t').next().unwrap_or("");
-        out.files.push(FileStat { path: p.to_string(), added: added.parse().unwrap_or(0), removed: 0, untracked: true, binary: added == "-" });
-        out.patch.push_str(&patch);
+    let mut entries = stats.split_terminator('\0');
+    while let Some(entry) = entries.next() {
+        let mut parts = entry.splitn(3, '\t');
+        let (a, r, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        // Renames and copies report an empty path followed by two NUL-terminated names.
+        let path = if path.is_empty() { entries.nth(1).unwrap_or("") } else { path };
+        out.files.push(FileStat { path: path.to_string(), added: a.parse().unwrap_or(0), removed: r.parse().unwrap_or(0), untracked: false, binary: a == "-" });
+    }
+    out.patch = patch;
+
+    if let Some(untracked) = untracked {
+        for p in untracked.split('\0').filter(|s| !s.is_empty()) {
+            out.files.push(read_untracked_file(dir, p, &mut out.patch)?);
+        }
     }
     out.files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)

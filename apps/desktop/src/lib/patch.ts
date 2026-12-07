@@ -57,13 +57,15 @@ export function parsePatch(patch: string): FilePatch[] {
         if (p && cur.status === "deleted") cur.path = p;
       }
     }
-    const h = HUNK.exec(line);
-    if (h) {
-      inHunk = true;
-      oldNo = Number(h[1]);
-      newNo = Number(h[2]);
-      cur.lines.push({ kind: "hunk", old: null, new: null, text: line });
-      continue;
+    if (line.startsWith("@@ ")) {
+      const h = HUNK.exec(line);
+      if (h) {
+        inHunk = true;
+        oldNo = Number(h[1]);
+        newNo = Number(h[2]);
+        cur.lines.push({ kind: "hunk", old: null, new: null, text: line });
+        continue;
+      }
     }
     if (!inHunk) continue;
     const c = line[0];

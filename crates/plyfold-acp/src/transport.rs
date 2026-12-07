@@ -145,11 +145,12 @@ impl Connection {
                         Ok(LineRead::TooLong) => format!("{}…", String::from_utf8_lossy(&buf)),
                         Ok(LineRead::End) | Err(_) => break,
                     };
+                    let redacted = redactor.redact(&line).into_owned();
                     let mut t = tail.lock().unwrap();
                     if t.len() == STDERR_TAIL {
                         t.pop_front();
                     }
-                    t.push_back(redactor.redact(&line));
+                    t.push_back(redacted);
                 }
             });
         }
@@ -182,18 +183,22 @@ impl Connection {
                             break;
                         }
                     }
-                    let line = String::from_utf8_lossy(&buf).into_owned();
-                    if line.trim().is_empty() {
-                        continue;
+                    {
+                        let line = String::from_utf8_lossy(&buf);
+                        if !line.trim().is_empty() {
+                            if let Some(sink) = &sink {
+                                sink(Direction::In, &redactor.redact(&line));
+                            }
+                            match serde_json::from_str::<Value>(&line) {
+                                Ok(msg) => dispatch(msg, &pending, &tx, &delivered),
+                                Err(_) => tracing::warn!("received a non-JSON line: {}", redactor.redact(&line)),
+                            }
+                        }
                     }
-                    if let Some(sink) = &sink {
-                        sink(Direction::In, &redactor.redact(&line));
+                    if buf.capacity() > 256 * 1024 {
+                        buf.clear();
+                        buf.shrink_to(64 * 1024);
                     }
-                    let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-                        tracing::warn!("received a non-JSON line: {}", redactor.redact(&line));
-                        continue;
-                    };
-                    dispatch(msg, &pending, &tx, &delivered);
                 }
                 for (_, waiter) in pending.lock().unwrap().drain() {
                     let _ = waiter.send(Err(AcpError::Closed(plyfold_i18n::tr!("プロセスが終了しました", "the process exited", "进程已退出"))));
@@ -215,13 +220,13 @@ impl Connection {
     }
 
     async fn send(&self, msg: Value) -> Result<(), AcpError> {
-        let line = msg.to_string();
+        let mut line = msg.to_string();
         if let Some(sink) = &self.sink {
             sink(Direction::Out, &self.redactor.redact(&line));
         }
+        line.push('\n');
         let mut stdin = self.stdin.lock().await;
         stdin.write_all(line.as_bytes()).await?;
-        stdin.write_all(b"\n").await?;
         stdin.flush().await?;
         Ok(())
     }
@@ -294,27 +299,37 @@ impl Connection {
 }
 
 fn dispatch(msg: Value, pending: &Pending, tx: &mpsc::UnboundedSender<Incoming>, delivered: &AtomicU64) {
-    let method = msg.get("method").and_then(Value::as_str).map(str::to_string);
-    let params = msg.get("params").cloned().unwrap_or(Value::Null);
-    match (method, msg.get("id").cloned()) {
+    let Value::Object(mut obj) = msg else { return };
+    let method = match obj.remove("method") {
+        Some(Value::String(s)) => Some(s),
+        _ => None,
+    };
+    let id = obj.remove("id");
+    match (method, id) {
         (Some(method), Some(id)) => {
+            let params = obj.remove("params").unwrap_or(Value::Null);
             delivered.fetch_add(1, Ordering::SeqCst);
             let _ = tx.send(Incoming::Request { id, method, params });
         }
         (Some(method), None) => {
+            let params = obj.remove("params").unwrap_or(Value::Null);
             delivered.fetch_add(1, Ordering::SeqCst);
             let _ = tx.send(Incoming::Notification { method, params });
         }
         (None, Some(id)) => {
             let Some(id) = id.as_u64() else { return };
             let Some(waiter) = pending.lock().unwrap().remove(&id) else { return };
-            let result = match msg.get("error") {
-                Some(err) => Err(AcpError::Rpc {
+            let result = match obj.remove("error") {
+                Some(Value::Object(mut err)) => Err(AcpError::Rpc {
                     code: err.get("code").and_then(Value::as_i64).unwrap_or(0),
-                    message: err.get("message").and_then(Value::as_str).unwrap_or("").to_string(),
-                    data: err.get("data").cloned(),
+                    message: match err.remove("message") {
+                        Some(Value::String(s)) => s,
+                        _ => String::new(),
+                    },
+                    data: err.remove("data"),
                 }),
-                None => Ok((msg.get("result").cloned().unwrap_or(Value::Null), delivered.load(Ordering::SeqCst))),
+                Some(_) => Err(AcpError::Rpc { code: 0, message: String::new(), data: None }),
+                None => Ok((obj.remove("result").unwrap_or(Value::Null), delivered.load(Ordering::SeqCst))),
             };
             let _ = waiter.send(result);
         }

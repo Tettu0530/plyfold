@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { Markdown } from "./Markdown";
+import { Markdown, splitStreamingBlocks } from "./Markdown";
 
 describe("Markdown tables", () => {
   it("renders cell line breaks and several forms of LaTeX while keeping the columns intact", () => {
@@ -53,5 +53,46 @@ describe("Markdown find marks", () => {
   it("leaves a message alone when there is no query", () => {
     const html = renderToStaticMarkup(createElement(Markdown, { text: "one two" }));
     expect(html).not.toContain("data-find-hit");
+  });
+});
+
+describe("splitStreamingBlocks", () => {
+  it("splits top-level paragraphs on blank lines while keeping tail intact", () => {
+    expect(splitStreamingBlocks("first paragraph\n\nsecond paragraph\n\ntail")).toEqual(["first paragraph", "second paragraph", "tail"]);
+  });
+
+  it("does not split inside fenced code blocks or math blocks", () => {
+    const text = [
+      "intro",
+      "",
+      "```ts",
+      "const a = 1;",
+      "",
+      "const b = 2;",
+      "```",
+      "",
+      "$$",
+      "x = 1",
+      "",
+      "y = 2",
+      "$$",
+      "",
+      "\\[",
+      "a",
+      "",
+      "b",
+      "\\]",
+      "",
+      "done",
+    ].join("\n");
+    expect(splitStreamingBlocks(text)).toEqual(["intro", "```ts\nconst a = 1;\n\nconst b = 2;\n```", "$$\nx = 1\n\ny = 2\n$$", "\\[\na\n\nb\n\\]", "done"]);
+  });
+
+  it("keeps loose lists and blockquotes together", () => {
+    const list = "- item 1\n\n- item 2\n\nafter";
+    expect(splitStreamingBlocks(list)).toEqual(["- item 1\n\n- item 2", "after"]);
+
+    const quote = "> line 1\n\n> line 2\n\nafter";
+    expect(splitStreamingBlocks(quote)).toEqual(["> line 1\n\n> line 2", "after"]);
   });
 });
