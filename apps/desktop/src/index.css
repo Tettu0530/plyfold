@@ -198,36 +198,47 @@
 }
 
 /* Shimmer on text while generating (like Claude's "Thinking": a bright band sweeps left to right).
-   It signals work in progress, so it is exempt from the no-decorative-loops rule (same as a spinner). Uses only the text and muted tokens */
+   It signals work in progress, so it is exempt from the no-decorative-loops rule (same as a spinner).
+   Uses a GPU-composited translate3d overlay tinted with --background so text dims to --muted-foreground outside the band without background bleed. */
 @layer components {
   .shimmer {
+    position: relative;
+    display: inline-block;
+    overflow: hidden;
+    color: var(--foreground);
+  }
+  .shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 250%;
+    pointer-events: none;
     background-image: linear-gradient(
       90deg,
-      var(--muted-foreground) 0%,
-      var(--muted-foreground) 40%,
-      var(--foreground) 50%,
-      var(--muted-foreground) 60%,
-      var(--muted-foreground) 100%
+      color-mix(in srgb, var(--background) 37%, transparent) 0%,
+      color-mix(in srgb, var(--background) 37%, transparent) 40%,
+      transparent 50%,
+      color-mix(in srgb, var(--background) 37%, transparent) 60%,
+      color-mix(in srgb, var(--background) 37%, transparent) 100%
     );
-    background-size: 250% 100%;
-    background-clip: text;
-    -webkit-background-clip: text;
-    color: transparent;
+    transform: translate3d(-60%, 0, 0);
     animation: shimmer 2.2s linear infinite;
   }
   @keyframes shimmer {
     from {
-      background-position: 100% 0;
+      transform: translate3d(-60%, 0, 0);
     }
     to {
-      background-position: 0% 0;
+      transform: translate3d(0%, 0, 0);
     }
   }
   @media (prefers-reduced-motion: reduce) {
     .shimmer {
-      animation: none;
-      background-image: none;
       color: var(--muted-foreground);
+    }
+    .shimmer::after {
+      display: none;
+      animation: none;
     }
   }
   /* The working spinner: twelve bars around a circle, each fading in turn (it only changes opacity, so it stays on with
@@ -317,7 +328,8 @@
   display: none;
 }
 
-/* While a pane or sidebar edge is dragged, iframes (the preview pane) must not swallow the pointer */
+/* While a pane or sidebar edge is dragged, iframes (preview & artifact panes) must not swallow the pointer */
+body.dragging iframe,
 body.resizing iframe {
   pointer-events: none;
 }

@@ -39,7 +39,11 @@ const MAX_LINES = 5000;
 export function FilesPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const sid = filesSessionOf(id);
-  const view = useStore((s) => s.sessions[sid]);
+  const r = useStore((s) => s.records[sid]);
+  const toolsKey = useStore((s) => {
+    const v = s.sessions[sid];
+    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
+  });
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane, closeTab } = useStore.getState();
   const pane = useRef<HTMLElement>(null);
@@ -48,12 +52,15 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   const [columnWidth, setColumnWidth] = useColumnWidth("plyfold.filesColumnWidth");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const sidebarId = useId();
-  const items = view?.transcript.items;
-  const files = useMemo(() => (items ? touchedFiles(items) : []), [items]);
+  const files = useMemo(() => {
+    void toolsKey;
+    const items = useStore.getState().sessions[sid]?.transcript.items;
+    return items ? touchedFiles(items) : [];
+  }, [sid, toolsKey]);
   const [picked, setPicked] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
 
-  if (!view) {
+  if (!r) {
     return (
       <section ref={pane} className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
         <p>{t("diff.sessionGone")}</p>
@@ -63,7 +70,6 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
       </section>
     );
   }
-  const r = view.record;
   const base = r.worktree_path ?? r.repo_path;
   const current = files.find((f) => f.path === picked) ?? files[0];
   const pick = (f: TouchedFile) => {

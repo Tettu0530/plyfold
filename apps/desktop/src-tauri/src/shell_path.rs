@@ -13,7 +13,7 @@
 #![cfg_attr(windows, allow(unused_imports, dead_code))]
 
 use std::io::Read;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, not(windows)))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 #[cfg(test)]
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 const MARK: &str = "__PLYFOLD_PATH__";
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A login shell's PATH is a short line. Anything larger is not one, and is not worth reading at startup.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, not(windows)))]
 const CACHE_MAX_BYTES: u64 = 64 * 1024;
 
 #[cfg(not(windows))]
@@ -34,20 +34,31 @@ fn login_shell_path() -> Option<String> {
     let shell = choose_shell(from_env.as_deref(), from_passwd.as_deref());
     let script = format!("printf '{MARK}%s{MARK}' \"$PATH\"");
     let mut child = Command::new(&shell).args(["-ilc", &script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    let started = Instant::now();
-    loop {
-        if child.try_wait().ok()?.is_some() {
-            break;
+    let stdout = child.stdout.take()?;
+    let out = std::thread::scope(|s| {
+        let reader = s.spawn(move || {
+            let mut stdout = stdout;
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            buf
+        });
+        let started = Instant::now();
+        let mut wait_ms = 2u64;
+        loop {
+            if child.try_wait().ok()?.is_some() {
+                break;
+            }
+            if started.elapsed() > TIMEOUT {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(wait_ms));
+            wait_ms = (wait_ms * 2).min(20);
         }
-        if started.elapsed() > TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
+        reader.join().ok()
+    })?;
+    let out = String::from_utf8_lossy(&out);
     between_marks(&out)
 }
 
@@ -121,7 +132,7 @@ fn merge(first: &str, rest: &str) -> String {
     first.split(':').chain(rest.split(':')).filter(|p| !p.is_empty() && seen.insert(*p)).collect::<Vec<_>>().join(":")
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 fn cache_file() -> PathBuf {
     // The installed app and a development build look up the same CLIs, so this stays in the shared state directory
     plyfold_profile::default_state_dir().join("login-path")
@@ -130,20 +141,20 @@ fn cache_file() -> PathBuf {
 /// A usable cache for this start. `refresh` means the login shell is read after PATH is published, and the file is
 /// written for the next start. The age of the file does not matter: a start never waits on the shell when a PATH is
 /// already on disk.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, not(windows)))]
 struct CachedStart {
     path: String,
     refresh: bool,
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, not(windows)))]
 fn cached_start(path: &Path) -> Option<CachedStart> {
     let path = read_cache(path)?;
     Some(CachedStart { path, refresh: true })
 }
 
 /// A single PATH line. Empty, multi-line, or without a directory separator is not a PATH we should adopt.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, not(windows)))]
 fn accepted_path(text: &str) -> Option<String> {
     let path = text.trim();
     if path.is_empty() || path.contains('\n') || path.contains('\0') || !path.contains('/') {
@@ -155,7 +166,7 @@ fn accepted_path(text: &str) -> Option<String> {
 /// The cached PATH, when the file is a regular file and small enough. Age is ignored: an old file is still this
 /// start's PATH, and a later start gets whatever the background read wrote.
 /// A symlink is ignored: the state directory is ours, and a link there must not point PATH somewhere else.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, not(windows)))]
 fn read_cache(path: &Path) -> Option<String> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() {
@@ -167,7 +178,7 @@ fn read_cache(path: &Path) -> Option<String> {
     accepted_path(&std::fs::read_to_string(path).ok()?)
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, not(windows)))]
 fn write_cache(dest: &Path, shell_path: &str) -> std::io::Result<()> {
     let Some(path) = accepted_path(shell_path) else {
         return Err(std::io::Error::other("not a path"));
@@ -216,33 +227,29 @@ fn macos_fallback(home: &str) -> String {
     ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", &format!("{home}/.cargo/bin"), &format!("{home}/.local/bin")].join(":")
 }
 
-/// The PATH to put in front, and whether Linux should refresh the cache after this start.
+/// The PATH to put in front, and whether to refresh the cache in the background after this start.
 #[cfg(not(windows))]
 fn shell_path(home: &str) -> (String, bool) {
+    let dest = cache_file();
     #[cfg(target_os = "linux")]
-    {
-        let dest = cache_file();
-        let extra = linux_fallback(home);
-        if let Some(hit) = cached_start(&dest) {
-            return (merge(&hit.path, &extra), hit.refresh);
-        }
-        // Nothing usable on disk. This first start is the one that waits; the answer is kept for the next one.
-        let read = login_shell_path().unwrap_or_default();
-        if !read.is_empty() {
-            let _ = write_cache(&dest, &read);
-        }
-        let path = if read.is_empty() { extra } else { merge(&read, &extra) };
-        (path, false)
-    }
+    let extra = linux_fallback(home);
     #[cfg(not(target_os = "linux"))]
-    {
-        (login_shell_path().unwrap_or_else(|| macos_fallback(home)), false)
+    let extra = macos_fallback(home);
+    if let Some(hit) = cached_start(&dest) {
+        return (merge(&hit.path, &extra), hit.refresh);
     }
+    // Nothing usable on disk. This first start is the one that waits; the answer is kept for the next one.
+    let read = login_shell_path().unwrap_or_default();
+    if !read.is_empty() {
+        let _ = write_cache(&dest, &read);
+    }
+    let path = if read.is_empty() { extra } else { merge(&read, &extra) };
+    (path, false)
 }
 
 /// Read the login shell after startup and write the cache for the next start. A shell that does not answer leaves the
 /// file as it is.
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 fn refresh_cached_path() {
     let dest = cache_file();
     if let Some(path) = login_shell_path() {
@@ -253,12 +260,9 @@ fn refresh_cached_path() {
 #[cfg(not(windows))]
 fn schedule_refresh(refresh: bool) {
     // set_var is unsound once another thread is running, so this is called only after PATH is published.
-    #[cfg(target_os = "linux")]
     if refresh {
         let _ = std::thread::spawn(refresh_cached_path);
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = refresh;
 }
 
 /// Call before anything else starts (setting environment variables is only safe while the process is single-threaded).

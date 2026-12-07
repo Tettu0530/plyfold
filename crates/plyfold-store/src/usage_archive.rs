@@ -5,33 +5,34 @@ use std::collections::HashMap;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
-use crate::{EventKind, REPLAY_BEGIN, REPLAY_END, UsageEvent, now_ms, replay_mark};
+use crate::{EventKind, UsageEvent, now_ms, replay_mark};
 
 // Covers a local calendar day, including daylight saving changes.
 const RETENTION_MS: i64 = 48 * 60 * 60 * 1000;
 
 pub(super) fn prune(conn: &Connection, now: i64) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM deleted_usage WHERE deleted_at < ?1", [now - RETENTION_MS])?;
+    let mut stmt = conn.prepare_cached("DELETE FROM deleted_usage WHERE deleted_at < ?1")?;
+    stmt.execute([now - RETENTION_MS])?;
     Ok(())
 }
 
 pub(super) fn archive(conn: &Connection, session: &str, now: i64) -> rusqlite::Result<()> {
     let cutoff = now - RETENTION_MS;
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT e.id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind, e.payload
          FROM events e JOIN sessions s ON s.id = e.session_id
-         WHERE e.session_id = ?1 AND (
-           (e.kind = 'frame_in' AND (e.payload LIKE '%\"usage_update\"%' OR (e.ts >= ?2 AND e.payload LIKE '%\"stopReason\"%')))
-           OR (e.kind = 'note' AND e.payload IN (?3, ?4)) OR (e.kind = 'status' AND e.payload = 'starting'))
+         WHERE e.session_id = ?1 AND e.usage_kind IS NOT NULL AND (
+           e.usage_kind IN ('usage', 'replay') OR (e.usage_kind = 'stop' AND e.ts >= ?2)
+         )
          ORDER BY e.id",
     )?;
-    let rows = stmt.query_map(params![session, cutoff, REPLAY_BEGIN, REPLAY_END], |row| {
+    let rows = stmt.query_map(params![session, cutoff], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, i64>(3)?,
-            EventKind::parse(&row.get::<_, String>(4)?),
+            EventKind::parse(row.get_ref(4)?.as_str()?),
             row.get::<_, String>(5)?,
         ))
     })?;
@@ -56,8 +57,8 @@ pub(super) fn archive(conn: &Connection, session: &str, now: i64) -> rusqlite::R
         }
     }
     if !recent.is_empty() {
-        let mut insert =
-            conn.prepare("INSERT INTO deleted_usage (event_id, session_id, profile, agent, ts, payload, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+        let mut insert = conn
+            .prepare_cached("INSERT INTO deleted_usage (event_id, session_id, profile, agent, ts, payload, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
         for (id, profile, agent, ts, usage) in baselines.into_values().chain(recent) {
             insert.execute(params![id, session, profile, agent, ts, usage, now])?;
         }
@@ -91,7 +92,7 @@ fn numeric_usage(payload: &str) -> Option<(String, Option<String>)> {
 }
 
 pub(super) fn events(conn: &Connection, since: i64) -> rusqlite::Result<Vec<UsageEvent>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT d.session_id, d.profile, d.agent, d.ts, d.payload FROM deleted_usage d
          WHERE d.deleted_at >= ?1 AND EXISTS (SELECT 1 FROM deleted_usage r WHERE r.session_id = d.session_id AND r.ts >= ?2)
          ORDER BY d.event_id",

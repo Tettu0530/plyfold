@@ -30,17 +30,20 @@ export function pinnedOf(records: SessionRecord[]): SessionRecord[] {
  */
 export function groupsOf(records: SessionRecord[], sort: SidebarSort, savedOrder: string[] = []): [string, SessionRecord[]][] {
   const byGroup = new Map<string, SessionRecord[]>();
-  for (const r of [...records].filter((r) => r.pinned_at == null).sort(byRecent)) {
+  const unpinned = records.filter((r) => r.pinned_at == null).sort(byRecent);
+  for (const r of unpinned) {
     const key = groupKeyOf(r);
-    byGroup.set(key, [...(byGroup.get(key) ?? []), r]);
+    let bucket = byGroup.get(key);
+    if (!bucket) {
+      bucket = [];
+      byGroup.set(key, bucket);
+    }
+    bucket.push(r);
   }
   if (sort === "manual") {
-    for (const [key, list] of byGroup) {
+    for (const list of byGroup.values()) {
       // Array sort is stable: the unplaced keep their recent order
-      byGroup.set(
-        key,
-        [...list].sort((a, b) => (a.sort_rank == null ? 0 : 1) - (b.sort_rank == null ? 0 : 1) || byRank(a, b)),
-      );
+      list.sort((a, b) => (a.sort_rank == null ? 0 : 1) - (b.sort_rank == null ? 0 : 1) || byRank(a, b));
     }
   }
   return orderGroups([...byGroup.keys()], savedOrder).map((key) => [key, byGroup.get(key)!]);
@@ -49,8 +52,18 @@ export function groupsOf(records: SessionRecord[], sort: SidebarSort, savedOrder
 /** Groups the user placed come first in that order; the rest follow in the order given (latest activity first) */
 export function orderGroups(keys: string[], saved: string[]): string[] {
   const present = new Set(keys);
-  const placed = saved.filter((k, i) => present.has(k) && saved.indexOf(k) === i);
-  return [...placed, ...keys.filter((k) => !placed.includes(k))];
+  const placed: string[] = [];
+  const seen = new Set<string>();
+  for (const k of saved) {
+    if (present.has(k) && !seen.has(k)) {
+      seen.add(k);
+      placed.push(k);
+    }
+  }
+  for (const k of keys) {
+    if (!seen.has(k)) placed.push(k);
+  }
+  return placed;
 }
 
 /** One session's new state after a drop */

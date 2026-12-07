@@ -6,7 +6,7 @@ import { useT, type MessageKey } from "@/i18n";
 import { age } from "@/lib/format";
 import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useStore, visibleSessions, isListed, type NotificationReadTarget } from "@/state/store";
+import { useStore, visibleSessions, isListedRecord, type NotificationReadTarget } from "@/state/store";
 import { isBackgroundTaskOutcome } from "@/state/transcript";
 import { StatusIcon, taskOutcomePresentation } from "./icons";
 
@@ -34,7 +34,7 @@ const URGENT: Partial<Record<SessionStatus, { reasonKey: MessageKey; color: stri
 /** Header bell: sessions that need attention and turns that finished while you weren't looking */
 export function Notifications() {
   const t = useT();
-  const sessions = useStore((s) => s.sessions);
+  const records = useStore((s) => s.records);
   const unread = useStore((s) => s.unread);
   const backgroundNotices = useStore((s) => s.backgroundNotices);
   const readAttention = useStore((s) => s.readAttention);
@@ -56,55 +56,60 @@ export function Notifications() {
   }, []);
 
   const items: Item[] = [];
-  for (const v of Object.values(sessions).filter(isListed)) {
-    const u = URGENT[v.record.status];
+  for (const record of Object.values(records)) {
+    if (!isListedRecord(record)) continue;
+    const u = URGENT[record.status];
     if (u) {
-      const seen = readAttention[v.record.id];
+      const seen = readAttention[record.id];
       items.push({
-        id: v.record.id,
-        title: v.record.title,
-        status: v.record.status,
-        at: v.record.updated_at,
+        id: record.id,
+        title: record.title,
+        status: record.status,
+        at: record.updated_at,
         urgent: true,
-        read: seen?.status === v.record.status && seen.at === v.record.updated_at,
-        target: { kind: "attention", sessionId: v.record.id, status: v.record.status, at: v.record.updated_at },
+        read: seen?.status === record.status && seen.at === record.updated_at,
+        target: { kind: "attention", sessionId: record.id, status: record.status, at: record.updated_at },
         reason: t(u.reasonKey),
         color: u.color,
       });
     }
-    if (unread[v.record.id]) {
-      const r = unread[v.record.id];
+    if (unread[record.id]) {
+      const r = unread[record.id];
       items.push({
-        id: v.record.id,
-        title: v.record.title,
-        status: v.record.status,
+        id: record.id,
+        title: record.title,
+        status: record.status,
         at: r.at,
         urgent: false,
         read: false,
-        target: { kind: "turn", sessionId: v.record.id, at: r.at },
+        target: { kind: "turn", sessionId: record.id, at: r.at },
         reason: r.error ? t("notifications.turnEndedWithError") : t("notifications.turnEnded"),
         color: r.error ? "text-error" : "text-muted-foreground",
       });
     }
   }
-  for (const notice of backgroundNotices) {
-    const view = sessions[notice.sessionId];
-    if (!view || !isListed(view)) continue;
-    const task = view.transcript.backgroundTasks.find((task) => task.id === notice.taskId);
-    if (!task || !isBackgroundTaskOutcome(task.state)) continue;
-    const { label, color, Icon } = taskOutcomePresentation(task.type, task.state);
-    items.push({
-      id: notice.sessionId,
-      title: view.record.title,
-      status: view.record.status,
-      reason: t(label),
-      color,
-      at: notice.at,
-      urgent: false,
-      read: false,
-      target: { kind: "background", sessionId: notice.sessionId, taskId: notice.taskId, at: notice.at },
-      background: { id: task.id, Icon, detail: task.summary || task.description || task.name || task.id },
-    });
+  if (backgroundNotices.length) {
+    const allSessions = useStore.getState().sessions;
+    for (const notice of backgroundNotices) {
+      const record = records[notice.sessionId];
+      const view = allSessions[notice.sessionId];
+      if (!record || !view || !isListedRecord(record)) continue;
+      const task = view.transcript.backgroundTasks.find((task) => task.id === notice.taskId);
+      if (!task || !isBackgroundTaskOutcome(task.state)) continue;
+      const { label, color, Icon } = taskOutcomePresentation(task.type, task.state);
+      items.push({
+        id: notice.sessionId,
+        title: record.title,
+        status: record.status,
+        reason: t(label),
+        color,
+        at: notice.at,
+        urgent: false,
+        read: false,
+        target: { kind: "background", sessionId: notice.sessionId, taskId: notice.taskId, at: notice.at },
+        background: { id: task.id, Icon, detail: task.summary || task.description || task.name || task.id },
+      });
+    }
   }
   items.sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.at - a.at);
   const unreadItems = items.filter((i) => !i.read);

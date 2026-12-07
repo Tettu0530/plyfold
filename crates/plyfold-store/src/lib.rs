@@ -6,10 +6,10 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 mod usage_archive;
@@ -22,6 +22,19 @@ fn replay_mark(kind: EventKind, payload: &str) -> Option<bool> {
     match (kind, payload) {
         (EventKind::Note, REPLAY_BEGIN) => Some(true),
         (EventKind::Note, REPLAY_END) | (EventKind::Status, "starting") => Some(false),
+        _ => None,
+    }
+}
+
+/// Tag the small subset of events needed by usage/budget queries so they can be fetched via a partial index
+/// without scanning streaming text chunks with `LIKE '%...%'`.
+pub(crate) fn usage_kind(kind: EventKind, payload: &str) -> Option<&'static str> {
+    match kind {
+        EventKind::FrameOut if payload.contains("\"session/prompt\"") => Some("prompt"),
+        EventKind::FrameIn if payload.contains("\"usage_update\"") => Some("usage"),
+        EventKind::FrameIn if payload.contains("\"stopReason\"") => Some("stop"),
+        EventKind::Note if payload == REPLAY_BEGIN || payload == REPLAY_END => Some("replay"),
+        EventKind::Status if payload == "starting" => Some("replay"),
         _ => None,
     }
 }
@@ -223,6 +236,8 @@ pub struct EventRecord {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Separate read-only WAL connection for file-backed stores so concurrent readers do not block writers.
+    reader: Option<Mutex<Connection>>,
 }
 
 pub fn now_ms() -> i64 {
@@ -256,7 +271,8 @@ CREATE TABLE IF NOT EXISTS events (
     ts INTEGER NOT NULL,
     kind TEXT NOT NULL,
     payload TEXT NOT NULL,
-    profile TEXT
+    profile TEXT,
+    usage_kind TEXT
 );
 CREATE INDEX IF NOT EXISTS events_by_session ON events(session_id, id);
 CREATE TABLE IF NOT EXISTS deleted_usage (
@@ -286,7 +302,18 @@ CREATE TABLE IF NOT EXISTS comparisons (
 );
 ";
 
-const SESSION_COLS: &str = "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank";
+const EXTRA_INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS events_usage_idx ON events(session_id, id) WHERE usage_kind IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sessions_by_updated ON sessions(updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS sessions_by_side_of ON sessions(side_of) WHERE side_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS deleted_usage_by_deleted_at ON deleted_usage(deleted_at);
+CREATE INDEX IF NOT EXISTS comparisons_by_recorded ON comparisons(recorded_at DESC, run_group);
+CREATE INDEX IF NOT EXISTS comparisons_by_repo ON comparisons(repo_path, recorded_at DESC, run_group);
+";
+
+const INSERT_SESSION_SQL: &str = "INSERT INTO sessions (id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)";
+const SELECT_SESSION_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank FROM sessions WHERE id = ?1";
+const LIST_SESSIONS_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank FROM sessions ORDER BY updated_at DESC, id DESC";
 
 fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {
@@ -299,7 +326,7 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         branch: r.get(6)?,
         base_ref: r.get(7)?,
         acp_session_id: r.get(8)?,
-        status: SessionStatus::parse(&r.get::<_, String>(9)?),
+        status: SessionStatus::parse(r.get_ref(9)?.as_str()?),
         created_at: r.get(10)?,
         updated_at: r.get(11)?,
         side_of: r.get(12)?,
@@ -333,58 +360,78 @@ impl Store {
         }
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        Self::init(conn)
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "cache_size", -16000)?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "mmap_size", 67_108_864)?;
+        let mut store = Self::init(conn)?;
+
+        let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        reader.pragma_update(None, "query_only", "ON")?;
+        reader.pragma_update(None, "busy_timeout", 5000)?;
+        reader.pragma_update(None, "cache_size", -16000)?;
+        reader.pragma_update(None, "temp_store", "MEMORY")?;
+        reader.pragma_update(None, "mmap_size", 67_108_864)?;
+        store.reader = Some(Mutex::new(reader));
+        Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, StoreError> {
         Self::init(Connection::open_in_memory()?)
     }
 
+    fn read_conn(&self) -> MutexGuard<'_, Connection> {
+        self.reader.as_ref().unwrap_or(&self.conn).lock().unwrap()
+    }
+
     fn init(conn: Connection) -> Result<Self, StoreError> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        let cols_of = |table: &str| -> Result<HashSet<String>, rusqlite::Error> {
+            let mut stmt = conn.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?;
+            stmt.query_map([], |r| r.get(0))?.collect()
+        };
+        let session_cols = cols_of("sessions")?;
         // Columns added later (missing from older records)
-        let has_lock: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'title_locked'")?.exists([])?;
-        if !has_lock {
-            conn.execute_batch("ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0")?;
+        for (col, ddl) in [
+            ("title_locked", "ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0"),
+            ("side_of", "ALTER TABLE sessions ADD COLUMN side_of TEXT"),
+            ("chat", "ALTER TABLE sessions ADD COLUMN chat INTEGER NOT NULL DEFAULT 0"),
+            ("trashed_at", "ALTER TABLE sessions ADD COLUMN trashed_at INTEGER"),
+            ("port", "ALTER TABLE sessions ADD COLUMN port INTEGER"),
+            ("run_group", "ALTER TABLE sessions ADD COLUMN run_group TEXT"),
+            ("reviewer", "ALTER TABLE sessions ADD COLUMN reviewer TEXT; ALTER TABLE sessions ADD COLUMN review INTEGER NOT NULL DEFAULT 0"),
+            ("pinned_at", "ALTER TABLE sessions ADD COLUMN pinned_at INTEGER; ALTER TABLE sessions ADD COLUMN sort_rank REAL"),
+        ] {
+            if !session_cols.contains(col) {
+                conn.execute_batch(ddl)?;
+            }
         }
-        let has_side: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'side_of'")?.exists([])?;
-        if !has_side {
-            conn.execute_batch("ALTER TABLE sessions ADD COLUMN side_of TEXT")?;
-        }
-        let has_chat: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'chat'")?.exists([])?;
-        if !has_chat {
-            conn.execute_batch("ALTER TABLE sessions ADD COLUMN chat INTEGER NOT NULL DEFAULT 0")?;
-        }
-        let has_trash: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'trashed_at'")?.exists([])?;
-        if !has_trash {
-            conn.execute_batch("ALTER TABLE sessions ADD COLUMN trashed_at INTEGER")?;
-        }
-        let has_port: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'port'")?.exists([])?;
-        if !has_port {
-            conn.execute_batch("ALTER TABLE sessions ADD COLUMN port INTEGER")?;
-        }
-        let has_group: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'run_group'")?.exists([])?;
-        if !has_group {
-            conn.execute_batch("ALTER TABLE sessions ADD COLUMN run_group TEXT")?;
-        }
-        let has_reviewer: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'reviewer'")?.exists([])?;
-        if !has_reviewer {
-            conn.execute_batch("ALTER TABLE sessions ADD COLUMN reviewer TEXT; ALTER TABLE sessions ADD COLUMN review INTEGER NOT NULL DEFAULT 0")?;
-        }
-        let has_pin: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'pinned_at'")?.exists([])?;
-        if !has_pin {
-            conn.execute_batch("ALTER TABLE sessions ADD COLUMN pinned_at INTEGER; ALTER TABLE sessions ADD COLUMN sort_rank REAL")?;
-        }
-        let has_event_profile = conn.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'profile'")?.exists([])?;
-        if !has_event_profile {
+        let event_cols = cols_of("events")?;
+        if !event_cols.contains("profile") {
             conn.execute_batch("ALTER TABLE events ADD COLUMN profile TEXT")?;
         }
-        if !conn.prepare("SELECT 1 FROM pragma_table_info('comparisons') WHERE name = 'taken_reason'")?.exists([])? {
+        if !event_cols.contains("usage_kind") {
+            conn.execute_batch("ALTER TABLE events ADD COLUMN usage_kind TEXT")?;
+            conn.execute(
+                "UPDATE events SET usage_kind = CASE
+                   WHEN kind = 'frame_out' AND instr(payload, '\"session/prompt\"') > 0 THEN 'prompt'
+                   WHEN kind = 'frame_in' AND instr(payload, '\"usage_update\"') > 0 THEN 'usage'
+                   WHEN kind = 'frame_in' AND instr(payload, '\"stopReason\"') > 0 THEN 'stop'
+                   WHEN (kind = 'note' AND payload IN (?1, ?2)) OR (kind = 'status' AND payload = 'starting') THEN 'replay'
+                   ELSE NULL
+                 END",
+                params![REPLAY_BEGIN, REPLAY_END],
+            )?;
+        }
+        let comparison_cols = cols_of("comparisons")?;
+        if !comparison_cols.contains("taken_reason") {
             conn.execute_batch("ALTER TABLE comparisons ADD COLUMN taken_reason TEXT")?;
         }
+        conn.execute_batch(EXTRA_INDEXES)?;
         usage_archive::prune(&conn, now_ms())?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self { conn: Mutex::new(conn), reader: None })
     }
 
     pub fn create_session(&self, s: NewSession) -> Result<SessionRecord, StoreError> {
@@ -412,57 +459,52 @@ impl Store {
             pinned_at: None,
             sort_rank: None,
         };
-        self.conn.lock().unwrap().execute(
-            &format!(
-                "INSERT INTO sessions ({SESSION_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
-            ),
-            params![
-                rec.id,
-                rec.title,
-                rec.profile,
-                rec.agent,
-                rec.repo_path,
-                rec.worktree_path,
-                rec.branch,
-                rec.base_ref,
-                rec.acp_session_id,
-                rec.status.as_str(),
-                rec.created_at,
-                rec.updated_at,
-                rec.side_of,
-                rec.chat as i64,
-                rec.trashed_at,
-                rec.port,
-                rec.run_group,
-                rec.reviewer,
-                rec.review as i64,
-                rec.pinned_at,
-                rec.sort_rank
-            ],
-        )?;
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare_cached(INSERT_SESSION_SQL)?;
+        stmt.execute(params![
+            rec.id,
+            rec.title,
+            rec.profile,
+            rec.agent,
+            rec.repo_path,
+            rec.worktree_path,
+            rec.branch,
+            rec.base_ref,
+            rec.acp_session_id,
+            rec.status.as_str(),
+            rec.created_at,
+            rec.updated_at,
+            rec.side_of,
+            rec.chat as i64,
+            rec.trashed_at,
+            rec.port,
+            rec.run_group,
+            rec.reviewer,
+            rec.review as i64,
+            rec.pinned_at,
+            rec.sort_rank
+        ])?;
         Ok(rec)
     }
 
     pub fn get_session(&self, id: &str) -> Result<SessionRecord, StoreError> {
-        self.conn
-            .lock()
-            .unwrap()
-            .query_row(&format!("SELECT {SESSION_COLS} FROM sessions WHERE id = ?1"), [id], row_to_session)
-            .optional()?
-            .ok_or_else(|| StoreError::NotFound(id.into()))
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(SELECT_SESSION_SQL)?;
+        stmt.query_row([id], row_to_session).optional()?.ok_or_else(|| StoreError::NotFound(id.into()))
     }
 
     /// Most recently updated first
     pub fn list_sessions(&self) -> Result<Vec<SessionRecord>, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(&format!("SELECT {SESSION_COLS} FROM sessions ORDER BY updated_at DESC, id DESC"))?;
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(LIST_SESSIONS_SQL)?;
         let rows = stmt.query_map([], row_to_session)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
-    fn update(&self, id: &str, column: &str, value: &dyn rusqlite::ToSql) -> Result<(), StoreError> {
-        let n =
-            self.conn.lock().unwrap().execute(&format!("UPDATE sessions SET {column} = ?1, updated_at = ?2 WHERE id = ?3"), params![value, now_ms(), id])?;
+    fn update_sql(&self, sql: &str, id: &str, value: &dyn rusqlite::ToSql) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare_cached(sql)?;
+        let n = stmt.execute(params![value, now_ms(), id])?;
         if n == 0 {
             return Err(StoreError::NotFound(id.into()));
         }
@@ -470,8 +512,21 @@ impl Store {
     }
 
     pub fn set_status(&self, id: &str, status: SessionStatus) -> Result<(), StoreError> {
-        self.update(id, "status", &status.as_str())?;
-        self.append_event(id, EventKind::Status, status.as_str())?;
+        let now = now_ms();
+        let s = status.as_str();
+        let uk = usage_kind(EventKind::Status, s);
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let n = tx.prepare_cached("UPDATE sessions SET status = ?1, updated_at = ?2 WHERE id = ?3")?.execute(params![s, now, id])?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id.into()));
+        }
+        tx.prepare_cached(
+            "INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind)
+             VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1), ?5)",
+        )?
+        .execute(params![id, now, EventKind::Status.as_str(), s, uk])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -480,12 +535,12 @@ impl Store {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         // Older frames only know the session's profile. Keep that attribution when it switches.
-        tx.execute(
+        tx.prepare_cached(
             "UPDATE events SET profile = (SELECT profile FROM sessions WHERE id = ?1)
              WHERE session_id = ?1 AND profile IS NULL AND kind IN ('frame_in', 'frame_out')",
-            [id],
-        )?;
-        let n = tx.execute("UPDATE sessions SET profile = ?1, updated_at = ?2 WHERE id = ?3", params![profile, now_ms(), id])?;
+        )?
+        .execute([id])?;
+        let n = tx.prepare_cached("UPDATE sessions SET profile = ?1, updated_at = ?2 WHERE id = ?3")?.execute(params![profile, now_ms(), id])?;
         if n == 0 {
             return Err(StoreError::NotFound(id.into()));
         }
@@ -495,26 +550,27 @@ impl Store {
 
     /// The profile that reviews the session after each turn (None turns review off)
     pub fn set_reviewer(&self, id: &str, profile: Option<&str>) -> Result<(), StoreError> {
-        self.update(id, "reviewer", &profile)
+        self.update_sql("UPDATE sessions SET reviewer = ?1, updated_at = ?2 WHERE id = ?3", id, &profile)
     }
 
     pub fn set_run_group(&self, id: &str, group: Option<&str>) -> Result<(), StoreError> {
-        self.update(id, "run_group", &group)
+        self.update_sql("UPDATE sessions SET run_group = ?1, updated_at = ?2 WHERE id = ?3", id, &group)
     }
 
     pub fn set_port(&self, id: &str, port: u16) -> Result<(), StoreError> {
-        self.update(id, "port", &port)
+        self.update_sql("UPDATE sessions SET port = ?1, updated_at = ?2 WHERE id = ?3", id, &port)
     }
 
     /// Move to the trash (Some(now)) or back out of it (None)
     pub fn set_trashed(&self, id: &str, at: Option<i64>) -> Result<(), StoreError> {
-        self.update(id, "trashed_at", &at)
+        self.update_sql("UPDATE sessions SET trashed_at = ?1, updated_at = ?2 WHERE id = ?3", id, &at)
     }
 
     /// Pin to the sidebar's top (Some(at)) or unpin (None), and place it in the manual order. Leaves updated_at alone:
     /// arranging the list is not activity in the session
     pub fn set_arrangement(&self, id: &str, pinned_at: Option<i64>, sort_rank: Option<f64>) -> Result<(), StoreError> {
-        let n = self.conn.lock().unwrap().execute("UPDATE sessions SET pinned_at = ?1, sort_rank = ?2 WHERE id = ?3", params![pinned_at, sort_rank, id])?;
+        let conn = self.conn.lock().unwrap();
+        let n = conn.prepare_cached("UPDATE sessions SET pinned_at = ?1, sort_rank = ?2 WHERE id = ?3")?.execute(params![pinned_at, sort_rank, id])?;
         if n == 0 {
             return Err(StoreError::NotFound(id.into()));
         }
@@ -522,7 +578,7 @@ impl Store {
     }
 
     pub fn set_acp_session_id(&self, id: &str, acp_session_id: &str) -> Result<(), StoreError> {
-        self.update(id, "acp_session_id", &acp_session_id)
+        self.update_sql("UPDATE sessions SET acp_session_id = ?1, updated_at = ?2 WHERE id = ?3", id, &acp_session_id)
     }
 
     /// Records the working directory after the worktree is created
@@ -534,10 +590,10 @@ impl Store {
         branch: Option<&str>,
         base_ref: Option<&str>,
     ) -> Result<(), StoreError> {
-        let n = self.conn.lock().unwrap().execute(
-            "UPDATE sessions SET repo_path = ?1, worktree_path = ?2, branch = ?3, base_ref = ?4, updated_at = ?5 WHERE id = ?6",
-            params![repo_path, worktree_path, branch, base_ref, now_ms(), id],
-        )?;
+        let conn = self.conn.lock().unwrap();
+        let n = conn
+            .prepare_cached("UPDATE sessions SET repo_path = ?1, worktree_path = ?2, branch = ?3, base_ref = ?4, updated_at = ?5 WHERE id = ?6")?
+            .execute(params![repo_path, worktree_path, branch, base_ref, now_ms(), id])?;
         if n == 0 {
             return Err(StoreError::NotFound(id.into()));
         }
@@ -545,16 +601,14 @@ impl Store {
     }
 
     pub fn set_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
-        self.update(id, "title", &title)
+        self.update_sql("UPDATE sessions SET title = ?1, updated_at = ?2 WHERE id = ?3", id, &title)
     }
 
     /// The user renamed it. From now on, agent-provided titles no longer overwrite it
     pub fn rename_by_user(&self, id: &str, title: &str) -> Result<(), StoreError> {
-        let n = self
-            .conn
-            .lock()
-            .unwrap()
-            .execute("UPDATE sessions SET title = ?1, title_locked = 1, updated_at = ?2 WHERE id = ?3", params![title, now_ms(), id])?;
+        let conn = self.conn.lock().unwrap();
+        let n =
+            conn.prepare_cached("UPDATE sessions SET title = ?1, title_locked = 1, updated_at = ?2 WHERE id = ?3")?.execute(params![title, now_ms(), id])?;
         if n == 0 {
             return Err(StoreError::NotFound(id.into()));
         }
@@ -563,7 +617,8 @@ impl Store {
 
     /// A title from the agent. Applied unless the user has renamed the session (sort order is unchanged). Returns true if applied
     pub fn set_title_from_agent(&self, id: &str, title: &str) -> Result<bool, StoreError> {
-        let n = self.conn.lock().unwrap().execute("UPDATE sessions SET title = ?1 WHERE id = ?2 AND title_locked = 0 AND title <> ?1", params![title, id])?;
+        let conn = self.conn.lock().unwrap();
+        let n = conn.prepare_cached("UPDATE sessions SET title = ?1 WHERE id = ?2 AND title_locked = 0 AND title <> ?1")?.execute(params![title, id])?;
         Ok(n > 0)
     }
 
@@ -574,7 +629,7 @@ impl Store {
         let now = now_ms();
         usage_archive::prune(&tx, now)?;
         usage_archive::archive(&tx, id, now)?;
-        tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+        tx.prepare_cached("DELETE FROM sessions WHERE id = ?1")?.execute([id])?;
         tx.commit()?;
         Ok(())
     }
@@ -582,23 +637,35 @@ impl Store {
     /// Remember an agent-side conversation Plyfold made and threw away (a closed side chat), so it is not offered
     /// as a conversation to open from the CLI
     pub fn dismiss_conversation(&self, acp_session_id: &str) -> Result<(), StoreError> {
-        self.conn.lock().unwrap().execute("INSERT OR IGNORE INTO dismissed_conversations (acp_session_id) VALUES (?1)", [acp_session_id])?;
+        let conn = self.conn.lock().unwrap();
+        conn.prepare_cached("INSERT OR IGNORE INTO dismissed_conversations (acp_session_id) VALUES (?1)")?.execute([acp_session_id])?;
         Ok(())
     }
 
     pub fn dismissed_conversations(&self) -> Result<Vec<String>, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT acp_session_id FROM dismissed_conversations")?;
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT acp_session_id FROM dismissed_conversations")?;
         let rows = stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
         Ok(rows)
     }
 
     pub fn append_event(&self, session_id: &str, kind: EventKind, payload: &str) -> Result<i64, StoreError> {
+        let uk = usage_kind(kind, payload);
         let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT INTO events (session_id, ts, kind, payload, profile) VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1))",
-            params![session_id, now_ms(), kind.as_str(), payload],
+        let mut stmt = conn.prepare_cached(
+            "INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind)
+             VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1), ?5)",
         )?;
+        stmt.execute(params![session_id, now_ms(), kind.as_str(), payload, uk])?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Append an event when the caller already knows the session's profile (avoids the correlated subquery).
+    pub fn append_event_with_profile(&self, session_id: &str, profile: &str, kind: EventKind, payload: &str) -> Result<i64, StoreError> {
+        let uk = usage_kind(kind, payload);
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare_cached("INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+        stmt.execute(params![session_id, now_ms(), kind.as_str(), payload, profile, uk])?;
         Ok(conn.last_insert_rowid())
     }
 
@@ -606,43 +673,29 @@ impl Store {
     /// Rewrite those updates so they are not usage, and append a copy after the notes so the transcript can show it.
     /// Used when adopting a CLI conversation, which has no earlier copy of its own.
     pub fn keep_resent_history(&self, session_id: &str, begin_note: &str, end_note: &str) -> Result<(), StoreError> {
-        let mut events = Vec::new();
-        let mut after = None;
-        loop {
-            let page = self.events(session_id, after, 2000)?;
-            let Some(last) = page.last() else { break };
-            after = Some(last.id);
-            let done = page.len() < 2000;
-            events.extend(page);
-            if done {
-                break;
-            }
-        }
-        let mut begin = None;
-        let mut end = None;
-        for e in &events {
-            if e.kind == EventKind::Note && e.payload == begin_note {
-                begin = Some(e.id);
-                end = None;
-            }
-            if e.kind == EventKind::Note && e.payload == end_note && begin.is_some() {
-                end = Some(e.id);
-            }
-        }
-        let (Some(begin), Some(end)) = (begin, end) else { return Ok(()) };
-        let copied: Vec<_> = events
-            .iter()
-            .filter(|e| e.id > begin && e.id < end && e.kind == EventKind::FrameIn && e.payload.contains("session/update"))
-            .map(|e| (e.id, e.ts, e.payload.clone()))
-            .collect();
-        let conn = self.conn.lock().unwrap();
-        let tx = conn.unchecked_transaction()?;
-        for (id, _, _) in &copied {
-            tx.execute("UPDATE events SET kind = 'fork_in' WHERE id = ?1 AND kind = 'frame_in'", [id])?;
-        }
-        for (_, ts, payload) in &copied {
-            tx.execute("INSERT INTO events (session_id, ts, kind, payload) VALUES (?1, ?2, 'fork_in', ?3)", params![session_id, ts, payload])?;
-        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let begin: Option<i64> = tx
+            .prepare_cached("SELECT MAX(id) FROM events WHERE session_id = ?1 AND kind = 'note' AND payload = ?2")?
+            .query_row(params![session_id, begin_note], |r| r.get(0))?;
+        let Some(begin) = begin else { return Ok(()) };
+        let end: Option<i64> = tx
+            .prepare_cached("SELECT MAX(id) FROM events WHERE session_id = ?1 AND id > ?2 AND kind = 'note' AND payload = ?3")?
+            .query_row(params![session_id, begin, end_note], |r| r.get(0))?;
+        let Some(end) = end else { return Ok(()) };
+        tx.prepare_cached(
+            "INSERT INTO events (session_id, ts, kind, payload)
+             SELECT session_id, ts, 'fork_in', payload
+             FROM events
+             WHERE session_id = ?1 AND id > ?2 AND id < ?3 AND kind = 'frame_in' AND instr(payload, 'session/update') > 0
+             ORDER BY id",
+        )?
+        .execute(params![session_id, begin, end])?;
+        tx.prepare_cached(
+            "UPDATE events SET kind = 'fork_in', usage_kind = NULL
+             WHERE session_id = ?1 AND id > ?2 AND id < ?3 AND kind = 'frame_in' AND instr(payload, 'session/update') > 0",
+        )?
+        .execute(params![session_id, begin, end])?;
         tx.commit()?;
         Ok(())
     }
@@ -650,25 +703,44 @@ impl Store {
     /// Copies the source session's ACP frames so the fork shows the same conversation.
     /// Stored as `fork_in` / `fork_out` so usage totals are not counted twice. Timestamps are kept.
     pub fn copy_transcript(&self, from: &str, to: &str) -> Result<usize, StoreError> {
-        let n = self.conn.lock().unwrap().execute(
-            "INSERT INTO events (session_id, ts, kind, payload)
-             SELECT ?1, ts, CASE kind WHEN 'frame_in' THEN 'fork_in' ELSE 'fork_out' END, payload
-             FROM events WHERE session_id = ?2 AND kind IN ('frame_in', 'frame_out')
-             ORDER BY id",
-            params![to, from],
-        )?;
+        let conn = self.conn.lock().unwrap();
+        let n = conn
+            .prepare_cached(
+                "INSERT INTO events (session_id, ts, kind, payload)
+                 SELECT ?1, ts, CASE kind WHEN 'frame_in' THEN 'fork_in' ELSE 'fork_out' END, payload
+                 FROM events WHERE session_id = ?2 AND kind IN ('frame_in', 'frame_out')
+                 ORDER BY id",
+            )?
+            .execute(params![to, from])?;
         Ok(n)
     }
 
     /// Events after `after`, oldest first (from the start if `after` is None)
     pub fn events(&self, session_id: &str, after: Option<i64>, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3")?;
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3")?;
         let rows = stmt
             .query_map(params![session_id, after.unwrap_or(0), limit as i64], |r| {
-                Ok(EventRecord { id: r.get(0)?, session_id: r.get(1)?, ts: r.get(2)?, kind: EventKind::parse(&r.get::<_, String>(3)?), payload: r.get(4)? })
+                Ok(EventRecord { id: r.get(0)?, session_id: r.get(1)?, ts: r.get(2)?, kind: EventKind::parse(r.get_ref(3)?.as_str()?), payload: r.get(4)? })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Up to `limit` most recent prompt events (`frame_out` / `fork_out`) for a session, oldest first.
+    pub fn recent_prompt_events(&self, session_id: &str, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, session_id, ts, kind, payload FROM events
+             WHERE session_id = ?1 AND kind IN ('frame_out', 'fork_out') AND instr(payload, '\"session/prompt\"') > 0
+             ORDER BY id DESC LIMIT ?2",
+        )?;
+        let mut rows = stmt
+            .query_map(params![session_id, limit as i64], |r| {
+                Ok(EventRecord { id: r.get(0)?, session_id: r.get(1)?, ts: r.get(2)?, kind: EventKind::parse(r.get_ref(3)?.as_str()?), payload: r.get(4)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.reverse();
         Ok(rows)
     }
 }
@@ -801,9 +873,10 @@ fn row_to_comparison(r: &rusqlite::Row) -> rusqlite::Result<ComparisonRecord> {
     })
 }
 
-const COMPARISON_ROWS: &str =
-    "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons
-     WHERE (?1 IS NULL OR repo_path = ?1) ORDER BY recorded_at DESC, run_group";
+const COMPARISON_ROWS_ALL: &str = "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons ORDER BY recorded_at DESC, run_group";
+const COMPARISON_ROWS_REPO: &str = "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons WHERE repo_path = ?1 ORDER BY recorded_at DESC, run_group";
+const COMPARISON_ROWS_ALL_LIMIT: &str = "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons ORDER BY recorded_at DESC, run_group LIMIT ?1";
+const COMPARISON_ROWS_REPO_LIMIT: &str = "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons WHERE repo_path = ?1 ORDER BY recorded_at DESC, run_group LIMIT ?2";
 
 impl Store {
     /// Keep (or update) the record of a comparison. The first time it is recorded sets its time
@@ -811,7 +884,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let at = if rec.recorded_at > 0 { rec.recorded_at } else { now_ms() };
         let runs = serde_json::to_string(&rec.runs).expect("runs serialize");
-        conn.execute(
+        conn.prepare_cached(
             "INSERT INTO comparisons (run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(run_group) DO UPDATE SET repo_path=excluded.repo_path, title=excluded.title, instruction=excluded.instruction,
@@ -819,46 +892,56 @@ impl Store {
                  WHEN comparisons.taken_session IS excluded.taken_session THEN coalesce(excluded.taken_reason, comparisons.taken_reason)
                  ELSE excluded.taken_reason END,
                verdict_session=excluded.verdict_session, verdict_run=excluded.verdict_run, runs=excluded.runs",
-            params![
-                rec.run_group,
-                rec.repo_path,
-                rec.title,
-                rec.instruction,
-                at,
-                rec.taken_session,
-                rec.taken_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-                rec.verdict_session,
-                rec.verdict_run,
-                runs
-            ],
-        )?;
+        )?
+        .execute(params![
+            rec.run_group,
+            rec.repo_path,
+            rec.title,
+            rec.instruction,
+            at,
+            rec.taken_session,
+            rec.taken_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            rec.verdict_session,
+            rec.verdict_run,
+            runs
+        ])?;
         Ok(())
     }
 
     /// Recorded comparisons, newest first. With `repo`, only that repository's
     pub fn list_comparisons(&self, repo: Option<&str>, limit: usize) -> Result<Vec<ComparisonRecord>, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(&format!("{COMPARISON_ROWS} LIMIT ?2"))?;
-        let rows = stmt.query_map(params![repo, limit as i64], row_to_comparison)?.collect::<Result<Vec<_>, _>>()?;
+        let conn = self.read_conn();
+        let rows = match repo {
+            Some(repo) => {
+                conn.prepare_cached(COMPARISON_ROWS_REPO_LIMIT)?.query_map(params![repo, limit as i64], row_to_comparison)?.collect::<Result<Vec<_>, _>>()?
+            }
+            None => conn.prepare_cached(COMPARISON_ROWS_ALL_LIMIT)?.query_map(params![limit as i64], row_to_comparison)?.collect::<Result<Vec<_>, _>>()?,
+        };
         Ok(rows)
     }
 
     pub fn comparison_history(&self, filter: &ComparisonFilter, limit: usize) -> Result<ComparisonHistory, StoreError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.read_conn();
         let repositories = conn
-            .prepare("SELECT DISTINCT repo_path FROM comparisons WHERE repo_path IS NOT NULL ORDER BY repo_path")?
+            .prepare_cached("SELECT DISTINCT repo_path FROM comparisons WHERE repo_path IS NOT NULL ORDER BY repo_path")?
             .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
         let profiles = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT DISTINCT CASE WHEN type = 'object' THEN value ->> '$.profile' END AS profile FROM comparisons, json_each(
                 CASE WHEN json_valid(runs) THEN runs ELSE '[]' END)
              WHERE typeof(profile) = 'text' AND profile != '' ORDER BY profile",
             )?
             .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        let mut stmt = conn.prepare(COMPARISON_ROWS)?;
-        let mut rows = stmt.query(params![filter.repo])?;
+        let mut stmt = match filter.repo {
+            Some(_) => conn.prepare_cached(COMPARISON_ROWS_REPO)?,
+            None => conn.prepare_cached(COMPARISON_ROWS_ALL)?,
+        };
+        let mut rows = match filter.repo.as_deref() {
+            Some(repo) => stmt.query(params![repo])?,
+            None => stmt.query([])?,
+        };
         let mut records = Vec::new();
         let mut skipped = 0;
         while let Some(row) = rows.next()? {
@@ -882,7 +965,8 @@ impl Store {
 
     pub fn set_comparison_reason(&self, group: &str, reason: &str) -> Result<(), StoreError> {
         let reason = Some(reason.trim()).filter(|reason| !reason.is_empty());
-        let updated = self.conn.lock().unwrap().execute("UPDATE comparisons SET taken_reason=?2 WHERE run_group=?1", params![group, reason])?;
+        let conn = self.conn.lock().unwrap();
+        let updated = conn.prepare_cached("UPDATE comparisons SET taken_reason=?2 WHERE run_group=?1")?.execute(params![group, reason])?;
         if updated == 0 {
             return Err(StoreError::ComparisonNotFound);
         }
@@ -890,19 +974,20 @@ impl Store {
     }
 
     pub fn delete_comparison(&self, run_group: &str) -> Result<(), StoreError> {
-        self.conn.lock().unwrap().execute("DELETE FROM comparisons WHERE run_group = ?1", params![run_group])?;
+        let conn = self.conn.lock().unwrap();
+        conn.prepare_cached("DELETE FROM comparisons WHERE run_group = ?1")?.execute(params![run_group])?;
         Ok(())
     }
 
     /// Prompt, turn-result and usage-update events of sessions active since `since`, oldest first.
     /// Include older costs as baselines for cumulative totals. Skip history replayed by session/load.
     pub fn usage_events(&self, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
-        Self::read_usage_events(&self.conn.lock().unwrap(), since)
+        Self::read_usage_events(&self.read_conn(), since)
     }
 
     /// Include the recent usage of deleted sessions in the daily budget.
     pub fn daily_usage_events(&self, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.read_conn();
         let tx = conn.transaction()?;
         let mut events = Self::read_usage_events(&tx, since)?;
         events.extend(usage_archive::events(&tx, since)?);
@@ -911,7 +996,7 @@ impl Store {
     }
 
     fn read_usage_events(conn: &Connection, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "WITH active_sessions AS MATERIALIZED (
                SELECT id, profile, agent FROM sessions s
                WHERE s.updated_at >= ?1
@@ -919,19 +1004,16 @@ impl Store {
              )
              SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind, e.payload
              FROM events e JOIN active_sessions s ON s.id = e.session_id
-             WHERE (
-               (e.kind = 'frame_out' AND e.payload LIKE '%\"session/prompt\"%') OR
-               (e.kind = 'frame_in' AND (e.payload LIKE '%\"stopReason\"%' OR e.payload LIKE '%\"usage_update\"%')) OR
-               (e.kind = 'note' AND e.payload IN (?2, ?3)) OR (e.kind = 'status' AND e.payload = 'starting'))
+             WHERE e.usage_kind IS NOT NULL
              ORDER BY e.id",
         )?;
-        let rows = stmt.query_map(params![since, REPLAY_BEGIN, REPLAY_END], |r| {
+        let rows = stmt.query_map(params![since], |r| {
             Ok(UsageEvent {
                 session_id: r.get(0)?,
                 profile: r.get(1)?,
                 agent: r.get(2)?,
                 ts: r.get(3)?,
-                kind: EventKind::parse(&r.get::<_, String>(4)?),
+                kind: EventKind::parse(r.get_ref(4)?.as_str()?),
                 payload: r.get(5)?,
             })
         })?;

@@ -83,8 +83,10 @@ pub fn path_candidates(root: Option<&Path>, path: &Path, display: &str, complete
     hits
 }
 
-/// A directory's file list and when it was read
-type Listing = (Instant, std::sync::Arc<Vec<String>>);
+const MAX_CACHED_ROOTS: usize = 16;
+
+/// A directory's file list (original path, lowercased path) and when it was read
+type Listing = (Instant, std::sync::Arc<Vec<(String, String)>>);
 
 #[derive(Default)]
 pub struct FileIndex {
@@ -94,26 +96,54 @@ pub struct FileIndex {
 impl FileIndex {
     /// Up to `limit` files under `root` matching `query`, best first. An empty query lists files in path order
     pub fn search(&self, root: &Path, query: &str, limit: usize) -> Vec<FileHit> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let files = self.files(root);
         let q = query.trim().to_lowercase();
-        let mut scored: Vec<(i64, &String)> = files.iter().filter_map(|p| score(p, &q).map(|s| (s, p))).collect();
+        let mut scored: Vec<(i64, &String)> = files.iter().filter_map(|(orig, lower)| score_lower(lower, &q).map(|s| (s, orig))).collect();
         // Higher score first; ties go to shorter paths, then alphabetical
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(b.1)));
+        let cmp = |a: &(i64, &String), b: &(i64, &String)| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(b.1));
+        if scored.len() > limit {
+            scored.select_nth_unstable_by(limit, cmp);
+            scored.truncate(limit);
+        }
+        scored.sort_by(cmp);
         scored
             .into_iter()
-            .take(limit) // The relative path uses `/`; the absolute one uses the OS's separator (`\` on Windows)
-            .map(|(_, p)| FileHit { path: p.clone(), abs: root.join(p.split('/').collect::<PathBuf>()).to_string_lossy().into_owned(), directory: false })
+            .map(|(_, p)| {
+                let abs = if cfg!(windows) { root.join(p.split('/').collect::<PathBuf>()) } else { root.join(p) };
+                FileHit { path: p.clone(), abs: abs.to_string_lossy().into_owned(), directory: false }
+            })
             .collect()
     }
 
-    fn files(&self, root: &Path) -> std::sync::Arc<Vec<String>> {
-        let mut cache = self.cache.lock().unwrap();
-        if let Some((at, list)) = cache.get(root)
-            && at.elapsed() < CACHE_FOR
+    fn files(&self, root: &Path) -> std::sync::Arc<Vec<(String, String)>> {
         {
-            return list.clone();
+            let cache = self.cache.lock().unwrap();
+            if let Some((at, list)) = cache.get(root)
+                && at.elapsed() < CACHE_FOR
+            {
+                return list.clone();
+            }
         }
-        let list = std::sync::Arc::new(git_files(root).unwrap_or_else(|| walk(root)));
+        // Populate outside the mutex so concurrent searches on other workspaces are never blocked by git/walk
+        let raw = git_files(root).unwrap_or_else(|| walk(root));
+        let entries: Vec<(String, String)> = raw
+            .into_iter()
+            .map(|p| {
+                let lower = p.to_lowercase();
+                (p, lower)
+            })
+            .collect();
+        let list = std::sync::Arc::new(entries);
+        let mut cache = self.cache.lock().unwrap();
+        if cache.len() >= MAX_CACHED_ROOTS
+            && !cache.contains_key(root)
+            && let Some(oldest) = cache.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
         cache.insert(root.to_path_buf(), (Instant::now(), list.clone()));
         list
     }
@@ -160,11 +190,18 @@ fn walk(root: &Path) -> Vec<String> {
 }
 
 /// Fuzzy score of `path` against the lowercase query, or None if the query is not a subsequence of the path
+#[cfg(test)]
 pub fn score(path: &str, q: &str) -> Option<i64> {
     if q.is_empty() {
         return Some(0);
     }
-    let lower = path.to_lowercase();
+    score_lower(&path.to_lowercase(), q)
+}
+
+fn score_lower(lower: &str, q: &str) -> Option<i64> {
+    if q.is_empty() {
+        return Some(0);
+    }
     let name_start = lower.rfind('/').map_or(0, |i| i + 1);
     let name = &lower[name_start..];
     let mut s: i64 = 0;
@@ -181,32 +218,32 @@ pub fn score(path: &str, q: &str) -> Option<i64> {
     } else if lower.contains(q) {
         s += 200;
     }
-    // Subsequence match over the whole path
-    let chars: Vec<char> = lower.chars().collect();
-    let mut i = 0;
-    let mut prev: Option<usize> = None;
+    // Subsequence match over the whole path without allocating a Vec<char>
+    let mut chars = lower.chars().enumerate();
+    let mut prev_idx: Option<usize> = None;
+    let mut prev_ch: Option<char> = None;
     for qc in q.chars() {
         let mut found = None;
-        while i < chars.len() {
-            if chars[i] == qc {
-                found = Some(i);
+        for (idx, ch) in chars.by_ref() {
+            if ch == qc {
+                found = Some((idx, prev_ch));
+                prev_ch = Some(ch);
                 break;
             }
-            i += 1;
+            prev_ch = Some(ch);
         }
-        let at = found?;
+        let (at, before) = found?;
         // Consecutive characters and characters at word starts count more
-        if prev.is_some_and(|p| p + 1 == at) {
+        if prev_idx.is_some_and(|p| p + 1 == at) {
             s += 15;
         }
-        if at == 0 || matches!(chars[at - 1], '/' | '_' | '-' | '.' | ' ') {
+        if at == 0 || matches!(before, Some('/' | '_' | '-' | '.' | ' ')) {
             s += 10;
         }
-        prev = Some(at);
-        i = at + 1;
+        prev_idx = Some(at);
     }
     // Prefer shallow paths a little
-    s -= lower.matches('/').count() as i64 * 2;
+    s -= lower.as_bytes().iter().filter(|&&b| b == b'/').count() as i64 * 2;
     Some(s)
 }
 

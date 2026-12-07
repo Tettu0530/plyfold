@@ -12,6 +12,7 @@ use agent_client_protocol_schema::v1::{
     SessionNotification, SessionUpdate, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol_schema::v1::{ElicitationCapabilities, ElicitationFormCapabilities};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -193,7 +194,7 @@ impl AcpClient {
             req = req.mcp_servers(mcp_servers);
         }
         let (v, barrier) = self.conn.request_with_barrier("session/fork", serde_json::to_value(&req).expect("serialize"), Some(SESSION_TIMEOUT)).await?;
-        let _: ForkSessionResponse = serde_json::from_value(v.clone()).map_err(|source| AcpError::Decode { method: "session/fork".into(), source })?;
+        let _ = ForkSessionResponse::deserialize(&v).map_err(|source| AcpError::Decode { method: "session/fork".into(), source })?;
         Ok((v, barrier))
     }
 
@@ -271,7 +272,7 @@ impl AcpClient {
         let req = PromptRequest::new(SessionId::new(session_id), blocks);
         let params = serde_json::to_value(req).expect("serialize");
         let (v, barrier) = self.conn.request_with_barrier("session/prompt", params, None).await?;
-        let response = serde_json::from_value(v.clone()).map_err(|source| AcpError::Decode { method: "session/prompt".into(), source })?;
+        let response = PromptResponse::deserialize(&v).map_err(|source| AcpError::Decode { method: "session/prompt".into(), source })?;
         Ok(TurnResult { response, raw: v, barrier })
     }
 
@@ -328,16 +329,14 @@ async fn translate(mut raw: mpsc::UnboundedReceiver<Incoming>, tx: mpsc::Unbound
         let out = match msg {
             Incoming::Notification { method, params } if method == "session/update" => {
                 let session_id = params["sessionId"].as_str().unwrap_or_default().to_string();
-                let typed = serde_json::from_value::<SessionNotification>(params.clone()).ok().map(|n| Box::new(n.update));
+                let typed = SessionNotification::deserialize(&params).ok().map(|n| Box::new(n.update));
                 AgentMessage::Update { session_id, typed, raw: params }
             }
             Incoming::Notification { method, params } => AgentMessage::OtherNotification { method, params },
-            Incoming::Request { id, method, params } if method == "session/request_permission" => {
-                match serde_json::from_value::<RequestPermissionRequest>(params.clone()) {
-                    Ok(request) => AgentMessage::PermissionRequest { request_id: id, request: Box::new(request) },
-                    Err(_) => AgentMessage::OtherRequest { request_id: id, method, params },
-                }
-            }
+            Incoming::Request { id, method, params } if method == "session/request_permission" => match RequestPermissionRequest::deserialize(&params) {
+                Ok(request) => AgentMessage::PermissionRequest { request_id: id, request: Box::new(request) },
+                Err(_) => AgentMessage::OtherRequest { request_id: id, method, params },
+            },
             Incoming::Request { id, method, params } => AgentMessage::OtherRequest { request_id: id, method, params },
             Incoming::Closed => AgentMessage::Closed,
         };

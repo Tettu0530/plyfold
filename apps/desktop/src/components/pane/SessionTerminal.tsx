@@ -28,10 +28,10 @@ export function SessionTerminal({ session }: { session: string }) {
     const fail = (cause: unknown) => {
       if (!disposed && !finished) setError(String(cause));
     };
-    const output = new Channel<number[] | null>();
-    output.onmessage = (bytes) => {
+    const output = new Channel<ArrayBuffer>();
+    output.onmessage = (buf) => {
       if (disposed) return;
-      if (bytes !== null) term.write(Uint8Array.from(bytes));
+      if (buf.byteLength > 0) term.write(new Uint8Array(buf));
       else {
         finished = true;
         setExited(true);
@@ -68,6 +68,7 @@ export function SessionTerminal({ session }: { session: string }) {
     observer.observe(element);
     return () => {
       disposed = true;
+      output.onmessage = () => {};
       observer.disconnect();
       cancelAnimationFrame(frame);
       keys.dispose();

@@ -21,12 +21,12 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { useReducedMotionConfig } from "motion/react";
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { currentLang, useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
+import { useReducedMotion } from "@/lib/reducedMotion";
 import { sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
 import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -82,13 +82,38 @@ const dayOf = (ms: number) => {
   return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
 };
 
+type DateFormatters = {
+  relative: Intl.RelativeTimeFormat;
+  daySameYear: Intl.DateTimeFormat;
+  dayOtherYear: Intl.DateTimeFormat;
+  hhmm: Intl.DateTimeFormat;
+  fullTime: Intl.DateTimeFormat;
+};
+
+const DATE_FORMATTERS = new Map<string, DateFormatters>();
+
+function dateFormatters(lang: string): DateFormatters {
+  let cached = DATE_FORMATTERS.get(lang);
+  if (!cached) {
+    cached = {
+      relative: new Intl.RelativeTimeFormat(lang, { numeric: "auto" }),
+      daySameYear: new Intl.DateTimeFormat(lang, { month: "long", day: "numeric", weekday: "short" }),
+      dayOtherYear: new Intl.DateTimeFormat(lang, { year: "numeric", month: "long", day: "numeric", weekday: "short" }),
+      hhmm: new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hour12: false }),
+      fullTime: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "medium" }),
+    };
+    DATE_FORMATTERS.set(lang, cached);
+  }
+  return cached;
+}
+
 /** Today and yesterday by name, else the date (with the year when it is not this one) */
 function dayLabel(ms: number): string {
-  const lang = currentLang();
+  const fmt = dateFormatters(currentLang());
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (days === 0 || days === 1) return new Intl.RelativeTimeFormat(lang, { numeric: "auto" }).format(-days, "day");
+  if (days === 0 || days === 1) return fmt.relative.format(-days, "day");
   const sameYear = new Date(ms).getFullYear() === new Date().getFullYear();
-  return new Date(ms).toLocaleDateString(lang, { ...(sameYear ? {} : { year: "numeric" }), month: "long", day: "numeric", weekday: "short" });
+  return (sameYear ? fmt.daySameYear : fmt.dayOtherYear).format(ms);
 }
 
 /** A divider where the day changes, like the date stamps in a chat app */
@@ -103,8 +128,8 @@ function TimeDivider({ at }: { at: number }) {
 }
 
 /** A time of day (24-hour, no seconds) */
-const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(currentLang(), { hour: "2-digit", minute: "2-digit", hour12: false });
-const fullTime = (ms: number) => new Date(ms).toLocaleString(currentLang(), { dateStyle: "medium", timeStyle: "medium" });
+const hhmm = (ms: number) => dateFormatters(currentLang()).hhmm.format(ms);
+const fullTime = (ms: number) => dateFormatters(currentLang()).fullTime.format(ms);
 
 function SentAt({ at }: { at: number }) {
   return (
@@ -189,7 +214,7 @@ export function TurnStatsRow({
   );
 }
 
-function Thought({ text }: { text: string }) {
+const Thought = memo(function Thought({ text }: { text: string }) {
   const t = useT();
   // Settings → Thinking: start expanded or collapsed
   const [open, setOpen] = useState(() => useStore.getState().settings.thoughts_expanded === true);
@@ -213,7 +238,7 @@ function Thought({ text }: { text: string }) {
       )}
     </div>
   );
-}
+});
 
 /** A sent message, with a slash command at its start in blue */
 function CommandText({ text, commands }: { text: string; commands: SlashCommand[] }) {
@@ -397,10 +422,14 @@ function ToBottomButton({ unseen, label, title, onClick }: { unseen: boolean; la
  */
 const NO_COMMANDS: SlashCommand[] = [];
 export type ToolGroup = { kind: "tools"; itemIndex: number; tools: { tool: ToolCall; itemIndex: number }[] };
+type NonToolBlock = Exclude<TranscriptItem, ToolCall> & { itemIndex: number };
+const blockCache = new WeakMap<TranscriptItem, NonToolBlock>();
+
 export function groupTools(items: TranscriptItem[]): ((TranscriptItem & { itemIndex: number }) | ToolGroup)[] {
   const grouped: ((TranscriptItem & { itemIndex: number }) | ToolGroup)[] = [];
   let group: ToolGroup | undefined;
-  items.forEach((item, itemIndex) => {
+  for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+    const item = items[itemIndex];
     if (item.kind === "tool") {
       if (!group) {
         group = { kind: "tools", itemIndex, tools: [] };
@@ -409,33 +438,36 @@ export function groupTools(items: TranscriptItem[]): ((TranscriptItem & { itemIn
       group.tools.push({ tool: item, itemIndex });
     } else {
       group = undefined;
-      grouped.push({ ...item, itemIndex });
+      let cached = blockCache.get(item);
+      if (!cached || cached.itemIndex !== itemIndex) {
+        cached = { ...item, itemIndex } as NonToolBlock;
+        blockCache.set(item, cached);
+      }
+      grouped.push(cached);
     }
-  });
+  }
   return grouped;
 }
 
 type Block = ReturnType<typeof groupTools>[number];
 
-/** Whether two blocks show the same thing (groupTools builds new objects on every call, so identity is not enough) */
+/** Whether two blocks show the same thing (tool groups are rebuilt on each call, so compare their tool refs) */
 function sameBlock(a: Block, b: Block): boolean {
   if (a === b) return true;
+  if (a.kind !== b.kind || a.itemIndex !== b.itemIndex) return false;
+  if (a.kind === "tools" && b.kind === "tools") {
+    if (a.tools.length !== b.tools.length) return false;
+    for (let k = 0; k < a.tools.length; k++) {
+      if (a.tools[k].tool !== b.tools[k].tool || a.tools[k].itemIndex !== b.tools[k].itemIndex) return false;
+    }
+    return true;
+  }
   const x = a as Record<string, unknown>;
   const y = b as Record<string, unknown>;
   const keys = Object.keys(x);
   if (keys.length !== Object.keys(y).length) return false;
   for (const key of keys) {
-    if (Object.is(x[key], y[key])) continue;
-    const xs = x[key];
-    const ys = y[key];
-    // The calls of a tool group: same tool objects at the same positions
-    if (key === "tools" && Array.isArray(xs) && Array.isArray(ys) && xs.length === ys.length) {
-      if (
-        xs.every((row: { tool: unknown; itemIndex: number }, k) => row.tool === (ys[k] as typeof row).tool && row.itemIndex === (ys[k] as typeof row).itemIndex)
-      )
-        continue;
-    }
-    return false;
+    if (!Object.is(x[key], y[key])) return false;
   }
   return true;
 }
@@ -459,7 +491,7 @@ const NEAR_END = 48;
 const CAN_LAZY = typeof IntersectionObserver !== "undefined" && typeof ResizeObserver !== "undefined";
 
 function useLazyApi(root: HTMLElement | null): LazyApi | null {
-  return useMemo(() => {
+  const entry = useMemo(() => {
     if (!root || !CAN_LAZY) return null;
     const callbacks = new Map<Element, (near: boolean) => void>();
     const io = new IntersectionObserver(
@@ -483,22 +515,31 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
     let offset = 0;
     let markedScrollTop = root.scrollTop;
     let pinned = root.scrollHeight - root.clientHeight - root.scrollTop < NEAR_END;
-    const turnAt = (y: number) => {
-      const box = root.getBoundingClientRect();
+    let markFrame = 0;
+    const turnAt = (box: DOMRect, y: number) => {
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + y)?.closest<HTMLElement>("[data-key]");
       return hit && callbacks.has(hit) ? hit : null;
     };
     const mark = () => {
+      if (markFrame) {
+        cancelAnimationFrame(markFrame);
+        markFrame = 0;
+      }
       const box = root.getBoundingClientRect();
       markedScrollTop = root.scrollTop;
       pinned = root.scrollHeight - root.clientHeight - root.scrollTop < NEAR_END;
       const line = box.top + 8;
       const r = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
-      if (!r || r.top > line || r.bottom <= line) anchor = turnAt(8) ?? turnAt(40) ?? turnAt(90) ?? anchor;
+      if (!r || r.top > line || r.bottom <= line) anchor = turnAt(box, 8) ?? turnAt(box, 40) ?? turnAt(box, 90) ?? anchor;
       if (anchor?.isConnected) offset = anchor.getBoundingClientRect().top - box.top;
     };
-    root.addEventListener("scroll", mark, { passive: true });
-    mark();
+    const scheduleMark = () => {
+      if (markFrame) return;
+      markFrame = requestAnimationFrame(() => {
+        markFrame = 0;
+        mark();
+      });
+    };
     const ro = new ResizeObserver((entries) => {
       for (const e of entries) {
         const el = e.target as HTMLElement;
@@ -511,13 +552,15 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
       }
       // Turns never seen yet stand in with the average of those that were: the length of the scrollbar settles quickly
       const avg = average();
+      const pendingHeights: HTMLElement[] = [];
       if (Math.abs(avg - tuned) > tuned * 0.05) {
         tuned = avg;
         for (const el of callbacks.keys() as IterableIterator<HTMLElement>) {
           if (el.dataset.shown !== "0" || heights.has(Number(el.dataset.key))) continue;
-          el.style.height = `${avg}px`;
+          pendingHeights.push(el);
         }
       }
+      for (const el of pendingHeights) el.style.height = `${avg}px`;
       if (pinned) root.scrollTop = root.scrollHeight;
       else if (anchor?.isConnected) {
         const moved = anchor.getBoundingClientRect().top - root.getBoundingClientRect().top - offset;
@@ -525,7 +568,7 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
       }
       mark();
     });
-    return {
+    const api: LazyApi = {
       watch(el, onNear) {
         callbacks.set(el, onNear);
         io.observe(el);
@@ -540,7 +583,31 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
         return heights.get(key) ?? average();
       },
     };
+    const dispose = () => {
+      if (markFrame) {
+        cancelAnimationFrame(markFrame);
+        markFrame = 0;
+      }
+      io.disconnect();
+      ro.disconnect();
+      callbacks.clear();
+      heights.clear();
+      anchor = null;
+    };
+    return { api, mark, scheduleMark, dispose };
   }, [root]);
+
+  useEffect(() => {
+    if (!entry || !root) return;
+    root.addEventListener("scroll", entry.scheduleMark, { passive: true });
+    entry.mark();
+    return () => {
+      root.removeEventListener("scroll", entry.scheduleMark);
+      entry.dispose();
+    };
+  }, [entry, root]);
+
+  return entry?.api ?? null;
 }
 
 interface SegmentProps {
@@ -793,6 +860,7 @@ const Segment = memo(
     const keys = Object.keys(a) as (keyof SegmentProps)[];
     for (const key of keys) {
       if (key === "blocks") {
+        if (a.blocks === b.blocks) continue;
         if (a.blocks.length !== b.blocks.length || !a.blocks.every((block, k) => sameBlock(block, b.blocks[k]))) return false;
       } else if (!Object.is(a[key], b[key])) return false;
     }
@@ -845,7 +913,7 @@ export function Transcript({
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   // Output arrived while scrolled up (shown as a dot on the button)
   const [unseen, setUnseen] = useState(false);
-  const reduced = !!useReducedMotionConfig();
+  const reduced = useReducedMotion();
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
@@ -860,7 +928,7 @@ export function Transcript({
   const stepFind = useStore((s) => s.stepFind);
   const closeFind = useStore((s) => s.closeFind);
   const query = find?.query ?? "";
-  const matches = useMemo(() => findMatches(items, query), [items, query]);
+  const matches = useMemo(() => (query ? findMatches(items, query) : []), [items, query]);
   const activeIndex = find && matches.length ? Math.min(find.active, matches.length - 1) : 0;
   const current = matches[activeIndex];
   const findInput = useRef<HTMLInputElement>(null);

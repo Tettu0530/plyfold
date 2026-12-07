@@ -260,20 +260,6 @@ export function buildHostHello(unifiedToolbar = true) {
   };
 }
 
-/** Watch body classes used during pane drag / divider resize so the iframe does not swallow pointer events. */
-function usePointerShield(): boolean {
-  const [shielded, setShielded] = useState(false);
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const sync = () => setShielded(document.body.classList.contains("dragging") || document.body.classList.contains("resizing"));
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
-  return shielded;
-}
-
 export function ArtifactPane({ index, id }: { index: number; id: string }) {
   const page = useStore((s) => s.artifacts[id]);
   const focused = useStore((s) => s.focusedPane === index);
@@ -299,7 +285,6 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const shielded = usePointerShield();
 
   const url = page.url;
   const libraryUrl = page.libraryUrl || artifactLibraryUrl(url) || url;
@@ -795,7 +780,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
             const origin = originOf(libraryUrl);
             if (origin) iframeRef.current?.contentWindow?.postMessage(buildHostHello(true), origin);
           }}
-          className={cn("absolute inset-0 size-full border-0", shielded && "pointer-events-none")}
+          className="absolute inset-0 size-full border-0"
         />
         {!loaded && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background text-xs text-muted-foreground">

@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlus, MessageSquare, Repeat2, Search, Sparkles } from "lucide-react";
 import { canList } from "@/lib/agents";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { money, repoName, tokens } from "@/lib/format";
@@ -41,7 +41,7 @@ function Num({ icon: Icon, title, children }: { icon: typeof Coins; title: strin
 }
 
 /** One profile row: name and auth type, plus turns, tokens and cost over the last 30 days */
-function ProfileRow({
+const ProfileRow = memo(function ProfileRow({
   p,
   u,
   selected,
@@ -53,7 +53,7 @@ function ProfileRow({
   selected: boolean;
   /** Several can be picked (comparing): a checkbox rather than a radio */
   multi?: boolean;
-  onSelect: () => void;
+  onSelect: (name: string) => void;
 }) {
   const t = useT();
   const tok = u?.input != null || u?.output != null ? (u.input ?? 0) + (u.output ?? 0) : null;
@@ -64,7 +64,7 @@ function ProfileRow({
       aria-checked={selected}
       tabIndex={selected || multi ? 0 : -1}
       data-profile={p.name}
-      onClick={onSelect}
+      onClick={() => onSelect(p.name)}
       className={cn("flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-left hover:bg-accent", selected && "bg-accent")}
     >
       <ProviderLogo agent={p.agent} className="size-4 shrink-0 text-muted-foreground" />
@@ -105,7 +105,7 @@ function ProfileRow({
       <Check className={cn("size-3.5 shrink-0", selected ? "text-foreground" : "invisible")} aria-hidden />
     </button>
   );
-}
+});
 
 /**
  * New session (draft). Same screen as an existing session, with an empty transcript.
@@ -177,38 +177,58 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   }, []);
   // "/" at the start lists the agent's slash commands (remembered from the profile's last session)
   const slash = useSlash({ commands: cached?.commands ?? [], text, setText, textRef });
+
+  const byProfile = useMemo(() => new Map((usage ?? []).map((u) => [u.profile, u])), [usage]);
+  // Recently used first (unused ones: default profile first, then by name)
+  const ordered = useMemo(() => {
+    const sorted = [...profiles].sort((a, b) => Number(a.name === a.agent) - Number(b.name === b.agent) || a.name.localeCompare(b.name));
+    return sorted.sort((a, b) => (byProfile.get(b.name)?.last_used ?? 0) - (byProfile.get(a.name)?.last_used ?? 0));
+  }, [profiles, byProfile]);
+  // Every word typed must be found in the profile's name, its agent or how it signs in
+  const shown = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return ordered;
+    return ordered.filter((p) => {
+      const hay = `${profileTitle(p)} ${p.name} ${agentName(p.agent)} ${t(authLabel(p))}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }, [ordered, query, t]);
+  const draftChat = draft?.chat;
+  const draftChoices = draft?.choices;
+  const info = useMemo(() => {
+    if (!cached || !draftChoices) return null;
+    const preferredEffort = draftChoices.thought_level ?? savedEffort;
+    const hasEffort = cached.config.some((option) => option.category === "thought_level" && option.choices.some((choice) => choice.value === preferredEffort));
+    // The mode from Settings shows here too (when this agent has it), so the chip says what the session will start in
+    const startMode = !draftChat && draftChoices.mode === undefined && settingMode && modeIds(cached).includes(settingMode) ? { mode: settingMode } : {};
+    return withChoices(cached, { ...startMode, ...(hasEffort ? { ...draftChoices, thought_level: preferredEffort } : draftChoices) });
+  }, [cached, draftChat, draftChoices, savedEffort, settingMode]);
+
+  const picks = draft?.compare ?? null;
+  const activePicks = startKind === "parallel" ? picks : null;
+  // Comparing: each click adds or removes a profile (up to COMPARE_MAX); the first picked drives the controls below
+  const select = useCallback(
+    (name: string) => {
+      if (!activePicks) return updateDraft(id, { profile: name, choices: {} });
+      const next = activePicks.includes(name) ? activePicks.filter((n) => n !== name) : activePicks.length < COMPARE_MAX ? [...activePicks, name] : activePicks;
+      updateDraft(id, { compare: next, profile: next[0] ?? null, choices: {} });
+    },
+    [activePicks, id, updateDraft],
+  );
+  const choose = useCallback(
+    (c: Category, v: string) => {
+      const cur = useStore.getState().drafts[id]?.choices ?? {};
+      updateDraft(id, { choices: { ...cur, [c]: v } });
+    },
+    [id, updateDraft],
+  );
+
   if (!draft) return null;
-  const sorted = [...profiles].sort((a, b) => Number(a.name === a.agent) - Number(b.name === b.agent) || a.name.localeCompare(b.name));
   const current = profiles.find((p) => p.name === draft.profile);
-  const preferredEffort = draft.choices.thought_level ?? savedEffort;
-  const hasEffort = cached?.config.some((option) => option.category === "thought_level" && option.choices.some((choice) => choice.value === preferredEffort));
-  // The mode from Settings shows here too (when this agent has it), so the chip says what the session will start in
-  const startMode = !draft.chat && draft.choices.mode === undefined && settingMode && modeIds(cached).includes(settingMode) ? { mode: settingMode } : {};
-  const info = cached ? withChoices(cached, { ...startMode, ...(hasEffort ? { ...draft.choices, thought_level: preferredEffort } : draft.choices) }) : null;
-  const choose = (c: Category, v: string) => updateDraft(id, { choices: { ...draft!.choices, [c]: v } });
   const modes = info ? (info.config.find((o) => o.category === "mode")?.choices.map((c) => c.value) ?? info.modes.map((m) => m.value)) : [];
   const mode = info ? (info.config.find((o) => o.category === "mode")?.current ?? info.current_mode) : null;
-  const byProfile = new Map((usage ?? []).map((u) => [u.profile, u]));
-  // Recently used first (unused ones: default profile first, then by name)
-  const ordered = [...sorted].sort((a, b) => (byProfile.get(b.name)?.last_used ?? 0) - (byProfile.get(a.name)?.last_used ?? 0));
-  const picks = draft.compare ?? null;
-  const activePicks = startKind === "parallel" ? picks : null;
   const continueMode = startKind === "continue";
-  // Comparing: each click adds or removes a profile (up to COMPARE_MAX); the first picked drives the controls below
-  const select = (name: string) => {
-    if (!activePicks) return updateDraft(id, { profile: name, choices: {} });
-    const next = activePicks.includes(name) ? activePicks.filter((n) => n !== name) : activePicks.length < COMPARE_MAX ? [...activePicks, name] : activePicks;
-    updateDraft(id, { compare: next, profile: next[0] ?? null, choices: {} });
-  };
   const canStart = !draft.busy && (activePicks ? activePicks.length >= 2 : !!draft.profile) && (!continueMode || canList(current?.agent));
-  // Every word typed must be found in the profile's name, its agent or how it signs in
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = words.length
-    ? ordered.filter((p) => {
-        const hay = `${profileTitle(p)} ${p.name} ${agentName(p.agent)} ${t(authLabel(p))}`.toLowerCase();
-        return words.every((w) => hay.includes(w));
-      })
-    : ordered;
   const focusRow = (name: string) => requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-profile="${CSS.escape(name)}"]`)?.focus());
   // Move the choice up or down the list (when comparing, only the focus moves: a click adds or removes)
   const step = (delta: 1 | -1) => {
@@ -281,7 +301,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                 u={byProfile.get(p.name)}
                 selected={picks ? picks.includes(p.name) : p.name === draft.profile}
                 multi={!!picks}
-                onSelect={() => select(p.name)}
+                onSelect={select}
               />
             ))}
             {profiles.length === 0 && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t("draft.noProfiles")}</p>}

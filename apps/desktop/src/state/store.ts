@@ -9,7 +9,7 @@ import { detachTabs, paneOf, placeTab, replaceTab, setTabs, tabsAt, type PaneTab
 import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { notify } from "@/lib/notify";
-import { loadInfoCache, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
+import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { SlashCommand } from "@/lib/types";
@@ -62,9 +62,11 @@ export interface SideChat {
 }
 
 /** Sessions listed in the UI (side chats live only inside their pane) */
-export const isListed = (v: SessionView) => !v.record.side_of && !v.record.trashed_at;
+export const isListedRecord = (r: SessionRecord) => !r.side_of && !r.trashed_at;
 /** In the trash (restorable; shown in the sidebar's trash group) */
-export const isTrashed = (v: SessionView) => !v.record.side_of && !!v.record.trashed_at;
+export const isTrashedRecord = (r: SessionRecord) => !r.side_of && !!r.trashed_at;
+export const isListed = (v: SessionView) => isListedRecord(v.record);
+export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
 
 /** The find bar of one session. `active` indexes findMatches; `token` changes when the view should scroll to it */
 export interface ConversationFind {
@@ -291,47 +293,75 @@ const STREAM_FLUSH_MS = 40;
 let pendingStreamEvents: Extract<EngineEvent, { type: "update" }>[] = [];
 let streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
-function flushStreamEvents() {
+function takePendingStreamEvents(): Extract<EngineEvent, { type: "update" }>[] {
   if (streamFlushTimer !== null) clearTimeout(streamFlushTimer);
   streamFlushTimer = null;
   const events = pendingStreamEvents;
   pendingStreamEvents = [];
-  if (!events.length) return;
-  useStore.setState((s) => {
-    let sessions = s.sessions;
-    const notices: BackgroundNotice[] = [];
-    for (const e of events) {
-      const before = sessions[e.session_id];
-      sessions = reduceEvent(sessions, e);
-      if (!before || !isListed(before) || e.update.sessionUpdate !== "async_task_state_update" || !isBackgroundTaskOutcome(e.update.state)) continue;
-      const previous = before.transcript.backgroundTasks.find((task) => task.id === e.update.asyncTaskId);
-      if (previous && !isBackgroundTaskOutcome(previous.state)) {
-        notices.push({ sessionId: e.session_id, taskId: previous.id, at: Date.now() });
-      }
+  return events;
+}
+
+function applyStreamEvents(
+  baseSessions: Record<string, SessionView>,
+  baseBackgroundNotices: BackgroundNotice[],
+  events: Extract<EngineEvent, { type: "update" }>[],
+): { sessions: Record<string, SessionView>; backgroundNotices: BackgroundNotice[]; toolSessions: Set<string> } {
+  let sessions = baseSessions;
+  const notices: BackgroundNotice[] = [];
+  const toolSessions = new Set<string>();
+  for (const e of events) {
+    const before = sessions[e.session_id];
+    sessions = reduceEvent(sessions, e);
+    if (e.update.sessionUpdate === "tool_call_update" || e.update.sessionUpdate === "tool_call") {
+      toolSessions.add(e.session_id);
     }
-    if (notices.length) return { sessions, backgroundNotices: [...s.backgroundNotices, ...notices].slice(-100) };
-    return sessions === s.sessions ? s : { sessions };
+    if (!before || !isListed(before) || e.update.sessionUpdate !== "async_task_state_update" || !isBackgroundTaskOutcome(e.update.state)) continue;
+    const previous = before.transcript.backgroundTasks.find((task) => task.id === e.update.asyncTaskId);
+    if (previous && !isBackgroundTaskOutcome(previous.state)) {
+      notices.push({ sessionId: e.session_id, taskId: previous.id, at: Date.now() });
+    }
+  }
+  const backgroundNotices = notices.length ? [...baseBackgroundNotices, ...notices].slice(-100) : baseBackgroundNotices;
+  return { sessions, backgroundNotices, toolSessions };
+}
+
+function flushStreamEvents() {
+  const events = takePendingStreamEvents();
+  if (!events.length) return;
+  let toolSessions = new Set<string>();
+  useStore.setState((s) => {
+    const applied = applyStreamEvents(s.sessions, s.backgroundNotices, events);
+    toolSessions = applied.toolSessions;
+    if (applied.backgroundNotices !== s.backgroundNotices) return { sessions: applied.sessions, backgroundNotices: applied.backgroundNotices };
+    return applied.sessions === s.sessions ? s : { sessions: applied.sessions };
   });
-  const toolSessions = new Set(
-    events.filter((e) => e.update.sessionUpdate === "tool_call_update" || e.update.sessionUpdate === "tool_call").map((e) => e.session_id),
-  );
   for (const id of toolSessions) scheduleSteering(id);
 }
 
 function scheduleStreamEvent(e: Extract<EngineEvent, { type: "update" }>) {
   const update = e.update;
-  const tail = pendingStreamEvents[pendingStreamEvents.length - 1];
-  // Coalesce adjacent chunks of the same stream. Payloads have already been persisted by the engine.
-  if (tail?.type === "update" && tail.session_id === e.session_id && tail.update.sessionUpdate === update.sessionUpdate) {
-    const prevText = (tail.update.content as { text?: string } | undefined)?.text;
-    const nextText = (update.content as { text?: string } | undefined)?.text;
-    if (typeof prevText === "string" && typeof nextText === "string") {
-      pendingStreamEvents[pendingStreamEvents.length - 1] = {
-        ...tail,
-        update: { ...tail.update, content: { type: (update.content as { type?: string }).type, text: prevText + nextText } },
-      };
-    } else pendingStreamEvents.push(e);
-  } else pendingStreamEvents.push(e);
+  const nextText = (update.content as { text?: string } | undefined)?.text;
+  // Coalesce consecutive chunks of the same session & stream kind even when multiple sessions interleave.
+  if (typeof nextText === "string") {
+    for (let i = pendingStreamEvents.length - 1; i >= 0; i--) {
+      const prev = pendingStreamEvents[i];
+      if (prev.session_id !== e.session_id) continue;
+      if (prev.update.sessionUpdate === update.sessionUpdate) {
+        const prevText = (prev.update.content as { text?: string } | undefined)?.text;
+        if (typeof prevText === "string") {
+          pendingStreamEvents[i] = {
+            ...prev,
+            update: { ...prev.update, content: { type: (update.content as { type?: string }).type, text: prevText + nextText } },
+          };
+          if (streamFlushTimer === null) streamFlushTimer = setTimeout(flushStreamEvents, STREAM_FLUSH_MS);
+          return;
+        }
+      }
+      // A different update kind occurred for this session after earlier chunks: do not reorder across it.
+      break;
+    }
+  }
+  pendingStreamEvents.push(e);
   if (streamFlushTimer === null) streamFlushTimer = setTimeout(flushStreamEvents, STREAM_FLUSH_MS);
 }
 
@@ -406,6 +436,8 @@ function readLayout(): unknown {
 
 interface State extends PaneTabs {
   sessions: Record<string, SessionView>;
+  /** Session metadata decoupled from high-frequency transcript updates (only changes when a session record is added, removed, or edited). */
+  records: Record<string, SessionRecord>;
   sendToSession: (from: string, to: string, text: string, attachments: Attached[]) => Promise<string | null>;
   drafts: Record<string, Draft>;
   previews: Record<string, PreviewPage>;
@@ -745,9 +777,12 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
         next.forms = [];
       }
       break;
-    case "update":
-      next.transcript = applyUpdate(v.transcript, e.update);
+    case "update": {
+      const transcript = applyUpdate(v.transcript, e.update);
+      if (transcript === v.transcript) return sessions;
+      next.transcript = transcript;
       break;
+    }
     case "permission_requested":
       next.permissions = [...v.permissions, { permissionId: e.permission_id, title: e.title, toolCall: e.tool_call, options: e.options }];
       break;
@@ -766,7 +801,8 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       next.forms = [];
       break;
     case "notice":
-      if (!e.message.startsWith("起動:")) next.transcript = addNotice(v.transcript, e.message, e.level);
+      if (e.message.startsWith("起動:")) return sessions;
+      next.transcript = addNotice(v.transcript, e.message, e.level);
       break;
     case "info":
       next.info = e.info;
@@ -778,1191 +814,1281 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
   return { ...sessions, [id]: next };
 }
 
-export const useStore = create<State>((set, get) => ({
-  sessions: {},
-  drafts: {},
-  previews: {},
-  artifacts: {},
-  verdicts: readComparisonSessions(VERDICTS_KEY),
-  comparisonSummaries: readComparisonSessions(SUMMARIES_KEY),
-  setComparisonSummary: (group, summary) =>
-    set((s) => {
-      const comparisonSummaries = { ...s.comparisonSummaries, [group]: summary };
-      try {
-        localStorage.setItem(SUMMARIES_KEY, JSON.stringify(comparisonSummaries));
-      } catch {
-        // Still available for this app run.
+function syncRecords(
+  prevSessions: Record<string, SessionView>,
+  nextSessions: Record<string, SessionView>,
+  prevRecords: Record<string, SessionRecord>,
+): Record<string, SessionRecord> {
+  if (nextSessions === prevSessions) return prevRecords;
+  let count = 0;
+  let same = true;
+  for (const id in nextSessions) {
+    count++;
+    if (prevSessions[id]?.record !== nextSessions[id].record) same = false;
+  }
+  if (same && count === Object.keys(prevRecords).length) return prevRecords;
+  const records: Record<string, SessionRecord> = {};
+  for (const id in nextSessions) records[id] = nextSessions[id].record;
+  return records;
+}
+
+function maybeUpdateInfoCache(infoCache: InfoCache, profile: string, info: SessionInfo): InfoCache | null {
+  if (info.config.length === 0) return null;
+  const snap = snapshot(info);
+  if (sameSnapshot(infoCache[profile], snap)) return null;
+  const next = { ...infoCache, [profile]: snap };
+  saveInfoCache(next);
+  return next;
+}
+
+export const useStore = create<State>((rawSet, get, storeApi) => {
+  const set: typeof rawSet = (partial, replace) => {
+    const patch = (state: State) => {
+      const resolved = typeof partial === "function" ? partial(state) : partial;
+      if (!resolved || resolved === state || !("sessions" in resolved) || !resolved.sessions) return resolved;
+      const records = syncRecords(state.sessions, resolved.sessions, state.records);
+      if (records === state.records) return resolved;
+      return { ...resolved, records };
+    };
+    return replace ? rawSet(patch as (s: State) => State, true) : rawSet(patch);
+  };
+  storeApi.setState = set;
+  return {
+    sessions: {},
+    records: {},
+    drafts: {},
+    previews: {},
+    artifacts: {},
+    verdicts: readComparisonSessions(VERDICTS_KEY),
+    comparisonSummaries: readComparisonSessions(SUMMARIES_KEY),
+    setComparisonSummary: (group, summary) =>
+      set((s) => {
+        const comparisonSummaries = { ...s.comparisonSummaries, [group]: summary };
+        try {
+          localStorage.setItem(SUMMARIES_KEY, JSON.stringify(comparisonSummaries));
+        } catch {
+          // Still available for this app run.
+        }
+        return { comparisonSummaries };
+      }),
+    setVerdict: (group, session) =>
+      set((s) => {
+        const verdicts = { ...s.verdicts, [group]: session };
+        try {
+          localStorage.setItem(VERDICTS_KEY, JSON.stringify(verdicts));
+        } catch {
+          // Not remembered, still applied
+        }
+        return { verdicts };
+      }),
+    openPreview: (url, anchor) => {
+      const s = get();
+      const id = `preview:${Date.now()}`;
+      set({ previews: { ...s.previews, [id]: { url, anchor } } });
+      // A tab in the focused pane
+      void get().openInPane(id, s.focusedPane, anchor);
+    },
+    setPreviewUrl: (id, url) => set((s) => (s.previews[id] ? { previews: { ...s.previews, [id]: { ...s.previews[id], url } } } : s)),
+    openArtifact: (url, anchor, slot) => {
+      const s = get();
+      const artifactId = artifactIdOfUrl(url);
+      const id = artifactId ? `artifact:${artifactId}` : ARTIFACT_LIBRARY_PANE;
+      const libraryUrl = artifactLibraryUrl(url) ?? url;
+      const page: ArtifactPage = { url, libraryUrl, fromLibrary: !artifactId, anchor };
+      const existing = paneOf(s, id);
+      set({ artifacts: { ...s.artifacts, [id]: page } });
+      if (existing !== undefined) {
+        get().selectTab(id, existing);
+        return;
       }
-      return { comparisonSummaries };
-    }),
-  setVerdict: (group, session) =>
-    set((s) => {
-      const verdicts = { ...s.verdicts, [group]: session };
-      try {
-        localStorage.setItem(VERDICTS_KEY, JSON.stringify(verdicts));
-      } catch {
-        // Not remembered, still applied
+      void get().openInPane(id, slot ?? s.focusedPane, anchor);
+    },
+    setArtifactUrl: (id, url, fromLibrary) =>
+      set((s) => {
+        const current = s.artifacts[id];
+        if (!current) return s;
+        return {
+          artifacts: {
+            ...s.artifacts,
+            [id]: {
+              ...current,
+              url,
+              libraryUrl: artifactLibraryUrl(url) ?? current.libraryUrl,
+              fromLibrary: fromLibrary ?? current.fromLibrary,
+            },
+          },
+        };
+      }),
+    applyArtifactEvent: (event) => {
+      switch (event.kind) {
+        case "open_artifact":
+          get().openArtifact(event.url, "app:artifacts");
+          break;
+        case "turn_started":
+          // Do not flush buffered streaming updates first so the user bubble precedes any chunks from this turn.
+          set((s) => {
+            const cur = s.sessions[event.session];
+            if (!cur || !cur.historyLoaded) return s;
+            return {
+              sessions: {
+                ...s.sessions,
+                [event.session]: { ...cur, transcript: beginTurn(cur.transcript, event.text), lastError: null },
+              },
+            };
+          });
+          break;
+        case "enqueue_prompt": {
+          if (!get().sessions[event.session]) return;
+          get().enqueue(event.session, event.text, []);
+          if (!get().sessions[event.session]?.transcript.inTurn) get().sendQueued(event.session);
+          break;
+        }
       }
-      return { verdicts };
-    }),
-  openPreview: (url, anchor) => {
-    const s = get();
-    const id = `preview:${Date.now()}`;
-    set({ previews: { ...s.previews, [id]: { url, anchor } } });
-    // A tab in the focused pane
-    void get().openInPane(id, s.focusedPane, anchor);
-  },
-  setPreviewUrl: (id, url) => set((s) => (s.previews[id] ? { previews: { ...s.previews, [id]: { ...s.previews[id], url } } } : s)),
-  openArtifact: (url, anchor, slot) => {
-    const s = get();
-    const artifactId = artifactIdOfUrl(url);
-    const id = artifactId ? `artifact:${artifactId}` : ARTIFACT_LIBRARY_PANE;
-    const libraryUrl = artifactLibraryUrl(url) ?? url;
-    const page: ArtifactPage = { url, libraryUrl, fromLibrary: !artifactId, anchor };
-    const existing = paneOf(s, id);
-    set({ artifacts: { ...s.artifacts, [id]: page } });
-    if (existing !== undefined) {
-      get().selectTab(id, existing);
-      return;
-    }
-    void get().openInPane(id, slot ?? s.focusedPane, anchor);
-  },
-  setArtifactUrl: (id, url, fromLibrary) =>
-    set((s) => {
-      const current = s.artifacts[id];
-      if (!current) return s;
-      return {
-        artifacts: {
-          ...s.artifacts,
+    },
+    profiles: [],
+    panes: [null, null, null, null],
+    paneTabs: {},
+    paneCount: 2,
+    layout: preset(2),
+    sidebarOpen: true,
+    sidebarWidth: SIDEBAR_DEFAULT,
+    focusedPane: 0,
+    searchOpen: false,
+    find: null,
+    repoNames: {},
+    tasks: [],
+    resumes: {},
+    approvalModes: {},
+    diffVersion: 0,
+    bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
+    comparisonHistoryVersion: 0,
+    refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
+    profilesView: null,
+    settingsView: null,
+    infoCache: loadInfoCache(),
+    effort: loadEffort(),
+    unread: {},
+    backgroundNotices: [],
+    readAttention: {},
+    markNotificationsRead: (targets) =>
+      set((s) => {
+        if (!targets.length) return s;
+        const unread = { ...s.unread };
+        const readAttention = { ...s.readAttention };
+        let backgroundNotices = s.backgroundNotices;
+        for (const target of targets) {
+          const { sessionId, at } = target;
+          switch (target.kind) {
+            case "turn":
+              if (unread[sessionId]?.at === at) delete unread[sessionId];
+              break;
+            case "background":
+              backgroundNotices = backgroundNotices.filter((notice) => notice.sessionId !== sessionId || notice.taskId !== target.taskId || notice.at !== at);
+              break;
+            case "attention": {
+              const record = s.sessions[sessionId]?.record;
+              if (record?.status === target.status && record.updated_at === at) readAttention[sessionId] = { status: target.status, at };
+              break;
+            }
+          }
+        }
+        return { unread, backgroundNotices, readAttention };
+      }),
+    settings: {
+      editor: "auto",
+      cleanup_after_merge: false,
+      stall_seconds: 120,
+      worktree_default: true,
+      send_key: "enter",
+      steer_while_working: true,
+      language: "auto",
+      sidebar_density: "comfortable",
+      notify_turn_end: true,
+      notify_permission: true,
+      keybindings: {},
+      ui_scale: 100,
+      thoughts_expanded: false,
+      restore_panes: true,
+      default_profile: "",
+      default_mode: "",
+    },
+    ready: false,
+
+    init: async () => {
+      // StrictMode runs effects twice in development. ready is set only after loading, so mark it as started up front
+      if (!inTauri || get().ready || initStarted) return;
+      initStarted = true;
+      // Only one listener per window. If the store is reloaded during development, remove the old one
+      // (with two, every event arrives twice and message text gets doubled)
+      const prev = engineListener.current;
+      const next = onEngineEvent((e) => {
+        if (e.type === "turn_ended" || (e.type === "status" && (e.status === "closed" || e.status === "error"))) deferredSteering.delete(e.session_id);
+        // When a turn ends, send queued instructions (not after a cancel or error; they stay queued)
+        // (a stop chosen by "send now" is the exception: the message that asked for it goes out)
+        if (e.type === "turn_ended" && !e.error && !e.limited && (e.stop_reason !== "cancelled" || get().queues[e.session_id]?.[0]?.now))
+          queueMicrotask(() => get().sendQueued(e.session_id));
+        // A session that stops working may make room for a queued task
+        if (e.type === "status") queueMicrotask(() => void get().pumpTasks());
+        if (e.type === "resume_scheduled") {
+          set((s) => {
+            const resumes = { ...s.resumes };
+            if (e.at) resumes[e.session_id] = e.at;
+            else delete resumes[e.session_id];
+            return { resumes };
+          });
+        }
+        if (e.type === "approval_mode") {
+          set((s) => ({ approvalModes: { ...s.approvalModes, [e.session_id]: e.mode } }));
+          return;
+        }
+        if (e.type === "update") {
+          scheduleStreamEvent(e);
+          return;
+        }
+        const pending = takePendingStreamEvents();
+        let drainedToolSessions: Set<string> | null = null;
+        set((s) => {
+          let baseSessions = s.sessions;
+          let backgroundNotices = s.backgroundNotices;
+          if (pending.length) {
+            const applied = applyStreamEvents(baseSessions, backgroundNotices, pending);
+            baseSessions = applied.sessions;
+            backgroundNotices = applied.backgroundNotices;
+            if (applied.toolSessions.size) drainedToolSessions = applied.toolSessions;
+          }
+          const sessions = reduceEvent(baseSessions, e);
+          const patch: Partial<State> = {};
+          if (sessions !== s.sessions) patch.sessions = sessions;
+          if (backgroundNotices !== s.backgroundNotices) patch.backgroundNotices = backgroundNotices;
+          if (e.type === "info") {
+            const view = sessions[e.session_id];
+            if (view) {
+              const infoCache = maybeUpdateInfoCache(s.infoCache, view.record.profile, e.info);
+              if (infoCache) patch.infoCache = infoCache;
+            }
+          }
+          // Also post a macOS notification when the app isn't in focus
+          const subject = baseSessions[(e as { session_id?: string }).session_id ?? ""];
+          // A side chat is answered in front of the user (skip desktop notifications)
+          if (subject?.record.side_of) return Object.keys(patch).length ? patch : s;
+          const title = subject?.record.title ?? t("store.fallbackTitle");
+          const { notify_permission, notify_turn_end } = get().settings;
+          if (e.type === "permission_requested" && notify_permission !== false) notify(title, t("store.notifyPermission"));
+          if (e.type === "form_requested" && notify_permission !== false) notify(title, t("permission.question"));
+          if (e.type === "turn_ended" && notify_turn_end !== false)
+            notify(title, e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"));
+          // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)
+          if (e.type === "turn_ended") {
+            const shown = visibleSessions(s).includes(e.session_id) && document.hasFocus();
+            if (!shown) patch.unread = { ...s.unread, [e.session_id]: { at: Date.now(), error: !!e.error } };
+          }
+          return Object.keys(patch).length ? patch : s;
+        });
+        if (drainedToolSessions) {
+          for (const id of drainedToolSessions as Set<string>) scheduleSteering(id);
+        }
+        if (
+          e.type === "permission_resolved" ||
+          e.type === "form_resolved" ||
+          (e.type === "status" && e.status === "working") ||
+          (e.type === "info" && e.info.supports_steering)
+        ) {
+          scheduleSteering(e.session_id);
+        }
+      });
+      engineListener.current = next;
+      if (prev) void prev.then((off) => off());
+      const prevArtifact = artifactListener.current;
+      const nextArtifact = onArtifactEvent((e) => get().applyArtifactEvent(e));
+      artifactListener.current = nextArtifact;
+      if (prevArtifact) void prevArtifact.then((off) => off());
+      await Promise.all([next, nextArtifact]);
+      const [profiles, records, sv] = await Promise.all([api.listProfiles(), api.listSessions(), api.getSettings()]);
+      const sessions: Record<string, SessionView> = {};
+      for (const r of records) sessions[r.id] = newView(r);
+      // Restore the previous layout and the sessions shown in panes
+      const restored = restoreLayout(readLayout(), (id) => !!sessions[id] && isListed(sessions[id]));
+      // With "Reopen panes" off, keep the layout but start with empty panes
+      const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
+      applyLang(sv.settings.language);
+      applyScale(sv.settings.ui_scale);
+      set({ profiles, sessions, settings: sv.settings, ready: true, ...(layout ? { ...layout, paneCount: leaves(layout.layout).length } : {}) });
+      void get().loadRepoNames();
+      void api.scheduledResumes().then(
+        (list) => set({ resumes: Object.fromEntries(list) }),
+        () => {},
+      );
+      void api.listTasks().then(
+        (tasks) => {
+          set({ tasks });
+          void get().pumpTasks();
+        },
+        () => {},
+      );
+      if (layout) for (const id of openTabs(layout)) void loadSession(id).catch(console.error);
+    },
+
+    splitFocused: (edge) => {
+      const slot = get().splitPane(get().focusedPane, edge, null);
+      set({ focusedPane: slot });
+    },
+    evenLayout: () => set((s) => ({ layout: evenSizes(s.layout) })),
+    setSplitSizes: (path, sizes) => set((s) => ({ layout: setSizes(s.layout, path, sizes) })),
+    splitPane: (target, edge, id, from) => {
+      const s = get();
+      const slot = freeSlot(s.layout);
+      const layout = splitAt(s.layout, target, edge, slot);
+      set({ layout, ...setTabs(s, slot, [], null), paneCount: leaves(layout).length });
+      if (id) void get().openInPane(id, slot, from);
+      return slot;
+    },
+    movePane: (slot, target, edge) =>
+      set((s) => {
+        if (slot === target) return s;
+        const layout = edge === "center" ? swapSlots(s.layout, slot, target) : moveSlot(s.layout, slot, target, edge);
+        return { layout, paneCount: leaves(layout).length, focusedPane: slot };
+      }),
+    removePane: (slot) => {
+      const s = get();
+      const layout = removeSlot(s.layout, slot);
+      if (!layout || layout === s.layout) return;
+      const ids = tabsAt(s, slot);
+      set({
+        ...withoutTabResources(s, ids),
+        ...setTabs(s, slot, [], null),
+        layout,
+        paneCount: leaves(layout).length,
+        focusedPane: focusAfterClose(s.layout, layout, slot, s.focusedPane),
+      });
+      for (const id of ids) if (get().sideChats[id]) void get().closeSideChat(id);
+      if (s.focusedPane === slot) get().focusPaneInput(get().focusedPane);
+    },
+    focusPaneInput: (slot) => {
+      const id = get().panes[slot];
+      if (id && (isDraft(id) || get().sessions[id])) get().insertIntoComposer(id, "");
+    },
+    toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+    setSidebarWidth: (px) => set({ sidebarWidth: clampSidebar(px) }),
+
+    openInPane: async (id, pane) => {
+      const next = placeTab(get(), id, pane);
+      if (!next) return;
+      set(next);
+      markTabRead(get(), id);
+      if (!get().sessions[id]) return;
+      await loadSession(id);
+      // The cursor follows a sidebar selection unless the user has moved on while it loaded.
+      if (get().panes[get().focusedPane] === id) get().insertIntoComposer(id, "");
+    },
+
+    selectTab: (id, slot) => {
+      if (!tabsAt(get(), slot).includes(id)) return;
+      const next = placeTab(get(), id, slot);
+      if (!next) return;
+      set(next);
+      markTabRead(get(), id);
+      void loadSession(id).catch(console.error);
+    },
+
+    dropTab: (id, slot, placement) => {
+      const next = placeTab(get(), id, slot, placement);
+      if (!next) return;
+      set(next);
+      markTabRead(get(), id);
+      void loadSession(id).catch(console.error);
+    },
+
+    openDiff: (id, scope = "working") => {
+      const s = get();
+      const pane = scope === "git" ? gitPaneOf(id) : diffPaneOf(id, scope);
+      const shown = paneOf(s, pane);
+      if (shown !== undefined) {
+        get().selectTab(pane, shown);
+        return;
+      }
+      // Next to the session's pane (or the focused one)
+      const beside = paneOf(s, id) ?? s.focusedPane;
+      const slot = get().splitPane(beside, "right", null);
+      void get().openInPane(pane, slot);
+    },
+
+    openCompare: (group, from) => {
+      const s = get();
+      const pane = comparePaneOf(group);
+      const shown = paneOf(s, pane);
+      if (shown !== undefined) {
+        get().selectTab(pane, shown);
+        return;
+      }
+      const beside = paneOf(s, from) ?? s.focusedPane;
+      const slot = get().splitPane(beside, "right", null);
+      void get().openInPane(pane, slot, `compare:${group}`);
+    },
+
+    rerunSession: async (id, profile, model) => {
+      if (!get().sessions[id]?.historyLoaded) await loadSession(id);
+      const src = get().sessions[id];
+      const first = src?.transcript.items.find((it) => it.kind === "user");
+      const repo = src?.record.repo_path;
+      if (!src || !repo || !src.record.worktree_path || first?.kind !== "user") throw new Error(t("store.rerunUnavailable"));
+      try {
+        // The session and its rerun share a run group, which is what a comparison pane lists
+        const group = src.record.run_group ?? crypto.randomUUID();
+        const srcRecord = src.record.run_group ? src.record : await api.setRunGroup(id, group);
+        const started = await api.startSession({ profile, repo, title: src.record.title, worktree: true });
+        const rec = await api.setRunGroup(started.id, group);
+        const modelError = await applyStartingChoices(rec, model ? { model } : {});
+        set((s) => {
+          const sessions = { ...s.sessions };
+          sessions[id] = { ...sessions[id], record: srcRecord };
+          sessions[rec.id] = sessions[rec.id] ? { ...sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true };
+          return { sessions };
+        });
+        get().openCompare(group, id);
+        await sendStartingPrompt(rec.id, first.text, [], modelError);
+      } catch (e) {
+        throw new Error(t("store.rerunFailed", { error: String(e) }), { cause: e });
+      }
+    },
+
+    startCompare: async (id, prompt, attachments = []) => {
+      const { drafts, infoCache } = get();
+      const d = drafts[id];
+      const picks = d?.compare ?? [];
+      if (!d || d.busy || d.chat || picks.length < 2) return;
+      get().updateDraft(id, { busy: true, error: null });
+      try {
+        try {
+          localStorage.setItem(LAST_REPO_KEY, d.repo);
+        } catch {
+          // Continue even if saving fails
+        }
+        const title = prompt.trim().split("\n")[0].slice(0, 40) || t("store.newSessionTitle");
+        const group = crypto.randomUUID();
+        // Started together; each gets its own worktree, port and setup run. Each one's pane opens as soon as that session
+        // exists (the agent is still starting then), not after the slowest has started: the first takes the draft's place and
+        // the others open to its right
+        const placed: string[] = [];
+        const place = (rec: SessionRecord) => {
+          set((s) => {
+            const sessions = { ...s.sessions };
+            sessions[rec.id] = sessions[rec.id] ? { ...sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true };
+            if (placed.length > 0) return { sessions };
+            const drafts = { ...s.drafts };
+            delete drafts[id];
+            return { sessions, drafts, ...replaceTab(s, id, rec.id) };
+          });
+          if (placed.length > 0) {
+            const last = placed[placed.length - 1];
+            const slot = paneOf(get(), last) ?? get().focusedPane;
+            get().splitPane(slot, "right", rec.id, `session:${rec.id}`);
+          }
+          placed.push(rec.id);
+        };
+        const runs = await Promise.allSettled(
+          picks.map(async (profile) => {
+            const started = await api.startSession({ profile, repo: d.repo, title, worktree: true });
+            const rec = await api.setRunGroup(started.id, group);
+            place(rec);
+            // The profile's own model, effort and mode go in before the prompt does
+            const choices = draftModelChoice(infoCache[profile], d.compareChoices?.[profile] ?? {});
+            const choiceError = await applyStartingChoices(rec, choices, get().settings.default_mode, infoCache[profile]);
+            void sendStartingPrompt(rec.id, prompt, attachments, choiceError);
+            return rec;
+          }),
+        );
+        const failed = runs.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        if (placed.length === 0) throw failed?.reason ?? new Error("no session started");
+        // One that could not start is told in the first one's pane; the others run
+        if (failed)
+          set((s) => {
+            const v = s.sessions[placed[0]];
+            return v ? { sessions: { ...s.sessions, [placed[0]]: { ...v, lastError: t("store.compareStartFailed", { error: String(failed.reason) }) } } } : s;
+          });
+      } catch (e) {
+        get().updateDraft(id, { busy: false, error: String(e) });
+      }
+    },
+
+    openFiles: (id) => {
+      const s = get();
+      const pane = filesPaneOf(id);
+      const shown = paneOf(s, pane);
+      if (shown !== undefined) {
+        get().selectTab(pane, shown);
+        return;
+      }
+      // Next to the session's pane
+      const beside = paneOf(s, id) ?? s.focusedPane;
+      const slot = get().splitPane(beside, "right", null);
+      void get().openInPane(pane, slot, `${id}:files`);
+    },
+
+    openTerminal: (id, anchor) => {
+      const s = get();
+      // A new shell each time, in the focused pane: the lowest number not in use for this session
+      const used = new Set(
+        openTabs(s)
+          .filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)
+          .map(terminalNumberOf),
+      );
+      let n = 1;
+      while (used.has(n)) n++;
+      void get().openInPane(terminalPaneOf(id, n), s.focusedPane, anchor ?? `${id}:shells`);
+    },
+
+    openProfiles: () => {
+      if (get().profilesView) return;
+      set({ profilesView: { closing: false } });
+    },
+
+    closeProfiles: () => {
+      const v = get().profilesView;
+      if (!v || v.closing) return;
+      set({ profilesView: null });
+    },
+
+    openSettings: () => {
+      if (get().settingsView) return;
+      set({ settingsView: { closing: false } });
+    },
+
+    closeSettings: () => {
+      const v = get().settingsView;
+      if (!v || v.closing) return;
+      set({ settingsView: null });
+    },
+
+    saveSettings: async (patch) => {
+      const prev = get().settings;
+      const next = { ...prev, ...patch };
+      set({ settings: next });
+      if (patch.language) applyLang(next.language);
+      if (patch.ui_scale) applyScale(next.ui_scale);
+      try {
+        await api.saveSettings(next);
+        if (patch.steer_while_working) for (const id of Object.keys(get().queues)) scheduleSteering(id);
+      } catch (e) {
+        set({ settings: prev });
+        if (patch.ui_scale) applyScale(prev.ui_scale);
+        throw e;
+      }
+    },
+
+    reloadSessions: async () => {
+      const records = await api.listSessions();
+      set((st) => {
+        const sessions = { ...st.sessions };
+        for (const r of records) sessions[r.id] = sessions[r.id] ? { ...sessions[r.id], record: r } : newView(r);
+        return { sessions };
+      });
+    },
+
+    refreshProfiles: async () => {
+      if (!inTauri) return;
+      set({ profiles: await api.listProfiles() });
+    },
+
+    closePane: (slot) => {
+      const id = get().panes[slot];
+      if (id) get().closeTab(slot, id);
+      else get().removePane(slot);
+    },
+
+    closeTab: (slot, id) => get().closeTabs(slot, [id]),
+    closeTabs: (slot, ids) => {
+      const s = get();
+      const closing = tabsAt(s, slot).filter((id) => ids.includes(id));
+      if (closing.length === 0) return;
+      const next = detachTabs(s, slot, closing);
+      const focusedPane = next.layout === s.layout ? s.focusedPane : focusAfterClose(s.layout, next.layout, slot, s.focusedPane);
+      set({ ...next, ...withoutTabResources(s, closing), focusedPane });
+      for (const id of closing) if (get().sideChats[id]) void get().closeSideChat(id);
+      if (s.focusedPane === slot && s.panes[slot] !== next.panes[slot]) {
+        const active = get().panes[focusedPane];
+        if (active) markTabRead(get(), active);
+        get().focusPaneInput(focusedPane);
+      }
+    },
+
+    sideChats: {},
+    composerInsert: null,
+    runShell: async (id, command) => {
+      const change = (f: (t: Transcript) => Transcript) =>
+        set((s) => {
+          const v = s.sessions[id];
+          return v ? { sessions: { ...s.sessions, [id]: { ...v, transcript: f(v.transcript) } } } : s;
+        });
+      // Events can arrive before the run id does
+      const early: ShellEvent[] = [];
+      let run: number | null = null;
+      let bufferedOutput = "";
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+      const flushOutput = (r: number, done?: Extract<ShellEvent, { kind: "exit" }>) => {
+        if (flushTimer !== null) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        const chunk = bufferedOutput;
+        bufferedOutput = "";
+        if (!chunk && !done) return;
+        change((t) =>
+          updateShell(t, r, (item) => ({
+            ...item,
+            ...(chunk ? { output: item.output + chunk } : {}),
+            ...(done ? { status: "done" as const, code: done.code, truncated: done.truncated } : {}),
+          })),
+        );
+      };
+      const apply = (r: number, e: ShellEvent) => {
+        if (e.kind === "output") {
+          bufferedOutput += e.data;
+          if (flushTimer === null) flushTimer = setTimeout(() => flushOutput(r), STREAM_FLUSH_MS);
+        } else {
+          flushOutput(r, e);
+        }
+      };
+      try {
+        run = await api.startShell(id, command, (e) => (run === null ? early.push(e) : apply(run, e)));
+      } catch (error) {
+        change((t) => addNotice(t, String(error)));
+        return;
+      }
+      const started = run;
+      change((t) => addShell(t, started, command));
+      for (const e of early) apply(started, e);
+    },
+    stopShell: (run) => void api.stopShell(run),
+    sendShellOn: (id, run) => {
+      const v = get().sessions[id];
+      const item = v?.transcript.items.find((it) => it.kind === "shell" && it.run === run);
+      if (!v || !item || item.kind !== "shell") return;
+      const code = item.code === null ? "" : ` (exit ${item.code})`;
+      const text = `I ran a command in the session folder${code}:\n\n~~~~\n$ ${item.command}\n${item.output.trimEnd()}\n~~~~`;
+      get().submitPrompt(id, text);
+    },
+    insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
+
+    openSideChat: async (mainId) => {
+      if (get().sideChats[mainId]) return;
+      const existing = Object.values(get().sessions).find((v) => v.record.side_of === mainId && !v.record.review);
+      const opening: SideChat = { id: null, openedAt: existing?.record.created_at ?? Date.now(), error: null };
+      set((s) => ({ sideChats: { ...s.sideChats, [mainId]: opening } }));
+      try {
+        let rec = existing?.record;
+        let pending = openingSideChats.get(mainId);
+        if (!rec || pending) {
+          if (!pending) {
+            pending = api.openSideChat(mainId);
+            openingSideChats.set(mainId, pending);
+            void pending
+              .finally(() => {
+                if (openingSideChats.get(mainId) === pending) openingSideChats.delete(mainId);
+              })
+              .catch(() => {});
+          }
+          rec = await pending;
+        }
+        const sideRecord = rec;
+        set((s) => {
+          const cur = s.sessions[sideRecord.id] ?? { ...newView(sideRecord), historyLoaded: true };
+          const sessions = { ...s.sessions, [sideRecord.id]: { ...cur, record: sideRecord } };
+          return { sessions };
+        });
+        await loadSession(sideRecord.id);
+        set((s) =>
+          s.sideChats[mainId] === opening
+            ? { sideChats: { ...s.sideChats, [mainId]: { id: sideRecord.id, openedAt: sideRecord.created_at, error: null } } }
+            : s,
+        );
+      } catch (e) {
+        set((s) => (s.sideChats[mainId] === opening ? { sideChats: { ...s.sideChats, [mainId]: { ...opening, error: String(e) } } } : s));
+      }
+    },
+
+    closeSideChat: async (mainId) => {
+      set((s) => {
+        if (!s.sideChats[mainId]) return s;
+        const sideChats = { ...s.sideChats };
+        delete sideChats[mainId];
+        return { sideChats };
+      });
+    },
+
+    refreshSideChat: async (mainId) => {
+      const side = get().sideChats[mainId];
+      if (!side) return;
+      if (side.id) {
+        try {
+          await api.closeSideChat(side.id);
+        } catch (e) {
+          set((s) => (s.sideChats[mainId] === side ? { sideChats: { ...s.sideChats, [mainId]: { ...side, error: String(e) } } } : s));
+          return;
+        }
+        set((s) => {
+          const sessions = { ...s.sessions };
+          const queues = { ...s.queues };
+          const approvalModes = { ...s.approvalModes };
+          delete sessions[side.id!];
+          delete queues[side.id!];
+          delete approvalModes[side.id!];
+          return { sessions, queues, approvalModes };
+        });
+      }
+      if (get().sideChats[mainId] === side) {
+        await get().closeSideChat(mainId);
+        await get().openSideChat(mainId);
+      }
+    },
+
+    gitFolders: {},
+    checkGitFolder: async (path) => {
+      const known = get().gitFolders[path];
+      if (known !== undefined) return known;
+      let git = true;
+      try {
+        git = inTauri ? await api.folderIsGit(path) : true;
+      } catch {
+        // Unknown: treat it as a repository, as before
+      }
+      set((st) => ({ gitFolders: { ...st.gitFolders, [path]: git } }));
+      return git;
+    },
+
+    sendToSession: async (from, to, text, attachments) => {
+      const state = get();
+      const target = state.sessions[to];
+      const source = state.sessions[from];
+      if (!source || !target || from === to || !isListed(source) || !isListed(target)) {
+        return t("composer.sessionRecipientUnavailable");
+      }
+      let instruction: string;
+      try {
+        instruction = await api.prepareSessionMessage(from, to, text);
+      } catch (error) {
+        return String(error);
+      }
+      const current = get();
+      if (!current.sessions[from]) return t("composer.sessionRecipientUnavailable");
+      if (current.sessions[from].transcript.inTurn || steeringRequests.has(from)) {
+        current.enqueue(from, instruction, attachments, true);
+        if (!current.sessions[from].transcript.inTurn) current.sendQueued(from);
+        return null;
+      }
+      return current.sendPrompt(from, instruction, attachments);
+    },
+    queues: {},
+    enqueue: (id, text, attachments, ownTurn) => {
+      const item = { key: `q${++queueSeq}`, text, attachments, ...(ownTurn && { ownTurn }) };
+      set((s) => ({ queues: { ...s.queues, [id]: [...(s.queues[id] ?? []), item] } }));
+      if (!ownTurn) scheduleSteering(id);
+    },
+    submitPrompt: (id, text, attachments = []) => {
+      const session = get().sessions[id];
+      if (!session) return;
+      if (session.transcript.inTurn || steeringRequests.has(id)) {
+        get().enqueue(id, text, attachments);
+        if (!session.transcript.inTurn) get().sendQueued(id);
+      } else void get().sendPrompt(id, text, attachments);
+    },
+    unqueue: (id, key) => {
+      set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).filter((q) => q.key !== key) } }));
+      scheduleSteering(id);
+    },
+    editQueued: (id, key, editing) => {
+      set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, editing } : q)) } }));
+      if (editing) return;
+      if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
+      else get().sendQueued(id);
+    },
+    saveQueued: (id, key, text) => {
+      set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, text, editing: false } : q)) } }));
+      if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
+      else get().sendQueued(id);
+    },
+    sendQueued: (id, duringTurn = false) => {
+      const s = get();
+      const queue = s.queues[id] ?? [];
+      const [first] = queue;
+      const session = s.sessions[id];
+      if (!session || session.transcript.inTurn !== duringTurn) return;
+      const steering = steeringRequests.get(id);
+      if (steering) {
+        if (!duringTurn) steering.sendAfterTurn = true;
+        return;
+      }
+      if (!first || first.editing || first.deliveryUncertain) return;
+      if (duringTurn) {
+        if (needsOwnTurn(first) || deferredSteering.has(id) || s.settings.steer_while_working === false || !session.info?.supports_steering) return;
+        if (session.permissions.length || session.forms.length || hasForegroundTools(session.transcript)) return;
+      }
+
+      const boundary = needsOwnTurn(first) ? 1 : queue.findIndex((item, index) => index > 0 && (item.editing || item.deliveryUncertain || needsOwnTurn(item)));
+      const batch = queue.slice(0, boundary === -1 ? queue.length : boundary);
+      const rest = queue.slice(batch.length);
+      const text = batch
+        .map((item) => item.text)
+        .filter(Boolean)
+        .join("\n\n");
+      const attachments = batch.flatMap((item) => item.attachments);
+      set({ queues: { ...s.queues, [id]: rest } });
+      if (duringTurn) {
+        void deliverSteer(id, batch, text, attachments);
+        return;
+      }
+      void get()
+        .sendPrompt(id, text, attachments)
+        .then((error) => {
+          if (!error) return;
+          const retry = first.now ? [{ ...first, now: false }] : batch;
+          set((s) => (s.sessions[id] ? { queues: { ...s.queues, [id]: [...retry, ...(s.queues[id] ?? [])] } } : s));
+        });
+    },
+
+    sendQueuedNow: async (id, key) => {
+      const queue = get().queues[id] ?? [];
+      const picked = queue.find((q) => q.key === key);
+      if (!picked) return;
+      const busy = !!get().sessions[id]?.transcript.inTurn;
+      set({ queues: { ...get().queues, [id]: [{ ...picked, editing: false, deliveryUncertain: false, now: true }, ...queue.filter((q) => q.key !== key)] } });
+      if (!busy) return get().sendQueued(id);
+      try {
+        await api.cancel(id);
+      } catch {
+        // It stays first in the queue and goes out when the turn ends
+        set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, now: false } : q)) } }));
+      }
+    },
+
+    usage: null,
+    loadUsage: async () => {
+      if (!inTauri) return;
+      try {
+        set({ usage: await api.usageSummary({ days: 30 }) });
+      } catch {
+        // New sessions can start even if counting fails
+      }
+    },
+
+    newDraft: (initialPrompt, slot, fresh) => {
+      const prompt = typeof initialPrompt === "string" ? initialPrompt : "";
+      const s = get();
+      // A new session that is already open and not started is brought forward rather than opened again
+      const open = fresh ? undefined : (slot === undefined ? openTabs(s) : tabsAt(s, slot)).find((id) => isDraft(id) && !s.drafts[id]?.busy);
+      if (open !== undefined) {
+        void get().openInPane(open);
+        get().insertIntoComposer(open, prompt);
+        return;
+      }
+      const id = `draft:${crypto.randomUUID()}`;
+      set({
+        drafts: {
+          ...s.drafts,
           [id]: {
-            ...current,
-            url,
-            libraryUrl: artifactLibraryUrl(url) ?? current.libraryUrl,
-            fromLibrary: fromLibrary ?? current.fromLibrary,
+            profile: defaultProfile(s.profiles, s.settings.default_profile),
+            repo: lastRepo(),
+            worktree: s.settings.worktree_default,
+            chat: false,
+            choices: {},
+            busy: false,
+            error: null,
           },
         },
-      };
-    }),
-  applyArtifactEvent: (event) => {
-    switch (event.kind) {
-      case "open_artifact":
-        get().openArtifact(event.url, "app:artifacts");
-        break;
-      case "turn_started":
-        // Do not flush buffered streaming updates first so the user bubble precedes any chunks from this turn.
+      });
+      void get().openInPane(id, slot, "new-session");
+      if (prompt) get().insertIntoComposer(id, prompt);
+    },
+
+    updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
+
+    startDraft: async (id, prompt, attachments = []) => {
+      const { drafts, infoCache } = get();
+      const d = drafts[id];
+      if (!d?.profile || d.busy) return;
+      const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
+      // A folder that is not a git repository has no worktree to start in
+      if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
+        get().updateDraft(id, { worktree: false, compare: null, error: t("draft.notGit") });
+        return;
+      }
+      get().updateDraft(id, { busy: true, error: null });
+      let createdId: string | undefined;
+      const showSession = (record: SessionRecord) => {
+        createdId = record.id;
         set((s) => {
-          const cur = s.sessions[event.session];
-          if (!cur || !cur.historyLoaded) return s;
+          const cur = s.sessions[record.id] ?? { ...newView(record), historyLoaded: true };
+          return {
+            ...replaceTab(s, id, record.id),
+            sessions: { ...s.sessions, [record.id]: { ...cur, sendingFirstPrompt: true } },
+          };
+        });
+      };
+      try {
+        try {
+          if (!d.chat) localStorage.setItem(LAST_REPO_KEY, d.repo);
+          localStorage.setItem(LAST_PROFILE_KEY, d.profile);
+        } catch {
+          // Continue even if saving fails
+        }
+        const title = prompt.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
+        const rec = d.chat
+          ? await api.startChat(d.profile, title, showSession)
+          : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
+        if (!createdId) showSession(rec);
+        // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
+        const choiceError = await applyStartingChoices(
+          rec,
+          choices,
+          d.chat ? undefined : get().settings.default_mode,
+          d.chat ? undefined : infoCache[d.profile],
+        );
+        if (d.chat && d.approvalMode && d.approvalMode !== "ask") {
+          await get().setApprovalMode(rec.id, d.approvalMode);
+        }
+        set((s) => {
+          const tabs = replaceTab(s, id, rec.id);
+          const drafts = { ...s.drafts };
+          delete drafts[id];
+          // The view may already be there from SessionCreated, made before the workspace was set: keep it, with this record
+          const cur = s.sessions[rec.id];
+          const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
+          return { ...tabs, drafts, sessions };
+        });
+        await sendStartingPrompt(rec.id, prompt, attachments, choiceError);
+      } catch (e) {
+        const session = createdId;
+        if (session) {
+          set((s) => {
+            const view = s.sessions[session];
+            if (!view) return s;
+            // Preserve the draft and allow a retry if workspace setup or startup failed.
+            return {
+              ...replaceTab(s, session, id),
+              sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false } },
+              drafts: { ...s.drafts, [id]: { ...d, busy: false, error: String(e), retryInput: { text: prompt, attachments } } },
+            };
+          });
+        }
+        get().updateDraft(id, { busy: false, error: String(e) });
+      } finally {
+        const session = createdId;
+        if (session) {
+          set((s) => {
+            const view = s.sessions[session];
+            return view?.sendingFirstPrompt ? { sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false } } } : s;
+          });
+        }
+      }
+    },
+
+    focusPane: (focusedPane) => set({ focusedPane }),
+    setSearchOpen: (searchOpen) => set({ searchOpen }),
+    toggleFind: (sessionId) =>
+      set((s) => ({
+        find: s.find?.sessionId === sessionId ? null : { sessionId, query: "", active: 0, token: (s.find?.token ?? 0) + 1 },
+      })),
+    showFind: (sessionId, query, active) => set((s) => ({ find: { sessionId, query, active, token: (s.find?.token ?? 0) + 1 } })),
+    setFindQuery: (query) => set((s) => (s.find ? { find: { ...s.find, query, active: 0, token: s.find.token + 1 } } : s)),
+    stepFind: (delta, count) =>
+      set((s) => {
+        if (!s.find || count <= 0) return s;
+        return { find: { ...s.find, active: (s.find.active + delta + count) % count, token: s.find.token + 1 } };
+      }),
+    closeFind: () => set({ find: null }),
+
+    startSession: async ({ prompt, ...args }) => {
+      const rec = await api.startSession(args);
+      await applyStartingChoices(rec);
+      await get().openInPane(rec.id);
+      if (prompt?.trim()) await get().sendPrompt(rec.id, prompt);
+    },
+
+    handOver: async (id, profile) => {
+      const rec = await api.handOver(id, profile);
+      // The new session takes the old one's pane
+      const slot = paneOf(get(), id);
+      if (slot !== undefined) set((s) => ({ ...replaceTab(s, id, rec.id) }));
+      else await get().openInPane(rec.id, undefined, `session:${id}`);
+    },
+
+    forkSession: async (id, newWorktree) => {
+      const rec = await api.forkSession(id, newWorktree);
+      // SessionCreated marks history as loaded, but the copied conversation is only in the log
+      set((s) => {
+        const cur = s.sessions[rec.id] ?? newView(rec);
+        return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
+      });
+      await get().openInPane(rec.id, undefined, `session:${id}`);
+    },
+
+    adoptCliSession: async (draftId, acpSessionId, title) => {
+      const d = get().drafts[draftId];
+      if (!d?.profile || d.busy) return;
+      get().updateDraft(draftId, { busy: true, error: null });
+      // The session takes the draft's pane as soon as its record exists, and fills in while the agent loads it
+      let createdId: string | undefined;
+      const showSession = (record: SessionRecord) => {
+        createdId = record.id;
+        set((s) => {
+          const cur = s.sessions[record.id] ?? { ...newView(record), historyLoaded: true };
+          return { ...replaceTab(s, draftId, record.id), sessions: { ...s.sessions, [record.id]: cur } };
+        });
+      };
+      try {
+        const rec = await api.adoptCliSession(d.profile, d.repo, acpSessionId, title, d.worktree, showSession);
+        // The conversation is the history the agent resent, copied into the log after SessionCreated
+        set((s) => {
+          const cur = s.sessions[rec.id] ?? newView(rec);
+          const drafts = { ...s.drafts };
+          delete drafts[draftId];
+          return { drafts, sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
+        });
+        if (createdId) await loadSession(rec.id);
+        else {
+          const pane = paneOf(get(), draftId);
+          await get().openInPane(rec.id, pane, `${draftId}:cli`);
+        }
+      } catch (e) {
+        // Back to the draft with the reason, so another conversation can be picked
+        const session = createdId;
+        if (session) set((s) => ({ ...replaceTab(s, session, draftId) }));
+        get().updateDraft(draftId, { busy: false, error: String(e) });
+      }
+    },
+
+    sendPrompt: async (id, text, attachments = []) => {
+      set((s) => {
+        const v = s.sessions[id];
+        const previews = attachments.map((a) => a.preview);
+        return { sessions: { ...s.sessions, [id]: { ...v, transcript: beginTurn(v.transcript, text, previews), lastError: null } } };
+      });
+      try {
+        // Reopen a stopped session and restore its selected effort before sending.
+        const status = get().sessions[id]?.record.status;
+        if (status === "closed" || status === "error") await reopenWithChoices(id);
+        await api.prompt(
+          id,
+          text,
+          attachments.map((a) => a.wire),
+        );
+        return null;
+      } catch (err) {
+        const message = String(err);
+        set((s) => {
+          const v = s.sessions[id];
+          if (!v) return s;
           return {
             sessions: {
               ...s.sessions,
-              [event.session]: { ...cur, transcript: beginTurn(cur.transcript, event.text), lastError: null },
+              [id]: { ...v, transcript: endTurn(v.transcript, null, null, message), lastError: message },
             },
           };
         });
-        break;
-      case "enqueue_prompt": {
-        if (!get().sessions[event.session]) return;
-        get().enqueue(event.session, event.text, []);
-        if (!get().sessions[event.session]?.transcript.inTurn) get().sendQueued(event.session);
-        break;
+        return message;
       }
-    }
-  },
-  profiles: [],
-  panes: [null, null, null, null],
-  paneTabs: {},
-  paneCount: 2,
-  layout: preset(2),
-  sidebarOpen: true,
-  sidebarWidth: SIDEBAR_DEFAULT,
-  focusedPane: 0,
-  searchOpen: false,
-  find: null,
-  repoNames: {},
-  tasks: [],
-  resumes: {},
-  approvalModes: {},
-  diffVersion: 0,
-  bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
-  comparisonHistoryVersion: 0,
-  refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
-  profilesView: null,
-  settingsView: null,
-  infoCache: loadInfoCache(),
-  effort: loadEffort(),
-  unread: {},
-  backgroundNotices: [],
-  readAttention: {},
-  markNotificationsRead: (targets) =>
-    set((s) => {
-      if (!targets.length) return s;
-      const unread = { ...s.unread };
-      const readAttention = { ...s.readAttention };
-      let backgroundNotices = s.backgroundNotices;
-      for (const target of targets) {
-        const { sessionId, at } = target;
-        switch (target.kind) {
-          case "turn":
-            if (unread[sessionId]?.at === at) delete unread[sessionId];
-            break;
-          case "background":
-            backgroundNotices = backgroundNotices.filter((notice) => notice.sessionId !== sessionId || notice.taskId !== target.taskId || notice.at !== at);
-            break;
-          case "attention": {
-            const record = s.sessions[sessionId]?.record;
-            if (record?.status === target.status && record.updated_at === at) readAttention[sessionId] = { status: target.status, at };
-            break;
-          }
-        }
-      }
-      return { unread, backgroundNotices, readAttention };
-    }),
-  settings: {
-    editor: "auto",
-    cleanup_after_merge: false,
-    stall_seconds: 120,
-    worktree_default: true,
-    send_key: "enter",
-    steer_while_working: true,
-    language: "auto",
-    sidebar_density: "comfortable",
-    notify_turn_end: true,
-    notify_permission: true,
-    keybindings: {},
-    ui_scale: 100,
-    thoughts_expanded: false,
-    restore_panes: true,
-    default_profile: "",
-    default_mode: "",
-  },
-  ready: false,
+    },
 
-  init: async () => {
-    // StrictMode runs effects twice in development. ready is set only after loading, so mark it as started up front
-    if (!inTauri || get().ready || initStarted) return;
-    initStarted = true;
-    // Only one listener per window. If the store is reloaded during development, remove the old one
-    // (with two, every event arrives twice and message text gets doubled)
-    const prev = engineListener.current;
-    const next = onEngineEvent((e) => {
-      if (e.type === "turn_ended" || (e.type === "status" && (e.status === "closed" || e.status === "error"))) deferredSteering.delete(e.session_id);
-      // When a turn ends, send queued instructions (not after a cancel or error; they stay queued)
-      // (a stop chosen by "send now" is the exception: the message that asked for it goes out)
-      if (e.type === "turn_ended" && !e.error && !e.limited && (e.stop_reason !== "cancelled" || get().queues[e.session_id]?.[0]?.now))
-        queueMicrotask(() => get().sendQueued(e.session_id));
-      // A session that stops working may make room for a queued task
-      if (e.type === "status") queueMicrotask(() => void get().pumpTasks());
-      if (e.type === "resume_scheduled") {
-        set((s) => {
-          const resumes = { ...s.resumes };
-          if (e.at) resumes[e.session_id] = e.at;
-          else delete resumes[e.session_id];
-          return { resumes };
-        });
-      }
-      if (e.type === "approval_mode") {
-        set((s) => ({ approvalModes: { ...s.approvalModes, [e.session_id]: e.mode } }));
-        return;
-      }
-      if (e.type === "update") {
-        scheduleStreamEvent(e);
-        return;
-      }
-      flushStreamEvents();
-      set((s) => {
-        const sessions = reduceEvent(s.sessions, e);
-        // Also post a macOS notification when the app isn't in focus
-        const subject = s.sessions[(e as { session_id?: string }).session_id ?? ""];
-        // A side chat is answered in front of the user (skip desktop notifications)
-        if (subject?.record.side_of) return { sessions };
-        const title = subject?.record.title ?? t("store.fallbackTitle");
-        const { notify_permission, notify_turn_end } = get().settings;
-        if (e.type === "permission_requested" && notify_permission !== false) notify(title, t("store.notifyPermission"));
-        if (e.type === "form_requested" && notify_permission !== false) notify(title, t("permission.question"));
-        if (e.type === "turn_ended" && notify_turn_end !== false)
-          notify(title, e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"));
-        // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)
-        if (e.type === "turn_ended") {
-          const shown = visibleSessions(s).includes(e.session_id) && document.hasFocus();
-          if (!shown) return { sessions, unread: { ...s.unread, [e.session_id]: { at: Date.now(), error: !!e.error } } };
-        }
-        return { sessions };
-      });
-      if (
-        e.type === "permission_resolved" ||
-        e.type === "form_resolved" ||
-        (e.type === "status" && e.status === "working") ||
-        (e.type === "info" && e.info.supports_steering)
-      ) {
-        scheduleSteering(e.session_id);
-      }
-    });
-    engineListener.current = next;
-    if (prev) void prev.then((off) => off());
-    const prevArtifact = artifactListener.current;
-    const nextArtifact = onArtifactEvent((e) => get().applyArtifactEvent(e));
-    artifactListener.current = nextArtifact;
-    if (prevArtifact) void prevArtifact.then((off) => off());
-    await Promise.all([next, nextArtifact]);
-    const [profiles, records, sv] = await Promise.all([api.listProfiles(), api.listSessions(), api.getSettings()]);
-    const sessions: Record<string, SessionView> = {};
-    for (const r of records) sessions[r.id] = newView(r);
-    // Restore the previous layout and the sessions shown in panes
-    const restored = restoreLayout(readLayout(), (id) => !!sessions[id] && isListed(sessions[id]));
-    // With "Reopen panes" off, keep the layout but start with empty panes
-    const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
-    applyLang(sv.settings.language);
-    applyScale(sv.settings.ui_scale);
-    set({ profiles, sessions, settings: sv.settings, ready: true, ...(layout ? { ...layout, paneCount: leaves(layout.layout).length } : {}) });
-    void get().loadRepoNames();
-    void api.scheduledResumes().then(
-      (list) => set({ resumes: Object.fromEntries(list) }),
-      () => {},
-    );
-    void api.listTasks().then(
-      (tasks) => {
-        set({ tasks });
-        void get().pumpTasks();
-      },
-      () => {},
-    );
-    if (layout) for (const id of openTabs(layout)) void loadSession(id).catch(console.error);
-  },
-
-  splitFocused: (edge) => {
-    const slot = get().splitPane(get().focusedPane, edge, null);
-    set({ focusedPane: slot });
-  },
-  evenLayout: () => set((s) => ({ layout: evenSizes(s.layout) })),
-  setSplitSizes: (path, sizes) => set((s) => ({ layout: setSizes(s.layout, path, sizes) })),
-  splitPane: (target, edge, id, from) => {
-    const s = get();
-    const slot = freeSlot(s.layout);
-    const layout = splitAt(s.layout, target, edge, slot);
-    set({ layout, ...setTabs(s, slot, [], null), paneCount: leaves(layout).length });
-    if (id) void get().openInPane(id, slot, from);
-    return slot;
-  },
-  movePane: (slot, target, edge) =>
-    set((s) => {
-      if (slot === target) return s;
-      const layout = edge === "center" ? swapSlots(s.layout, slot, target) : moveSlot(s.layout, slot, target, edge);
-      return { layout, paneCount: leaves(layout).length, focusedPane: slot };
-    }),
-  removePane: (slot) => {
-    const s = get();
-    const layout = removeSlot(s.layout, slot);
-    if (!layout || layout === s.layout) return;
-    const ids = tabsAt(s, slot);
-    set({
-      ...withoutTabResources(s, ids),
-      ...setTabs(s, slot, [], null),
-      layout,
-      paneCount: leaves(layout).length,
-      focusedPane: focusAfterClose(s.layout, layout, slot, s.focusedPane),
-    });
-    for (const id of ids) if (get().sideChats[id]) void get().closeSideChat(id);
-    if (s.focusedPane === slot) get().focusPaneInput(get().focusedPane);
-  },
-  focusPaneInput: (slot) => {
-    const id = get().panes[slot];
-    if (id && (isDraft(id) || get().sessions[id])) get().insertIntoComposer(id, "");
-  },
-  toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
-  setSidebarWidth: (px) => set({ sidebarWidth: clampSidebar(px) }),
-
-  openInPane: async (id, pane) => {
-    const next = placeTab(get(), id, pane);
-    if (!next) return;
-    set(next);
-    markTabRead(get(), id);
-    if (!get().sessions[id]) return;
-    await loadSession(id);
-    // The cursor follows a sidebar selection unless the user has moved on while it loaded.
-    if (get().panes[get().focusedPane] === id) get().insertIntoComposer(id, "");
-  },
-
-  selectTab: (id, slot) => {
-    if (!tabsAt(get(), slot).includes(id)) return;
-    const next = placeTab(get(), id, slot);
-    if (!next) return;
-    set(next);
-    markTabRead(get(), id);
-    void loadSession(id).catch(console.error);
-  },
-
-  dropTab: (id, slot, placement) => {
-    const next = placeTab(get(), id, slot, placement);
-    if (!next) return;
-    set(next);
-    markTabRead(get(), id);
-    void loadSession(id).catch(console.error);
-  },
-
-  openDiff: (id, scope = "working") => {
-    const s = get();
-    const pane = scope === "git" ? gitPaneOf(id) : diffPaneOf(id, scope);
-    const shown = paneOf(s, pane);
-    if (shown !== undefined) {
-      get().selectTab(pane, shown);
-      return;
-    }
-    // Next to the session's pane (or the focused one)
-    const beside = paneOf(s, id) ?? s.focusedPane;
-    const slot = get().splitPane(beside, "right", null);
-    void get().openInPane(pane, slot);
-  },
-
-  openCompare: (group, from) => {
-    const s = get();
-    const pane = comparePaneOf(group);
-    const shown = paneOf(s, pane);
-    if (shown !== undefined) {
-      get().selectTab(pane, shown);
-      return;
-    }
-    const beside = paneOf(s, from) ?? s.focusedPane;
-    const slot = get().splitPane(beside, "right", null);
-    void get().openInPane(pane, slot, `compare:${group}`);
-  },
-
-  rerunSession: async (id, profile, model) => {
-    if (!get().sessions[id]?.historyLoaded) await loadSession(id);
-    const src = get().sessions[id];
-    const first = src?.transcript.items.find((it) => it.kind === "user");
-    const repo = src?.record.repo_path;
-    if (!src || !repo || !src.record.worktree_path || first?.kind !== "user") throw new Error(t("store.rerunUnavailable"));
-    try {
-      // The session and its rerun share a run group, which is what a comparison pane lists
-      const group = src.record.run_group ?? crypto.randomUUID();
-      const srcRecord = src.record.run_group ? src.record : await api.setRunGroup(id, group);
-      const started = await api.startSession({ profile, repo, title: src.record.title, worktree: true });
-      const rec = await api.setRunGroup(started.id, group);
-      const modelError = await applyStartingChoices(rec, model ? { model } : {});
-      set((s) => {
-        const sessions = { ...s.sessions };
-        sessions[id] = { ...sessions[id], record: srcRecord };
-        sessions[rec.id] = sessions[rec.id] ? { ...sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true };
-        return { sessions };
-      });
-      get().openCompare(group, id);
-      await sendStartingPrompt(rec.id, first.text, [], modelError);
-    } catch (e) {
-      throw new Error(t("store.rerunFailed", { error: String(e) }), { cause: e });
-    }
-  },
-
-  startCompare: async (id, prompt, attachments = []) => {
-    const { drafts, infoCache } = get();
-    const d = drafts[id];
-    const picks = d?.compare ?? [];
-    if (!d || d.busy || d.chat || picks.length < 2) return;
-    get().updateDraft(id, { busy: true, error: null });
-    try {
+    cancel: async (id) => {
+      const alreadyDeferred = deferredSteering.has(id);
+      deferredSteering.add(id);
       try {
-        localStorage.setItem(LAST_REPO_KEY, d.repo);
-      } catch {
-        // Continue even if saving fails
+        await api.cancel(id);
+      } catch (error) {
+        if (!alreadyDeferred) deferredSteering.delete(id);
+        throw error;
       }
-      const title = prompt.trim().split("\n")[0].slice(0, 40) || t("store.newSessionTitle");
-      const group = crypto.randomUUID();
-      // Started together; each gets its own worktree, port and setup run. Each one's pane opens as soon as that session
-      // exists (the agent is still starting then), not after the slowest has started: the first takes the draft's place and
-      // the others open to its right
-      const placed: string[] = [];
-      const place = (rec: SessionRecord) => {
-        set((s) => {
-          const sessions = { ...s.sessions };
-          sessions[rec.id] = sessions[rec.id] ? { ...sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true };
-          if (placed.length > 0) return { sessions };
-          const drafts = { ...s.drafts };
-          delete drafts[id];
-          return { sessions, drafts, ...replaceTab(s, id, rec.id) };
-        });
-        if (placed.length > 0) {
-          const last = placed[placed.length - 1];
-          const slot = paneOf(get(), last) ?? get().focusedPane;
-          get().splitPane(slot, "right", rec.id, `session:${rec.id}`);
-        }
-        placed.push(rec.id);
+    },
+
+    respondPermission: async (id, permissionId, optionId) => {
+      if (!get().sessions[id]?.permissions.some((permission) => permission.permissionId === permissionId)) return;
+      await api.respondPermission(id, permissionId, optionId);
+    },
+
+    setCategory: async (id, category, value) => {
+      const v = get().sessions[id];
+      // If not running, remember it and apply right after the next start
+      if (v && !RUNNING.includes(v.record.status)) {
+        set((s) => ({ sessions: { ...s.sessions, [id]: { ...s.sessions[id], pending: { ...s.sessions[id].pending, [category]: value } } } }));
+        if (category === "thought_level") rememberEffort(v.record, value, true);
+        return;
+      }
+      await api.setByCategory(id, category, value);
+      if (category === "thought_level" && v) rememberEffort(v.record, value, true);
+    },
+
+    setApprovalMode: async (id, mode) => {
+      set((s) => ({ approvalModes: { ...s.approvalModes, [id]: mode } }));
+      try {
+        await api.setApprovalMode(id, mode);
+      } catch {
+        const current = await api.getApprovalMode(id).catch(() => "ask" as const);
+        set((s) => ({ approvalModes: { ...s.approvalModes, [id]: current } }));
+      }
+    },
+
+    reopen: reopenWithChoices,
+
+    renameSession: async (id, title) => {
+      const t = title.trim();
+      if (!t) return;
+      await api.renameSession(id, t);
+      set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: { ...s.sessions[id].record, title: t } } } } : s));
+    },
+
+    stopSession: async (id) => {
+      await api.closeSession(id);
+    },
+
+    queueTask: async (draftId, prompt) => {
+      const d = get().drafts[draftId];
+      if (!d?.profile || d.chat || !prompt.trim()) return;
+      const task: QueuedTask = {
+        id: crypto.randomUUID(),
+        profile: d.profile,
+        repo: d.repo,
+        worktree: d.worktree,
+        prompt,
+        title: prompt.trim().split("\n")[0].slice(0, 40),
+        created_at: Date.now(),
       };
-      const runs = await Promise.allSettled(
-        picks.map(async (profile) => {
-          const started = await api.startSession({ profile, repo: d.repo, title, worktree: true });
-          const rec = await api.setRunGroup(started.id, group);
-          place(rec);
-          // The profile's own model, effort and mode go in before the prompt does
-          const choices = draftModelChoice(infoCache[profile], d.compareChoices?.[profile] ?? {});
-          const choiceError = await applyStartingChoices(rec, choices, get().settings.default_mode, infoCache[profile]);
-          void sendStartingPrompt(rec.id, prompt, attachments, choiceError);
-          return rec;
-        }),
-      );
-      const failed = runs.find((r): r is PromiseRejectedResult => r.status === "rejected");
-      if (placed.length === 0) throw failed?.reason ?? new Error("no session started");
-      // One that could not start is told in the first one's pane; the others run
-      if (failed)
-        set((s) => {
-          const v = s.sessions[placed[0]];
-          return v ? { sessions: { ...s.sessions, [placed[0]]: { ...v, lastError: t("store.compareStartFailed", { error: String(failed.reason) }) } } } : s;
-        });
-    } catch (e) {
-      get().updateDraft(id, { busy: false, error: String(e) });
-    }
-  },
+      const tasks = [...get().tasks, task];
+      await api.saveTasks(tasks);
+      set({ tasks });
+      void get().pumpTasks();
+    },
 
-  openFiles: (id) => {
-    const s = get();
-    const pane = filesPaneOf(id);
-    const shown = paneOf(s, pane);
-    if (shown !== undefined) {
-      get().selectTab(pane, shown);
-      return;
-    }
-    // Next to the session's pane
-    const beside = paneOf(s, id) ?? s.focusedPane;
-    const slot = get().splitPane(beside, "right", null);
-    void get().openInPane(pane, slot, `${id}:files`);
-  },
+    cancelTask: async (id) => {
+      const tasks = get().tasks.filter((t) => t.id !== id);
+      await api.saveTasks(tasks);
+      set({ tasks });
+    },
 
-  openTerminal: (id, anchor) => {
-    const s = get();
-    // A new shell each time, in the focused pane: the lowest number not in use for this session
-    const used = new Set(
-      openTabs(s)
-        .filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)
-        .map(terminalNumberOf),
-    );
-    let n = 1;
-    while (used.has(n)) n++;
-    void get().openInPane(terminalPaneOf(id, n), s.focusedPane, anchor ?? `${id}:shells`);
-  },
+    startTaskNow: async (id) => {
+      const task = get().tasks.find((t) => t.id === id);
+      if (task) await runTask(task);
+    },
 
-  openProfiles: () => {
-    if (get().profilesView) return;
-    set({ profilesView: { closing: false } });
-  },
-
-  closeProfiles: () => {
-    const v = get().profilesView;
-    if (!v || v.closing) return;
-    set({ profilesView: null });
-  },
-
-  openSettings: () => {
-    if (get().settingsView) return;
-    set({ settingsView: { closing: false } });
-  },
-
-  closeSettings: () => {
-    const v = get().settingsView;
-    if (!v || v.closing) return;
-    set({ settingsView: null });
-  },
-
-  saveSettings: async (patch) => {
-    const prev = get().settings;
-    const next = { ...prev, ...patch };
-    set({ settings: next });
-    if (patch.language) applyLang(next.language);
-    if (patch.ui_scale) applyScale(next.ui_scale);
-    try {
-      await api.saveSettings(next);
-      if (patch.steer_while_working) for (const id of Object.keys(get().queues)) scheduleSteering(id);
-    } catch (e) {
-      set({ settings: prev });
-      if (patch.ui_scale) applyScale(prev.ui_scale);
-      throw e;
-    }
-  },
-
-  reloadSessions: async () => {
-    const records = await api.listSessions();
-    set((st) => {
-      const sessions = { ...st.sessions };
-      for (const r of records) sessions[r.id] = sessions[r.id] ? { ...sessions[r.id], record: r } : newView(r);
-      return { sessions };
-    });
-  },
-
-  refreshProfiles: async () => {
-    if (!inTauri) return;
-    set({ profiles: await api.listProfiles() });
-  },
-
-  closePane: (slot) => {
-    const id = get().panes[slot];
-    if (id) get().closeTab(slot, id);
-    else get().removePane(slot);
-  },
-
-  closeTab: (slot, id) => get().closeTabs(slot, [id]),
-  closeTabs: (slot, ids) => {
-    const s = get();
-    const closing = tabsAt(s, slot).filter((id) => ids.includes(id));
-    if (closing.length === 0) return;
-    const next = detachTabs(s, slot, closing);
-    const focusedPane = next.layout === s.layout ? s.focusedPane : focusAfterClose(s.layout, next.layout, slot, s.focusedPane);
-    set({ ...next, ...withoutTabResources(s, closing), focusedPane });
-    for (const id of closing) if (get().sideChats[id]) void get().closeSideChat(id);
-    if (s.focusedPane === slot && s.panes[slot] !== next.panes[slot]) {
-      const active = get().panes[focusedPane];
-      if (active) markTabRead(get(), active);
-      get().focusPaneInput(focusedPane);
-    }
-  },
-
-  sideChats: {},
-  composerInsert: null,
-  runShell: async (id, command) => {
-    const change = (f: (t: Transcript) => Transcript) =>
-      set((s) => {
-        const v = s.sessions[id];
-        return v ? { sessions: { ...s.sessions, [id]: { ...v, transcript: f(v.transcript) } } } : {};
-      });
-    // Events can arrive before the run id does
-    const early: ShellEvent[] = [];
-    let run: number | null = null;
-    const apply = (r: number, e: ShellEvent) =>
-      change((t) =>
-        updateShell(t, r, (item) =>
-          e.kind === "output" ? { ...item, output: item.output + e.data } : { ...item, status: "done", code: e.code, truncated: e.truncated },
-        ),
-      );
-    try {
-      run = await api.startShell(id, command, (e) => (run === null ? early.push(e) : apply(run, e)));
-    } catch (error) {
-      change((t) => addNotice(t, String(error)));
-      return;
-    }
-    const started = run;
-    change((t) => addShell(t, started, command));
-    for (const e of early) apply(started, e);
-  },
-  stopShell: (run) => void api.stopShell(run),
-  sendShellOn: (id, run) => {
-    const v = get().sessions[id];
-    const item = v?.transcript.items.find((it) => it.kind === "shell" && it.run === run);
-    if (!v || !item || item.kind !== "shell") return;
-    const code = item.code === null ? "" : ` (exit ${item.code})`;
-    const text = `I ran a command in the session folder${code}:\n\n~~~~\n$ ${item.command}\n${item.output.trimEnd()}\n~~~~`;
-    get().submitPrompt(id, text);
-  },
-  insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
-
-  openSideChat: async (mainId) => {
-    if (get().sideChats[mainId]) return;
-    const existing = Object.values(get().sessions).find((v) => v.record.side_of === mainId && !v.record.review);
-    const opening: SideChat = { id: null, openedAt: existing?.record.created_at ?? Date.now(), error: null };
-    set((s) => ({ sideChats: { ...s.sideChats, [mainId]: opening } }));
-    try {
-      let rec = existing?.record;
-      let pending = openingSideChats.get(mainId);
-      if (!rec || pending) {
-        if (!pending) {
-          pending = api.openSideChat(mainId);
-          openingSideChats.set(mainId, pending);
-          void pending
-            .finally(() => {
-              if (openingSideChats.get(mainId) === pending) openingSideChats.delete(mainId);
-            })
-            .catch(() => {});
+    pumpTasks: async () => {
+      if (pumping) return;
+      pumping = true;
+      try {
+        for (;;) {
+          const s = get();
+          const limit = s.settings.max_parallel ?? 2;
+          const busy = Object.values(s.sessions).filter((v) => !v.record.side_of && BUSY.includes(v.record.status)).length;
+          const next = s.tasks.find((t) => !t.error);
+          if (!next || busy + starting >= limit) break;
+          await runTask(next);
         }
-        rec = await pending;
+      } finally {
+        pumping = false;
       }
-      const sideRecord = rec;
+    },
+
+    loadRepoNames: async () => {
+      const repos = await api.listRepos().catch(() => []);
+      set({ repoNames: Object.fromEntries(repos.filter((r) => r.settings.name).map((r) => [r.path, r.settings.name])) });
+    },
+
+    renameRepoGroup: async (path, name) => {
+      await api.renameRepo(path, name);
       set((s) => {
-        const cur = s.sessions[sideRecord.id] ?? { ...newView(sideRecord), historyLoaded: true };
-        const sessions = { ...s.sessions, [sideRecord.id]: { ...cur, record: sideRecord } };
-        return { sessions };
+        const repoNames = { ...s.repoNames };
+        if (name.trim()) repoNames[path] = name.trim();
+        else delete repoNames[path];
+        return { repoNames };
       });
-      await loadSession(sideRecord.id);
-      set((s) =>
-        s.sideChats[mainId] === opening ? { sideChats: { ...s.sideChats, [mainId]: { id: sideRecord.id, openedAt: sideRecord.created_at, error: null } } } : s,
-      );
-    } catch (e) {
-      set((s) => (s.sideChats[mainId] === opening ? { sideChats: { ...s.sideChats, [mainId]: { ...opening, error: String(e) } } } : s));
-    }
-  },
+    },
 
-  closeSideChat: async (mainId) => {
-    set((s) => {
-      if (!s.sideChats[mainId]) return s;
-      const sideChats = { ...s.sideChats };
-      delete sideChats[mainId];
-      return { sideChats };
-    });
-  },
-
-  refreshSideChat: async (mainId) => {
-    const side = get().sideChats[mainId];
-    if (!side) return;
-    if (side.id) {
-      try {
-        await api.closeSideChat(side.id);
-      } catch (e) {
-        set((s) => (s.sideChats[mainId] === side ? { sideChats: { ...s.sideChats, [mainId]: { ...side, error: String(e) } } } : s));
-        return;
-      }
-      set((s) => {
-        const sessions = { ...s.sessions };
-        const queues = { ...s.queues };
-        const approvalModes = { ...s.approvalModes };
-        delete sessions[side.id!];
-        delete queues[side.id!];
-        delete approvalModes[side.id!];
-        return { sessions, queues, approvalModes };
-      });
-    }
-    if (get().sideChats[mainId] === side) {
-      await get().closeSideChat(mainId);
-      await get().openSideChat(mainId);
-    }
-  },
-
-  gitFolders: {},
-  checkGitFolder: async (path) => {
-    const known = get().gitFolders[path];
-    if (known !== undefined) return known;
-    let git = true;
-    try {
-      git = inTauri ? await api.folderIsGit(path) : true;
-    } catch {
-      // Unknown: treat it as a repository, as before
-    }
-    set((st) => ({ gitFolders: { ...st.gitFolders, [path]: git } }));
-    return git;
-  },
-
-  sendToSession: async (from, to, text, attachments) => {
-    const state = get();
-    const target = state.sessions[to];
-    const source = state.sessions[from];
-    if (!source || !target || from === to || !isListed(source) || !isListed(target)) {
-      return t("composer.sessionRecipientUnavailable");
-    }
-    let instruction: string;
-    try {
-      instruction = await api.prepareSessionMessage(from, to, text);
-    } catch (error) {
-      return String(error);
-    }
-    const current = get();
-    if (!current.sessions[from]) return t("composer.sessionRecipientUnavailable");
-    if (current.sessions[from].transcript.inTurn || steeringRequests.has(from)) {
-      current.enqueue(from, instruction, attachments, true);
-      if (!current.sessions[from].transcript.inTurn) current.sendQueued(from);
-      return null;
-    }
-    return current.sendPrompt(from, instruction, attachments);
-  },
-  queues: {},
-  enqueue: (id, text, attachments, ownTurn) => {
-    const item = { key: `q${++queueSeq}`, text, attachments, ...(ownTurn && { ownTurn }) };
-    set((s) => ({ queues: { ...s.queues, [id]: [...(s.queues[id] ?? []), item] } }));
-    if (!ownTurn) scheduleSteering(id);
-  },
-  submitPrompt: (id, text, attachments = []) => {
-    const session = get().sessions[id];
-    if (!session) return;
-    if (session.transcript.inTurn || steeringRequests.has(id)) {
-      get().enqueue(id, text, attachments);
-      if (!session.transcript.inTurn) get().sendQueued(id);
-    } else void get().sendPrompt(id, text, attachments);
-  },
-  unqueue: (id, key) => {
-    set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).filter((q) => q.key !== key) } }));
-    scheduleSteering(id);
-  },
-  editQueued: (id, key, editing) => {
-    set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, editing } : q)) } }));
-    if (editing) return;
-    if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
-    else get().sendQueued(id);
-  },
-  saveQueued: (id, key, text) => {
-    set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, text, editing: false } : q)) } }));
-    if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
-    else get().sendQueued(id);
-  },
-  sendQueued: (id, duringTurn = false) => {
-    const s = get();
-    const queue = s.queues[id] ?? [];
-    const [first] = queue;
-    const session = s.sessions[id];
-    if (!session || session.transcript.inTurn !== duringTurn) return;
-    const steering = steeringRequests.get(id);
-    if (steering) {
-      if (!duringTurn) steering.sendAfterTurn = true;
-      return;
-    }
-    if (!first || first.editing || first.deliveryUncertain) return;
-    if (duringTurn) {
-      if (needsOwnTurn(first) || deferredSteering.has(id) || s.settings.steer_while_working === false || !session.info?.supports_steering) return;
-      if (session.permissions.length || session.forms.length || hasForegroundTools(session.transcript)) return;
-    }
-
-    const boundary = needsOwnTurn(first) ? 1 : queue.findIndex((item, index) => index > 0 && (item.editing || item.deliveryUncertain || needsOwnTurn(item)));
-    const batch = queue.slice(0, boundary === -1 ? queue.length : boundary);
-    const rest = queue.slice(batch.length);
-    const text = batch
-      .map((item) => item.text)
-      .filter(Boolean)
-      .join("\n\n");
-    const attachments = batch.flatMap((item) => item.attachments);
-    set({ queues: { ...s.queues, [id]: rest } });
-    if (duringTurn) {
-      void deliverSteer(id, batch, text, attachments);
-      return;
-    }
-    void get()
-      .sendPrompt(id, text, attachments)
-      .then((error) => {
-        if (!error) return;
-        const retry = first.now ? [{ ...first, now: false }] : batch;
-        set((s) => (s.sessions[id] ? { queues: { ...s.queues, [id]: [...retry, ...(s.queues[id] ?? [])] } } : s));
-      });
-  },
-
-  sendQueuedNow: async (id, key) => {
-    const queue = get().queues[id] ?? [];
-    const picked = queue.find((q) => q.key === key);
-    if (!picked) return;
-    const busy = !!get().sessions[id]?.transcript.inTurn;
-    set({ queues: { ...get().queues, [id]: [{ ...picked, editing: false, deliveryUncertain: false, now: true }, ...queue.filter((q) => q.key !== key)] } });
-    if (!busy) return get().sendQueued(id);
-    try {
-      await api.cancel(id);
-    } catch {
-      // It stays first in the queue and goes out when the turn ends
-      set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, now: false } : q)) } }));
-    }
-  },
-
-  usage: null,
-  loadUsage: async () => {
-    if (!inTauri) return;
-    try {
-      set({ usage: await api.usageSummary({ days: 30 }) });
-    } catch {
-      // New sessions can start even if counting fails
-    }
-  },
-
-  newDraft: (initialPrompt, slot, fresh) => {
-    const prompt = typeof initialPrompt === "string" ? initialPrompt : "";
-    const s = get();
-    // A new session that is already open and not started is brought forward rather than opened again
-    const open = fresh ? undefined : (slot === undefined ? openTabs(s) : tabsAt(s, slot)).find((id) => isDraft(id) && !s.drafts[id]?.busy);
-    if (open !== undefined) {
-      void get().openInPane(open);
-      get().insertIntoComposer(open, prompt);
-      return;
-    }
-    const id = `draft:${crypto.randomUUID()}`;
-    set({
-      drafts: {
-        ...s.drafts,
-        [id]: {
-          profile: defaultProfile(s.profiles, s.settings.default_profile),
-          repo: lastRepo(),
-          worktree: s.settings.worktree_default,
-          chat: false,
-          choices: {},
-          busy: false,
-          error: null,
-        },
-      },
-    });
-    void get().openInPane(id, slot, "new-session");
-    if (prompt) get().insertIntoComposer(id, prompt);
-  },
-
-  updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
-
-  startDraft: async (id, prompt, attachments = []) => {
-    const { drafts, infoCache } = get();
-    const d = drafts[id];
-    if (!d?.profile || d.busy) return;
-    const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
-    // A folder that is not a git repository has no worktree to start in
-    if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
-      get().updateDraft(id, { worktree: false, compare: null, error: t("draft.notGit") });
-      return;
-    }
-    get().updateDraft(id, { busy: true, error: null });
-    let createdId: string | undefined;
-    const showSession = (record: SessionRecord) => {
-      createdId = record.id;
-      set((s) => {
-        const cur = s.sessions[record.id] ?? { ...newView(record), historyLoaded: true };
-        return {
-          ...replaceTab(s, id, record.id),
-          sessions: { ...s.sessions, [record.id]: { ...cur, sendingFirstPrompt: true } },
-        };
-      });
-    };
-    try {
-      try {
-        if (!d.chat) localStorage.setItem(LAST_REPO_KEY, d.repo);
-        localStorage.setItem(LAST_PROFILE_KEY, d.profile);
-      } catch {
-        // Continue even if saving fails
-      }
-      const title = prompt.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
-      const rec = d.chat
-        ? await api.startChat(d.profile, title, showSession)
-        : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
-      if (!createdId) showSession(rec);
-      // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
-      const choiceError = await applyStartingChoices(rec, choices, d.chat ? undefined : get().settings.default_mode, d.chat ? undefined : infoCache[d.profile]);
-      if (d.chat && d.approvalMode && d.approvalMode !== "ask") {
-        await get().setApprovalMode(rec.id, d.approvalMode);
-      }
-      set((s) => {
-        const tabs = replaceTab(s, id, rec.id);
-        const drafts = { ...s.drafts };
-        delete drafts[id];
-        // The view may already be there from SessionCreated, made before the workspace was set: keep it, with this record
-        const cur = s.sessions[rec.id];
-        const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
-        return { ...tabs, drafts, sessions };
-      });
-      await sendStartingPrompt(rec.id, prompt, attachments, choiceError);
-    } catch (e) {
-      const session = createdId;
-      if (session) {
-        set((s) => {
-          const view = s.sessions[session];
-          if (!view) return s;
-          // Preserve the draft and allow a retry if workspace setup or startup failed.
-          return {
-            ...replaceTab(s, session, id),
-            sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false } },
-            drafts: { ...s.drafts, [id]: { ...d, busy: false, error: String(e), retryInput: { text: prompt, attachments } } },
-          };
-        });
-      }
-      get().updateDraft(id, { busy: false, error: String(e) });
-    } finally {
-      const session = createdId;
-      if (session) {
-        set((s) => {
-          const view = s.sessions[session];
-          return view?.sendingFirstPrompt ? { sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false } } } : s;
-        });
-      }
-    }
-  },
-
-  focusPane: (focusedPane) => set({ focusedPane }),
-  setSearchOpen: (searchOpen) => set({ searchOpen }),
-  toggleFind: (sessionId) =>
-    set((s) => ({
-      find: s.find?.sessionId === sessionId ? null : { sessionId, query: "", active: 0, token: (s.find?.token ?? 0) + 1 },
-    })),
-  showFind: (sessionId, query, active) => set((s) => ({ find: { sessionId, query, active, token: (s.find?.token ?? 0) + 1 } })),
-  setFindQuery: (query) => set((s) => (s.find ? { find: { ...s.find, query, active: 0, token: s.find.token + 1 } } : s)),
-  stepFind: (delta, count) =>
-    set((s) => {
-      if (!s.find || count <= 0) return s;
-      return { find: { ...s.find, active: (s.find.active + delta + count) % count, token: s.find.token + 1 } };
-    }),
-  closeFind: () => set({ find: null }),
-
-  startSession: async ({ prompt, ...args }) => {
-    const rec = await api.startSession(args);
-    await applyStartingChoices(rec);
-    await get().openInPane(rec.id);
-    if (prompt?.trim()) await get().sendPrompt(rec.id, prompt);
-  },
-
-  handOver: async (id, profile) => {
-    const rec = await api.handOver(id, profile);
-    // The new session takes the old one's pane
-    const slot = paneOf(get(), id);
-    if (slot !== undefined) set((s) => ({ ...replaceTab(s, id, rec.id) }));
-    else await get().openInPane(rec.id, undefined, `session:${id}`);
-  },
-
-  forkSession: async (id, newWorktree) => {
-    const rec = await api.forkSession(id, newWorktree);
-    // SessionCreated marks history as loaded, but the copied conversation is only in the log
-    set((s) => {
-      const cur = s.sessions[rec.id] ?? newView(rec);
-      return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
-    });
-    await get().openInPane(rec.id, undefined, `session:${id}`);
-  },
-
-  adoptCliSession: async (draftId, acpSessionId, title) => {
-    const d = get().drafts[draftId];
-    if (!d?.profile || d.busy) return;
-    get().updateDraft(draftId, { busy: true, error: null });
-    // The session takes the draft's pane as soon as its record exists, and fills in while the agent loads it
-    let createdId: string | undefined;
-    const showSession = (record: SessionRecord) => {
-      createdId = record.id;
-      set((s) => {
-        const cur = s.sessions[record.id] ?? { ...newView(record), historyLoaded: true };
-        return { ...replaceTab(s, draftId, record.id), sessions: { ...s.sessions, [record.id]: cur } };
-      });
-    };
-    try {
-      const rec = await api.adoptCliSession(d.profile, d.repo, acpSessionId, title, d.worktree, showSession);
-      // The conversation is the history the agent resent, copied into the log after SessionCreated
-      set((s) => {
-        const cur = s.sessions[rec.id] ?? newView(rec);
-        const drafts = { ...s.drafts };
-        delete drafts[draftId];
-        return { drafts, sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
-      });
-      if (createdId) await loadSession(rec.id);
-      else {
-        const pane = paneOf(get(), draftId);
-        await get().openInPane(rec.id, pane, `${draftId}:cli`);
-      }
-    } catch (e) {
-      // Back to the draft with the reason, so another conversation can be picked
-      const session = createdId;
-      if (session) set((s) => ({ ...replaceTab(s, session, draftId) }));
-      get().updateDraft(draftId, { busy: false, error: String(e) });
-    }
-  },
-
-  sendPrompt: async (id, text, attachments = []) => {
-    set((s) => {
-      const v = s.sessions[id];
-      const previews = attachments.map((a) => a.preview);
-      return { sessions: { ...s.sessions, [id]: { ...v, transcript: beginTurn(v.transcript, text, previews), lastError: null } } };
-    });
-    try {
-      // Reopen a stopped session and restore its selected effort before sending.
-      const status = get().sessions[id]?.record.status;
-      if (status === "closed" || status === "error") await reopenWithChoices(id);
-      await api.prompt(
+    trashSession: async (id) => {
+      const rec = await api.trashSession(id);
+      for (const pane of [
         id,
-        text,
-        attachments.map((a) => a.wire),
-      );
-      return null;
-    } catch (err) {
-      const message = String(err);
+        gitPaneOf(id),
+        diffPaneOf(id),
+        diffPaneOf(id, "session"),
+        filesPaneOf(id),
+        ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id),
+      ]) {
+        const slot = paneOf(get(), pane);
+        if (slot !== undefined) get().closeTab(slot, pane);
+      }
+      set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: rec } } } : s));
+    },
+
+    arrangeSessions: async (updates) => {
+      const records = await Promise.all(updates.map((u) => api.arrangeSession(u.id, u.pinned, u.rank)));
       set((s) => {
-        const v = s.sessions[id];
-        if (!v) return s;
+        const sessions = { ...s.sessions };
+        for (const rec of records) if (sessions[rec.id]) sessions[rec.id] = { ...sessions[rec.id], record: rec };
+        return { sessions };
+      });
+    },
+
+    restoreSession: async (id) => {
+      const rec = await api.restoreSession(id);
+      set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: rec } } } : s));
+    },
+
+    emptyTrash: async (removeWorktree) => {
+      const gone = await api.emptyTrash(removeWorktree);
+      set((s) => {
+        const sessions = { ...s.sessions };
+        const unread = { ...s.unread };
+        const readAttention = { ...s.readAttention };
+        const approvalModes = { ...s.approvalModes };
+        for (const id of gone) {
+          delete sessions[id];
+          delete unread[id];
+          delete readAttention[id];
+          delete approvalModes[id];
+        }
+        return { sessions, unread, readAttention, approvalModes, backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)) };
+      });
+    },
+
+    removeSession: async (id, removeWorktree) => {
+      await api.deleteSession(id, removeWorktree);
+      set((s) => {
+        const sessions = { ...s.sessions };
+        const approvalModes = { ...s.approvalModes };
+        delete sessions[id];
+        delete approvalModes[id];
+        // The engine deletes its side chat with it
+        const sideChats = { ...s.sideChats };
+        const side = sideChats[id]?.id;
+        if (side) {
+          delete sessions[side];
+          delete approvalModes[side];
+        }
+        delete sideChats[id];
+        const unread = { ...s.unread };
+        delete unread[id];
+        const readAttention = { ...s.readAttention };
+        delete readAttention[id];
         return {
-          sessions: {
-            ...s.sessions,
-            [id]: { ...v, transcript: endTurn(v.transcript, null, null, message), lastError: message },
-          },
+          sessions,
+          unread,
+          readAttention,
+          approvalModes,
+          backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== id),
+          sideChats,
         };
       });
-      return message;
-    }
-  },
-
-  cancel: async (id) => {
-    const alreadyDeferred = deferredSteering.has(id);
-    deferredSteering.add(id);
-    try {
-      await api.cancel(id);
-    } catch (error) {
-      if (!alreadyDeferred) deferredSteering.delete(id);
-      throw error;
-    }
-  },
-
-  respondPermission: async (id, permissionId, optionId) => {
-    if (!get().sessions[id]?.permissions.some((permission) => permission.permissionId === permissionId)) return;
-    await api.respondPermission(id, permissionId, optionId);
-  },
-
-  setCategory: async (id, category, value) => {
-    const v = get().sessions[id];
-    // If not running, remember it and apply right after the next start
-    if (v && !RUNNING.includes(v.record.status)) {
-      set((s) => ({ sessions: { ...s.sessions, [id]: { ...s.sessions[id], pending: { ...s.sessions[id].pending, [category]: value } } } }));
-      if (category === "thought_level") rememberEffort(v.record, value, true);
-      return;
-    }
-    await api.setByCategory(id, category, value);
-    if (category === "thought_level" && v) rememberEffort(v.record, value, true);
-  },
-
-  setApprovalMode: async (id, mode) => {
-    set((s) => ({ approvalModes: { ...s.approvalModes, [id]: mode } }));
-    try {
-      await api.setApprovalMode(id, mode);
-    } catch {
-      const current = await api.getApprovalMode(id).catch(() => "ask" as const);
-      set((s) => ({ approvalModes: { ...s.approvalModes, [id]: current } }));
-    }
-  },
-
-  reopen: reopenWithChoices,
-
-  renameSession: async (id, title) => {
-    const t = title.trim();
-    if (!t) return;
-    await api.renameSession(id, t);
-    set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: { ...s.sessions[id].record, title: t } } } } : s));
-  },
-
-  stopSession: async (id) => {
-    await api.closeSession(id);
-  },
-
-  queueTask: async (draftId, prompt) => {
-    const d = get().drafts[draftId];
-    if (!d?.profile || d.chat || !prompt.trim()) return;
-    const task: QueuedTask = {
-      id: crypto.randomUUID(),
-      profile: d.profile,
-      repo: d.repo,
-      worktree: d.worktree,
-      prompt,
-      title: prompt.trim().split("\n")[0].slice(0, 40),
-      created_at: Date.now(),
-    };
-    const tasks = [...get().tasks, task];
-    await api.saveTasks(tasks);
-    set({ tasks });
-    void get().pumpTasks();
-  },
-
-  cancelTask: async (id) => {
-    const tasks = get().tasks.filter((t) => t.id !== id);
-    await api.saveTasks(tasks);
-    set({ tasks });
-  },
-
-  startTaskNow: async (id) => {
-    const task = get().tasks.find((t) => t.id === id);
-    if (task) await runTask(task);
-  },
-
-  pumpTasks: async () => {
-    if (pumping) return;
-    pumping = true;
-    try {
-      for (;;) {
-        const s = get();
-        const limit = s.settings.max_parallel ?? 2;
-        const busy = Object.values(s.sessions).filter((v) => !v.record.side_of && BUSY.includes(v.record.status)).length;
-        const next = s.tasks.find((t) => !t.error);
-        if (!next || busy + starting >= limit) break;
-        await runTask(next);
+      for (const pane of [
+        id,
+        gitPaneOf(id),
+        diffPaneOf(id),
+        diffPaneOf(id, "session"),
+        filesPaneOf(id),
+        ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id),
+      ]) {
+        const slot = paneOf(get(), pane);
+        if (slot !== undefined) get().closeTab(slot, pane);
       }
-    } finally {
-      pumping = false;
-    }
-  },
-
-  loadRepoNames: async () => {
-    const repos = await api.listRepos().catch(() => []);
-    set({ repoNames: Object.fromEntries(repos.filter((r) => r.settings.name).map((r) => [r.path, r.settings.name])) });
-  },
-
-  renameRepoGroup: async (path, name) => {
-    await api.renameRepo(path, name);
-    set((s) => {
-      const repoNames = { ...s.repoNames };
-      if (name.trim()) repoNames[path] = name.trim();
-      else delete repoNames[path];
-      return { repoNames };
-    });
-  },
-
-  trashSession: async (id) => {
-    const rec = await api.trashSession(id);
-    for (const pane of [
-      id,
-      gitPaneOf(id),
-      diffPaneOf(id),
-      diffPaneOf(id, "session"),
-      filesPaneOf(id),
-      ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id),
-    ]) {
-      const slot = paneOf(get(), pane);
-      if (slot !== undefined) get().closeTab(slot, pane);
-    }
-    set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: rec } } } : s));
-  },
-
-  arrangeSessions: async (updates) => {
-    const records = await Promise.all(updates.map((u) => api.arrangeSession(u.id, u.pinned, u.rank)));
-    set((s) => {
-      const sessions = { ...s.sessions };
-      for (const rec of records) if (sessions[rec.id]) sessions[rec.id] = { ...sessions[rec.id], record: rec };
-      return { sessions };
-    });
-  },
-
-  restoreSession: async (id) => {
-    const rec = await api.restoreSession(id);
-    set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: rec } } } : s));
-  },
-
-  emptyTrash: async (removeWorktree) => {
-    const gone = await api.emptyTrash(removeWorktree);
-    set((s) => {
-      const sessions = { ...s.sessions };
-      const unread = { ...s.unread };
-      const readAttention = { ...s.readAttention };
-      const approvalModes = { ...s.approvalModes };
-      for (const id of gone) {
-        delete sessions[id];
-        delete unread[id];
-        delete readAttention[id];
-        delete approvalModes[id];
-      }
-      return { sessions, unread, readAttention, approvalModes, backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)) };
-    });
-  },
-
-  removeSession: async (id, removeWorktree) => {
-    await api.deleteSession(id, removeWorktree);
-    set((s) => {
-      const sessions = { ...s.sessions };
-      const approvalModes = { ...s.approvalModes };
-      delete sessions[id];
-      delete approvalModes[id];
-      // The engine deletes its side chat with it
-      const sideChats = { ...s.sideChats };
-      const side = sideChats[id]?.id;
-      if (side) {
-        delete sessions[side];
-        delete approvalModes[side];
-      }
-      delete sideChats[id];
-      const unread = { ...s.unread };
-      delete unread[id];
-      const readAttention = { ...s.readAttention };
-      delete readAttention[id];
-      return {
-        sessions,
-        unread,
-        readAttention,
-        approvalModes,
-        backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== id),
-        sideChats,
-      };
-    });
-    for (const pane of [
-      id,
-      gitPaneOf(id),
-      diffPaneOf(id),
-      diffPaneOf(id, "session"),
-      filesPaneOf(id),
-      ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id),
-    ]) {
-      const slot = paneOf(get(), pane);
-      if (slot !== undefined) get().closeTab(slot, pane);
-    }
-  },
-}));
+    },
+  };
+});
 
 // ---- the task queue
 
@@ -2043,7 +2169,15 @@ async function readSession(id: string) {
   }
   if (v.info === null) {
     const info = await api.sessionInfo(id);
-    if (info) useStore.setState((st) => (st.sessions[id] ? { sessions: { ...st.sessions, [id]: { ...st.sessions[id], info } } } : st));
+    if (info) {
+      useStore.setState((st) => {
+        const cur = st.sessions[id];
+        if (!cur) return st;
+        const sessions = { ...st.sessions, [id]: { ...cur, info } };
+        const infoCache = maybeUpdateInfoCache(st.infoCache, cur.record.profile, info);
+        return infoCache ? { sessions, infoCache } : { sessions };
+      });
+    }
   }
   if (v.record.chat || (v.record.side_of && !v.record.review)) {
     const mode = await api.getApprovalMode(id).catch(() => null);
@@ -2139,20 +2273,3 @@ function markTabRead(s: State, id: string) {
 export const openTabs = (s: PaneTabs & { layout: LayoutNode }) => leaves(s.layout).flatMap((slot) => tabsAt(s, slot));
 export const leavesShowing = (s: { panes: (string | null)[]; layout: LayoutNode }, id: string) => leaves(s.layout).some((i) => s.panes[i] === id);
 export const visibleSessions = (s: { panes: (string | null)[]; layout: LayoutNode }) => leaves(s.layout).map((i) => s.panes[i]);
-
-// When a session's config options change, remember them per profile
-useStore.subscribe((st, prev) => {
-  if (st.sessions === prev.sessions) return;
-  let next: InfoCache | null = null;
-  for (const [id, v] of Object.entries(st.sessions)) {
-    if (!v.info || v.info === prev.sessions[id]?.info || v.info.config.length === 0) continue;
-    const snap = snapshot(v.info);
-    const old = (next ?? st.infoCache)[v.record.profile];
-    if (old && JSON.stringify(old) === JSON.stringify(snap)) continue;
-    next = { ...(next ?? st.infoCache), [v.record.profile]: snap };
-  }
-  if (next) {
-    useStore.setState({ infoCache: next });
-    saveInfoCache(next);
-  }
-});

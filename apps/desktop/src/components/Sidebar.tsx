@@ -5,7 +5,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, openTabs, isListed, isTrashed } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, openTabs, isListedRecord, isTrashedRecord } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { SessionRecord } from "@/lib/types";
 import { Keys } from "./Keys";
@@ -22,7 +22,7 @@ export function Sidebar() {
   const t = useT();
   const bindings = useBindings();
   const keys = { search: keysOf(bindings.search), settings: keysOf(bindings.settings) };
-  const sessions = useStore((s) => s.sessions);
+  const records = useStore((s) => s.records);
   const panes = useStore((s) => s.panes);
   const paneTabs = useStore((s) => s.paneTabs);
   const focusedTab = useStore((s) => s.panes[s.focusedPane]);
@@ -50,24 +50,21 @@ export function Sidebar() {
   const sidebarSort = useStore((s) => s.settings.sidebar_sort ?? "recent");
   const groupOrder = useStore((s) => s.settings.sidebar_group_order);
   const { pinned, groups } = useMemo(() => {
-    const records = Object.values(sessions)
-      .filter(isListed)
-      .map((v) => v.record);
+    const listed = Object.values(records).filter(isListedRecord);
     return {
-      pinned: pinnedOf(records).map((r) => sessions[r.id]),
-      groups: groupsOf(records, sidebarSort, groupOrder).map(([k, l]) => [k, l.map((r) => sessions[r.id])] as const),
+      pinned: pinnedOf(listed),
+      groups: groupsOf(listed, sidebarSort, groupOrder),
     };
-  }, [sessions, sidebarSort, groupOrder]);
+  }, [records, sidebarSort, groupOrder]);
 
   const open = new Set(openTabs({ panes, paneTabs, layout }));
   const rowProps = { compact, renaming, setRenaming, focusedTab, open, unread, repoNames, renameSession, openInPane };
   const trashed = useMemo(
     () =>
-      Object.values(sessions)
-        .filter(isTrashed)
-        .map((v) => v.record)
+      Object.values(records)
+        .filter(isTrashedRecord)
         .sort((a, b) => (b.trashed_at ?? 0) - (a.trashed_at ?? 0)),
-    [sessions],
+    [records],
   );
 
   return (
@@ -122,7 +119,7 @@ export function Sidebar() {
               </button>
               <span className="shrink-0 pr-2 pl-1 font-mono tabular">{pinned.length}</span>
             </div>
-            {!closed[PINNED_ZONE] && pinned.map((v) => <SessionRow key={v.record.id} record={v.record} showRepo {...rowProps} />)}
+            {!closed[PINNED_ZONE] && pinned.map((r) => <SessionRow key={r.id} record={r} showRepo {...rowProps} />)}
           </div>
         )}
         <TaskQueue />
@@ -143,7 +140,7 @@ export function Sidebar() {
                 }
                 onPointerDown={(e) => startDrag(e, () => ({ kind: "group", key: repo, title: label }))}
               />
-              {!isClosed && items.map((v) => <SessionRow key={v.record.id} record={v.record} {...rowProps} />)}
+              {!isClosed && items.map((r) => <SessionRow key={r.id} record={r} {...rowProps} />)}
             </div>
           );
         })}

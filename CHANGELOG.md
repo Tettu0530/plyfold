@@ -4,6 +4,15 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-07
+
+### Changed
+
+- Render streaming Markdown and long conversations faster by splitting completed blocks, coalescing rapid agent and shell stream updates per frame, and reducing unnecessary UI re-renders across panes, the sidebar, and the composer.
+- Stream embedded terminal output over binary channels and speed up `@` file mention search with pre-lowercased matching.
+- Run Git diff and remote status queries in parallel, use a dedicated read connection with cached statements for SQLite queries, and speed up secret redaction in agent transcripts.
+- Reduce desktop bundle size and idle GPU usage by removing the unused motion runtime, moving shimmer animations to composited transforms, and enabling release build link-time optimization.
+
 ## [0.15.0] - 2026-12-06
 
 ### Added
@@ -537,6 +546,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.15.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.15.1
 [0.15.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.15.0
 [0.14.3]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.3
 [0.14.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.2

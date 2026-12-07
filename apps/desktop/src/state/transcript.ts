@@ -103,9 +103,11 @@ export interface Transcript {
   backgroundTasks: BackgroundTask[];
   /** Whether a turn is in progress (to skip echoes of prompts the UI sent) */
   inTurn: boolean;
+  /** Incremented only when tool calls, plans, or background tasks change (unchanged on text/thought chunks) */
+  toolsVersion: number;
 }
 
-export const emptyTranscript = (): Transcript => ({ items: [], backgroundTasks: [], inTurn: false });
+export const emptyTranscript = (): Transcript => ({ items: [], backgroundTasks: [], inTurn: false, toolsVersion: 0 });
 
 // While replaying a log, the item array belongs to this reconstruction alone. Live updates still copy it
 // so the UI can detect changes by reference and keep earlier snapshots intact.
@@ -338,19 +340,36 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       const backgroundTasks = updateBackgroundTask(t.backgroundTasks, update);
       if (backgroundTasks === t.backgroundTasks) return t;
       const task = kind === "async_task_state_update" ? backgroundTasks.find((task) => task.id === update.asyncTaskId) : undefined;
-      return { ...t, backgroundTasks, items: task ? recordBackgroundResult(t.items, task, replay) : t.items };
+      return {
+        ...t,
+        backgroundTasks,
+        items: task ? recordBackgroundResult(t.items, task, replay) : t.items,
+        toolsVersion: t.toolsVersion + 1,
+      };
     }
     case "tool_call":
     case "tool_call_update": {
       const id = String(update.toolCallId ?? "");
-      // The same tool_call id can arrive twice (e.g. history replayed on reload); merge in that case
-      const at = historyTools ? (historyTools.get(id) ?? -1) : t.items.findIndex((it) => it.kind === "tool" && it.id === id);
+      // The same tool_call id can arrive twice (e.g. history replayed on reload); merge in that case.
+      // Search from the end during live updates since active tool calls are almost always near the tail.
+      let at = -1;
+      if (historyTools) {
+        at = historyTools.get(id) ?? -1;
+      } else {
+        for (let i = t.items.length - 1; i >= 0; i--) {
+          const it = t.items[i];
+          if (it.kind === "tool" && it.id === id) {
+            at = i;
+            break;
+          }
+        }
+      }
       if (at < 0) {
         if (kind === "tool_call_update" && !id) return t;
         historyTools?.set(id, t.items.length);
-        return { ...t, items: appendItem(t.items, mergeTool(null, update, now), replay) };
+        return { ...t, items: appendItem(t.items, mergeTool(null, update, now), replay), toolsVersion: t.toolsVersion + 1 };
       }
-      return { ...t, items: replaceItem(t.items, at, mergeTool(t.items[at] as ToolCall, update, now), replay) };
+      return { ...t, items: replaceItem(t.items, at, mergeTool(t.items[at] as ToolCall, update, now), replay), toolsVersion: t.toolsVersion + 1 };
     }
     case "plan": {
       const entries = (Array.isArray(update.entries) ? update.entries : []).map((e) => ({
@@ -366,7 +385,7 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
         });
       }
       rest.push({ kind: "plan", entries });
-      return { ...t, items: rest };
+      return { ...t, items: rest, toolsVersion: t.toolsVersion + 1 };
     }
     default:
       return t;
@@ -436,7 +455,14 @@ export function addShell(t: Transcript, run: number, command: string): Transcrip
 
 /** Change one shell run (output arriving, or its end) */
 export function updateShell(t: Transcript, run: number, change: (s: ShellRun) => ShellRun): Transcript {
-  const at = t.items.findIndex((it) => it.kind === "shell" && it.run === run);
+  let at = -1;
+  for (let i = t.items.length - 1; i >= 0; i--) {
+    const it = t.items[i];
+    if (it.kind === "shell" && it.run === run) {
+      at = i;
+      break;
+    }
+  }
   if (at < 0) return t;
   const items = [...t.items];
   items[at] = change(items[at] as ShellRun);

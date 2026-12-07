@@ -53,21 +53,26 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
 
 pub(crate) fn require_session_branch(wt: &Worktree) -> Result<(), WorktreeError> {
     if !crate::on_session_branch(wt) {
-        return Err(fail(plyfold_i18n::tr!(
-            "セッションの元のブランチがチェックアウトされていません。ブランチを確認してください",
-            "The session's original branch is not checked out. Check the current branch",
-            "当前未检出会话的原始分支。请检查当前分支"
-        )));
+        return Err(session_branch_error());
     }
     Ok(())
+}
+
+fn session_branch_error() -> WorktreeError {
+    fail(plyfold_i18n::tr!(
+        "セッションの元のブランチがチェックアウトされていません。ブランチを確認してください",
+        "The session's original branch is not checked out. Check the current branch",
+        "当前未检出会话的原始分支。请检查当前分支"
+    ))
 }
 
 /// Merges the session branch into the branch currently checked out in the original repository. Returns the target's name.
 /// On a conflict, aborts the merge and restores the original repository to its previous state
 pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
-    crate::verify(wt)?;
-    require_session_branch(wt)?;
     let st = status(wt)?;
+    if !st.on_session_branch {
+        return Err(session_branch_error());
+    }
     if st.dirty {
         return Err(fail(plyfold_i18n::tr!(
             "コミットしていない変更があります。先にコミットしてください",
@@ -106,9 +111,10 @@ fn has(cmd: &str) -> bool {
 
 /// Pushes the branch to origin and opens a GitHub PR (via gh). Returns the PR URL
 pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
-    crate::verify(wt)?;
-    require_session_branch(wt)?;
     let st = status(wt)?;
+    if !st.on_session_branch {
+        return Err(session_branch_error());
+    }
     if st.dirty {
         return Err(fail(plyfold_i18n::tr!(
             "コミットしていない変更があります。先にコミットしてください",

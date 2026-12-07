@@ -83,13 +83,24 @@ function closeImagePreview() {
 
 // ---- thumbnails of images that were attached by path (dropped or picked): loaded once per path
 
+const MAX_IMAGE_CACHE = 32;
 const loaded = new Map<string, Promise<string | null>>();
 function loadImage(path: string): Promise<string | null> {
-  let p = loaded.get(path);
-  if (!p) {
-    p = inTauri ? api.readImage(path).catch(() => null) : Promise.resolve(null);
-    loaded.set(path, p);
+  const existing = loaded.get(path);
+  if (existing) {
+    loaded.delete(path);
+    loaded.set(path, existing);
+    return existing;
   }
+  const p = (inTauri ? api.readImage(path).catch(() => null) : Promise.resolve(null)).then((res) => {
+    if (res === null && loaded.get(path) === p) loaded.delete(path);
+    return res;
+  });
+  if (loaded.size >= MAX_IMAGE_CACHE) {
+    const oldest = loaded.keys().next().value;
+    if (oldest !== undefined) loaded.delete(oldest);
+  }
+  loaded.set(path, p);
   return p;
 }
 

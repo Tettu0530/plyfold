@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, inTauri } from "@/lib/api";
 import type { DirCandidate } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useStore, isListed } from "@/state/store";
+import { useStore, isListedRecord } from "@/state/store";
 import { Keys } from "../Keys";
 import { isImeKey } from "@/lib/keys";
 import { useT } from "@/i18n";
@@ -18,22 +18,23 @@ const baseName = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
 /** Recent repositories: session repositories, newest first (deduplicated; used by a session, so treated as git repositories) */
 function useRecent(current: string): DirCandidate[] {
-  const sessions = useStore((s) => s.sessions);
+  const records = useStore((s) => s.records);
   return useMemo(() => {
     const seen = new Set<string>();
     const out: DirCandidate[] = [];
-    const list = Object.values(sessions)
-      .filter(isListed)
-      .sort((a, b) => b.record.updated_at - a.record.updated_at);
+    const list = Object.values(records)
+      .filter(isListedRecord)
+      .sort((a, b) => b.updated_at - a.updated_at);
     // The current value is already in the input, so don't list it
     seen.add(current);
-    for (const p of list.map((v) => v.record.repo_path)) {
+    for (const record of list) {
+      const p = record.repo_path;
       if (!p || seen.has(p)) continue;
       seen.add(p);
       out.push({ path: p, name: baseName(p), git: true });
     }
     return out.slice(0, 6);
-  }, [sessions, current]);
+  }, [records, current]);
 }
 
 export function RepoPicker({ value, onPick }: { value: string; onPick: (path: string) => void }) {

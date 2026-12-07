@@ -61,7 +61,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     if !out.status.success() {
         return Err(WorktreeError::Git { args: args.join(" "), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    Ok(String::from_utf8(out.stdout).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// Run a command that may talk to the network: no prompts, and killed after the time limit
@@ -76,36 +76,57 @@ fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, Workt
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let started = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait()? {
-            break s;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = std::thread::scope(|s| -> Result<std::process::ExitStatus, WorktreeError> {
+        let out_handle = s.spawn(|| {
+            let mut buf = Vec::new();
+            if let Some(mut o) = stdout {
+                let _ = o.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let err_handle = s.spawn(|| {
+            let mut buf = Vec::new();
+            if let Some(mut e) = stderr {
+                let _ = e.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let started = Instant::now();
+        let mut wait_ms = 2u64;
+        let status = loop {
+            if let Some(st) = child.try_wait()? {
+                break st;
+            }
+            if started.elapsed() > NETWORK_TIMEOUT {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(WorktreeError::Op(plyfold_i18n::tr!(
+                    "{program} {} が {} 秒たっても終わらないので止めました",
+                    "Stopped {program} {} after {} seconds",
+                    "{program} {} 超过 {} 秒未结束，已停止",
+                    args.first().copied().unwrap_or(""),
+                    NETWORK_TIMEOUT.as_secs()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(wait_ms));
+            wait_ms = (wait_ms * 2).min(25);
+        };
+        if let Ok(buf) = out_handle.join() {
+            out = buf;
         }
-        if started.elapsed() > NETWORK_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(WorktreeError::Op(plyfold_i18n::tr!(
-                "{program} {} が {} 秒たっても終わらないので止めました",
-                "Stopped {program} {} after {} seconds",
-                "{program} {} 超过 {} 秒未结束，已停止",
-                args.first().copied().unwrap_or(""),
-                NETWORK_TIMEOUT.as_secs()
-            )));
+        if let Ok(buf) = err_handle.join() {
+            err = buf;
         }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    let mut out = String::new();
-    let mut err = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut out);
-    }
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut err);
-    }
+        Ok(status)
+    })?;
     if !status.success() {
-        return Err(WorktreeError::Git { args: format!("{program} {}", args.join(" ")), stderr: redact(err.trim()) });
+        return Err(WorktreeError::Git { args: format!("{program} {}", args.join(" ")), stderr: redact(String::from_utf8_lossy(&err).trim()) });
     }
-    Ok(out)
+    Ok(String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// Remove "user:token@" from URLs (in remote URLs and in error messages that quote them)
@@ -157,36 +178,92 @@ fn counts(dir: &Path, range: &str) -> (u32, u32) {
 
 /// Where the branch stands. `base` is the branch it is compared with (None: compare with nothing, list recent commits)
 pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
-    git(dir, &["rev-parse", "--git-dir"]).map_err(|_| WorktreeError::NotARepo(dir.to_path_buf()))?;
-    let branch = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let upstream = git(dir, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    // A configured upstream whose remote branch is gone ("[gone]"): it was pushed, then deleted on the remote
-    let upstream_gone = match (&upstream, &branch) {
-        (None, Some(b)) => git(dir, &["for-each-ref", "--format=%(upstream:short)%00%(upstream:track)", &format!("refs/heads/{b}")]).ok().and_then(|s| {
-            let (name, track) = s.trim().split_once('\0')?;
-            (track.contains("gone") && !name.is_empty()).then(|| name.to_string())
-        }),
-        _ => None,
+    let status = git(dir, &["status", "--porcelain=v2", "--branch"]).map_err(|_| WorktreeError::NotARepo(dir.to_path_buf()))?;
+    let mut branch: Option<String> = None;
+    let mut upstream_name: Option<String> = None;
+    let mut ab: Option<(u32, u32)> = None;
+    let mut changed: u32 = 0;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("# branch.head ") {
+            if rest != "(detached)" && !rest.is_empty() {
+                branch = Some(rest.to_string());
+            }
+        } else if let Some(rest) = line.strip_prefix("# branch.upstream ") {
+            if !rest.is_empty() {
+                upstream_name = Some(rest.to_string());
+            }
+        } else if let Some(rest) = line.strip_prefix("# branch.ab ") {
+            let mut it = rest.split_whitespace();
+            let a = it.next().and_then(|s| s.strip_prefix('+')).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            let b = it.next().and_then(|s| s.strip_prefix('-')).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            ab = Some((a, b));
+        } else if !line.starts_with('#') && !line.trim().is_empty() {
+            changed = changed.saturating_add(1);
+        }
+    }
+    // `git status --porcelain=v2 --branch` emits `branch.upstream` and `branch.ab` only when the upstream ref exists;
+    // when the remote branch was deleted ("[gone]"), `branch.ab` is absent so we check `for-each-ref`.
+    let (upstream, ahead, behind, upstream_gone) = match (upstream_name, ab) {
+        (Some(u), Some((a, b))) => (Some(u), a, b, None),
+        (u_opt, _) => {
+            let gone = branch.as_deref().and_then(|b| {
+                git(dir, &["for-each-ref", "--format=%(upstream:short)%00%(upstream:track)", &format!("refs/heads/{b}")]).ok().and_then(|s| {
+                    let (name, track) = s.trim().split_once('\0')?;
+                    (track.contains("gone") && !name.is_empty()).then(|| name.to_string())
+                })
+            });
+            if gone.is_some() {
+                (None, 0, 0, gone)
+            } else {
+                // Handle initial unborn branch with configured upstream (no ab line yet)
+                let (b, a) = u_opt.as_deref().map_or((0, 0), |u| counts(dir, &format!("{u}...HEAD")));
+                (u_opt, a, b, None)
+            }
+        }
     };
+
     // A base that is the branch itself or its own upstream says nothing new
     let base = base.filter(|b| Some(*b) != branch.as_deref() && Some(*b) != upstream.as_deref() && git(dir, &["rev-parse", "--verify", "--quiet", b]).is_ok());
-    let (behind_base, ahead_base) = base.map_or((0, 0), |b| counts(dir, &format!("{b}...HEAD")));
-    let (behind, ahead) = upstream.as_deref().map_or((0, 0), |u| counts(dir, &format!("{u}...HEAD")));
-    let changed = git(dir, &["status", "--porcelain"]).map(|s| s.lines().filter(|l| !l.trim().is_empty()).count() as u32).unwrap_or(0);
 
-    let range = base.map(|b| format!("{b}..HEAD"));
-    let max = format!("--max-count={}", if base.is_some() { MAX_COMMITS } else { 10 });
-    let mut args = vec!["log", "--format=%h%x1f%s%x1f%an%x1f%ct", max.as_str()];
-    if let Some(r) = range.as_deref() {
-        args.push(r);
-    }
-    // An empty repository has no HEAD to log
-    let log = git(dir, &args).unwrap_or_default();
-    // Commits the upstream doesn't have yet (the first `ahead` of HEAD's history are unpushed)
-    let unpushed: std::collections::HashSet<String> = match upstream.as_deref() {
-        Some(u) => git(dir, &["log", "--format=%h", &format!("{u}..HEAD")]).unwrap_or_default().lines().map(str::to_string).collect(),
-        None => Default::default(),
-    };
+    let ((behind_base, ahead_base), log, unpushed, remote_url, fetched_at) = std::thread::scope(|s| {
+        let base_counts_h = base.map(|b| s.spawn(move || counts(dir, &format!("{b}...HEAD"))));
+        let log_h = s.spawn(|| {
+            let range = base.map(|b| format!("{b}..HEAD"));
+            let max = format!("--max-count={}", if base.is_some() { MAX_COMMITS } else { 10 });
+            let mut args = vec!["log", "--format=%h%x1f%s%x1f%an%x1f%ct", max.as_str()];
+            if let Some(r) = range.as_deref() {
+                args.push(r);
+            }
+            // An empty repository has no HEAD to log
+            git(dir, &args).unwrap_or_default()
+        });
+        let unpushed_h = (ahead > 0).then(|| {
+            let u = upstream.as_deref().unwrap();
+            let max_unpushed = format!("--max-count={}", (MAX_COMMITS * 4).max(200));
+            s.spawn(move || git(dir, &["log", "--format=%h", &max_unpushed, &format!("{u}..HEAD")]).unwrap_or_default())
+        });
+        let remote_url_h = s.spawn(|| git(dir, &["remote", "get-url", "origin"]).ok().map(|s| redact(s.trim())).filter(|s| !s.is_empty()));
+        let fetched_at_h = s.spawn(|| {
+            let dotgit = dir.join(".git");
+            let common = if dotgit.is_dir() {
+                Some(dotgit)
+            } else {
+                git(dir, &["rev-parse", "--git-common-dir"]).ok().map(|d| {
+                    let p = Path::new(d.trim());
+                    if p.is_absolute() { p.to_path_buf() } else { dir.join(p) }
+                })
+            }?;
+            let modified = std::fs::metadata(common.join("FETCH_HEAD")).ok()?.modified().ok()?;
+            Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
+        });
+        let base_counts = base_counts_h.map_or((0, 0), |h| h.join().unwrap());
+        let log = log_h.join().unwrap();
+        let unpushed: std::collections::HashSet<String> = unpushed_h.map_or_else(Default::default, |h| h.join().unwrap().lines().map(str::to_string).collect());
+        let remote_url = remote_url_h.join().unwrap();
+        let fetched_at = fetched_at_h.join().unwrap();
+        (base_counts, log, unpushed, remote_url, fetched_at)
+    });
+
     let commits = log
         .lines()
         .filter_map(|l| {
@@ -203,14 +280,7 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
         })
         .collect();
 
-    let remote_url = git(dir, &["remote", "get-url", "origin"]).ok().map(|s| redact(s.trim())).filter(|s| !s.is_empty());
     let web = remote_url.as_deref().and_then(web_url);
-    let fetched_at = git(dir, &["rev-parse", "--git-common-dir"]).ok().and_then(|d| {
-        let d = Path::new(d.trim());
-        let d = if d.is_absolute() { d.to_path_buf() } else { dir.join(d) };
-        let modified = std::fs::metadata(d.join("FETCH_HEAD")).ok()?.modified().ok()?;
-        Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
-    });
     Ok(GitInfo {
         branch,
         base: base.map(str::to_string),

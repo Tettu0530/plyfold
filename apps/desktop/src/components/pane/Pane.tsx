@@ -23,6 +23,11 @@ import { PlyfoldMark } from "../Logo";
 import { ResumeBar } from "./ResumeBar";
 import { ReviewColumn } from "./Review";
 import { SideChatColumn } from "./SideChat";
+import type { SlashCommand } from "@/lib/types";
+import type { Queued } from "@/state/store";
+
+const EMPTY_COMMANDS: SlashCommand[] = [];
+const EMPTY_QUEUE: Queued[] = [];
 
 export function EmptyPane({ index }: { index: number }) {
   const t = useT();
@@ -118,7 +123,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             busy={view.transcript.inTurn}
             onResend={(t, a) => void sendPrompt(id, t, a)}
             base={r.worktree_path ?? r.repo_path ?? undefined}
-            commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? [])}
+            commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
             sessionId={id}
           />
 
@@ -161,13 +166,13 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             sessionRecipients={recipients}
             onSendToSession={(peer, text, attachments) => useStore.getState().sendToSession(id, peer, text, attachments)}
             onStop={() => void cancel(id)}
-            queue={queue ?? []}
+            queue={queue ?? EMPTY_QUEUE}
             onUnqueue={(k) => unqueue(id, k)}
             onSendQueued={(key) => sendQueuedNow(id, key)}
             onShell={(command) => void runShell(id, command)}
             root={r.worktree_path ?? r.repo_path}
             // The running agent's list, else the last one in this session's log, else the one remembered for the profile
-            commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? [])}
+            commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
             approvalMode={r.chat ? approvalMode : undefined}
             approvalHint={r.chat ? (approvalMode === "auto" ? t("composer.approvalChatAutoHint") : t("composer.approvalChatAskHint")) : undefined}
             onApprovalMode={r.chat ? (mode) => void setApprovalMode(id, mode) : undefined}
