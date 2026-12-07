@@ -123,6 +123,7 @@ struct RuntimeInner {
     cli: PathBuf,
     launcher: PathBuf,
     home: PathBuf,
+    data_dir: PathBuf,
     sessions: Mutex<HashMap<String, TrackedSession>>,
     bridge: Mutex<Option<BridgeConn>>,
     sync_tx: Mutex<Option<mpsc::UnboundedSender<SyncOp>>>,
@@ -163,6 +164,7 @@ impl Runtime {
                     cli,
                     launcher,
                     home: data_dir.join("open-artifact"),
+                    data_dir: data_dir.to_path_buf(),
                     sessions: Mutex::new(HashMap::new()),
                     bridge: Mutex::new(None),
                     sync_tx: Mutex::new(None),
@@ -182,12 +184,16 @@ impl Runtime {
     }
 
     fn workspace_dir(&self, session: &str) -> String {
-        self.inner.home.join("workspaces").join(session).to_string_lossy().into_owned()
+        plyfold_core::artifact_workspace(&self.inner.data_dir, session).to_string_lossy().into_owned()
     }
 
     pub fn mcp(&self) -> McpServerStdio {
         McpServerStdio::new("open-artifact", &self.inner.node)
-            .args(vec![self.inner.launcher.to_string_lossy().into_owned(), self.inner.home.join("workspaces").to_string_lossy().into_owned()])
+            .args(vec![
+                self.inner.launcher.to_string_lossy().into_owned(),
+                plyfold_core::artifact_workspaces_root(&self.inner.data_dir).to_string_lossy().into_owned(),
+                plyfold_core::legacy_artifact_workspaces_root(&self.inner.data_dir).to_string_lossy().into_owned(),
+            ])
             .env(self.env().into_iter().map(|(name, value)| EnvVariable::new(name, value)).collect())
     }
 

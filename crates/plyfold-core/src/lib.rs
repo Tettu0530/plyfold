@@ -3559,8 +3559,24 @@ fn self_chat_dir(inner: &Inner, id: &str) -> PathBuf {
     inner.data_dir.join("chats").join(id)
 }
 
+/// Where session artifact workspaces live. Open Artifact refuses artifact roots inside its own home, so this sits beside it.
+pub fn artifact_workspaces_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("open-artifact-workspaces")
+}
+
+/// Where earlier versions kept them, inside Open Artifact's home. Existing artifacts still point here.
+pub fn legacy_artifact_workspaces_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("open-artifact").join("workspaces")
+}
+
+/// A session's artifact workspace: the old location if it already exists there, otherwise the current one.
+pub fn artifact_workspace(data_dir: &Path, id: &str) -> PathBuf {
+    let legacy = legacy_artifact_workspaces_root(data_dir).join(id);
+    if legacy.is_dir() { legacy } else { artifact_workspaces_root(data_dir).join(id) }
+}
+
 fn self_artifact_dir(inner: &Inner, id: &str) -> PathBuf {
-    inner.data_dir.join("open-artifact").join("workspaces").join(id)
+    artifact_workspace(&inner.data_dir, id)
 }
 
 /// Whether a permission request invokes Plyfold's bundled Open Artifact MCP server.
@@ -4634,6 +4650,18 @@ mod background_tests {
 mod policy_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn artifact_workspaces_sit_beside_open_artifact_home_unless_already_in_it() {
+        let dir = std::env::temp_dir().join(format!("plyfold-ws-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let new = artifact_workspace(&dir, "s1");
+        assert_eq!(new, dir.join("open-artifact-workspaces").join("s1"));
+        assert!(!new.starts_with(dir.join("open-artifact")));
+        std::fs::create_dir_all(dir.join("open-artifact").join("workspaces").join("s2")).unwrap();
+        assert_eq!(artifact_workspace(&dir, "s2"), dir.join("open-artifact").join("workspaces").join("s2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn recognizes_open_artifact_mcp_tools() {
