@@ -1,20 +1,21 @@
 import type { QuotaReport, QuotaWindow } from "@/lib/types";
-import { tabsAt, type PaneTabs } from "./paneTabs";
 
-export const QUOTA_SUMMARY_COUNTS = [1, 2, 3];
+export const QUOTA_SUMMARY_COUNTS = [1, 2, 3, 4, 5, 6];
 export const DEFAULT_QUOTA_SUMMARY_COUNT = 2;
 export const FIVE_HOUR_MINUTES = 300;
 
-/** The active tab first, then other tabs in the focused pane, once per profile. */
-export function paneQuotaProfiles(s: PaneTabs & { focusedPane: number }, profileOf: (id: string) => string | undefined): string[] {
-  const active = s.panes[s.focusedPane];
-  if (!active) return [];
-  const profiles = new Set<string>();
-  for (const id of [active, ...tabsAt(s, s.focusedPane)]) {
-    const name = profileOf(id);
-    if (name) profiles.add(name);
-  }
-  return [...profiles];
+/** Sort quota-capable profiles across all panes by agent display name ascending, then profile title ascending. */
+export function sortQuotaProfiles<T extends { name: string; agent: string }>(
+  profiles: readonly T[],
+  agentLabel: (agent: string) => string,
+  profileLabel: (profile: T) => string,
+): T[] {
+  return [...profiles].sort(
+    (a, b) =>
+      agentLabel(a.agent).localeCompare(agentLabel(b.agent), undefined, { sensitivity: "base" }) ||
+      profileLabel(a).localeCompare(profileLabel(b), undefined, { sensitivity: "base" }) ||
+      a.name.localeCompare(b.name),
+  );
 }
 
 export function fiveHourQuotaSummary<T extends { name: string }>(profiles: readonly T[], reports: Record<string, QuotaReport>, count: number) {

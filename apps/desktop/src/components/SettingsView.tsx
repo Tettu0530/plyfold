@@ -221,7 +221,7 @@ export function SettingsView() {
                     label={t("settings.quotaSummaryCount")}
                     value={settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT}
                     onChange={(v) => change({ quota_summary_count: v })}
-                    options={QUOTA_SUMMARY_COUNTS.map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
+                    options={QUOTA_SUMMARY_COUNTS.map((v) => ({ value: v, label: <span className="px-1.5 font-mono tabular">{v}</span> }))}
                   />
                 </Row>
                 <Row label={t("settings.uiScale")} detail={t("settings.uiScaleDetail")}>

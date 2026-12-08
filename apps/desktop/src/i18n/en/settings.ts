@@ -104,7 +104,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbZoomReset: "Actual size",
   uiScale: "Display size",
   quotaSummaryCount: "Balances in the header",
-  quotaSummaryCountDetail: "How many 5-hour balances from the focused pane to show",
+  quotaSummaryCountDetail: "How many 5-hour balances from open panes to show",
   uiScaleDetail: "Size of text and controls across the app",
   thoughts: "Thinking",
   thoughtsCollapsed: "Collapsed",

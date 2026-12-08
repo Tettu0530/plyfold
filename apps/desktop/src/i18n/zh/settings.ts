@@ -103,7 +103,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbZoomReset: "实际大小",
   uiScale: "显示大小",
   quotaSummaryCount: "顶部额度显示数量",
-  quotaSummaryCountDetail: "当前窗格中最多显示多少项 5 小时剩余额度",
+  quotaSummaryCountDetail: "所有打开的窗格中最多显示多少项 5 小时剩余额度",
   uiScaleDetail: "整个应用中文字和控件的大小",
   thoughts: "思考过程",
   thoughtsCollapsed: "折叠",

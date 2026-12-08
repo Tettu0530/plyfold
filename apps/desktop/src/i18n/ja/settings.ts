@@ -102,7 +102,7 @@ export const settings = {
   kbZoomReset: "実際の大きさ",
   uiScale: "表示倍率",
   quotaSummaryCount: "残り枠の表示件数",
-  quotaSummaryCountDetail: "選択中のペインから、ヘッダーに表示する5時間枠の上限です",
+  quotaSummaryCountDetail: "開いている全ペインから、ヘッダーに表示する5時間枠の上限です",
   uiScaleDetail: "アプリ全体の文字と UI 部品のサイズです",
   thoughts: "思考の表示",
   thoughtsCollapsed: "折りたたむ",

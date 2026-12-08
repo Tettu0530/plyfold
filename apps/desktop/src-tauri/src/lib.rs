@@ -220,7 +220,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
     if settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
-        || !(1..=3).contains(&settings.quota_summary_count)
+        || !(1..=8).contains(&settings.quota_summary_count)
         || !(1..=8).contains(&settings.max_parallel)
     {
         return Err(plyfold_i18n::tr!("設定の値が正しくありません", "A setting has an invalid value", "某项设置的值无效"));

@@ -8,10 +8,10 @@ import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
 import type { QuotaReport } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DEFAULT_QUOTA_SUMMARY_COUNT, fiveHourQuotaSummary, paneQuotaProfiles } from "@/state/quotaSummary";
+import { DEFAULT_QUOTA_SUMMARY_COUNT, fiveHourQuotaSummary, sortQuotaProfiles } from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "./icons";
-import { fetchQuota, QUOTA_AGENTS, QuotaWindows, supportsQuota } from "./QuotaSection";
+import { fetchQuota, QuotaWindows, supportsQuota } from "./QuotaSection";
 
 const POLL_MS = 5 * 60_000;
 
@@ -62,19 +62,18 @@ function useQuotas(names: string[]) {
   return { reports, loading: loadingKey === key, refresh };
 }
 
-/** The focused pane's 5-hour balances, with full limit reports in the popover. */
+/** Open panes' 5-hour balances in ascending agent-name order, with full limit reports in the popover. */
 export function UsageLimitsButton() {
   const t = useT();
   const profiles = useShownProfiles();
-  const paneProfiles = useStore(useShallow((s) => paneQuotaProfiles(s, (id) => profileOfTab(s, id))));
   const count = useStore((s) => s.settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT);
-  const names = useMemo(() => profiles.map((p) => p.name), [profiles]);
+  const orderedProfiles = useMemo(() => sortQuotaProfiles(profiles, agentName, profileTitle), [profiles]);
+  const names = useMemo(() => orderedProfiles.map((p) => p.name), [orderedProfiles]);
   const { reports, loading, refresh } = useQuotas(names);
   const [selected, setSelected] = useState<string | null>(null);
-  if (!inTauri || profiles.length === 0) return null;
-  const agents = QUOTA_AGENTS.filter((agent) => profiles.some((p) => p.agent === agent));
+  if (!inTauri || orderedProfiles.length === 0) return null;
+  const agents = [...new Set(orderedProfiles.map((p) => p.agent))];
   const active = selected && agents.includes(selected) ? selected : agents[0];
-  const orderedProfiles = paneProfiles.flatMap((name) => profiles.find((profile) => profile.name === name) ?? []);
   const balances = fiveHourQuotaSummary(orderedProfiles, reports, count).map((entry) => ({
     ...entry,
     label: [profileTitle(entry.profile), entry.window, t("quota.fiveHours"), t("quota.remaining", { percent: entry.remaining })].filter(Boolean).join(" "),
@@ -133,7 +132,7 @@ export function UsageLimitsButton() {
           </Tabs.List>
           {agents.map((agent) => (
             <Tabs.Content key={agent} value={agent} className="min-h-0 space-y-4 overflow-y-auto">
-              {profiles
+              {orderedProfiles
                 .filter((p) => p.agent === agent)
                 .map((p) => {
                   const report = reports[p.name];
