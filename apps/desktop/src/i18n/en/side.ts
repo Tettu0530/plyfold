@@ -23,4 +23,10 @@ export const side: Record<keyof typeof source, string> = {
   reviewHint: "When a turn ends with a diff, the chosen agent reviews it read-only and the result shows here",
   reviewNothing: "There is no diff to review",
   reviewPlaceholder: "Ask about the review",
+  panelLabel: "Side panel",
+  openPanel: "Open side panel",
+  closePanel: "Close side panel",
+  popOut: "Open in separate pane",
+  backToList: "Back to list",
+  selectReviewer: "Choose a reviewer",
 };

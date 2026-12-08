@@ -3,9 +3,10 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Code,
   Copy,
+  Eye,
   FileText,
-  FolderOpen,
   ImageIcon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,25 +17,70 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
-import { isMac, isWindows } from "@/lib/platform";
 import type { TextFile } from "@/lib/types";
+import { fileNameOf, parentDirOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { touchedFiles, type TouchedFile } from "@/state/paneData";
-import { filesSessionOf, useStore } from "@/state/store";
+import { filePathOf, filesSessionOf, useStore } from "@/state/store";
 import { isImagePreviewOpen, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./GitPane";
+import { Markdown } from "./Markdown";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+const MARKDOWN = /\.(md|markdown)$/i;
 /** Lines shown at most; a longer file says so (rendering more makes scrolling heavy) */
 const MAX_LINES = 5000;
+const REFRESH_DEBOUNCE_MS = 150;
+const FOCUS_DEBOUNCE_MS = 50;
+
+export const isMarkdownPath = (path: string) => MARKDOWN.test(path);
+
+/** Identical file snapshot — returning the previous state avoids re-rendering and preserves scroll/selection */
+export const sameTextFile = (a: TextFile | null, b: TextFile) => a !== null && a.text === b.text && a.size === b.size && a.truncated === b.truncated;
+
+/** Increments when the file may have changed on disk (agent tool updates or returning to the window) */
+function useFileRefreshKey(version: string | number): number {
+  const [key, setKey] = useState(0);
+  const prevVersion = useRef(version);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const schedule = (delay: number) => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setKey((n) => n + 1);
+    }, delay);
+  };
+  useEffect(() => {
+    if (prevVersion.current === version) return;
+    prevVersion.current = version;
+    schedule(REFRESH_DEBOUNCE_MS);
+  }, [version]);
+  useEffect(() => {
+    const bump = () => schedule(FOCUS_DEBOUNCE_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") bump();
+    };
+    window.addEventListener("focus", bump);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", bump);
+      document.removeEventListener("visibilitychange", onVisible);
+      if (timer.current !== null) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+    };
+  }, []);
+  return key;
+}
 
 /**
  * The files a session read or edited, as a pane beside it (it opens out of the touched-files button).
  * Wide: the list in a resizable column, the picked file's contents beside it. Narrow: the list, then the file in its
- * place. The file can be shown in Finder, opened in the editor, or its path copied
+ * place. Markdown files toggle between rich and raw views; any file can be opened in the editor or its path copied.
  */
 export function FilesPane({ index, id }: { index: number; id: string }) {
   const t = useT();
@@ -128,7 +174,7 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
         <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>
       ) : narrow ? (
         reading && current ? (
-          <FileView file={current} base={base} onBack={() => setReading(false)} {...stepping} />
+          <FileView path={current.path} base={base} refreshVersion={`${toolsKey}:${r.status}`} onBack={() => setReading(false)} {...stepping} />
         ) : (
           <div className="flex min-h-0 grow flex-col overflow-y-auto pt-2">{list}</div>
         )
@@ -145,9 +191,103 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
             </aside>
             <ColumnResizer width={columnWidth} onChange={setColumnWidth} />
           </div>
-          <div className="flex min-w-0 grow flex-col">{current ? <FileView file={current} base={base} {...stepping} /> : null}</div>
+          <div className="flex min-w-0 grow flex-col">
+            {current ? <FileView path={current.path} base={base} refreshVersion={`${toolsKey}:${r.status}`} {...stepping} /> : null}
+          </div>
         </div>
       )}
+    </section>
+  );
+}
+
+/** Compact touched-files browser embedded inside a session's right subpanel (list ⇔ file viewer). */
+export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
+  const t = useT();
+  const r = useStore((s) => s.records[sessionId]);
+  const toolsKey = useStore((s) => {
+    const v = s.sessions[sessionId];
+    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
+  });
+  const files = useMemo(() => {
+    void toolsKey;
+    const items = useStore.getState().sessions[sessionId]?.transcript.items;
+    return items ? touchedFiles(items) : [];
+  }, [sessionId, toolsKey]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+
+  if (!r) return null;
+  if (files.length === 0) {
+    return <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>;
+  }
+  const base = r.worktree_path ?? r.repo_path;
+  const current = files.find((f) => f.path === picked) ?? files[0];
+  const at = current ? files.findIndex((f) => f.path === current.path) : -1;
+  const step = (d: number) => {
+    const next = files[at + d];
+    if (next) setPicked(next.path);
+  };
+
+  if (reading && current) {
+    return (
+      <div className="flex min-h-0 grow flex-col">
+        <FileView
+          path={current.path}
+          base={base}
+          refreshVersion={`${toolsKey}:${r.status}`}
+          onBack={() => setReading(false)}
+          index={at}
+          count={files.length}
+          onStep={step}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 grow flex-col overflow-y-auto pt-2">
+      <FileList
+        files={files}
+        base={base}
+        sel={null}
+        onPick={(f) => {
+          setPicked(f.path);
+          setReading(true);
+        }}
+        onMove={(d) => {
+          const i = files.findIndex((f) => f.path === current?.path);
+          const next = files[Math.min(files.length - 1, Math.max(0, i + d))];
+          if (next) setPicked(next.path);
+        }}
+      />
+    </div>
+  );
+}
+
+/** A single local file opened from a `file://` link, sharing the same viewer as the touched-files pane */
+export function FilePane({ index, id }: { index: number; id: string }) {
+  const t = useT();
+  const page = useStore((s) => s.filePages[id]);
+  const focused = useStore((s) => s.focusedPane === index);
+  const refreshVersion = useStore((s) => {
+    let tools = 0;
+    let busy = 0;
+    for (const sid in s.sessions) {
+      const v = s.sessions[sid];
+      tools += v.transcript.toolsVersion;
+      if (v.record.status === "working") busy += 1;
+    }
+    return `${tools}:${busy}`;
+  });
+  const focusPane = useStore.getState().focusPane;
+  const path = page?.path ?? filePathOf(id);
+  return (
+    <section
+      aria-label={t("pane.fileLabel", { name: fileNameOf(path) })}
+      onMouseDown={() => focusPane(index)}
+      className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
+    >
+      <FileView path={path} base={null} line={page?.line} endLine={page?.endLine} navSeq={page?.navSeq ?? 0} refreshVersion={refreshVersion} />
     </section>
   );
 }
@@ -204,9 +344,6 @@ function FileList({
   );
 }
 
-const revealLabel = isMac ? "pane.revealMac" : isWindows ? "pane.revealWindows" : "pane.revealLinux";
-
-/** One file: its path and actions, then an image or the text with line numbers. With onBack (narrow), a way back */
 /** ← and → step through the files while this pane is focused, unless typing or the image preview has them */
 function StepKeys({ onStep }: { onStep: (d: number) => void }) {
   const latest = useRef(onStep);
@@ -227,29 +364,47 @@ function StepKeys({ onStep }: { onStep: (d: number) => void }) {
   return null;
 }
 
-function FileView({
-  file,
+/** One file: its path and actions, then an image, rendered Markdown (with rich/raw toggle), or text with line numbers. */
+export function FileView({
+  path,
   base,
   onBack,
-  index,
-  count,
+  index = 0,
+  count = 1,
   onStep,
+  line,
+  endLine,
+  navSeq = 0,
+  refreshVersion = 0,
+  initialFile,
 }: {
-  file: TouchedFile;
+  path: string;
   base: string | null;
   onBack?: () => void;
-  index: number;
-  count: number;
-  onStep: (d: number) => void;
+  index?: number;
+  count?: number;
+  onStep?: (d: number) => void;
+  line?: number;
+  endLine?: number;
+  navSeq?: number;
+  /** External change signal (e.g. session tool version) that triggers a debounced re-read */
+  refreshVersion?: string | number;
+  /** Optional preloaded file content (used by tests) */
+  initialFile?: TextFile;
 }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const image = IMAGE.test(file.path);
+  const image = IMAGE.test(path);
+  const markdown = !image && isMarkdownPath(path);
+  const refreshKey = useFileRefreshKey(refreshVersion);
+  // Markdown opens in rich view by default unless jumping to a specific `#L...` line anchor
+  const [raw, setRaw] = useState(() => line != null);
   useEffect(() => {
     setCopied(false);
     setError(null);
-  }, [file.path]);
+    setRaw(line != null);
+  }, [path, line, navSeq]);
   const act = (p: Promise<unknown>) => void p.catch((e) => setError(String(e)));
   return (
     <div className="flex min-h-0 min-w-0 grow flex-col">
@@ -264,11 +419,12 @@ function FileView({
             {t("diff.backToFiles")}
           </button>
         )}
-        <span className={cn("min-w-0 truncate font-mono text-xs", !onBack && "pl-2")} title={file.path}>
-          {relative(file.path, base)}
+        <span className={cn("min-w-0 truncate font-mono text-xs", !onBack && "pl-2")} title={path}>
+          {relative(path, base)}
+          {line != null && <span className="text-muted-foreground">:{endLine && endLine > line ? `${line}–${endLine}` : line}</span>}
         </span>
         <span className="grow" />
-        {count > 1 && (
+        {count > 1 && onStep && (
           <span className="flex shrink-0 items-center">
             <Action label={t("pane.previousFile")} disabled={index <= 0} onClick={() => onStep(-1)}>
               <ChevronLeft className="size-3.5" aria-hidden />
@@ -281,21 +437,21 @@ function FileView({
             </Action>
           </span>
         )}
+        {markdown && (
+          <Action label={t(raw ? "pane.showRich" : "pane.showRaw")} pressed={raw} onClick={() => setRaw((v) => !v)}>
+            {raw ? <Eye className="size-3.5" aria-hidden /> : <Code className="size-3.5" aria-hidden />}
+          </Action>
+        )}
         {inTauri && (
-          <>
-            <Action label={t(revealLabel)} onClick={() => act(api.revealFile(file.path))}>
-              <FolderOpen className="size-3.5" aria-hidden />
-            </Action>
-            <Action label={t("pane.openFile")} onClick={() => act(api.openFileInEditor(file.path))}>
-              <PanelTopOpen className="size-3.5" aria-hidden />
-            </Action>
-          </>
+          <Action label={t("pane.openFile")} onClick={() => act(api.openFileInEditor(path))}>
+            <PanelTopOpen className="size-3.5" aria-hidden />
+          </Action>
         )}
         <Action
           label={copied ? t("pane.pathCopied") : t("pane.copyPath")}
           onClick={() =>
             act(
-              navigator.clipboard.writeText(file.path).then(() => {
+              navigator.clipboard.writeText(path).then(() => {
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }),
@@ -306,16 +462,43 @@ function FileView({
         </Action>
       </div>
       {error && <p className="px-4 pt-3 text-xs whitespace-pre-wrap text-error">{error}</p>}
-      {image ? <ImageView path={file.path} /> : <TextView key={file.path} path={file.path} />}
+      {image ? (
+        <ImageView path={path} refreshKey={refreshKey} />
+      ) : (
+        <TextView
+          key={path}
+          path={path}
+          isMarkdown={markdown}
+          raw={raw}
+          line={line}
+          endLine={endLine}
+          navSeq={navSeq}
+          refreshKey={refreshKey}
+          initialFile={initialFile}
+        />
+      )}
     </div>
   );
 }
 
-function Action({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
+function Action({
+  label,
+  onClick,
+  disabled,
+  pressed,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  pressed?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <button
       type="button"
       aria-label={label}
+      aria-pressed={pressed}
       title={label}
       disabled={disabled}
       onClick={onClick}
@@ -326,13 +509,13 @@ function Action({ label, onClick, disabled, children }: { label: string; onClick
   );
 }
 
-function ImageView({ path }: { path: string }) {
+function ImageView({ path, refreshKey }: { path: string; refreshKey: number }) {
   const t = useT();
-  const src = useFileImage(path);
+  const src = useFileImage(path, refreshKey);
   return (
     <div className="flex min-h-0 grow items-center justify-center overflow-auto p-6">
       {src ? (
-        <Thumb src={src} name={path.split(/[\\/]/).pop() ?? path} anchor={`files-img:${path}`} className="max-h-[70vh] max-w-full object-contain" />
+        <Thumb src={src} name={fileNameOf(path)} anchor={`files-img:${path}`} className="max-h-[70vh] max-w-full object-contain" />
       ) : src === null ? (
         <p className="text-xs text-muted-foreground">{t("pane.fileUnreadable", { error: path })}</p>
       ) : null}
@@ -340,44 +523,108 @@ function ImageView({ path }: { path: string }) {
   );
 }
 
-function TextView({ path }: { path: string }) {
+function TextView({
+  path,
+  isMarkdown,
+  raw,
+  line,
+  endLine,
+  navSeq,
+  refreshKey,
+  initialFile,
+}: {
+  path: string;
+  isMarkdown: boolean;
+  raw: boolean;
+  line?: number;
+  endLine?: number;
+  navSeq: number;
+  refreshKey: number;
+  initialFile?: TextFile;
+}) {
   const t = useT();
-  const [file, setFile] = useState<TextFile | null>(null);
+  const [file, setFile] = useState<TextFile | null>(initialFile ?? null);
   const [error, setError] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    if (!inTauri) return;
+    if (initialFile !== undefined || !inTauri) return;
     let alive = true;
     api.readTextFile(path).then(
-      (f) => alive && setFile(f),
+      (next) => {
+        if (!alive) return;
+        setError(null);
+        setFile((prev) => (sameTextFile(prev, next) ? prev : next));
+      },
       (e) => alive && setError(String(e)),
     );
     return () => {
       alive = false;
     };
-  }, [path]);
-  const lines = useMemo(() => (file?.text != null ? file.text.replace(/\n$/, "").split("\n") : []), [file]);
+  }, [path, initialFile, refreshKey, navSeq]);
+
+  const lines = useMemo(() => (file?.text != null ? file.text.replace(/\r?\n$/, "").split(/\r?\n/) : []), [file]);
+  const linesCount = useRef(0);
+  linesCount.current = lines.length;
+  const hasText = file?.text != null;
+  const showRich = isMarkdown && !raw;
+
+  useEffect(() => {
+    if (showRich || line == null || !hasText) return;
+    const shownCount = Math.min(linesCount.current, MAX_LINES);
+    if (shownCount === 0) return;
+    const targetLine = Math.min(Math.max(1, line), shownCount);
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-line="${targetLine}"]`);
+    if (typeof el?.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+  }, [hasText, showRich, line, endLine, navSeq]);
+
   if (error) return <p className="px-4 py-3 text-xs whitespace-pre-wrap text-error">{t("pane.fileUnreadable", { error })}</p>;
   if (!file) return null;
   if (file.text === null) return <p className="px-4 py-3 text-xs text-muted-foreground">{t("pane.fileBinary")}</p>;
   if (file.text === "") return <p className="px-4 py-3 text-xs text-muted-foreground">{t("pane.fileEmpty")}</p>;
+
+  if (showRich) {
+    return (
+      <div className="min-h-0 grow overflow-y-auto px-5 py-4 text-[13px] select-text">
+        {file.truncated && <p className="mb-3 text-xs text-muted-foreground">{t("pane.fileTruncated")}</p>}
+        <div className="mx-auto max-w-3xl">
+          <Markdown text={file.text} base={parentDirOf(path)} openRelativeLinks />
+        </div>
+      </div>
+    );
+  }
+
   const shown = lines.slice(0, MAX_LINES);
   const digits = String(shown.length).length;
+  const hiEnd = endLine ?? line;
   return (
-    <div className="min-h-0 grow overflow-auto py-1 font-mono text-xs leading-5 select-text">
+    <div ref={scroller} className="min-h-0 grow overflow-auto py-1 font-mono text-xs leading-5 select-text">
       {(file.truncated || lines.length > MAX_LINES) && (
         <p className="px-4 pb-1 font-sans text-muted-foreground">
           {lines.length > MAX_LINES ? t("pane.fileLines", { count: MAX_LINES }) : t("pane.fileTruncated")}
         </p>
       )}
       <div className="w-max min-w-full">
-        {shown.map((l, i) => (
-          <div key={i} className="flex hover:bg-white/[0.02]">
-            <span className="shrink-0 pr-3 pl-4 text-right text-muted-foreground tabular select-none" style={{ width: `${digits + 3}ch` }}>
-              {i + 1}
-            </span>
-            <span className="pr-4 whitespace-pre">{l || " "}</span>
-          </div>
-        ))}
+        {shown.map((l, i) => {
+          const num = i + 1;
+          const highlighted = line != null && hiEnd != null && num >= line && num <= hiEnd;
+          return (
+            <div
+              key={i}
+              data-line={num}
+              data-highlighted={highlighted || undefined}
+              className={cn("flex hover:bg-white/[0.02]", highlighted && "bg-foreground/10 hover:bg-foreground/12")}
+            >
+              <span
+                className={cn("shrink-0 pr-3 pl-4 text-right tabular select-none", highlighted ? "text-foreground" : "text-muted-foreground")}
+                style={{ width: `${digits + 3}ch` }}
+              >
+                {num}
+              </span>
+              <span className="pr-4 whitespace-pre">{l || " "}</span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

@@ -1,21 +1,33 @@
-import { ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
+import { Bot, ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Shield, Trash2, X } from "lucide-react";
 import { Spinner } from "./icons";
 import { useId, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, openTabs, isListedRecord, isTrashedRecord } from "@/state/store";
+import {
+  COMPARISON_HISTORY_PANE,
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MIN,
+  useStore,
+  openTabs,
+  isAsking,
+  isListedRecord,
+  isTrashedRecord,
+  panelModeOf,
+} from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { SessionRecord } from "@/lib/types";
 import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
+import { SubagentStateIcon } from "./pane/subagentStatus";
 import { CHAT_GROUP, groupsOf, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
 import { keysOf } from "@/lib/keymap";
 import { useBindings } from "@/state/keys";
-import { downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
+import { downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 export function Sidebar() {
@@ -201,82 +213,178 @@ type RowProps = {
  */
 function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focusedTab, open, unread, repoNames, renameSession, openInPane }: RowProps) {
   const t = useT();
+  const asking = useStore((s) => isAsking(s.sessions[r.id]));
   const st = STATUS[r.status];
   const quiet = r.status === "idle" || r.status === "closed" || r.status === "starting";
   const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
   const repo = r.chat ? null : repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null);
   return (
-    <SessionMenu record={r} onRename={() => setRenaming(r.id)}>
-      <a
-        href="#"
-        data-reorder-row={r.id}
-        draggable={false}
-        onPointerDown={(e) => {
-          if (renaming !== r.id) startDrag(e, () => ({ kind: "session", id: r.id, title: r.title, agent: r.agent }));
-        }}
-        aria-current={focusedTab === r.id ? "true" : undefined}
-        title={compact ? t("sidebar.rowTitle", { title: r.title, profile, age: age(r.updated_at) }) : undefined}
-        onClick={(e) => {
-          e.preventDefault();
-          void openInPane(r.id, undefined, `session:${r.id}`);
-        }}
-        className={cn(
-          "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",
-          compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2",
-          focusedTab === r.id ? "bg-accent" : open.has(r.id) && "bg-accent/45",
-        )}
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <ProviderLogo agent={r.agent} className="text-muted-foreground" />
-          {renaming === r.id ? (
-            <input
-              aria-label={t("sidebar.renameLabel")}
-              defaultValue={r.title}
-              autoFocus
-              onFocus={(e) => e.currentTarget.select()}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === "Enter" && !isImeKey(e)) {
+    <>
+      <SessionMenu record={r} onRename={() => setRenaming(r.id)}>
+        <a
+          href="#"
+          data-reorder-row={r.id}
+          draggable={false}
+          onPointerDown={(e) => {
+            if (renaming !== r.id) startDrag(e, () => ({ kind: "session", id: r.id, title: r.title, agent: r.agent }));
+          }}
+          aria-current={focusedTab === r.id ? "true" : undefined}
+          title={compact ? t("sidebar.rowTitle", { title: r.title, profile, age: age(r.updated_at) }) : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            void openInPane(r.id, undefined, `session:${r.id}`);
+          }}
+          className={cn(
+            "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",
+            compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2",
+            focusedTab === r.id ? "bg-accent" : open.has(r.id) && "bg-accent/45",
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <ProviderLogo agent={r.agent} className="text-muted-foreground" />
+            {renaming === r.id ? (
+              <input
+                aria-label={t("sidebar.renameLabel")}
+                defaultValue={r.title}
+                autoFocus
+                onFocus={(e) => e.currentTarget.select()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter" && !isImeKey(e)) {
+                    const v = e.currentTarget.value;
+                    setRenaming(null);
+                    void renameSession(r.id, v);
+                  } else if (e.key === "Escape") setRenaming(null);
+                }}
+                onBlur={(e) => {
                   const v = e.currentTarget.value;
                   setRenaming(null);
-                  void renameSession(r.id, v);
-                } else if (e.key === "Escape") setRenaming(null);
-              }}
-              onBlur={(e) => {
-                const v = e.currentTarget.value;
-                setRenaming(null);
-                if (v.trim() && v !== r.title) void renameSession(r.id, v);
-              }}
-              className="min-w-0 grow rounded-sm bg-background px-1 outline outline-ring"
-            />
-          ) : (
-            <span className="min-w-0 grow truncate">{r.title}</span>
-          )}
-          {unread[r.id] && (
-            <span
-              role="img"
-              aria-label={t("sidebar.unread")}
-              className={cn("size-1.5 shrink-0 rounded-full", unread[r.id]?.error ? "bg-error" : "bg-foreground")}
-            />
-          )}
-          <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
-            <StatusIcon status={r.status} chat={r.chat} className="size-3" />
-            {/* The word only while something is going on; a quiet session shows just its icon (compact never shows it) */}
-            {!compact && !quiet && t(statusLabelKey(r.status, r.chat))}
+                  if (v.trim() && v !== r.title) void renameSession(r.id, v);
+                }}
+                className="min-w-0 grow rounded-sm bg-background px-1 outline outline-ring"
+              />
+            ) : (
+              <span className="min-w-0 grow truncate">{r.title}</span>
+            )}
+            {unread[r.id] && (
+              <span
+                role="img"
+                aria-label={t("sidebar.unread")}
+                className={cn("size-1.5 shrink-0 rounded-full", unread[r.id]?.error ? "bg-error" : "bg-foreground")}
+              />
+            )}
+            <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
+              <StatusIcon status={r.status} chat={r.chat} asking={asking} className="size-3" />
+              {/* The word only while something is going on; a quiet session shows just its icon (compact never shows it) */}
+              {!compact && !quiet && t(statusLabelKey(r.status, r.chat, asking))}
+            </span>
           </span>
-        </span>
-        {!compact && (
-          <span className="flex items-center gap-2 pl-[22px] text-xs text-muted-foreground">
-            <span className="min-w-0 grow truncate">{showRepo && repo ? `${profile} · ${repo}` : profile}</span>
-            <span className="font-mono tabular">{age(r.updated_at)}</span>
-          </span>
-        )}
-      </a>
-    </SessionMenu>
+          {!compact && (
+            <span className="flex items-center gap-2 pl-[22px] text-xs text-muted-foreground">
+              <span className="min-w-0 grow truncate">{showRepo && repo ? `${profile} · ${repo}` : profile}</span>
+              <span className="font-mono tabular">{age(r.updated_at)}</span>
+            </span>
+          )}
+        </a>
+      </SessionMenu>
+      <SubagentBranch parentId={r.id} focusedTab={focusedTab} open={open} />
+    </>
+  );
+}
+
+function SubagentSidebarRow({
+  parentId,
+  paneId,
+  focusedTab,
+  open,
+}: {
+  parentId: string;
+  paneId: string;
+  focusedTab: string | null | undefined;
+  open: Set<string>;
+}) {
+  const t = useT();
+  const info = useStore((s) => s.subagents[paneId]?.info);
+  const hasPermission = useStore((s) => (s.subagents[paneId]?.permissions.length ?? 0) > 0);
+  const inSidePanel = useStore((s) => {
+    if (panelModeOf(s.settings) === "legacy") return false;
+    const panel = s.sidePanels[parentId];
+    return panel?.tab === "subagent" && panel.subagentId === info?.id;
+  });
+  if (!info) return null;
+  const title = info.title || t("subagent.defaultTitle");
+  const isFocused = focusedTab === paneId || (focusedTab === parentId && inSidePanel);
+  const isOpen = open.has(paneId) || (open.has(parentId) && inSidePanel);
+  return (
+    <button
+      type="button"
+      aria-current={isFocused ? "true" : undefined}
+      title={t("subagent.openPane", { title })}
+      onClick={() => useStore.getState().openSubagent(parentId, info.id)}
+      className={cn(
+        "flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground",
+        isFocused ? "bg-accent text-foreground" : isOpen && "bg-accent/45 text-foreground",
+      )}
+    >
+      <SubagentStateIcon state={info.state} stopReason={info.stop_reason} hasPermission={hasPermission} handedBack={info.handed_back} className="size-3" />
+      <span className="min-w-0 grow truncate">{title}</span>
+    </button>
+  );
+}
+
+/** Compact collapsible subagent indicator under a parent session row; stays collapsed so many subagents never bloat the sidebar. */
+function SubagentBranch({ parentId, focusedTab, open }: { parentId: string; focusedTab: string | null | undefined; open: Set<string> }) {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  const ids = useStore((s) => s.subagentsByParent[parentId]);
+  const summary = useStore(
+    useShallow((s) => {
+      const list = s.subagentsByParent[parentId] ?? [];
+      let count = 0;
+      let needsApproval = false;
+      let running = false;
+      for (const paneId of list) {
+        const sub = s.subagents[paneId];
+        if (!sub) continue;
+        count++;
+        if (sub.permissions.length > 0 || sub.info.state === "requires_action") needsApproval = true;
+        else if (sub.info.state === "running" || sub.info.state === "waiting") running = true;
+      }
+      return { count, needsApproval, running };
+    }),
+  );
+  if (!ids?.length || summary.count === 0) return null;
+
+  return (
+    <div className="mb-1 ml-4 border-l border-border pl-1.5">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-label={t("subagent.toggleList", { count: summary.count })}
+        onClick={() => setExpanded((v) => !v)}
+        className="flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <ChevronRight className={cn("size-3 shrink-0 transition-transform", expanded && "rotate-90")} aria-hidden />
+        <Bot className="size-3 shrink-0" aria-hidden />
+        <span className="min-w-0 grow truncate">{t("subagent.count", { count: summary.count })}</span>
+        {summary.needsApproval ? (
+          <Shield className="size-3 shrink-0 text-permission" aria-hidden />
+        ) : summary.running ? (
+          <Spinner className="size-3 shrink-0 text-working" aria-hidden />
+        ) : null}
+      </button>
+      {expanded && (
+        <div className="mt-0.5 flex max-h-48 flex-col gap-0.5 overflow-y-auto">
+          {ids.map((paneId) => (
+            <SubagentSidebarRow key={paneId} parentId={parentId} paneId={paneId} focusedTab={focusedTab} open={open} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -370,7 +478,15 @@ function UpdateRow() {
   const t = useT();
   const state = useUpdate((s) => s.state);
   if (state.kind !== "available" && state.kind !== "downloading" && state.kind !== "downloaded") return null;
-  const percent = state.kind === "downloading" && state.total ? Math.min(100, Math.round((state.done / state.total) * 100)) : null;
+  const percent = state.kind === "downloading" ? downloadPercent(state.done, state.total) : null;
+  const labelKey =
+    state.kind === "downloading"
+      ? "settings.updateDownloading"
+      : state.kind === "downloaded"
+        ? state.nextLaunch
+          ? "settings.updateNextLaunchReady"
+          : "settings.updateReady"
+        : "sidebar.updateAvailable";
   return (
     <button
       type="button"
@@ -379,11 +495,7 @@ function UpdateRow() {
       className="flex h-7 items-center gap-2 rounded-lg px-2 text-foreground hover:bg-accent disabled:hover:bg-transparent"
     >
       {state.kind === "downloading" ? <Spinner className="size-4" /> : <CircleArrowUp className="size-4" aria-hidden />}
-      <span className="grow truncate text-left">
-        {t(state.kind === "downloading" ? "settings.updateDownloading" : state.kind === "downloaded" ? "settings.updateReady" : "sidebar.updateAvailable", {
-          version: state.version,
-        })}
-      </span>
+      <span className="grow truncate text-left">{t(labelKey, { version: state.version })}</span>
       {percent !== null && <span className="font-mono text-xs text-muted-foreground tabular">{percent}%</span>}
     </button>
   );

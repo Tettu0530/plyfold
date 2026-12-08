@@ -56,17 +56,17 @@ pub type FrameSink = Arc<dyn Fn(Direction, &str) + Send + Sync>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcpError {
-    #[error("{}", plyfold_i18n::tr!("RPC エラー {}: {}", "RPC error {}: {}", "RPC 错误 {}：{}", .code, .message))]
+    #[error("{}", plyfold_i18n::tr!("RPC エラー {}: {}", "RPC error {}: {}", "RPC 错误 {}：{}", "Error RPC {}: {}", "Erro RPC {}: {}", "Erreur RPC {} : {}", .code, .message))]
     Rpc { code: i64, message: String, data: Option<Value> },
-    #[error("{}", plyfold_i18n::tr!("{} が {} 秒でタイムアウトしました", "{} timed out after {} seconds", "{} 在 {} 秒后超时", .method, .secs))]
+    #[error("{}", plyfold_i18n::tr!("{} が {} 秒でタイムアウトしました", "{} timed out after {} seconds", "{} 在 {} 秒后超时", "{} agotó el tiempo de espera tras {} segundos", "{} expirou após {} segundos", "{} a expiré après {} secondes", .method, .secs))]
     Timeout { method: String, secs: u64 },
-    #[error("{}", plyfold_i18n::tr!("エージェントとの接続が切れました: {}", "Lost the connection to the agent: {}", "与代理的连接已断开：{}", .0))]
+    #[error("{}", plyfold_i18n::tr!("エージェントとの接続が切れました: {}", "Lost the connection to the agent: {}", "与代理的连接已断开：{}", "Se perdió la conexión con el agente: {}", "A conexão com o agente foi perdida: {}", "Connexion avec l'agent perdue : {}", .0))]
     Closed(String),
-    #[error("{}", plyfold_i18n::tr!("エージェントを起動できません（{}）: {}", "Cannot start the agent ({}): {}", "无法启动代理（{}）：{}", .command, .source))]
+    #[error("{}", plyfold_i18n::tr!("エージェントを起動できません（{}）: {}", "Cannot start the agent ({}): {}", "无法启动代理（{}）：{}", "No se puede iniciar el agente ({}): {}", "Não é possível iniciar o agente ({}): {}", "Impossible de démarrer l'agent ({}) : {}", .command, .source))]
     Spawn { command: String, source: std::io::Error },
-    #[error("{}", plyfold_i18n::tr!("応答の形式が想定と違います（{}）: {}", "Unexpected response format ({}): {}", "响应格式与预期不符（{}）：{}", .method, .source))]
+    #[error("{}", plyfold_i18n::tr!("応答の形式が想定と違います（{}）: {}", "Unexpected response format ({}): {}", "响应格式与预期不符（{}）：{}", "Formato de respuesta inesperado ({}): {}", "Formato de resposta inesperado ({}): {}", "Format de réponse inattendu ({}) : {}", .method, .source))]
     Decode { method: String, source: serde_json::Error },
-    #[error("{}", plyfold_i18n::tr!("書き込みに失敗しました: {}", "Write failed: {}", "写入失败：{}", .0))]
+    #[error("{}", plyfold_i18n::tr!("書き込みに失敗しました: {}", "Write failed: {}", "写入失败：{}", "Error de escritura: {}", "Falha na gravação: {}", "Échec de l'écriture : {}", .0))]
     Io(#[from] std::io::Error),
 }
 
@@ -178,6 +178,9 @@ impl Connection {
                                 "（エージェントが {} MiB を超える 1 行を送ったので、接続を閉じました）",
                                 "(the agent sent a line over {} MiB, so the connection was closed)",
                                 "（代理发送了超过 {} MiB 的一行，因此已关闭连接）",
+                                "(el agente envió una línea de más de {} MiB, por lo que se cerró la conexión)",
+                                "(o agente enviou uma linha com mais de {} MiB, portanto a conexão foi encerrada)",
+                                "(l'agent a envoyé une ligne de plus de {} MiB, la connexion a donc été fermée)",
                                 MAX_FRAME >> 20
                             ));
                             break;
@@ -201,7 +204,14 @@ impl Connection {
                     }
                 }
                 for (_, waiter) in pending.lock().unwrap().drain() {
-                    let _ = waiter.send(Err(AcpError::Closed(plyfold_i18n::tr!("プロセスが終了しました", "the process exited", "进程已退出"))));
+                    let _ = waiter.send(Err(AcpError::Closed(plyfold_i18n::tr!(
+                        "プロセスが終了しました",
+                        "the process exited",
+                        "进程已退出",
+                        "el proceso finalizó",
+                        "o processo foi encerrado",
+                        "le processus s'est terminé"
+                    ))));
                 }
                 let _ = tx.send(Incoming::Closed);
             });
@@ -246,7 +256,16 @@ impl Connection {
             return Err(e);
         }
         let wait = async {
-            rx.await.unwrap_or_else(|_| Err(AcpError::Closed(plyfold_i18n::tr!("応答を受け取れませんでした", "no response was received", "未收到响应"))))
+            rx.await.unwrap_or_else(|_| {
+                Err(AcpError::Closed(plyfold_i18n::tr!(
+                    "応答を受け取れませんでした",
+                    "no response was received",
+                    "未收到响应",
+                    "no se recibió respuesta",
+                    "nenhuma resposta foi recebida",
+                    "aucune réponse reçue"
+                )))
+            })
         };
         match timeout {
             None => wait.await,

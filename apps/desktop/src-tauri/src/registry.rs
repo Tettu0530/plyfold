@@ -105,6 +105,9 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
             "ACP Registry を取得できません: {}",
             "Cannot fetch the ACP Registry: {}",
             "无法获取 ACP Registry：{}",
+            "No se puede obtener el ACP Registry: {}",
+            "Não é possível obter o ACP Registry: {}",
+            "Impossible de récupérer l'ACP Registry : {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
@@ -218,21 +221,49 @@ fn safe_id(id: &str) -> bool {
 /// Download this system's build of a binary agent, check it against the registry's sha256, unpack it under
 /// `<state>/agents/<id>/<version>`, and return its definition (the program by its full path)
 fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
-    let b = binary_for_this_system(e)
-        .ok_or_else(|| plyfold_i18n::tr!("{} にはこのシステム向けの版がありません", "{} has no build for this system", "{} 没有适用于此系统的版本", e.name))?;
+    let b = binary_for_this_system(e).ok_or_else(|| {
+        plyfold_i18n::tr!(
+            "{} にはこのシステム向けの版がありません",
+            "{} has no build for this system",
+            "{} 没有适用于此系统的版本",
+            "{} no tiene una compilación para este sistema",
+            "{} não tem uma compilação para este sistema",
+            "{} n'a pas de version pour ce système",
+            e.name
+        )
+    })?;
     let sha = b.sha256.as_deref().filter(|s| s.len() == 64).ok_or_else(|| {
         plyfold_i18n::tr!(
             "{} はチェックサムが公開されていないため、確かめられないので追加しません",
             "{} publishes no checksum, so it cannot be checked and is not added",
             "{} 未公开校验和，无法验证，因此不添加",
+            "{} no publica suma de verificación, por lo que no se puede comprobar y no se añade",
+            "{} não publica checksum, portanto não pode ser verificado e não foi adicionado",
+            "{} ne publie pas de somme de contrôle, il ne peut donc pas être vérifié et n'est pas ajouté",
             e.name
         )
     })?;
     if !safe_id(&e.id) || !safe_id(&e.version) {
-        return Err(plyfold_i18n::tr!("{} の名前か版が不正です", "{}'s id or version is not valid", "{} 的 ID 或版本无效", e.name));
+        return Err(plyfold_i18n::tr!(
+            "{} の名前か版が不正です",
+            "{}'s id or version is not valid",
+            "{} 的 ID 或版本无效",
+            "El ID o la versión de {} no es válido",
+            "O ID ou a versão de {} não é válido",
+            "L'identifiant ou la version de {} n'est pas valide",
+            e.name
+        ));
     }
     if !b.archive.starts_with("https://") {
-        return Err(plyfold_i18n::tr!("{} の配布先が https ではありません", "{} is not served over https", "{} 不是通过 https 提供的", e.name));
+        return Err(plyfold_i18n::tr!(
+            "{} の配布先が https ではありません",
+            "{} is not served over https",
+            "{} 不是通过 https 提供的",
+            "{} no se distribuye mediante https",
+            "{} não é distribuído por https",
+            "{} n'est pas distribué via https",
+            e.name
+        ));
     }
     let root = state_dir.join("agents");
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -252,6 +283,9 @@ fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
                 "{} をダウンロードできません: {}",
                 "Cannot download {}: {}",
                 "无法下载 {}：{}",
+                "No se puede descargar {}: {}",
+                "Não é possível baixar {}: {}",
+                "Impossible de télécharger {} : {}",
                 e.name,
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
@@ -293,12 +327,23 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
         return Err(plyfold_i18n::tr!(
             "ダウンロードしたファイルのチェックサムが一致しません（壊れているか、差し替えられています）",
             "The downloaded file does not match its checksum (it is damaged or was replaced)",
-            "下载的文件与校验和不一致（文件已损坏或被替换）"
+            "下载的文件与校验和不一致（文件已损坏或被替换）",
+            "El archivo descargado no coincide con su suma de verificación (está dañado o fue reemplazado)",
+            "O arquivo baixado não corresponde ao checksum (está corrompido ou foi substituído)",
+            "Le fichier téléchargé ne correspond pas à sa somme de contrôle (il est endommagé ou a été remplacé)"
         ));
     }
     drop(bytes);
-    let rel = program_path(cmd)
-        .ok_or_else(|| plyfold_i18n::tr!("起動するファイルの場所が不正です: {cmd}", "The program path is not valid: {cmd}", "程序路径无效：{cmd}"))?;
+    let rel = program_path(cmd).ok_or_else(|| {
+        plyfold_i18n::tr!(
+            "起動するファイルの場所が不正です: {cmd}",
+            "The program path is not valid: {cmd}",
+            "程序路径无效：{cmd}",
+            "La ruta del programa no es válida: {cmd}",
+            "O caminho do programa não é válido: {cmd}",
+            "Le chemin du programme n'est pas valide : {cmd}"
+        )
+    })?;
     std::fs::create_dir_all(into).map_err(|e| e.to_string())?;
     let name = archive_url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
     let tarball = [".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar"].iter().any(|x| name.ends_with(x));
@@ -316,7 +361,15 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
         };
         let out = cmd.output().map_err(|e| e.to_string())?;
         if !out.status.success() {
-            return Err(plyfold_i18n::tr!("展開できません: {}", "Cannot unpack: {}", "无法解压：{}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(plyfold_i18n::tr!(
+                "展開できません: {}",
+                "Cannot unpack: {}",
+                "无法解压：{}",
+                "No se puede descomprimir: {}",
+                "Não é possível descompactar: {}",
+                "Impossible de décompresser : {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
     } else {
         // The program itself
@@ -328,11 +381,25 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
     }
     let base = into.canonicalize().map_err(|e| e.to_string())?;
     let program = into.join(&rel);
-    let real = program
-        .canonicalize()
-        .map_err(|_| plyfold_i18n::tr!("展開したものに {cmd} がありません", "{cmd} is not in what was unpacked", "解压内容中没有 {cmd}"))?;
+    let real = program.canonicalize().map_err(|_| {
+        plyfold_i18n::tr!(
+            "展開したものに {cmd} がありません",
+            "{cmd} is not in what was unpacked",
+            "解压内容中没有 {cmd}",
+            "{cmd} no está en el contenido descomprimido",
+            "{cmd} não está no conteúdo descompactado",
+            "{cmd} est introuvable dans le contenu décompressé"
+        )
+    })?;
     if !real.starts_with(&base) || !real.is_file() {
-        return Err(plyfold_i18n::tr!("起動するファイルの場所が不正です: {cmd}", "The program path is not valid: {cmd}", "程序路径无效：{cmd}"));
+        return Err(plyfold_i18n::tr!(
+            "起動するファイルの場所が不正です: {cmd}",
+            "The program path is not valid: {cmd}",
+            "程序路径无效：{cmd}",
+            "La ruta del programa no es válida: {cmd}",
+            "O caminho do programa não é válido: {cmd}",
+            "Le chemin du programme n'est pas valide : {cmd}"
+        ));
     }
     #[cfg(unix)]
     {
@@ -365,13 +432,25 @@ pub fn icon_path(state_dir: &Path, id: &str) -> PathBuf {
 /// Add (or update to the registry's version) an agent to config.toml, and keep its icon
 pub fn add(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), String> {
     let reg = load(state_dir)?;
-    let e = reg
-        .agents
-        .iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| plyfold_i18n::tr!("ACP Registry に {id} がありません", "{id} is not in the ACP Registry", "ACP Registry 中没有 {id}"))?;
+    let e = reg.agents.iter().find(|e| e.id == id).ok_or_else(|| {
+        plyfold_i18n::tr!(
+            "ACP Registry に {id} がありません",
+            "{id} is not in the ACP Registry",
+            "ACP Registry 中没有 {id}",
+            "{id} no está en el ACP Registry",
+            "{id} não está no ACP Registry",
+            "{id} ne figure pas dans l'ACP Registry"
+        )
+    })?;
     if BUILT_IN.iter().any(|(rid, _)| *rid == id) && !DOWNLOADED_ON_USE.contains(&id) {
-        return Err(plyfold_i18n::tr!("{id} は組み込み済みです", "{id} is built in", "{id} 已内置"));
+        return Err(plyfold_i18n::tr!(
+            "{id} は組み込み済みです",
+            "{id} is built in",
+            "{id} 已内置",
+            "{id} ya está integrado",
+            "{id} já é integrado",
+            "{id} est déjà intégré"
+        ));
     }
     let def = match definition(e) {
         Some(def) => def,
@@ -428,7 +507,10 @@ pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, Ag
         return Err(plyfold_i18n::tr!(
             "{id} は ACP Registry から追加したエージェントではありません",
             "{id} was not added from the ACP Registry",
-            "{id} 不是从 ACP Registry 添加的代理"
+            "{id} 不是从 ACP Registry 添加的代理",
+            "{id} no se añadió desde el ACP Registry",
+            "{id} não foi adicionado a partir do ACP Registry",
+            "{id} n'a pas été ajouté depuis l'ACP Registry"
         ));
     }
     if !used_by.is_empty() {
@@ -436,6 +518,9 @@ pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, Ag
             "プロファイル {} がこのエージェントを使っています。先にプロファイルを削除してください",
             "The profile {} uses this agent; delete it first",
             "配置文件 {} 正在使用此代理，请先删除它",
+            "El perfil {} usa este agente; elimínalo primero",
+            "O perfil {} usa este agente; exclua-o primeiro",
+            "Le profil {} utilise cet agent ; supprimez-le d'abord",
             used_by.join(", ")
         ));
     }

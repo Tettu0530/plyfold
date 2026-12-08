@@ -23,4 +23,10 @@ export const side: Record<keyof typeof source, string> = {
   reviewHint: "一轮结束且有差异时，所选智能体会以只读方式审查，结果显示在这里",
   reviewNothing: "没有可审查的差异",
   reviewPlaceholder: "就审查结果提问",
+  panelLabel: "侧边面板",
+  openPanel: "打开侧边面板",
+  closePanel: "关闭侧边面板",
+  popOut: "在独立窗格中打开",
+  backToList: "返回列表",
+  selectReviewer: "选择审查者",
 };

@@ -276,7 +276,13 @@ async fn form_questions_can_be_answered_skipped_stopped_and_withdrawn() {
                 eng.answer_form(&s.id, &form_id, serde_json::from_value(response.clone()).unwrap()).await.unwrap();
             }
         }
-        wait_for(&mut rx, |e| matches!(e, EngineEvent::FormResolved { form_id: resolved, .. } if *resolved == form_id)).await;
+        let resolved_event = wait_for(&mut rx, |e| matches!(e, EngineEvent::FormResolved { form_id: resolved, .. } if *resolved == form_id)).await;
+        let EngineEvent::FormResolved { outcome, .. } = resolved_event else { unreachable!() };
+        if response.is_null() {
+            assert_eq!(outcome, plyfold_core::FormOutcome::Withdrawn);
+        } else {
+            assert_eq!(serde_json::to_value(&outcome).unwrap(), response);
+        }
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == s.id)).await;
         assert!(matches!(eng.answer_form(&s.id, &form_id, FormAnswer::Decline).await, Err(plyfold_core::CoreError::FormClosed)));
     }
@@ -314,7 +320,8 @@ async fn antigravity_fixed_choices_use_forms_and_return_original_option_ids() {
     for answer in [json!({"action":"accept","content":{"choice":"2"}}), json!({"action":"decline"})] {
         eng.prompt(&session.id, "antigravity question").await.unwrap();
         let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::FormRequested { session_id, .. } if *session_id == session.id)).await;
-        let EngineEvent::FormRequested { form_id, message, schema, .. } = event else { unreachable!() };
+        let EngineEvent::FormRequested { form_id, tool_call_id, message, schema, .. } = event else { unreachable!() };
+        assert_eq!(tool_call_id.as_deref(), Some("interaction_a1b2c3d4"));
         assert_eq!(message, "Choose a build target");
         let choices = schema["properties"]["choice"]["oneOf"].as_array().unwrap();
         assert_eq!(choices.iter().map(|c| c["const"].as_str().unwrap()).collect::<Vec<_>>(), ["1", "2", "3"]);
@@ -980,4 +987,213 @@ url = "https://mcp.example.invalid/sse"
     assert!(fork.contains("https://mcp.example.invalid/docs"), "{fork}");
     assert!(!fork.contains("legacy-sse"), "{fork}");
     eng.close_session(&forked.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn subagent_lifecycle_routes_child_updates_without_polluting_parent_info() {
+    use plyfold_core::SubagentState;
+
+    let base = tmp("subagent-lifecycle");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&base.join("state"), 60_000);
+    eng.enable_subagents();
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent parent".into(), repo, worktree: false }).await.unwrap();
+
+    let before_info = eng.session_info(&s.id).unwrap();
+    eng.prompt(&s.id, "subagent").await.unwrap();
+
+    let mut subagent_id: Option<String> = None;
+    let mut saw_running = false;
+    let mut saw_idle = false;
+    let mut saw_child_tool = false;
+    let mut saw_child_text = false;
+    let mut saw_child_model = false;
+    let mut saw_child_mode = false;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match rx.recv().await.unwrap() {
+                EngineEvent::SubagentUpdated { session_id, subagent } if session_id == s.id => {
+                    subagent_id = Some(subagent.id.clone());
+                    if subagent.state == SubagentState::Running {
+                        saw_running = true;
+                        assert!(subagent.can_cancel);
+                    }
+                    if subagent.state == SubagentState::Idle {
+                        saw_idle = true;
+                        assert_eq!(subagent.stop_reason.as_deref(), Some("end_turn"));
+                    }
+                    if subagent.model.as_deref() == Some("mock-small") {
+                        saw_child_model = true;
+                    }
+                    if subagent.mode.as_deref() == Some("plan") {
+                        saw_child_mode = true;
+                    }
+                }
+                EngineEvent::SubagentUpdate { session_id, subagent_id: cid, update } if session_id == s.id => {
+                    assert!(!cid.is_empty());
+                    match update["sessionUpdate"].as_str() {
+                        Some("tool_call") => saw_child_tool = true,
+                        Some("agent_message_chunk") => saw_child_text = true,
+                        _ => {}
+                    }
+                }
+                EngineEvent::TurnEnded { session_id, .. } if session_id == s.id => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("subagent turn did not complete");
+
+    assert!(subagent_id.is_some());
+    assert!(saw_running, "expected running subagent state");
+    assert!(saw_idle, "expected idle subagent state");
+    assert!(saw_child_tool, "expected child tool_call routed to SubagentUpdate");
+    assert!(saw_child_text, "expected child agent_message_chunk routed to SubagentUpdate");
+    assert!(saw_child_model, "expected child model extracted from child config_option_update");
+    assert!(saw_child_mode, "expected child mode extracted from child config_option_update");
+
+    // Child's config_option_update must not overwrite parent session_info.
+    let after_info = eng.session_info(&s.id).unwrap();
+    assert_eq!(before_info.config, after_info.config);
+
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn subagent_permission_tags_subagent_id_and_resolves() {
+    let base = tmp("subagent-permission");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&base.join("state"), 60_000);
+    eng.enable_subagents();
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent perm".into(), repo, worktree: false }).await.unwrap();
+
+    eng.prompt(&s.id, "subagent permission").await.unwrap();
+
+    let (perm_id, sub_id) = match wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &s.id)).await {
+        EngineEvent::PermissionRequested { permission_id, subagent_id, .. } => (permission_id, subagent_id),
+        _ => unreachable!(),
+    };
+    let sub_id = sub_id.expect("child permission request must carry subagent_id");
+
+    eng.respond_permission(&s.id, &perm_id, Some("allow_once")).await.unwrap();
+
+    let resolved = wait_for(
+        &mut rx,
+        |e| matches!(e, EngineEvent::PermissionResolved { session_id, permission_id, .. } if session_id == &s.id && permission_id == &perm_id),
+    )
+    .await;
+    match resolved {
+        EngineEvent::PermissionResolved { subagent_id, .. } => assert_eq!(subagent_id.as_deref(), Some(sub_id.as_str())),
+        _ => unreachable!(),
+    }
+
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn subagent_cancel_stops_only_child_and_rejects_unknown() {
+    use plyfold_core::{CoreError, SubagentState};
+
+    let base = tmp("subagent-cancel");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&base.join("state"), 60_000);
+    eng.enable_subagents();
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent cancel".into(), repo, worktree: false }).await.unwrap();
+
+    eng.prompt(&s.id, "subagent hang").await.unwrap();
+
+    let sub_id = match wait_for(
+        &mut rx,
+        |e| matches!(e, EngineEvent::SubagentUpdated { session_id, subagent } if session_id == &s.id && subagent.state == SubagentState::Running),
+    )
+    .await
+    {
+        EngineEvent::SubagentUpdated { subagent, .. } => subagent.id,
+        _ => unreachable!(),
+    };
+
+    assert!(matches!(eng.cancel_subagent(&s.id, "nonexistent").await, Err(CoreError::SubagentCancelUnsupported)));
+
+    eng.cancel_subagent(&s.id, &sub_id).await.unwrap();
+
+    let cancelled = wait_for(
+        &mut rx,
+        |e| matches!(e, EngineEvent::SubagentUpdated { session_id, subagent } if session_id == &s.id && subagent.id == sub_id && subagent.state == SubagentState::Idle),
+    )
+    .await;
+    match cancelled {
+        EngineEvent::SubagentUpdated { subagent, .. } => assert_eq!(subagent.stop_reason.as_deref(), Some("cancelled")),
+        _ => unreachable!(),
+    }
+
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn subagent_air_waiting_generation_and_handback() {
+    use plyfold_core::SubagentState;
+
+    let base = tmp("subagent-air");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&base.join("state"), 60_000);
+    eng.enable_subagents();
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent AIR".into(), repo, worktree: false }).await.unwrap();
+
+    eng.prompt(&s.id, "subagent air").await.unwrap();
+
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut states = Vec::new();
+    let mut saw_handed_back = false;
+    let mut last_title = None;
+    let mut last_description = None;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match rx.recv().await.unwrap() {
+                EngineEvent::SubagentUpdated { session_id, subagent } if session_id == s.id => {
+                    seen_ids.insert(subagent.id.clone());
+                    states.push(subagent.state);
+                    if subagent.handed_back {
+                        saw_handed_back = true;
+                    }
+                    last_title = subagent.title;
+                    last_description = subagent.description;
+                }
+                EngineEvent::SubagentUpdate { session_id, subagent_id, .. } if session_id == s.id => {
+                    assert!(!subagent_id.contains(":generation:"), "child updates must be routed by canonical subagent_id, got {subagent_id}");
+                    seen_ids.insert(subagent_id);
+                }
+                EngineEvent::TurnEnded { session_id, .. } if session_id == s.id => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("AIR subagent turn did not complete");
+
+    assert_eq!(seen_ids.len(), 1, "generation:2 must consolidate into one canonical subagent id: {seen_ids:?}");
+    assert!(states.contains(&SubagentState::Running), "expected Running state in {states:?}");
+    assert!(states.contains(&SubagentState::Waiting), "expected Waiting state while async task was active in {states:?}");
+    assert_eq!(states.last(), Some(&SubagentState::Idle), "expected final Idle state in {states:?}");
+    assert!(saw_handed_back, "expected handed_back=true after SubagentHandback");
+    assert_eq!(last_title.as_deref(), Some("AIR analyst"));
+    assert_eq!(last_description.as_deref(), Some("Wait for background shell then report"));
+
+    eng.close_session(&s.id).await.unwrap();
 }

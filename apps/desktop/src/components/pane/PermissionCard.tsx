@@ -1,4 +1,4 @@
-import { Shield } from "lucide-react";
+import { Bot, Shield } from "lucide-react";
 import { useCallback } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -13,11 +13,13 @@ const REJECT_ENDS_TURN = new Set(["codex"]);
 export function PermissionCard({
   permission,
   agent,
+  subagent,
   onRespond,
   onStop,
 }: {
   permission: PendingPermission;
   agent: string;
+  subagent?: { title: string; onOpen: () => void };
   onRespond: (optionId: string | null) => void;
   onStop: () => void;
 }) {
@@ -45,6 +47,16 @@ export function PermissionCard({
           tabIndex={0}
           className="flex max-h-[min(12rem,25dvh)] min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain rounded-md focus-visible:outline focus-visible:outline-ring"
         >
+          {subagent && (
+            <button
+              type="button"
+              onClick={subagent.onOpen}
+              className="flex w-fit max-w-full items-center gap-1.5 rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Bot className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{t("subagent.fromSubagent", { title: subagent.title })}</span>
+            </button>
+          )}
           <div className="flex shrink-0 items-start gap-2">
             <Shield className="mt-0.5 size-4 shrink-0 text-permission" aria-hidden />
             <span className="min-w-0 font-medium wrap-anywhere">{title}</span>

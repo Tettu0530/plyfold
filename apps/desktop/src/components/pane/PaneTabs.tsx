@@ -1,24 +1,31 @@
-import { AppWindow, ChevronDown, Globe, ListX, MessageSquarePlus, PanelTopClose, Plus, SquareTerminal, X } from "lucide-react";
+import { AppWindow, Bot, ChevronDown, Globe, ListX, MessageSquarePlus, PanelTopClose, Plus, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
+import { fileNameOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { tabsAt } from "@/state/paneTabs";
 import {
   COMPARISON_HISTORY_PANE,
   HOME_TERMINAL,
+  filePathOf,
+  filesSessionOf,
   isArtifact,
+  isAsking,
   isCompare,
   isDraft,
   isDiff,
   isSessionDiff,
+  isFile,
   isFiles,
   isGit,
   isPreview,
+  isSubagent,
   isTerminal,
+  subagentTargetOf,
   terminalNumberOf,
   terminalSessionOf,
   useStore,
@@ -31,6 +38,7 @@ import { startDrag } from "./dnd";
 import { useWidth } from "./GitPane";
 import { PaneMenu } from "./PaneMenu";
 import { SessionPaneActions } from "./SessionPaneActions";
+import { SubagentStateIcon, subagentStateLabelKey } from "./subagentStatus";
 
 export const tabDomId = (id: string) => `tab-${encodeURIComponent(id)}`;
 export const panelDomId = (id: string) => `panel-${encodeURIComponent(id)}`;
@@ -38,19 +46,38 @@ export const panelDomId = (id: string) => `panel-${encodeURIComponent(id)}`;
 function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; selected: boolean; hasOtherTabs: boolean }) {
   const t = useT();
   const record = useStore((s) => s.sessions[id]?.record);
+  const subagent = useStore((s) => (isSubagent(id) ? s.subagents[id] : undefined));
+  const subagentParent = useStore((s) => {
+    const target = subagentTargetOf(id);
+    return target ? s.records[target.parentId]?.title : undefined;
+  });
   const previewUrl = useStore((s) => s.previews[id]?.url);
+  const filesSession = useStore((s) => (isFiles(id) ? s.records[filesSessionOf(id)]?.title : undefined));
   const terminalScope = useStore((s) => {
     if (!isTerminal(id)) return undefined;
     const session = terminalSessionOf(id);
     return session === HOME_TERMINAL ? "~" : s.sessions[session]?.record.title;
   });
-  const attention = useStore((s) => {
-    const needsResponse = (session: string) => {
+  const asking = useStore((s) => isAsking(s.sessions[id]));
+  const attention = useStore((s): "permission" | "question" | null => {
+    if (isSubagent(id)) {
+      const sub = s.subagents[id];
+      return sub && (sub.permissions.length > 0 || sub.info.state === "requires_action") ? "permission" : null;
+    }
+    const kind = (session: string): "permission" | "question" | null => {
       const v = s.sessions[session];
-      return !!v && (v.permissions.length > 0 || v.forms.length > 0 || v.record.status === "awaiting_permission");
+      if (!v) return null;
+      if (v.permissions.length > 0) return "permission";
+      if (v.forms.length > 0) return "question";
+      if (v.record.status === "awaiting_permission") return "permission";
+      return null;
     };
+    const main = kind(id);
+    if (main === "permission") return "permission";
     const side = s.sideChats[id]?.id;
-    return needsResponse(id) || (!!side && needsResponse(side));
+    const sideKind = side ? kind(side) : null;
+    if (sideKind === "permission") return "permission";
+    return main ?? sideKind;
   });
   const unread = useStore((s) => !!s.unread[id]);
   const draftAgent = useStore((s) => {
@@ -72,32 +99,47 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   };
   const title =
     record?.title ||
-    (isDraft(id)
-      ? t("draft.title")
-      : isPreview(id)
-        ? previewUrl || t("pane.preview")
-        : isArtifact(id)
-          ? t("pane.artifact")
-          : isGit(id)
-            ? t("pane.git")
-            : isDiff(id)
-              ? t(isSessionDiff(id) ? "diff.sessionChanges" : "diff.diffTab")
-              : isFiles(id)
-                ? t("pane.files")
-                : isTerminal(id)
-                  ? t("pane.terminalTab", { n: terminalNumberOf(id) })
-                  : id === COMPARISON_HISTORY_PANE
-                    ? t("compare.history")
-                    : isCompare(id)
-                      ? t("compare.title")
-                      : id);
+    (isSubagent(id)
+      ? subagent?.info.title || t("subagent.defaultTitle")
+      : isDraft(id)
+        ? t("draft.title")
+        : isPreview(id)
+          ? previewUrl || t("pane.preview")
+          : isArtifact(id)
+            ? t("pane.artifact")
+            : isGit(id)
+              ? t("pane.git")
+              : isDiff(id)
+                ? t(isSessionDiff(id) ? "diff.sessionChanges" : "diff.diffTab")
+                : isFiles(id)
+                  ? filesSession
+                    ? t("pane.filesTab", { title: filesSession })
+                    : t("pane.files")
+                  : isFile(id)
+                    ? fileNameOf(filePathOf(id))
+                    : isTerminal(id)
+                      ? t("pane.terminalTab", { n: terminalNumberOf(id) })
+                      : id === COMPARISON_HISTORY_PANE
+                        ? t("compare.history")
+                        : isCompare(id)
+                          ? t("compare.title")
+                          : id);
 
-  const tabLabel = attention ? t("pane.tabAttention", { title }) : title;
+  const tabLabel = attention === "question" ? t("pane.tabQuestion", { title }) : attention ? t("pane.tabAttention", { title }) : title;
   const profile = record && agentName(record.agent);
+  const subagentStateText = subagent
+    ? t(subagentStateLabelKey(subagent.info.state, subagent.info.stop_reason, subagent.permissions.length > 0, subagent.info.handed_back))
+    : null;
   const detail =
     record && profile
-      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(record.status, record.chat))}`
-      : terminalScope;
+      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(record.status, record.chat, asking))}`
+      : isSubagent(id)
+        ? subagentParent && subagentStateText
+          ? t("subagent.tabDetail", { parent: subagentParent, state: subagentStateText })
+          : (subagentParent ?? subagentStateText ?? undefined)
+        : isFile(id)
+          ? filePathOf(id)
+          : terminalScope;
 
   useEffect(() => {
     const tab = selectedTab.current?.closest("[data-tab-item]");
@@ -174,7 +216,22 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
               className="pane-tab-label max-w-40 cursor-grab"
             >
               {agent && <ProviderLogo agent={agent} className="size-3.5 shrink-0" />}
-              {record && record.status !== "idle" && record.status !== "closed" && <StatusIcon status={record.status} chat={record.chat} />}
+              {isSubagent(id) && <Bot className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
+              {isSubagent(id) &&
+                subagent &&
+                (subagent.info.state === "running" ||
+                  subagent.info.state === "waiting" ||
+                  subagent.info.state === "requires_action" ||
+                  subagent.permissions.length > 0) && (
+                  <SubagentStateIcon
+                    state={subagent.info.state}
+                    stopReason={subagent.info.stop_reason}
+                    hasPermission={subagent.permissions.length > 0}
+                    handedBack={subagent.info.handed_back}
+                    className="size-3"
+                  />
+                )}
+              {record && record.status !== "idle" && record.status !== "closed" && <StatusIcon status={record.status} chat={record.chat} asking={asking} />}
               <span className="truncate">{title}</span>
               {(attention || unread) && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", attention ? "bg-permission" : "bg-foreground")} />}
             </button>

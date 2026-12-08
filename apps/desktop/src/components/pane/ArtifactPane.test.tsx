@@ -34,6 +34,9 @@ describe("ArtifactPane", () => {
     expect(withPlyfoldParam("http://127.0.0.1:4800/")).toBe("http://127.0.0.1:4800/?plyfold=1");
     expect(withPlyfoldParam("http://127.0.0.1:4800/", "ja")).toBe("http://127.0.0.1:4800/?plyfold=1&lang=ja");
     expect(withPlyfoldParam("http://127.0.0.1:4800/", "zh")).toBe("http://127.0.0.1:4800/?plyfold=1&lang=zh-CN");
+    expect(withPlyfoldParam("http://127.0.0.1:4800/", "es")).toBe("http://127.0.0.1:4800/?plyfold=1&lang=es");
+    expect(withPlyfoldParam("http://127.0.0.1:4800/", "pt")).toBe("http://127.0.0.1:4800/?plyfold=1&lang=pt");
+    expect(withPlyfoldParam("http://127.0.0.1:4800/", "fr")).toBe("http://127.0.0.1:4800/?plyfold=1&lang=fr");
     expect(withPlyfoldParam("http://127.0.0.1:4800/a/art_0123456789abc#slide-2", "en")).toBe(
       "http://127.0.0.1:4800/a/art_0123456789abc?plyfold=1&lang=en#slide-2",
     );

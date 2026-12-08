@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use plyfold_acp::schema::{McpServer, McpServerStdio};
-use plyfold_acp::{AcpClient, AcpError, AgentMessage, Direction, FrameSink};
+use plyfold_acp::schema::{McpServer, McpServerStdio, SessionUpdate, StateUpdate, SubagentUpdate};
+use plyfold_acp::{AcpClient, AcpError, AgentMessage, ClientFeatures, Direction, FrameSink, MaybeUndefined};
 use plyfold_profile::{Config, ProfileError, SecretStore};
 use plyfold_store::{EventKind, NewSession, SessionRecord, SessionStatus, Store, StoreError};
 use plyfold_worktree::{Diff, Worktree, WorktreeError, Worktrees};
@@ -26,7 +26,7 @@ pub mod attach;
 pub mod check;
 pub mod compare_summary;
 pub use attach::Attachment;
-pub use elicitation::FormAnswer;
+pub use elicitation::{FormAnswer, FormOutcome};
 mod daily_limits;
 mod elicitation;
 pub mod info;
@@ -51,47 +51,201 @@ pub enum CoreError {
     Acp(#[from] AcpError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("{}", plyfold_i18n::tr!("日次集計の開始時刻を決められません: {}", "Cannot determine the start of the day for usage limits: {}", "无法确定用量上限的每日开始时间：{}", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "日次集計の開始時刻を決められません: {}",
+            "Cannot determine the start of the day for usage limits: {}",
+            "无法确定用量上限的每日开始时间：{}",
+            "No se puede determinar el inicio del día para los límites de uso: {}",
+            "Não é possível determinar o início do dia para os limites de uso: {}",
+            "Impossible de déterminer le début de la journée pour les limites d'utilisation : {}",
+            .0
+        )
+    )]
     DailyUsageTime(#[from] jiff::Error),
     #[error("{0}")]
     DailyLimit(String),
     /// An agent that is downloaded when first needed could not be got ready
     #[error("{0}")]
     Provision(String),
-    #[error("{}", plyfold_i18n::tr!("この質問の受付は終了しました", "This question has closed", "此问题已关闭"))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "この質問の受付は終了しました",
+            "This question has closed",
+            "此问题已关闭",
+            "Esta pregunta se ha cerrado",
+            "Esta pergunta foi encerrada",
+            "Cette question est fermée"
+        )
+    )]
     FormClosed,
-    #[error("{}", plyfold_i18n::tr!("質問にある選択肢を選んでください", "Select an option from the question", "请选择问题中的一个选项"))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "質問にある選択肢を選んでください",
+            "Select an option from the question",
+            "请选择问题中的一个选项",
+            "Selecciona una opción de la pregunta",
+            "Selecione uma opção da pergunta",
+            "Sélectionnez une option de la question"
+        )
+    )]
     InvalidFormChoice,
     #[error(
         "{}",
         plyfold_i18n::tr!(
             "サイドチャットとレビューのモードは変えられません（ワークスペースの編集を防ぐため）",
             "The mode of a side chat or reviewer cannot be changed (it keeps workspace files from being edited)",
-            "侧边对话和审查会话的模式不能更改（以防编辑工作区文件）"
+            "侧边对话和审查会话的模式不能更改（以防编辑工作区文件）",
+            "No se puede cambiar el modo de un chat lateral o revisor (evita que se editen los archivos del espacio de trabajo)",
+            "Não é possível alterar o modo de um chat lateral ou revisor (evita a edição de arquivos do espaço de trabalho)",
+            "Impossible de changer le mode d'un chat latéral ou d'un réviseur (empêche la modification des fichiers de l'espace de travail)"
         )
     )]
     ModeLocked,
-    #[error("{}", plyfold_i18n::tr!("セッション {} のエージェントは動いていません", "The agent for session {} is not running", "会话 {} 的代理未在运行", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "セッション {} のエージェントは動いていません",
+            "The agent for session {} is not running",
+            "会话 {} 的代理未在运行",
+            "El agente de la sesión {} no está en ejecución",
+            "O agente da sessão {} não está em execução",
+            "L'agent de la session {} n'est pas en cours d'exécution",
+            .0
+        )
+    )]
     NotRunning(String),
-    #[error("{}", plyfold_i18n::tr!("セッション {} のエージェントはもう動いています", "The agent for session {} is already running", "会话 {} 的代理已在运行", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "セッション {} のエージェントはもう動いています",
+            "The agent for session {} is already running",
+            "会话 {} 的代理已在运行",
+            "El agente de la sesión {} ya está en ejecución",
+            "O agente da sessão {} já está em execução",
+            "L'agent de la session {} est déjà en cours d'exécution",
+            .0
+        )
+    )]
     AlreadyRunning(String),
-    #[error("{}", plyfold_i18n::tr!("セッション {} はターンの途中です", "Session {} is in the middle of a turn", "会话 {} 的轮次尚未结束", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "セッション {} はターンの途中です",
+            "Session {} is in the middle of a turn",
+            "会话 {} 的轮次尚未结束",
+            "La sesión {} está en medio de un turno",
+            "A sessão {} está no meio de um turno",
+            "La session {} est au milieu d'un tour",
+            .0
+        )
+    )]
     Busy(String),
-    #[error("{}", plyfold_i18n::tr!("権限確認 {} は見つかりません（すでに返事済みか、ターンが終わっています）", "Permission request {} not found (already answered, or the turn has ended)", "找不到权限请求 {}（已答复，或轮次已结束）", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "権限確認 {} は見つかりません（すでに返事済みか、ターンが終わっています）",
+            "Permission request {} not found (already answered, or the turn has ended)",
+            "找不到权限请求 {}（已答复，或轮次已结束）",
+            "No se encontró la solicitud de permiso {} (ya respondida o el turno terminó)",
+            "Solicitação de permissão {} não encontrada (já respondida ou o turno terminou)",
+            "Demande d'autorisation {} introuvable (déjà traitée ou le tour est terminé)",
+            .0
+        )
+    )]
     UnknownPermission(String),
-    #[error("{}", plyfold_i18n::tr!("セッション {} には作業場所がありません", "Session {} has no workspace", "会话 {} 没有工作区", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "このサブエージェントは停止できません",
+            "This subagent does not support cancellation",
+            "此子代理不支持停止",
+            "Este subagente no admite la cancelación",
+            "Este subagente não suporta cancelamento",
+            "Ce sous-agent ne prend pas en charge l'annulation"
+        )
+    )]
+    SubagentCancelUnsupported,
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "セッション {} には作業場所がありません",
+            "Session {} has no workspace",
+            "会话 {} 没有工作区",
+            "La sesión {} no tiene espacio de trabajo",
+            "A sessão {} não tem espaço de trabalho",
+            "La session {} n'a pas d'espace de travail",
+            .0
+        )
+    )]
     NoWorkspace(String),
-    #[error("{}", plyfold_i18n::tr!("比べられる実行が 2 つ以上ありません", "There are not two runs to compare", "没有两个可比较的运行"))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "比べられる実行が 2 つ以上ありません",
+            "There are not two runs to compare",
+            "没有两个可比较的运行",
+            "No hay dos ejecuciones para comparar",
+            "Não há duas execuções para comparar",
+            "Il n'y a pas deux exécutions à comparer"
+        )
+    )]
     NotEnoughRuns,
-    #[error("{}", plyfold_i18n::tr!("このエージェントには {:?} の設定項目がありません", "This agent has no {:?} option", "此代理没有 {:?} 设置项", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "このエージェントには {:?} の設定項目がありません",
+            "This agent has no {:?} option",
+            "此代理没有 {:?} 设置项",
+            "Este agente no tiene la opción {:?}",
+            "Este agente não tem a opção {:?}",
+            "Cet agent n'a pas l'option {:?}",
+            .0
+        )
+    )]
     NoSuchOption(Category),
-    #[error("{}", plyfold_i18n::tr!("添えたものを読めません: {}", "Cannot read the attachment: {}", "无法读取附件：{}", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "添えたものを読めません: {}",
+            "Cannot read the attachment: {}",
+            "无法读取附件：{}",
+            "No se puede leer el archivo adjunto: {}",
+            "Não é possível ler o anexo: {}",
+            "Impossible de lire la pièce jointe : {}",
+            .0
+        )
+    )]
     Attachment(String),
     #[error("{0}")]
     SessionMessage(String),
-    #[error("{}", plyfold_i18n::tr!("このエージェントは分岐に対応していません", "This agent cannot fork a session", "此代理不支持分叉会话"))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "このエージェントは分岐に対応していません",
+            "This agent cannot fork a session",
+            "此代理不支持分叉会话",
+            "Este agente no puede bifurcar una sesión",
+            "Este agente não pode bifurcar uma sessão",
+            "Cet agent ne peut pas bifurquer une session"
+        )
+    )]
     ForkUnsupported,
-    #[error("{}", plyfold_i18n::tr!("セッション {} には引き継げる会話がありません", "Session {} has no conversation to fork", "会话 {} 没有可分叉的对话", .0))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "セッション {} には引き継げる会話がありません",
+            "Session {} has no conversation to fork",
+            "会话 {} 没有可分叉的对话",
+            "La sesión {} no tiene conversación para bifurcar",
+            "A sessão {} não tem conversa para bifurcar",
+            "La session {} n'a pas de conversation à bifurquer",
+            .0
+        )
+    )]
     NoConversation(String),
     #[error(
         "{}",
@@ -99,6 +253,9 @@ pub enum CoreError {
             "セッション {} の作業場所ではエージェントが動いています。止めてから分岐するか、新しい worktree で分岐してください",
             "An agent is running in session {}'s workspace. Stop it and fork again, or fork into a new worktree",
             "会话 {} 的工作区里有代理在运行。请先停止再分叉，或在新 worktree 中分叉",
+            "Hay un agente ejecutándose en el espacio de trabajo de la sesión {}. Detenlo y vuelve a bifurcar, o bifurca en un nuevo worktree",
+            "Há um agente em execução no espaço de trabalho da sessão {}. Pare-o e bifurque novamente, ou bifurque em um novo worktree",
+            "Un agent est en cours d'exécution dans l'espace de travail de la session {}. Arrêtez-le et bifurquez à nouveau, ou bifurquez dans un nouveau worktree",
             .0
         )
     )]
@@ -108,28 +265,74 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "この worktree は別のセッションも使っています。そちらのセッションを消すまで、変更は破棄できません",
             "Another session still uses this worktree, so these changes cannot be discarded yet",
-            "另一个会话仍在使用此 worktree，因此现在不能放弃这些更改"
+            "另一个会话仍在使用此 worktree，因此现在不能放弃这些更改",
+            "Otra sesión todavía usa este worktree, por lo que estos cambios aún no se pueden descartar",
+            "Outra sessão ainda usa este worktree, portanto essas alterações ainda não podem ser descartadas",
+            "Une autre session utilise encore ce worktree, ces modifications ne peuvent donc pas encore être annulées"
         )
     )]
     SharedWorktree,
-    #[error("{}", plyfold_i18n::tr!("このエージェントは会話の一覧に対応していません", "This agent cannot list its conversations", "此代理不支持列出会话"))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "このエージェントは会話の一覧に対応していません",
+            "This agent cannot list its conversations",
+            "此代理不支持列出会话",
+            "Este agente no puede listar sus conversaciones",
+            "Este agente não pode listar suas conversas",
+            "Cet agent ne peut pas lister ses conversations"
+        )
+    )]
     ListUnsupported,
-    #[error("{}", plyfold_i18n::tr!("このエージェントは既存の会話を開けません", "This agent cannot open an existing conversation", "此代理无法打开已有对话"))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "このエージェントは既存の会話を開けません",
+            "This agent cannot open an existing conversation",
+            "此代理无法打开已有对话",
+            "Este agente no puede abrir una conversación existente",
+            "Este agente não pode abrir uma conversa existente",
+            "Cet agent ne peut pas ouvrir une conversation existante"
+        )
+    )]
     CannotResume,
     #[error(
         "{}",
-        plyfold_i18n::tr!("エージェントの側にこの会話の記録がありません", "The agent has no record of this conversation", "代理端没有此对话的记录")
+        plyfold_i18n::tr!(
+            "エージェントの側にこの会話の記録がありません",
+            "The agent has no record of this conversation",
+            "代理端没有此对话的记录",
+            "El agente no tiene registro de esta conversación",
+            "O agente não tem registro desta conversa",
+            "L'agent n'a aucune trace de cette conversation"
+        )
     )]
     ConversationMissing,
-    #[error("{}", plyfold_i18n::tr!("この会話はもう Plyfold にあります", "This conversation is already in Plyfold", "此对话已在 Plyfold 中"))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "この会話はもう Plyfold にあります",
+            "This conversation is already in Plyfold",
+            "此对话已在 Plyfold 中",
+            "Esta conversación ya está en Plyfold",
+            "Esta conversa já está no Plyfold",
+            "Cette conversation est déjà dans Plyfold"
+        )
+    )]
     AlreadyInPlyfold,
     /// Claude Code keeps the conversation running in its background, so a second process cannot take it over
-    #[error("{}", plyfold_i18n::tr!(
-        "この会話は、Claude Code のバックグラウンドで実行中のため引き継げません。`claude attach {0}` で開くか、`claude stop {0}` で止めてから、もう一度試してください",
-        "This conversation is running in Claude Code's background, so it cannot be continued here. Open it with `claude attach {0}` or stop it with `claude stop {0}`, then try again",
-        "此对话正在 Claude Code 的后台运行，无法在此继续。请用 `claude attach {0}` 打开，或用 `claude stop {0}` 停止后再试",
-        .0
-    ))]
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "この会話は、Claude Code のバックグラウンドで実行中のため引き継げません。`claude attach {0}` で開くか、`claude stop {0}` で止めてから、もう一度試してください",
+            "This conversation is running in Claude Code's background, so it cannot be continued here. Open it with `claude attach {0}` or stop it with `claude stop {0}`, then try again",
+            "此对话正在 Claude Code 的后台运行，无法在此继续。请用 `claude attach {0}` 打开，或用 `claude stop {0}` 停止后再试",
+            "Esta conversación se está ejecutando en segundo plano en Claude Code, por lo que no puede continuar aquí. Ábrela con `claude attach {0}` o detenla con `claude stop {0}`, e inténtalo de nuevo",
+            "Esta conversa está em execução em segundo plano no Claude Code, portanto não pode continuar aqui. Abra-a com `claude attach {0}` ou pare-a com `claude stop {0}` e tente novamente",
+            "Cette conversation est en cours d'exécution en arrière-plan dans Claude Code et ne peut donc pas être poursuivie ici. Ouvrez-la avec `claude attach {0}` ou arrêtez-la avec `claude stop {0}`, puis réessayez",
+            .0
+        )
+    )]
     ConversationRunning(String),
 }
 
@@ -184,6 +387,32 @@ pub enum NoticeLevel {
     PullRequest,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentState {
+    Running,
+    Waiting,
+    Idle,
+    RequiresAction,
+    #[default]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SubagentInfo {
+    pub id: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub can_cancel: bool,
+    pub state: SubagentState,
+    pub stop_reason: Option<String>,
+    pub cwd: Option<String>,
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub handed_back: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineEvent {
@@ -199,9 +428,22 @@ pub enum EngineEvent {
         session_id: String,
         update: Value,
     },
+    /// Child subagent metadata or lifecycle state changed
+    SubagentUpdated {
+        session_id: String,
+        subagent: SubagentInfo,
+    },
+    /// A `session/update` emitted by a child subagent (routed O(1) by child session ID)
+    SubagentUpdate {
+        session_id: String,
+        subagent_id: String,
+        update: Value,
+    },
     PermissionRequested {
         session_id: String,
         permission_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent_id: Option<String>,
         title: String,
         tool_call: Value,
         options: Vec<PermissionChoice>,
@@ -209,17 +451,22 @@ pub enum EngineEvent {
     PermissionResolved {
         session_id: String,
         permission_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent_id: Option<String>,
         option_id: Option<String>,
     },
     FormRequested {
         session_id: String,
         form_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
         message: String,
         schema: Value,
     },
     FormResolved {
         session_id: String,
         form_id: String,
+        outcome: FormOutcome,
     },
     TurnEnded {
         session_id: String,
@@ -312,6 +559,8 @@ pub struct StartSession {
 struct Pending {
     /// JSON-RPC request ID
     request_id: Value,
+    /// Child ACP session ID when this permission request originated from a subagent
+    subagent_id: Option<String>,
     /// The option that allows it once (or the first that allows), if the agent offered one
     allow: Option<String>,
     /// The `allow_once` option if `ApprovalMode::Auto` would have allowed this request
@@ -320,10 +569,28 @@ struct Pending {
     kind: Option<String>,
 }
 
+struct SubagentEntry {
+    info: SubagentInfo,
+    /// Latest wire-level child session ID (may include `:generation:<N>` suffix for cancel routing)
+    wire_id: String,
+    /// Active background/monitor async task IDs running inside this subagent
+    active_tasks: HashSet<String>,
+    /// Tool call IDs of `SubagentHandback` calls in flight or completed
+    handback_tool_ids: HashSet<String>,
+}
+
+impl SubagentEntry {
+    fn new(canonical_id: String, wire_id: String) -> Self {
+        Self { info: SubagentInfo { id: canonical_id, ..SubagentInfo::default() }, wire_id, active_tasks: HashSet::new(), handback_tool_ids: HashSet::new() }
+    }
+}
+
 struct Live {
     client: AcpClient,
     antigravity: bool,
     acp_sid: Mutex<String>,
+    /// canonical child ACP session_id → latest subagent state & routing metadata (O(1) routing)
+    subagents: Mutex<HashMap<String, SubagentEntry>>,
     /// permission_id → the request waiting for an answer
     permissions: Mutex<HashMap<String, Pending>>,
     forms: Mutex<HashMap<String, elicitation::PendingForm>>,
@@ -428,6 +695,7 @@ struct Inner {
     perm_seq: AtomicU64,
     form_support: AtomicBool,
     background_task_support: AtomicBool,
+    subagent_support: AtomicBool,
     /// Per reviewed session: what was last reviewed, and a review waiting for the reviewer to finish its turn
     reviews: Mutex<HashMap<String, ReviewState>>,
     /// Send a prompt again when the limit it hit lifts (Settings → Sessions)
@@ -584,6 +852,7 @@ impl Engine {
                 perm_seq: AtomicU64::new(0),
                 form_support: AtomicBool::new(false),
                 background_task_support: AtomicBool::new(false),
+                subagent_support: AtomicBool::new(false),
                 reviews: Mutex::new(HashMap::new()),
                 resume_after_limit: AtomicBool::new(true),
                 resumes: Mutex::new(HashMap::new()),
@@ -600,6 +869,11 @@ impl Engine {
     /// Request lifecycle updates from agents that support the ACP v1 background task extension.
     pub fn enable_background_tasks(&self) {
         self.inner.background_task_support.store(true, Ordering::SeqCst);
+    }
+
+    /// Advertise ACP v1 subagent support so child sessions stream updates and permissions independently.
+    pub fn enable_subagents(&self) {
+        self.inner.subagent_support.store(true, Ordering::SeqCst);
     }
 
     pub fn store(&self) -> &Store {
@@ -684,7 +958,17 @@ impl Engine {
         let cwd = match prepared {
             Ok(c) => c,
             Err(e) => {
-                inner.notice_err(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
+                inner.notice_err(
+                    &rec.id,
+                    plyfold_i18n::tr!(
+                        "作業場所を用意できません: {e}",
+                        "Cannot prepare the workspace: {e}",
+                        "无法准备工作区：{e}",
+                        "No se puede preparar el espacio de trabajo: {e}",
+                        "Não é possível preparar o espaço de trabalho: {e}",
+                        "Impossible de préparer l'espace de travail : {e}"
+                    ),
+                );
                 inner.set_status(&rec.id, SessionStatus::Error);
                 return Err(e);
             }
@@ -717,7 +1001,10 @@ impl Engine {
                 plyfold_i18n::tr!(
                     "このリポジトリの既定のレビュー担当を設定できません: {e}",
                     "Cannot set this repository's default reviewer: {e}",
-                    "无法设置此仓库的默认审阅者：{e}"
+                    "无法设置此仓库的默认审阅者：{e}",
+                    "No se puede establecer el revisor predeterminado de este repositorio: {e}",
+                    "Não é possível definir o revisor padrão deste repositório: {e}",
+                    "Impossible de définir le réviseur par défaut de ce dépôt : {e}"
                 ),
             );
         }
@@ -733,40 +1020,94 @@ impl Engine {
             if !done.is_empty() {
                 inner.notice_ok(
                     id,
-                    plyfold_i18n::tr!("worktree にコピーしました: {}", "Copied into the worktree: {}", "已复制到 worktree：{}", done.join(", ")),
+                    plyfold_i18n::tr!(
+                        "worktree にコピーしました: {}",
+                        "Copied into the worktree: {}",
+                        "已复制到 worktree：{}",
+                        "Copiado en el worktree: {}",
+                        "Copiado para o worktree: {}",
+                        "Copié dans le worktree : {}",
+                        done.join(", ")
+                    ),
                 );
             }
             for p in problems {
-                inner.notice_warn(id, plyfold_i18n::tr!("コピーできませんでした: {p}", "Could not copy: {p}", "无法复制：{p}"));
+                inner.notice_warn(
+                    id,
+                    plyfold_i18n::tr!(
+                        "コピーできませんでした: {p}",
+                        "Could not copy: {p}",
+                        "无法复制：{p}",
+                        "No se pudo copiar: {p}",
+                        "Não foi possível copiar: {p}",
+                        "Impossible de copier : {p}"
+                    ),
+                );
             }
         }
         let script = settings.setup.trim().to_string();
         if script.is_empty() {
             return;
         }
-        inner.notice(id, plyfold_i18n::tr!("準備スクリプトを実行しています", "Running the setup script", "正在运行准备脚本"));
+        inner.notice(
+            id,
+            plyfold_i18n::tr!(
+                "準備スクリプトを実行しています",
+                "Running the setup script",
+                "正在运行准备脚本",
+                "Ejecutando el script de configuración",
+                "Executando o script de configuração",
+                "Exécution du script de configuration"
+            ),
+        );
         let log = inner.data_dir.join("setup-logs").join(format!("{id}.log"));
         let (wt, repo) = (worktree.to_path_buf(), repo.to_path_buf());
         let port = session_port(inner, id).ok().flatten();
         let run = tokio::task::spawn_blocking(move || repos::run_setup(&script, &wt, &repo, port, &log)).await;
         let note = match run {
-            Ok(Ok(r)) if r.ok => {
-                plyfold_i18n::tr!("準備スクリプトが終わりました（{} 秒）", "The setup script finished ({} s)", "准备脚本已完成（{} 秒）", r.elapsed.as_secs())
-            }
+            Ok(Ok(r)) if r.ok => plyfold_i18n::tr!(
+                "準備スクリプトが終わりました（{} 秒）",
+                "The setup script finished ({} s)",
+                "准备脚本已完成（{} 秒）",
+                "El script de configuración terminó ({} s)",
+                "O script de configuração terminou ({} s)",
+                "Le script de configuration s'est terminé ({} s)",
+                r.elapsed.as_secs()
+            ),
             Ok(Ok(r)) if r.timed_out => plyfold_i18n::tr!(
                 "準備スクリプトが 15 分で終わらなかったので止めました。最後の出力:\n{}",
                 "Stopped the setup script after 15 minutes. Last output:\n{}",
                 "准备脚本 15 分钟内未完成，已停止。最后的输出：\n{}",
+                "Se detuvo el script de configuración después de 15 minutos. Última salida:\n{}",
+                "O script de configuração foi interrompido após 15 minutos. Última saída:\n{}",
+                "Le script de configuration a été arrêté après 15 minutes. Dernière sortie :\n{}",
                 r.tail
             ),
             Ok(Ok(r)) => plyfold_i18n::tr!(
                 "準備スクリプトが失敗しました。最後の出力:\n{}",
                 "The setup script failed. Last output:\n{}",
                 "准备脚本失败。最后的输出：\n{}",
+                "El script de configuración falló. Última salida:\n{}",
+                "O script de configuração falhou. Última saída:\n{}",
+                "Le script de configuration a échoué. Dernière sortie :\n{}",
                 r.tail
             ),
-            Ok(Err(e)) => plyfold_i18n::tr!("準備スクリプトを実行できません: {e}", "Cannot run the setup script: {e}", "无法运行准备脚本：{e}"),
-            Err(e) => plyfold_i18n::tr!("準備スクリプトを実行できません: {e}", "Cannot run the setup script: {e}", "无法运行准备脚本：{e}"),
+            Ok(Err(e)) => plyfold_i18n::tr!(
+                "準備スクリプトを実行できません: {e}",
+                "Cannot run the setup script: {e}",
+                "无法运行准备脚本：{e}",
+                "No se puede ejecutar el script de configuración: {e}",
+                "Não é possível executar o script de configuração: {e}",
+                "Impossible d'exécuter le script de configuration : {e}"
+            ),
+            Err(e) => plyfold_i18n::tr!(
+                "準備スクリプトを実行できません: {e}",
+                "Cannot run the setup script: {e}",
+                "无法运行准备脚本：{e}",
+                "No se puede ejecutar el script de configuración: {e}",
+                "Não é possível executar o script de configuração: {e}",
+                "Impossible d'exécuter le script de configuration : {e}"
+            ),
         };
         inner.notice(id, note);
     }
@@ -848,7 +1189,10 @@ impl Engine {
                     plyfold_i18n::tr!(
                         "このエージェントには、操作の前に確認するモードが見つかりませんでした。会話でも、エージェントが確認せずにファイルを編集したりコマンドを実行したりすることがあります",
                         "This agent has no mode Plyfold knows to ask before acting, so even in a conversation it may edit files or run commands without asking",
-                        "未找到此代理在操作前确认的模式，因此即使在对话中，代理也可能不经确认就编辑文件或执行命令"
+                        "未找到此代理在操作前确认的模式，因此即使在对话中，代理也可能不经确认就编辑文件或执行命令",
+                        "Este agente no tiene ningún modo que Plyfold reconozca para preguntar antes de actuar, por lo que incluso en una conversación puede editar archivos o ejecutar comandos sin preguntar",
+                        "Este agente não tem nenhum modo que o Plyfold reconheça para perguntar antes de agir, portanto, mesmo em uma conversa, ele pode editar arquivos ou executar comandos sem perguntar",
+                        "Cet agent ne dispose d'aucun mode reconnu par Plyfold pour demander avant d'agir ; même dans une conversation, il peut donc modifier des fichiers ou exécuter des commandes sans demander"
                     ),
                 );
             }
@@ -908,7 +1252,7 @@ impl Engine {
             }
         }
         let t = src.title.clone();
-        let title = plyfold_i18n::tr!("「{t}」の分岐", "Fork of {t}", "「{t}」的分叉");
+        let title = plyfold_i18n::tr!("「{t}」の分岐", "Fork of {t}", "「{t}」的分叉", "Bifurcación de {t}", "Bifurcação de {t}", "Bifurcation de {t}");
         let rec = inner.store.create_session(NewSession { title, profile: src.profile.clone(), agent: src.agent.clone(), ..Default::default() })?;
         inner.store.copy_transcript(id, &rec.id)?;
 
@@ -927,7 +1271,17 @@ impl Engine {
                     wt.path
                 }
                 Err(e) => {
-                    inner.notice_err(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
+                    inner.notice_err(
+                        &rec.id,
+                        plyfold_i18n::tr!(
+                            "作業場所を用意できません: {e}",
+                            "Cannot prepare the workspace: {e}",
+                            "无法准备工作区：{e}",
+                            "No se puede preparar el espacio de trabajo: {e}",
+                            "Não é possível preparar o espaço de trabalho: {e}",
+                            "Impossible de préparer l'espace de travail : {e}"
+                        ),
+                    );
                     inner.set_status(&rec.id, SessionStatus::Error);
                     inner.emit(EngineEvent::SessionCreated { session: inner.store.get_session(&rec.id)? });
                     return Err(e.into());
@@ -944,10 +1298,20 @@ impl Engine {
             plyfold_i18n::tr!(
                 "新しい worktree で分岐しました（未コミットの変更は含みません）",
                 "Forked into a new worktree (uncommitted changes are not included)",
-                "已在新 worktree 中分叉（不含未提交的更改）"
+                "已在新 worktree 中分叉（不含未提交的更改）",
+                "Bifurcado en un nuevo worktree (los cambios sin confirmar no están incluidos)",
+                "Bifurcado em um novo worktree (alterações não confirmadas não estão incluídas)",
+                "Bifurqué dans un nouveau worktree (les modifications non validées ne sont pas incluses)"
             )
         } else {
-            plyfold_i18n::tr!("同じ作業場所で分岐しました", "Forked in this workspace", "已在同一工作区中分叉")
+            plyfold_i18n::tr!(
+                "同じ作業場所で分岐しました",
+                "Forked in this workspace",
+                "已在同一工作区中分叉",
+                "Bifurcado en este espacio de trabajo",
+                "Bifurcado neste espaço de trabalho",
+                "Bifurqué dans cet espace de travail"
+            )
         };
         inner.notice(&rec.id, note);
         Ok(inner.store.get_session(&rec.id)?)
@@ -961,8 +1325,17 @@ impl Engine {
         let r = self.hand_over_inner(id, profile).await;
         // The UI does not wait on this (the note can take minutes), so a failure is told on the session
         if let Err(e) = &r {
-            self.inner
-                .notice(id, plyfold_i18n::tr!("{profile} に引き継げませんでした: {e}", "Could not hand over to {profile}: {e}", "无法交给 {profile}：{e}"));
+            self.inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "{profile} に引き継げませんでした: {e}",
+                    "Could not hand over to {profile}: {e}",
+                    "无法交给 {profile}：{e}",
+                    "No se pudo transferir a {profile}: {e}",
+                    "Não foi possível transferir para {profile}: {e}",
+                    "Impossible de transférer à {profile} : {e}"
+                ),
+            );
         }
         r
     }
@@ -1012,8 +1385,28 @@ impl Engine {
         self.launch(&rec.id, profile, Path::new(&cwd), Resume::New).await?;
         let diff = self.diff(&rec.id).unwrap_or_default();
         let from = src.profile.clone();
-        inner.notice_ok(&rec.id, plyfold_i18n::tr!("{from} から引き継ぎました", "Taken over from {from}", "已从 {from} 接手"));
-        inner.notice_ok(id, plyfold_i18n::tr!("{profile} に引き継ぎました", "Handed over to {profile}", "已交给 {profile}"));
+        inner.notice_ok(
+            &rec.id,
+            plyfold_i18n::tr!(
+                "{from} から引き継ぎました",
+                "Taken over from {from}",
+                "已从 {from} 接手",
+                "Recibido de {from}",
+                "Assumido de {from}",
+                "Repris de {from}"
+            ),
+        );
+        inner.notice_ok(
+            id,
+            plyfold_i18n::tr!(
+                "{profile} に引き継ぎました",
+                "Handed over to {profile}",
+                "已交给 {profile}",
+                "Transferido a {profile}",
+                "Transferido para {profile}",
+                "Transféré à {profile}"
+            ),
+        );
         self.prompt(&rec.id, &handover_prompt(&self.instructions_of(id), summary.as_deref(), &diff)).await?;
         Ok(inner.store.get_session(&rec.id)?)
     }
@@ -1029,7 +1422,10 @@ impl Engine {
         let ask = plyfold_i18n::tr!(
             "この作業を別のエージェントに引き継ぎます。ファイルは変えずに、引き継ぎのメモを書いてください: 何を頼まれたか、何をしたか、何が残っているか、気をつけること。",
             "This work is being handed over to another agent. Without changing any files, write a handover note: what was asked, what was done, what is left, and anything to watch out for.",
-            "这项工作将交给另一个代理。请不要更改任何文件，写一份交接说明：被要求做什么、已完成什么、还剩什么、需要注意什么。"
+            "这项工作将交给另一个代理。请不要更改任何文件，写一份交接说明：被要求做什么、已完成什么、还剩什么、需要注意什么。",
+            "Este trabajo se va a transferir a otro agente. Sin modificar ningún archivo, escribe una nota de traspaso: qué se pidió, qué se hizo, qué falta y cualquier aspecto a tener en cuenta.",
+            "Este trabalho está sendo transferido para outro agente. Sem alterar nenhum arquivo, escreva uma nota de passagem: o que foi pedido, o que foi feito, o que falta e qualquer ponto de atenção.",
+            "Ce travail est transféré à un autre agent. Sans modifier aucun fichier, rédigez une note de passation : ce qui a été demandé, ce qui a été fait, ce qu'il reste à faire et tout point d'attention."
         );
         self.prompt(&src.id, &ask).await.ok()?;
         let mut text = String::new();
@@ -1080,7 +1476,14 @@ impl Engine {
             }
         }
         // The note asked for by hand_over is not one of the user's instructions
-        out.retain(|t: &String| !t.contains(HANDOVER_MARK_JA) && !t.contains(HANDOVER_MARK_EN) && !t.contains(HANDOVER_MARK_ZH));
+        out.retain(|t: &String| {
+            !t.contains(HANDOVER_MARK_JA)
+                && !t.contains(HANDOVER_MARK_EN)
+                && !t.contains(HANDOVER_MARK_ZH)
+                && !t.contains(HANDOVER_MARK_ES)
+                && !t.contains(HANDOVER_MARK_PT)
+                && !t.contains(HANDOVER_MARK_FR)
+        });
         let skip = out.len().saturating_sub(HANDOVER_INSTRUCTIONS);
         out.split_off(skip)
     }
@@ -1100,7 +1503,7 @@ impl Engine {
         }
         let repo = src.repo_path.clone().ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
         let cwd = src.worktree_path.clone().unwrap_or_else(|| repo.clone());
-        let title = plyfold_i18n::tr!("サイドチャット", "Side chat", "侧边对话");
+        let title = plyfold_i18n::tr!("サイドチャット", "Side chat", "侧边对话", "Chat lateral", "Chat lateral", "Chat latéral");
         let rec = inner.store.create_session(NewSession {
             title,
             profile: src.profile.clone(),
@@ -1229,7 +1632,11 @@ impl Engine {
             return Err(CoreError::AlreadyInPlyfold);
         }
         let agent = inner.config.read().unwrap().profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
-        let title = if title.trim().is_empty() { plyfold_i18n::tr!("（無題）", "(untitled)", "（无标题）") } else { title.to_string() };
+        let title = if title.trim().is_empty() {
+            plyfold_i18n::tr!("（無題）", "(untitled)", "（无标题）", "(sin título)", "(sem título)", "(sans titre)")
+        } else {
+            title.to_string()
+        };
         let rec = inner.store.create_session(NewSession { title, profile: profile.to_string(), agent, ..Default::default() })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         created(&rec);
@@ -1254,7 +1661,17 @@ impl Engine {
                 wt.path
             }
             Err(e) => {
-                inner.notice_err(&rec.id, plyfold_i18n::tr!("作業場所を用意できません: {e}", "Cannot prepare the workspace: {e}", "无法准备工作区：{e}"));
+                inner.notice_err(
+                    &rec.id,
+                    plyfold_i18n::tr!(
+                        "作業場所を用意できません: {e}",
+                        "Cannot prepare the workspace: {e}",
+                        "无法准备工作区：{e}",
+                        "No se puede preparar el espacio de trabajo: {e}",
+                        "Não é possível preparar o espaço de trabalho: {e}",
+                        "Impossible de préparer l'espace de travail : {e}"
+                    ),
+                );
                 inner.set_status(&rec.id, SessionStatus::Error);
                 return Err(e);
             }
@@ -1272,7 +1689,17 @@ impl Engine {
             if let Some(p) = provisioner {
                 let pending = p.pending(&inner.config.read().unwrap(), profile);
                 if let Some(name) = pending {
-                    inner.notice(id, plyfold_i18n::tr!("{name} をダウンロードしています", "Downloading {name}", "正在下载 {name}"));
+                    inner.notice(
+                        id,
+                        plyfold_i18n::tr!(
+                            "{name} をダウンロードしています",
+                            "Downloading {name}",
+                            "正在下载 {name}",
+                            "Descargando {name}",
+                            "Baixando {name}",
+                            "Téléchargement de {name}"
+                        ),
+                    );
                     let _installing = inner.provisioning.lock().await;
                     let still_pending = p.pending(&inner.config.read().unwrap(), profile).is_some();
                     if still_pending {
@@ -1320,8 +1747,11 @@ impl Engine {
             let (client, rx) = AcpClient::connect_with_features(
                 &resolved.spawn,
                 Some(sink),
-                inner.form_support.load(Ordering::SeqCst),
-                inner.background_task_support.load(Ordering::SeqCst),
+                ClientFeatures {
+                    forms: inner.form_support.load(Ordering::SeqCst),
+                    background_tasks: inner.background_task_support.load(Ordering::SeqCst),
+                    subagents: inner.subagent_support.load(Ordering::SeqCst),
+                },
             )
             .await?;
             let info = SessionInfo { supports_steering: client.supports_steering(), ..SessionInfo::default() };
@@ -1330,6 +1760,7 @@ impl Engine {
                     || client.init.agent_info.as_ref().is_some_and(|info| matches!(info.name.as_str(), "antigravity-acp" | "Antigravity ACP Server")),
                 client,
                 acp_sid: Mutex::new(String::new()),
+                subagents: Mutex::new(HashMap::new()),
                 permissions: Mutex::new(HashMap::new()),
                 forms: Mutex::new(HashMap::new()),
                 last_activity: Mutex::new(Instant::now()),
@@ -1431,18 +1862,34 @@ impl Engine {
                                             plyfold_i18n::tr!(
                                                 "この CLI にあった会話を、新しい worktree で開きました（未コミットの変更は含みません）",
                                                 "Opened a conversation this CLI already had, in a new worktree (uncommitted changes are not included)",
-                                                "已在新 worktree 中打开此 CLI 已有的对话（不含未提交的更改）"
+                                                "已在新 worktree 中打开此 CLI 已有的对话（不含未提交的更改）",
+                                                "Se abrió una conversación que este CLI ya tenía, en un nuevo worktree (los cambios sin confirmar no están incluidos)",
+                                                "Aberta uma conversa que esta CLI já tinha, em um novo worktree (alterações não confirmadas não estão incluídas)",
+                                                "Conversation existante de cette CLI ouverte dans un nouveau worktree (les modifications non validées ne sont pas incluses)"
                                             )
                                         } else {
                                             plyfold_i18n::tr!(
                                                 "この CLI にあった会話を、このフォルダのまま開きました",
                                                 "Opened a conversation this CLI already had, in this folder",
-                                                "已在此文件夹中打开此 CLI 已有的对话"
+                                                "已在此文件夹中打开此 CLI 已有的对话",
+                                                "Se abrió una conversación que este CLI ya tenía, en esta carpeta",
+                                                "Aberta uma conversa que esta CLI já tinha, nesta pasta",
+                                                "Conversation existante de cette CLI ouverte dans ce dossier"
                                             )
                                         },
                                     );
                                 } else {
-                                    inner.notice_ok(id, plyfold_i18n::tr!("session/load で開き直しました（履歴はエージェントから再送されます）", "Reopened with session/load (the agent resends the history)", "已通过 session/load 重新打开（历史记录由代理重新发送）"));
+                                    inner.notice_ok(
+                                        id,
+                                        plyfold_i18n::tr!(
+                                            "session/load で開き直しました（履歴はエージェントから再送されます）",
+                                            "Reopened with session/load (the agent resends the history)",
+                                            "已通过 session/load 重新打开（历史记录由代理重新发送）",
+                                            "Reabierto con session/load (el agente reenvía el historial)",
+                                            "Reaberto com session/load (o agente reenvia o histórico)",
+                                            "Rouvert avec session/load (l'agent renvoie l'historique)"
+                                        ),
+                                    );
                                 }
                                 return Ok(old.clone());
                             }
@@ -1459,7 +1906,10 @@ impl Engine {
                                 fallback = Some(plyfold_i18n::tr!(
                                     "エージェントの側にこの会話の記録が見つからないため、新しいセッションを作りました（文脈は引き継がれません。Plyfold の記録は残っています）",
                                     "The agent has no record of this conversation, so a new session was created (context is not carried over; Plyfold keeps its own record)",
-                                    "代理端找不到此对话的记录，因此新建了会话（上下文不会延续。Plyfold 的记录仍会保留）"
+                                    "代理端找不到此对话的记录，因此新建了会话（上下文不会延续。Plyfold 的记录仍会保留）",
+                                    "El agente no tiene registro de esta conversación, por lo que se creó una nueva sesión (el contexto no se conserva; Plyfold mantiene su propio registro)",
+                                    "O agente não tem registro desta conversa, portanto foi criada uma nova sessão (o contexto não é mantido; o Plyfold mantém seu próprio registro)",
+                                    "L'agent n'a aucune trace de cette conversation, une nouvelle session a donc été créée (le contexte n'est pas conservé ; Plyfold conserve son propre historique)"
                                 ));
                             }
                             Err(e) => return Err(e.into()),
@@ -1470,7 +1920,10 @@ impl Engine {
                         fallback = Some(plyfold_i18n::tr!(
                             "このエージェントは開き直しに対応していないため、新しいセッションを作りました（文脈は引き継がれません）",
                             "This agent cannot reopen sessions, so a new session was created (context is not carried over)",
-                            "此代理不支持重新打开会话，因此新建了会话（上下文不会延续）"
+                            "此代理不支持重新打开会话，因此新建了会话（上下文不会延续）",
+                            "Este agente no puede reabrir sesiones, por lo que se creó una nueva sesión (el contexto no se conserva)",
+                            "Este agente não pode reabrir sessões, portanto foi criada uma nova sessão (o contexto não é mantido)",
+                            "Cet agent ne peut pas rouvrir de sessions, une nouvelle session a donc été créée (le contexte n'est pas conservé)"
                         ));
                     }
                 }
@@ -1499,7 +1952,18 @@ impl Engine {
                     let tail = live.client.connection().stderr_tail();
                     live.client.shutdown().await;
                     if !tail.is_empty() {
-                        inner.notice(id, plyfold_i18n::tr!("stderr の最後:\n{}", "Last stderr output:\n{}", "stderr 的最后几行：\n{}", tail.join("\n")));
+                        inner.notice(
+                            id,
+                            plyfold_i18n::tr!(
+                                "stderr の最後:\n{}",
+                                "Last stderr output:\n{}",
+                                "stderr 的最后几行：\n{}",
+                                "Última salida de stderr:\n{}",
+                                "Última saída de stderr:\n{}",
+                                "Dernière sortie stderr :\n{}",
+                                tail.join("\n")
+                            ),
+                        );
                     }
                     return Err(e);
                 }
@@ -1516,7 +1980,17 @@ impl Engine {
                 Ok(())
             }
             Err(e) => {
-                inner.notice_err(id, plyfold_i18n::tr!("エージェントを起動できません: {e}", "Cannot start the agent: {e}", "无法启动代理：{e}"));
+                inner.notice_err(
+                    id,
+                    plyfold_i18n::tr!(
+                        "エージェントを起動できません: {e}",
+                        "Cannot start the agent: {e}",
+                        "无法启动代理：{e}",
+                        "No se puede iniciar el agente: {e}",
+                        "Não é possível iniciar o agente: {e}",
+                        "Impossible de démarrer l'agent : {e}"
+                    ),
+                );
                 inner.set_status(id, SessionStatus::Error);
                 Err(e)
             }
@@ -1633,6 +2107,9 @@ impl Engine {
                     "{} は日次利用上限に達したため、{to} に切り替えて指示を送ります",
                     "{} reached its daily usage limit. Sending the prompt with {to}",
                     "{} 已达到每日用量上限，将使用 {to} 发送指令",
+                    "{} alcanzó su límite diario de uso. Enviando la instrucción con {to}",
+                    "{} atingiu seu limite diário de uso. Enviando a instrução com {to}",
+                    "{} a atteint sa limite d'utilisation quotidienne. Envoi de l'instruction avec {to}",
                     rec.profile
                 ),
             );
@@ -1719,7 +2196,17 @@ impl Engine {
                 }
                 Err(e) => {
                     finish_turn(&inner, &id, &live, &Value::Null);
-                    inner.notice_err(&id, plyfold_i18n::tr!("ターンがエラーで終わりました: {e}", "The turn ended with an error: {e}", "轮次因错误而结束：{e}"));
+                    inner.notice_err(
+                        &id,
+                        plyfold_i18n::tr!(
+                            "ターンがエラーで終わりました: {e}",
+                            "The turn ended with an error: {e}",
+                            "轮次因错误而结束：{e}",
+                            "El turno terminó con un error: {e}",
+                            "O turno terminou com um erro: {e}",
+                            "Le tour s'est terminé par une erreur : {e}"
+                        ),
+                    );
                     inner.emit(EngineEvent::TurnEnded { session_id: id.clone(), stop_reason: None, error: Some(e.to_string()), limited });
                 }
             }
@@ -1760,7 +2247,17 @@ impl Engine {
             return;
         };
         if let Err(e) = self.review(&main, instruction, false).await {
-            self.inner.notice(&main, plyfold_i18n::tr!("レビューを始められませんでした: {e}", "Could not start the review: {e}", "无法开始审查：{e}"));
+            self.inner.notice(
+                &main,
+                plyfold_i18n::tr!(
+                    "レビューを始められませんでした: {e}",
+                    "Could not start the review: {e}",
+                    "无法开始审查：{e}",
+                    "No se pudo iniciar la revisión: {e}",
+                    "Não foi possível iniciar a revisão: {e}",
+                    "Impossible de démarrer la révision : {e}"
+                ),
+            );
         }
     }
 
@@ -1853,7 +2350,8 @@ impl Engine {
             return Ok(None);
         }
         let rules = candidate.repo_path.as_deref().map(|r| self.inner.repos.get(r).review).unwrap_or_default();
-        let title = plyfold_i18n::tr!("候補のレビュー", "Candidate review", "候选审查");
+        let title =
+            plyfold_i18n::tr!("候補のレビュー", "Candidate review", "候选审查", "Revisión del candidato", "Revisão do candidato", "Révision du candidat");
         let review = self.start_chat_session(profile, &title, true, Some(id), |_| {}).await?;
         self.prompt(&review.id, &review_prompt(&diff, instruction.as_deref(), Some(&rules), true)).await?;
         Ok(Some(review.id))
@@ -1896,7 +2394,7 @@ impl Engine {
 
         let agent = inner.config.read().unwrap().profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
         let first = members[0].title.clone();
-        let title = plyfold_i18n::tr!("判定: {first}", "Verdict: {first}", "判定：{first}");
+        let title = plyfold_i18n::tr!("判定: {first}", "Verdict: {first}", "判定：{first}", "Veredicto: {first}", "Veredicto: {first}", "Verdict : {first}");
         let rec = inner.store.create_session(NewSession { title, profile: profile.to_string(), agent, repo_path: Some(repo.clone()), ..Default::default() })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         self.launch(&rec.id, profile, Path::new(&repo), Resume::New).await?;
@@ -1913,7 +2411,7 @@ impl Engine {
         let cwd = rec.worktree_path.clone().or(rec.repo_path.clone()).ok_or_else(|| CoreError::NoWorkspace(rec.id.clone()))?;
         let agent = inner.config.read().unwrap().profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
         let r = inner.store.create_session(NewSession {
-            title: plyfold_i18n::tr!("レビュー", "Review", "审查"),
+            title: plyfold_i18n::tr!("レビュー", "Review", "审查", "Revisión", "Revisão", "Révision"),
             profile: profile.to_string(),
             agent,
             repo_path: rec.repo_path.clone(),
@@ -1962,6 +2460,9 @@ impl Engine {
                 "{} のキーが上限に達したので、{to} に切り替えて同じ指示を送り直します",
                 "{}'s key hit its limit, so the session continues with {to} and sends the prompt again",
                 "{} 的密钥已达到上限，因此切换到 {to} 并重新发送同一指令",
+                "La clave de {} alcanzó su límite, por lo que la sesión continúa con {to} y vuelve a enviar la instrucción",
+                "A chave de {} atingiu o limite, portanto a sessão continua com {to} e envia a instrução novamente",
+                "La clé de {} a atteint sa limite ; la session continue donc avec {to} et renvoie l'instruction",
                 rec.profile
             ),
         );
@@ -1973,7 +2474,17 @@ impl Engine {
         match result {
             Ok(()) => true,
             Err(e) => {
-                inner.notice(id, plyfold_i18n::tr!("{to} に切り替えられませんでした: {e}", "Could not continue with {to}: {e}", "无法切换到 {to}：{e}"));
+                inner.notice(
+                    id,
+                    plyfold_i18n::tr!(
+                        "{to} に切り替えられませんでした: {e}",
+                        "Could not continue with {to}: {e}",
+                        "无法切换到 {to}：{e}",
+                        "No se pudo continuar con {to}: {e}",
+                        "Não foi possível continuar com {to}: {e}",
+                        "Impossible de continuer avec {to} : {e}"
+                    ),
+                );
                 false
             }
         }
@@ -1999,7 +2510,10 @@ impl Engine {
                     plyfold_i18n::tr!(
                         "片方のプロファイルが通常の設定を使うため、会話のファイルを写せません。エージェントが会話を開けないときは、新しい会話で続けます",
                         "One of the profiles uses the usual config, so the conversation's files cannot be copied; if the agent cannot open the conversation, it continues in a new one",
-                        "其中一个配置使用常规设置，因此无法复制对话文件；如果代理无法打开该对话，将在新对话中继续"
+                        "其中一个配置使用常规设置，因此无法复制对话文件；如果代理无法打开该对话，将在新对话中继续",
+                        "Uno de los perfiles usa la configuración habitual, por lo que no se pueden copiar los archivos de la conversación; si el agente no puede abrir la conversación, continuará en una nueva",
+                        "Um dos perfis usa a configuração habitual, portanto os arquivos da conversa não podem ser copiados; se o agente não conseguir abrir a conversa, ele continuará em uma nova",
+                        "L'un des profils utilise la configuration habituelle, les fichiers de la conversation ne peuvent donc pas être copiés ; si l'agent ne peut pas ouvrir la conversation, il poursuit dans une nouvelle"
                     ),
                 ),
             }
@@ -2048,7 +2562,10 @@ impl Engine {
                     plyfold_i18n::tr!(
                         "同じ指示が利用上限に {MAX_RESUMES} 回続けて当たったので、自動での再開をやめました",
                         "The same prompt hit a limit {MAX_RESUMES} times in a row, so it is no longer resumed by itself",
-                        "同一指令连续 {MAX_RESUMES} 次遇到用量上限，已停止自动继续"
+                        "同一指令连续 {MAX_RESUMES} 次遇到用量上限，已停止自动继续",
+                        "La misma instrucción alcanzó un límite {MAX_RESUMES} veces seguidas, por lo que ya no se reanudará automáticamente",
+                        "A mesma instrução atingiu um limite {MAX_RESUMES} vezes seguidas, portanto não será mais retomada automaticamente",
+                        "La même instruction a atteint une limite {MAX_RESUMES} fois de suite ; elle ne sera donc plus reprise automatiquement"
                     ),
                 );
                 return;
@@ -2063,13 +2580,19 @@ impl Engine {
                 plyfold_i18n::tr!(
                     "利用上限に達しました。{when} に上限が解けるので、同じキーで自動で再開します",
                     "Hit a usage limit. It lifts at {when}, when the session resumes with the same key",
-                    "已达到用量上限。上限将于 {when} 解除，届时会用同一密钥自动继续"
+                    "已达到用量上限。上限将于 {when} 解除，届时会用同一密钥自动继续",
+                    "Se alcanzó un límite de uso. Se levantará a las {when}, momento en que la sesión se reanudará con la misma clave",
+                    "Limite de uso atingido. Ele será liberado em {when}, quando a sessão será retomada com a mesma chave",
+                    "Limite d'utilisation atteinte. Elle sera levée à {when}, moment auquel la session reprendra avec la même clé"
                 )
             } else {
                 plyfold_i18n::tr!(
                     "利用上限に達しました。解ける時刻がわからないので、{when} に同じキーで試します",
                     "Hit a usage limit. When it lifts is not known, so the session tries again with the same key at {when}",
-                    "已达到用量上限。不知道何时解除，将于 {when} 用同一密钥重试"
+                    "已达到用量上限。不知道何时解除，将于 {when} 用同一密钥重试",
+                    "Se alcanzó un límite de uso. No se sabe cuándo se levantará, por lo que la sesión volverá a intentarlo con la misma clave a las {when}",
+                    "Limite de uso atingido. Não se sabe quando será liberado, portanto a sessão tentará novamente com a mesma chave em {when}",
+                    "Limite d'utilisation atteinte. L'heure de levée est inconnue ; la session réessaiera donc avec la même clé à {when}"
                 )
             },
         );
@@ -2114,18 +2637,41 @@ impl Engine {
             if inner.live(id)?.in_turn.load(Ordering::SeqCst) {
                 return Err(CoreError::Busy(id.into()));
             }
-            inner.notice_ok(id, plyfold_i18n::tr!("利用上限が解けたので、再開します", "The limit has lifted; resuming", "上限已解除，正在继续"));
+            inner.notice_ok(
+                id,
+                plyfold_i18n::tr!(
+                    "利用上限が解けたので、再開します",
+                    "The limit has lifted; resuming",
+                    "上限已解除，正在继续",
+                    "El límite se ha levantado; reanudando",
+                    "O limite foi liberado; retomando",
+                    "La limite a été levée ; reprise en cours"
+                ),
+            );
             let again = plyfold_i18n::tr!(
                 "利用上限が解けたので、上限で止まった指示を続けてください。止まったときの指示:\n{text}",
                 "The usage limit has lifted. Carry on with the instruction that stopped at the limit:\n{text}",
-                "用量上限已解除。请继续执行因上限而停止的指令：\n{text}"
+                "用量上限已解除。请继续执行因上限而停止的指令：\n{text}",
+                "El límite de uso se ha levantado. Continúa con la instrucción que se detuvo por el límite:\n{text}",
+                "O limite de uso foi liberado. Continue com a instrução que parou no limite:\n{text}",
+                "La limite d'utilisation a été levée. Poursuivez l'instruction qui s'est arrêtée à cause de la limite :\n{text}"
             );
             self.start_checked_turn(id, &again, &attachments, Vec::new(), starting, false).await
         }
         .await;
         if let Err(e) = result {
             inner.resumes.lock().unwrap().remove(id);
-            inner.notice_err(id, plyfold_i18n::tr!("自動で再開できませんでした: {e}", "Could not resume by itself: {e}", "无法自动继续：{e}"));
+            inner.notice_err(
+                id,
+                plyfold_i18n::tr!(
+                    "自動で再開できませんでした: {e}",
+                    "Could not resume by itself: {e}",
+                    "无法自动继续：{e}",
+                    "No se pudo reanudar automáticamente: {e}",
+                    "Não foi possível retomar automaticamente: {e}",
+                    "Impossible de reprendre automatiquement : {e}"
+                ),
+            );
         }
     }
 
@@ -2145,7 +2691,17 @@ impl Engine {
     pub fn cancel_resume(&self, id: &str) -> bool {
         let dropped = self.drop_resume(id);
         if dropped {
-            self.inner.notice(id, plyfold_i18n::tr!("自動の再開を取り消しました", "The automatic resume was cancelled", "已取消自动继续"));
+            self.inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "自動の再開を取り消しました",
+                    "The automatic resume was cancelled",
+                    "已取消自动继续",
+                    "Se canceló la reanudación automática",
+                    "A retomada automática foi cancelada",
+                    "La reprise automatique a été annulée"
+                ),
+            );
         }
         dropped
     }
@@ -2181,21 +2737,48 @@ impl Engine {
         let pending: Vec<(String, Pending)> = live.permissions.lock().unwrap().drain().collect();
         for (pid, p) in pending {
             live.client.respond_permission(p.request_id, None).await?;
-            self.inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, option_id: None });
+            self.inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id: None });
         }
         live.client.cancel(&live.sid()).await?;
+        Ok(())
+    }
+
+    /// Cancel a single child subagent's current work (requires `capabilities.cancel` on that child).
+    pub async fn cancel_subagent(&self, id: &str, subagent_id: &str) -> Result<(), CoreError> {
+        let live = self.inner.live(id)?;
+        let canonical = canonical_subagent_id(subagent_id);
+        let wire_id = {
+            let subs = live.subagents.lock().unwrap();
+            match subs.get(canonical) {
+                Some(entry) if entry.info.can_cancel => entry.wire_id.clone(),
+                _ => return Err(CoreError::SubagentCancelUnsupported),
+            }
+        };
+        let pending: Vec<(String, Pending)> = {
+            let mut map = live.permissions.lock().unwrap();
+            let ids: Vec<String> = map.iter().filter(|(_, p)| p.subagent_id.as_deref() == Some(canonical)).map(|(k, _)| k.clone()).collect();
+            ids.into_iter().filter_map(|k| map.remove(&k).map(|p| (k, p))).collect()
+        };
+        for (pid, p) in pending {
+            live.client.respond_permission(p.request_id, None).await?;
+            self.inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id: None });
+        }
+        live.client.cancel(&wire_id).await?;
+        live.touch();
+        elicitation::continue_if_ready(&self.inner, id, &live);
         Ok(())
     }
 
     /// An option_id of None is treated as a cancel
     pub async fn respond_permission(&self, id: &str, permission_id: &str, option_id: Option<&str>) -> Result<(), CoreError> {
         let live = self.inner.live(id)?;
-        let request_id = live.permissions.lock().unwrap().remove(permission_id).ok_or_else(|| CoreError::UnknownPermission(permission_id.into()))?.request_id;
-        live.client.respond_permission(request_id, option_id).await?;
+        let pending = live.permissions.lock().unwrap().remove(permission_id).ok_or_else(|| CoreError::UnknownPermission(permission_id.into()))?;
+        live.client.respond_permission(pending.request_id, option_id).await?;
         live.touch();
         self.inner.emit(EngineEvent::PermissionResolved {
             session_id: id.into(),
             permission_id: permission_id.into(),
+            subagent_id: pending.subagent_id,
             option_id: option_id.map(str::to_string),
         });
         elicitation::continue_if_ready(&self.inner, id, &live);
@@ -2232,6 +2815,7 @@ impl Engine {
                     self.inner.emit(EngineEvent::PermissionResolved {
                         session_id: id.into(),
                         permission_id: pid.clone(),
+                        subagent_id: p.subagent_id.clone(),
                         option_id: p.auto_allow_once.clone(),
                     });
                 }
@@ -2242,6 +2826,9 @@ impl Engine {
                         "自動許可へ切り替えたので、確認待ちだった {} 件を許可しました",
                         "Allowed {} waiting permission request(s), since approval mode is now Auto",
                         "已切换为自动许可，因此允许了 {} 个等待中的权限请求",
+                        "Se permitieron {} solicitud(es) de permiso en espera, ya que el modo de aprobación ahora es Auto",
+                        "Permitida(s) {} solicitação(ões) de permissão pendente(s), pois o modo de aprovação agora é Auto",
+                        "{} demande(s) d'autorisation en attente autorisée(s), le mode d'approbation étant désormais Auto",
                         allowed.len()
                     ),
                 );
@@ -2298,7 +2885,12 @@ impl Engine {
         }
         for (pid, p) in &allowed {
             live.client.respond_permission(p.request_id.clone(), p.allow.as_deref()).await?;
-            self.inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid.clone(), option_id: p.allow.clone() });
+            self.inner.emit(EngineEvent::PermissionResolved {
+                session_id: id.into(),
+                permission_id: pid.clone(),
+                subagent_id: p.subagent_id.clone(),
+                option_id: p.allow.clone(),
+            });
         }
         live.touch();
         self.inner.notice(
@@ -2307,6 +2899,9 @@ impl Engine {
                 "モードを切り替えたので、確認待ちだった {} 件を許可しました",
                 "Allowed {} waiting permission request(s), since the new mode does not ask",
                 "已切换模式，因此允许了 {} 个等待中的权限请求",
+                "Se permitieron {} solicitud(es) de permiso en espera, ya que el nuevo modo no pregunta",
+                "Permitida(s) {} solicitação(ões) de permissão pendente(s), pois o novo modo não pergunta",
+                "{} demande(s) d'autorisation en attente autorisée(s), le nouveau mode ne demandant pas confirmation",
                 allowed.len()
             ),
         );
@@ -2425,7 +3020,10 @@ impl Engine {
                 let note = plyfold_i18n::tr!(
                     "同じ worktree のセッションを消しました。このセッションが使っているので、worktree とブランチは保持しています",
                     "A session that shared this worktree was deleted. The worktree and branch were kept, because this session still uses them",
-                    "已删除一个共用此 worktree 的会话。此会话仍在使用，因此保留了 worktree 和分支"
+                    "已删除一个共用此 worktree 的会话。此会话仍在使用，因此保留了 worktree 和分支",
+                    "Se eliminó una sesión que compartía este worktree. El worktree y la rama se conservaron porque esta sesión aún los usa",
+                    "Uma sessão que compartilhava este worktree foi excluída. O worktree e a branch foram mantidos porque esta sessão ainda os usa",
+                    "Une session qui partageait ce worktree a été supprimée. Le worktree et la branche ont été conservés car cette session les utilise encore"
                 );
                 for other in &others {
                     self.inner.notice(other, note.clone());
@@ -2480,7 +3078,10 @@ impl Engine {
             return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
                 "worktree {wt} のフォルダがありませんが、git にはまだ登録されています。元のリポジトリで続けるなら、リポジトリで git worktree prune を実行してから開き直してください",
                 "The folder of the worktree {wt} is gone, but git still lists it. To continue in the original repository, run git worktree prune in it and open the session again",
-                "worktree {wt} 的文件夹不存在，但 git 中仍有登记。若要在原仓库中继续，请在仓库中运行 git worktree prune 后重新打开会话"
+                "worktree {wt} 的文件夹不存在，但 git 中仍有登记。若要在原仓库中继续，请在仓库中运行 git worktree prune 后重新打开会话",
+                "La carpeta del worktree {wt} ya no existe, pero git todavía la registra. Para continuar en el repositorio original, ejecuta git worktree prune en él y vuelve a abrir la sesión",
+                "A pasta do worktree {wt} desapareceu, mas o git ainda a lista. Para continuar no repositório original, execute git worktree prune nele e abra a sessão novamente",
+                "Le dossier du worktree {wt} n'existe plus, mais git le référence toujours. Pour continuer dans le dépôt d'origine, exécutez git worktree prune dedans puis rouvrez la session"
             ))
             .into());
         }
@@ -2490,7 +3091,10 @@ impl Engine {
             plyfold_i18n::tr!(
                 "worktree {wt} が見つからないので、元のリポジトリで続けます",
                 "The worktree {wt} is gone, so this session continues in the original repository",
-                "找不到 worktree {wt}，此会话将在原仓库中继续"
+                "找不到 worktree {wt}，此会话将在原仓库中继续",
+                "El worktree {wt} ya no existe, por lo que esta sesión continúa en el repositorio original",
+                "O worktree {wt} desapareceu, portanto esta sessão continua no repositório original",
+                "Le worktree {wt} n'existe plus ; cette session continue donc dans le dépôt d'origine"
             ),
         );
         let rec = self.inner.store.get_session(id)?;
@@ -2530,13 +3134,16 @@ impl Engine {
             return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
                 "同じ比較内から、同じコミットを起点にした別々の候補を選んでください",
                 "Choose different candidates in the same comparison that started from the same commit",
-                "请选择同一比较中从同一提交开始的不同候选"
+                "请选择同一比较中从同一提交开始的不同候选",
+                "Elige distintos candidatos de la misma comparación que hayan partido del mismo commit",
+                "Escolha candidatos diferentes na mesma comparação que começaram a partir do mesmo commit",
+                "Choisissez des candidats différents d'une même comparaison ayant démarré à partir du même commit"
             ))
             .into());
         }
         let inner = &self.inner;
         let rec = inner.store.create_session(NewSession {
-            title: plyfold_i18n::tr!("組み合わせた候補", "Combined candidate", "组合候选"),
+            title: plyfold_i18n::tr!("組み合わせた候補", "Combined candidate", "组合候选", "Candidato combinado", "Candidato combinado", "Candidat combiné"),
             profile: base.profile,
             agent: base.agent,
             ..Default::default()
@@ -2567,7 +3174,10 @@ impl Engine {
                     return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
                         "{error}\n一時 worktree {path} を削除できませんでした: {cleanup}",
                         "{error}\nCould not remove the temporary worktree {path}: {cleanup}",
-                        "{error}\n无法移除临时 worktree {path}：{cleanup}"
+                        "{error}\n无法移除临时 worktree {path}：{cleanup}",
+                        "{error}\nNo se pudo eliminar el worktree temporal {path}: {cleanup}",
+                        "{error}\nNão foi possível remover o worktree temporário {path}: {cleanup}",
+                        "{error}\nImpossible de supprimer le worktree temporaire {path} : {cleanup}"
                     ))
                     .into());
                 }
@@ -2669,7 +3279,18 @@ impl Engine {
     pub fn git_push(&self, id: &str) -> Result<String, CoreError> {
         let (dir, _) = self.git_dir(id)?;
         let upstream = plyfold_worktree::remote::push(&dir)?;
-        self.inner.notice_at(NoticeLevel::Push, id, plyfold_i18n::tr!("{upstream} に push しました", "Pushed to {upstream}", "已推送到 {upstream}"));
+        self.inner.notice_at(
+            NoticeLevel::Push,
+            id,
+            plyfold_i18n::tr!(
+                "{upstream} に push しました",
+                "Pushed to {upstream}",
+                "已推送到 {upstream}",
+                "Se hizo push a {upstream}",
+                "Push feito para {upstream}",
+                "Push effectué vers {upstream}"
+            ),
+        );
         Ok(upstream)
     }
 
@@ -2684,7 +3305,14 @@ impl Engine {
         self.inner.notice_at(
             NoticeLevel::Pull,
             id,
-            plyfold_i18n::tr!("リモートの新しいコミットを pull しました", "Pulled the new commits from the remote", "已拉取远程的新提交"),
+            plyfold_i18n::tr!(
+                "リモートの新しいコミットを pull しました",
+                "Pulled the new commits from the remote",
+                "已拉取远程的新提交",
+                "Se hizo pull de los nuevos commits del remoto",
+                "Pull feito dos novos commits do remoto",
+                "Pull des nouveaux commits depuis le dépôt distant effectué"
+            ),
         );
         Ok(())
     }
@@ -2707,7 +3335,15 @@ impl Engine {
         self.inner.notice_at(
             NoticeLevel::Commit,
             id,
-            plyfold_i18n::tr!("コミットしました: {hash} {}", "Committed: {hash} {}", "已提交：{hash} {}", message.lines().next().unwrap_or("")),
+            plyfold_i18n::tr!(
+                "コミットしました: {hash} {}",
+                "Committed: {hash} {}",
+                "已提交：{hash} {}",
+                "Commit realizado: {hash} {}",
+                "Commit feito: {hash} {}",
+                "Commit effectué : {hash} {}",
+                message.lines().next().unwrap_or("")
+            ),
         );
         Ok(hash)
     }
@@ -2719,7 +3355,15 @@ impl Engine {
         self.inner.notice_at(
             NoticeLevel::Merge,
             id,
-            plyfold_i18n::tr!("{} を {target} にマージしました", "Merged {} into {target}", "已将 {} 合并到 {target}", wt.branch),
+            plyfold_i18n::tr!(
+                "{} を {target} にマージしました",
+                "Merged {} into {target}",
+                "已将 {} 合并到 {target}",
+                "Se fusionó {} en {target}",
+                "Mesclado {} em {target}",
+                "Fusion de {} dans {target} effectuée",
+                wt.branch
+            ),
         );
         Ok(target)
     }
@@ -2729,7 +3373,18 @@ impl Engine {
         let wt = self.idle_worktree(id)?;
         let title = self.inner.store.get_session(id)?.title;
         let url = plyfold_worktree::ops::create_pr(&wt, &title)?;
-        self.inner.notice_at(NoticeLevel::PullRequest, id, plyfold_i18n::tr!("PR を作りました: {url}", "Created a PR: {url}", "已创建 PR：{url}"));
+        self.inner.notice_at(
+            NoticeLevel::PullRequest,
+            id,
+            plyfold_i18n::tr!(
+                "PR を作りました: {url}",
+                "Created a PR: {url}",
+                "已创建 PR：{url}",
+                "Se creó un PR: {url}",
+                "PR criado: {url}",
+                "PR créée : {url}"
+            ),
+        );
         Ok(url)
     }
 
@@ -2752,7 +3407,10 @@ impl Engine {
                 plyfold_i18n::tr!(
                     "別のセッションが同じ worktree を使っているので、worktree とブランチは保持しました",
                     "Kept the worktree and branch, because another session still uses them",
-                    "另一个会话仍在使用同一 worktree，因此保留了 worktree 和分支"
+                    "另一个会话仍在使用同一 worktree，因此保留了 worktree 和分支",
+                    "Se conservaron el worktree y la rama porque otra sesión aún los usa",
+                    "O worktree e a branch foram mantidos porque outra sessão ainda os usa",
+                    "Le worktree et la branche ont été conservés car une autre session les utilise encore"
                 ),
             );
             return Ok(false);
@@ -2761,7 +3419,15 @@ impl Engine {
         self.inner.store.set_workspace(id, rec.repo_path.as_deref(), None, None, None)?;
         self.inner.notice(
             id,
-            plyfold_i18n::tr!("worktree とブランチ {} を削除しました", "Removed the worktree and branch {}", "已清理 worktree 和分支 {}", wt.branch),
+            plyfold_i18n::tr!(
+                "worktree とブランチ {} を削除しました",
+                "Removed the worktree and branch {}",
+                "已清理 worktree 和分支 {}",
+                "Se eliminaron el worktree y la rama {}",
+                "Worktree e branch {} removidos",
+                "Worktree et branche {} supprimés",
+                wt.branch
+            ),
         );
         Ok(true)
     }
@@ -2787,6 +3453,9 @@ impl Engine {
                 "変更を破棄して、{} に戻しました",
                 "Discarded the changes and reset to {}",
                 "已放弃更改，并恢复到 {}",
+                "Se descartaron los cambios y se restableció a {}",
+                "Alterações descartadas e redefinido para {}",
+                "Modifications annulées et réinitialisation à {}",
                 &wt.base[..wt.base.len().min(7)]
             ),
         );
@@ -2890,8 +3559,24 @@ fn self_chat_dir(inner: &Inner, id: &str) -> PathBuf {
     inner.data_dir.join("chats").join(id)
 }
 
+/// Where session artifact workspaces live. Open Artifact refuses artifact roots inside its own home, so this sits beside it.
+pub fn artifact_workspaces_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("open-artifact-workspaces")
+}
+
+/// Where earlier versions kept them, inside Open Artifact's home. Existing artifacts still point here.
+pub fn legacy_artifact_workspaces_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("open-artifact").join("workspaces")
+}
+
+/// A session's artifact workspace: the old location if it already exists there, otherwise the current one.
+pub fn artifact_workspace(data_dir: &Path, id: &str) -> PathBuf {
+    let legacy = legacy_artifact_workspaces_root(data_dir).join(id);
+    if legacy.is_dir() { legacy } else { artifact_workspaces_root(data_dir).join(id) }
+}
+
 fn self_artifact_dir(inner: &Inner, id: &str) -> PathBuf {
-    inner.data_dir.join("open-artifact").join("workspaces").join(id)
+    artifact_workspace(&inner.data_dir, id)
 }
 
 /// Whether a permission request invokes Plyfold's bundled Open Artifact MCP server.
@@ -3059,16 +3744,281 @@ async fn pump(inner: Arc<Inner>, id: String, live: Arc<Live>, mut rx: mpsc::Unbo
     }
 }
 
+/// Strip trailing `:generation:<digits>` suffix used by `claude-agent-acp` AIR mode when resuming a child subagent.
+fn canonical_subagent_id(id: &str) -> &str {
+    if let Some((base, suffix)) = id.rsplit_once(":generation:")
+        && !base.is_empty()
+        && !suffix.is_empty()
+        && suffix.bytes().all(|b| b.is_ascii_digit())
+    {
+        return base;
+    }
+    id
+}
+
+fn is_task_notification(text: &str) -> bool {
+    text.trim_start().starts_with("<task-notification>")
+}
+
+fn is_handback_tool(update: &Value) -> bool {
+    update["_meta"]["claudeCode"]["toolName"].as_str() == Some("SubagentHandback")
+        || update["name"].as_str() == Some("SubagentHandback")
+        || update["title"].as_str() == Some("SubagentHandback")
+}
+
+fn apply_subagent_update(entry: &mut SubagentEntry, sub: &SubagentUpdate, raw_update: &Value) {
+    let info = &mut entry.info;
+    match &sub.title {
+        MaybeUndefined::Value(t) => info.title = Some(t.clone()),
+        MaybeUndefined::Null => info.title = None,
+        MaybeUndefined::Undefined => {}
+    }
+    match &sub.description {
+        MaybeUndefined::Value(d) => info.description = Some(d.clone()),
+        MaybeUndefined::Null => info.description = None,
+        MaybeUndefined::Undefined => {}
+    }
+    match &sub.capabilities {
+        MaybeUndefined::Value(caps) => info.can_cancel = caps.cancel.is_some(),
+        MaybeUndefined::Null => info.can_cancel = false,
+        MaybeUndefined::Undefined => {}
+    }
+    match &sub.state {
+        MaybeUndefined::Value(state) => match state {
+            StateUpdate::Running(_) => {
+                info.state = SubagentState::Running;
+                info.stop_reason = None;
+            }
+            StateUpdate::Idle(_) => {
+                let stop_reason = raw_update["state"]["stopReason"].as_str().map(str::to_string);
+                let normal_end = matches!(stop_reason.as_deref(), None | Some("end_turn"));
+                if normal_end && !entry.active_tasks.is_empty() && !info.handed_back {
+                    info.state = SubagentState::Waiting;
+                    info.stop_reason = None;
+                } else {
+                    info.state = SubagentState::Idle;
+                    info.stop_reason = stop_reason;
+                }
+            }
+            StateUpdate::RequiresAction(_) => {
+                info.state = SubagentState::RequiresAction;
+                info.stop_reason = None;
+            }
+            _ => {
+                info.state = SubagentState::Unknown;
+                info.stop_reason = None;
+            }
+        },
+        MaybeUndefined::Null => {
+            info.state = SubagentState::Unknown;
+            info.stop_reason = None;
+        }
+        MaybeUndefined::Undefined => {}
+    }
+    match &sub.cwd {
+        MaybeUndefined::Value(cwd) => info.cwd = Some(cwd.display().to_string()),
+        MaybeUndefined::Null => info.cwd = None,
+        MaybeUndefined::Undefined => {}
+    }
+}
+
+fn apply_subagent_spawned(entry: &mut SubagentEntry, raw_child_id: &str, update: &Value) {
+    let is_gen = canonical_subagent_id(raw_child_id) != raw_child_id;
+    entry.wire_id = raw_child_id.to_string();
+    let info = &mut entry.info;
+    if let Some(name) = update["name"].as_str().map(str::trim).filter(|s| !s.is_empty())
+        && (!is_gen || info.title.is_none())
+    {
+        info.title = Some(name.to_string());
+    }
+    if let Some(task) = update["task"].as_str().map(str::trim).filter(|s| !s.is_empty() && !is_task_notification(s))
+        && (!is_gen || info.description.is_none())
+    {
+        info.description = Some(task.to_string());
+    }
+    if let Some(caps) = update.get("capabilities").and_then(Value::as_object) {
+        info.can_cancel = caps.get("cancel").is_some_and(|v| !v.is_null());
+    }
+    info.state = SubagentState::Running;
+    info.stop_reason = None;
+}
+
+fn apply_subagent_state_update(entry: &mut SubagentEntry, update: &Value) -> bool {
+    let Some(state) = update["state"].as_str() else { return false };
+    let info = &mut entry.info;
+    match state {
+        "running" => {
+            info.state = SubagentState::Running;
+            info.stop_reason = None;
+        }
+        "completed" => {
+            if !entry.active_tasks.is_empty() && !info.handed_back {
+                info.state = SubagentState::Waiting;
+                info.stop_reason = None;
+            } else {
+                info.state = SubagentState::Idle;
+                info.stop_reason = Some("end_turn".to_string());
+            }
+        }
+        "failed" => {
+            info.state = SubagentState::Idle;
+            info.stop_reason = Some("error".to_string());
+        }
+        "stopped" | "cancelled" => {
+            info.state = SubagentState::Idle;
+            info.stop_reason = Some("cancelled".to_string());
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn apply_subagent_child_update(entry: &mut SubagentEntry, parent_sid: &str, update: &Value) -> bool {
+    let mut changed = false;
+    match update["sessionUpdate"].as_str() {
+        Some("config_option_update") => {
+            if let Some(opts) = update["configOptions"].as_array() {
+                for opt in opts {
+                    let value = opt["currentValue"].as_str().map(str::to_string);
+                    match opt["category"].as_str().or_else(|| opt["id"].as_str()) {
+                        Some("model") if value.is_some() && entry.info.model != value => {
+                            entry.info.model = value;
+                            changed = true;
+                        }
+                        Some("mode") if value.is_some() && entry.info.mode != value => {
+                            entry.info.mode = value;
+                            changed = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some("current_mode_update") => {
+            let value = update["currentModeId"].as_str().map(str::to_string);
+            if value.is_some() && entry.info.mode != value {
+                entry.info.mode = value;
+                changed = true;
+            }
+        }
+        Some("async_task_spawned") => {
+            if update["taskType"].as_str() != Some("turn")
+                && let Some(task_id) = update["asyncTaskId"].as_str().filter(|s| !s.is_empty())
+            {
+                entry.active_tasks.insert(task_id.to_string());
+            }
+        }
+        Some("async_task_state_update") => {
+            if let Some(task_id) = update["asyncTaskId"].as_str().filter(|s| !s.is_empty()) {
+                match update["state"].as_str() {
+                    Some("completed" | "failed" | "stopped") => {
+                        entry.active_tasks.remove(task_id);
+                    }
+                    Some("running" | "paused") => {
+                        entry.active_tasks.insert(task_id.to_string());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some("tool_call" | "tool_call_update") => {
+            if let Some(tool_id) = update["toolCallId"].as_str().filter(|s| !s.is_empty()) {
+                if is_handback_tool(update) {
+                    entry.handback_tool_ids.insert(tool_id.to_string());
+                }
+                if entry.handback_tool_ids.contains(tool_id) && update["status"].as_str() == Some("completed") && !entry.info.handed_back {
+                    entry.info.handed_back = true;
+                    changed = true;
+                }
+            }
+        }
+        Some("session_message") => {
+            let sender = update["senderSessionId"].as_str().map(canonical_subagent_id);
+            let recipient = update["recipientSessionId"].as_str();
+            if sender == Some(entry.info.id.as_str()) && recipient == Some(parent_sid) && !entry.info.handed_back {
+                entry.info.handed_back = true;
+                changed = true;
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
 async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessage) {
     {
         match msg {
-            AgentMessage::Update { mut raw, .. } => {
+            AgentMessage::Update { session_id, typed, mut raw } => {
                 live.touch();
                 if live.stalled.swap(false, Ordering::SeqCst) && live.in_turn.load(Ordering::SeqCst) {
                     inner.set_status(id, SessionStatus::Working);
                 }
+                let parent_sid = live.sid();
+                let is_child = !session_id.is_empty() && !parent_sid.is_empty() && session_id != parent_sid;
+                if is_child {
+                    let canonical_id = canonical_subagent_id(&session_id).to_string();
+                    let update = &raw["update"];
+                    let meta_changed = {
+                        let mut subs = live.subagents.lock().unwrap();
+                        let entry = subs.entry(canonical_id.clone()).or_insert_with(|| SubagentEntry::new(canonical_id.clone(), session_id.clone()));
+                        entry.wire_id = session_id.clone();
+                        apply_subagent_child_update(entry, &parent_sid, update).then(|| entry.info.clone())
+                    };
+                    if !live.replaying.load(Ordering::SeqCst) {
+                        if let Some(subagent) = meta_changed {
+                            inner.emit(EngineEvent::SubagentUpdated { session_id: id.to_string(), subagent });
+                        }
+                        let update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
+                        inner.emit(EngineEvent::SubagentUpdate { session_id: id.to_string(), subagent_id: canonical_id, update });
+                    }
+                    return;
+                }
                 let update = &raw["update"];
                 let update_kind = update["sessionUpdate"].as_str();
+                let subagent_snapshot = if let Some(SessionUpdate::SubagentUpdate(sub)) = typed.as_deref() {
+                    let raw_child_id = sub.session_id.0.as_ref();
+                    let canonical_id = canonical_subagent_id(raw_child_id).to_string();
+                    let mut subs = live.subagents.lock().unwrap();
+                    let entry = subs.entry(canonical_id.clone()).or_insert_with(|| SubagentEntry::new(canonical_id, raw_child_id.to_string()));
+                    entry.wire_id = raw_child_id.to_string();
+                    apply_subagent_update(entry, sub, update);
+                    Some(entry.info.clone())
+                } else if update_kind == Some("subagent_spawned")
+                    && let Some(raw_child_id) = update["subagentSessionId"].as_str().filter(|s| !s.is_empty())
+                {
+                    let canonical_id = canonical_subagent_id(raw_child_id).to_string();
+                    let mut subs = live.subagents.lock().unwrap();
+                    let entry = subs.entry(canonical_id.clone()).or_insert_with(|| SubagentEntry::new(canonical_id, raw_child_id.to_string()));
+                    apply_subagent_spawned(entry, raw_child_id, update);
+                    Some(entry.info.clone())
+                } else if update_kind == Some("subagent_state_update")
+                    && let Some(raw_child_id) = update["subagentSessionId"].as_str().filter(|s| !s.is_empty())
+                {
+                    let canonical_id = canonical_subagent_id(raw_child_id).to_string();
+                    let mut subs = live.subagents.lock().unwrap();
+                    let entry = subs.entry(canonical_id.clone()).or_insert_with(|| SubagentEntry::new(canonical_id, raw_child_id.to_string()));
+                    apply_subagent_state_update(entry, update).then(|| entry.info.clone())
+                } else if update_kind == Some("session_message")
+                    && let Some(raw_sender) = update["senderSessionId"].as_str().filter(|s| !s.is_empty() && *s != parent_sid)
+                {
+                    let canonical_id = canonical_subagent_id(raw_sender);
+                    let mut subs = live.subagents.lock().unwrap();
+                    subs.get_mut(canonical_id).and_then(|entry| {
+                        if entry.info.handed_back {
+                            None
+                        } else {
+                            entry.info.handed_back = true;
+                            Some(entry.info.clone())
+                        }
+                    })
+                } else {
+                    None
+                };
+                if let Some(snapshot) = subagent_snapshot
+                    && !live.replaying.load(Ordering::SeqCst)
+                {
+                    inner.emit(EngineEvent::SubagentUpdated { session_id: id.to_string(), subagent: snapshot });
+                }
                 let changed = if matches!(update_kind, Some("config_option_update" | "current_mode_update" | "available_commands_update" | "usage_update")) {
                     live.info.lock().unwrap().apply_update(update)
                 } else {
@@ -3112,11 +4062,16 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     emit_info(inner, id, live);
                 }
             }
-            AgentMessage::PermissionRequest { request_id, request } if elicitation::is_antigravity_question(live, &request) => {
+            AgentMessage::PermissionRequest { request_id, request }
+                if request.session_id.0.as_ref() == live.sid() && elicitation::is_antigravity_question(live, &request) =>
+            {
                 elicitation::antigravity_question(inner, id, live, request_id, &request).await;
             }
             AgentMessage::PermissionRequest { request_id, request } => {
                 live.touch();
+                let parent_sid = live.sid();
+                let subagent_id = (!request.session_id.0.is_empty() && !parent_sid.is_empty() && request.session_id.0.as_ref() != parent_sid)
+                    .then(|| canonical_subagent_id(request.session_id.0.as_ref()).to_string());
                 let v = serde_json::to_value(&*request).unwrap_or(Value::Null);
                 let reject_option = || {
                     v["options"]
@@ -3137,7 +4092,10 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                             plyfold_i18n::tr!(
                                 "自動レビューは読み取り専用なので、操作を断りました: {title}",
                                 "Declined, because automatic review is read-only: {title}",
-                                "自动审查为只读，因此已拒绝：{title}"
+                                "自动审查为只读，因此已拒绝：{title}",
+                                "Rechazado, porque la revisión automática es de solo lectura: {title}",
+                                "Recusado, porque a revisão automática é somente leitura: {title}",
+                                "Refusé, car la revue automatique est en lecture seule : {title}"
                             ),
                         );
                         return;
@@ -3152,7 +4110,10 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                                 plyfold_i18n::tr!(
                                     "サイドチャットでは作業フォルダのファイルを変更しないため、断りました: {title}",
                                     "Declined, because a side chat does not edit workspace files: {title}",
-                                    "侧边对话不会更改工作区文件，因此已拒绝：{title}"
+                                    "侧边对话不会更改工作区文件，因此已拒绝：{title}",
+                                    "Rechazado, porque un chat paralelo no edita archivos del espacio de trabajo: {title}",
+                                    "Recusado, porque um chat paralelo não edita arquivos do espaço de trabalho: {title}",
+                                    "Refusé, car un chat parallèle ne modifie pas les fichiers de l'espace de travail : {title}"
                                 ),
                             );
                             return;
@@ -3215,7 +4176,10 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     if modes.get(id) == Some(&ApprovalMode::Auto) && auto_allow_once.is_some() {
                         Err((request_id, auto_allow_once))
                     } else {
-                        live.permissions.lock().unwrap().insert(pid.clone(), Pending { request_id, allow, auto_allow_once, kind });
+                        live.permissions
+                            .lock()
+                            .unwrap()
+                            .insert(pid.clone(), Pending { request_id, subagent_id: subagent_id.clone(), allow, auto_allow_once, kind });
                         let options = v["options"]
                             .as_array()
                             .map(|a| {
@@ -3231,10 +4195,10 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         Ok(EngineEvent::PermissionRequested {
                             session_id: id.to_string(),
                             permission_id: pid,
-                            title: v["toolCall"]["title"]
-                                .as_str()
-                                .map(str::to_string)
-                                .unwrap_or_else(|| plyfold_i18n::tr!("（タイトルなし）", "(untitled)", "（无标题）")),
+                            subagent_id,
+                            title: v["toolCall"]["title"].as_str().map(str::to_string).unwrap_or_else(|| {
+                                plyfold_i18n::tr!("（タイトルなし）", "(untitled)", "（无标题）", "(sin título)", "(sem título)", "(sans titre)")
+                            }),
                             tool_call: v["toolCall"].clone(),
                             options,
                         })
@@ -3260,7 +4224,14 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 let _ = live.client.respond_unsupported(request_id).await;
                 inner.notice(
                     id,
-                    plyfold_i18n::tr!("未対応のリクエスト {method} を断りました", "Declined the unsupported request {method}", "已拒绝不支持的请求 {method}"),
+                    plyfold_i18n::tr!(
+                        "未対応のリクエスト {method} を断りました",
+                        "Declined the unsupported request {method}",
+                        "已拒绝不支持的请求 {method}",
+                        "Se rechazó la solicitud no compatible {method}",
+                        "A solicitação não suportada {method} foi recusada",
+                        "Demande non prise en charge {method} refusée"
+                    ),
                 );
             }
             AgentMessage::OtherNotification { .. } => {}
@@ -3268,12 +4239,22 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 inner.live.lock().unwrap().remove(id);
                 if !live.closing.load(Ordering::SeqCst) {
                     let tail = live.client.connection().stderr_tail();
-                    let mut msg = plyfold_i18n::tr!("エージェントのプロセスが終了しました", "The agent process exited", "代理进程已退出");
+                    let mut msg = plyfold_i18n::tr!(
+                        "エージェントのプロセスが終了しました",
+                        "The agent process exited",
+                        "代理进程已退出",
+                        "El proceso del agente finalizó",
+                        "O processo do agente foi encerrado",
+                        "Le processus de l'agent s'est terminé"
+                    );
                     if !tail.is_empty() {
                         msg += &plyfold_i18n::tr!(
                             "\nstderr の最後:\n{}",
                             "\nLast stderr output:\n{}",
                             "\nstderr 的最后几行：\n{}",
+                            "\nÚltima salida de stderr:\n{}",
+                            "\nÚltima saída do stderr:\n{}",
+                            "\nDernière sortie stderr :\n{}",
                             tail.iter().rev().take(20).rev().cloned().collect::<Vec<_>>().join("\n")
                         );
                     }
@@ -3305,6 +4286,9 @@ async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
                     "{} 秒間、エージェントから何も届いていません",
                     "Nothing has arrived from the agent for {} seconds",
                     "已有 {} 秒没有收到代理的任何消息",
+                    "No ha llegado nada del agente durante {} segundos",
+                    "Nada chegou do agente há {} segundos",
+                    "Rien n'est arrivé de l'agent depuis {} secondes",
                     idle.as_secs()
                 ),
             );
@@ -3366,13 +4350,19 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
     let mut text = plyfold_i18n::tr!(
         "同じ指示を複数のエージェントに並べて実行させました。それぞれの結果を比べ、どれをマージすべきかを判断してください。ファイルの編集や、何かを変えるコマンドの実行はしないでください（ファイルを読むのは構いません）。\n\n共通の指示:\n{instruction}",
         "The same instruction was run side by side on several agents. Compare the results and decide which one to take. Do not edit files or run commands that change anything (reading files is fine).\n\nThe shared instruction:\n{instruction}",
-        "同一条指令被并行交给多个代理执行。请比较各自的结果，判断应采用哪一个。不要编辑文件，也不要运行会更改任何内容的命令（可以读取文件）。\n\n共同的指令：\n{instruction}"
+        "同一条指令被并行交给多个代理执行。请比较各自的结果，判断应采用哪一个。不要编辑文件，也不要运行会更改任何内容的命令（可以读取文件）。\n\n共同的指令：\n{instruction}",
+        "La misma instrucción se ejecutó en paralelo en varios agentes. Compara los resultados y decide cuál adoptar. No edites archivos ni ejecutes comandos que cambien algo (leer archivos está bien).\n\nLa instrucción compartida:\n{instruction}",
+        "A mesma instrução foi executada em paralelo em vários agentes. Compare os resultados e decida qual adotar. Não edite arquivos nem execute comandos que alterem algo (ler arquivos tudo bem).\n\nA instrução compartilhada:\n{instruction}",
+        "La même instruction a été exécutée en parallèle sur plusieurs agents. Comparez les résultats et décidez lequel adopter. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit (lire des fichiers est autorisé).\n\nL'instruction partagée :\n{instruction}"
     );
     if let Some(rules) = rules.map(str::trim).filter(|r| !r.is_empty()) {
         text += &plyfold_i18n::tr!(
             "\n\nこのリポジトリのレビュー方針（判断に使ってください）:\n{rules}",
             "\n\nReview rules for this repository (use them in your judgment):\n{rules}",
-            "\n\n此仓库的审查规则（请用于判断）：\n{rules}"
+            "\n\n此仓库的审查规则（请用于判断）：\n{rules}",
+            "\n\nReglas de revisión para este repositorio (úsalas en tu criterio):\n{rules}",
+            "\n\nRegras de revisão para este repositório (use-as no seu julgamento):\n{rules}",
+            "\n\nRègles de revue pour ce dépôt (utilisez-les dans votre jugement) :\n{rules}"
         );
     }
     for (i, run) in runs.iter().enumerate() {
@@ -3386,7 +4376,7 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
             }
             patch = &patch[..end];
         }
-        text += &format!("\n\n## {} {}: {}", plyfold_i18n::tr!("実行", "Run", "运行"), i + 1, run.label);
+        text += &format!("\n\n## {} {}: {}", plyfold_i18n::tr!("実行", "Run", "运行", "Ejecución", "Execução", "Exécution"), i + 1, run.label);
         if !run.branch.is_empty() {
             text += &format!(" ({})", run.branch);
         }
@@ -3398,14 +4388,20 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
             text += &plyfold_i18n::tr!(
                 "\n（差分が長いので途中で切りました。残りは作業フォルダのファイルを読んで確かめてください）",
                 "\n(The diff is long and was cut here; read the files in the worktree for the rest)",
-                "\n（差异过长，已在此截断；其余部分请读取工作文件夹中的文件）"
+                "\n（差异过长，已在此截断；其余部分请读取工作文件夹中的文件）",
+                "\n(El diff es largo y se cortó aquí; lee los archivos en el worktree para ver el resto)",
+                "\n(O diff é longo e foi cortado aqui; leia os arquivos no worktree para ver o restante)",
+                "\n(Le diff est long et a été tronqué ici ; lisez les fichiers dans le worktree pour la suite)"
             );
         }
     }
     text += &plyfold_i18n::tr!(
         "\n\n最初の行に「採用: <実行の名前>」と書き、続けて理由を、正しさ、指示への沿い方、変更の小ささ、リスクの順に短く述べてください。他の実行でマージする価値のある部分や、どれも採用できない場合はその理由も添えてください。",
         "\n\nStart with `Take: <the run's name>`, then give the reasons briefly: correctness, how well it follows the instruction, how small the change is, and risks. Mention anything worth taking from the others, or say why none should be taken.",
-        "\n\n第一行写「采用：<运行名称>」，然后简要说明理由：正确性、对指令的贴合度、改动是否精简、风险。如果其他运行中有值得采纳的部分，或都不应采用，请一并说明。"
+        "\n\n第一行写「采用：<运行名称>」，然后简要说明理由：正确性、对指令的贴合度、改动是否精简、风险。如果其他运行中有值得采纳的部分，或都不应采用，请一并说明。",
+        "\n\nEmpieza con `Adoptar: <nombre de la ejecución>` y luego expón brevemente los motivos: corrección, qué tan bien sigue la instrucción, qué tan pequeño es el cambio y riesgos. Menciona cualquier cosa que valga la pena tomar de las otras ejecuciones o explica por qué no debería adoptarse ninguna.",
+        "\n\nComece com `Adotar: <nome da execução>` e depois dê os motivos brevemente: correção, o quanto segue a instrução, o quão pequena é a alteração e os riscos. Mencione qualquer coisa que valha a pena aproveitar das outras execuções ou diga por que nenhuma deve ser adotada.",
+        "\n\nCommencez par `Adopter : <nom de l'exécution>`, puis donnez brièvement les raisons : exactitude, respect de l'instruction, taille réduite du changement et risques. Mentionnez tout ce qui mérite d'être repris des autres exécutions, ou expliquez pourquoi aucune ne devrait être adoptée."
     );
     text
 }
@@ -3426,32 +4422,47 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
     let mut text = plyfold_i18n::tr!(
         "次の候補の差分をレビューしてください。ファイルの編集や、何かを変えるコマンドの実行はしないでください。\n\nそのエージェントが受けた最後の指示:\n{instruction}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
         "Review the candidate changes below. Do not edit files or run commands that change anything.\n\nThe last instruction that agent was given:\n{instruction}\n\nFiles changed:\n{files}\n\nDiff against the base:\n~~~~diff\n{patch}\n~~~~",
-        "请审查以下候选的更改。不要编辑文件，也不要运行会更改任何内容的命令。\n\n该代理收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~"
+        "请审查以下候选的更改。不要编辑文件，也不要运行会更改任何内容的命令。\n\n该代理收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
+        "Revisa los cambios candidatos a continuación. No edites archivos ni ejecutes comandos que cambien algo.\n\nLa última instrucción que recibió ese agente:\n{instruction}\n\nArchivos modificados:\n{files}\n\nDiff respecto a la base:\n~~~~diff\n{patch}\n~~~~",
+        "Revise as alterações candidatas abaixo. Não edite arquivos nem execute comandos que alterem algo.\n\nA última instrução dada a esse agente:\n{instruction}\n\nArquivos alterados:\n{files}\n\nDiff em relação à base:\n~~~~diff\n{patch}\n~~~~",
+        "Examinez les modifications candidates ci-dessous. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit.\n\nLa dernière instruction donnée à cet agent :\n{instruction}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~"
     );
     if cut && snapshot_only {
         text += &plyfold_i18n::tr!(
             "\n\n（差分は一部のみです。提示された範囲でレビューしてください）",
             "\n\n(The diff is partial. Review the changes shown here.)",
-            "\n\n（差异仅展示了一部分，请审查此处所示的更改。）"
+            "\n\n（差异仅展示了一部分，请审查此处所示的更改。）",
+            "\n\n(El diff es parcial. Revisa los cambios que se muestran aquí.)",
+            "\n\n(O diff é parcial. Revise as alterações mostradas aqui.)",
+            "\n\n(Le diff est partiel. Examinez les modifications présentées ici.)"
         );
     } else if cut {
         text += &plyfold_i18n::tr!(
             "\n\n（差分が長いので途中で切りました。残りはファイルを読んで確かめてください）",
             "\n\n(The diff is long and was cut here; read the files for the rest)",
-            "\n\n（差异过长，已在此截断；其余部分请直接读取文件）"
+            "\n\n（差异过长，已在此截断；其余部分请直接读取文件）",
+            "\n\n(El diff es largo y se cortó aquí; lee los archivos para ver el resto)",
+            "\n\n(O diff é longo e foi cortado aqui; leia os arquivos para ver o restante)",
+            "\n\n(Le diff est long et a été tronqué ici ; lisez les fichiers pour la suite)"
         );
     }
     if let Some(rules) = rules.map(str::trim).filter(|r| !r.is_empty()) {
         text += &plyfold_i18n::tr!(
             "\n\nこのリポジトリのレビュー方針（これに沿って確かめてください）:\n{rules}",
             "\n\nReview rules for this repository (check against these):\n{rules}",
-            "\n\n此仓库的审查规则（请据此检查）：\n{rules}"
+            "\n\n此仓库的审查规则（请据此检查）：\n{rules}",
+            "\n\nReglas de revisión para este repositorio (comprueba según estas reglas):\n{rules}",
+            "\n\nRegras de revisão para este repositório (verifique conforme estas regras):\n{rules}",
+            "\n\nRègles de revue pour ce dépôt (vérifiez par rapport à celles-ci) :\n{rules}"
         );
     }
     text += &plyfold_i18n::tr!(
         "\n\n問題を重いものから順に、1 件ずつ「パス:行 — 問題 — 直し方」の形で挙げてください。この会話の前のレビューで挙げたものは、まだ直っていないときだけ挙げます。問題がなければ「指摘なし」とだけ答えてください。",
         "\n\nList the problems, most severe first, one per line as `path:line — problem — fix`. Mention a problem from an earlier review in this conversation only if it is still not fixed. If nothing is wrong, answer only \"No findings\".",
-        "\n\n请按严重程度从高到低逐条列出问题，每条一行，格式为「路径:行 — 问题 — 修复方法」。本对话中之前审查已提出的问题，仅在仍未修复时再列出。如果没有问题，只回答「没有发现问题」。"
+        "\n\n请按严重程度从高到低逐条列出问题，每条一行，格式为「路径:行 — 问题 — 修复方法」。本对话中之前审查已提出的问题，仅在仍未修复时再列出。如果没有问题，只回答「没有发现问题」。",
+        "\n\nEnumera los problemas, del más grave al menos grave, uno por línea como `ruta:línea — problema — solución`. Menciona un problema de una revisión anterior de esta conversación solo si sigue sin corregirse. Si no hay nada mal, responde solo \"Sin hallazgos\".",
+        "\n\nListe os problemas, do mais grave ao menos grave, um por linha como `caminho:linha — problema — correção`. Mencione um problema de uma revisão anterior nesta conversa apenas se ainda não tiver sido corrigido. Se não houver nada errado, responda apenas \"Sem apontamentos\".",
+        "\n\nListez les problèmes, du plus grave au moins grave, un par ligne au format `chemin:ligne — problème — correction`. Mentionnez un problème d'une revue précédente de cette conversation uniquement s'il n'est toujours pas corrigé. Si rien ne pose problème, répondez uniquement \"Aucun problème\"."
     );
     text
 }
@@ -3466,6 +4477,9 @@ const HANDOVER_DIFF_MAX: usize = 120_000;
 const HANDOVER_MARK_JA: &str = "引き継ぎのメモを書いてください";
 const HANDOVER_MARK_EN: &str = "write a handover note";
 const HANDOVER_MARK_ZH: &str = "写一份交接说明";
+const HANDOVER_MARK_ES: &str = "escribe una nota de traspaso";
+const HANDOVER_MARK_PT: &str = "escreva uma nota de passagem";
+const HANDOVER_MARK_FR: &str = "rédigez une note de passation";
 
 /// What the new agent is sent: the instructions so far, the old agent's note, and the diff
 fn handover_prompt(instructions: &[String], summary: Option<&str>, diff: &Diff) -> String {
@@ -3492,19 +4506,28 @@ fn handover_prompt(instructions: &[String], summary: Option<&str>, diff: &Diff) 
     let mut text = plyfold_i18n::tr!(
         "別のエージェントがこの作業フォルダで進めていた作業を引き継いでください。\n\nこれまでに受けた指示（古い順）:\n{asked}\n\n前のエージェントの引き継ぎメモ:\n{note}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
         "Take over the work another agent was doing in this working folder.\n\nThe instructions it was given (oldest first):\n{asked}\n\nIts handover note:\n{note}\n\nFiles changed:\n{files}\n\nDiff against the base:\n~~~~diff\n{patch}\n~~~~",
-        "请接手另一个代理在此工作文件夹中进行的工作。\n\n它收到的指令（从旧到新）：\n{asked}\n\n它的交接说明：\n{note}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~"
+        "请接手另一个代理在此工作文件夹中进行的工作。\n\n它收到的指令（从旧到新）：\n{asked}\n\n它的交接说明：\n{note}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
+        "Continúa el trabajo que otro agente estaba haciendo en esta carpeta de trabajo.\n\nLas instrucciones que recibió (de la más antigua a la más reciente):\n{asked}\n\nSu nota de traspaso:\n{note}\n\nArchivos modificados:\n{files}\n\nDiff respecto a la base:\n~~~~diff\n{patch}\n~~~~",
+        "Assuma o trabalho que outro agente estava fazendo nesta pasta de trabalho.\n\nAs instruções que ele recebeu (da mais antiga para a mais recente):\n{asked}\n\nSua nota de passagem:\n{note}\n\nArquivos alterados:\n{files}\n\nDiff em relação à base:\n~~~~diff\n{patch}\n~~~~",
+        "Prenez la suite du travail qu'un autre agent effectuait dans ce dossier de travail.\n\nLes instructions qu'il a reçues (de la plus ancienne à la plus récente) :\n{asked}\n\nSa note de passation :\n{note}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~"
     );
     if cut {
         text += &plyfold_i18n::tr!(
             "\n\n（差分が長いので途中で切りました。残りはファイルを読んで確かめてください）",
             "\n\n(The diff is long and was cut here; read the files for the rest)",
-            "\n\n（差异过长，已在此截断；其余部分请直接读取文件）"
+            "\n\n（差异过长，已在此截断；其余部分请直接读取文件）",
+            "\n\n(El diff es largo y se cortó aquí; lee los archivos para ver el resto)",
+            "\n\n(O diff é longo e foi cortado aqui; leia os arquivos para ver o restante)",
+            "\n\n(Le diff est long et a été tronqué ici ; lisez les fichiers pour la suite)"
         );
     }
     text += &plyfold_i18n::tr!(
         "\n\nまずファイルの今の状態を確かめ、残っている作業を続けてください。残りがなければ、そう伝えてください。",
         "\n\nFirst check the files as they are now, then carry on with what is left. If nothing is left, say so.",
-        "\n\n请先确认文件的当前状态，然后继续完成剩余的工作。如果没有剩余工作，请直接说明。"
+        "\n\n请先确认文件的当前状态，然后继续完成剩余的工作。如果没有剩余工作，请直接说明。",
+        "\n\nPrimero comprueba el estado actual de los archivos y luego continúa con lo que queda. Si no queda nada, indícalo.",
+        "\n\nPrimeiro verifique os arquivos como estão agora e depois continue com o que falta. Se não faltar nada, informe.",
+        "\n\nVérifiez d'abord l'état actuel des fichiers, puis poursuivez ce qu'il reste à faire. S'il ne reste rien, dites-le."
     );
     text
 }
@@ -3627,6 +4650,18 @@ mod background_tests {
 mod policy_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn artifact_workspaces_sit_beside_open_artifact_home_unless_already_in_it() {
+        let dir = std::env::temp_dir().join(format!("plyfold-ws-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let new = artifact_workspace(&dir, "s1");
+        assert_eq!(new, dir.join("open-artifact-workspaces").join("s1"));
+        assert!(!new.starts_with(dir.join("open-artifact")));
+        std::fs::create_dir_all(dir.join("open-artifact").join("workspaces").join("s2")).unwrap();
+        assert_eq!(artifact_workspace(&dir, "s2"), dir.join("open-artifact").join("workspaces").join("s2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn recognizes_open_artifact_mcp_tools() {

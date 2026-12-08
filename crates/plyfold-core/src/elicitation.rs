@@ -5,7 +5,7 @@ use plyfold_acp::AcpError;
 use plyfold_acp::schema::{
     CreateElicitationRequest, ElicitationContentValue, ElicitationMode, ElicitationScope, PermissionOptionKind, RequestPermissionRequest, ToolKind,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{CoreError, Engine, EngineEvent, Inner, Live, SessionStatus};
@@ -34,6 +34,15 @@ pub enum FormAnswer {
     Decline,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum FormOutcome {
+    Accept { content: BTreeMap<String, ElicitationContentValue> },
+    Decline,
+    Cancel,
+    Withdrawn,
+}
+
 impl Engine {
     /// A host may opt in when it can display forms and collect responses.
     pub fn enable_forms(&self) {
@@ -42,9 +51,9 @@ impl Engine {
 
     pub async fn answer_form(&self, id: &str, form_id: &str, answer: FormAnswer) -> Result<(), CoreError> {
         let live = self.inner.live(id)?;
-        let response = match answer {
-            FormAnswer::Accept { content } => json!({"action": "accept", "content": content}),
-            FormAnswer::Decline => json!({"action": "decline"}),
+        let (response, outcome) = match answer {
+            FormAnswer::Accept { content } => (json!({"action": "accept", "content": content}), FormOutcome::Accept { content }),
+            FormAnswer::Decline => (json!({"action": "decline"}), FormOutcome::Decline),
         };
         let form = {
             let mut pending = live.forms.lock().unwrap();
@@ -59,7 +68,7 @@ impl Engine {
         };
         let blocking = form.blocking;
         let result = form.respond(&live, response).await;
-        resolved(&self.inner, id, &live, form_id.to_string(), blocking);
+        resolved(&self.inner, id, &live, form_id.to_string(), blocking, outcome);
         result.map_err(Into::into)
     }
 }
@@ -83,7 +92,7 @@ pub(super) async fn request(inner: &Inner, id: &str, live: &Live, request_id: Va
         let _ = connection.respond(request_id, json!({"action": "decline"})).await;
         return;
     }
-    offer(inner, id, live, PendingForm { request_id, blocking, choices: None }, request.message, json!(form.requested_schema)).await;
+    offer(inner, id, live, PendingForm { request_id, blocking, choices: None }, None, request.message, json!(form.requested_schema)).await;
 }
 
 /// Antigravity's fixed-choice question shape. Ordinary permissions continue through the permission policy.
@@ -122,17 +131,18 @@ pub(super) async fn antigravity_question(inner: &Inner, id: &str, live: &Live, r
         "properties": {
             "choice": {
                 "type": "string",
-                "title": plyfold_i18n::tr!("選択肢", "Choices", "选项"),
+                "title": plyfold_i18n::tr!("選択肢", "Choices", "选项", "Opciones", "Opções", "Choix"),
                 "oneOf": options
             }
         },
         "required": ["choice"]
     });
     let form = PendingForm { request_id, blocking: true, choices: Some(choices) };
-    offer(inner, id, live, form, request.tool_call.fields.title.clone().unwrap_or_default(), schema).await;
+    let tool_call_id = Some(request.tool_call.tool_call_id.0.to_string());
+    offer(inner, id, live, form, tool_call_id, request.tool_call.fields.title.clone().unwrap_or_default(), schema).await;
 }
 
-async fn offer(inner: &Inner, id: &str, live: &Live, form: PendingForm, message: String, schema: Value) {
+async fn offer(inner: &Inner, id: &str, live: &Live, form: PendingForm, tool_call_id: Option<String>, message: String, schema: Value) {
     // Only live conversation panes can collect an answer. Background reviewers and setup have no form UI.
     if !inner.form_support.load(Ordering::SeqCst) || inner.store.get_session(id).is_ok_and(|rec| rec.review) {
         let _ = form.respond(live, json!({"action": "decline"})).await;
@@ -149,7 +159,7 @@ async fn offer(inner: &Inner, id: &str, live: &Live, form: PendingForm, message:
                 live.stalled.store(false, Ordering::SeqCst);
                 inner.set_status(id, SessionStatus::AwaitingPermission);
             }
-            inner.emit(EngineEvent::FormRequested { session_id: id.into(), form_id, message, schema });
+            inner.emit(EngineEvent::FormRequested { session_id: id.into(), form_id, tool_call_id, message, schema });
             return;
         }
     }
@@ -162,7 +172,7 @@ pub(super) fn withdraw(inner: &Inner, id: &str, live: &Live, request_id: &Value)
     let pending = form_id.and_then(|form_id| forms.remove(&form_id).map(|form| (form_id, form)));
     drop(forms);
     if let Some((form_id, form)) = pending {
-        resolved(inner, id, live, form_id, form.blocking);
+        resolved(inner, id, live, form_id, form.blocking, FormOutcome::Withdrawn);
     }
 }
 
@@ -170,12 +180,12 @@ pub(super) async fn cancel_forms(inner: &Inner, id: &str, live: &Live) {
     let forms = std::mem::take(&mut *live.forms.lock().unwrap());
     for (form_id, form) in forms {
         let _ = form.respond(live, json!({"action": "cancel"})).await;
-        inner.emit(EngineEvent::FormResolved { session_id: id.into(), form_id });
+        inner.emit(EngineEvent::FormResolved { session_id: id.into(), form_id, outcome: FormOutcome::Cancel });
     }
 }
 
-fn resolved(inner: &Inner, id: &str, live: &Live, form_id: String, blocking: bool) {
-    inner.emit(EngineEvent::FormResolved { session_id: id.into(), form_id });
+fn resolved(inner: &Inner, id: &str, live: &Live, form_id: String, blocking: bool, outcome: FormOutcome) {
+    inner.emit(EngineEvent::FormResolved { session_id: id.into(), form_id, outcome });
     if blocking {
         live.touch();
         continue_if_ready(inner, id, live);

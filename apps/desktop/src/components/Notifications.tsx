@@ -6,7 +6,7 @@ import { useT, type MessageKey } from "@/i18n";
 import { age } from "@/lib/format";
 import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useStore, visibleSessions, isListedRecord, type NotificationReadTarget } from "@/state/store";
+import { useStore, visibleSessions, isAsking, isListedRecord, type NotificationReadTarget } from "@/state/store";
 import { isBackgroundTaskOutcome } from "@/state/transcript";
 import { StatusIcon, taskOutcomePresentation } from "./icons";
 
@@ -14,11 +14,12 @@ interface Item {
   id: string;
   title: string;
   status: SessionStatus;
+  asking?: boolean;
   background?: { id: string; Icon: LucideIcon; detail: string };
   reason: string;
   color: string;
   at: number;
-  /** Needs attention (permission request, unresponsive agent, error) */
+  /** Needs attention (permission request, user question, unresponsive agent, error) */
   urgent: boolean;
   read: boolean;
   target: NotificationReadTarget;
@@ -35,6 +36,14 @@ const URGENT: Partial<Record<SessionStatus, { reasonKey: MessageKey; color: stri
 export function Notifications() {
   const t = useT();
   const records = useStore((s) => s.records);
+  // Primitive key so Notifications only re-renders when the set of question-waiting sessions changes, not on streaming updates
+  const askingKey = useStore((s) => {
+    let key = "";
+    for (const id in s.sessions) {
+      if (isAsking(s.sessions[id])) key += `${id}\0`;
+    }
+    return key;
+  });
   const unread = useStore((s) => s.unread);
   const backgroundNotices = useStore((s) => s.backgroundNotices);
   const readAttention = useStore((s) => s.readAttention);
@@ -56,8 +65,10 @@ export function Notifications() {
   }, []);
 
   const items: Item[] = [];
+  const allSessions = askingKey || backgroundNotices.length ? useStore.getState().sessions : null;
   for (const record of Object.values(records)) {
     if (!isListedRecord(record)) continue;
+    const asking = !!allSessions && isAsking(allSessions[record.id]);
     const u = URGENT[record.status];
     if (u) {
       const seen = readAttention[record.id];
@@ -65,11 +76,12 @@ export function Notifications() {
         id: record.id,
         title: record.title,
         status: record.status,
+        asking,
         at: record.updated_at,
         urgent: true,
         read: seen?.status === record.status && seen.at === record.updated_at,
         target: { kind: "attention", sessionId: record.id, status: record.status, at: record.updated_at },
-        reason: t(u.reasonKey),
+        reason: t(record.status === "awaiting_permission" && asking ? "notifications.awaitingAnswer" : u.reasonKey),
         color: u.color,
       });
     }
@@ -79,6 +91,7 @@ export function Notifications() {
         id: record.id,
         title: record.title,
         status: record.status,
+        asking,
         at: r.at,
         urgent: false,
         read: false,
@@ -88,8 +101,7 @@ export function Notifications() {
       });
     }
   }
-  if (backgroundNotices.length) {
-    const allSessions = useStore.getState().sessions;
+  if (backgroundNotices.length && allSessions) {
     for (const notice of backgroundNotices) {
       const record = records[notice.sessionId];
       const view = allSessions[notice.sessionId];
@@ -172,7 +184,7 @@ export function Notifications() {
                 {Icon ? (
                   <Icon className={cn("mt-0.5 size-3.5 shrink-0", i.color)} aria-hidden />
                 ) : (
-                  <StatusIcon status={i.status} className="mt-0.5 size-3.5 shrink-0" />
+                  <StatusIcon status={i.status} asking={i.asking} className="mt-0.5 size-3.5 shrink-0" />
                 )}
                 <span className="flex min-w-0 grow flex-col gap-0.5">
                   <span className="truncate">{i.title}</span>

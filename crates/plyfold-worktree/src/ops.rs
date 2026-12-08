@@ -41,11 +41,25 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
     crate::verify(wt)?;
     let message = message.trim();
     if message.is_empty() {
-        return Err(fail(plyfold_i18n::tr!("コミットのメッセージが空です", "The commit message is empty", "提交信息为空")));
+        return Err(fail(plyfold_i18n::tr!(
+            "コミットのメッセージが空です",
+            "The commit message is empty",
+            "提交信息为空",
+            "El mensaje del commit está vacío",
+            "A mensagem do commit está vazia",
+            "Le message de commit est vide"
+        )));
     }
     git(&wt.path, &["add", "-A"])?;
     if git(&wt.path, &["diff", "--cached", "--quiet"]).is_ok() {
-        return Err(fail(plyfold_i18n::tr!("コミットする変更がありません", "No changes to commit", "没有可提交的更改")));
+        return Err(fail(plyfold_i18n::tr!(
+            "コミットする変更がありません",
+            "No changes to commit",
+            "没有可提交的更改",
+            "No hay cambios para hacer commit",
+            "Não há alterações para fazer commit",
+            "Aucune modification à committer"
+        )));
     }
     git(&wt.path, &["commit", "-q", "-m", message])?;
     Ok(git(&wt.path, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
@@ -62,7 +76,10 @@ fn session_branch_error() -> WorktreeError {
     fail(plyfold_i18n::tr!(
         "セッションの元のブランチがチェックアウトされていません。ブランチを確認してください",
         "The session's original branch is not checked out. Check the current branch",
-        "当前未检出会话的原始分支。请检查当前分支"
+        "当前未检出会话的原始分支。请检查当前分支",
+        "La rama original de la sesión no está activa. Revisa la rama actual",
+        "A branch original da sessão não está em checkout. Verifique a branch atual",
+        "La branche d'origine de la session n'est pas active. Vérifiez la branche actuelle"
     ))
 }
 
@@ -77,21 +94,41 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
         return Err(fail(plyfold_i18n::tr!(
             "コミットしていない変更があります。先にコミットしてください",
             "There are uncommitted changes. Commit them first",
-            "有未提交的更改。请先提交"
+            "有未提交的更改。请先提交",
+            "Hay cambios sin confirmar. Haz commit primero",
+            "Há alterações não commitadas. Faça commit primeiro",
+            "Il y a des modifications non committées. Committez-les d'abord"
         )));
     }
     if st.commits == 0 {
-        return Err(fail(plyfold_i18n::tr!("マージするコミットがありません", "No commits to merge", "没有可合并的提交")));
+        return Err(fail(plyfold_i18n::tr!(
+            "マージするコミットがありません",
+            "No commits to merge",
+            "没有可合并的提交",
+            "No hay commits para fusionar",
+            "Não há commits para mesclar",
+            "Aucun commit à fusionner"
+        )));
     }
     let target = st.target.ok_or_else(|| {
         fail(plyfold_i18n::tr!(
             "元のリポジトリの HEAD がブランチを指していないので、マージ先が決まりません",
             "The original repository's HEAD is not on a branch, so there is no merge target",
-            "原仓库的 HEAD 不在分支上，无法确定合并目标"
+            "原仓库的 HEAD 不在分支上，无法确定合并目标",
+            "El HEAD del repositorio original no está en una rama, por lo que no hay destino de fusión",
+            "O HEAD do repositório original não está em uma branch, portanto não há destino de mesclagem",
+            "HEAD du dépôt d'origine n'est pas sur une branche, il n'y a donc pas de cible de fusion"
         ))
     })?;
     if st.merged {
-        return Err(fail(plyfold_i18n::tr!("{target} にはすでにマージ済みです", "Already merged into {target}", "已合并到 {target}")));
+        return Err(fail(plyfold_i18n::tr!(
+            "{target} にはすでにマージ済みです",
+            "Already merged into {target}",
+            "已合并到 {target}",
+            "Ya está fusionado en {target}",
+            "Já mesclado em {target}",
+            "Déjà fusionné dans {target}"
+        )));
     }
     let msg = format!("Merge {} (Plyfold)", wt.branch);
     if let Err(e) = git(&wt.repo, &["merge", "--no-ff", "--no-edit", "-m", &msg, &wt.branch]) {
@@ -99,7 +136,10 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
         return Err(fail(plyfold_i18n::tr!(
             "{target} にマージできませんでした。変更がぶつかったか、元のリポジトリに未コミットの変更があります。元のリポジトリはマージ前の状態に戻しました。\n{e}",
             "Could not merge into {target}. The changes conflict, or the original repository has uncommitted changes. The original repository was restored to its state before the merge.\n{e}",
-            "无法合并到 {target}。更改存在冲突，或原仓库有未提交的更改。原仓库已恢复到合并前的状态。\n{e}"
+            "无法合并到 {target}。更改存在冲突，或原仓库有未提交的更改。原仓库已恢复到合并前的状态。\n{e}",
+            "No se pudo fusionar en {target}. Los cambios entran en conflicto o el repositorio original tiene cambios sin confirmar. El repositorio original se restauró a su estado anterior a la fusión.\n{e}",
+            "Não foi possível mesclar em {target}. As alterações entram em conflito ou o repositório original tem alterações não commitadas. O repositório original foi restaurado ao estado anterior à mesclagem.\n{e}",
+            "Impossible de fusionner dans {target}. Les modifications sont en conflit ou le dépôt d'origine contient des modifications non committées. Le dépôt d'origine a été restauré dans son état d'avant la fusion.\n{e}"
         )));
     }
     Ok(target)
@@ -119,24 +159,51 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
         return Err(fail(plyfold_i18n::tr!(
             "コミットしていない変更があります。先にコミットしてください",
             "There are uncommitted changes. Commit them first",
-            "有未提交的更改。请先提交"
+            "有未提交的更改。请先提交",
+            "Hay cambios sin confirmar. Haz commit primero",
+            "Há alterações não commitadas. Faça commit primeiro",
+            "Il y a des modifications non committées. Committez-les d'abord"
         )));
     }
     if st.commits == 0 {
-        return Err(fail(plyfold_i18n::tr!("PR にするコミットがありません", "No commits for a PR", "没有可用于创建 PR 的提交")));
+        return Err(fail(plyfold_i18n::tr!(
+            "PR にするコミットがありません",
+            "No commits for a PR",
+            "没有可用于创建 PR 的提交",
+            "No hay commits para un PR",
+            "Não há commits para um PR",
+            "Aucun commit pour une PR"
+        )));
     }
     if !has("gh") {
         return Err(fail(plyfold_i18n::tr!(
             "gh（GitHub CLI）が見つかりません。brew install gh で入れて、gh auth login してください",
             "gh (GitHub CLI) not found. Install it with brew install gh, then run gh auth login",
-            "找不到 gh（GitHub CLI）。请用 brew install gh 安装，然后运行 gh auth login"
+            "找不到 gh（GitHub CLI）。请用 brew install gh 安装，然后运行 gh auth login",
+            "No se encontró gh (GitHub CLI). Instálalo con brew install gh y luego ejecuta gh auth login",
+            "gh (GitHub CLI) não encontrado. Instale com brew install gh e depois execute gh auth login",
+            "gh (GitHub CLI) introuvable. Installez-le avec brew install gh, puis exécutez gh auth login"
         )));
     }
     if git(&wt.repo, &["remote", "get-url", "origin"]).is_err() {
-        return Err(fail(plyfold_i18n::tr!("このリポジトリには origin がありません", "This repository has no origin remote", "此仓库没有 origin")));
+        return Err(fail(plyfold_i18n::tr!(
+            "このリポジトリには origin がありません",
+            "This repository has no origin remote",
+            "此仓库没有 origin",
+            "Este repositorio no tiene un remoto origin",
+            "Este repositório não tem o remoto origin",
+            "Ce dépôt n'a pas de dépôt distant origin"
+        )));
     }
     git(&wt.path, &["push", "-q", "-u", "origin", &wt.branch])?;
-    let body = plyfold_i18n::tr!("Plyfold のセッションで作った変更です。", "Changes made in a Plyfold session.", "在 Plyfold 会话中做出的更改。");
+    let body = plyfold_i18n::tr!(
+        "Plyfold のセッションで作った変更です。",
+        "Changes made in a Plyfold session.",
+        "在 Plyfold 会话中做出的更改。",
+        "Cambios realizados en una sesión de Plyfold.",
+        "Alterações feitas em uma sessão do Plyfold.",
+        "Modifications effectuées dans une session Plyfold."
+    );
     let mut args = vec!["pr", "create", "--head", &wt.branch, "--title", title, "--body", &body];
     if let Some(t) = st.target.as_deref() {
         args.extend(["--base", t]);
@@ -147,6 +214,9 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
             "PR を作成できませんでした（ブランチは push 済みです）: {}",
             "Could not create the PR (the branch was pushed): {}",
             "无法创建 PR（分支已推送）：{}",
+            "No se pudo crear el PR (la rama fue enviada con push): {}",
+            "Não foi possível criar o PR (a branch foi enviada por push): {}",
+            "Impossible de créer la PR (la branche a été poussée) : {}",
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
@@ -169,7 +239,10 @@ pub fn open_path_in_editor(path: &std::path::Path, prefer: &str) -> Result<Strin
             return Err(fail(plyfold_i18n::tr!(
                 "{name} のコマンド（{cmd}）が見つかりません。設定でエディタを選び直してください",
                 "{name} command ({cmd}) not found. Choose another editor in Settings",
-                "找不到 {name} 的命令（{cmd}）。请在设置中重新选择编辑器"
+                "找不到 {name} 的命令（{cmd}）。请在设置中重新选择编辑器",
+                "No se encontró el comando de {name} ({cmd}). Elige otro editor en Configuración",
+                "Comando do {name} ({cmd}) não encontrado. Escolha outro editor nas Configurações",
+                "Commande {name} ({cmd}) introuvable. Choisissez un autre éditeur dans les Paramètres"
             )));
         }
         crate::command(cmd).arg(&path).spawn()?;

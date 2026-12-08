@@ -28,8 +28,9 @@ import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
 import { SharedMcp } from "./SharedMcp";
-import { checkForUpdate, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
-import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo } from "./icons";
+import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
+import { bytes } from "@/lib/format";
+import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo, Spinner } from "./icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SCALES } from "@/lib/scale";
 import { PlyfoldMark } from "./Logo";
@@ -177,16 +178,20 @@ export function SettingsView() {
                   label={t("settings.language")}
                   detail={settings.language === "auto" || !settings.language ? t("settings.languageAuto") : t("settings.languageFixed")}
                 >
-                  <Segmented<"auto" | Lang>
-                    label={t("settings.language")}
-                    value={settings.language ?? "auto"}
-                    onChange={(v) => change({ language: v })}
-                    // Language names are shown in their own script (the same in every UI language)
-                    options={[
-                      { value: "auto" as const, label: <span className="px-2">{t("settings.auto")}</span> },
-                      ...LANGS.map((l) => ({ value: l.value, label: <span className="px-2">{l.label}</span> })),
-                    ]}
-                  />
+                  <Select value={settings.language ?? "auto"} onValueChange={(v) => change({ language: v as "auto" | Lang })}>
+                    <SelectTrigger aria-label={t("settings.language")} className="h-8 min-w-40">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">{t("settings.auto")}</SelectItem>
+                      {/* Language names are shown in their own script (the same in every UI language) */}
+                      {LANGS.map((l) => (
+                        <SelectItem key={l.value} value={l.value}>
+                          {l.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </Row>
                 <Row
                   label={t("settings.sidebarDensity")}
@@ -221,7 +226,28 @@ export function SettingsView() {
                     label={t("settings.quotaSummaryCount")}
                     value={settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT}
                     onChange={(v) => change({ quota_summary_count: v })}
-                    options={QUOTA_SUMMARY_COUNTS.map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
+                    options={QUOTA_SUMMARY_COUNTS.map((v) => ({ value: v, label: <span className="px-1.5 font-mono tabular">{v}</span> }))}
+                  />
+                </Row>
+                <Row
+                  label={t("settings.panelMode")}
+                  detail={
+                    settings.panel_mode === "subpanel"
+                      ? t("settings.panelModeSubpanelDetail")
+                      : settings.panel_mode === "legacy"
+                        ? t("settings.panelModeLegacyDetail")
+                        : t("settings.panelModeHybridDetail")
+                  }
+                >
+                  <Segmented<"subpanel" | "hybrid" | "legacy">
+                    label={t("settings.panelMode")}
+                    value={settings.panel_mode ?? "hybrid"}
+                    onChange={(v) => change({ panel_mode: v })}
+                    options={[
+                      { value: "subpanel", label: <span className="px-2">{t("settings.panelModeSubpanel")}</span> },
+                      { value: "hybrid", label: <span className="px-2">{t("settings.panelModeHybrid")}</span> },
+                      { value: "legacy", label: <span className="px-2">{t("settings.panelModeLegacy")}</span> },
+                    ]}
                   />
                 </Row>
                 <Row label={t("settings.uiScale")} detail={t("settings.uiScaleDetail")}>
@@ -400,14 +426,14 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
-function Row({ label, detail, htmlFor, children }: { label: string; detail?: string; htmlFor?: string; children: React.ReactNode }) {
+function Row({ label, detail, htmlFor, children }: { label: string; detail?: React.ReactNode; htmlFor?: string; children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-6">
       <div className="flex min-w-0 grow flex-col gap-1">
         <label htmlFor={htmlFor} className="font-medium">
           {label}
         </label>
-        {detail && <span className="text-xs leading-relaxed text-muted-foreground">{detail}</span>}
+        {detail && <div className="text-xs leading-relaxed text-muted-foreground">{detail}</div>}
       </div>
       <div className="shrink-0">{children}</div>
     </div>
@@ -564,7 +590,9 @@ function UpdateCheck() {
   const t = useT();
   const state = useUpdate((s) => s.state);
   if (!inTauri) return null;
-  let detail: string;
+  const percent = state.kind === "downloading" ? downloadPercent(state.done, state.total) : null;
+
+  let detail: React.ReactNode;
   switch (state.kind) {
     case "checking":
       detail = t("settings.updateChecking");
@@ -576,10 +604,33 @@ function UpdateCheck() {
       detail = state.error ? t("settings.updateDownloadError", { error: state.error }) : t("settings.updateFound", { version: state.version });
       break;
     case "downloading":
-      detail = t("settings.updateDownloading", { version: state.version });
+      detail = (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span>{t("settings.updateDownloading", { version: state.version })}</span>
+            <span className="shrink-0 font-mono tabular">
+              {percent !== null && state.total ? `${percent}% · ${bytes(state.done)} / ${bytes(state.total)}` : state.done > 0 ? bytes(state.done) : "0%"}
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label={t("settings.updateDownloading", { version: state.version })}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent ?? undefined}
+            className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+          >
+            {percent !== null ? (
+              <div className="h-full rounded-full bg-foreground/75 transition-[width] duration-150" style={{ width: `${percent}%` }} />
+            ) : (
+              <div className="h-full w-1/3 animate-pulse rounded-full bg-foreground/40" />
+            )}
+          </div>
+        </div>
+      );
       break;
     case "downloaded":
-      detail = t("settings.updateReady", { version: state.version });
+      detail = t(state.nextLaunch ? "settings.updateNextLaunchReady" : "settings.updateReady", { version: state.version });
       break;
     case "installing":
       detail = t("settings.updateInstalling");
@@ -590,29 +641,54 @@ function UpdateCheck() {
     default:
       detail = t(import.meta.env.DEV ? "settings.updateDev" : "settings.updateDetail");
   }
-  const canProceed = state.kind === "available" || state.kind === "downloaded";
+
+  let action: React.ReactNode;
+  if (state.kind === "available" || state.kind === "downloaded") {
+    action = (
+      <button
+        type="button"
+        onClick={() => (state.kind === "downloaded" ? showUpdatePrompt(true) : void downloadUpdate())}
+        className="flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-primary-foreground hover:bg-primary/90"
+      >
+        <CircleArrowUp className="size-3.5" aria-hidden />
+        {t(state.kind === "downloaded" ? "settings.updateRestart" : "settings.updateDownload")}
+      </button>
+    );
+  } else if (state.kind === "downloading") {
+    action = (
+      <button
+        type="button"
+        disabled
+        className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 font-mono text-xs tabular disabled:opacity-70"
+      >
+        <Spinner className="size-3.5" />
+        {percent !== null ? `${percent}%` : state.done > 0 ? bytes(state.done) : "0%"}
+      </button>
+    );
+  } else if (state.kind === "installing") {
+    action = (
+      <button type="button" disabled className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 disabled:opacity-70">
+        <Spinner className="size-3.5" />
+        {t("settings.updateInstalling")}
+      </button>
+    );
+  } else {
+    action = (
+      <button
+        type="button"
+        disabled={import.meta.env.DEV || state.kind === "checking"}
+        onClick={() => void checkForUpdate()}
+        className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent disabled:opacity-50 disabled:hover:bg-transparent"
+      >
+        <RefreshCw className={cn("size-3.5", state.kind === "checking" && "animate-spin")} aria-hidden />
+        {t(state.kind === "checking" ? "settings.updateChecking" : "settings.updateCheck")}
+      </button>
+    );
+  }
+
   return (
     <Row label={t("settings.update")} detail={detail}>
-      {canProceed ? (
-        <button
-          type="button"
-          onClick={() => (state.kind === "downloaded" ? showUpdatePrompt(true) : void downloadUpdate())}
-          className="flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-primary-foreground hover:bg-primary/90"
-        >
-          <CircleArrowUp className="size-3.5" aria-hidden />
-          {t(state.kind === "downloaded" ? "settings.updateRestart" : "settings.updateDownload")}
-        </button>
-      ) : (
-        <button
-          type="button"
-          disabled={import.meta.env.DEV || state.kind === "checking" || state.kind === "downloading" || state.kind === "installing"}
-          onClick={() => void checkForUpdate()}
-          className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent disabled:opacity-50 disabled:hover:bg-transparent"
-        >
-          <RefreshCw className={cn("size-3.5", state.kind === "checking" && "animate-spin")} aria-hidden />
-          {t("settings.updateCheck")}
-        </button>
-      )}
+      {action}
     </Row>
   );
 }

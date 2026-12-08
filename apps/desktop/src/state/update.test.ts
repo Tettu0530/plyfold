@@ -5,6 +5,8 @@ import type { DownloadEvent } from "@tauri-apps/plugin-updater";
 const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   relaunch: vi.fn(),
+  onCloseRequested: vi.fn(),
+  destroy: vi.fn(),
   isWindows: false,
 }));
 
@@ -16,6 +18,12 @@ vi.mock("@/lib/platform", () => ({
 }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: mocks.check }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: mocks.relaunch }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    onCloseRequested: mocks.onCloseRequested,
+    destroy: mocks.destroy,
+  }),
+}));
 
 const fakeUpdate = () => ({
   version: "0.12.0",
@@ -28,10 +36,20 @@ beforeEach(() => {
   vi.resetModules();
   mocks.check.mockReset();
   mocks.relaunch.mockReset().mockResolvedValue(undefined);
+  mocks.onCloseRequested.mockReset().mockResolvedValue(() => {});
+  mocks.destroy.mockReset().mockResolvedValue(undefined);
   mocks.isWindows = false;
 });
 
 describe("in-app updates", () => {
+  it("computes download percent cleanly and clamps to 100", async () => {
+    const app = await import("./update");
+    expect(app.downloadPercent(0, null)).toBeNull();
+    expect(app.downloadPercent(50, 0)).toBeNull();
+    expect(app.downloadPercent(25, 100)).toBe(25);
+    expect(app.downloadPercent(150, 100)).toBe(100);
+  });
+
   it("asks once the download is verified and keeps it after Later", async () => {
     const update = fakeUpdate();
     let finish!: () => void;
@@ -39,6 +57,8 @@ describe("in-app updates", () => {
       finish = resolve;
     });
     update.download.mockImplementation((event) => {
+      event({ event: "Started", data: { contentLength: 200 } });
+      event({ event: "Progress", data: { chunkLength: 100 } });
       event({ event: "Finished" });
       return promise;
     });
@@ -46,7 +66,7 @@ describe("in-app updates", () => {
     const app = await import("./update");
     await app.checkForUpdate();
     const downloading = app.downloadUpdate();
-    expect(app.useUpdate.getState().state.kind).toBe("downloading");
+    expect(app.useUpdate.getState().state).toEqual({ kind: "downloading", version: "0.12.0", done: 100, total: 200 });
     expect(app.updatePromptIsOpen(app.useUpdate.getState().state)).toBe(false);
     finish();
     await downloading;
@@ -65,6 +85,79 @@ describe("in-app updates", () => {
     expect(update.download).toHaveBeenCalledTimes(1);
     expect(update.install).toHaveBeenCalledTimes(1);
     expect(mocks.relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("installs without relaunching on macOS/Linux when Update on next launch is chosen", async () => {
+    const update = fakeUpdate();
+    mocks.check.mockResolvedValue(update);
+    const app = await import("./update");
+    await app.checkForUpdate();
+    await app.downloadUpdate();
+
+    await app.installOnNextLaunch();
+    expect(update.install).toHaveBeenCalledTimes(1);
+    expect(mocks.relaunch).not.toHaveBeenCalled();
+    expect(app.useUpdate.getState().state).toEqual({
+      kind: "downloaded",
+      version: "0.12.0",
+      prompt: false,
+      installed: true,
+      nextLaunch: true,
+    });
+
+    // If the user later decides to restart now, relaunch without reinstalling
+    app.showUpdatePrompt(true);
+    await app.restartForUpdate();
+    expect(update.install).toHaveBeenCalledTimes(1);
+    expect(mocks.relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the dialog open with an error if installing for next launch fails", async () => {
+    const update = fakeUpdate();
+    update.install.mockRejectedValueOnce(new Error("Permission denied"));
+    mocks.check.mockResolvedValue(update);
+    const app = await import("./update");
+    await app.checkForUpdate();
+    await app.downloadUpdate();
+
+    await app.installOnNextLaunch();
+    expect(app.useUpdate.getState().state).toMatchObject({
+      kind: "downloaded",
+      prompt: true,
+      installed: false,
+      error: "Error: Permission denied",
+    });
+  });
+
+  it("defers Windows installation until the window closes when Update on next launch is chosen", async () => {
+    mocks.isWindows = true;
+    const update = fakeUpdate();
+    mocks.check.mockResolvedValue(update);
+    let closeHandler: ((event: { preventDefault: () => void }) => void) | null = null;
+    mocks.onCloseRequested.mockImplementation(async (cb: (event: { preventDefault: () => void }) => void) => {
+      closeHandler = cb;
+      return () => {};
+    });
+
+    const app = await import("./update");
+    await app.checkForUpdate();
+    await app.downloadUpdate();
+
+    await app.installOnNextLaunch();
+    expect(update.install).not.toHaveBeenCalled();
+    expect(app.useUpdate.getState().state).toEqual({
+      kind: "downloaded",
+      version: "0.12.0",
+      prompt: false,
+      installed: false,
+      nextLaunch: true,
+    });
+
+    await vi.waitFor(() => expect(closeHandler).not.toBeNull());
+    const preventDefault = vi.fn();
+    closeHandler!({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(update.install).toHaveBeenCalledWith({ restartAfterInstall: false });
   });
 
   it("keeps an unsuccessful download available to retry without showing the restart prompt", async () => {

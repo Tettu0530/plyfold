@@ -49,11 +49,11 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorktreeError {
-    #[error("{}", plyfold_i18n::tr!("git {} に失敗しました: {}", "git {} failed: {}", "git {} 失败：{}", .args, .stderr))]
+    #[error("{}", plyfold_i18n::tr!("git {} に失敗しました: {}", "git {} failed: {}", "git {} 失败：{}", "git {} falló: {}", "git {} falhou: {}", "Échec de git {} : {}", .args, .stderr))]
     Git { args: String, stderr: String },
-    #[error("{}", plyfold_i18n::tr!("git を実行できません: {}", "Cannot run git: {}", "无法运行 git：{}", .0))]
+    #[error("{}", plyfold_i18n::tr!("git を実行できません: {}", "Cannot run git: {}", "无法运行 git：{}", "No se puede ejecutar git: {}", "Não é possível executar git: {}", "Impossible d'exécuter git : {}", .0))]
     Io(#[from] std::io::Error),
-    #[error("{}", plyfold_i18n::tr!("{} は git リポジトリではありません", "{} is not a git repository", "{} 不是 git 仓库", .0.display()))]
+    #[error("{}", plyfold_i18n::tr!("{} は git リポジトリではありません", "{} is not a git repository", "{} 不是 git 仓库", "{} no es un repositorio git", "{} não é um repositório git", "{} n'est pas un dépôt git", .0.display()))]
     NotARepo(PathBuf),
     #[error("{0}")]
     Op(String),
@@ -62,7 +62,10 @@ pub enum WorktreeError {
         plyfold_i18n::tr!(
             "このリポジトリにはコミットがないため worktree を作れません。worktree をオフにして、リポジトリで直接作業してください",
             "This repository has no commits, so Plyfold cannot create a worktree. Turn off the worktree option to work directly in the repository",
-            "此仓库尚无提交记录，无法创建 worktree。请关闭 worktree 选项，直接在仓库中工作"
+            "此仓库尚无提交记录，无法创建 worktree。请关闭 worktree 选项，直接在仓库中工作",
+            "Este repositorio no tiene commits, por lo que Plyfold no puede crear un worktree. Desactiva la opción worktree para trabajar directamente en el repositorio",
+            "Este repositório não tem commits, portanto o Plyfold não pode criar um worktree. Desative a opção worktree para trabalhar diretamente no repositório",
+            "Ce dépôt n'a aucun commit, Plyfold ne peut donc pas créer de worktree. Désactivez l'option worktree pour travailler directement dans le dépôt"
         )
     )]
     NoCommits,
@@ -188,6 +191,9 @@ pub fn verify(wt: &Worktree) -> Result<(), WorktreeError> {
             "worktree {} の .git が書き換えられているので、git を実行しません（{why}）",
             "The .git of the worktree {} has been changed, so Plyfold does not run git in it ({why})",
             "worktree {} 的 .git 已被更改，因此不在其中运行 git（{why}）",
+            "El archivo .git del worktree {} ha sido modificado, por lo que Plyfold no ejecutará git en él ({why})",
+            "O .git do worktree {} foi alterado, portanto o Plyfold não executa git nele ({why})",
+            "Le .git du worktree {} a été modifié, Plyfold n'exécute donc pas git dedans ({why})",
             wt.path.display()
         ))
     };
@@ -273,7 +279,14 @@ pub fn candidate_diff(wt: &Worktree) -> Result<Diff, WorktreeError> {
 /// Committed changes on HEAD since it diverged from the selected local or remote branch.
 pub fn branch_diff(dir: &Path, target: &str) -> Result<Diff, WorktreeError> {
     if !(target.starts_with("refs/heads/") || target.starts_with("refs/remotes/")) {
-        return Err(WorktreeError::Op(plyfold_i18n::tr!("比較するブランチを選択してください", "Select a branch to compare", "请选择要比较的分支")));
+        return Err(WorktreeError::Op(plyfold_i18n::tr!(
+            "比較するブランチを選択してください",
+            "Select a branch to compare",
+            "请选择要比较的分支",
+            "Selecciona una rama para comparar",
+            "Selecione uma branch para comparar",
+            "Sélectionnez une branche à comparer"
+        )));
     }
     let reference = git(dir, &["show-ref", "--verify", "--hash", "--", target])?;
     let head = git(dir, &["rev-parse", "--verify", "HEAD"])?;

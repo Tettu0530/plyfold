@@ -291,6 +291,9 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
             "{} はキーでの接続に対応していません",
             "{} does not support connecting with a key",
             "{} 不支持通过 API 密钥连接",
+            "{} no admite la conexión con una clave",
+            "{} não oferece suporte à conexão com uma chave",
+            "{} ne prend pas en charge la connexion par clé",
             form.agent
         )));
     }
@@ -314,7 +317,10 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "モデル名に空白や引用符は使えません",
             "A model name has no spaces or quotes",
-            "模型名称不能包含空格或引号"
+            "模型名称不能包含空格或引号",
+            "El nombre del modelo no puede tener espacios ni comillas",
+            "O nome do modelo não pode conter espaços ou aspas",
+            "Le nom du modèle ne peut pas contenir d'espaces ni de guillemets"
         )));
     }
     if def.agent == "codex" || changed_agent {
@@ -327,17 +333,24 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
     if let (Some(s), Some(var)) = (s, key_var(&form.agent, form.auth)) {
         def.keys.insert(var.into(), keep_source(var));
         if form.auth == AuthKind::Custom {
-            let url = form
-                .base_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|u| !u.is_empty())
-                .ok_or_else(|| ProfileError::Form(plyfold_i18n::tr!("ベース URL を入力してください", "Enter a base URL", "请输入 Base URL")))?;
+            let url = form.base_url.as_deref().map(str::trim).filter(|u| !u.is_empty()).ok_or_else(|| {
+                ProfileError::Form(plyfold_i18n::tr!(
+                    "ベース URL を入力してください",
+                    "Enter a base URL",
+                    "请输入 Base URL",
+                    "Ingresa una URL base",
+                    "Insira uma URL base",
+                    "Saisissez une URL de base"
+                ))
+            })?;
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 return Err(ProfileError::Form(plyfold_i18n::tr!(
                     "ベース URL は http:// か https:// で始めてください",
                     "The base URL must start with http:// or https://",
-                    "Base URL 必须以 http:// 或 https:// 开头"
+                    "Base URL 必须以 http:// 或 https:// 开头",
+                    "La URL base debe empezar con http:// o https://",
+                    "A URL base deve começar com http:// ou https://",
+                    "L'URL de base doit commencer par http:// ou https://"
                 )));
             }
             match s.custom_base {
@@ -386,7 +399,10 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "このプロファイルの設定は専用ディレクトリに書き込むため、既存の設定ディレクトリとは併用できません",
             "This profile's settings are written to a directory of its own, so it cannot use an existing config directory",
-            "此配置文件的设置会写入专用目录，因此不能与现有设置目录一起使用"
+            "此配置文件的设置会写入专用目录，因此不能与现有设置目录一起使用",
+            "La configuración de este perfil se guarda en su propio directorio, por lo que no puede usar un directorio de configuración existente",
+            "As configurações deste perfil são gravadas em um diretório próprio, portanto não pode usar um diretório de configuração existente",
+            "Les paramètres de ce profil sont écrits dans son propre répertoire ; il ne peut donc pas utiliser un répertoire de configuration existant"
         )));
     }
     def.mcp = mcp_servers(&form.mcp)?;
@@ -403,7 +419,10 @@ pub fn mcp_servers(forms: &[McpForm]) -> Result<Vec<McpServerDef>, ProfileError>
             return Err(ProfileError::Form(plyfold_i18n::tr!(
                 "MCP サーバーの名前「{name}」が重複しています",
                 "MCP server name “{name}” is used more than once",
-                "MCP 服务器的名称“{name}”重复"
+                "MCP 服务器的名称“{name}”重复",
+                "El nombre de servidor MCP “{name}” se usa más de una vez",
+                "O nome do servidor MCP “{name}” é usado mais de uma vez",
+                "Le nom du serveur MCP « {name} » est utilisé plusieurs fois"
             )));
         }
     }
@@ -434,7 +453,10 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "MCP サーバーの名前は空白を入れず、40 文字までにしてください",
             "An MCP server name has no spaces and is at most 40 characters",
-            "MCP 服务器的名称不能含空格，且不超过 40 个字符"
+            "MCP 服务器的名称不能含空格，且不超过 40 个字符",
+            "El nombre de un servidor MCP no debe tener espacios y debe tener como máximo 40 caracteres",
+            "O nome de um servidor MCP não pode ter espaços e deve ter no máximo 40 caracteres",
+            "Le nom d'un serveur MCP ne doit pas contenir d'espaces et doit comporter au maximum 40 caractères"
         )));
     }
     let names_ok = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
@@ -442,7 +464,10 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "MCP サーバーの名前は英数字と . - _ だけにしてください",
             "Use only letters, digits, . - and _ in an MCP server name",
-            "MCP 服务器的名称只能包含字母、数字、.、- 和 _"
+            "MCP 服务器的名称只能包含字母、数字、.、- 和 _",
+            "Usa solo letras, dígitos, . - y _ en el nombre de un servidor MCP",
+            "Use apenas letras, dígitos, . - e _ no nome de um servidor MCP",
+            "Utilisez uniquement des lettres, des chiffres, . - et _ dans le nom d'un serveur MCP"
         )));
     }
     match form.transport.as_str() {
@@ -452,7 +477,10 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                 return Err(ProfileError::Form(plyfold_i18n::tr!(
                     "MCP サーバー「{name}」のコマンドを入力してください",
                     "Enter a command for MCP server “{name}”",
-                    "请输入 MCP 服务器“{name}”的命令"
+                    "请输入 MCP 服务器“{name}”的命令",
+                    "Ingresa un comando para el servidor MCP “{name}”",
+                    "Insira um comando para o servidor MCP “{name}”",
+                    "Saisissez une commande pour le serveur MCP « {name} »"
                 )));
             }
             let args = form.args.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).map(str::to_string).collect();
@@ -464,7 +492,10 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                 return Err(ProfileError::Form(plyfold_i18n::tr!(
                     "MCP サーバー「{name}」の URL は https:// で始めてください（http:// はこの機械のサーバーだけ）",
                     "The URL for MCP server “{name}” must start with https:// (http:// only for a server on this machine)",
-                    "MCP 服务器“{name}”的 URL 必须以 https:// 开头（http:// 仅限本机的服务器）"
+                    "MCP 服务器“{name}”的 URL 必须以 https:// 开头（http:// 仅限本机的服务器）",
+                    "La URL del servidor MCP “{name}” debe empezar con https:// (http:// solo para un servidor en esta máquina)",
+                    "A URL do servidor MCP “{name}” deve começar com https:// (http:// apenas para um servidor nesta máquina)",
+                    "L'URL du serveur MCP « {name} » doit commencer par https:// (http:// uniquement pour un serveur sur cette machine)"
                 )));
             }
             if form.transport == "http" {
@@ -476,7 +507,10 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
         _ => Err(ProfileError::Form(plyfold_i18n::tr!(
             "MCP サーバー「{name}」の種類が不明です",
             "MCP server “{name}” has an unknown kind",
-            "MCP 服务器“{name}”的类型未知"
+            "MCP 服务器“{name}”的类型未知",
+            "El servidor MCP “{name}” tiene un tipo desconocido",
+            "O servidor MCP “{name}” tem um tipo desconhecido",
+            "Le serveur MCP « {name} » a un type inconnu"
         ))),
     }
 }
@@ -496,14 +530,20 @@ pub fn validate_name(name: &str, config: &Config) -> Result<(), ProfileError> {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "名前は英数字と - _ だけで、40 文字までにしてください",
             "Use only letters, digits, - and _ in the name, up to 40 characters",
-            "名称只能包含字母、数字、- 和 _，且不超过 40 个字符"
+            "名称只能包含字母、数字、- 和 _，且不超过 40 个字符",
+            "Usa solo letras, dígitos, - y _ en el nombre, hasta 40 caracteres",
+            "Use apenas letras, dígitos, - e _ no nome, com até 40 caracteres",
+            "Utilisez uniquement des lettres, des chiffres, - et _ dans le nom, jusqu'à 40 caractères"
         )));
     }
     if config.agents.contains_key(name) {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "'{name}' はエージェントの名前なので使えません",
             "'{name}' is an agent name and cannot be used",
-            "'{name}' 是代理的名称，不能使用"
+            "'{name}' 是代理的名称，不能使用",
+            "'{name}' es el nombre de un agente y no se puede usar",
+            "'{name}' é o nome de um agente e não pode ser usado",
+            "'{name}' est un nom d'agent et ne peut pas être utilisé"
         )));
     }
     Ok(())
@@ -515,8 +555,16 @@ fn read_doc(path: &Path) -> Result<DocumentMut, ProfileError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
     };
-    text.parse::<DocumentMut>()
-        .map_err(|e| ProfileError::Form(plyfold_i18n::tr!("設定ファイルの形式が不正です: {e}", "The config file is malformed: {e}", "设置文件格式无效：{e}")))
+    text.parse::<DocumentMut>().map_err(|e| {
+        ProfileError::Form(plyfold_i18n::tr!(
+            "設定ファイルの形式が不正です: {e}",
+            "The config file is malformed: {e}",
+            "设置文件格式无效：{e}",
+            "El archivo de configuración tiene un formato no válido: {e}",
+            "O arquivo de configuração está malformado: {e}",
+            "Le fichier de configuration est mal formé : {e}"
+        ))
+    })
 }
 
 fn write_doc(path: &Path, doc: &DocumentMut) -> Result<(), ProfileError> {
@@ -549,9 +597,16 @@ pub fn save_profile(path: &Path, name: &str, def: &ProfileDef, original: Option<
         t.set_implicit(true);
         doc["profiles"] = toml_edit::Item::Table(t);
     }
-    let profiles = doc["profiles"]
-        .as_table_mut()
-        .ok_or_else(|| ProfileError::Form(plyfold_i18n::tr!("profiles が表ではありません", "profiles is not a table", "profiles 不是表")))?;
+    let profiles = doc["profiles"].as_table_mut().ok_or_else(|| {
+        ProfileError::Form(plyfold_i18n::tr!(
+            "profiles が表ではありません",
+            "profiles is not a table",
+            "profiles 不是表",
+            "profiles no es una tabla",
+            "profiles não é uma tabela",
+            "profiles n'est pas une table"
+        ))
+    })?;
     let mut table = value.as_table().clone();
     for (_, item) in table.iter_mut() {
         if let Some(t) = item.as_table_mut() {
@@ -579,9 +634,16 @@ pub fn upsert_agent(path: &Path, id: &str, def: &crate::AgentDef) -> Result<(), 
         t.set_implicit(true);
         doc["agents"] = toml_edit::Item::Table(t);
     }
-    let agents = doc["agents"]
-        .as_table_mut()
-        .ok_or_else(|| ProfileError::Form(plyfold_i18n::tr!("agents が表ではありません", "agents is not a table", "agents 不是表")))?;
+    let agents = doc["agents"].as_table_mut().ok_or_else(|| {
+        ProfileError::Form(plyfold_i18n::tr!(
+            "agents が表ではありません",
+            "agents is not a table",
+            "agents 不是表",
+            "agents no es una tabla",
+            "agents não é uma tabela",
+            "agents n'est pas une table"
+        ))
+    })?;
     let mut table = value.as_table().clone();
     for (_, item) in table.iter_mut() {
         if let Some(t) = item.as_table_mut() {
@@ -619,9 +681,16 @@ pub fn set_daily_limit(path: &Path, name: &str, limit: &DailyLimit) -> Result<()
         table.set_implicit(true);
         doc["daily_limits"] = toml_edit::Item::Table(table);
     }
-    let limits = doc["daily_limits"]
-        .as_table_mut()
-        .ok_or_else(|| ProfileError::Form(plyfold_i18n::tr!("daily_limits が表ではありません", "daily_limits is not a table", "daily_limits 不是表")))?;
+    let limits = doc["daily_limits"].as_table_mut().ok_or_else(|| {
+        ProfileError::Form(plyfold_i18n::tr!(
+            "daily_limits が表ではありません",
+            "daily_limits is not a table",
+            "daily_limits 不是表",
+            "daily_limits no es una tabla",
+            "daily_limits não é uma tabela",
+            "daily_limits n'est pas une table"
+        ))
+    })?;
     if limit.is_empty() {
         limits.remove(name);
     } else {

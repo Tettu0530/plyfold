@@ -22,4 +22,10 @@ export const side = {
   reviewHint: "ターン終了時に差分があると、選択したエージェントが読み取り専用でレビューし、結果をここに表示します",
   reviewNothing: "レビュー対象の差分がありません",
   reviewPlaceholder: "レビューについて質問",
+  panelLabel: "サブパネル",
+  openPanel: "サブパネルを開く",
+  closePanel: "サブパネルを閉じる",
+  popOut: "別ペインで開く",
+  backToList: "一覧に戻る",
+  selectReviewer: "レビュアーを選択",
 } satisfies Record<string, string>;

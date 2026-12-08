@@ -49,7 +49,7 @@ export function isArtifactEditorUrl(url: string): boolean {
   return openArtifactLink(url) === "view";
 }
 
-const ARTIFACT_LANG: Record<Lang, string> = { ja: "ja", en: "en", zh: "zh-CN" };
+const ARTIFACT_LANG: Record<Lang, string> = { ja: "ja", en: "en", zh: "zh-CN", es: "es", pt: "pt", fr: "fr" };
 
 /** Append `?plyfold=1&lang=...` to local Open Artifact URLs for iframe rendering while keeping stored/external URLs clean. */
 export function withPlyfoldParam(url: string, lang?: Lang): string {

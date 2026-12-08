@@ -17,7 +17,7 @@ import { useReducedMotion } from "@/lib/reducedMotion";
 import { useT, contentLang } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { normalizeMath } from "@/lib/math";
-import { openArtifactLink } from "@/lib/urls";
+import { openArtifactLink, parseFileLink, resolveRelativeFileLink } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { markHast } from "@/state/find";
 import { useStore } from "@/state/store";
@@ -27,9 +27,14 @@ import { PreviewGroup, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { FadingText, markStreamingText, useStreamingFade, type FadeNode } from "./StreamingText";
 
-/** Open a link in the default browser (inside the WebView it would replace the app) */
-export function openLink(href: string | undefined) {
+/** Open a link: local `file://` links open in a Plyfold file pane; web links open in the default browser */
+export function openLink(href: string | undefined, relativeBase?: string) {
   if (!href) return;
+  const file = parseFileLink(href) ?? (relativeBase ? resolveRelativeFileLink(relativeBase, href) : null);
+  if (file) {
+    useStore.getState().openFile(file.path, file.line, file.endLine);
+    return;
+  }
   if (inTauri) void api.openUrl(href).catch(() => {});
   else window.open(href, "_blank", "noopener");
 }
@@ -60,6 +65,8 @@ function CodeBlock({ lang, code, shown }: { lang: string | null; code: string; s
 
 /** The folder relative image paths in an answer start from (the session's worktree or repository) */
 const ImageBase = createContext<string | undefined>(undefined);
+/** When viewing a Markdown file directly, relative links (e.g. `./guide.md`) resolve against its parent folder */
+const LinkBase = createContext<string | undefined>(undefined);
 
 /**
  * An image in an answer: a file on this machine (or a data URL) is shown as a thumbnail that opens large; an image on
@@ -79,16 +86,41 @@ function AnswerImage({ src, alt }: { src: string | undefined; alt: string | unde
 /** Show the alt text as a link (opens in the browser or the system's viewer) */
 function ImageLink({ src, alt }: { src: string | undefined; alt: string | undefined }) {
   const t = useT();
+  const linkBase = useContext(LinkBase);
   return (
     <a
       href={src}
       onClick={(e) => {
         e.preventDefault();
-        openLink(src);
+        openLink(src, linkBase);
       }}
       className="text-muted-foreground underline underline-offset-2"
     >
       {t("transcript.image", { alt: alt || (src ?? "") })}
+    </a>
+  );
+}
+
+function AnswerLink({ href, children }: { href: string | undefined; children: React.ReactNode }) {
+  const linkBase = useContext(LinkBase);
+  const artifact = inTauri ? openArtifactLink(href) : null;
+  if (artifact && href)
+    return (
+      <OpenArtifactLink href={href} resolve={artifact === "reference"}>
+        {children}
+      </OpenArtifactLink>
+    );
+  return (
+    <a
+      href={href}
+      title={href}
+      onClick={(e) => {
+        e.preventDefault();
+        openLink(href, linkBase);
+      }}
+      className="text-foreground underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
+    >
+      {children}
     </a>
   );
 }
@@ -158,28 +190,7 @@ const components: Components = {
   hr: () => <hr className="my-4 border-border" />,
   div: ({ node: _node, className, ...props }) =>
     className === "md-gallery" ? <div className="my-2 flex flex-wrap gap-2" {...props} /> : <div className={className} {...props} />,
-  a: ({ href, children }) => {
-    const artifact = inTauri ? openArtifactLink(href) : null;
-    if (artifact && href)
-      return (
-        <OpenArtifactLink href={href} resolve={artifact === "reference"}>
-          {children}
-        </OpenArtifactLink>
-      );
-    return (
-      <a
-        href={href}
-        title={href}
-        onClick={(e) => {
-          e.preventDefault();
-          openLink(href);
-        }}
-        className="text-foreground underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
-      >
-        {children}
-      </a>
-    );
-  },
+  a: ({ href, children }) => <AnswerLink href={href}>{children}</AnswerLink>,
   img: ({ src, alt }) => <AnswerImage src={typeof src === "string" ? src : undefined} alt={alt} />,
   strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
   table: ({ children }) => (
@@ -466,12 +477,15 @@ export const Markdown = memo(function Markdown({
   text,
   streaming,
   base,
+  openRelativeLinks,
   needle,
   activeOccurrence,
 }: {
   text: string;
   streaming?: boolean;
   base?: string;
+  /** Resolve relative links (e.g. `./guide.md`) against `base` and open them in a file pane */
+  openRelativeLinks?: boolean;
   /** Find query. Marks the matches; `activeOccurrence` is the one the find bar is on, within this message */
   needle?: string;
   activeOccurrence?: number | null;
@@ -484,18 +498,20 @@ export const Markdown = memo(function Markdown({
     <div lang={contentLang(text)} className="min-w-0 break-words select-text">
       <div className={cn("flow-root", streaming && "md-streaming")}>
         <ImageBase.Provider value={base}>
-          <PreviewGroup>
-            {blocks && blocks.length > 1 ? (
-              <>
-                {blocks.slice(0, -1).map((block, i) => (
-                  <StaticBlock key={i} text={block} />
-                ))}
-                <StreamingTail key={blocks.length - 1} text={blocks[blocks.length - 1]} animate={animate} />
-              </>
-            ) : (
-              <FullMarkdown text={text} streaming={streaming} finding={finding} needle={needle} activeOccurrence={activeOccurrence} animate={animate} />
-            )}
-          </PreviewGroup>
+          <LinkBase.Provider value={openRelativeLinks ? base : undefined}>
+            <PreviewGroup>
+              {blocks && blocks.length > 1 ? (
+                <>
+                  {blocks.slice(0, -1).map((block, i) => (
+                    <StaticBlock key={i} text={block} />
+                  ))}
+                  <StreamingTail key={blocks.length - 1} text={blocks[blocks.length - 1]} animate={animate} />
+                </>
+              ) : (
+                <FullMarkdown text={text} streaming={streaming} finding={finding} needle={needle} activeOccurrence={activeOccurrence} animate={animate} />
+              )}
+            </PreviewGroup>
+          </LinkBase.Provider>
         </ImageBase.Provider>
       </div>
     </div>

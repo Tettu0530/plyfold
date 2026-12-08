@@ -84,3 +84,106 @@ export function normalizeUrl(input: string): string | null {
     return null;
   }
 }
+
+export interface FileLinkTarget {
+  path: string;
+  /** 1-based starting line number from `#L10` / `#L10-L20` */
+  line?: number;
+  /** 1-based inclusive ending line number from `#L10-L20` / `#L10-20` */
+  endLine?: number;
+}
+
+const LINE_HASH = /^#?L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/i;
+
+function parseLineHash(hash: string): { line?: number; endLine?: number } {
+  const m = LINE_HASH.exec(hash);
+  if (!m) return {};
+  const a = Number(m[1]);
+  if (!Number.isSafeInteger(a) || a < 1) return {};
+  if (!m[2]) return { line: a };
+  const b = Number(m[2]);
+  if (!Number.isSafeInteger(b) || b < 1) return { line: a };
+  const [line, endLine] = a <= b ? [a, b] : [b, a];
+  return endLine > line ? { line, endLine } : { line };
+}
+
+function decodePath(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function hasControlChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) < 0x20) return true;
+  return false;
+}
+
+/** Parse a local `file://` link (including optional `#L10` / `#L10-L20` line anchors) into a filesystem path. */
+export function parseFileLink(href: string | undefined): FileLinkTarget | null {
+  if (!href || !/^file:/i.test(href)) return null;
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "file:") return null;
+  if (url.hostname && url.hostname.toLowerCase() !== "localhost") return null;
+  let path = decodePath(url.pathname);
+  // file:///C:/x → /C:/x
+  if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
+  if (!path || hasControlChar(path)) return null;
+  return { path, ...parseLineHash(url.hash) };
+}
+
+/** Resolve a relative link (e.g. `./guide.md#L12`) from a Markdown file's parent directory. */
+export function resolveRelativeFileLink(base: string, href: string | undefined): FileLinkTarget | null {
+  if (!href || !base) return null;
+  if (href.startsWith("#") || href.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return null;
+  const hashAt = href.indexOf("#");
+  const hash = hashAt >= 0 ? href.slice(hashAt) : "";
+  const withoutHash = hashAt >= 0 ? href.slice(0, hashAt) : href;
+  const queryAt = withoutHash.indexOf("?");
+  const rawRel = decodePath(queryAt >= 0 ? withoutHash.slice(0, queryAt) : withoutHash);
+  if (!rawRel || hasControlChar(rawRel)) return null;
+  if (rawRel.startsWith("/") || /^[A-Za-z]:[\\/]/.test(rawRel)) return { path: rawRel, ...parseLineHash(hash) };
+
+  const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
+  const normalizedBase = base.replace(/[\\/]+$/, "");
+  const winDrive = /^[A-Za-z]:/.exec(normalizedBase)?.[0] ?? "";
+  const isPosixRoot = !winDrive && normalizedBase.startsWith("/");
+  const baseBody = winDrive ? normalizedBase.slice(winDrive.length).replace(/^[\\/]+/, "") : normalizedBase.replace(/^\/+/, "");
+  const stack = baseBody ? baseBody.split(/[\\/]+/) : [];
+  for (const part of rawRel.split(/[\\/]+/)) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (stack.length > 0) stack.pop();
+    } else {
+      stack.push(part);
+    }
+  }
+  const prefix = winDrive ? `${winDrive}${sep}` : isPosixRoot ? "/" : "";
+  const path = prefix + stack.join(sep);
+  if (!path) return null;
+  return { path, ...parseLineHash(hash) };
+}
+
+/** Basename of a POSIX or Windows path. */
+export function fileNameOf(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+/** Parent directory of a POSIX or Windows path, or undefined if there is no separator. */
+export function parentDirOf(path: string): string | undefined {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const sep = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (sep < 0) return undefined;
+  if (sep === 0) return "/";
+  const dir = trimmed.slice(0, sep);
+  if (/^[A-Za-z]:$/.test(dir)) return `${dir}${trimmed[sep]}`;
+  return dir;
+}

@@ -14,14 +14,21 @@ export type UpdateState =
   | { kind: "current" }
   | { kind: "available"; version: string; error?: string }
   | { kind: "downloading"; version: string; done: number; total: number | null }
-  | { kind: "downloaded"; version: string; prompt: boolean; installed?: boolean; error?: string }
+  | { kind: "downloaded"; version: string; prompt: boolean; installed?: boolean; nextLaunch?: boolean; error?: string }
   | { kind: "installing"; version: string }
   | { kind: "error"; message: string };
 
 let pending: Update = null;
+let closeHookArmed = false;
+let closeInstalling = false;
 
 export const useUpdate = create<{ state: UpdateState }>(() => ({ state: { kind: "idle" } }));
 const set = (state: UpdateState) => useUpdate.setState({ state });
+
+export function downloadPercent(done: number, total: number | null): number | null {
+  if (!total || total <= 0) return null;
+  return Math.min(100, Math.round((done / total) * 100));
+}
 
 export function updatePromptIsOpen(state: UpdateState): boolean {
   return state.kind === "installing" || (state.kind === "downloaded" && state.prompt);
@@ -30,6 +37,25 @@ export function updatePromptIsOpen(state: UpdateState): boolean {
 export function showUpdatePrompt(prompt: boolean) {
   const { state } = useUpdate.getState();
   if (state.kind === "downloaded") set({ ...state, prompt });
+}
+
+function armWindowsInstallOnClose() {
+  if (closeHookArmed || !inTauri) return;
+  closeHookArmed = true;
+  void import("@tauri-apps/api/window")
+    .then(({ getCurrentWindow }) =>
+      getCurrentWindow().onCloseRequested((event) => {
+        const { state } = useUpdate.getState();
+        const update = pending;
+        if (closeInstalling || !update || state.kind !== "downloaded" || !state.nextLaunch || state.installed) return;
+        event.preventDefault();
+        closeInstalling = true;
+        void update.install({ restartAfterInstall: false }).catch(() => getCurrentWindow().destroy());
+      }),
+    )
+    .catch(() => {
+      closeHookArmed = false;
+    });
 }
 
 /** Look for a newer version. quiet: a background check, which leaves no error on screen */
@@ -73,11 +99,36 @@ export async function downloadUpdate() {
   }
 }
 
-export async function restartForUpdate() {
+/** Stage the downloaded update so it takes effect the next time Plyfold starts, without restarting now. */
+export async function installOnNextLaunch() {
   const update = pending;
   const { state } = useUpdate.getState();
   if (!update || state.kind !== "downloaded" || !state.prompt) return;
   const { version } = state;
+  if (state.installed) {
+    set({ kind: "downloaded", version, prompt: false, installed: true, nextLaunch: true });
+    return;
+  }
+  if (isWindows) {
+    // On Windows, update.install() exits the running app immediately, so run it when the user closes the window.
+    armWindowsInstallOnClose();
+    set({ kind: "downloaded", version, prompt: false, installed: false, nextLaunch: true });
+    return;
+  }
+  set({ kind: "installing", version });
+  try {
+    await update.install();
+    set({ kind: "downloaded", version, prompt: false, installed: true, nextLaunch: true });
+  } catch (e) {
+    set({ kind: "downloaded", version, prompt: true, installed: false, error: String(e) });
+  }
+}
+
+export async function restartForUpdate() {
+  const update = pending;
+  const { state } = useUpdate.getState();
+  if (!update || state.kind !== "downloaded" || !state.prompt) return;
+  const { version, nextLaunch } = state;
   let installed = state.installed ?? false;
   set({ kind: "installing", version });
   try {
@@ -93,7 +144,7 @@ export async function restartForUpdate() {
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
   } catch (e) {
-    set({ kind: "downloaded", version, prompt: true, installed, error: String(e) });
+    set({ kind: "downloaded", version, prompt: true, installed, nextLaunch, error: String(e) });
   }
 }
 

@@ -78,7 +78,10 @@ fn unavailable() -> CoreError {
     CoreError::SessionMessage(plyfold_i18n::tr!(
         "このセッションには現在メッセージを送れません。",
         "This session cannot receive messages right now.",
-        "当前无法向该会话发送消息。"
+        "当前无法向该会话发送消息。",
+        "Esta sesión no puede recibir mensajes en este momento.",
+        "Esta sessão não pode receber mensagens no momento.",
+        "Cette session ne peut pas recevoir de messages pour le moment."
     ))
 }
 
@@ -207,6 +210,9 @@ impl Engine {
                     "「{}」にメッセージを届けられませんでした: {error}",
                     "Could not deliver the message to {}: {error}",
                     "无法将消息送达 {}：{error}",
+                    "No se pudo entregar el mensaje a {}: {error}",
+                    "Não foi possível entregar a mensagem para {}: {error}",
+                    "Impossible de remettre le message à {} : {error}",
                     to.title
                 ),
             );

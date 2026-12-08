@@ -11,7 +11,7 @@ use agent_client_protocol_schema::v1::{
     PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionInfo,
     SessionNotification, SessionUpdate, SetSessionModeRequest, TextContent,
 };
-use agent_client_protocol_schema::v1::{ElicitationCapabilities, ElicitationFormCapabilities};
+use agent_client_protocol_schema::v1::{ElicitationCapabilities, ElicitationFormCapabilities, SubagentCapabilities};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -29,6 +29,14 @@ const KEY_LOGIN: &str = "gemini-api-key";
 const GEMINI_KEY: &str = "GEMINI_API_KEY";
 const STEERING_METHOD: &str = "_session/steering";
 const STEERING_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Optional client capabilities negotiated during `initialize`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClientFeatures {
+    pub forms: bool,
+    pub background_tasks: bool,
+    pub subagents: bool,
+}
 
 /// Notifications and requests from the agent, in a form that is easy to handle
 #[derive(Debug, Clone)]
@@ -64,14 +72,13 @@ pub struct AcpClient {
 impl AcpClient {
     /// Spawns the agent and completes initialize
     pub async fn connect(spec: &SpawnSpec, sink: Option<FrameSink>) -> Result<(Self, mpsc::UnboundedReceiver<AgentMessage>), AcpError> {
-        Self::connect_with_features(spec, sink, false, false).await
+        Self::connect_with_features(spec, sink, ClientFeatures::default()).await
     }
 
     pub async fn connect_with_features(
         spec: &SpawnSpec,
         sink: Option<FrameSink>,
-        forms: bool,
-        background_tasks: bool,
+        features: ClientFeatures,
     ) -> Result<(Self, mpsc::UnboundedReceiver<AgentMessage>), AcpError> {
         let (conn, raw_rx) = Connection::spawn(spec, sink).await?;
         let (tx, rx) = mpsc::unbounded_channel();
@@ -81,8 +88,9 @@ impl AcpClient {
             // The agent reads and writes files in the worktree itself
             .fs(FileSystemCapabilities::new().read_text_file(false).write_text_file(false))
             .terminal(false)
-            .elicitation(forms.then(|| ElicitationCapabilities::new().form(ElicitationFormCapabilities::new())));
-        if background_tasks {
+            .elicitation(features.forms.then(|| ElicitationCapabilities::new().form(ElicitationFormCapabilities::new())))
+            .subagents(features.subagents.then(SubagentCapabilities::new));
+        if features.background_tasks {
             // Claude ACP v1's opt-in stream for background work, including Monitor lifecycle events.
             capabilities.meta = Some(serde_json::Map::from_iter([("jetbrains".into(), json!({ "air": { "version": 1, "capabilities": ["asyncTasks"] } }))]));
         }

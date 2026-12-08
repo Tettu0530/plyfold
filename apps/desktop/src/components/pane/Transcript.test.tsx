@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 
-import { applyUpdate, beginTurn, emptyTranscript, endTurn } from "@/state/transcript";
+import { applyUpdate, beginTurn, emptyTranscript, endTurn, recordFormRequested, recordFormResolved } from "@/state/transcript";
 import { Transcript } from "./Transcript";
 
 it("groups only consecutive tool calls, keeping each group where it happened, and shows actions only on the final answer", () => {
@@ -37,4 +37,27 @@ it("shows background results as collapsed tool rows with their status", () => {
   expect(html).toContain("Watch build logs");
   expect(html).toContain("lucide-circle-x");
   expect(html).not.toContain("The connection closed");
+});
+
+it("renders user questions as independent collapsed tool cards separate from tool groups", () => {
+  const tool = (id: string) => ({ sessionUpdate: "tool_call", toolCallId: id, status: "completed" });
+  let t = applyUpdate(emptyTranscript(), tool("before"));
+  t = recordFormRequested(t, {
+    id: "form-1",
+    message: "Choose a deployment target",
+    schema: {
+      properties: {
+        target: { type: "string", title: "Target", oneOf: [{ const: "staging", title: "Staging" }] },
+      },
+    },
+  });
+  t = recordFormResolved(t, "form-1", { action: "accept", content: { target: "staging" } });
+  t = applyUpdate(t, tool("after"));
+  const html = renderToStaticMarkup(<Transcript items={t.items} info={null} streaming={false} />);
+  // Two collapsed tool groups plus one collapsed question card
+  expect(html.match(/aria-expanded="false"/g)).toHaveLength(3);
+  expect(html).toContain("Choose a deployment target");
+  expect(html).toContain("lucide-message-circle-question-mark");
+  // Collapsed by default: the selected answer stays hidden until clicked
+  expect(html).not.toContain("Staging");
 });

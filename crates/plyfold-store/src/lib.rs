@@ -41,13 +41,13 @@ pub(crate) fn usage_kind(kind: EventKind, payload: &str) -> Option<&'static str>
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("{}", plyfold_i18n::tr!("データベースのエラー: {}", "Database error: {}", "数据库错误：{}", .0))]
+    #[error("{}", plyfold_i18n::tr!("データベースのエラー: {}", "Database error: {}", "数据库错误：{}", "Error de base de datos: {}", "Erro de banco de dados: {}", "Erreur de base de données : {}", .0))]
     Sql(#[from] rusqlite::Error),
-    #[error("{}", plyfold_i18n::tr!("セッション {} がありません", "Session {} not found", "会话 {} 不存在", .0))]
+    #[error("{}", plyfold_i18n::tr!("セッション {} がありません", "Session {} not found", "会话 {} 不存在", "No se encontró la sesión {}", "Sessão {} não encontrada", "Session {} introuvable", .0))]
     NotFound(String),
-    #[error("{}", plyfold_i18n::tr!("比較の記録がありません", "Comparison record not found", "找不到比较记录"))]
+    #[error("{}", plyfold_i18n::tr!("比較の記録がありません", "Comparison record not found", "找不到比较记录", "No se encontró el registro de comparación", "Registro de comparação não encontrado", "Enregistrement de comparaison introuvable"))]
     ComparisonNotFound,
-    #[error("{}", plyfold_i18n::tr!("ディレクトリを作れません: {}", "Cannot create the directory: {}", "无法创建目录：{}", .0))]
+    #[error("{}", plyfold_i18n::tr!("ディレクトリを作れません: {}", "Cannot create the directory: {}", "无法创建目录：{}", "No se puede crear el directorio: {}", "Não é possível criar o diretório: {}", "Impossible de créer le répertoire : {}", .0))]
     Io(#[from] std::io::Error),
 }
 

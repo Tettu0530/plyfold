@@ -1106,3 +1106,170 @@ describe("shells", () => {
     expect(tabsAt(st, 1)).toContain("terminal:s1#1");
   });
 });
+
+describe("session side panels", () => {
+  it("opens subagents and touched files inside the session side panel by default and pops them out on demand", () => {
+    const original = useStore.getState();
+    useStore.setState({
+      layout: preset(1),
+      panes: ["s1"],
+      paneTabs: {},
+      focusedPane: 0,
+      paneCount: 1,
+      sessions: { s1: { ...reduceEvent({}, { type: "session_created", session: { ...record, id: "s1" } }).s1, historyLoaded: true } },
+      sidePanels: {},
+      sideChats: {},
+      subagents: {},
+      subagentsByParent: {},
+    });
+    try {
+      // openSubagent canonicalizes :generation:<N> and opens inside the parent's right side panel without splitting
+      useStore.getState().openSubagent("s1", "child-1:generation:2");
+      let st = useStore.getState();
+      expect(st.paneCount).toBe(1);
+      expect(st.sidePanels.s1).toEqual({ tab: "subagent", subagentId: "child-1" });
+
+      // Switching to touched files updates the same right side panel
+      useStore.getState().openFiles("s1");
+      st = useStore.getState();
+      expect(st.paneCount).toBe(1);
+      expect(st.sidePanels.s1).toEqual({ tab: "files" });
+
+      // Popping out files closes the files side panel and opens a separate files pane
+      useStore.getState().popOutFiles("s1");
+      st = useStore.getState();
+      expect(st.sidePanels.s1).toBeUndefined();
+      expect(st.panes).toContain("files:s1");
+
+      // Re-invoking openFiles while popped out focuses the popped-out pane instead of reopening the side panel
+      useStore.getState().openFiles("s1");
+      st = useStore.getState();
+      expect(st.sidePanels.s1).toBeUndefined();
+      expect(st.panes[st.focusedPane]).toBe("files:s1");
+
+      // Popping out a subagent opens it in its own pane and clears the subagent side panel
+      useStore.getState().openSubagent("s1", "child-1");
+      expect(useStore.getState().sidePanels.s1).toEqual({ tab: "subagent", subagentId: "child-1" });
+      useStore.getState().popOutSubagent("s1", "child-1");
+      st = useStore.getState();
+      expect(st.sidePanels.s1).toBeUndefined();
+      expect(st.panes).toContain("subagent:s1:child-1");
+
+      // Re-invoking openSubagent while popped out focuses the popped-out tab
+      useStore.getState().openSubagent("s1", "child-1:generation:3");
+      st = useStore.getState();
+      expect(st.sidePanels.s1).toBeUndefined();
+      expect(st.panes[st.focusedPane]).toBe("subagent:s1:child-1");
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
+  it("keeps sideChat alive across tab switches and cleans up sidePanels when the session tab closes", async () => {
+    const original = useStore.getState();
+    const sideRec = { ...record, id: "side-1", side_of: "s1", status: "idle" as const };
+    const openSpy = vi.spyOn(api, "openSideChat").mockResolvedValue(sideRec);
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue([]);
+    const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
+    useStore.setState({
+      layout: preset(1),
+      panes: ["s1"],
+      paneTabs: {},
+      focusedPane: 0,
+      paneCount: 1,
+      sessions: { s1: { ...reduceEvent({}, { type: "session_created", session: { ...record, id: "s1" } }).s1, historyLoaded: true } },
+      sidePanels: {},
+      sideChats: {},
+    });
+    try {
+      useStore.getState().openSidePanel("s1", { tab: "sideChat" });
+      await vi.waitFor(() => expect(useStore.getState().sideChats.s1?.id).toBe("side-1"));
+      expect(useStore.getState().sidePanels.s1).toEqual({ tab: "sideChat" });
+
+      // Switching to another tab keeps the sideChat session alive
+      useStore.getState().openSidePanel("s1", { tab: "files" });
+      expect(useStore.getState().sidePanels.s1).toEqual({ tab: "files" });
+      expect(useStore.getState().sideChats.s1?.id).toBe("side-1");
+
+      // Closing the session tab cleans up both sidePanels and sideChats
+      useStore.getState().closeTab(0, "s1");
+      await vi.waitFor(() => expect(useStore.getState().sideChats.s1).toBeUndefined());
+      expect(useStore.getState().sidePanels.s1).toBeUndefined();
+    } finally {
+      openSpy.mockRestore();
+      historySpy.mockRestore();
+      infoSpy.mockRestore();
+      useStore.setState(original);
+    }
+  });
+
+  it("opens independent panes without populating sidePanels in legacy panel_mode", async () => {
+    const original = useStore.getState();
+    const sideRec = { ...record, id: "side-legacy", side_of: "s1", status: "idle" as const };
+    const openSpy = vi.spyOn(api, "openSideChat").mockResolvedValue(sideRec);
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue([]);
+    const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
+    useStore.setState({
+      layout: preset(1),
+      panes: ["s1"],
+      paneTabs: {},
+      focusedPane: 0,
+      paneCount: 1,
+      sessions: { s1: { ...reduceEvent({}, { type: "session_created", session: { ...record, id: "s1" } }).s1, historyLoaded: true } },
+      sidePanels: {},
+      sideChats: {},
+      settings: { ...original.settings, panel_mode: "legacy" },
+    });
+    try {
+      useStore.getState().openFiles("s1");
+      let st = useStore.getState();
+      expect(st.sidePanels.s1).toBeUndefined();
+      expect(st.panes).toContain("files:s1");
+
+      useStore.getState().openSubagent("s1", "child-legacy:generation:1");
+      st = useStore.getState();
+      expect(st.sidePanels.s1).toBeUndefined();
+      expect(st.panes).toContain("subagent:s1:child-legacy");
+
+      await useStore.getState().openSideChat("s1");
+      st = useStore.getState();
+      expect(st.sideChats.s1?.id).toBe("side-legacy");
+      expect(st.sidePanels.s1).toBeUndefined();
+    } finally {
+      openSpy.mockRestore();
+      historySpy.mockRestore();
+      infoSpy.mockRestore();
+      useStore.setState(original);
+    }
+  });
+
+  it("keeps files, subagents, plan, and shells inside sidePanels in subpanel panel_mode", () => {
+    const original = useStore.getState();
+    useStore.setState({
+      layout: preset(2),
+      panes: ["s1", "files:s1"],
+      paneTabs: {},
+      focusedPane: 0,
+      paneCount: 2,
+      sessions: { s1: { ...reduceEvent({}, { type: "session_created", session: { ...record, id: "s1" } }).s1, historyLoaded: true } },
+      sidePanels: {},
+      settings: { ...original.settings, panel_mode: "subpanel" },
+    });
+    try {
+      // Even if a standalone files pane happens to exist, subpanel mode opens inside the session side panel
+      useStore.getState().openFiles("s1");
+      expect(useStore.getState().sidePanels.s1).toEqual({ tab: "files" });
+
+      useStore.getState().openSubagent("s1", "child-sub:generation:4");
+      expect(useStore.getState().sidePanels.s1).toEqual({ tab: "subagent", subagentId: "child-sub" });
+
+      useStore.getState().openSidePanel("s1", { tab: "plan" });
+      expect(useStore.getState().sidePanels.s1).toEqual({ tab: "plan" });
+
+      useStore.getState().openSidePanel("s1", { tab: "shells" });
+      expect(useStore.getState().sidePanels.s1).toEqual({ tab: "shells" });
+    } finally {
+      useStore.setState(original);
+    }
+  });
+});

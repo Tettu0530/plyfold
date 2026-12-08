@@ -28,12 +28,22 @@ fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
             "候補の元のブランチをチェックアウトしてください",
             "Check out the candidate's original branch first",
-            "请先检出候选的原始分支"
+            "请先检出候选的原始分支",
+            "Cambia primero a la rama original del candidato",
+            "Faça checkout da branch original do candidato primeiro",
+            "Basculez d'abord sur la branche d'origine du candidat"
         )));
     }
     let unmerged = git(&wt.path, &["ls-files", "-u", "-z"])?;
     if !unmerged.is_empty() {
-        return Err(WorktreeError::Op(plyfold_i18n::tr!("候補に未解決の競合があります", "The candidate has unresolved conflicts", "候选中有未解决的冲突")));
+        return Err(WorktreeError::Op(plyfold_i18n::tr!(
+            "候補に未解決の競合があります",
+            "The candidate has unresolved conflicts",
+            "候选中有未解决的冲突",
+            "El candidato tiene conflictos sin resolver",
+            "O candidato tem conflitos não resolvidos",
+            "Le candidat présente des conflits non résolus"
+        )));
     }
     let temp = tempfile::tempdir()?;
     let index = temp.path().join("index");
@@ -62,7 +72,10 @@ pub fn selection(wt: &Worktree) -> Result<Selection, WorktreeError> {
         WorktreeError::Op(plyfold_i18n::tr!(
             "UTF-8 で表せないパスがあるため、この候補の変更を選べません",
             "Cannot select changes from this candidate because a path is not UTF-8",
-            "此候选包含非 UTF-8 路径，无法选择更改"
+            "此候选包含非 UTF-8 路径，无法选择更改",
+            "No se pueden seleccionar cambios de este candidato porque una ruta no es UTF-8",
+            "Não é possível selecionar alterações deste candidato porque um caminho não é UTF-8",
+            "Impossible de sélectionner les modifications de ce candidat car un chemin n'est pas en UTF-8"
         ))
     })?;
     Ok(Selection { tree, files: files.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect() })
@@ -76,7 +89,10 @@ pub fn apply(base: &Worktree, source: &Worktree, expected: &str, paths: &[String
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
             "候補の変更が更新されました。ファイル一覧を読み直して選び直してください",
             "The candidate changed. Reload its files and make the selection again",
-            "候选的更改已更新，请重新加载文件并选择"
+            "候选的更改已更新，请重新加载文件并选择",
+            "El candidato cambió. Recarga sus archivos y vuelve a hacer la selección",
+            "O candidato mudou. Recarregue seus arquivos e faça a seleção novamente",
+            "Le candidat a changé. Rechargez ses fichiers et refaites la sélection"
         )));
     }
     let base_tree = snapshot(base)?;

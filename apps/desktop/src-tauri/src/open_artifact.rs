@@ -123,6 +123,7 @@ struct RuntimeInner {
     cli: PathBuf,
     launcher: PathBuf,
     home: PathBuf,
+    data_dir: PathBuf,
     sessions: Mutex<HashMap<String, TrackedSession>>,
     bridge: Mutex<Option<BridgeConn>>,
     sync_tx: Mutex<Option<mpsc::UnboundedSender<SyncOp>>>,
@@ -163,6 +164,7 @@ impl Runtime {
                     cli,
                     launcher,
                     home: data_dir.join("open-artifact"),
+                    data_dir: data_dir.to_path_buf(),
                     sessions: Mutex::new(HashMap::new()),
                     bridge: Mutex::new(None),
                     sync_tx: Mutex::new(None),
@@ -182,12 +184,16 @@ impl Runtime {
     }
 
     fn workspace_dir(&self, session: &str) -> String {
-        self.inner.home.join("workspaces").join(session).to_string_lossy().into_owned()
+        plyfold_core::artifact_workspace(&self.inner.data_dir, session).to_string_lossy().into_owned()
     }
 
     pub fn mcp(&self) -> McpServerStdio {
         McpServerStdio::new("open-artifact", &self.inner.node)
-            .args(vec![self.inner.launcher.to_string_lossy().into_owned(), self.inner.home.join("workspaces").to_string_lossy().into_owned()])
+            .args(vec![
+                self.inner.launcher.to_string_lossy().into_owned(),
+                plyfold_core::artifact_workspaces_root(&self.inner.data_dir).to_string_lossy().into_owned(),
+                plyfold_core::legacy_artifact_workspaces_root(&self.inner.data_dir).to_string_lossy().into_owned(),
+            ])
             .env(self.env().into_iter().map(|(name, value)| EnvVariable::new(name, value)).collect())
     }
 
@@ -642,15 +648,27 @@ async fn resolve(reference: &str, id: &str, mut child: tokio::process::Child) ->
 }
 
 fn runtime<'a>(window: &Webview, state: &'a AppState) -> CmdResult<&'a Runtime> {
-    state
-        .artifact
-        .as_ref()
-        .filter(|_| window.label() == "main")
-        .ok_or_else(|| plyfold_i18n::tr!("アーティファクトを開く機能を使えません", "The artifact runtime is unavailable", "成果物运行时不可用"))
+    state.artifact.as_ref().filter(|_| window.label() == "main").ok_or_else(|| {
+        plyfold_i18n::tr!(
+            "アーティファクトを開く機能を使えません",
+            "The artifact runtime is unavailable",
+            "成果物运行时不可用",
+            "El entorno de ejecución de artefactos no está disponible",
+            "O runtime de artefatos não está disponível",
+            "L'environnement d'exécution des artefacts n'est pas disponible"
+        )
+    })
 }
 
 fn unavailable() -> String {
-    plyfold_i18n::tr!("アーティファクトを開けませんでした", "Could not open artifacts", "无法打开成果物")
+    plyfold_i18n::tr!(
+        "アーティファクトを開けませんでした",
+        "Could not open artifacts",
+        "无法打开成果物",
+        "No se pudieron abrir los artefactos",
+        "Não foi possível abrir os artefatos",
+        "Impossible d'ouvrir les artefacts"
+    )
 }
 
 #[tauri::command]
@@ -666,7 +684,10 @@ pub async fn open_artifact_view(window: Webview, state: State<'_, AppState>, ref
         plyfold_i18n::tr!(
             "このアーティファクトを開けませんでした。アーティファクト一覧にあるか確認してください",
             "Could not open this artifact. Check whether it is in the artifact library",
-            "无法打开此成果物。请检查成果物库中是否有该成果物"
+            "无法打开此成果物。请检查成果物库中是否有该成果物",
+            "No se pudo abrir este artefacto. Comprueba si está en la biblioteca de artefactos",
+            "Não foi possível abrir este artefato. Verifique se ele está na biblioteca de artefatos",
+            "Impossible d'ouvrir cet artefact. Vérifiez s'il se trouve dans la bibliothèque d'artefacts"
         )
     })
 }

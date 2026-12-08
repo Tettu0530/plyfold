@@ -174,15 +174,7 @@
 
   .pane-tab-close,
   .pane-tab-add {
-    @apply flex h-full shrink-0 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground;
-  }
-
-  .pane-tab-close {
-    @apply w-6;
-  }
-
-  .pane-tab-add {
-    @apply w-8;
+    @apply flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground;
   }
 
   .pane-tab-label:focus-visible,

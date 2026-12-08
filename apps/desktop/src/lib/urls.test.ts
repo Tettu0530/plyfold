@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { artifactIdOfUrl, artifactLibraryUrl, isArtifactId, localUrls, normalizeUrl, openArtifactLink } from "./urls";
+import {
+  artifactIdOfUrl,
+  artifactLibraryUrl,
+  fileNameOf,
+  isArtifactId,
+  localUrls,
+  normalizeUrl,
+  openArtifactLink,
+  parentDirOf,
+  parseFileLink,
+  resolveRelativeFileLink,
+} from "./urls";
 
 describe("urls", () => {
   it("recognizes Open Artifact references and local editor links without reclassifying ordinary links", () => {
@@ -46,5 +57,31 @@ describe("urls", () => {
     expect(normalizeUrl("javascript:alert(1)")).toBeNull();
     expect(normalizeUrl("file:///etc/passwd")).toBeNull();
     expect(normalizeUrl("  ")).toBeNull();
+  });
+
+  it("parses local file:// links with optional line anchors", () => {
+    expect(parseFileLink("file:///Users/me/My%20Docs/readme.md")).toEqual({ path: "/Users/me/My Docs/readme.md" });
+    expect(parseFileLink("file://localhost/Users/me/app.ts#L42")).toEqual({ path: "/Users/me/app.ts", line: 42 });
+    expect(parseFileLink("file:///Users/me/app.ts#L10-L20")).toEqual({ path: "/Users/me/app.ts", line: 10, endLine: 20 });
+    expect(parseFileLink("file:///Users/me/app.ts#L20-10")).toEqual({ path: "/Users/me/app.ts", line: 10, endLine: 20 });
+    expect(parseFileLink("file:///Users/me/app.ts#L15-L15")).toEqual({ path: "/Users/me/app.ts", line: 15 });
+    expect(parseFileLink("file:///C:/Users/me/notes.md#L3")).toEqual({ path: "C:/Users/me/notes.md", line: 3 });
+    expect(parseFileLink("file://remote.example/share/a.txt")).toBeNull();
+    expect(parseFileLink("https://example.com/a.md")).toBeNull();
+    expect(parseFileLink(undefined)).toBeNull();
+  });
+
+  it("resolves relative file links and extracts basename/parent dir", () => {
+    expect(resolveRelativeFileLink("/repo/docs", "./guide.md#L5-L9")).toEqual({ path: "/repo/docs/guide.md", line: 5, endLine: 9 });
+    expect(resolveRelativeFileLink("/repo/docs", "../README.md")).toEqual({ path: "/repo/README.md" });
+    expect(resolveRelativeFileLink("C:\\repo\\docs", "..\\README.md")).toEqual({ path: "C:\\repo\\README.md" });
+    expect(resolveRelativeFileLink("/repo/docs", "#heading")).toBeNull();
+    expect(resolveRelativeFileLink("/repo/docs", "https://example.com")).toBeNull();
+    expect(fileNameOf("/Users/me/docs/README.md")).toBe("README.md");
+    expect(fileNameOf("C:\\Users\\me\\notes.md")).toBe("notes.md");
+    expect(parentDirOf("/Users/me/docs/README.md")).toBe("/Users/me/docs");
+    expect(parentDirOf("/README.md")).toBe("/");
+    expect(parentDirOf("C:\\notes.md")).toBe("C:\\");
+    expect(parentDirOf("notes.md")).toBeUndefined();
   });
 });

@@ -21,8 +21,18 @@ pub fn with_tab_shortcuts(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
                 if submenu.id() == WINDOW_SUBMENU_ID {
                     continue;
                 }
-                submenu.append(&MenuItem::with_id(app, CLOSE_TAB, plyfold_i18n::tr!("タブを閉じる", "Close Tab", "关闭标签页"), true, Some("Cmd+W"))?)?;
-                let select = Submenu::new(app, plyfold_i18n::tr!("タブに切り替え", "Go to Tab", "切换标签页"), true)?;
+                submenu.append(&MenuItem::with_id(
+                    app,
+                    CLOSE_TAB,
+                    plyfold_i18n::tr!("タブを閉じる", "Close Tab", "关闭标签页", "Cerrar pestaña", "Fechar aba", "Fermer l'onglet"),
+                    true,
+                    Some("Cmd+W"),
+                )?)?;
+                let select = Submenu::new(
+                    app,
+                    plyfold_i18n::tr!("タブに切り替え", "Go to Tab", "切换标签页", "Ir a la pestaña", "Ir para a aba", "Aller à l'onglet"),
+                    true,
+                )?;
                 for number in 1..=9 {
                     select.append(&MenuItem::with_id(app, format!("{SELECT_TAB}{number}"), number.to_string(), true, Some(format!("Cmd+{number}")))?)?;
                 }

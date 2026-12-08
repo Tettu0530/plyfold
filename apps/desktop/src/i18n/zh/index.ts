@@ -22,6 +22,7 @@ import { settings } from "./settings";
 import { store } from "./store";
 import { shell } from "./shell";
 import { side } from "./side";
+import { subagent } from "./subagent";
 
 export const zh = {
   common,
@@ -47,4 +48,5 @@ export const zh = {
   store,
   shell,
   side,
+  subagent,
 };

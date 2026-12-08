@@ -108,6 +108,9 @@ fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, Workt
                     "{program} {} が {} 秒たっても終わらないので止めました",
                     "Stopped {program} {} after {} seconds",
                     "{program} {} 超过 {} 秒未结束，已停止",
+                    "Se detuvo {program} {} después de {} segundos",
+                    "{program} {} foi interrompido após {} segundos",
+                    "{program} {} arrêté après {} secondes",
                     args.first().copied().unwrap_or(""),
                     NETWORK_TIMEOUT.as_secs()
                 )));
@@ -300,7 +303,14 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
 
 fn need_origin(dir: &Path) -> Result<(), WorktreeError> {
     git(dir, &["remote", "get-url", "origin"]).map(|_| ()).map_err(|_| {
-        WorktreeError::Op(plyfold_i18n::tr!("このリポジトリには origin がありません", "This repository has no origin remote", "此仓库没有 origin"))
+        WorktreeError::Op(plyfold_i18n::tr!(
+            "このリポジトリには origin がありません",
+            "This repository has no origin remote",
+            "此仓库没有 origin",
+            "Este repositorio no tiene un remoto origin",
+            "Este repositório não tem o remoto origin",
+            "Ce dépôt n'a pas de dépôt distant origin"
+        ))
     })
 }
 
@@ -314,14 +324,24 @@ pub fn fetch(dir: &Path) -> Result<(), WorktreeError> {
 pub fn push(dir: &Path) -> Result<String, WorktreeError> {
     need_origin(dir)?;
     let branch = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map(|s| s.trim().to_string()).map_err(|_| {
-        WorktreeError::Op(plyfold_i18n::tr!("ブランチにいないので push できません", "Not on a branch, so there is nothing to push", "不在分支上，无法推送"))
+        WorktreeError::Op(plyfold_i18n::tr!(
+            "ブランチにいないので push できません",
+            "Not on a branch, so there is nothing to push",
+            "不在分支上，无法推送",
+            "No estás en una rama, por lo que no hay nada que hacer push",
+            "Não está em uma branch, portanto não há nada para fazer push",
+            "Vous n'êtes pas sur une branche, il n'y a donc rien à pousser"
+        ))
     })?;
     // A branch named like an option ("-f") would change what push does
     if branch.starts_with('-') {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
             "ブランチ名 {branch} は - で始まるので push しません",
             "The branch {branch} starts with -, so it is not pushed",
-            "分支 {branch} 以 - 开头，因此不推送"
+            "分支 {branch} 以 - 开头，因此不推送",
+            "La rama {branch} empieza con -, por lo que no se hace push",
+            "A branch {branch} começa com -, portanto não foi enviada por push",
+            "La branche {branch} commence par -, elle n'est donc pas poussée"
         )));
     }
     run_network("git", dir, &["push", "--quiet", "--set-upstream", "origin", &branch])?;
@@ -334,14 +354,20 @@ pub fn pull(dir: &Path) -> Result<(), WorktreeError> {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
             "このブランチはまだ push していないので、取ってくる先がありません",
             "This branch hasn't been pushed yet, so there is nothing to pull from",
-            "此分支尚未推送，没有可拉取的来源"
+            "此分支尚未推送，没有可拉取的来源",
+            "Esta rama aún no se ha enviado con push, por lo que no hay nada de donde hacer pull",
+            "Esta branch ainda não foi enviada por push, portanto não há de onde fazer pull",
+            "Cette branche n'a pas encore été poussée, il n'y a donc rien à récupérer"
         )));
     }
     run_network("git", dir, &["pull", "--quiet", "--ff-only"]).map(|_| ()).map_err(|e| {
         WorktreeError::Op(plyfold_i18n::tr!(
             "fast-forward でマージできませんでした。手元とリモートの両方に新しいコミットがあるか、変更がぶつかっています。\n{e}",
             "Could not fast-forward. Both this branch and the remote have new commits, or the changes conflict.\n{e}",
-            "无法快进合并。本地和远程都有新的提交，或更改存在冲突。\n{e}"
+            "无法快进合并。本地和远程都有新的提交，或更改存在冲突。\n{e}",
+            "No se pudo hacer fast-forward. Tanto esta rama como el remoto tienen nuevos commits, o los cambios entran en conflicto.\n{e}",
+            "Não foi possível fazer fast-forward. Tanto esta branch quanto o remoto têm novos commits, ou as alterações entram em conflito.\n{e}",
+            "Impossible d'effectuer un fast-forward. Cette branche et le dépôt distant ont tous deux de nouveaux commits, ou les modifications sont en conflit.\n{e}"
         ))
     })
 }

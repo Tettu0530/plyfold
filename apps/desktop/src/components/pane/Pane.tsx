@@ -4,13 +4,28 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { isArtifact, isCompare, isDraft, isFiles, isDiff, isGit, isListed, isPreview, useStore } from "@/state/store";
+import {
+  isArtifact,
+  isCompare,
+  isDraft,
+  isFile,
+  isFiles,
+  isDiff,
+  isGit,
+  isListed,
+  isPreview,
+  isSubagent,
+  panelModeOf,
+  subagentPaneOf,
+  useStore,
+} from "@/state/store";
 import { ArtifactPane } from "./ArtifactPane";
 import { ComparePane } from "./ComparePane";
-import { FilesPane } from "./FilesPane";
+import { FilePane, FilesPane } from "./FilesPane";
 import { DraftPane } from "./DraftPane";
 import { PreviewPane } from "./PreviewPane";
 import { GitPane } from "./GitPane";
+import { SubagentPane } from "./SubagentPane";
 import { withChoices } from "@/state/infoCache";
 import { Keys } from "../Keys";
 import { Composer } from "./Composer";
@@ -22,6 +37,7 @@ import { useKeys } from "@/state/keys";
 import { PlyfoldMark } from "../Logo";
 import { ResumeBar } from "./ResumeBar";
 import { ReviewColumn } from "./Review";
+import { SessionSidePanel } from "./SessionSidePanel";
 import { SideChatColumn } from "./SideChat";
 import type { SlashCommand } from "@/lib/types";
 import type { Queued } from "@/state/store";
@@ -79,7 +95,9 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
   if (isArtifact(id)) return <ArtifactPane index={index} id={id} />;
   if (isGit(id) || isDiff(id)) return <GitPane index={index} id={id} />;
   if (isFiles(id)) return <FilesPane index={index} id={id} />;
+  if (isFile(id)) return <FilePane index={index} id={id} />;
   if (isCompare(id)) return <ComparePane index={index} id={id} />;
+  if (isSubagent(id)) return <SubagentPane index={index} id={id} />;
   return <SessionPane index={index} id={id} />;
 }
 
@@ -87,12 +105,27 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const view = useStore((s) => (id ? s.sessions[id] : undefined));
   const focused = useStore((s) => s.focusedPane === index);
-  const { focusPane, sendPrompt, submitPrompt, cancel, respondPermission, setCategory, setApprovalMode, unqueue, sendQueuedNow, runShell } =
-    useStore.getState();
+  const legacyPanels = useStore((s) => panelModeOf(s.settings) === "legacy");
+  const {
+    focusPane,
+    sendPrompt,
+    submitPrompt,
+    cancel,
+    cancelSubagent,
+    openSubagent,
+    respondPermission,
+    setCategory,
+    setApprovalMode,
+    unqueue,
+    sendQueuedNow,
+    runShell,
+  } = useStore.getState();
   const queue = useStore((s) => (id ? s.queues[id] : undefined));
   const approvalMode = useStore((s) => (id ? (s.approvalModes[id] ?? "ask") : "ask"));
   const savedEffort = useStore((s) => (id ? s.effort.sessions[id] : undefined));
   const cached = useStore((s) => (view ? s.infoCache[view.record.profile] : undefined));
+  const firstPermSubagentId = view?.permissions[0]?.subagentId ?? null;
+  const firstPermSubagent = useStore((s) => (firstPermSubagentId ? s.subagents[subagentPaneOf(id, firstPermSubagentId)] : undefined));
   const recipients = useStore(
     useShallow((s) => {
       const source = s.sessions[id];
@@ -128,15 +161,29 @@ function SessionPane({ index, id }: { index: number; id: string }) {
           />
 
           <div data-composer-notice className="px-5">
-            {view.permissions.slice(0, 1).map((permission) => (
-              <PermissionCard
-                key={permission.permissionId}
-                permission={permission}
-                agent={r.agent}
-                onRespond={(o) => void respondPermission(id, permission.permissionId, o)}
-                onStop={() => void cancel(id)}
-              />
-            ))}
+            {view.permissions.slice(0, 1).map((permission) => {
+              const subId = permission.subagentId;
+              const subMeta = subId
+                ? {
+                    title: firstPermSubagent?.info.title || t("subagent.defaultTitle"),
+                    onOpen: () => openSubagent(id, subId),
+                  }
+                : undefined;
+              const stop = () => {
+                if (subId && firstPermSubagent?.info.can_cancel) void cancelSubagent(id, subId);
+                else void cancel(id);
+              };
+              return (
+                <PermissionCard
+                  key={permission.permissionId}
+                  permission={permission}
+                  agent={r.agent}
+                  subagent={subMeta}
+                  onRespond={(o) => void respondPermission(id, permission.permissionId, o)}
+                  onStop={stop}
+                />
+              );
+            })}
             <QuestionForms session={id} forms={view.forms} />
           </div>
 
@@ -158,9 +205,11 @@ function SessionPane({ index, id }: { index: number; id: string }) {
                 ? t("pane.placeholderRestart")
                 : view.permissions.length
                   ? t("pane.placeholderPermission")
-                  : view.transcript.inTurn
-                    ? t("pane.placeholderWorking")
-                    : t("pane.placeholder")
+                  : view.forms.length
+                    ? t("pane.placeholderQuestion")
+                    : view.transcript.inTurn
+                      ? t("pane.placeholderWorking")
+                      : t("pane.placeholder")
             }
             onSend={(text, attachments) => submitPrompt(id, text, attachments)}
             sessionRecipients={recipients}
@@ -179,8 +228,14 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             onSet={(c, v) => void setCategory(id, c, v)}
           />
         </div>
-        <SideChatColumn mainId={id} pane={paneRef} />
-        <ReviewColumn mainId={id} pane={paneRef} />
+        {legacyPanels ? (
+          <>
+            <SideChatColumn mainId={id} pane={paneRef} />
+            <ReviewColumn mainId={id} pane={paneRef} />
+          </>
+        ) : (
+          <SessionSidePanel mainId={id} pane={paneRef} />
+        )}
       </div>
     </section>
   );

@@ -1,0 +1,17 @@
+// User-facing text from state/store.ts, state/transcript.ts, lib/lineDiff.ts
+import type { store as source } from "../ja/store";
+
+export const store: Record<keyof typeof source, string> = {
+  fallbackTitle: "Sesión",
+  notifyPermission: "Esperando permiso",
+  notifyError: "Detenido con error: {error}",
+  notifyTurnEnded: "Turno finalizado",
+  newSessionTitle: "Nueva sesión",
+  skippedLines: "… {count, plural, one {# línea} other {# líneas}}",
+  newChatTitle: "Nueva conversación",
+  startModelFailed: "No se pudo cambiar a {model}. Revisa el modelo antes de enviar el prompt en cola.",
+  startModeFailed: "No se pudo cambiar a {mode}. Revisa el modo de permisos antes de enviar el prompt en cola.",
+  compareStartFailed: "No se pudo iniciar una de las sesiones iniciadas en paralelo: {error}",
+  rerunUnavailable: "Esta sesión no tiene worktree ni primera instrucción, así que no puede ejecutarse de nuevo.",
+  rerunFailed: "No se pudo iniciar la ejecución de nuevo: {error}",
+};

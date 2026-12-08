@@ -9,9 +9,9 @@ import { money, seconds, tokens } from "@/lib/format";
 import type { VerifyResult, ComparisonRecord, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { verdictChoice } from "@/lib/verdict";
-import { COMPARISON_HISTORY_PANE, compareGroupOf, isListed, loadSession, useStore, type SessionView } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, compareGroupOf, isAsking, isListed, loadSession, useStore, type SessionView } from "@/state/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon } from "../icons";
+import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon, statusLabelKey } from "../icons";
 import { CheckResults, ChecksBar, useCompareChecks } from "./CompareChecks";
 import { ComparisonHistory, runName } from "./ComparisonHistory";
 import { CompareAction as Action } from "./CompareAction";
@@ -367,6 +367,7 @@ function Row({
   const sum = totals(v);
   const diff = useDiff(r.id, r.status);
   const busy = BUSY.has(r.status);
+  const asking = isAsking(v);
   const st = STATUS[r.status];
   const [confirm, setConfirm] = useState(false);
   const [reason, setReason] = useState("");
@@ -382,8 +383,8 @@ function Row({
           {t("compare.summaryCandidate", { number, profile })}
         </span>
         <span className={cn("flex shrink-0 items-center gap-1 text-xs", r.status === "idle" || r.status === "closed" ? "text-muted-foreground" : st.color)}>
-          <StatusIcon status={r.status} className="size-3" />
-          {st.label}
+          <StatusIcon status={r.status} chat={r.chat} asking={asking} className="size-3" />
+          {t(statusLabelKey(r.status, r.chat, asking))}
         </span>
         <span className="grow" />
         {recommended && !isMerged && (

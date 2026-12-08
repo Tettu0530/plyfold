@@ -19,26 +19,88 @@ pub use secrets::{KeychainStore, MemoryStore, SecretStore};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileError {
-    #[error("{}", plyfold_i18n::tr!("'{}' はプロファイルにもエージェントにもありません", "'{}' is neither a profile nor an agent", "'{}' 既不是配置，也不是代理", .0))]
+    #[error("{}", plyfold_i18n::tr!(
+        "'{}' はプロファイルにもエージェントにもありません",
+        "'{}' is neither a profile nor an agent",
+        "'{}' 既不是配置，也不是代理",
+        "'{}' no es ni un perfil ni un agente",
+        "'{}' não é nem um perfil nem um agente",
+        "'{}' n'est ni un profil ni un agent",
+        .0
+    ))]
     UnknownTarget(String),
-    #[error("{}", plyfold_i18n::tr!("プロファイル '{}' のエージェント '{}' が定義されていません", "Agent '{1}' for profile '{0}' is not defined", "配置 '{}' 的代理 '{}' 未定义", .profile, .agent))]
+    #[error("{}", plyfold_i18n::tr!(
+        "プロファイル '{}' のエージェント '{}' が定義されていません",
+        "Agent '{1}' for profile '{0}' is not defined",
+        "配置 '{}' 的代理 '{}' 未定义",
+        "El agente '{1}' para el perfil '{0}' no está definido",
+        "O agente '{1}' do perfil '{0}' não está definido",
+        "L'agent '{1}' pour le profil '{0}' n'est pas défini",
+        .profile,
+        .agent
+    ))]
     UnknownAgent { profile: String, agent: String },
-    #[error("{}", plyfold_i18n::tr!("エージェント '{}' は config_dir_env がないので isolate できません", "Agent '{}' has no config_dir_env, so it cannot be isolated", "代理 '{}' 没有 config_dir_env，无法 isolate", .0))]
+    #[error("{}", plyfold_i18n::tr!(
+        "エージェント '{}' は config_dir_env がないので isolate できません",
+        "Agent '{}' has no config_dir_env, so it cannot be isolated",
+        "代理 '{}' 没有 config_dir_env，无法 isolate",
+        "El agente '{}' no tiene config_dir_env, por lo que no se puede aislar",
+        "O agente '{}' não tem config_dir_env, portanto não pode ser isolado",
+        "L'agent '{}' n'a pas de config_dir_env et ne peut donc pas être isolé",
+        .0
+    ))]
     CannotIsolate(String),
-    #[error("{}", plyfold_i18n::tr!("{} のパスはプロファイルのディレクトリの中に限ります: {}", "{} paths must stay inside the profile directory: {}", "{} 的路径必须位于配置目录内：{}", .0, .1))]
+    #[error("{}", plyfold_i18n::tr!(
+        "{} のパスはプロファイルのディレクトリの中に限ります: {}",
+        "{} paths must stay inside the profile directory: {}",
+        "{} 的路径必须位于配置目录内：{}",
+        "Las rutas de {} deben permanecer dentro del directorio del perfil: {}",
+        "Os caminhos de {} devem permanecer dentro do diretório do perfil: {}",
+        "Les chemins de {} doivent rester dans le répertoire du profil : {}",
+        .0,
+        .1
+    ))]
     PathEscape(&'static str, String),
     #[error("{}", plyfold_i18n::tr!(
         "キーの取得元 '{}' は不明です（keychain / keychain:<名前>/<変数名> / env:VAR）",
         "Unknown key source '{}' (use keychain / keychain:<name>/<variable> / env:VAR)",
         "未知的密钥来源 '{}'（keychain / keychain:<名称>/<变量名> / env:VAR）",
+        "Origen de clave desconocido '{}' (usa keychain / keychain:<nombre>/<variable> / env:VAR)",
+        "Origem de chave desconhecida '{}' (use keychain / keychain:<nome>/<variável> / env:VAR)",
+        "Source de clé inconnue '{}' (utilisez keychain / keychain:<nom>/<variable> / env:VAR)",
         .0
     ))]
     BadKeySource(String),
-    #[error("{}", plyfold_i18n::tr!("秘密の値を取得できません（{}）: {}", "Cannot get the secret ({}): {}", "无法获取机密值（{}）：{}", .account, .reason))]
+    #[error("{}", plyfold_i18n::tr!(
+        "秘密の値を取得できません（{}）: {}",
+        "Cannot get the secret ({}): {}",
+        "无法获取机密值（{}）：{}",
+        "No se puede obtener el secreto ({}): {}",
+        "Não é possível obter o segredo ({}): {}",
+        "Impossible d'obtenir le secret ({}) : {}",
+        .account,
+        .reason
+    ))]
     Secret { account: String, reason: String },
-    #[error("{}", plyfold_i18n::tr!("設定ファイルを読めません: {}", "Cannot read the config file: {}", "无法读取设置文件：{}", .0))]
+    #[error("{}", plyfold_i18n::tr!(
+        "設定ファイルを読めません: {}",
+        "Cannot read the config file: {}",
+        "无法读取设置文件：{}",
+        "No se puede leer el archivo de configuración: {}",
+        "Não é possível ler o arquivo de configuração: {}",
+        "Impossible de lire le fichier de configuration : {}",
+        .0
+    ))]
     Io(#[from] std::io::Error),
-    #[error("{}", plyfold_i18n::tr!("設定ファイルの形式が不正です: {}", "The config file is malformed: {}", "设置文件格式无效：{}", .0))]
+    #[error("{}", plyfold_i18n::tr!(
+        "設定ファイルの形式が不正です: {}",
+        "The config file is malformed: {}",
+        "设置文件格式无效：{}",
+        "El archivo de configuración tiene un formato no válido: {}",
+        "O arquivo de configuração está malformado: {}",
+        "Le fichier de configuration est mal formé : {}",
+        .0
+    ))]
     Parse(#[from] toml::de::Error),
     #[error("{0}")]
     Form(String),
@@ -156,7 +218,10 @@ impl DailyLimit {
             return Err(ProfileError::Form(plyfold_i18n::tr!(
                 "トークン上限は正の整数、費用上限は正の金額と USD などの3文字の通貨コードを指定してください",
                 "Use a positive whole number for tokens, and a positive amount and a three-letter currency code such as USD for cost",
-                "令牌上限须为正整数，费用上限须为正金额并指定 USD 等三字母货币代码"
+                "令牌上限须为正整数，费用上限须为正金额并指定 USD 等三字母货币代码",
+                "Usa un número entero positivo para los tokens, y un importe positivo con un código de moneda de tres letras como USD para el costo",
+                "Use um número inteiro positivo para tokens e um valor positivo com um código de moeda de três letras como USD para o custo",
+                "Utilisez un entier positif pour les tokens, ainsi qu'un montant positif et un code de devise à trois lettres tel que USD pour le coût"
             )));
         }
         Ok(())
@@ -325,7 +390,10 @@ impl Config {
                 return Err(ProfileError::Form(plyfold_i18n::tr!(
                     "設定ディレクトリは絶対パスか ~/ で始めてください",
                     "The config directory must be an absolute path or start with ~/",
-                    "设置目录必须是绝对路径或以 ~/ 开头"
+                    "设置目录必须是绝对路径或以 ~/ 开头",
+                    "El directorio de configuración debe ser una ruta absoluta o empezar con ~/",
+                    "O diretório de configuração deve ser um caminho absoluto ou começar com ~/",
+                    "Le répertoire de configuration doit être un chemin absolu ou commencer par ~/"
                 )));
             }
             env_summary.push(format!("{var}={}", dir.display()));
@@ -365,7 +433,14 @@ impl Config {
             } else if let Some(other) = source.strip_prefix("env:") {
                 std::env::var(other).map_err(|_| ProfileError::Secret {
                     account: format!("env:{other}"),
-                    reason: plyfold_i18n::tr!("環境変数がありません", "The environment variable is not set", "环境变量未设置"),
+                    reason: plyfold_i18n::tr!(
+                        "環境変数がありません",
+                        "The environment variable is not set",
+                        "环境变量未设置",
+                        "La variable de entorno no está definida",
+                        "A variável de ambiente não está definida",
+                        "La variable d'environnement n'est pas définie"
+                    ),
                 })?
             } else {
                 return Err(ProfileError::BadKeySource(source.clone()));
@@ -410,14 +485,24 @@ pub fn prepare_mcp(servers: &[McpServerDef], http: bool, sse: bool) -> (Vec<McpS
     for server in servers {
         let name = server.name().trim();
         if name.is_empty() {
-            skipped.push(plyfold_i18n::tr!("名前のない MCP サーバーは渡しません", "An MCP server with no name was not passed", "未传递没有名称的 MCP 服务器"));
+            skipped.push(plyfold_i18n::tr!(
+                "名前のない MCP サーバーは渡しません",
+                "An MCP server with no name was not passed",
+                "未传递没有名称的 MCP 服务器",
+                "No se pasó un servidor MCP sin nombre",
+                "Um servidor MCP sem nome não foi passado",
+                "Un serveur MCP sans nom n'a pas été transmis"
+            ));
             continue;
         }
         if seen.contains(name) {
             skipped.push(plyfold_i18n::tr!(
                 "MCP サーバー「{name}」は渡しません。同じ名前がすでにあります",
                 "MCP server “{name}” was not passed. That name is already used",
-                "未传递 MCP 服务器“{name}”。已有同名服务器"
+                "未传递 MCP 服务器“{name}”。已有同名服务器",
+                "No se pasó el servidor MCP “{name}”. Ese nombre ya está en uso",
+                "O servidor MCP “{name}” não foi passado. Esse nome já está em uso",
+                "Le serveur MCP « {name} » n'a pas été transmis. Ce nom est déjà utilisé"
             ));
             continue;
         }
@@ -454,7 +539,10 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
         return Err(plyfold_i18n::tr!(
             "MCP サーバー「{name}」は渡しません。コマンドが空です",
             "MCP server “{name}” was not passed. The command is empty",
-            "未传递 MCP 服务器“{name}”。命令为空"
+            "未传递 MCP 服务器“{name}”。命令为空",
+            "No se pasó el servidor MCP “{name}”. El comando está vacío",
+            "O servidor MCP “{name}” não foi passado. O comando está vazio",
+            "Le serveur MCP « {name} » n'a pas été transmis. La commande est vide"
         ));
     }
     let path = Path::new(command);
@@ -465,14 +553,20 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
         return Err(plyfold_i18n::tr!(
             "MCP サーバー「{name}」は渡しません。コマンド {command} が見つかりません",
             "MCP server “{name}” was not passed. The command {command} was not found",
-            "未传递 MCP 服务器“{name}”。找不到命令 {command}"
+            "未传递 MCP 服务器“{name}”。找不到命令 {command}",
+            "No se pasó el servidor MCP “{name}”. No se encontró el comando {command}",
+            "O servidor MCP “{name}” não foi passado. O comando {command} não foi encontrado",
+            "Le serveur MCP « {name} » n'a pas été transmis. La commande {command} est introuvable"
         ));
     }
     if command.contains('/') || command.contains('\\') {
         return Err(plyfold_i18n::tr!(
             "MCP サーバー「{name}」は渡しません。コマンドは絶対パスか、PATH にあるコマンド名にしてください",
             "MCP server “{name}” was not passed. Use an absolute path, or the name of a command on PATH",
-            "未传递 MCP 服务器“{name}”。请使用绝对路径，或 PATH 中的命令名"
+            "未传递 MCP 服务器“{name}”。请使用绝对路径，或 PATH 中的命令名",
+            "No se pasó el servidor MCP “{name}”. Usa una ruta absoluta o el nombre de un comando en PATH",
+            "O servidor MCP “{name}” não foi passado. Use um caminho absoluto ou o nome de um comando no PATH",
+            "Le serveur MCP « {name} » n'a pas été transmis. Utilisez un chemin absolu ou le nom d'une commande dans PATH"
         ));
     }
     match which::which(command) {
@@ -480,7 +574,10 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
         Err(_) => Err(plyfold_i18n::tr!(
             "MCP サーバー「{name}」は渡しません。コマンド {command} が見つかりません",
             "MCP server “{name}” was not passed. The command {command} was not found",
-            "未传递 MCP 服务器“{name}”。找不到命令 {command}"
+            "未传递 MCP 服务器“{name}”。找不到命令 {command}",
+            "No se pasó el servidor MCP “{name}”. No se encontró el comando {command}",
+            "O servidor MCP “{name}” não foi passado. O comando {command} não foi encontrado",
+            "Le serveur MCP « {name} » n'a pas été transmis. La commande {command} est introuvable"
         )),
     }
 }
@@ -488,13 +585,23 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
 fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(plyfold_i18n::tr!("名前のない MCP サーバーは渡しません", "An MCP server with no name was not passed", "未传递没有名称的 MCP 服务器"));
+        return Err(plyfold_i18n::tr!(
+            "名前のない MCP サーバーは渡しません",
+            "An MCP server with no name was not passed",
+            "未传递没有名称的 MCP 服务器",
+            "No se pasó un servidor MCP sin nombre",
+            "Um servidor MCP sem nome não foi passado",
+            "Un serveur MCP sans nom n'a pas été transmis"
+        ));
     }
     if !advertised {
         return Err(plyfold_i18n::tr!(
             "MCP サーバー「{name}」は渡しません。このエージェントは {kind} に対応していません",
             "MCP server “{name}” was not passed. This agent does not support {kind}",
-            "未传递 MCP 服务器“{name}”。此代理不支持 {kind}"
+            "未传递 MCP 服务器“{name}”。此代理不支持 {kind}",
+            "No se pasó el servidor MCP “{name}”. Este agente no admite {kind}",
+            "O servidor MCP “{name}” não foi passado. Este agente não oferece suporte a {kind}",
+            "Le serveur MCP « {name} » n'a pas été transmis. Cet agent ne prend pas en charge {kind}"
         ));
     }
     if mcp_url_ok(url) {
@@ -503,7 +610,10 @@ fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), Str
     Err(plyfold_i18n::tr!(
         "MCP サーバー「{name}」は渡しません。URL は https:// で始めてください（http:// はこの機械のサーバーだけ）",
         "MCP server “{name}” was not passed. The URL must start with https:// (http:// only for a server on this machine)",
-        "未传递 MCP 服务器“{name}”。URL 必须以 https:// 开头（http:// 仅限本机的服务器）"
+        "未传递 MCP 服务器“{name}”。URL 必须以 https:// 开头（http:// 仅限本机的服务器）",
+        "No se pasó el servidor MCP “{name}”. La URL debe empezar con https:// (http:// solo para un servidor en esta máquina)",
+        "O servidor MCP “{name}” não foi passado. A URL deve começar com https:// (http:// apenas para um servidor nesta máquina)",
+        "Le serveur MCP « {name} » n'a pas été transmis. L'URL doit commencer par https:// (http:// uniquement pour un serveur sur cette machine)"
     ))
 }
 

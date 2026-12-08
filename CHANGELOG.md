@@ -4,6 +4,26 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-08
+
+### Added
+
+- Inspect running and completed subagents directly in Plyfold, with live streaming transcripts, sidebar subagent trees, dedicated waiting-for-events and handback status indicators, forwarded permission requests, and stop controls.
+- Consolidate session companion tools (subagents, files touched, side chat, and review) into a unified resizable right-hand side panel, with a three-mode Panel layout setting in Settings → General: Subpanel (folds everything except Git and diff, including plan and background shells, into the side panel), Hybrid (default, with pop-out to separate panes), and Legacy (independent panes and columns).
+- View Markdown and local `file://` documents in a built-in pane with live reload, and answer agent questions with dedicated question cards and status indicators.
+- Add Spanish, Portuguese, and French localizations across the desktop UI and engine, with a language dropdown in Settings → General.
+- Show download progress (percentage, transferred bytes, and progress bar) when updating from Settings → Info, and add an "Update on next launch" option to the update restart dialog.
+
+### Changed
+
+- Show five-hour usage balances across all open panes in ascending agent order.
+- Make tab close buttons full-height square hit targets for easier clicking.
+
+### Fixed
+
+- Keep new session Open Artifact workspaces outside `OPEN_ARTIFACT_HOME` while preserving existing session workspaces so Open Artifact 0.20.0 accepts them.
+- Align the side column resize handle flush with the column divider.
+
 ## [0.15.1] - 2026-12-07
 
 ### Changed
@@ -546,6 +566,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.16.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.16.0
 [0.15.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.15.1
 [0.15.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.15.0
 [0.14.3]: https://github.com/Tettu0530/plyfold/releases/tag/v0.14.3

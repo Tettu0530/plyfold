@@ -64,11 +64,34 @@ fn checked_label(label: &str) -> CmdResult<()> {
 /// http and https only: never file:, the app's own scheme, javascript: and the like
 fn web_url(url: &str) -> CmdResult<Url> {
     if url.chars().any(char::is_control) {
-        return Err(plyfold_i18n::tr!("このリンクは開けません", "This link cannot be opened", "无法打开此链接"));
+        return Err(plyfold_i18n::tr!(
+            "このリンクは開けません",
+            "This link cannot be opened",
+            "无法打开此链接",
+            "No se puede abrir este enlace",
+            "Não é possível abrir este link",
+            "Impossible d'ouvrir ce lien"
+        ));
     }
-    let parsed: Url = url.parse().map_err(|_| plyfold_i18n::tr!("このリンクは開けません", "This link cannot be opened", "无法打开此链接"))?;
+    let parsed: Url = url.parse().map_err(|_| {
+        plyfold_i18n::tr!(
+            "このリンクは開けません",
+            "This link cannot be opened",
+            "无法打开此链接",
+            "No se puede abrir este enlace",
+            "Não é possível abrir este link",
+            "Impossible d'ouvrir ce lien"
+        )
+    })?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(plyfold_i18n::tr!("このリンクは開けません", "This link cannot be opened", "无法打开此链接"));
+        return Err(plyfold_i18n::tr!(
+            "このリンクは開けません",
+            "This link cannot be opened",
+            "无法打开此链接",
+            "No se puede abrir este enlace",
+            "Não é possível abrir este link",
+            "Impossible d'ouvrir ce lien"
+        ));
     }
     Ok(parsed)
 }

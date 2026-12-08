@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventRecord } from "@/lib/types";
-import { addShell, applyUpdate, beginTurn, emptyTranscript, endTurn, fromHistory, INTERRUPTED, updateShell } from "./transcript";
+import {
+  addShell,
+  applyUpdate,
+  beginTurn,
+  emptyTranscript,
+  endTurn,
+  fromHistory,
+  fromHistoryWithSubagents,
+  INTERRUPTED,
+  interruptSubagentCalls,
+  recordFormRequested,
+  recordFormResolved,
+  updateShell,
+} from "./transcript";
 
 const chunk = (sessionUpdate: string, text: string) => ({ sessionUpdate, content: { type: "text", text } });
 
@@ -362,5 +375,574 @@ describe("transcript", () => {
       { run: 2, command: "pwd", output: "", status: "running", code: null },
     ]);
     expect(t.inTurn).toBe(true);
+  });
+
+  it("records live form questions and resolves choice titles, declines, and cancellations", () => {
+    const schema = {
+      properties: {
+        target: {
+          type: "string",
+          title: "Target",
+          oneOf: [
+            { const: "staging", title: "Staging" },
+            { const: "prod", title: "Production" },
+          ],
+        },
+        checks: {
+          type: "array",
+          title: "Checks",
+          items: {
+            anyOf: [
+              { const: "tests", title: "Tests" },
+              { const: "lint", title: "Lint" },
+            ],
+          },
+        },
+        notify: { type: "boolean", title: "Notify" },
+      },
+    };
+    let t = beginTurn(emptyTranscript(), "deploy");
+    t = recordFormRequested(t, { id: "form-1", message: "Choose a deployment target", schema });
+    expect(t.items[1]).toMatchObject({ kind: "question", id: "form-1", question: "Choose a deployment target", status: "pending" });
+    t = recordFormResolved(t, "form-1", { action: "accept", content: { target: "staging", checks: ["tests", "lint"], notify: true } });
+    expect(t.items[1]).toMatchObject({
+      kind: "question",
+      status: "answered",
+      entries: [
+        { key: "target", label: "Target", answer: "Staging" },
+        { key: "checks", label: "Checks", answer: "Tests, Lint" },
+        { key: "notify", label: "Notify", booleanAnswer: true },
+      ],
+    });
+    t = recordFormRequested(t, { id: "form-2", message: "Optional follow-up", schema: { properties: { note: { type: "string", title: "Note" } } } });
+    t = recordFormResolved(t, "form-2", { action: "decline" });
+    expect(t.items[2]).toMatchObject({ kind: "question", status: "declined" });
+    t = recordFormRequested(t, { id: "form-3", message: "Pending when turn ends", schema: { properties: {} } });
+    t = endTurn(t, null, "cancelled", null);
+    expect(t.items[3]).toMatchObject({ kind: "question", status: "cancelled" });
+  });
+
+  it("rebuilds ACP elicitation and Antigravity fixed-choice questions from history", () => {
+    const ev = (id: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
+      id,
+      session_id: "s",
+      ts: id * 100,
+      kind,
+      payload: JSON.stringify(payload),
+    });
+    const t = fromHistory([
+      ev(1, "frame_out", { id: 1, method: "session/prompt", params: { prompt: [{ type: "text", text: "build" }] } }),
+      ev(2, "frame_in", {
+        id: 10,
+        method: "elicitation/create",
+        params: {
+          mode: "form",
+          message: "Choose a deployment target",
+          requestedSchema: {
+            properties: {
+              target: { type: "string", title: "Target", oneOf: [{ const: "staging", title: "Staging" }] },
+            },
+          },
+        },
+      }),
+      ev(3, "frame_out", { id: 10, result: { action: "accept", content: { target: "staging" } } }),
+      ev(4, "frame_in", {
+        id: 11,
+        method: "elicitation/create",
+        params: { mode: "form", message: "Withdrawn question", requestedSchema: { properties: {} } },
+      }),
+      ev(5, "frame_in", { method: "$/cancel_request", params: { requestId: 11 } }),
+      // Antigravity fixed-choice question that also had a matching tool_call is deduplicated into one question item
+      ev(6, "frame_in", {
+        method: "session/update",
+        params: {
+          update: { sessionUpdate: "tool_call", toolCallId: "interaction_a1b2c3d4", title: "Choose a build target", kind: "other", status: "pending" },
+        },
+      }),
+      ev(7, "frame_in", {
+        id: 12,
+        method: "session/request_permission",
+        params: {
+          toolCall: { toolCallId: "interaction_a1b2c3d4", title: "Choose a build target", status: "pending", rawInput: {} },
+          options: [
+            { optionId: "1", name: "Build docs", kind: "allow_once" },
+            { optionId: "2", name: "Build desktop", kind: "allow_once" },
+          ],
+        },
+      }),
+      ev(8, "frame_out", { id: 12, result: { outcome: { outcome: "selected", optionId: "2" } } }),
+      ev(9, "frame_in", { id: 1, result: { stopReason: "end_turn" } }),
+    ]);
+    const questions = t.items.filter((i) => i.kind === "question");
+    expect(questions).toHaveLength(3);
+    expect(t.items.filter((i) => i.kind === "tool")).toHaveLength(0);
+    expect(questions[0]).toMatchObject({ question: "Choose a deployment target", status: "answered", entries: [{ label: "Target", answer: "Staging" }] });
+    expect(questions[1]).toMatchObject({ question: "Withdrawn question", status: "withdrawn" });
+    expect(questions[2]).toMatchObject({
+      toolCallId: "interaction_a1b2c3d4",
+      question: "Choose a build target",
+      status: "answered",
+      entries: [{ key: "choice", answer: "Build desktop" }],
+    });
+  });
+
+  it("extracts AskUserQuestion and ask_question tool calls as independent question items", () => {
+    let t = applyUpdate(emptyTranscript(), {
+      sessionUpdate: "tool_call",
+      toolCallId: "q1",
+      title: "AskUserQuestion",
+      kind: "other",
+      status: "in_progress",
+      _meta: { claudeCode: { toolName: "AskUserQuestion" } },
+      rawInput: {
+        questions: [
+          { question: "Which style?", header: "Style", options: [{ label: "Collapsed" }, { label: "Expanded" }] },
+          { question: "Keep composer form?", options: [{ label: "Yes" }, { label: "No" }] },
+        ],
+      },
+    });
+    t = applyUpdate(t, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "q1",
+      status: "completed",
+      rawOutput: "A1: Collapsed\nA2: Yes",
+    });
+    expect(t.items).toHaveLength(1);
+    expect(t.items[0]).toMatchObject({
+      kind: "question",
+      toolCallId: "q1",
+      question: "Which style?",
+      status: "answered",
+      entries: [
+        { label: "Which style?", answer: "Collapsed" },
+        { label: "Keep composer form?", answer: "Yes" },
+      ],
+    });
+  });
+
+  it("tracks subagent_update and session_message updates in-place", () => {
+    let t = applyUpdate(
+      emptyTranscript(),
+      {
+        sessionUpdate: "subagent_update",
+        sessionId: "sub-1",
+        title: "Code explorer",
+        description: "Find references",
+        capabilities: { cancel: {} },
+        state: { state: "running" },
+      },
+      1000,
+    );
+    t = applyUpdate(
+      t,
+      {
+        sessionUpdate: "session_message",
+        messageId: "msg-1",
+        senderSessionId: "parent-acp",
+        recipientSessionId: "sub-1",
+        content: { type: "text", text: "Search for callers of foo()" },
+      },
+      1100,
+    );
+    t = applyUpdate(
+      t,
+      {
+        sessionUpdate: "session_message_chunk",
+        messageId: "msg-2",
+        senderSessionId: "sub-1",
+        recipientSessionId: "parent-acp",
+        content: { type: "text", text: "Found 2 callers." },
+      },
+      1500,
+    );
+    t = applyUpdate(
+      t,
+      {
+        sessionUpdate: "subagent_update",
+        sessionId: "sub-1",
+        state: { state: "idle", stopReason: "end_turn" },
+      },
+      2000,
+    );
+
+    expect(t.items).toHaveLength(1);
+    expect(t.items[0]).toEqual({
+      kind: "subagent",
+      subagentId: "sub-1",
+      title: "Code explorer",
+      description: "Find references",
+      state: "idle",
+      stopReason: "end_turn",
+      canCancel: true,
+      handedBack: true,
+      prompt: "Search for callers of foo()",
+      reply: "Found 2 callers.",
+      startedAt: 1000,
+      endedAt: 2000,
+    });
+  });
+
+  it("reconstructs parent and child subagent transcripts from history without leaking child frames", () => {
+    const ev = (id: number, ts: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
+      id,
+      ts,
+      session_id: "s-parent",
+      kind,
+      payload: typeof payload === "string" ? payload : JSON.stringify(payload),
+    });
+
+    const { transcript, subagents } = fromHistoryWithSubagents([
+      ev(1, 100, "frame_out", { id: 1, method: "session/prompt", params: { sessionId: "acp-parent", prompt: [{ type: "text", text: "Investigate" }] } }),
+      ev(2, 110, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: {
+            sessionUpdate: "subagent_update",
+            sessionId: "acp-child-1",
+            title: "Explore repo",
+            description: "Read files",
+            capabilities: { cancel: {} },
+            state: { state: "running" },
+          },
+        },
+      }),
+      ev(3, 115, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: {
+            sessionUpdate: "session_message",
+            messageId: "msg-prompt",
+            senderSessionId: "acp-parent",
+            recipientSessionId: "acp-child-1",
+            content: { type: "text", text: "Inspect src/lib.rs" },
+          },
+        },
+      }),
+      ev(4, 120, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-child-1",
+          update: {
+            sessionUpdate: "config_option_update",
+            configOptions: [
+              { id: "model", category: "model", currentValue: "haiku" },
+              { id: "mode", category: "mode", currentValue: "plan" },
+            ],
+          },
+        },
+      }),
+      ev(5, 130, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-child-1",
+          update: { sessionUpdate: "tool_call", toolCallId: "child-t1", title: "Read lib.rs", kind: "read", status: "completed" },
+        },
+      }),
+      ev(6, 140, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-child-1",
+          update: chunk("agent_message_chunk", "Child findings"),
+        },
+      }),
+      ev(7, 150, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: { sessionUpdate: "subagent_update", sessionId: "acp-child-1", state: { state: "idle", stopReason: "end_turn" } },
+        },
+      }),
+      ev(8, 160, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: chunk("agent_message_chunk", "Parent summary"),
+        },
+      }),
+      ev(9, 170, "frame_in", { id: 1, result: { stopReason: "end_turn" } }),
+    ]);
+
+    // Parent transcript contains user, subagent card, parent agent message, and stats — no child tool_call or child text.
+    expect(transcript.items.map((i) => i.kind)).toEqual(["user", "subagent", "agent", "stats"]);
+    expect(transcript.items[1]).toMatchObject({
+      kind: "subagent",
+      subagentId: "acp-child-1",
+      title: "Explore repo",
+      state: "idle",
+      stopReason: "end_turn",
+      canCancel: true,
+    });
+    expect(transcript.items[2]).toEqual({ kind: "agent", text: "Parent summary" });
+
+    // Child subagent is reconstructed with model/mode, prompt, tool call, and answer.
+    expect(subagents).toHaveLength(1);
+    expect(subagents[0].info).toEqual({
+      id: "acp-child-1",
+      title: "Explore repo",
+      description: "Read files",
+      can_cancel: true,
+      state: "idle",
+      stop_reason: "end_turn",
+      cwd: null,
+      model: "haiku",
+      mode: "plan",
+      handed_back: false,
+    });
+    expect(subagents[0].transcript.items.map((i) => i.kind)).toEqual(["user", "tool", "agent"]);
+    expect(subagents[0].transcript.items[0]).toMatchObject({ kind: "user", text: "Inspect src/lib.rs" });
+    expect(subagents[0].transcript.items[1]).toMatchObject({ kind: "tool", id: "child-t1", title: "Read lib.rs" });
+    expect(subagents[0].transcript.items[2]).toEqual({ kind: "agent", text: "Child findings" });
+  });
+
+  it("consolidates AIR subagent generations, tracks waiting/resumed events, and renders SubagentHandback", () => {
+    const ev = (id: number, ts: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
+      id,
+      ts,
+      session_id: "s-parent",
+      kind,
+      payload: typeof payload === "string" ? payload : JSON.stringify(payload),
+    });
+
+    const { transcript, subagents } = fromHistoryWithSubagents([
+      ev(1, 100, "frame_out", { id: 1, method: "session/prompt", params: { sessionId: "acp-parent", prompt: [{ type: "text", text: "Analyze FFT" }] } }),
+      ev(2, 110, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: {
+            sessionUpdate: "subagent_spawned",
+            subagentSessionId: "a94239c945f5b0244",
+            name: "Fourier analysis",
+            task: "Wait 60s then analyze Fourier transform",
+            prompt: "Wait 60s then analyze Fourier transform",
+            capabilities: {},
+          },
+        },
+      }),
+      ev(3, 120, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "a94239c945f5b0244",
+          update: {
+            sessionUpdate: "async_task_spawned",
+            asyncTaskId: "bb2kaue7c",
+            taskType: "shell",
+            toolCallId: "tool-bg-1",
+            name: "Wait 60 seconds in background",
+            description: "Wait 60 seconds in background",
+          },
+        },
+      }),
+      ev(4, 130, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: { sessionUpdate: "subagent_state_update", subagentSessionId: "a94239c945f5b0244", state: "completed" },
+        },
+      }),
+      ev(5, 200, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "a94239c945f5b0244",
+          update: { sessionUpdate: "async_task_state_update", asyncTaskId: "bb2kaue7c", state: "completed", summary: "exit 0" },
+        },
+      }),
+      ev(6, 210, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: {
+            sessionUpdate: "subagent_spawned",
+            subagentSessionId: "a94239c945f5b0244:generation:2",
+            name: "Fourier analysis",
+            task: '<task-notification>\n<task-id>bb2kaue7c</task-id>\n<status>completed</status>\n<summary>Background command "Wait 60 seconds in background" completed (exit code 0)</summary>\n</task-notification>',
+            prompt:
+              '<task-notification>\n<task-id>bb2kaue7c</task-id>\n<status>completed</status>\n<summary>Background command "Wait 60 seconds in background" completed (exit code 0)</summary>\n</task-notification>',
+            capabilities: {},
+          },
+        },
+      }),
+      ev(7, 220, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "a94239c945f5b0244:generation:2",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "handback-1",
+            title: "SubagentHandback",
+            name: "SubagentHandback",
+            kind: "other",
+            status: "pending",
+            rawInput: { message: "# Fourier Transform\nSummary report." },
+            _meta: { claudeCode: { toolName: "SubagentHandback" } },
+          },
+        },
+      }),
+      ev(8, 240, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "a94239c945f5b0244:generation:2",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "handback-1",
+            status: "completed",
+            content: [{ type: "content", content: { type: "text", text: '{"success":true,"message":"Report delivered to your caller."}' } }],
+            _meta: { claudeCode: { toolName: "SubagentHandback" } },
+          },
+        },
+      }),
+      ev(9, 250, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: { sessionUpdate: "subagent_state_update", subagentSessionId: "a94239c945f5b0244:generation:2", state: "completed" },
+        },
+      }),
+      ev(10, 260, "frame_in", { id: 1, result: { stopReason: "end_turn" } }),
+    ]);
+
+    // Parent transcript has exactly 1 subagent card with original title and handedBack = true.
+    expect(transcript.items.map((i) => i.kind)).toEqual(["user", "subagent", "stats"]);
+    expect(transcript.items[1]).toMatchObject({
+      kind: "subagent",
+      subagentId: "a94239c945f5b0244",
+      title: "Fourier analysis",
+      description: "Wait 60s then analyze Fourier transform",
+      state: "idle",
+      stopReason: "end_turn",
+      handedBack: true,
+      reply: "# Fourier Transform\nSummary report.",
+    });
+
+    // Generation 2 is merged into the canonical subagent (not a separate entry).
+    expect(subagents).toHaveLength(1);
+    expect(subagents[0].info).toMatchObject({
+      id: "a94239c945f5b0244",
+      title: "Fourier analysis",
+      description: "Wait 60s then analyze Fourier transform",
+      state: "idle",
+      stop_reason: "end_turn",
+      handed_back: true,
+    });
+    expect(subagents[0].transcript.items.map((i) => i.kind)).toEqual(["user", "subagent_event", "background_result", "subagent_event", "subagent_handback"]);
+    expect(subagents[0].transcript.items[1]).toMatchObject({
+      kind: "subagent_event",
+      event: "waiting",
+      tasks: [{ id: "bb2kaue7c", label: "Wait 60 seconds in background", taskType: "shell" }],
+    });
+    expect(subagents[0].transcript.items[3]).toMatchObject({
+      kind: "subagent_event",
+      event: "resumed",
+      summary: 'Background command "Wait 60 seconds in background" completed (exit code 0)',
+    });
+    expect(subagents[0].transcript.items[4]).toMatchObject({
+      kind: "subagent_handback",
+      id: "handback-1",
+      message: "# Fourier Transform\nSummary report.",
+      status: "delivered",
+    });
+  });
+
+  it("handles RFD session_message with array content blocks for prompt and handback", () => {
+    const ev = (id: number, ts: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
+      id,
+      ts,
+      session_id: "s-parent",
+      kind,
+      payload: typeof payload === "string" ? payload : JSON.stringify(payload),
+    });
+
+    const { transcript, subagents } = fromHistoryWithSubagents([
+      ev(1, 100, "frame_out", { id: 1, method: "session/prompt", params: { sessionId: "acp-parent", prompt: [{ type: "text", text: "Go" }] } }),
+      ev(2, 110, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: { sessionUpdate: "subagent_update", sessionId: "acp-child-arr", title: "Array check", state: { state: "running" } },
+        },
+      }),
+      ev(3, 120, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: {
+            sessionUpdate: "session_message",
+            messageId: "m-1",
+            senderSessionId: "acp-parent",
+            recipientSessionId: "acp-child-arr",
+            content: [{ type: "text", text: "Check module A" }],
+          },
+        },
+      }),
+      ev(4, 150, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: {
+            sessionUpdate: "session_message",
+            messageId: "m-2",
+            senderSessionId: "acp-child-arr",
+            recipientSessionId: "acp-parent",
+            content: [{ type: "text", text: "Module A is clean." }],
+          },
+        },
+      }),
+      ev(5, 160, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: { sessionUpdate: "subagent_update", sessionId: "acp-child-arr", state: { state: "idle", stopReason: "end_turn" } },
+        },
+      }),
+    ]);
+
+    expect(transcript.items[1]).toMatchObject({
+      kind: "subagent",
+      subagentId: "acp-child-arr",
+      prompt: "Check module A",
+      reply: "Module A is clean.",
+      handedBack: true,
+    });
+    expect(subagents[0].info.handed_back).toBe(true);
+    expect(subagents[0].transcript.items.map((i) => i.kind)).toEqual(["user", "subagent_handback"]);
+    expect(subagents[0].transcript.items[0]).toMatchObject({ kind: "user", text: "Check module A" });
+    expect(subagents[0].transcript.items[1]).toMatchObject({ kind: "subagent_handback", message: "Module A is clean.", status: "delivered" });
+  });
+
+  it("marks unfinished subagents as interrupted when the parent closes", () => {
+    const ev = (id: number, ts: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
+      id,
+      ts,
+      session_id: "s-parent",
+      kind,
+      payload: typeof payload === "string" ? payload : JSON.stringify(payload),
+    });
+
+    const { transcript, subagents } = fromHistoryWithSubagents([
+      ev(1, 100, "frame_in", {
+        method: "session/update",
+        params: {
+          sessionId: "acp-parent",
+          update: { sessionUpdate: "subagent_update", sessionId: "acp-child-2", title: "Long task", state: { state: "running" } },
+        },
+      }),
+      ev(2, 200, "status", "closed"),
+    ]);
+
+    expect(transcript.items[0]).toMatchObject({ kind: "subagent", state: "idle", stopReason: INTERRUPTED, endedAt: 200 });
+    expect(subagents).toHaveLength(1);
+    expect(subagents[0].info).toMatchObject({ id: "acp-child-2", state: "idle", stop_reason: INTERRUPTED });
+
+    // Also test live helper interruptSubagentCalls
+    const live = applyUpdate(emptyTranscript(), {
+      sessionUpdate: "subagent_update",
+      sessionId: "acp-child-3",
+      title: "Pending",
+      state: { state: "requires_action" },
+    });
+    const interrupted = interruptSubagentCalls(live, 500);
+    expect(interrupted.items[0]).toMatchObject({ kind: "subagent", state: "idle", stopReason: INTERRUPTED, endedAt: 500 });
   });
 });

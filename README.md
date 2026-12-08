@@ -159,7 +159,7 @@ crates/
   plyfold-store        Sessions and the event log (SQLite)
   plyfold-worktree     Per-session worktrees, diffs, commit / merge / PR / discard
   plyfold-core         The engine: ties the crates above together and emits events to the UI
-  plyfold-i18n         Engine messages in Japanese, English and Simplified Chinese
+  plyfold-i18n         Engine messages in Japanese, English, Simplified Chinese, Spanish, Portuguese and French
   plyfold-cli          Development CLI (plyfold profiles / sessions / start / resume / log / diff / rm / keys)
   plyfold-probe        ACP checks and benchmarks across agents
 docs/                  Design notes, i18n rules, probe findings, screenshots
@@ -170,7 +170,7 @@ See [DESIGN.md](DESIGN.md) for the design decisions and [docs/probe-findings.md]
 
 ## Languages
 
-The UI is available in Japanese, English and Simplified Chinese. By default it follows the macOS language and falls back to English. You can change it in Settings.
+The UI is available in Japanese, English, Simplified Chinese, Spanish, Portuguese, and French. By default it follows the system language and falls back to English. You can change it in Settings.
 
 ## Status
 

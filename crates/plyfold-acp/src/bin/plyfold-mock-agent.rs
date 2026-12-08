@@ -36,6 +36,7 @@ struct State {
     used: AtomicU64,
     form_supported: std::sync::atomic::AtomicBool,
     background_tasks_supported: std::sync::atomic::AtomicBool,
+    subagents_supported: std::sync::atomic::AtomicBool,
     /// MOCK_AUTH=1: session/new and session/load refuse until `authenticate` has been called
     authed: std::sync::atomic::AtomicBool,
 }
@@ -184,6 +185,8 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
                    "name": "Monitor", "description": "Wait for a build", "showInTranscript": false, "canStop": false}),
         );
         "end_turn"
+    } else if text.starts_with("subagent") {
+        subagent_flow(&st, &sid, &text).await
     } else if text == "permission parallel reads" {
         let (first, second) = tokio::join!(permission_flow(&st, &sid, "read", "input-path"), permission_flow(&st, &sid, "read", "second input-path"),);
         if first == "cancelled" || second == "cancelled" { "cancelled" } else { "end_turn" }
@@ -239,6 +242,218 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
         tokio::time::sleep(Duration::from_millis(100)).await;
         st.update(&sid, json!({"sessionUpdate": "async_task_state_update", "asyncTaskId": "monitor-1", "state": "completed", "summary": "Build finished"}));
     }
+}
+
+async fn subagent_flow(st: &State, parent_sid: &str, text: &str) -> &'static str {
+    if !st.subagents_supported.load(Ordering::SeqCst) {
+        st.update(parent_sid, text_chunk("agent_message_chunk", "subagents not available"));
+        return "end_turn";
+    }
+    let n = st.seq.fetch_add(1, Ordering::SeqCst);
+    let child_sid = format!("sub-{parent_sid}-{n}");
+    let parent_cwd = st.cwds.lock().unwrap().get(parent_sid).cloned();
+    if let Some(cwd) = parent_cwd {
+        st.cwds.lock().unwrap().insert(child_sid.clone(), cwd);
+    }
+    if text.contains("air") {
+        let gen2_sid = format!("{child_sid}:generation:2");
+        st.update(
+            parent_sid,
+            json!({
+                "sessionUpdate": "subagent_spawned",
+                "subagentSessionId": child_sid,
+                "name": "AIR analyst",
+                "task": "Wait for background shell then report",
+                "prompt": "Wait for background shell then report",
+                "capabilities": {}
+            }),
+        );
+        st.update(
+            &child_sid,
+            json!({
+                "sessionUpdate": "async_task_spawned",
+                "asyncTaskId": format!("bg-{n}"),
+                "taskType": "shell",
+                "toolCallId": format!("bg-tool-{n}"),
+                "name": "sleep 1",
+                "description": "Wait in background"
+            }),
+        );
+        // Yield while background task is still running -> Engine must report SubagentState::Waiting.
+        st.update(
+            parent_sid,
+            json!({
+                "sessionUpdate": "subagent_state_update",
+                "subagentSessionId": child_sid,
+                "state": "completed"
+            }),
+        );
+        st.update(
+            &child_sid,
+            json!({
+                "sessionUpdate": "async_task_state_update",
+                "asyncTaskId": format!("bg-{n}"),
+                "state": "completed",
+                "summary": "exit 0"
+            }),
+        );
+        st.update(
+            parent_sid,
+            json!({
+                "sessionUpdate": "subagent_spawned",
+                "subagentSessionId": gen2_sid,
+                "name": "AIR analyst",
+                "task": "<task-notification><summary>Done</summary></task-notification>",
+                "prompt": "<task-notification><summary>Done</summary></task-notification>",
+                "capabilities": {}
+            }),
+        );
+        st.update(
+            &gen2_sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": format!("hb-{n}"),
+                "title": "SubagentHandback",
+                "name": "SubagentHandback",
+                "kind": "other",
+                "status": "pending",
+                "rawInput": { "message": "Final AIR report" },
+                "_meta": { "claudeCode": { "toolName": "SubagentHandback" } }
+            }),
+        );
+        st.update(
+            &gen2_sid,
+            json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": format!("hb-{n}"),
+                "status": "completed",
+                "content": [{ "type": "content", "content": { "type": "text", "text": "{\"success\":true}" } }],
+                "_meta": { "claudeCode": { "toolName": "SubagentHandback" } }
+            }),
+        );
+        st.update(
+            parent_sid,
+            json!({
+                "sessionUpdate": "subagent_state_update",
+                "subagentSessionId": gen2_sid,
+                "state": "completed"
+            }),
+        );
+        st.update(parent_sid, text_chunk("agent_message_chunk", "Parent got AIR report"));
+        return "end_turn";
+    }
+    st.update(
+        parent_sid,
+        json!({
+            "sessionUpdate": "subagent_update",
+            "sessionId": child_sid,
+            "title": "Research helper",
+            "description": "Inspect the codebase",
+            "capabilities": { "cancel": {} },
+            "state": { "state": "running" }
+        }),
+    );
+    st.update(
+        parent_sid,
+        json!({
+            "sessionUpdate": "session_message",
+            "messageId": format!("msg-{n}-prompt"),
+            "senderSessionId": parent_sid,
+            "recipientSessionId": child_sid,
+            "content": { "type": "text", "text": "Inspect the codebase" }
+        }),
+    );
+    // Child reports its own model/mode; the engine must keep this isolated from the parent session's info.
+    st.update(
+        &child_sid,
+        json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                { "id": "model", "name": "model", "category": "model", "type": "select", "currentValue": "mock-small", "options": [{"value": "mock-small", "name": "mock-small"}] },
+                { "id": "mode", "name": "mode", "category": "mode", "type": "select", "currentValue": "plan", "options": [{"value": "plan", "name": "plan"}] }
+            ]
+        }),
+    );
+    st.update(
+        &child_sid,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("sub-tool-{n}"),
+            "title": "Read README.md",
+            "kind": "read",
+            "status": "completed"
+        }),
+    );
+    st.update(&child_sid, text_chunk("agent_message_chunk", "Child checked README.md"));
+
+    if text.contains("permission") {
+        st.update(
+            parent_sid,
+            json!({
+                "sessionUpdate": "subagent_update",
+                "sessionId": child_sid,
+                "state": { "state": "requires_action" }
+            }),
+        );
+        let outcome = permission_flow(st, &child_sid, "execute", "run-test").await;
+        let stop_reason = if outcome == "cancelled" { "cancelled" } else { "end_turn" };
+        st.update(
+            parent_sid,
+            json!({
+                "sessionUpdate": "subagent_update",
+                "sessionId": child_sid,
+                "state": { "state": "idle", "stopReason": stop_reason }
+            }),
+        );
+        st.update(parent_sid, text_chunk("agent_message_chunk", &format!("subagent permission: {stop_reason}")));
+        return if st.is_cancelled(parent_sid) { "cancelled" } else { "end_turn" };
+    }
+
+    if text.contains("hang") {
+        let stop_reason = loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if st.is_cancelled(&child_sid) {
+                break "cancelled";
+            }
+            if st.is_cancelled(parent_sid) {
+                break "cancelled";
+            }
+        };
+        st.update(
+            parent_sid,
+            json!({
+                "sessionUpdate": "subagent_update",
+                "sessionId": child_sid,
+                "state": { "state": "idle", "stopReason": stop_reason }
+            }),
+        );
+        if st.is_cancelled(parent_sid) {
+            return "cancelled";
+        }
+        st.update(parent_sid, text_chunk("agent_message_chunk", "subagent was cancelled"));
+        return "end_turn";
+    }
+
+    st.update(
+        parent_sid,
+        json!({
+            "sessionUpdate": "session_message",
+            "messageId": format!("msg-{n}-reply"),
+            "senderSessionId": child_sid,
+            "recipientSessionId": parent_sid,
+            "content": { "type": "text", "text": "README.md looks good" }
+        }),
+    );
+    st.update(
+        parent_sid,
+        json!({
+            "sessionUpdate": "subagent_update",
+            "sessionId": child_sid,
+            "state": { "state": "idle", "stopReason": "end_turn" }
+        }),
+    );
+    st.update(parent_sid, text_chunk("agent_message_chunk", "Parent finished with subagent report"));
+    "end_turn"
 }
 
 async fn question(st: &State, sid: &str, withdraw: bool) -> &'static str {
@@ -400,6 +615,7 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
             let air = &params["clientCapabilities"]["_meta"]["jetbrains"]["air"];
             st.background_tasks_supported
                 .store(air["version"] == 1 && air["capabilities"].as_array().is_some_and(|caps| caps.iter().any(|cap| cap == "asyncTasks")), Ordering::SeqCst);
+            st.subagents_supported.store(params["clientCapabilities"]["subagents"].is_object(), Ordering::SeqCst);
             reply(json!({
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": true, "promptCapabilities": {}, "mcpCapabilities": {"http": true}, "sessionCapabilities": {"fork": {}, "list": {}}},

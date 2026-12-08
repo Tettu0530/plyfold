@@ -116,6 +116,7 @@ export const api = {
   prepareSessionMessage: (from: string, to: string, text: string) => invoke<string>("prepare_session_message", { from, to, text }),
   steerPrompt: (id: string, text: string, attachments: AttachmentWire[]) => invoke<boolean>("steer_prompt", { id, text, attachments }),
   cancel: (id: string) => invoke<void>("cancel", { id }),
+  cancelSubagent: (id: string, subagentId: string) => invoke<void>("cancel_subagent", { id, subagentId }),
   answerForm: (id: string, formId: string, answer: FormAnswer) => invoke<void>("answer_form", { id, formId, answer }),
   respondPermission: (id: string, permissionId: string, optionId: string | null) => invoke<void>("respond_permission", { id, permissionId, optionId }),
   setByCategory: (id: string, category: Category, value: string) => invoke<void>("set_by_category", { id, category, value }),
