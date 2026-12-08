@@ -2,21 +2,22 @@
 // consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
 
 import { ArrowLeft, ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, ScanSearch, Square, SquareTerminal, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
 import { canFork } from "@/lib/agents";
 import { cn } from "@/lib/utils";
 import { panelModeOf, subagentPaneOf, useIsGitFolder, useStore } from "@/state/store";
-import { SessionFilesPanel } from "./FilesPane";
-import { ColumnResizer } from "./GitPane";
+import { ColumnResizer } from "./columnLayout";
 import { BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
 import { ReviewBody } from "./Review";
 import { SideChatBody } from "./SideChat";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { SubagentTranscriptView } from "./SubagentPane";
 import { isSubagentActive, SubagentStateBadge, SubagentStateIcon, subagentStateLabelKey } from "./subagentStatus";
+
+const LazySessionFilesPanel = lazy(() => import("./FilesPane").then((m) => ({ default: m.SessionFilesPanel })));
 
 const EMPTY_LIST: string[] = [];
 
@@ -219,7 +220,11 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
         </div>
 
         {panel.tab === "subagent" && <SubagentPanelTab mainId={mainId} activeSubId={activeSubId} subagentIds={subagentIds} />}
-        {panel.tab === "files" && <SessionFilesPanel sessionId={mainId} />}
+        {panel.tab === "files" && (
+          <Suspense fallback={null}>
+            <LazySessionFilesPanel sessionId={mainId} />
+          </Suspense>
+        )}
         {panel.tab === "plan" && (
           <div className="flex min-h-0 grow flex-col gap-0.5 overflow-y-auto p-2">
             <PlanList plan={plan} />

@@ -382,9 +382,21 @@ impl Drop for EventBatcher {
     }
 }
 
+struct OptimizeOnDrop(std::sync::Arc<Mutex<Connection>>);
+
+impl Drop for OptimizeOnDrop {
+    fn drop(&mut self) {
+        if let Ok(conn) = self.0.lock() {
+            let _ = conn.execute_batch("PRAGMA optimize;");
+        }
+    }
+}
+
 pub struct Store {
-    /// Declared first so the background writer drains and releases its `Arc<Mutex<Connection>>` before `conn` drops.
+    /// Declared first so the background writer drains and releases its `Arc<Mutex<Connection>>` before `optimize_on_drop` / `conn` drop.
     batcher: Option<EventBatcher>,
+    /// Runs `PRAGMA optimize` on file-backed stores once the batcher has drained.
+    optimize_on_drop: Option<OptimizeOnDrop>,
     conn: std::sync::Arc<Mutex<Connection>>,
     /// Separate read-only WAL connection for file-backed stores so concurrent readers do not block writers.
     reader: Option<Mutex<Connection>>,
@@ -509,6 +521,7 @@ impl Store {
             }
         }
         let conn = Connection::open(path)?;
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
@@ -516,6 +529,7 @@ impl Store {
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "mmap_size", 67_108_864)?;
         let mut store = Self::init(conn)?;
+        store.optimize_on_drop = Some(OptimizeOnDrop(std::sync::Arc::clone(&store.conn)));
 
         let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         reader.pragma_update(None, "query_only", "ON")?;
@@ -583,7 +597,7 @@ impl Store {
         usage_archive::prune(&conn, now_ms())?;
         let conn = std::sync::Arc::new(Mutex::new(conn));
         let batcher = Some(EventBatcher::spawn(std::sync::Arc::clone(&conn)));
-        Ok(Self { batcher, conn, reader: None })
+        Ok(Self { batcher, optimize_on_drop: None, conn, reader: None })
     }
 
     pub fn create_session(&self, s: NewSession) -> Result<SessionRecord, StoreError> {
@@ -786,6 +800,7 @@ impl Store {
         usage_archive::archive(&tx, id, now)?;
         tx.prepare_cached("DELETE FROM sessions WHERE id = ?1")?.execute([id])?;
         tx.commit()?;
+        let _ = conn.pragma_update(None, "incremental_vacuum", 200);
         Ok(())
     }
 
@@ -1231,6 +1246,143 @@ impl Store {
     }
 }
 
+struct ParsedTextChunk {
+    jsonrpc: Option<String>,
+    acp_session_id: Option<String>,
+    update_kind: &'static str,
+    text: String,
+}
+
+fn parse_coalesceable_chunk(ev: &EventRecord) -> Option<ParsedTextChunk> {
+    if !matches!(ev.kind, EventKind::FrameIn | EventKind::ForkIn) {
+        return None;
+    }
+    if !ev.payload.contains("\"agent_message_chunk\"") && !ev.payload.contains("\"agent_thought_chunk\"") {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(&ev.payload).ok()?;
+    let obj = val.as_object()?;
+    if obj.contains_key("id") || obj.get("method").and_then(|v| v.as_str()) != Some("session/update") {
+        return None;
+    }
+    // Only touch standard JSON-RPC notifications without unexpected top-level keys.
+    for key in obj.keys() {
+        if key != "jsonrpc" && key != "method" && key != "params" {
+            return None;
+        }
+    }
+    let jsonrpc = match obj.get("jsonrpc") {
+        None => None,
+        Some(v) => Some(v.as_str()?.to_owned()),
+    };
+    let params = obj.get("params")?.as_object()?;
+    for key in params.keys() {
+        if key != "sessionId" && key != "update" {
+            return None;
+        }
+    }
+    let acp_session_id = match params.get("sessionId") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_str()?.to_owned()),
+    };
+    let update = params.get("update")?.as_object()?;
+    if update.len() != 2 {
+        return None;
+    }
+    let update_kind = match update.get("sessionUpdate")?.as_str()? {
+        "agent_message_chunk" => "agent_message_chunk",
+        "agent_thought_chunk" => "agent_thought_chunk",
+        _ => return None,
+    };
+    let content = update.get("content")?.as_object()?;
+    if content.len() != 2 || content.get("type").and_then(|v| v.as_str()) != Some("text") {
+        return None;
+    }
+    let text = content.get("text")?.as_str()?.to_owned();
+    Some(ParsedTextChunk { jsonrpc, acp_session_id, update_kind, text })
+}
+
+struct PendingChunkRun {
+    record: EventRecord,
+    jsonrpc: Option<String>,
+    acp_session_id: Option<String>,
+    update_kind: &'static str,
+    text: String,
+    count: usize,
+}
+
+impl PendingChunkRun {
+    fn into_event(mut self) -> EventRecord {
+        if self.count <= 1 {
+            return self.record;
+        }
+        let mut params = serde_json::Map::with_capacity(2);
+        if let Some(sid) = self.acp_session_id {
+            params.insert("sessionId".into(), serde_json::Value::String(sid));
+        }
+        params.insert(
+            "update".into(),
+            serde_json::json!({
+                "sessionUpdate": self.update_kind,
+                "content": { "type": "text", "text": self.text }
+            }),
+        );
+        let mut root = serde_json::Map::with_capacity(3);
+        if let Some(v) = self.jsonrpc {
+            root.insert("jsonrpc".into(), serde_json::Value::String(v));
+        }
+        root.insert("method".into(), serde_json::Value::String("session/update".into()));
+        root.insert("params".into(), serde_json::Value::Object(params));
+        if let Ok(serialized) = serde_json::to_string(&serde_json::Value::Object(root)) {
+            self.record.payload = serialized;
+        }
+        self.record
+    }
+}
+
+/// Coalesce consecutive streaming text/thought chunks (`agent_message_chunk` / `agent_thought_chunk`)
+/// so history replay sends far fewer IPC events and JSON-parse calls without altering transcript semantics.
+pub fn coalesce_history_events(events: Vec<EventRecord>) -> Vec<EventRecord> {
+    let mut out = Vec::with_capacity(events.len());
+    let mut pending: Option<PendingChunkRun> = None;
+
+    for ev in events {
+        if let Some(chunk) = parse_coalesceable_chunk(&ev) {
+            if let Some(run) = pending.as_mut()
+                && run.record.kind == ev.kind
+                && run.record.session_id == ev.session_id
+                && run.acp_session_id == chunk.acp_session_id
+                && run.update_kind == chunk.update_kind
+                && run.jsonrpc == chunk.jsonrpc
+            {
+                run.text.push_str(&chunk.text);
+                run.count += 1;
+                continue;
+            }
+            if let Some(prev) = pending.take() {
+                out.push(prev.into_event());
+            }
+            pending = Some(PendingChunkRun {
+                record: ev,
+                jsonrpc: chunk.jsonrpc,
+                acp_session_id: chunk.acp_session_id,
+                update_kind: chunk.update_kind,
+                text: chunk.text,
+                count: 1,
+            });
+        } else {
+            if let Some(prev) = pending.take() {
+                out.push(prev.into_event());
+            }
+            out.push(ev);
+        }
+    }
+    if let Some(prev) = pending.take() {
+        out.push(prev.into_event());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1586,5 +1738,74 @@ mod tests {
         let usage = store.usage_events(0).unwrap();
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].payload, r#"{"result":{"stopReason":"end_turn"}}"#);
+    }
+
+    #[test]
+    fn coalesce_history_events_merges_consecutive_text_and_thought_chunks_safely() {
+        let mk = |id: i64, ts: i64, kind: EventKind, payload: &str| EventRecord { id, session_id: "s1".into(), ts, kind, payload: payload.into() };
+        let chunk = |sid: &str, update: &str, text: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"{sid}","update":{{"sessionUpdate":"{update}","content":{{"type":"text","text":"{text}"}}}}}}}}"#
+            )
+        };
+        let events = vec![
+            mk(1, 100, EventKind::FrameIn, &chunk("p", "agent_thought_chunk", "plan ")),
+            mk(2, 105, EventKind::FrameIn, &chunk("p", "agent_thought_chunk", "step 1")),
+            mk(3, 110, EventKind::FrameIn, &chunk("p", "agent_message_chunk", "Hel")),
+            mk(4, 115, EventKind::FrameIn, &chunk("p", "agent_message_chunk", "lo ")),
+            mk(5, 120, EventKind::FrameIn, &chunk("p", "agent_message_chunk", "world")),
+            // Subagent chunk with different ACP sessionId must not merge with parent
+            mk(6, 125, EventKind::FrameIn, &chunk("child", "agent_message_chunk", "sub ")),
+            mk(7, 130, EventKind::FrameIn, &chunk("child", "agent_message_chunk", "msg")),
+            // Replay marker breaks runs
+            mk(8, 135, EventKind::Note, REPLAY_BEGIN),
+            mk(9, 140, EventKind::FrameIn, &chunk("p", "agent_message_chunk", "after")),
+            // Non-text content chunk is preserved untouched
+            mk(
+                10,
+                145,
+                EventKind::FrameIn,
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","data":"abc"}}}}"#,
+            ),
+        ];
+
+        let out = coalesce_history_events(events);
+        assert_eq!(out.len(), 6);
+        assert_eq!(out[0].id, 1);
+        assert_eq!(out[0].ts, 100);
+        let v0: serde_json::Value = serde_json::from_str(&out[0].payload).unwrap();
+        assert_eq!(v0["params"]["update"]["sessionUpdate"], "agent_thought_chunk");
+        assert_eq!(v0["params"]["update"]["content"]["text"], "plan step 1");
+
+        assert_eq!(out[1].id, 3);
+        assert_eq!(out[1].ts, 110);
+        let v1: serde_json::Value = serde_json::from_str(&out[1].payload).unwrap();
+        assert_eq!(v1["params"]["update"]["content"]["text"], "Hello world");
+
+        assert_eq!(out[2].id, 6);
+        let v2: serde_json::Value = serde_json::from_str(&out[2].payload).unwrap();
+        assert_eq!(v2["params"]["sessionId"], "child");
+        assert_eq!(v2["params"]["update"]["content"]["text"], "sub msg");
+
+        assert_eq!(out[3].payload, REPLAY_BEGIN);
+        assert_eq!(out[4].id, 9);
+        assert_eq!(out[5].id, 10);
+    }
+
+    #[test]
+    fn new_file_store_enables_incremental_auto_vacuum_and_deletes_cleanly() {
+        let path = std::env::temp_dir().join(format!("plyfold-store-vacuum-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = Store::open(&path).unwrap();
+        let mode: i64 = store.conn.lock().unwrap().pragma_query_value(None, "auto_vacuum", |r| r.get(0)).unwrap();
+        // SQLite auto_vacuum: 0 = NONE, 1 = FULL, 2 = INCREMENTAL
+        assert_eq!(mode, 2);
+        let s = new(&store, "vac");
+        for i in 0..50 {
+            store.append_event(&s.id, EventKind::Note, &format!("payload-{i}-{}", "x".repeat(512))).unwrap();
+        }
+        store.delete_session(&s.id).unwrap();
+        drop(store);
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -417,16 +417,21 @@ async fn usage_summary(state: State<'_, AppState>, days: Option<u32>, since: Opt
 }
 
 #[tauri::command]
-fn session_history(state: State<'_, AppState>, id: String) -> CmdResult<Vec<EventRecord>> {
-    let mut all = Vec::new();
-    let mut after = None;
-    loop {
-        let page = state.engine.store().events(&id, after, 2000).map_err(err)?;
-        let Some(last) = page.last() else { break };
-        after = Some(last.id);
-        all.extend(page);
-    }
-    Ok(all)
+async fn session_history(state: State<'_, AppState>, id: String) -> CmdResult<Vec<EventRecord>> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut all = Vec::new();
+        let mut after = None;
+        loop {
+            let page = engine.store().events(&id, after, 2000).map_err(err)?;
+            let Some(last) = page.last() else { break };
+            after = Some(last.id);
+            all.extend(page);
+        }
+        Ok(plyfold_store::coalesce_history_events(all))
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

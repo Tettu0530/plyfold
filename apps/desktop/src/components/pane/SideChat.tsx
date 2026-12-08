@@ -10,7 +10,7 @@ import { panelModeOf, useStore } from "@/state/store";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionForms } from "./QuestionForms";
-import { ColumnResizer } from "./GitPane";
+import { ColumnResizer } from "./columnLayout";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { Transcript } from "./Transcript";
 import { Spinner } from "../icons";

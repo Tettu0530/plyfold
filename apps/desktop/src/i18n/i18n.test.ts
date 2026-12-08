@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { en } from "./en";
 import { es } from "./es";
 import { fr } from "./fr";
-import { format, resolveLang, t } from "./index";
+import { currentLang, ensureLang, format, resolveLang, setLang, t } from "./index";
 import { ja } from "./ja";
 import { pt } from "./pt";
 import { zh } from "./zh";
@@ -23,7 +23,8 @@ describe("i18n", () => {
     expect(format("fr", "{count, plural, one {# fichier} other {# fichiers}}", { count: 3 })).toBe("3 fichiers");
   });
 
-  it("looks up by language and resolves supported languages", () => {
+  it("loads locales dynamically, looks up by language, and resolves supported languages", async () => {
+    await Promise.all((["ja", "en", "zh", "es", "pt", "fr"] as const).map(ensureLang));
     expect(t("sidebar.newSession", undefined, "en")).toBe("New session");
     expect(t("sidebar.newSession", undefined, "ja")).toBe("新しいセッション");
     expect(t("sidebar.newSession", undefined, "es")).not.toBe("New session");
@@ -32,6 +33,12 @@ describe("i18n", () => {
     expect(resolveLang("es")).toBe("es");
     expect(resolveLang("pt")).toBe("pt");
     expect(resolveLang("fr")).toBe("fr");
+
+    const prev = currentLang();
+    await setLang("fr");
+    expect(currentLang()).toBe("fr");
+    expect(t("sidebar.newSession")).toBe(fr.sidebar.newSession);
+    await setLang(prev);
   });
 
   it("has an entry in every language for every Japanese key, and nothing extra", () => {

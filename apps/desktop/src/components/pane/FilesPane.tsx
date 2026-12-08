@@ -25,7 +25,7 @@ import { touchedFiles, type TouchedFile } from "@/state/paneData";
 import { filePathOf, filesSessionOf, useStore } from "@/state/store";
 import { isImagePreviewOpen, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
-import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./GitPane";
+import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
 import { Markdown } from "./Markdown";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
