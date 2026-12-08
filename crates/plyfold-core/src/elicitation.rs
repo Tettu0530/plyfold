@@ -131,7 +131,7 @@ pub(super) async fn antigravity_question(inner: &Inner, id: &str, live: &Live, r
         "properties": {
             "choice": {
                 "type": "string",
-                "title": plyfold_i18n::tr!("選択肢", "Choices", "选项"),
+                "title": plyfold_i18n::tr!("選択肢", "Choices", "选项", "Opciones", "Opções", "Choix"),
                 "oneOf": options
             }
         },

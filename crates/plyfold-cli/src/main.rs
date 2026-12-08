@@ -364,6 +364,8 @@ fn belongs(e: &EngineEvent, sid: &str) -> bool {
         EngineEvent::SessionCreated { session } | EngineEvent::WorkspaceChanged { session } => &session.id,
         EngineEvent::Status { session_id, .. }
         | EngineEvent::Update { session_id, .. }
+        | EngineEvent::SubagentUpdated { session_id, .. }
+        | EngineEvent::SubagentUpdate { session_id, .. }
         | EngineEvent::PermissionRequested { session_id, .. }
         | EngineEvent::PermissionResolved { session_id, .. }
         | EngineEvent::FormRequested { session_id, .. }

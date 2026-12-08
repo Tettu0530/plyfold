@@ -7,8 +7,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-# session/fork is gated by this feature in schema 1.18 (no extra crates)
-agent-client-protocol-schema = { version = "1.18.0", default-features = false, features = ["unstable_session_fork"] }
+# session/fork is gated by this feature in schema 1.22 (no extra crates)
+agent-client-protocol-schema = { version = "1.22.0", default-features = false, features = ["unstable_session_fork"] }
 aho-corasick = "1.1"
 plyfold-i18n = { version = "0.15.1", path = "../plyfold-i18n" }
 serde = { version = "1.0.229", features = ["derive"] }

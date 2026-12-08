@@ -802,7 +802,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
             {check && (
               <span className="text-xs text-muted-foreground">
                 {t("profiles.checkLast", {
-                  time: new Date(check.at * 1000).toLocaleTimeString(currentLang() === "ja" ? "ja-JP" : "en-US", { hour: "2-digit", minute: "2-digit" }),
+                  time: new Date(check.at * 1000).toLocaleTimeString(currentLang(), { hour: "2-digit", minute: "2-digit" }),
                 })}
               </span>
             )}

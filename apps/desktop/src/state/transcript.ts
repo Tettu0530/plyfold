@@ -2,7 +2,20 @@
 
 import { previewsOfPrompt, type AttachmentPreview } from "@/lib/attachments";
 import { mailboxPrompt, type SessionPeer } from "@/lib/sessionAddress";
-import type { AcpUpdate, AgentForm, EventRecord, FormChoice, FormField, FormOutcome, FormValue, NoticeLevel, PermissionChoice, TurnStats } from "@/lib/types";
+import type {
+  AcpUpdate,
+  AgentForm,
+  EventRecord,
+  FormChoice,
+  FormField,
+  FormOutcome,
+  FormValue,
+  NoticeLevel,
+  PermissionChoice,
+  SubagentInfo,
+  SubagentState,
+  TurnStats,
+} from "@/lib/types";
 
 export interface DiffPreview {
   path: string;
@@ -32,6 +45,53 @@ export interface QuestionCallItem {
   rawResult?: string;
 }
 
+export interface SubagentCallItem {
+  kind: "subagent";
+  subagentId: string;
+  title: string | null;
+  description: string | null;
+  state: SubagentState;
+  stopReason: string | null;
+  canCancel: boolean;
+  prompt: string | null;
+  reply: string | null;
+  handedBack?: boolean;
+  startedAt: number | null;
+  endedAt: number | null;
+}
+
+export type SubagentHandbackStatus = "sending" | "delivered" | "failed";
+
+/** Report delivered from a child subagent back to its caller (SubagentHandback tool call or RFD handback message). */
+export interface SubagentHandbackItem {
+  kind: "subagent_handback";
+  id: string;
+  message: string;
+  status: SubagentHandbackStatus;
+  startedAt: number | null;
+  endedAt: number | null;
+}
+
+export interface SubagentAwaitedTask {
+  id: string;
+  label: string;
+  taskType: string;
+}
+
+/** Subagent lifecycle transitions: yielding to wait for background events, or resuming when an event arrives. */
+export interface SubagentEventItem {
+  kind: "subagent_event";
+  event: "waiting" | "resumed";
+  tasks?: SubagentAwaitedTask[];
+  summary?: string | null;
+  at: number | null;
+}
+
+export interface HistorySubagent {
+  info: SubagentInfo;
+  transcript: Transcript;
+}
+
 export type TranscriptItem =
   /** `at` is when it was sent (ms) */
   | { kind: "user"; text: string; attachments?: AttachmentPreview[]; at?: number; recipient?: SessionPeer }
@@ -40,6 +100,9 @@ export type TranscriptItem =
   | { kind: "thought"; text: string }
   | ToolCall
   | QuestionCallItem
+  | SubagentCallItem
+  | SubagentHandbackItem
+  | SubagentEventItem
   | { kind: "plan"; entries: { content: string; status: string }[] }
   | { kind: "stats"; stats: TurnStats | null; stopReason: string | null; error: string | null; endedAt: number | null }
   | { kind: "notice"; text: string; level?: NoticeLevel }
@@ -93,6 +156,7 @@ export interface PendingPermission {
   title: string;
   toolCall: Record<string, unknown>;
   options: PermissionChoice[];
+  subagentId?: string | null;
 }
 
 export type BackgroundTaskOutcome = "completed" | "failed" | "stopped";
@@ -149,6 +213,21 @@ function replaceItem(items: TranscriptItem[], index: number, item: TranscriptIte
 function text(update: AcpUpdate): string {
   const c = update.content as { type?: string; text?: string } | undefined;
   return c && c.type === "text" && typeof c.text === "string" ? c.text : "";
+}
+
+/** Extract text from a session_message / session_message_chunk (content can be a single block or an array of blocks). */
+export function sessionMessageText(update: AcpUpdate): string {
+  const c = update.content;
+  if (Array.isArray(c)) {
+    return c
+      .map((b) => {
+        if (!b || typeof b !== "object") return "";
+        const blk = b as { type?: unknown; text?: unknown };
+        return (blk.type === undefined || blk.type === "text") && typeof blk.text === "string" ? blk.text : "";
+      })
+      .join("");
+  }
+  return text(update);
 }
 
 /** Merge consecutive text chunks of the same kind */
@@ -724,6 +803,286 @@ function mergeTool(prev: ToolCall | null, update: AcpUpdate, now: number | null)
   return next;
 }
 
+const subagentToolKey = (subagentId: string) => `subagent:${subagentId}`;
+const GENERATION_SUFFIX = /:generation:\d+$/;
+
+/** Strip trailing `:generation:<N>` suffix used by `claude-agent-acp` AIR mode when resuming a subagent. */
+export function canonicalSubagentId(id: string): string {
+  const base = id.replace(GENERATION_SUFFIX, "");
+  return base || id;
+}
+
+export function isSubagentGeneration(id: string): boolean {
+  return GENERATION_SUFFIX.test(id) && canonicalSubagentId(id) !== id;
+}
+
+/** Parse `<task-notification>...</task-notification>` XML injected when a background task wakes a subagent. */
+export function parseTaskNotification(raw: string): { taskId: string | null; status: string | null; summary: string | null } | null {
+  const trimmed = raw.trimStart();
+  if (!trimmed.startsWith("<task-notification>")) return null;
+  const tag = (name: string) => {
+    const match = trimmed.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
+    return match ? match[1].trim() || null : null;
+  };
+  return {
+    taskId: tag("task-id"),
+    status: tag("status"),
+    summary: tag("summary"),
+  };
+}
+
+function isSubagentHandbackTool(update: AcpUpdate, prev: ToolCall | null): boolean {
+  const claudeName = str((update._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode?.toolName);
+  const name = claudeName ?? str(update.name) ?? str(update.title) ?? prev?.toolName ?? null;
+  return name === "SubagentHandback";
+}
+
+function mergeSubagentHandback(prev: SubagentHandbackItem | null, prevTool: ToolCall | null, update: AcpUpdate, now: number | null): SubagentHandbackItem {
+  const id = String(update.toolCallId ?? prev?.id ?? prevTool?.id ?? "");
+  const rawInput =
+    update.rawInput && typeof update.rawInput === "object" && !Array.isArray(update.rawInput) ? (update.rawInput as { message?: unknown }) : null;
+  const message = str(rawInput?.message) ?? prev?.message ?? "";
+  const rawStatus = str(update.status) ?? prevTool?.status ?? "pending";
+  const status: SubagentHandbackStatus = rawStatus === "completed" ? "delivered" : rawStatus === "failed" ? "failed" : (prev?.status ?? "sending");
+  const startedAt = prev?.startedAt ?? prevTool?.startedAt ?? now;
+  const endedAt = status === "delivered" || status === "failed" ? (prev?.endedAt ?? now) : null;
+  return { kind: "subagent_handback", id, message, status, startedAt, endedAt };
+}
+
+function rebuildHistoryTools(items: TranscriptItem[], historyTools: Map<string, number>) {
+  historyTools.clear();
+  items.forEach((item, index) => {
+    if (item.kind === "tool") historyTools.set(item.id, index);
+    else if (item.kind === "subagent_handback") historyTools.set(item.id, index);
+    else if (item.kind === "question" && item.toolCallId) historyTools.set(item.toolCallId, index);
+    else if (item.kind === "subagent") historyTools.set(subagentToolKey(item.subagentId), index);
+  });
+}
+
+function parseSubagentState(rawState: unknown): { state: SubagentState; stopReason: string | null } {
+  if (!rawState || typeof rawState !== "object") return { state: "unknown", stopReason: null };
+  const s = rawState as { state?: unknown; stopReason?: unknown };
+  const stopReason = typeof s.stopReason === "string" ? s.stopReason : null;
+  if (s.state === "running") return { state: "running", stopReason: null };
+  if (s.state === "waiting") return { state: "waiting", stopReason: null };
+  if (s.state === "idle") return { state: "idle", stopReason };
+  if (s.state === "requires_action") return { state: "requires_action", stopReason: null };
+  return { state: "unknown", stopReason: null };
+}
+
+function parseAirSubagentState(rawState: unknown): { state: SubagentState; stopReason: string | null } | null {
+  switch (rawState) {
+    case "running":
+      return { state: "running", stopReason: null };
+    case "completed":
+      return { state: "idle", stopReason: "end_turn" };
+    case "failed":
+      return { state: "idle", stopReason: "error" };
+    case "stopped":
+    case "cancelled":
+      return { state: "idle", stopReason: "cancelled" };
+    default:
+      return null;
+  }
+}
+
+function mergeSubagentCall(prev: SubagentCallItem | null, update: AcpUpdate, now: number | null): SubagentCallItem {
+  const rawId = str(update.sessionId);
+  const subagentId = rawId ? canonicalSubagentId(rawId) : (prev?.subagentId ?? "");
+  let title = prev?.title ?? null;
+  if ("title" in update) title = update.title === null ? null : (str(update.title) ?? title);
+  let description = prev?.description ?? null;
+  if ("description" in update) description = update.description === null ? null : (str(update.description) ?? description);
+  let canCancel = prev?.canCancel ?? false;
+  if ("capabilities" in update) {
+    canCancel = Boolean(update.capabilities && typeof update.capabilities === "object" && (update.capabilities as { cancel?: unknown }).cancel != null);
+  }
+  let state: SubagentState = prev?.state ?? "running";
+  let stopReason: string | null = prev?.stopReason ?? null;
+  if ("state" in update) {
+    if (update.state === null) {
+      state = "unknown";
+      stopReason = null;
+    } else {
+      const parsed = parseSubagentState(update.state);
+      state = parsed.state;
+      stopReason = parsed.stopReason;
+    }
+  }
+  const startedAt = prev?.startedAt ?? now;
+  const endedAt =
+    state === "idle" ? (prev?.endedAt ?? now) : state === "running" || state === "waiting" || state === "requires_action" ? null : (prev?.endedAt ?? null);
+  return {
+    kind: "subagent",
+    subagentId,
+    title,
+    description,
+    state,
+    stopReason,
+    canCancel,
+    prompt: prev?.prompt ?? null,
+    reply: prev?.reply ?? null,
+    handedBack: prev?.handedBack,
+    startedAt,
+    endedAt,
+  };
+}
+
+function mergeSubagentSpawned(prev: SubagentCallItem | null, update: AcpUpdate, now: number | null): SubagentCallItem {
+  const rawId = str(update.subagentSessionId) ?? prev?.subagentId ?? "";
+  const subagentId = canonicalSubagentId(rawId);
+  const isGen = isSubagentGeneration(rawId);
+  const name = str(update.name)?.trim() || null;
+  const rawTask = str(update.task)?.trim() || null;
+  const rawPrompt = str(update.prompt)?.trim() || null;
+  const taskIsNotif = rawTask ? parseTaskNotification(rawTask) !== null : false;
+  const promptIsNotif = rawPrompt ? parseTaskNotification(rawPrompt) !== null : false;
+  const title = !isGen || !prev?.title ? (name ?? prev?.title ?? null) : prev.title;
+  const description = !taskIsNotif && (!isGen || !prev?.description) ? (rawTask ?? prev?.description ?? null) : (prev?.description ?? null);
+  const prompt = !promptIsNotif && !taskIsNotif && (!isGen || !prev?.prompt) ? (rawPrompt ?? rawTask ?? prev?.prompt ?? null) : (prev?.prompt ?? null);
+  const canCancel =
+    "capabilities" in update
+      ? Boolean(update.capabilities && typeof update.capabilities === "object" && (update.capabilities as { cancel?: unknown }).cancel != null)
+      : (prev?.canCancel ?? false);
+  return {
+    kind: "subagent",
+    subagentId,
+    title,
+    description,
+    state: "running",
+    stopReason: null,
+    canCancel,
+    prompt,
+    reply: prev?.reply ?? null,
+    handedBack: prev?.handedBack,
+    startedAt: prev?.startedAt ?? now,
+    endedAt: null,
+  };
+}
+
+function mergeSubagentStateUpdate(prev: SubagentCallItem | null, subagentId: string, update: AcpUpdate, now: number | null): SubagentCallItem | null {
+  const parsed = parseAirSubagentState(update.state);
+  if (!parsed) return prev;
+  const startedAt = prev?.startedAt ?? now;
+  const endedAt = parsed.state === "idle" ? (prev?.endedAt ?? now) : null;
+  return {
+    kind: "subagent",
+    subagentId,
+    title: prev?.title ?? null,
+    description: prev?.description ?? null,
+    state: parsed.state,
+    stopReason: parsed.stopReason,
+    canCancel: prev?.canCancel ?? false,
+    prompt: prev?.prompt ?? null,
+    reply: prev?.reply ?? null,
+    handedBack: prev?.handedBack,
+    startedAt,
+    endedAt,
+  };
+}
+
+function findSubagentIndex(items: TranscriptItem[], subagentId: string, historyTools?: Map<string, number>): number {
+  const canonical = canonicalSubagentId(subagentId);
+  if (historyTools) return historyTools.get(subagentToolKey(canonical)) ?? -1;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "subagent" && it.subagentId === canonical) return i;
+  }
+  return -1;
+}
+
+/** Update an existing SubagentCallItem in the parent transcript (e.g. waiting state or handback delivery). */
+export function syncParentSubagentCard(
+  t: Transcript,
+  subagentId: string,
+  patch: Partial<Pick<SubagentCallItem, "state" | "stopReason" | "handedBack" | "reply" | "endedAt">>,
+  replay = false,
+  historyTools?: Map<string, number>,
+): Transcript {
+  const at = findSubagentIndex(t.items, subagentId, historyTools);
+  if (at < 0) return t;
+  const prev = t.items[at] as SubagentCallItem;
+  const next: SubagentCallItem = { ...prev, ...patch };
+  if (
+    next.state === prev.state &&
+    next.stopReason === prev.stopReason &&
+    next.handedBack === prev.handedBack &&
+    next.reply === prev.reply &&
+    next.endedAt === prev.endedAt
+  ) {
+    return t;
+  }
+  return { ...t, items: replaceItem(t.items, at, next, replay), toolsVersion: t.toolsVersion + 1 };
+}
+
+/** Record an incoming parent→child prompt message on a subagent's own transcript. */
+export function applySubagentPromptMessage(t: Transcript, content: string, isChunk: boolean, at: number | null, replay = false): Transcript {
+  if (!content) return t;
+  const last = t.items[t.items.length - 1];
+  if (isChunk && last?.kind === "user") {
+    return { ...t, items: replaceItem(t.items, t.items.length - 1, { ...last, text: last.text + content }, replay) };
+  }
+  if (!isChunk && last?.kind === "user" && last.text === content) return t;
+  const item: TranscriptItem = at ? { kind: "user", text: content, at } : { kind: "user", text: content };
+  return { ...t, items: appendItem(t.items, item, replay) };
+}
+
+/** Record an outgoing child→parent handback message on a subagent's own transcript (ACP RFD session_message). */
+export function applySubagentHandbackMessage(t: Transcript, id: string, content: string, isChunk: boolean, at: number | null, replay = false): Transcript {
+  if (!content) return t;
+  const lastIdx = t.items.length - 1;
+  const last = t.items[lastIdx];
+  if (last?.kind === "subagent_handback" && last.id === id) {
+    const message = isChunk ? last.message + content : content;
+    if (message === last.message && last.status === "delivered") return t;
+    return {
+      ...t,
+      items: replaceItem(t.items, lastIdx, { ...last, message, status: "delivered", endedAt: last.endedAt ?? at }, replay),
+      toolsVersion: t.toolsVersion + 1,
+    };
+  }
+  const item: SubagentHandbackItem = { kind: "subagent_handback", id, message: content, status: "delivered", startedAt: at, endedAt: at };
+  return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
+}
+
+/** Record that a subagent yielded its turn to wait for running background tasks/events. */
+export function applySubagentWaitingEvent(t: Transcript, at: number | null, replay = false): Transcript {
+  const active = t.backgroundTasks
+    .filter((task) => !isBackgroundTaskOutcome(task.state))
+    .map((task) => ({ id: task.id, label: task.description || task.name || task.id, taskType: task.type }));
+  if (!active.length) return t;
+  const lastIdx = t.items.length - 1;
+  const last = t.items[lastIdx];
+  const item: SubagentEventItem = { kind: "subagent_event", event: "waiting", tasks: active, at };
+  if (last?.kind === "subagent_event" && last.event === "waiting") {
+    return { ...t, items: replaceItem(t.items, lastIdx, item, replay), toolsVersion: t.toolsVersion + 1 };
+  }
+  return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
+}
+
+/** Record that a subagent resumed after receiving a background task/event notification. */
+export function applySubagentResumedEvent(t: Transcript, summary: string | null, at: number | null, replay = false): Transcript {
+  const last = t.items[t.items.length - 1];
+  if (last?.kind === "subagent_event" && last.event === "resumed" && last.summary === summary) return t;
+  const item: SubagentEventItem = { kind: "subagent_event", event: "resumed", summary, at };
+  return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
+}
+
+/** Mark any running/waiting subagent cards in a parent transcript as interrupted (e.g. when the session closes). */
+export function interruptSubagentCalls(t: Transcript, endedAt: number | null, replay = false): Transcript {
+  let changed = false;
+  let items = t.items;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind === "subagent" && (it.state === "running" || it.state === "waiting" || it.state === "requires_action")) {
+      const next: SubagentCallItem = { ...it, state: "idle", stopReason: INTERRUPTED, endedAt: it.endedAt ?? endedAt };
+      items = replaceItem(items, i, next, replay);
+      changed = true;
+    }
+  }
+  return changed ? { ...t, items, toolsVersion: t.toolsVersion + 1 } : t;
+}
+
 /** now is the event time (ms). When rebuilding from the log, pass the logged time */
 export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null = Date.now()): Transcript {
   return reduceUpdate(t, update, now);
@@ -745,6 +1104,73 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       return { ...t, items: appendText(t.items, "agent", text(update), replay) };
     case "agent_thought_chunk":
       return { ...t, items: appendText(t.items, "thought", text(update), replay) };
+    case "subagent_update": {
+      const rawId = str(update.sessionId);
+      if (!rawId) return t;
+      const subagentId = canonicalSubagentId(rawId);
+      const at = findSubagentIndex(t.items, subagentId, historyTools);
+      if (at < 0) {
+        const item = mergeSubagentCall(null, update, now);
+        historyTools?.set(subagentToolKey(subagentId), t.items.length);
+        return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
+      }
+      const prev = t.items[at] as SubagentCallItem;
+      return { ...t, items: replaceItem(t.items, at, mergeSubagentCall(prev, update, now), replay), toolsVersion: t.toolsVersion + 1 };
+    }
+    case "subagent_spawned": {
+      const rawId = str(update.subagentSessionId);
+      if (!rawId) return t;
+      const subagentId = canonicalSubagentId(rawId);
+      const at = findSubagentIndex(t.items, subagentId, historyTools);
+      if (at < 0) {
+        const item = mergeSubagentSpawned(null, update, now);
+        historyTools?.set(subagentToolKey(subagentId), t.items.length);
+        return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
+      }
+      const prev = t.items[at] as SubagentCallItem;
+      return { ...t, items: replaceItem(t.items, at, mergeSubagentSpawned(prev, update, now), replay), toolsVersion: t.toolsVersion + 1 };
+    }
+    case "subagent_state_update": {
+      const rawId = str(update.subagentSessionId);
+      if (!rawId) return t;
+      const subagentId = canonicalSubagentId(rawId);
+      const at = findSubagentIndex(t.items, subagentId, historyTools);
+      const prev = at >= 0 ? (t.items[at] as SubagentCallItem) : null;
+      const next = mergeSubagentStateUpdate(prev, subagentId, update, now);
+      if (!next) return t;
+      if (at < 0) {
+        historyTools?.set(subagentToolKey(subagentId), t.items.length);
+        return { ...t, items: appendItem(t.items, next, replay), toolsVersion: t.toolsVersion + 1 };
+      }
+      return { ...t, items: replaceItem(t.items, at, next, replay), toolsVersion: t.toolsVersion + 1 };
+    }
+    case "session_message":
+    case "session_message_chunk": {
+      const content = sessionMessageText(update);
+      if (!content) return t;
+      const isChunk = kind === "session_message_chunk";
+      const rawRecipient = str(update.recipientSessionId);
+      if (rawRecipient) {
+        const recipient = canonicalSubagentId(rawRecipient);
+        const at = findSubagentIndex(t.items, recipient, historyTools);
+        if (at >= 0) {
+          const prev = t.items[at] as SubagentCallItem;
+          const prompt = isChunk && prev.prompt ? prev.prompt + content : content;
+          return { ...t, items: replaceItem(t.items, at, { ...prev, prompt }, replay), toolsVersion: t.toolsVersion + 1 };
+        }
+      }
+      const rawSender = str(update.senderSessionId);
+      if (rawSender) {
+        const sender = canonicalSubagentId(rawSender);
+        const at = findSubagentIndex(t.items, sender, historyTools);
+        if (at >= 0) {
+          const prev = t.items[at] as SubagentCallItem;
+          const reply = isChunk && prev.reply ? prev.reply + content : content;
+          return { ...t, items: replaceItem(t.items, at, { ...prev, reply, handedBack: true }, replay), toolsVersion: t.toolsVersion + 1 };
+        }
+      }
+      return t;
+    }
     case "async_task_spawned":
     case "async_task_progress":
     case "async_task_state_update": {
@@ -769,7 +1195,7 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       } else {
         for (let i = t.items.length - 1; i >= 0; i--) {
           const it = t.items[i];
-          if ((it.kind === "tool" && it.id === id) || (it.kind === "question" && it.toolCallId === id)) {
+          if ((it.kind === "tool" && it.id === id) || (it.kind === "question" && it.toolCallId === id) || (it.kind === "subagent_handback" && it.id === id)) {
             at = i;
             break;
           }
@@ -777,7 +1203,11 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       }
       if (at < 0) {
         if (kind === "tool_call_update" && !id) return t;
-        const item = isQuestionToolUpdate(update, null) ? mergeQuestionTool(null, null, update) : mergeTool(null, update, now);
+        const item = isQuestionToolUpdate(update, null)
+          ? mergeQuestionTool(null, null, update)
+          : isSubagentHandbackTool(update, null)
+            ? mergeSubagentHandback(null, null, update, now)
+            : mergeTool(null, update, now);
         historyTools?.set(id, t.items.length);
         return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
       }
@@ -785,8 +1215,15 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       if (existing.kind === "question") {
         return { ...t, items: replaceItem(t.items, at, mergeQuestionTool(existing, null, update), replay), toolsVersion: t.toolsVersion + 1 };
       }
+      if (existing.kind === "subagent_handback") {
+        return { ...t, items: replaceItem(t.items, at, mergeSubagentHandback(existing, null, update, now), replay), toolsVersion: t.toolsVersion + 1 };
+      }
       const prevTool = existing as ToolCall;
-      const updated = isQuestionToolUpdate(update, prevTool) ? mergeQuestionTool(null, prevTool, update) : mergeTool(prevTool, update, now);
+      const updated = isQuestionToolUpdate(update, prevTool)
+        ? mergeQuestionTool(null, prevTool, update)
+        : isSubagentHandbackTool(update, prevTool)
+          ? mergeSubagentHandback(null, prevTool, update, now)
+          : mergeTool(prevTool, update, now);
       return { ...t, items: replaceItem(t.items, at, updated, replay), toolsVersion: t.toolsVersion + 1 };
     }
     case "plan": {
@@ -797,11 +1234,7 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       // Keep a single plan and replace it on update
       const rest: TranscriptItem[] = t.items.filter((it) => it.kind !== "plan");
       if (historyTools && rest.length !== t.items.length) {
-        historyTools.clear();
-        rest.forEach((item, index) => {
-          if (item.kind === "tool") historyTools.set(item.id, index);
-          else if (item.kind === "question" && item.toolCallId) historyTools.set(item.toolCallId, index);
-        });
+        rebuildHistoryTools(rest, historyTools);
       }
       rest.push({ kind: "plan", entries });
       return { ...t, items: rest, toolsVersion: t.toolsVersion + 1 };
@@ -939,10 +1372,124 @@ function parseAntigravityQuestion(params: unknown): { toolCallId: string; messag
   };
 }
 
-/** Rebuild the conversation from stored ACP traffic (readable even when the agent is not running) */
-export function fromHistory(events: EventRecord[]): Transcript {
+function emptySubagentInfo(id: string): SubagentInfo {
+  return {
+    id,
+    title: null,
+    description: null,
+    can_cancel: false,
+    state: "unknown",
+    stop_reason: null,
+    cwd: null,
+    model: null,
+    mode: null,
+    handed_back: false,
+  };
+}
+
+export function hasActiveBackgroundTasks(t: Transcript): boolean {
+  return t.backgroundTasks.some((task) => !isBackgroundTaskOutcome(task.state));
+}
+
+/** Apply a parent `subagent_spawned` payload to the child's own transcript (initial prompt or task-notification wake-up). */
+export function applySubagentSpawnedToChild(t: Transcript, update: AcpUpdate, at: number | null, replay = false): Transcript {
+  const rawPrompt = str(update.prompt)?.trim() || str(update.task)?.trim() || "";
+  if (!rawPrompt) return t;
+  const notif = parseTaskNotification(rawPrompt);
+  if (notif) {
+    return applySubagentResumedEvent(t, notif.summary ?? notif.taskId, at, replay);
+  }
+  return applySubagentPromptMessage(t, rawPrompt, false, at, replay);
+}
+
+function applySubagentInfoPatch(info: SubagentInfo, update: AcpUpdate, activeTasks: boolean): boolean {
+  const prevState = info.state;
+  if ("title" in update) info.title = update.title === null ? null : (str(update.title) ?? info.title);
+  if ("description" in update) info.description = update.description === null ? null : (str(update.description) ?? info.description);
+  if ("capabilities" in update) {
+    info.can_cancel = Boolean(update.capabilities && typeof update.capabilities === "object" && (update.capabilities as { cancel?: unknown }).cancel != null);
+  }
+  if ("state" in update) {
+    if (update.state === null) {
+      info.state = "unknown";
+      info.stop_reason = null;
+    } else {
+      const parsed = parseSubagentState(update.state);
+      const normalEnd = parsed.state === "idle" && (parsed.stopReason === null || parsed.stopReason === "end_turn");
+      if (normalEnd && activeTasks && !info.handed_back) {
+        info.state = "waiting";
+        info.stop_reason = null;
+      } else {
+        info.state = parsed.state;
+        info.stop_reason = parsed.stopReason;
+      }
+    }
+  }
+  if ("cwd" in update) info.cwd = update.cwd === null ? null : (str(update.cwd) ?? info.cwd);
+  return prevState !== "waiting" && info.state === "waiting";
+}
+
+function applySubagentSpawnedPatch(info: SubagentInfo, rawChildId: string, update: AcpUpdate) {
+  const isGen = isSubagentGeneration(rawChildId);
+  const name = str(update.name)?.trim();
+  if (name && (!isGen || !info.title)) info.title = name;
+  const rawTask = str(update.task)?.trim();
+  if (rawTask && !parseTaskNotification(rawTask) && (!isGen || !info.description)) info.description = rawTask;
+  if ("capabilities" in update) {
+    info.can_cancel = Boolean(update.capabilities && typeof update.capabilities === "object" && (update.capabilities as { cancel?: unknown }).cancel != null);
+  }
+  info.state = "running";
+  info.stop_reason = null;
+}
+
+function applySubagentStateUpdatePatch(info: SubagentInfo, update: AcpUpdate, activeTasks: boolean): boolean {
+  const parsed = parseAirSubagentState(update.state);
+  if (!parsed) return false;
+  const prevState = info.state;
+  const normalEnd = parsed.state === "idle" && (parsed.stopReason === null || parsed.stopReason === "end_turn");
+  if (normalEnd && activeTasks && !info.handed_back) {
+    info.state = "waiting";
+    info.stop_reason = null;
+  } else {
+    info.state = parsed.state;
+    info.stop_reason = parsed.stopReason;
+  }
+  return prevState !== "waiting" && info.state === "waiting";
+}
+
+function applySubagentConfigPatch(info: SubagentInfo, update: AcpUpdate) {
+  if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
+    for (const raw of update.configOptions) {
+      if (!raw || typeof raw !== "object") continue;
+      const opt = raw as { id?: unknown; category?: unknown; currentValue?: unknown };
+      const value = str(opt.currentValue);
+      if (!value) continue;
+      const key = str(opt.category) ?? str(opt.id);
+      if (key === "model") info.model = value;
+      else if (key === "mode") info.mode = value;
+    }
+  } else if (update.sessionUpdate === "current_mode_update") {
+    const mode = str(update.currentModeId);
+    if (mode) info.mode = mode;
+  }
+}
+
+/** Rebuild both the parent conversation and any child subagent transcripts from stored ACP traffic in a single pass. */
+export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: Transcript; subagents: HistorySubagent[] } {
   let t = emptyTranscript();
   const historyTools = new Map<string, number>();
+  const subagentsMap = new Map<string, { info: SubagentInfo; transcript: Transcript; tools: Map<string, number> }>();
+  const ensureSubagent = (rawId: string) => {
+    const id = canonicalSubagentId(rawId);
+    let entry = subagentsMap.get(id);
+    if (!entry) {
+      entry = { info: emptySubagentInfo(id), transcript: emptyTranscript(), tools: new Map() };
+      subagentsMap.set(id, entry);
+    }
+    return entry;
+  };
+  let parentAcpSid: string | null = null;
+  const sessionCreateIds = new Set<string>();
   // Between these notes the agent was resending history for session/load; the conversation is already here once
   let replaying = false;
   let loadId: unknown = null;
@@ -969,6 +1516,13 @@ export function fromHistory(events: EventRecord[]): Transcript {
         } else {
           t = cancelPendingQuestions(t, true);
         }
+        t = interruptSubagentCalls(t, e.ts || null, true);
+        for (const sub of subagentsMap.values()) {
+          if (sub.info.state === "running" || sub.info.state === "waiting" || sub.info.state === "requires_action") {
+            sub.info.state = "idle";
+            sub.info.stop_reason = INTERRUPTED;
+          }
+        }
       }
       continue;
     }
@@ -988,9 +1542,19 @@ export function fromHistory(events: EventRecord[]): Transcript {
     } catch {
       continue;
     }
+    const key = requestKey(msg.id);
+    if (outbound && (msg.method === "session/new" || msg.method === "session/fork") && key !== null) {
+      sessionCreateIds.add(key);
+    } else if (inbound && !msg.method && key !== null && sessionCreateIds.has(key)) {
+      sessionCreateIds.delete(key);
+      const sid = str((msg.result as { sessionId?: unknown } | undefined)?.sessionId);
+      if (sid) parentAcpSid = sid;
+    }
     // The frames themselves also bracket the resend: from the session/load request to its response.
     // This catches logs written before the markers existed
     if (outbound && msg.method === "session/load") {
+      const sid = str((msg.params as { sessionId?: unknown } | undefined)?.sessionId);
+      if (sid) parentAcpSid = sid;
       loadId = msg.id ?? null;
       continue;
     }
@@ -999,18 +1563,22 @@ export function fromHistory(events: EventRecord[]): Transcript {
       continue;
     }
     if (replaying || loadId !== null) continue;
-    const params = msg.params as { prompt?: unknown } | undefined;
+    const params = msg.params as { sessionId?: unknown; prompt?: unknown } | undefined;
     if (outbound && msg.method === "initialize") {
       steering.clear();
       pendingForms.clear();
+      sessionCreateIds.clear();
     }
-    const key = requestKey(msg.id);
     if (outbound && msg.method === "_session/steering") {
+      const sid = str(params?.sessionId);
+      if (sid) parentAcpSid = sid;
       steering.set(msg.id, params?.prompt);
     } else if (inbound && !msg.method && steering.has(msg.id)) {
       if ((msg.result as { outcome?: string } | undefined)?.outcome === "injected") t = addPromptBlocks(t, steering.get(msg.id), e.ts || null, true);
       steering.delete(msg.id);
     } else if (outbound && msg.method === "session/prompt") {
+      const sid = str(params?.sessionId);
+      if (sid) parentAcpSid = sid;
       t = addPromptBlocks({ ...t, inTurn: true }, params?.prompt, e.ts || null, true);
       startedAt = e.ts;
       firstTextAt = 0;
@@ -1023,7 +1591,9 @@ export function fromHistory(events: EventRecord[]): Transcript {
         pendingForms.set(key, { itemId, antigravity: false });
       }
     } else if (inbound && msg.method === "session/request_permission" && key !== null) {
-      const ag = parseAntigravityQuestion(msg.params);
+      const reqSid = str(params?.sessionId);
+      const isParentPerm = !reqSid || !parentAcpSid || reqSid === parentAcpSid;
+      const ag = isParentPerm ? parseAntigravityQuestion(msg.params) : null;
       if (ag) {
         const itemId = `form-history-${++formSeq}`;
         t = recordFormRequested(t, { id: itemId, toolCallId: ag.toolCallId, message: ag.message, schema: ag.schema }, true, historyTools);
@@ -1043,11 +1613,7 @@ export function fromHistory(events: EventRecord[]): Transcript {
         const at = t.items.findIndex((it) => it.kind === "question" && it.id === pending.itemId);
         if (at >= 0) {
           t.items.splice(at, 1);
-          historyTools.clear();
-          t.items.forEach((item, index) => {
-            if (item.kind === "tool") historyTools.set(item.id, index);
-            else if (item.kind === "question" && item.toolCallId) historyTools.set(item.toolCallId, index);
-          });
+          rebuildHistoryTools(t.items, historyTools);
         }
       } else if (pending.antigravity) {
         const outcome = (msg.result as { outcome?: { outcome?: string; optionId?: string } } | undefined)?.outcome;
@@ -1067,13 +1633,98 @@ export function fromHistory(events: EventRecord[]): Transcript {
         }
       }
     } else if (inbound && msg.method === "session/update") {
-      const params = msg.params as { update?: AcpUpdate } | undefined;
-      if (params?.update) {
-        t = reduceUpdate(t, params.update, e.ts || null, historyTools);
-        const u = params.update as { sessionUpdate?: string; content?: { text?: unknown } };
-        if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && typeof u.content?.text === "string") {
-          if (firstTextAt === 0) firstTextAt = e.ts;
-          chars += [...u.content.text].length;
+      const updParams = msg.params as { sessionId?: unknown; update?: AcpUpdate } | undefined;
+      const update = updParams?.update;
+      if (update) {
+        const frameSid = str(updParams?.sessionId);
+        const canonicalFrameSid = frameSid ? canonicalSubagentId(frameSid) : null;
+        const isChild = Boolean(canonicalFrameSid && ((parentAcpSid && frameSid !== parentAcpSid) || subagentsMap.has(canonicalFrameSid)));
+        if (isChild && canonicalFrameSid) {
+          const sub = ensureSubagent(canonicalFrameSid);
+          applySubagentConfigPatch(sub.info, update);
+          if (update.sessionUpdate === "session_message" || update.sessionUpdate === "session_message_chunk") {
+            const content = sessionMessageText(update);
+            const rawSender = str(update.senderSessionId);
+            const rawRecipient = str(update.recipientSessionId);
+            const isChunk = update.sessionUpdate === "session_message_chunk";
+            if (content && rawSender && canonicalSubagentId(rawSender) === canonicalFrameSid && (!rawRecipient || rawRecipient === parentAcpSid)) {
+              const msgId = str(update.messageId) ?? `handback-${sub.transcript.items.length}`;
+              sub.transcript = applySubagentHandbackMessage(sub.transcript, msgId, content, isChunk, e.ts || null, true);
+              sub.info.handed_back = true;
+              t = syncParentSubagentCard(t, canonicalFrameSid, { handedBack: true, reply: content }, true, historyTools);
+            } else if (content && rawRecipient && canonicalSubagentId(rawRecipient) === canonicalFrameSid) {
+              sub.transcript = applySubagentPromptMessage(sub.transcript, content, isChunk, e.ts || null, true);
+            }
+          } else {
+            sub.transcript = reduceUpdate(sub.transcript, update, e.ts || null, sub.tools);
+            if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+              const toolId = str(update.toolCallId);
+              const idx = toolId ? (sub.tools.get(toolId) ?? -1) : -1;
+              const item = idx >= 0 ? sub.transcript.items[idx] : undefined;
+              if (item?.kind === "subagent_handback" && item.status === "delivered") {
+                sub.info.handed_back = true;
+                t = syncParentSubagentCard(t, canonicalFrameSid, { handedBack: true, reply: item.message || null }, true, historyTools);
+              }
+            }
+          }
+        } else {
+          if (!parentAcpSid && frameSid) parentAcpSid = frameSid;
+          let enteredWaitingSub: string | null = null;
+          if (update.sessionUpdate === "subagent_update") {
+            const rawChildId = str(update.sessionId);
+            if (rawChildId) {
+              const sub = ensureSubagent(rawChildId);
+              if (applySubagentInfoPatch(sub.info, update, hasActiveBackgroundTasks(sub.transcript))) {
+                sub.transcript = applySubagentWaitingEvent(sub.transcript, e.ts || null, true);
+                enteredWaitingSub = sub.info.id;
+              }
+            }
+          } else if (update.sessionUpdate === "subagent_spawned") {
+            const rawChildId = str(update.subagentSessionId);
+            if (rawChildId) {
+              const sub = ensureSubagent(rawChildId);
+              applySubagentSpawnedPatch(sub.info, rawChildId, update);
+              sub.transcript = applySubagentSpawnedToChild(sub.transcript, update, e.ts || null, true);
+            }
+          } else if (update.sessionUpdate === "subagent_state_update") {
+            const rawChildId = str(update.subagentSessionId);
+            if (rawChildId) {
+              const sub = ensureSubagent(rawChildId);
+              if (applySubagentStateUpdatePatch(sub.info, update, hasActiveBackgroundTasks(sub.transcript))) {
+                sub.transcript = applySubagentWaitingEvent(sub.transcript, e.ts || null, true);
+                enteredWaitingSub = sub.info.id;
+              }
+            }
+          } else if (update.sessionUpdate === "session_message" || update.sessionUpdate === "session_message_chunk") {
+            const rawRecipient = str(update.recipientSessionId);
+            const rawSender = str(update.senderSessionId);
+            const content = sessionMessageText(update);
+            if (rawRecipient && rawRecipient !== parentAcpSid && content) {
+              const sub = ensureSubagent(rawRecipient);
+              sub.transcript = applySubagentPromptMessage(sub.transcript, content, update.sessionUpdate === "session_message_chunk", e.ts || null, true);
+            } else if (rawSender && rawSender !== parentAcpSid && content) {
+              const sub = ensureSubagent(rawSender);
+              const msgId = str(update.messageId) ?? `handback-${sub.transcript.items.length}`;
+              sub.transcript = applySubagentHandbackMessage(
+                sub.transcript,
+                msgId,
+                content,
+                update.sessionUpdate === "session_message_chunk",
+                e.ts || null,
+                true,
+              );
+              sub.info.handed_back = true;
+            }
+          }
+          t = reduceUpdate(t, update, e.ts || null, historyTools);
+          if (enteredWaitingSub) {
+            t = syncParentSubagentCard(t, enteredWaitingSub, { state: "waiting", stopReason: null, endedAt: null }, true, historyTools);
+          }
+          const u = update as { sessionUpdate?: string; content?: { text?: unknown } };
+          if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && typeof u.content?.text === "string") {
+            if (firstTextAt === 0) firstTextAt = e.ts;
+            chars += [...u.content.text].length;
+          }
         }
       }
     } else if (inbound && t.inTurn && msg.result && typeof msg.result === "object") {
@@ -1114,5 +1765,11 @@ export function fromHistory(events: EventRecord[]): Transcript {
       }
     }
   }
-  return t;
+  const subagents: HistorySubagent[] = Array.from(subagentsMap.values()).map(({ info, transcript }) => ({ info, transcript }));
+  return { transcript: t, subagents };
+}
+
+/** Rebuild the conversation from stored ACP traffic (readable even when the agent is not running) */
+export function fromHistory(events: EventRecord[]): Transcript {
+  return fromHistoryWithSubagents(events).transcript;
 }

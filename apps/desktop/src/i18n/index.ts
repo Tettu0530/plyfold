@@ -1,48 +1,55 @@
-// UI string localization (Japanese, English, Simplified Chinese; more languages only need a dictionary)
+// UI string localization (Japanese, English, Simplified Chinese, Spanish, Portuguese, French; more languages only need a dictionary)
 //
 //   const t = useT();  t("sidebar.newSession")  t("diff.files", { count: 3 })
 //
 // - Dictionaries are one file per namespace (i18n/ja/*.ts is the source; other languages are type-checked to have the same keys)
 // - Interpolation: "{name}". Plurals: "{count, plural, one {# file} other {# files}}" (Intl.PluralRules; # is the count)
-// - The language comes from the language setting (auto follows macOS). Resolution and key conventions are in docs/i18n.md
+// - The language comes from the language setting (auto follows the system language). Resolution and key conventions are in docs/i18n.md
 import { create } from "zustand";
 
 import { en } from "./en";
+import { es } from "./es";
+import { fr } from "./fr";
 import { ja } from "./ja";
+import { pt } from "./pt";
 import { zh } from "./zh";
 
-export type Lang = "ja" | "en" | "zh";
+export type Lang = "ja" | "en" | "zh" | "es" | "pt" | "fr";
 export type LangSetting = "auto" | Lang;
 
 export const LANGS: { value: Lang; label: string }[] = [
   { value: "ja", label: "日本語" },
   { value: "en", label: "English" },
   { value: "zh", label: "简体中文" },
+  { value: "es", label: "Español" },
+  { value: "pt", label: "Português" },
+  { value: "fr", label: "Français" },
 ];
 
 /** Value for <html lang> (WebKit uses it to pick CJK glyphs and fonts) */
-const HTML_LANG: Record<Lang, string> = { ja: "ja", en: "en", zh: "zh-CN" };
+const HTML_LANG: Record<Lang, string> = { ja: "ja", en: "en", zh: "zh-CN", es: "es", pt: "pt", fr: "fr" };
 
 type Dict = typeof ja;
 /** All "namespace.key" names (the type catches key typos) */
 export type MessageKey = { [N in keyof Dict]: `${N & string}.${keyof Dict[N] & string}` }[keyof Dict];
 export type Params = Record<string, string | number>;
 
-const DICTS: Record<Lang, Record<string, Record<string, string>>> = { ja, en, zh };
+const DICTS: Record<Lang, Record<string, Record<string, string>>> = { ja, en, zh, es, pt, fr };
 
-/** Pick from the macOS (WebView) language, falling back to English. Chinese means Simplified only (Traditional locales aren't supported yet, so move on to the next candidate) */
+/** Pick from the system (WebView) language, falling back to English. Chinese means Simplified only (Traditional locales aren't supported yet, so move on to the next candidate) */
 export function detectLang(): Lang {
   const langs = typeof navigator === "undefined" ? [] : [...(navigator.languages ?? []), navigator.language];
   for (const l of langs) {
     const tag = l?.toLowerCase() ?? "";
     const base = tag.split("-")[0];
-    if (base === "ja" || base === "en") return base;
+    if (base === "ja" || base === "en" || base === "es" || base === "pt" || base === "fr") return base;
     if (base === "zh" && !/hant|-tw|-hk|-mo/.test(tag)) return "zh";
   }
   return "en";
 }
 
-export const resolveLang = (s: LangSetting | undefined | null): Lang => (s === "ja" || s === "en" || s === "zh" ? s : detectLang());
+export const resolveLang = (s: LangSetting | undefined | null): Lang =>
+  s === "ja" || s === "en" || s === "zh" || s === "es" || s === "pt" || s === "fr" ? s : detectLang();
 
 const useLangStore = create<{ lang: Lang }>(() => ({ lang: detectLang() }));
 
@@ -60,6 +67,9 @@ const PLURAL_RULES: Record<Lang, Intl.PluralRules> = {
   ja: new Intl.PluralRules("ja"),
   en: new Intl.PluralRules("en"),
   zh: new Intl.PluralRules("zh"),
+  es: new Intl.PluralRules("es"),
+  pt: new Intl.PluralRules("pt"),
+  fr: new Intl.PluralRules("fr"),
 };
 
 /** Pick the branch of {count, plural, one {...} other {...}} using the language's plural rules */
@@ -94,6 +104,9 @@ const BOUND_T: Record<Lang, T> = {
   ja: (key, params) => t(key, params, "ja"),
   en: (key, params) => t(key, params, "en"),
   zh: (key, params) => t(key, params, "zh"),
+  es: (key, params) => t(key, params, "es"),
+  pt: (key, params) => t(key, params, "pt"),
+  fr: (key, params) => t(key, params, "fr"),
 };
 
 /** For use in components. Re-renders when the language changes */

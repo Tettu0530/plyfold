@@ -27,20 +27,30 @@ import type {
   SessionInfo,
   SessionRecord,
   ShellEvent,
+  SubagentInfo,
 } from "@/lib/types";
 import {
   addNotice,
   addShell,
+  applySubagentHandbackMessage,
+  applySubagentPromptMessage,
+  applySubagentSpawnedToChild,
+  applySubagentWaitingEvent,
   applyUpdate,
   beginTurn,
   cancelPendingQuestions,
+  canonicalSubagentId,
   emptyTranscript,
   endTurn,
-  fromHistory,
+  fromHistoryWithSubagents,
+  INTERRUPTED,
+  interruptSubagentCalls,
   isBackgroundTaskOutcome,
   reconcilePendingForms,
   recordFormRequested,
   recordFormResolved,
+  sessionMessageText,
+  syncParentSubagentCard,
   type PendingPermission,
   type Transcript,
   updateShell,
@@ -168,6 +178,25 @@ export const HOME_TERMINAL = "~";
 export const terminalPaneOf = (sessionId: string, n = 1) => `terminal:${sessionId}#${n}`;
 export const terminalSessionOf = (id: string) => id.slice("terminal:".length).replace(/#\d+$/, "");
 export const terminalNumberOf = (id: string) => Number(/#(\d+)$/.exec(id)?.[1] ?? 1);
+
+/** A read-only pane peeking at a child subagent ("subagent:<parent session id>:<subagent session id>") */
+export const isSubagent = (id: string | null | undefined): id is string => !!id && id.startsWith("subagent:");
+export const subagentPaneOf = (parentId: string, subagentId: string) => `subagent:${parentId}:${subagentId}`;
+export function subagentTargetOf(id: string): { parentId: string; subagentId: string } | null {
+  if (!isSubagent(id)) return null;
+  const rest = id.slice("subagent:".length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0 || sep >= rest.length - 1) return null;
+  return { parentId: rest.slice(0, sep), subagentId: rest.slice(sep + 1) };
+}
+
+export interface SubagentView {
+  paneId: string;
+  parentId: string;
+  info: SubagentInfo;
+  transcript: Transcript;
+  permissions: PendingPermission[];
+}
 
 export interface FilePage {
   path: string;
@@ -310,11 +339,151 @@ async function deliverSteer(id: string, batch: Queued[], text: string, attachmen
   else if (delivered) scheduleSteering(id);
 }
 
+function defaultSubagentInfo(id: string): SubagentInfo {
+  return {
+    id,
+    title: null,
+    description: null,
+    can_cancel: false,
+    state: "running",
+    stop_reason: null,
+    cwd: null,
+    model: null,
+    mode: null,
+    handed_back: false,
+  };
+}
+
+function ensureSubagentEntry(
+  subagents: Record<string, SubagentView>,
+  subagentsByParent: Record<string, string[]>,
+  parentId: string,
+  rawSubagentId: string,
+): { subagents: Record<string, SubagentView>; subagentsByParent: Record<string, string[]>; paneId: string; entry: SubagentView } {
+  const subagentId = canonicalSubagentId(rawSubagentId);
+  const paneId = subagentPaneOf(parentId, subagentId);
+  const existing = subagents[paneId];
+  if (existing) return { subagents, subagentsByParent, paneId, entry: existing };
+  const entry: SubagentView = {
+    paneId,
+    parentId,
+    info: defaultSubagentInfo(subagentId),
+    transcript: emptyTranscript(),
+    permissions: [],
+  };
+  const prevIds = subagentsByParent[parentId] ?? [];
+  const nextByParent = prevIds.includes(paneId) ? subagentsByParent : { ...subagentsByParent, [parentId]: [...prevIds, paneId] };
+  return {
+    subagents: { ...subagents, [paneId]: entry },
+    subagentsByParent: nextByParent,
+    paneId,
+    entry,
+  };
+}
+
+function reduceSubagentEvent(
+  baseSubagents: Record<string, SubagentView>,
+  baseByParent: Record<string, string[]>,
+  e: EngineEvent,
+): { subagents: Record<string, SubagentView>; subagentsByParent: Record<string, string[]> } {
+  let subagents = baseSubagents;
+  let subagentsByParent = baseByParent;
+  switch (e.type) {
+    case "subagent_updated": {
+      const canonicalId = canonicalSubagentId(e.subagent.id);
+      const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, canonicalId);
+      const prevState = ensured.entry.info.state;
+      const nextInfo: SubagentInfo = { ...e.subagent, id: canonicalId };
+      const transcript =
+        prevState !== "waiting" && nextInfo.state === "waiting" ? applySubagentWaitingEvent(ensured.entry.transcript, Date.now()) : ensured.entry.transcript;
+      subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, info: nextInfo, transcript } };
+      subagentsByParent = ensured.subagentsByParent;
+      return { subagents, subagentsByParent };
+    }
+    case "permission_requested": {
+      if (!e.subagent_id) return { subagents, subagentsByParent };
+      const canonicalId = canonicalSubagentId(e.subagent_id);
+      const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, canonicalId);
+      const perm: PendingPermission = {
+        permissionId: e.permission_id,
+        title: e.title,
+        toolCall: e.tool_call,
+        options: e.options,
+        subagentId: canonicalId,
+      };
+      subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, permissions: [...ensured.entry.permissions, perm] } };
+      subagentsByParent = ensured.subagentsByParent;
+      return { subagents, subagentsByParent };
+    }
+    case "permission_resolved": {
+      if (e.subagent_id) {
+        const paneId = subagentPaneOf(e.session_id, canonicalSubagentId(e.subagent_id));
+        const cur = subagents[paneId];
+        if (!cur) return { subagents, subagentsByParent };
+        const permissions = cur.permissions.filter((p) => p.permissionId !== e.permission_id);
+        if (permissions.length === cur.permissions.length) return { subagents, subagentsByParent };
+        return { subagents: { ...subagents, [paneId]: { ...cur, permissions } }, subagentsByParent };
+      }
+      const ids = subagentsByParent[e.session_id];
+      if (!ids?.length) return { subagents, subagentsByParent };
+      let changed = false;
+      const next = { ...subagents };
+      for (const paneId of ids) {
+        const cur = next[paneId];
+        if (!cur || !cur.permissions.length) continue;
+        const permissions = cur.permissions.filter((p) => p.permissionId !== e.permission_id);
+        if (permissions.length !== cur.permissions.length) {
+          next[paneId] = { ...cur, permissions };
+          changed = true;
+        }
+      }
+      return { subagents: changed ? next : subagents, subagentsByParent };
+    }
+    case "status": {
+      if (e.status !== "closed" && e.status !== "error") return { subagents, subagentsByParent };
+      const ids = subagentsByParent[e.session_id];
+      if (!ids?.length) return { subagents, subagentsByParent };
+      let changed = false;
+      const next = { ...subagents };
+      for (const paneId of ids) {
+        const cur = next[paneId];
+        if (!cur) continue;
+        const needsStop = cur.info.state === "running" || cur.info.state === "waiting" || cur.info.state === "requires_action";
+        if (!needsStop && !cur.permissions.length) continue;
+        next[paneId] = {
+          ...cur,
+          permissions: [],
+          info: needsStop ? { ...cur.info, state: "idle", stop_reason: INTERRUPTED } : cur.info,
+        };
+        changed = true;
+      }
+      return { subagents: changed ? next : subagents, subagentsByParent };
+    }
+    case "turn_ended": {
+      const ids = subagentsByParent[e.session_id];
+      if (!ids?.length) return { subagents, subagentsByParent };
+      let changed = false;
+      const next = { ...subagents };
+      for (const paneId of ids) {
+        const cur = next[paneId];
+        if (!cur || !cur.permissions.length) continue;
+        next[paneId] = { ...cur, permissions: [] };
+        changed = true;
+      }
+      return { subagents: changed ? next : subagents, subagentsByParent };
+    }
+    default:
+      return { subagents, subagentsByParent };
+  }
+}
+
+type StreamEvent = Extract<EngineEvent, { type: "update" | "subagent_update" }>;
+
 const STREAM_FLUSH_MS = 40;
-let pendingStreamEvents: Extract<EngineEvent, { type: "update" }>[] = [];
+let pendingStreamEvents: StreamEvent[] = [];
 let streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
-function takePendingStreamEvents(): Extract<EngineEvent, { type: "update" }>[] {
+function takePendingStreamEvents(): StreamEvent[] {
   if (streamFlushTimer !== null) clearTimeout(streamFlushTimer);
   streamFlushTimer = null;
   const events = pendingStreamEvents;
@@ -324,15 +493,113 @@ function takePendingStreamEvents(): Extract<EngineEvent, { type: "update" }>[] {
 
 function applyStreamEvents(
   baseSessions: Record<string, SessionView>,
+  baseSubagents: Record<string, SubagentView>,
+  baseSubagentsByParent: Record<string, string[]>,
   baseBackgroundNotices: BackgroundNotice[],
-  events: Extract<EngineEvent, { type: "update" }>[],
-): { sessions: Record<string, SessionView>; backgroundNotices: BackgroundNotice[]; toolSessions: Set<string> } {
+  events: StreamEvent[],
+): {
+  sessions: Record<string, SessionView>;
+  subagents: Record<string, SubagentView>;
+  subagentsByParent: Record<string, string[]>;
+  backgroundNotices: BackgroundNotice[];
+  toolSessions: Set<string>;
+} {
   let sessions = baseSessions;
+  let subagents = baseSubagents;
+  let subagentsByParent = baseSubagentsByParent;
   const notices: BackgroundNotice[] = [];
   const toolSessions = new Set<string>();
   for (const e of events) {
+    if (e.type === "subagent_update") {
+      const canonicalId = canonicalSubagentId(e.subagent_id);
+      const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, canonicalId);
+      const parentAcpSid = sessions[e.session_id]?.record.acp_session_id;
+      let transcript = ensured.entry.transcript;
+      let deliveredReply: string | null = null;
+      if (e.update.sessionUpdate === "session_message" || e.update.sessionUpdate === "session_message_chunk") {
+        const msgText = sessionMessageText(e.update);
+        const rawSender = typeof e.update.senderSessionId === "string" ? e.update.senderSessionId : "";
+        const rawRecipient = typeof e.update.recipientSessionId === "string" ? e.update.recipientSessionId : "";
+        const isChunk = e.update.sessionUpdate === "session_message_chunk";
+        if (msgText && rawSender && canonicalSubagentId(rawSender) === canonicalId && (!rawRecipient || rawRecipient === parentAcpSid)) {
+          const msgId = typeof e.update.messageId === "string" && e.update.messageId ? e.update.messageId : `handback-${transcript.items.length}`;
+          transcript = applySubagentHandbackMessage(transcript, msgId, msgText, isChunk, Date.now());
+          deliveredReply = msgText;
+        } else if (msgText && rawRecipient && canonicalSubagentId(rawRecipient) === canonicalId) {
+          transcript = applySubagentPromptMessage(transcript, msgText, isChunk, Date.now());
+        }
+      } else {
+        transcript = applyUpdate(transcript, e.update);
+        if (e.update.sessionUpdate === "tool_call" || e.update.sessionUpdate === "tool_call_update") {
+          const toolId = typeof e.update.toolCallId === "string" ? e.update.toolCallId : "";
+          if (toolId) {
+            for (let i = transcript.items.length - 1; i >= 0; i--) {
+              const it = transcript.items[i];
+              if (it.kind === "subagent_handback" && it.id === toolId) {
+                if (it.status === "delivered") deliveredReply = it.message;
+                break;
+              }
+            }
+          }
+        }
+      }
+      subagentsByParent = ensured.subagentsByParent;
+      if (transcript !== ensured.entry.transcript || ensured.subagents !== subagents || (deliveredReply !== null && !ensured.entry.info.handed_back)) {
+        const info = deliveredReply !== null && !ensured.entry.info.handed_back ? { ...ensured.entry.info, handed_back: true } : ensured.entry.info;
+        subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, info, transcript } };
+      }
+      if (deliveredReply !== null) {
+        const parentView = sessions[e.session_id];
+        if (parentView) {
+          const parentTranscript = syncParentSubagentCard(parentView.transcript, canonicalId, { handedBack: true, reply: deliveredReply || null });
+          if (parentTranscript !== parentView.transcript) {
+            sessions = { ...sessions, [e.session_id]: { ...parentView, transcript: parentTranscript } };
+          }
+        }
+      }
+      continue;
+    }
     const before = sessions[e.session_id];
     sessions = reduceEvent(sessions, e);
+    if (e.update.sessionUpdate === "subagent_spawned") {
+      const rawChildId = typeof e.update.subagentSessionId === "string" ? e.update.subagentSessionId : "";
+      if (rawChildId) {
+        const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawChildId);
+        const transcript = applySubagentSpawnedToChild(ensured.entry.transcript, e.update, Date.now());
+        subagentsByParent = ensured.subagentsByParent;
+        if (transcript !== ensured.entry.transcript || ensured.subagents !== subagents) {
+          subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, transcript } };
+        }
+      }
+    } else if (e.update.sessionUpdate === "session_message" || e.update.sessionUpdate === "session_message_chunk") {
+      const rawSender = typeof e.update.senderSessionId === "string" ? e.update.senderSessionId : "";
+      const rawRecipient = typeof e.update.recipientSessionId === "string" ? e.update.recipientSessionId : "";
+      const msgText = sessionMessageText(e.update);
+      const parentAcpSid = before?.record.acp_session_id;
+      const isChunk = e.update.sessionUpdate === "session_message_chunk";
+      const senderSubKey = rawSender ? subagentPaneOf(e.session_id, canonicalSubagentId(rawSender)) : "";
+      if (
+        rawSender &&
+        msgText &&
+        ((parentAcpSid && rawSender !== parentAcpSid && rawRecipient === parentAcpSid) || (!parentAcpSid && subagents[senderSubKey]))
+      ) {
+        const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawSender);
+        const msgId = typeof e.update.messageId === "string" && e.update.messageId ? e.update.messageId : `handback-${ensured.entry.transcript.items.length}`;
+        const transcript = applySubagentHandbackMessage(ensured.entry.transcript, msgId, msgText, isChunk, Date.now());
+        subagentsByParent = ensured.subagentsByParent;
+        const info = ensured.entry.info.handed_back ? ensured.entry.info : { ...ensured.entry.info, handed_back: true };
+        if (transcript !== ensured.entry.transcript || info !== ensured.entry.info || ensured.subagents !== subagents) {
+          subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, info, transcript } };
+        }
+      } else if (rawRecipient && rawRecipient !== parentAcpSid && msgText) {
+        const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawRecipient);
+        const transcript = applySubagentPromptMessage(ensured.entry.transcript, msgText, isChunk, Date.now());
+        subagentsByParent = ensured.subagentsByParent;
+        if (transcript !== ensured.entry.transcript || ensured.subagents !== subagents) {
+          subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, transcript } };
+        }
+      }
+    }
     if (e.update.sessionUpdate === "tool_call_update" || e.update.sessionUpdate === "tool_call") {
       toolSessions.add(e.session_id);
     }
@@ -343,7 +610,7 @@ function applyStreamEvents(
     }
   }
   const backgroundNotices = notices.length ? [...baseBackgroundNotices, ...notices].slice(-100) : baseBackgroundNotices;
-  return { sessions, backgroundNotices, toolSessions };
+  return { sessions, subagents, subagentsByParent, backgroundNotices, toolSessions };
 }
 
 function flushStreamEvents() {
@@ -351,22 +618,31 @@ function flushStreamEvents() {
   if (!events.length) return;
   let toolSessions = new Set<string>();
   useStore.setState((s) => {
-    const applied = applyStreamEvents(s.sessions, s.backgroundNotices, events);
+    const applied = applyStreamEvents(s.sessions, s.subagents, s.subagentsByParent, s.backgroundNotices, events);
     toolSessions = applied.toolSessions;
-    if (applied.backgroundNotices !== s.backgroundNotices) return { sessions: applied.sessions, backgroundNotices: applied.backgroundNotices };
-    return applied.sessions === s.sessions ? s : { sessions: applied.sessions };
+    const patch: Partial<State> = {};
+    if (applied.sessions !== s.sessions) patch.sessions = applied.sessions;
+    if (applied.subagents !== s.subagents) patch.subagents = applied.subagents;
+    if (applied.subagentsByParent !== s.subagentsByParent) patch.subagentsByParent = applied.subagentsByParent;
+    if (applied.backgroundNotices !== s.backgroundNotices) patch.backgroundNotices = applied.backgroundNotices;
+    return Object.keys(patch).length ? patch : s;
   });
   for (const id of toolSessions) scheduleSteering(id);
 }
 
-function scheduleStreamEvent(e: Extract<EngineEvent, { type: "update" }>) {
+function streamTargetSubagent(e: StreamEvent): string | null {
+  return e.type === "subagent_update" ? e.subagent_id : null;
+}
+
+function scheduleStreamEvent(e: StreamEvent) {
   const update = e.update;
   const nextText = (update.content as { text?: string } | undefined)?.text;
-  // Coalesce consecutive chunks of the same session & stream kind even when multiple sessions interleave.
+  const subId = streamTargetSubagent(e);
+  // Coalesce consecutive chunks of the same session/subagent & stream kind even when multiple streams interleave.
   if (typeof nextText === "string") {
     for (let i = pendingStreamEvents.length - 1; i >= 0; i--) {
       const prev = pendingStreamEvents[i];
-      if (prev.session_id !== e.session_id) continue;
+      if (prev.session_id !== e.session_id || streamTargetSubagent(prev) !== subId) continue;
       if (prev.update.sessionUpdate === update.sessionUpdate) {
         const prevText = (prev.update.content as { text?: string } | undefined)?.text;
         if (typeof prevText === "string") {
@@ -378,7 +654,7 @@ function scheduleStreamEvent(e: Extract<EngineEvent, { type: "update" }>) {
           return;
         }
       }
-      // A different update kind occurred for this session after earlier chunks: do not reorder across it.
+      // A different update kind occurred for this stream after earlier chunks: do not reorder across it.
       break;
     }
   }
@@ -443,7 +719,18 @@ export function restoreLayout(saved: unknown, exists: (id: string) => boolean): 
 }
 
 function restorableTab(id: string) {
-  return !isDraft(id) && !isPreview(id) && !isArtifact(id) && !isGit(id) && !isDiff(id) && !isFiles(id) && !isFile(id) && !isTerminal(id) && !isCompare(id);
+  return (
+    !isDraft(id) &&
+    !isPreview(id) &&
+    !isArtifact(id) &&
+    !isGit(id) &&
+    !isDiff(id) &&
+    !isFiles(id) &&
+    !isFile(id) &&
+    !isTerminal(id) &&
+    !isCompare(id) &&
+    !isSubagent(id)
+  );
 }
 
 function readLayout(): unknown {
@@ -455,10 +742,35 @@ function readLayout(): unknown {
   }
 }
 
+export type SessionSidePanel =
+  { tab: "subagent"; subagentId: string | null } | { tab: "files" } | { tab: "plan" } | { tab: "shells" } | { tab: "sideChat" } | { tab: "review" };
+
+export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpanel" | "hybrid" | "legacy" {
+  return settings.panel_mode === "subpanel" || settings.panel_mode === "legacy" ? settings.panel_mode : "hybrid";
+}
+
 interface State extends PaneTabs {
   sessions: Record<string, SessionView>;
   /** Session metadata decoupled from high-frequency transcript updates (only changes when a session record is added, removed, or edited). */
   records: Record<string, SessionRecord>;
+  /** Child subagents keyed by pane id (`subagent:<parentId>:<subagentId>`). */
+  subagents: Record<string, SubagentView>;
+  /** Ordered child subagent pane ids per parent session id. */
+  subagentsByParent: Record<string, string[]>;
+  /** Right-hand companion subpanel open inside each session pane, keyed by session id. */
+  sidePanels: Record<string, SessionSidePanel>;
+  /** Open or switch the right-hand companion subpanel inside a session pane. */
+  openSidePanel: (sessionId: string, panel: SessionSidePanel) => void;
+  /** Close the right-hand companion subpanel for a session pane. */
+  closeSidePanel: (sessionId: string) => void;
+  /** Open a child subagent (by default in the parent session's right subpanel, or in an explicit pane slot). */
+  openSubagent: (parentId: string, subagentId: string, slot?: number) => void;
+  /** Pop a child subagent out into an independent pane beside its parent. */
+  popOutSubagent: (parentId: string, subagentId: string) => void;
+  /** Pop touched files out into an independent pane beside the session. */
+  popOutFiles: (id: string) => void;
+  /** Cancel a running child subagent without cancelling its parent turn. */
+  cancelSubagent: (parentId: string, subagentId: string) => Promise<void>;
   sendToSession: (from: string, to: string, text: string, attachments: Attached[]) => Promise<string | null>;
   drafts: Record<string, Draft>;
   previews: Record<string, PreviewPage>;
@@ -799,7 +1111,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       if (e.status === "closed" || e.status === "error") {
         next.permissions = [];
         next.forms = [];
-        next.transcript = cancelPendingQuestions(v.transcript);
+        next.transcript = interruptSubagentCalls(cancelPendingQuestions(v.transcript), Date.now());
       }
       break;
     case "update": {
@@ -808,8 +1120,31 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       next.transcript = transcript;
       break;
     }
+    case "subagent_updated": {
+      const active = e.subagent.state === "running" || e.subagent.state === "waiting" || e.subagent.state === "requires_action";
+      const transcript = syncParentSubagentCard(v.transcript, e.subagent.id, {
+        state: e.subagent.state,
+        stopReason: e.subagent.stop_reason,
+        ...(e.subagent.handed_back ? { handedBack: true } : {}),
+        ...(active ? { endedAt: null } : {}),
+      });
+      if (transcript === v.transcript) return sessions;
+      next.transcript = transcript;
+      break;
+    }
+    case "subagent_update":
+      return sessions;
     case "permission_requested":
-      next.permissions = [...v.permissions, { permissionId: e.permission_id, title: e.title, toolCall: e.tool_call, options: e.options }];
+      next.permissions = [
+        ...v.permissions,
+        {
+          permissionId: e.permission_id,
+          title: e.title,
+          toolCall: e.tool_call,
+          options: e.options,
+          ...(e.subagent_id ? { subagentId: e.subagent_id } : {}),
+        },
+      ];
       break;
     case "permission_resolved":
       next.permissions = v.permissions.filter((permission) => permission.permissionId !== e.permission_id);
@@ -888,6 +1223,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
   return {
     sessions: {},
     records: {},
+    subagents: {},
+    subagentsByParent: {},
+    sidePanels: {},
     drafts: {},
     previews: {},
     artifacts: {},
@@ -1044,6 +1382,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       restore_panes: true,
       default_profile: "",
       default_mode: "",
+      panel_mode: "hybrid",
     },
     ready: false,
 
@@ -1074,7 +1413,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           set((s) => ({ approvalModes: { ...s.approvalModes, [e.session_id]: e.mode } }));
           return;
         }
-        if (e.type === "update") {
+        if (e.type === "update" || e.type === "subagent_update") {
           scheduleStreamEvent(e);
           return;
         }
@@ -1082,16 +1421,23 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         let drainedToolSessions: Set<string> | null = null;
         set((s) => {
           let baseSessions = s.sessions;
+          let baseSubagents = s.subagents;
+          let baseSubagentsByParent = s.subagentsByParent;
           let backgroundNotices = s.backgroundNotices;
           if (pending.length) {
-            const applied = applyStreamEvents(baseSessions, backgroundNotices, pending);
+            const applied = applyStreamEvents(baseSessions, baseSubagents, baseSubagentsByParent, backgroundNotices, pending);
             baseSessions = applied.sessions;
+            baseSubagents = applied.subagents;
+            baseSubagentsByParent = applied.subagentsByParent;
             backgroundNotices = applied.backgroundNotices;
             if (applied.toolSessions.size) drainedToolSessions = applied.toolSessions;
           }
           const sessions = reduceEvent(baseSessions, e);
+          const subReduced = reduceSubagentEvent(baseSubagents, baseSubagentsByParent, e);
           const patch: Partial<State> = {};
           if (sessions !== s.sessions) patch.sessions = sessions;
+          if (subReduced.subagents !== s.subagents) patch.subagents = subReduced.subagents;
+          if (subReduced.subagentsByParent !== s.subagentsByParent) patch.subagentsByParent = subReduced.subagentsByParent;
           if (backgroundNotices !== s.backgroundNotices) patch.backgroundNotices = backgroundNotices;
           if (e.type === "info") {
             const view = sessions[e.session_id];
@@ -1193,7 +1539,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         paneCount: leaves(layout).length,
         focusedPane: focusAfterClose(s.layout, layout, slot, s.focusedPane),
       });
-      for (const id of ids) if (get().sideChats[id]) void get().closeSideChat(id);
+      for (const id of ids) {
+        if (get().sideChats[id]) void get().closeSideChat(id);
+        if (get().sidePanels[id]) get().closeSidePanel(id);
+      }
       if (s.focusedPane === slot) get().focusPaneInput(get().focusedPane);
     },
     focusPaneInput: (slot) => {
@@ -1343,8 +1692,55 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       }
     },
 
+    openSidePanel: (sessionId, panel) => {
+      const normalized: SessionSidePanel =
+        panel.tab === "subagent" && panel.subagentId ? { tab: "subagent", subagentId: canonicalSubagentId(panel.subagentId) } : panel;
+      set((s) => ({ sidePanels: { ...s.sidePanels, [sessionId]: normalized } }));
+      if (normalized.tab === "sideChat") {
+        void get().openSideChat(sessionId);
+      }
+    },
+
+    closeSidePanel: (sessionId) => {
+      set((s) => {
+        if (!s.sidePanels[sessionId]) return s;
+        const sidePanels = { ...s.sidePanels };
+        delete sidePanels[sessionId];
+        return { sidePanels };
+      });
+    },
+
     openFiles: (id) => {
       const s = get();
+      const mode = panelModeOf(s.settings);
+      const pane = filesPaneOf(id);
+      const shown = paneOf(s, pane);
+      if (mode === "legacy") {
+        if (shown !== undefined) {
+          get().selectTab(pane, shown);
+          return;
+        }
+        const beside = paneOf(s, id) ?? s.focusedPane;
+        const slot = get().splitPane(beside, "right", null);
+        void get().openInPane(pane, slot, `${id}:files`);
+        return;
+      }
+      if (mode === "hybrid" && shown !== undefined) {
+        get().selectTab(pane, shown);
+        return;
+      }
+      const sessionSlot = paneOf(s, id);
+      if (sessionSlot === undefined) {
+        void get().openInPane(id);
+      } else if (s.panes[sessionSlot] !== id) {
+        get().selectTab(id, sessionSlot);
+      }
+      get().openSidePanel(id, { tab: "files" });
+    },
+
+    popOutFiles: (id) => {
+      const s = get();
+      if (s.sidePanels[id]?.tab === "files") get().closeSidePanel(id);
       const pane = filesPaneOf(id);
       const shown = paneOf(s, pane);
       if (shown !== undefined) {
@@ -1391,6 +1787,76 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       let n = 1;
       while (used.has(n)) n++;
       void get().openInPane(terminalPaneOf(id, n), s.focusedPane, anchor ?? `${id}:shells`);
+    },
+
+    openSubagent: (parentId, subagentId, slot) => {
+      const s = get();
+      const mode = panelModeOf(s.settings);
+      const canonical = canonicalSubagentId(subagentId);
+      const pane = subagentPaneOf(parentId, canonical);
+      const shown = paneOf(s, pane);
+      if (s.sessions[parentId] && !s.sessions[parentId].historyLoaded) {
+        void loadSession(parentId);
+      }
+      if (slot !== undefined) {
+        void get().openInPane(pane, slot, `${parentId}:subagent`);
+        return;
+      }
+      if (mode === "legacy") {
+        if (shown !== undefined) {
+          get().selectTab(pane, shown);
+          return;
+        }
+        const sibling = openTabs(s).find((tab) => subagentTargetOf(tab)?.parentId === parentId);
+        const siblingSlot = sibling ? paneOf(s, sibling) : undefined;
+        if (siblingSlot !== undefined) {
+          void get().openInPane(pane, siblingSlot, `${parentId}:subagent`);
+          return;
+        }
+        const beside = paneOf(s, parentId) ?? s.focusedPane;
+        const nextSlot = get().splitPane(beside, "right", null);
+        void get().openInPane(pane, nextSlot, `${parentId}:subagent`);
+        return;
+      }
+      if (mode === "hybrid" && shown !== undefined) {
+        get().selectTab(pane, shown);
+        return;
+      }
+      const parentSlot = paneOf(s, parentId);
+      if (parentSlot === undefined) {
+        void get().openInPane(parentId);
+      } else if (s.panes[parentSlot] !== parentId) {
+        get().selectTab(parentId, parentSlot);
+      }
+      get().openSidePanel(parentId, { tab: "subagent", subagentId: canonical });
+    },
+
+    popOutSubagent: (parentId, subagentId) => {
+      const s = get();
+      const canonical = canonicalSubagentId(subagentId);
+      if (s.sidePanels[parentId]?.tab === "subagent") get().closeSidePanel(parentId);
+      const pane = subagentPaneOf(parentId, canonical);
+      const shown = paneOf(s, pane);
+      if (shown !== undefined) {
+        get().selectTab(pane, shown);
+        return;
+      }
+      if (s.sessions[parentId] && !s.sessions[parentId].historyLoaded) {
+        void loadSession(parentId);
+      }
+      // Reuse a pane that already holds a subagent tab for this parent so peeking at many subagents opens neat tabs.
+      const sibling = openTabs(s).find((tab) => {
+        const target = subagentTargetOf(tab);
+        return target?.parentId === parentId;
+      });
+      const siblingSlot = sibling ? paneOf(s, sibling) : undefined;
+      if (siblingSlot !== undefined) {
+        void get().openInPane(pane, siblingSlot, `${parentId}:subagent`);
+        return;
+      }
+      const beside = paneOf(s, parentId) ?? s.focusedPane;
+      const nextSlot = get().splitPane(beside, "right", null);
+      void get().openInPane(pane, nextSlot, `${parentId}:subagent`);
     },
 
     openProfiles: () => {
@@ -1459,7 +1925,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const next = detachTabs(s, slot, closing);
       const focusedPane = next.layout === s.layout ? s.focusedPane : focusAfterClose(s.layout, next.layout, slot, s.focusedPane);
       set({ ...next, ...withoutTabResources(s, closing), focusedPane });
-      for (const id of closing) if (get().sideChats[id]) void get().closeSideChat(id);
+      for (const id of closing) {
+        if (get().sideChats[id]) void get().closeSideChat(id);
+        if (get().sidePanels[id]) get().closeSidePanel(id);
+      }
       if (s.focusedPane === slot && s.panes[slot] !== next.panes[slot]) {
         const active = get().panes[focusedPane];
         if (active) markTabRead(get(), active);
@@ -1526,6 +1995,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
 
     openSideChat: async (mainId) => {
+      if (panelModeOf(get().settings) !== "legacy" && get().sidePanels[mainId]?.tab !== "sideChat") {
+        set((s) => ({ sidePanels: { ...s.sidePanels, [mainId]: { tab: "sideChat" } } }));
+      }
       if (get().sideChats[mainId]) return;
       const existing = Object.values(get().sessions).find((v) => v.record.side_of === mainId && !v.record.review);
       const opening: SideChat = { id: null, openedAt: existing?.record.created_at ?? Date.now(), error: null };
@@ -1564,10 +2036,21 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     closeSideChat: async (mainId) => {
       set((s) => {
-        if (!s.sideChats[mainId]) return s;
-        const sideChats = { ...s.sideChats };
-        delete sideChats[mainId];
-        return { sideChats };
+        const hadChat = !!s.sideChats[mainId];
+        const hadPanel = s.sidePanels[mainId]?.tab === "sideChat";
+        if (!hadChat && !hadPanel) return s;
+        const patch: Partial<State> = {};
+        if (hadChat) {
+          const sideChats = { ...s.sideChats };
+          delete sideChats[mainId];
+          patch.sideChats = sideChats;
+        }
+        if (hadPanel) {
+          const sidePanels = { ...s.sidePanels };
+          delete sidePanels[mainId];
+          patch.sidePanels = sidePanels;
+        }
+        return patch;
       });
     },
 
@@ -1955,6 +2438,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       }
     },
 
+    cancelSubagent: async (parentId, subagentId) => {
+      await api.cancelSubagent(parentId, subagentId);
+    },
+
     respondPermission: async (id, permissionId, optionId) => {
       if (!get().sessions[id]?.permissions.some((permission) => permission.permissionId === permissionId)) return;
       await api.respondPermission(id, permissionId, optionId);
@@ -2064,7 +2551,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         diffPaneOf(id),
         diffPaneOf(id, "session"),
         filesPaneOf(id),
-        ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id),
+        ...openTabs(get()).filter((tab) => (isTerminal(tab) && terminalSessionOf(tab) === id) || subagentTargetOf(tab)?.parentId === id),
       ]) {
         const slot = paneOf(get(), pane);
         if (slot !== undefined) get().closeTab(slot, pane);
@@ -2093,13 +2580,25 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const unread = { ...s.unread };
         const readAttention = { ...s.readAttention };
         const approvalModes = { ...s.approvalModes };
+        const subagents = { ...s.subagents };
+        const subagentsByParent = { ...s.subagentsByParent };
         for (const id of gone) {
           delete sessions[id];
           delete unread[id];
           delete readAttention[id];
           delete approvalModes[id];
+          for (const paneId of subagentsByParent[id] ?? []) delete subagents[paneId];
+          delete subagentsByParent[id];
         }
-        return { sessions, unread, readAttention, approvalModes, backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)) };
+        return {
+          sessions,
+          subagents,
+          subagentsByParent,
+          unread,
+          readAttention,
+          approvalModes,
+          backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)),
+        };
       });
     },
 
@@ -2108,14 +2607,20 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set((s) => {
         const sessions = { ...s.sessions };
         const approvalModes = { ...s.approvalModes };
+        const subagents = { ...s.subagents };
+        const subagentsByParent = { ...s.subagentsByParent };
         delete sessions[id];
         delete approvalModes[id];
+        for (const paneId of subagentsByParent[id] ?? []) delete subagents[paneId];
+        delete subagentsByParent[id];
         // The engine deletes its side chat with it
         const sideChats = { ...s.sideChats };
         const side = sideChats[id]?.id;
         if (side) {
           delete sessions[side];
           delete approvalModes[side];
+          for (const paneId of subagentsByParent[side] ?? []) delete subagents[paneId];
+          delete subagentsByParent[side];
         }
         delete sideChats[id];
         const unread = { ...s.unread };
@@ -2124,6 +2629,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         delete readAttention[id];
         return {
           sessions,
+          subagents,
+          subagentsByParent,
           unread,
           readAttention,
           approvalModes,
@@ -2137,7 +2644,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         diffPaneOf(id),
         diffPaneOf(id, "session"),
         filesPaneOf(id),
-        ...openTabs(get()).filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id),
+        ...openTabs(get()).filter((tab) => (isTerminal(tab) && terminalSessionOf(tab) === id) || subagentTargetOf(tab)?.parentId === id),
       ]) {
         const slot = paneOf(get(), pane);
         if (slot !== undefined) get().closeTab(slot, pane);
@@ -2198,7 +2705,8 @@ async function readSession(id: string) {
     const commands = commandsFromHistory(events);
     useStore.setState((st) => {
       if (!st.sessions[id]) return st;
-      let transcript = fromHistory(events);
+      const restored = fromHistoryWithSubagents(events);
+      let transcript = restored.transcript;
       // Live updates can arrive while the log is loading. Keep the latest state of those tasks.
       const live = st.sessions[id].transcript;
       const liveIds = new Set(live.backgroundTasks.map((task) => task.id));
@@ -2215,13 +2723,52 @@ async function readSession(id: string) {
       }
       transcript = reconcilePendingForms(transcript, st.sessions[id].forms);
       const sessions = { ...st.sessions, [id]: { ...st.sessions[id], transcript, historyLoaded: true, commands } };
+      let subagents = st.subagents;
+      let subagentsByParent = st.subagentsByParent;
+      if (restored.subagents.length) {
+        const nextSubagents = { ...st.subagents };
+        const existingIds = st.subagentsByParent[id] ?? [];
+        const mergedIds = [...existingIds];
+        for (const sub of restored.subagents) {
+          const paneId = subagentPaneOf(id, sub.info.id);
+          const liveSub = nextSubagents[paneId];
+          if (liveSub) {
+            nextSubagents[paneId] = {
+              ...liveSub,
+              info: {
+                ...sub.info,
+                ...liveSub.info,
+                title: liveSub.info.title ?? sub.info.title,
+                description: liveSub.info.description ?? sub.info.description,
+                model: liveSub.info.model ?? sub.info.model,
+                mode: liveSub.info.mode ?? sub.info.mode,
+              },
+              transcript: liveSub.transcript.items.length >= sub.transcript.items.length ? liveSub.transcript : sub.transcript,
+            };
+          } else {
+            nextSubagents[paneId] = {
+              paneId,
+              parentId: id,
+              info: sub.info,
+              transcript: sub.transcript,
+              permissions: [],
+            };
+          }
+          if (!mergedIds.includes(paneId)) mergedIds.push(paneId);
+        }
+        subagents = nextSubagents;
+        subagentsByParent = { ...st.subagentsByParent, [id]: mergedIds };
+      }
+      const patch: Partial<State> = { sessions };
+      if (subagents !== st.subagents) patch.subagents = subagents;
+      if (subagentsByParent !== st.subagentsByParent) patch.subagentsByParent = subagentsByParent;
       // New sessions with this profile can offer the same commands (when the profile's options are already remembered)
       const profile = st.sessions[id].record.profile;
       const known = st.infoCache[profile];
-      if (!commands.length || !known || known.commands?.length) return { sessions };
+      if (!commands.length || !known || known.commands?.length) return patch;
       const infoCache = { ...st.infoCache, [profile]: { ...known, commands } };
       saveInfoCache(infoCache);
-      return { sessions, infoCache };
+      return { ...patch, infoCache };
     });
   }
   if (v.info === null) {

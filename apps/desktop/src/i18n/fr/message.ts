@@ -1,0 +1,19 @@
+// pane/MessageActions.tsx (message actions, edit box, generating indicator)
+import type { message as source } from "../ja/message";
+
+export const message: Record<keyof typeof source, string> = {
+  copy: "Copier",
+  copied: "Copié",
+  editAndSend: "Modifier et envoyer",
+  editAndSendHint: "Modifier et envoyer (démarre un nouveau tour)",
+  resend: "Renvoyer",
+  resendHint: "Renvoyer (démarre un nouveau tour)",
+  editLabel: "Modifier le message",
+  sendsAsNewTurn: "Envoie dans un nouveau tour",
+  cancel: "Annuler",
+  send: "Envoyer",
+  running: "Exécution",
+  thinking: "Réflexion",
+  writing: "Rédaction",
+  planning: "Planification",
+};

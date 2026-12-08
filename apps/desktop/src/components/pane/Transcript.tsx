@@ -38,7 +38,7 @@ import { SentAttachments } from "./Attachments";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
-import { BackgroundTaskCall, QuestionCall, ToolCalls } from "./ToolCall";
+import { BackgroundTaskCall, QuestionCall, SubagentCall, SubagentEventCard, SubagentHandbackCall, ToolCalls } from "./ToolCall";
 import { isListed, useStore } from "@/state/store";
 import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
@@ -861,6 +861,36 @@ const Segment = memo(
                     active={finding ? occurrenceIn(b.itemIndex) : null}
                   />
                 );
+              case "subagent":
+                return (
+                  <SubagentCall
+                    key={b.itemIndex}
+                    item={b}
+                    itemIndex={b.itemIndex}
+                    sessionId={sessionId}
+                    query={finding ? find.query : undefined}
+                    active={finding ? occurrenceIn(b.itemIndex) : null}
+                  />
+                );
+              case "subagent_handback":
+                return (
+                  <SubagentHandbackCall
+                    key={b.itemIndex}
+                    item={b}
+                    itemIndex={b.itemIndex}
+                    base={base}
+                    query={finding ? find.query : undefined}
+                    active={finding ? occurrenceIn(b.itemIndex) : null}
+                  />
+                );
+              case "subagent_event":
+                return (
+                  <SubagentEventCard
+                    key={b.itemIndex}
+                    item={b}
+                    liveWaiting={b.event === "waiting" && isLast && i === blocks.length - 1 && busy && !streaming}
+                  />
+                );
             }
           })}
       </div>
@@ -933,7 +963,9 @@ export function Transcript({
     if (bottom) setUnseen(false);
   };
   const find = useStore((s) => (sessionId && s.find?.sessionId === sessionId ? s.find : null));
-  const permissionTool = useStore((s) => (sessionId ? s.sessions[sessionId]?.permissions[0]?.toolCall.toolCallId : undefined));
+  const permissionTool = useStore((s) =>
+    sessionId ? (s.sessions[sessionId]?.permissions[0]?.toolCall.toolCallId ?? s.subagents[sessionId]?.permissions[0]?.toolCall.toolCallId) : undefined,
+  );
   const setFindQuery = useStore((s) => s.setFindQuery);
   const stepFind = useStore((s) => s.stepFind);
   const closeFind = useStore((s) => s.closeFind);

@@ -61,7 +61,7 @@ struct AppSettings {
     send_key: String,
     /// Add messages to a running turn when the agent supports it
     steer_while_working: bool,
-    /// UI language: "auto" (the macOS language) / "ja" / "en" / "zh"
+    /// UI language: "auto" (the macOS language) / "ja" / "en" / "zh" / "es" / "pt" / "fr"
     language: String,
     /// Sidebar density: "comfortable" (two lines per session) / "compact" (one line)
     sidebar_density: String,
@@ -93,6 +93,8 @@ struct AppSettings {
     max_parallel: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
     resume_after_limit: bool,
+    /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
+    panel_mode: String,
 }
 
 impl Default for AppSettings {
@@ -120,6 +122,7 @@ impl Default for AppSettings {
             quota_summary_count: 2,
             max_parallel: 2,
             resume_after_limit: true,
+            panel_mode: "hybrid".into(),
         }
     }
 }
@@ -201,20 +204,34 @@ fn set_ui_lang(lang: String) {
 #[tauri::command]
 fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult<()> {
     if !["auto", "zed", "cursor", "code", "finder"].contains(&settings.editor.as_str()) {
-        return Err(plyfold_i18n::tr!("エディタ '{}' は選べません", "Editor '{}' is not available", "无法选择编辑器 '{}'", settings.editor));
+        return Err(plyfold_i18n::tr!(
+            "エディタ '{}' は選べません",
+            "Editor '{}' is not available",
+            "无法选择编辑器 '{}'",
+            "El editor '{}' no está disponible",
+            "O editor '{}' não está disponível",
+            "L'éditeur '{}' n'est pas disponible",
+            settings.editor
+        ));
     }
     if !(30..=3600).contains(&settings.stall_seconds) {
         return Err(plyfold_i18n::tr!(
             "無応答とみなすまでの時間は 30 秒から 1 時間までです",
             "The no-response timeout must be between 30 seconds and 1 hour",
-            "判定为无响应的时间须在 30 秒到 1 小时之间"
+            "判定为无响应的时间须在 30 秒到 1 小时之间",
+            "El tiempo de espera sin respuesta debe estar entre 30 segundos y 1 hora",
+            "O tempo limite sem resposta deve estar entre 30 segundos e 1 hora",
+            "Le délai d'inactivité doit être compris entre 30 secondes et 1 heure"
         ));
     }
     if !(80..=150).contains(&settings.ui_scale) {
         return Err(plyfold_i18n::tr!(
             "表示の大きさは 80% から 150% までです",
             "The display size must be between 80% and 150%",
-            "显示大小须在 80% 到 150% 之间"
+            "显示大小须在 80% 到 150% 之间",
+            "El tamaño de visualización debe estar entre 80% y 150%",
+            "O tamanho da exibição deve estar entre 80% e 150%",
+            "La taille d'affichage doit être comprise entre 80% et 150%"
         ));
     }
     if settings.default_profile.len() > 128
@@ -223,12 +240,26 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
         || !(1..=8).contains(&settings.quota_summary_count)
         || !(1..=8).contains(&settings.max_parallel)
     {
-        return Err(plyfold_i18n::tr!("設定の値が正しくありません", "A setting has an invalid value", "某项设置的值无效"));
+        return Err(plyfold_i18n::tr!(
+            "設定の値が正しくありません",
+            "A setting has an invalid value",
+            "某项设置的值无效",
+            "Una configuración tiene un valor no válido",
+            "Uma configuração tem um valor inválido",
+            "Un paramètre contient une valeur non valide"
+        ));
     }
     // Shortcuts are checked fully in the UI; here only keep the file small and plain
     let plain = |s: &str, max: usize| s.len() <= max && s.chars().all(|c| c.is_ascii_graphic());
     if settings.keybindings.len() > 64 || settings.keybindings.iter().any(|(a, c)| !plain(a, 32) || !(c.is_empty() || plain(c, 48))) {
-        return Err(plyfold_i18n::tr!("ショートカットの設定が正しくありません", "The keyboard shortcut settings are not valid", "快捷键设置无效"));
+        return Err(plyfold_i18n::tr!(
+            "ショートカットの設定が正しくありません",
+            "The keyboard shortcut settings are not valid",
+            "快捷键设置无效",
+            "La configuración de atajos de teclado no es válida",
+            "As configurações de atalhos de teclado não são válidas",
+            "Les paramètres de raccourcis clavier ne sont pas valides"
+        ));
     }
     let path = state.state_dir.join("settings.json");
     let tmp = path.with_extension("json.tmp");
@@ -617,6 +648,11 @@ async fn cancel(state: State<'_, AppState>, id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
+async fn cancel_subagent(state: State<'_, AppState>, id: String, subagent_id: String) -> CmdResult<()> {
+    state.engine.cancel_subagent(&id, &subagent_id).await.map_err(err)
+}
+
+#[tauri::command]
 async fn answer_form(state: State<'_, AppState>, id: String, form_id: String, answer: plyfold_core::FormAnswer) -> CmdResult<()> {
     state.engine.answer_form(&id, &form_id, answer).await.map_err(err)
 }
@@ -679,7 +715,7 @@ async fn read_image(path: String) -> CmdResult<String> {
     let p = std::path::PathBuf::from(expand_home(&path));
     let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
-        return Err(plyfold_i18n::tr!("画像ではありません", "Not an image", "不是图片"));
+        return Err(plyfold_i18n::tr!("画像ではありません", "Not an image", "不是图片", "No es una imagen", "Não é uma imagem", "Ce n'est pas une image"));
     }
     // The name alone says nothing (a link named .png may point at any file): the bytes must be an image, and the
     // type shown is theirs. Base64-encode on the blocking pool as well for large images.
@@ -688,7 +724,10 @@ async fn read_image(path: String) -> CmdResult<String> {
             return Err(plyfold_i18n::tr!(
                 "画像として読めません（画像でないか、20 MB を超えています）",
                 "Cannot be read as an image (not an image, or over 20 MB)",
-                "无法作为图片读取（不是图片，或超过 20 MB）"
+                "无法作为图片读取（不是图片，或超过 20 MB）",
+                "No se puede leer como imagen (no es una imagen o supera los 20 MB)",
+                "Não é possível ler como imagem (não é uma imagem ou excede 20 MB)",
+                "Impossible de lire comme image (ce n'est pas une image ou la taille dépasse 20 MB)"
             ));
         };
         Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
@@ -778,7 +817,14 @@ fn save_tasks(state: State<'_, AppState>, tasks: Vec<tasks::Task>) -> CmdResult<
 fn rename_repo(state: State<'_, AppState>, path: String, name: String) -> CmdResult<()> {
     let name = name.trim();
     if name.chars().count() > 80 {
-        return Err(plyfold_i18n::tr!("名前が長すぎます（80 文字まで）", "The name is too long (80 characters max)", "名称太长（最多 80 个字符）"));
+        return Err(plyfold_i18n::tr!(
+            "名前が長すぎます（80 文字まで）",
+            "The name is too long (80 characters max)",
+            "名称太长（最多 80 个字符）",
+            "El nombre es demasiado largo (máximo 80 caracteres)",
+            "O nome é muito longo (máximo de 80 caracteres)",
+            "Le nom est trop long (80 caractères maximum)"
+        ));
     }
     let mut settings = state.engine.repo_settings(&path);
     settings.name = name.to_string();
@@ -796,7 +842,14 @@ fn open_file_in_editor(state: State<'_, AppState>, path: String) -> CmdResult<St
     let editor = state.settings.read().unwrap().editor.clone();
     let p = std::path::PathBuf::from(expand_home(&path));
     if !p.exists() {
-        return Err(plyfold_i18n::tr!("ファイルが見つかりません", "File not found", "找不到文件"));
+        return Err(plyfold_i18n::tr!(
+            "ファイルが見つかりません",
+            "File not found",
+            "找不到文件",
+            "Archivo no encontrado",
+            "Arquivo não encontrado",
+            "Fichier introuvable"
+        ));
     }
     plyfold_worktree::ops::open_path_in_editor(&p, &editor).map_err(err)
 }
@@ -880,8 +933,16 @@ struct ProfileDetail {
 #[tauri::command]
 fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<ProfileDetail> {
     let cfg = state.config.read().unwrap();
-    let def =
-        cfg.profiles.get(&name).ok_or_else(|| plyfold_i18n::tr!("プロファイル '{name}' はありません", "Profile '{name}' not found", "配置 '{name}' 不存在"))?;
+    let def = cfg.profiles.get(&name).ok_or_else(|| {
+        plyfold_i18n::tr!(
+            "プロファイル '{name}' はありません",
+            "Profile '{name}' not found",
+            "配置 '{name}' 不存在",
+            "No se encontró el perfil '{name}'",
+            "Perfil '{name}' não encontrado",
+            "Profil '{name}' introuvable"
+        )
+    })?;
     let form = edit::describe(&name, def);
     let account = edit::key_account(&name, def);
     let value = account.as_ref().and_then(|(_, a)| state.secrets.get(a).ok());
@@ -916,12 +977,23 @@ fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<
                     "'{}' という名前のプロファイルはもうあります",
                     "A profile named '{}' already exists",
                     "名为 '{}' 的配置已存在",
+                    "Ya existe un perfil llamado '{}'",
+                    "Já existe um perfil chamado '{}'",
+                    "Un profil nommé '{}' existe déjà",
                     form.name
                 ));
             }
         }
         if !cfg.agents.contains_key(&form.agent) {
-            return Err(plyfold_i18n::tr!("エージェント '{}' はありません", "Agent '{}' not found", "代理 '{}' 不存在", form.agent));
+            return Err(plyfold_i18n::tr!(
+                "エージェント '{}' はありません",
+                "Agent '{}' not found",
+                "代理 '{}' 不存在",
+                "No se encontró el agente '{}'",
+                "Agente '{}' não encontrado",
+                "Agent '{}' introuvable",
+                form.agent
+            ));
         }
         let existing = original.as_ref().and_then(|o| cfg.profiles.get(o));
         let def = edit::to_def(&form, existing).map_err(err)?;
@@ -933,7 +1005,10 @@ fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<
             return Err(plyfold_i18n::tr!(
                 "切り替え先には、同じエージェントで API キーかカスタムプロバイダーを使うプロファイルだけを選べます（CLI のログインのまま使うプロファイルは選べません）",
                 "The fallback must be a profile of the same agent that uses an API key or a custom provider (not one that uses the CLI's own sign-in)",
-                "切换目标只能是同一代理中使用 API 密钥或自定义提供商的配置（不能选择沿用 CLI 登录的配置）"
+                "切换目标只能是同一代理中使用 API 密钥或自定义提供商的配置（不能选择沿用 CLI 登录的配置）",
+                "El perfil alternativo debe pertenecer al mismo agente y usar una clave API o un proveedor personalizado (no uno que use el inicio de sesión propio del CLI)",
+                "O perfil alternativo deve ser do mesmo agente e usar uma chave API ou um provedor personalizado (não um que use o login próprio do CLI)",
+                "Le profil de secours doit appartenir au même agent et utiliser une clé API ou un fournisseur personnalisé (et non la connexion propre au CLI)"
             ));
         }
         let old_account = original.as_ref().zip(existing).and_then(|(o, d)| edit::key_account(o, d));
@@ -957,7 +1032,14 @@ fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<
 fn save_daily_limit(state: State<'_, AppState>, name: String, limit: DailyLimit) -> CmdResult<()> {
     let cfg = state.config.read().unwrap();
     if !cfg.agents.contains_key(&name) && !cfg.profiles.contains_key(&name) {
-        return Err(plyfold_i18n::tr!("プロファイル '{name}' はありません", "Profile '{name}' not found", "配置 '{name}' 不存在"));
+        return Err(plyfold_i18n::tr!(
+            "プロファイル '{name}' はありません",
+            "Profile '{name}' not found",
+            "配置 '{name}' 不存在",
+            "No se encontró el perfil '{name}'",
+            "Perfil '{name}' não encontrado",
+            "Profil '{name}' introuvable"
+        ));
     }
     drop(cfg);
     edit::set_daily_limit(&state.config_path, &name, &limit).map_err(err)?;
@@ -982,13 +1064,29 @@ fn save_shared_mcp(state: State<'_, AppState>, servers: Vec<edit::McpForm>) -> C
 fn set_profile_key(state: State<'_, AppState>, name: String, value: String) -> CmdResult<()> {
     let value = value.trim();
     if value.is_empty() {
-        return Err(plyfold_i18n::tr!("キーが空です", "The key is empty", "密钥为空"));
+        return Err(plyfold_i18n::tr!("キーが空です", "The key is empty", "密钥为空", "La clave está vacía", "A chave está vazia", "La clé est vide"));
     }
     let cfg = state.config.read().unwrap();
-    let def =
-        cfg.profiles.get(&name).ok_or_else(|| plyfold_i18n::tr!("プロファイル '{name}' はありません", "Profile '{name}' not found", "配置 '{name}' 不存在"))?;
-    let (_, account) = edit::key_account(&name, def)
-        .ok_or_else(|| plyfold_i18n::tr!("このプロファイルはキーを使いません", "This profile does not use a key", "此配置不使用密钥"))?;
+    let def = cfg.profiles.get(&name).ok_or_else(|| {
+        plyfold_i18n::tr!(
+            "プロファイル '{name}' はありません",
+            "Profile '{name}' not found",
+            "配置 '{name}' 不存在",
+            "No se encontró el perfil '{name}'",
+            "Perfil '{name}' não encontrado",
+            "Profil '{name}' introuvable"
+        )
+    })?;
+    let (_, account) = edit::key_account(&name, def).ok_or_else(|| {
+        plyfold_i18n::tr!(
+            "このプロファイルはキーを使いません",
+            "This profile does not use a key",
+            "此配置不使用密钥",
+            "Este perfil no usa una clave",
+            "Este perfil não usa uma chave",
+            "Ce profil n'utilise pas de clé"
+        )
+    })?;
     state.secrets.set(&account, value).map_err(err)
 }
 
@@ -997,10 +1095,16 @@ fn set_profile_key(state: State<'_, AppState>, name: String, value: String) -> C
 fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<()> {
     let own = {
         let cfg = state.config.read().unwrap();
-        let def = cfg
-            .profiles
-            .get(&name)
-            .ok_or_else(|| plyfold_i18n::tr!("プロファイル '{name}' はありません", "Profile '{name}' not found", "配置 '{name}' 不存在"))?;
+        let def = cfg.profiles.get(&name).ok_or_else(|| {
+            plyfold_i18n::tr!(
+                "プロファイル '{name}' はありません",
+                "Profile '{name}' not found",
+                "配置 '{name}' 不存在",
+                "No se encontró el perfil '{name}'",
+                "Perfil '{name}' não encontrado",
+                "Profil '{name}' introuvable"
+            )
+        })?;
         edit::key_account(&name, def).filter(|(var, a)| *a == format!("{name}/{var}"))
     };
     edit::remove_profile(&state.config_path, &name).map_err(err)?;
@@ -1037,7 +1141,10 @@ async fn merge_session(state: State<'_, AppState>, id: String, comparison: Optio
             return Err(plyfold_i18n::tr!(
                 "採用するセッションが比較の記録と一致しません",
                 "The selected session does not match the comparison record",
-                "所选会话与比较记录不匹配"
+                "所选会话与比较记录不匹配",
+                "La sesión seleccionada no coincide con el registro de comparación",
+                "A sessão selecionada não corresponde ao registro de comparação",
+                "La session sélectionnée ne correspond pas à l'enregistrement de comparaison"
             ));
         }
     }
@@ -1054,7 +1161,10 @@ async fn merge_session(state: State<'_, AppState>, id: String, comparison: Optio
                 let message = plyfold_i18n::tr!(
                     "{target} にはマージしましたが、後片付けに失敗しました: {e}",
                     "Merged into {target}, but cleanup failed: {e}",
-                    "已合并到 {target}，但清理失败：{e}"
+                    "已合并到 {target}，但清理失败：{e}",
+                    "Se fusionó en {target}, pero falló la limpieza: {e}",
+                    "Mesclado em {target}, mas a limpeza falhou: {e}",
+                    "Fusionné dans {target}, mais le nettoyage a échoué : {e}"
                 );
                 if comparison.is_none() {
                     return Err(message);
@@ -1124,7 +1234,14 @@ async fn create_pr(state: State<'_, AppState>, id: String) -> CmdResult<String> 
 fn open_url(url: String) -> CmdResult<()> {
     let ok = ["http://", "https://", "mailto:"].iter().any(|p| url.starts_with(p));
     if !ok || url.chars().any(char::is_control) {
-        return Err(plyfold_i18n::tr!("このリンクは開けません", "This link cannot be opened", "无法打开此链接"));
+        return Err(plyfold_i18n::tr!(
+            "このリンクは開けません",
+            "This link cannot be opened",
+            "无法打开此链接",
+            "No se puede abrir este enlace",
+            "Não é possível abrir este link",
+            "Impossible d'ouvrir ce lien"
+        ));
     }
     platform::open(&url).map_err(err)?;
     Ok(())
@@ -1135,7 +1252,14 @@ fn open_url(url: String) -> CmdResult<()> {
 fn reveal_file(path: String) -> CmdResult<()> {
     let p = std::path::Path::new(&path);
     if !p.is_absolute() || !p.exists() {
-        return Err(plyfold_i18n::tr!("ファイルが見つかりません", "File not found", "找不到文件"));
+        return Err(plyfold_i18n::tr!(
+            "ファイルが見つかりません",
+            "File not found",
+            "找不到文件",
+            "Archivo no encontrado",
+            "Arquivo não encontrado",
+            "Fichier introuvable"
+        ));
     }
     platform::reveal(p).map_err(err)
 }
@@ -1156,7 +1280,7 @@ async fn discard_session_changes(state: State<'_, AppState>, id: String) -> CmdR
 fn rename_session(state: State<'_, AppState>, id: String, title: String) -> CmdResult<()> {
     let title = title.trim();
     if title.is_empty() {
-        return Err(plyfold_i18n::tr!("名前が空です", "The name is empty", "名称为空"));
+        return Err(plyfold_i18n::tr!("名前が空です", "The name is empty", "名称为空", "El nombre está vacío", "O nome está vazio", "Le nom est vide"));
     }
     state.engine.store().rename_by_user(&id, title).map_err(err)?;
     if let Some(runtime) = &state.artifact {
@@ -1180,9 +1304,14 @@ fn data_dir(state_dir: &std::path::Path) -> PathBuf {
     if cfg!(debug_assertions) { state_dir.join("dev") } else { state_dir.to_path_buf() }
 }
 
-/// Extract a coalescable streaming text chunk (`agent_message_chunk` / `agent_thought_chunk`).
-fn extract_text_chunk(event: &plyfold_core::EngineEvent) -> Option<(&str, &'static str, &str)> {
-    let plyfold_core::EngineEvent::Update { session_id, update } = event else { return None };
+/// Extract a coalescable streaming text chunk (`agent_message_chunk` / `agent_thought_chunk`),
+/// returning `(session_id, optional_subagent_id, kind, text)`.
+fn extract_text_chunk(event: &plyfold_core::EngineEvent) -> Option<(&str, Option<&str>, &'static str, &str)> {
+    let (session_id, subagent_id, update) = match event {
+        plyfold_core::EngineEvent::Update { session_id, update } => (session_id.as_str(), None, update),
+        plyfold_core::EngineEvent::SubagentUpdate { session_id, subagent_id, update } => (session_id.as_str(), Some(subagent_id.as_str()), update),
+        _ => return None,
+    };
     let kind = match update.get("sessionUpdate").and_then(|v| v.as_str())? {
         "agent_message_chunk" => "agent_message_chunk",
         "agent_thought_chunk" => "agent_thought_chunk",
@@ -1193,7 +1322,7 @@ fn extract_text_chunk(event: &plyfold_core::EngineEvent) -> Option<(&str, &'stat
         return None;
     }
     let text = content.get("text").and_then(|v| v.as_str())?;
-    Some((session_id.as_str(), kind, text))
+    Some((session_id, subagent_id, kind, text))
 }
 
 fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
@@ -1202,6 +1331,8 @@ fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
         E::SessionCreated { session } | E::WorkspaceChanged { session } => &session.id,
         E::Status { session_id, .. }
         | E::Update { session_id, .. }
+        | E::SubagentUpdated { session_id, .. }
+        | E::SubagentUpdate { session_id, .. }
         | E::PermissionRequested { session_id, .. }
         | E::PermissionResolved { session_id, .. }
         | E::FormRequested { session_id, .. }
@@ -1215,27 +1346,44 @@ fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
     }
 }
 
-fn emit_coalesced_chunk(handle: &tauri::AppHandle, session_id: String, kind: &'static str, text: String) {
-    let event =
-        plyfold_core::EngineEvent::Update { session_id, update: serde_json::json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } }) };
+type PendingChunk = (String, Option<String>, &'static str, String);
+
+fn emit_coalesced_chunk(handle: &tauri::AppHandle, session_id: String, subagent_id: Option<String>, kind: &'static str, text: String) {
+    let update = serde_json::json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } });
+    let event = match subagent_id {
+        Some(subagent_id) => plyfold_core::EngineEvent::SubagentUpdate { session_id, subagent_id, update },
+        None => plyfold_core::EngineEvent::Update { session_id, update },
+    };
     let _ = handle.emit_to("main", ENGINE_EVENT, &event);
 }
 
-fn flush_session_chunks(handle: &tauri::AppHandle, pending: &mut Vec<(String, &'static str, String)>, session_id: &str) {
+fn flush_stream_chunks(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk>, session_id: &str, subagent_id: Option<&str>) {
     let mut i = 0;
     while i < pending.len() {
-        if pending[i].0 == session_id {
-            let (sid, kind, text) = pending.remove(i);
-            emit_coalesced_chunk(handle, sid, kind, text);
+        if pending[i].0 == session_id && pending[i].1.as_deref() == subagent_id {
+            let (sid, sub, kind, text) = pending.remove(i);
+            emit_coalesced_chunk(handle, sid, sub, kind, text);
         } else {
             i += 1;
         }
     }
 }
 
-fn flush_all_chunks(handle: &tauri::AppHandle, pending: &mut Vec<(String, &'static str, String)>) {
-    for (sid, kind, text) in pending.drain(..) {
-        emit_coalesced_chunk(handle, sid, kind, text);
+fn flush_session_chunks(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk>, session_id: &str) {
+    let mut i = 0;
+    while i < pending.len() {
+        if pending[i].0 == session_id {
+            let (sid, sub, kind, text) = pending.remove(i);
+            emit_coalesced_chunk(handle, sid, sub, kind, text);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn flush_all_chunks(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk>) {
+    for (sid, sub, kind, text) in pending.drain(..) {
+        emit_coalesced_chunk(handle, sid, sub, kind, text);
     }
 }
 
@@ -1282,6 +1430,7 @@ pub fn run() {
             engine.set_resume_after_limit(settings.resume_after_limit);
             engine.enable_forms();
             engine.enable_background_tasks();
+            engine.enable_subagents();
             if let Err(error) = std::env::current_exe().and_then(|exe| tauri::async_runtime::block_on(engine.enable_session_mailbox(exe))) {
                 eprintln!("Session mailbox could not start: {error}");
             }
@@ -1300,7 +1449,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 const COALESCE_WINDOW: Duration = Duration::from_millis(16);
                 const MAX_COALESCED_BYTES: usize = 64 * 1024;
-                let mut pending: Vec<(String, &'static str, String)> = Vec::new();
+                let mut pending: Vec<PendingChunk> = Vec::new();
                 let mut flush_deadline: Option<tokio::time::Instant> = None;
                 loop {
                     let received = if let Some(deadline) = flush_deadline {
@@ -1320,30 +1469,36 @@ pub fn run() {
                             if let Some(runtime) = &artifact_events {
                                 runtime.on_engine_event(&event, &engine_events);
                             }
-                            if let Some((sid, kind, text)) = extract_text_chunk(&event) {
-                                if let Some(entry) = pending.iter_mut().find(|(s, _, _)| s == sid) {
-                                    if entry.1 == kind {
-                                        entry.2.push_str(text);
-                                        if entry.2.len() >= MAX_COALESCED_BYTES {
+                            if let Some((sid, sub_id, kind, text)) = extract_text_chunk(&event) {
+                                if let Some(entry) = pending.iter_mut().find(|(s, sub, _, _)| s == sid && sub.as_deref() == sub_id) {
+                                    if entry.2 == kind {
+                                        entry.3.push_str(text);
+                                        if entry.3.len() >= MAX_COALESCED_BYTES {
                                             let sid_owned = sid.to_string();
-                                            flush_session_chunks(&handle, &mut pending, &sid_owned);
+                                            let sub_owned = sub_id.map(str::to_string);
+                                            flush_stream_chunks(&handle, &mut pending, &sid_owned, sub_owned.as_deref());
                                             if pending.is_empty() {
                                                 flush_deadline = None;
                                             }
                                         }
                                         continue;
                                     }
-                                    // Kind switched within the same session (e.g., thought -> agent): preserve order
+                                    // Kind switched within the same stream (e.g., thought -> agent): preserve order
                                     let sid_owned = sid.to_string();
-                                    flush_session_chunks(&handle, &mut pending, &sid_owned);
+                                    let sub_owned = sub_id.map(str::to_string);
+                                    flush_stream_chunks(&handle, &mut pending, &sid_owned, sub_owned.as_deref());
                                 }
-                                pending.push((sid.to_string(), kind, text.to_string()));
+                                pending.push((sid.to_string(), sub_id.map(str::to_string), kind, text.to_string()));
                                 if flush_deadline.is_none() {
                                     flush_deadline = Some(tokio::time::Instant::now() + COALESCE_WINDOW);
                                 }
                             } else {
                                 if !pending.is_empty() {
-                                    flush_session_chunks(&handle, &mut pending, event_session_id(&event));
+                                    if let plyfold_core::EngineEvent::SubagentUpdate { session_id, subagent_id, .. } = &event {
+                                        flush_stream_chunks(&handle, &mut pending, session_id, Some(subagent_id.as_str()));
+                                    } else {
+                                        flush_session_chunks(&handle, &mut pending, event_session_id(&event));
+                                    }
                                     if pending.is_empty() {
                                         flush_deadline = None;
                                     }
@@ -1447,6 +1602,7 @@ pub fn run() {
             steer_prompt,
             prepare_session_message,
             cancel,
+            cancel_subagent,
             answer_form,
             respond_permission,
             set_by_category,

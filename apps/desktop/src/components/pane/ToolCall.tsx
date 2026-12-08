@@ -1,15 +1,21 @@
 // A tool call in the transcript. Click the row to reveal the command and its result (progressive disclosure)
 import {
   Activity,
+  ArrowUpRight,
+  Bot,
   Check,
   ChevronRight,
   CircleX,
+  Clock,
+  CornerUpLeft,
   FileText,
   Globe,
   MessageCircleQuestionMark,
   Pencil,
+  Radio,
   Search,
   SkipForward,
+  Square,
   SquareTerminal,
   Wrench,
   type LucideIcon,
@@ -21,12 +27,24 @@ import { seconds } from "@/lib/format";
 
 import { lineDiff } from "@/lib/lineDiff";
 import { cn } from "@/lib/utils";
-import type { BackgroundTaskResult, DiffPreview, QuestionCallItem, QuestionStatus, ToolCall } from "@/state/transcript";
+import { subagentPaneOf, useStore } from "@/state/store";
+import {
+  isBackgroundTaskOutcome,
+  type BackgroundTaskResult,
+  type DiffPreview,
+  type QuestionCallItem,
+  type QuestionStatus,
+  type SubagentCallItem,
+  type SubagentEventItem,
+  type SubagentHandbackItem,
+  type ToolCall,
+} from "@/state/transcript";
 import { Marked } from "./Marked";
 import { Unified } from "../PatchLines";
 import { Spinner, taskOutcomePresentation } from "../icons";
 import { fetchedUrl, isWebSearch, parseSearchHits, type SearchHit } from "@/lib/web";
 import { Markdown, openLink } from "./Markdown";
+import { isSubagentActive, SubagentStateBadge } from "./subagentStatus";
 
 const TOOL_ICONS: Record<string, typeof FileText> = {
   read: FileText,
@@ -499,6 +517,201 @@ export const QuestionCall = memo(function QuestionCall({
           {item.rawResult && <Output text={item.rawResult} />}
         </div>
       </ToolDisclosure>
+    </div>
+  );
+});
+
+/** A child subagent launched by this session. Click to open its read-only transcript pane (Peek). */
+export const SubagentCall = memo(function SubagentCall({
+  item,
+  itemIndex,
+  sessionId,
+  query,
+  active,
+}: {
+  item: SubagentCallItem;
+  itemIndex: number;
+  sessionId?: string;
+  query?: string;
+  active: number | null;
+}) {
+  const t = useT();
+  const live = useStore((s) => (sessionId ? s.subagents[subagentPaneOf(sessionId, item.subagentId)] : undefined));
+  const title = live?.info.title || item.title || t("subagent.defaultTitle");
+  const description = live?.info.description ?? item.description;
+  const state = live?.info.state ?? item.state;
+  const stopReason = live?.info.stop_reason ?? item.stopReason;
+  const canCancel = live?.info.can_cancel ?? item.canCancel;
+  const handedBack = live?.info.handed_back || item.handedBack || false;
+  const hasPermission = (live?.permissions.length ?? 0) > 0;
+  const running = isSubagentActive(state);
+  const now = useNow(running && item.startedAt != null);
+  const elapsed = item.startedAt != null ? (running ? now : (item.endedAt ?? item.startedAt)) - item.startedAt : null;
+  const time = elapsed != null && (running || elapsed >= 100) ? seconds(Math.max(0, elapsed)) : null;
+  const model = live?.info.model;
+  const waitingTask = state === "waiting" ? live?.transcript.backgroundTasks.find((task) => !isBackgroundTaskOutcome(task.state)) : undefined;
+  const waitingLine = waitingTask ? t("subagent.waitingDetail", { task: waitingTask.description || waitingTask.name || waitingTask.id }) : null;
+  const subtitle = waitingLine ?? (description && description !== title ? description : null);
+  const canOpen = !!sessionId;
+
+  return (
+    <div data-find-item={itemIndex} className={TOOL_FRAME}>
+      <div className="flex min-w-0 items-center">
+        <button
+          type="button"
+          disabled={!canOpen}
+          onClick={() => sessionId && useStore.getState().openSubagent(sessionId, item.subagentId)}
+          title={canOpen ? t("subagent.openPane", { title }) : title}
+          aria-label={canOpen ? t("subagent.openPane", { title }) : title}
+          className="flex min-w-0 grow items-center gap-2 px-2.5 py-2 text-left hover:bg-accent disabled:cursor-default disabled:hover:bg-transparent"
+        >
+          <Bot className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <div className="flex min-w-0 grow flex-col gap-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                {query ? <Marked text={title} query={query} active={active} /> : title}
+              </span>
+              {model && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{model}</span>}
+            </div>
+            {subtitle && (
+              <span className={cn("truncate text-xs", waitingLine ? "text-working" : "text-muted-foreground")}>
+                {query && !waitingLine ? <Marked text={subtitle} query={query} active={active} /> : subtitle}
+              </span>
+            )}
+          </div>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <SubagentStateBadge state={state} stopReason={stopReason} hasPermission={hasPermission} handedBack={handedBack} />
+            {time && <span className="font-mono text-xs text-muted-foreground tabular">{time}</span>}
+            {canOpen && <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden />}
+          </span>
+        </button>
+        {canOpen && canCancel && running && (
+          <button
+            type="button"
+            aria-label={t("subagent.stopLabel", { title })}
+            title={t("subagent.stopLabel", { title })}
+            onClick={() => void useStore.getState().cancelSubagent(sessionId, item.subagentId)}
+            className="mr-1.5 flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-error hover:bg-accent"
+          >
+            <Square className="size-2.5 fill-current" aria-hidden />
+            {t("subagent.stop")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
+/** Dedicated card for a subagent handing back its final report to the parent/main session. */
+export const SubagentHandbackCall = memo(function SubagentHandbackCall({
+  item,
+  itemIndex,
+  base,
+  query,
+  active,
+}: {
+  item: SubagentHandbackItem;
+  itemIndex: number;
+  base?: string;
+  query?: string;
+  active: number | null;
+}) {
+  const t = useT();
+  const [expanded, setExpanded] = useState(true);
+  const current = active != null;
+  const open = expanded || current;
+  useEffect(() => {
+    if (current) setExpanded(true);
+  }, [current]);
+
+  const sending = item.status === "sending";
+  const now = useNow(sending && item.startedAt != null);
+  const elapsed = item.startedAt != null ? (sending ? now : (item.endedAt ?? item.startedAt)) - item.startedAt : null;
+  const time = elapsed != null && (sending || elapsed >= 100) ? seconds(Math.max(0, elapsed)) : null;
+
+  const statusNode =
+    item.status === "sending" ? (
+      <span className="flex items-center gap-1 text-xs text-working">
+        <Spinner className="size-3.5" aria-hidden />
+        {t("subagent.handbackSending")}
+      </span>
+    ) : item.status === "failed" ? (
+      <span className="flex items-center gap-1 text-xs text-error">
+        <CircleX className="size-3.5" aria-hidden />
+        {t("subagent.handbackFailed")}
+      </span>
+    ) : (
+      <span className="flex items-center gap-1 text-xs text-working">
+        <Check className="size-3.5" aria-hidden />
+        {t("subagent.handbackDelivered")}
+      </span>
+    );
+
+  return (
+    <div data-find-item={itemIndex} className={TOOL_FRAME}>
+      <ToolDisclosure
+        icon={CornerUpLeft}
+        title={t("subagent.handbackTitle")}
+        titleClassName="text-xs font-medium text-foreground"
+        status={
+          <span className="flex items-center gap-1.5">
+            {statusNode}
+            {time && <span className="font-mono text-xs text-muted-foreground tabular">{time}</span>}
+          </span>
+        }
+        open={open}
+        onToggle={item.message ? () => setExpanded((v) => !v) : undefined}
+      >
+        {item.message && (
+          <div className="border-t px-3.5 py-3">
+            <Markdown text={item.message} base={base} needle={query} activeOccurrence={active} />
+          </div>
+        )}
+      </ToolDisclosure>
+    </div>
+  );
+});
+
+/** Dedicated timeline indicator when a subagent yields to wait for background events or resumes when an event arrives. */
+export const SubagentEventCard = memo(function SubagentEventCard({ item, liveWaiting }: { item: SubagentEventItem; liveWaiting?: boolean }) {
+  const t = useT();
+  if (item.event === "resumed") {
+    return (
+      <div className="flex flex-col gap-1 py-1 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <span className="h-px grow bg-border" />
+          <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+            <Radio className="size-3 text-working" aria-hidden />
+            {t("subagent.eventResumed")}
+          </span>
+          <span className="h-px grow bg-border" />
+        </div>
+        {item.summary && <p className="m-0 text-center font-mono text-[11px] wrap-anywhere text-muted-foreground/80 select-text">{item.summary}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className={cn(TOOL_FRAME, "px-3 py-2 text-xs")}>
+      <div className={cn("flex items-center gap-2 font-medium", liveWaiting ? "text-working" : "text-muted-foreground")}>
+        <Clock className="size-3.5 shrink-0" aria-hidden />
+        <span>{t(liveWaiting ? "subagent.waitingForEvents" : "subagent.waitedForEvents")}</span>
+      </div>
+      {item.tasks && item.tasks.length > 0 && (
+        <ul className="m-0 mt-1.5 flex list-none flex-col gap-1 p-0 pl-5 text-muted-foreground">
+          {item.tasks.map((task) => {
+            const TaskIcon = task.taskType === "monitor" ? Activity : task.taskType === "shell" ? SquareTerminal : Wrench;
+            return (
+              <li key={task.id} className="flex min-w-0 items-center gap-1.5">
+                <TaskIcon className="size-3 shrink-0" aria-hidden />
+                <span className="truncate select-text" title={task.label}>
+                  {task.label}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 });

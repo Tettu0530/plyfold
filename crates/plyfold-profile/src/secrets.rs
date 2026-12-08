@@ -35,11 +35,31 @@ fn err(account: &str, reason: impl Into<String>) -> ProfileError {
 }
 
 fn not_found(account: &str) -> ProfileError {
-    err(account, plyfold_i18n::tr!("キーチェーンに登録されていません", "Not found in the keychain", "未在钥匙串中找到"))
+    err(
+        account,
+        plyfold_i18n::tr!(
+            "キーチェーンに登録されていません",
+            "Not found in the keychain",
+            "未在钥匙串中找到",
+            "No se encontró en el Keychain",
+            "Não encontrado no Keychain",
+            "Introuvable dans le Keychain"
+        ),
+    )
 }
 
 fn save_failed(account: &str) -> ProfileError {
-    err(account, plyfold_i18n::tr!("登録に失敗しました", "Could not save to the keychain", "保存到钥匙串失败"))
+    err(
+        account,
+        plyfold_i18n::tr!(
+            "登録に失敗しました",
+            "Could not save to the keychain",
+            "保存到钥匙串失败",
+            "No se pudo guardar en el Keychain",
+            "Não foi possível salvar no Keychain",
+            "Impossible d'enregistrer dans le Keychain"
+        ),
+    )
 }
 
 fn delete_failed(account: &str) -> ProfileError {
@@ -48,7 +68,10 @@ fn delete_failed(account: &str) -> ProfileError {
         plyfold_i18n::tr!(
             "削除に失敗しました（登録されていない可能性があります）",
             "Could not delete (it may not be in the keychain)",
-            "删除失败（可能不在钥匙串中）"
+            "删除失败（可能不在钥匙串中）",
+            "No se pudo eliminar (puede que no esté en el Keychain)",
+            "Não foi possível excluir (pode não estar no Keychain)",
+            "Impossible de supprimer (il n'est peut-être pas dans le Keychain)"
         ),
     )
 }
@@ -61,7 +84,19 @@ impl SecretStore for KeychainStore {
         if !out.status.success() {
             return Err(not_found(account));
         }
-        let s = String::from_utf8(out.stdout).map_err(|_| err(account, plyfold_i18n::tr!("UTF-8 ではありません", "Not valid UTF-8", "不是有效的 UTF-8")))?;
+        let s = String::from_utf8(out.stdout).map_err(|_| {
+            err(
+                account,
+                plyfold_i18n::tr!(
+                    "UTF-8 ではありません",
+                    "Not valid UTF-8",
+                    "不是有效的 UTF-8",
+                    "No es UTF-8 válido",
+                    "Não é UTF-8 válido",
+                    "UTF-8 non valide"
+                ),
+            )
+        })?;
         Ok(s.trim_end_matches('\n').to_string())
     }
 
@@ -131,7 +166,10 @@ fn unavailable_or(account: &str, e: &keyring::Error) -> ProfileError {
             plyfold_i18n::tr!(
                 "キーを保存できません。GNOME キーリングや KWallet などの Secret Service が動いている必要があります",
                 "Cannot save the key: a Secret Service (GNOME Keyring, KWallet) needs to be running",
-                "无法保存密钥：需要运行 Secret Service（GNOME 密钥环、KWallet 等）"
+                "无法保存密钥：需要运行 Secret Service（GNOME 密钥环、KWallet 等）",
+                "No se puede guardar la clave: debe estar en ejecución un Secret Service (GNOME Keyring, KWallet)",
+                "Não é possível salvar a chave: um Secret Service (GNOME Keyring, KWallet) precisa estar em execução",
+                "Impossible d'enregistrer la clé : un Secret Service (GNOME Keyring, KWallet) doit être en cours d'exécution"
             ),
         );
     }
@@ -164,13 +202,23 @@ impl<const N: usize> From<[(&str, &str); N]> for MemoryStore {
 
 impl SecretStore for MemoryStore {
     fn get(&self, account: &str) -> Result<String, ProfileError> {
-        self.0.lock().unwrap().get(account).cloned().ok_or_else(|| err(account, plyfold_i18n::tr!("登録されていません", "Not found", "未找到")))
+        self.0
+            .lock()
+            .unwrap()
+            .get(account)
+            .cloned()
+            .ok_or_else(|| err(account, plyfold_i18n::tr!("登録されていません", "Not found", "未找到", "No encontrado", "Não encontrado", "Introuvable")))
     }
     fn set(&self, account: &str, value: &str) -> Result<(), ProfileError> {
         self.0.lock().unwrap().insert(account.into(), value.into());
         Ok(())
     }
     fn delete(&self, account: &str) -> Result<(), ProfileError> {
-        self.0.lock().unwrap().remove(account).map(|_| ()).ok_or_else(|| err(account, plyfold_i18n::tr!("登録されていません", "Not found", "未找到")))
+        self.0
+            .lock()
+            .unwrap()
+            .remove(account)
+            .map(|_| ())
+            .ok_or_else(|| err(account, plyfold_i18n::tr!("登録されていません", "Not found", "未找到", "No encontrado", "Não encontrado", "Introuvable")))
     }
 }

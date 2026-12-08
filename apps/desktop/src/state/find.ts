@@ -50,6 +50,8 @@ function searchedText(item: TranscriptItem): string | null {
   if (item.kind === "agent") return item.text ? normalizeMath(item.text) : null;
   if (item.kind === "tool") return item.command;
   if (item.kind === "question") return item.question || null;
+  if (item.kind === "subagent") return [item.title, item.description].filter(Boolean).join(" ") || null;
+  if (item.kind === "subagent_handback") return item.message ? normalizeMath(item.message) : null;
   return null;
 }
 

@@ -273,10 +273,10 @@ mod tests {
     fn lists_this_repository_through_git() {
         // The crate lives inside the Plyfold repository, so git ls-files works here (also in CI)
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let hits = FileIndex::default().search(&root, "composer", 5);
+        let hits = FileIndex::default().search(&root, "composer", 10);
         // Exact name matches come first (the i18n composer.ts dictionaries tie with Composer.tsx)
         assert!(hits.iter().any(|h| h.path == "apps/desktop/src/components/pane/Composer.tsx"), "{hits:?}");
-        assert!(hits.iter().take(4).all(|h| h.path.to_lowercase().contains("composer")), "{hits:?}");
+        assert!(hits.iter().take(7).all(|h| h.path.to_lowercase().contains("composer")), "{hits:?}");
         // Ignored build output never shows up
         assert!(FileIndex::default().search(&root, "target/debug", 50).iter().all(|h| !h.path.starts_with("target/")));
     }

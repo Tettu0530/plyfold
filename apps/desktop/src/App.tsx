@@ -20,7 +20,7 @@ import { inTauri } from "./lib/api";
 import { repoName } from "./lib/format";
 import { leaves } from "./state/layout";
 import { tabsAt } from "./state/paneTabs";
-import { useStore } from "./state/store";
+import { isSubagent, subagentTargetOf, useStore } from "./state/store";
 import { DragLayer } from "./components/pane/dnd";
 import { actionFor, comboOf, type Action } from "./lib/keymap";
 import { currentBindings } from "./state/keys";
@@ -79,14 +79,21 @@ function useShortcuts() {
         search: () => s.setSearchOpen(!s.searchOpen),
         find: () => {
           const id = s.panes[s.focusedPane];
-          if (id && s.sessions[id]) s.toggleFind(id);
+          if (id && (s.sessions[id] || s.subagents[id])) s.toggleFind(id);
         },
         settings: () => (s.settingsView ? s.closeSettings() : s.openSettings()),
         toggleSidebar: () => s.toggleSidebar(),
         newSession: () => s.newDraft(),
         stop: () => {
           const id = s.panes[s.focusedPane];
-          if (id) void s.cancel(id);
+          if (!id) return;
+          if (isSubagent(id)) {
+            const target = subagentTargetOf(id);
+            const sub = s.subagents[id];
+            if (target && sub?.info.can_cancel) void s.cancelSubagent(target.parentId, target.subagentId);
+            return;
+          }
+          if (s.sessions[id]) void s.cancel(id);
         },
         // The ¥ key on Japanese keyboards counts as \ (see lib/keymap.ts)
         splitRight: () => s.splitFocused("right"),

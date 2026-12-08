@@ -626,7 +626,7 @@ export function ColumnResizer({
           else onChange(COLUMN_DEFAULT);
         }
       }}
-      className={cn("group absolute top-0 bottom-0 z-10 flex w-2 cursor-col-resize justify-center outline-none", edge === "right" ? "-right-1" : "left-0")}
+      className={cn("group absolute top-0 bottom-0 z-10 flex w-2 cursor-col-resize justify-center outline-none", edge === "right" ? "-right-1" : "-left-1")}
     >
       <span
         aria-hidden

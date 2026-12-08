@@ -44,6 +44,9 @@ pub async fn check_profile(config: &Config, profile: &str, state_dir: &Path, sec
                 "{} 秒たっても応答が終わりません",
                 "The response did not finish within {} seconds",
                 "{} 秒后响应仍未结束",
+                "La respuesta no terminó en {} segundos",
+                "A resposta não terminou em {} segundos",
+                "La réponse ne s'est pas terminée en {} secondes",
                 TIMEOUT.as_secs()
             ))
         }
@@ -111,7 +114,14 @@ async fn run(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn Sec
         let reply = text.lock().unwrap().trim().to_string();
         out.reply = reply.chars().take(200).collect();
         if reply.is_empty() {
-            return Err(plyfold_i18n::tr!("応答の文が届きませんでした", "No reply text arrived", "未收到回复文本"));
+            return Err(plyfold_i18n::tr!(
+                "応答の文が届きませんでした",
+                "No reply text arrived",
+                "未收到回复文本",
+                "No llegó ningún texto de respuesta",
+                "Nenhum texto de resposta chegou",
+                "Aucun texte de réponse n'est arrivé"
+            ));
         }
         Ok(())
     }

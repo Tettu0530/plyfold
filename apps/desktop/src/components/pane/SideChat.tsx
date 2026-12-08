@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { useStore } from "@/state/store";
+import { panelModeOf, useStore } from "@/state/store";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionForms } from "./QuestionForms";
@@ -27,7 +27,9 @@ function useAge(since: number) {
 
 export function SideChatButton({ mainId, showLabel = false }: { mainId: string; showLabel?: boolean }) {
   const t = useT();
-  const open = useStore((s) => !!s.sideChats[mainId]);
+  const legacy = useStore((s) => panelModeOf(s.settings) === "legacy");
+  const open = useStore((s) => (panelModeOf(s.settings) === "legacy" ? !!s.sideChats[mainId] : s.sidePanels[mainId]?.tab === "sideChat"));
+  const openSidePanel = useStore((s) => s.openSidePanel);
   const openSideChat = useStore((s) => s.openSideChat);
   const insert = useStore((s) => s.insertIntoComposer);
   const sideId = useStore((s) => s.sideChats[mainId]?.id);
@@ -37,7 +39,7 @@ export function SideChatButton({ mainId, showLabel = false }: { mainId: string; 
       aria-label={t("side.open")}
       title={t("side.open")}
       aria-pressed={open}
-      onClick={() => (open ? sideId && insert(sideId, "") : void openSideChat(mainId))}
+      onClick={() => (open && sideId ? insert(sideId, "") : legacy ? void openSideChat(mainId) : openSidePanel(mainId, { tab: "sideChat" }))}
       className={cn(
         "flex h-6 items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
         showLabel ? "w-full gap-2 px-1.5 text-xs" : "w-6 justify-center",
@@ -55,25 +57,42 @@ export function SideChatColumn({ mainId, pane }: { mainId: string; pane: React.R
   const [width, setWidth, resetWidth] = useSideColumnWidth(pane, "plyfold.sideChatWidth");
   if (!side) return null;
   return (
-    <div style={{ width }} className="relative flex shrink-0 flex-col overflow-hidden border-l">
+    <div style={{ width }} className="relative flex shrink-0 flex-col border-l">
       <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} />
-      <SideChatBody mainId={mainId} />
+      <div className="flex min-h-0 grow flex-col overflow-hidden">
+        <SideChatBody mainId={mainId} />
+      </div>
     </div>
   );
 }
 
-function SideChatBody({ mainId }: { mainId: string }) {
+export function SideChatBody({ mainId, embedded = false }: { mainId: string; embedded?: boolean }) {
   const t = useT();
   const side = useStore((s) => s.sideChats[mainId]);
   const view = useStore((s) => (side?.id ? s.sessions[side.id] : undefined));
   const queue = useStore((s) => (side?.id ? s.queues[side.id] : undefined));
   const approvalMode = useStore((s) => (side?.id ? (s.approvalModes[side.id] ?? "ask") : "ask"));
-  const { closeSideChat, refreshSideChat, submitPrompt, cancel, respondPermission, setCategory, setApprovalMode, insertIntoComposer, unqueue, sendQueuedNow } =
-    useStore.getState();
+  const {
+    openSideChat,
+    closeSideChat,
+    refreshSideChat,
+    submitPrompt,
+    cancel,
+    respondPermission,
+    setCategory,
+    setApprovalMode,
+    insertIntoComposer,
+    unqueue,
+    sendQueuedNow,
+  } = useStore.getState();
   const age = useAge(side?.openedAt ?? Date.now());
   const focused = useRef<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+
+  useEffect(() => {
+    if (embedded && !side) void openSideChat(mainId);
+  }, [embedded, side, mainId, openSideChat]);
 
   // Put the cursor in the side chat's input once it is ready
   useEffect(() => {
@@ -83,37 +102,62 @@ function SideChatBody({ mainId }: { mainId: string }) {
     }
   }, [side?.id, insertIntoComposer]);
 
-  if (!side) return null;
+  if (!side) {
+    if (!embedded) return null;
+    return (
+      <p className="m-auto flex items-center gap-2 text-xs text-muted-foreground">
+        <Spinner className="size-3.5" aria-hidden />
+        {t("side.starting")}
+      </p>
+    );
+  }
   const r = view?.record;
   const asked = !!view?.transcript.items.some((i) => i.kind === "user");
   return (
     <>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
-        <MessageCircleQuestionMark className="size-3.5 text-muted-foreground" aria-hidden />
-        <span className="font-medium">{t("side.title")}</span>
-        <span className="truncate text-xs text-muted-foreground">{age === 0 ? t("side.forkedNow") : t("side.forkedAgo", { n: age })}</span>
-        <span className="grow" />
-        <button
-          type="button"
-          aria-label={t("side.clear")}
-          title={t("side.clear")}
-          disabled={!side.id || clearing}
-          onClick={() => setConfirmClear(true)}
-          className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-        >
-          <Trash2 className="size-3.5" aria-hidden />
-        </button>
-        <button
-          type="button"
-          aria-label={t("side.close")}
-          title={t("side.close")}
-          disabled={clearing}
-          onClick={() => void closeSideChat(mainId)}
-          className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <X className="size-3.5" aria-hidden />
-        </button>
-      </div>
+      {embedded ? (
+        <div className="flex h-8 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
+          <span className="truncate text-xs text-muted-foreground">{age === 0 ? t("side.forkedNow") : t("side.forkedAgo", { n: age })}</span>
+          <span className="grow" />
+          <button
+            type="button"
+            aria-label={t("side.clear")}
+            title={t("side.clear")}
+            disabled={!side.id || clearing}
+            onClick={() => setConfirmClear(true)}
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+          >
+            <Trash2 className="size-3.5" aria-hidden />
+          </button>
+        </div>
+      ) : (
+        <div className="flex h-9 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
+          <MessageCircleQuestionMark className="size-3.5 text-muted-foreground" aria-hidden />
+          <span className="font-medium">{t("side.title")}</span>
+          <span className="truncate text-xs text-muted-foreground">{age === 0 ? t("side.forkedNow") : t("side.forkedAgo", { n: age })}</span>
+          <span className="grow" />
+          <button
+            type="button"
+            aria-label={t("side.clear")}
+            title={t("side.clear")}
+            disabled={!side.id || clearing}
+            onClick={() => setConfirmClear(true)}
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+          >
+            <Trash2 className="size-3.5" aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label={t("side.close")}
+            title={t("side.close")}
+            disabled={clearing}
+            onClick={() => void closeSideChat(mainId)}
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </div>
+      )}
 
       {confirmClear && (
         <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">

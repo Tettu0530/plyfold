@@ -200,6 +200,70 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   );
 }
 
+/** Compact touched-files browser embedded inside a session's right subpanel (list ⇔ file viewer). */
+export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
+  const t = useT();
+  const r = useStore((s) => s.records[sessionId]);
+  const toolsKey = useStore((s) => {
+    const v = s.sessions[sessionId];
+    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
+  });
+  const files = useMemo(() => {
+    void toolsKey;
+    const items = useStore.getState().sessions[sessionId]?.transcript.items;
+    return items ? touchedFiles(items) : [];
+  }, [sessionId, toolsKey]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+
+  if (!r) return null;
+  if (files.length === 0) {
+    return <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>;
+  }
+  const base = r.worktree_path ?? r.repo_path;
+  const current = files.find((f) => f.path === picked) ?? files[0];
+  const at = current ? files.findIndex((f) => f.path === current.path) : -1;
+  const step = (d: number) => {
+    const next = files[at + d];
+    if (next) setPicked(next.path);
+  };
+
+  if (reading && current) {
+    return (
+      <div className="flex min-h-0 grow flex-col">
+        <FileView
+          path={current.path}
+          base={base}
+          refreshVersion={`${toolsKey}:${r.status}`}
+          onBack={() => setReading(false)}
+          index={at}
+          count={files.length}
+          onStep={step}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 grow flex-col overflow-y-auto pt-2">
+      <FileList
+        files={files}
+        base={base}
+        sel={null}
+        onPick={(f) => {
+          setPicked(f.path);
+          setReading(true);
+        }}
+        onMove={(d) => {
+          const i = files.findIndex((f) => f.path === current?.path);
+          const next = files[Math.min(files.length - 1, Math.max(0, i + d))];
+          if (next) setPicked(next.path);
+        }}
+      />
+    </div>
+  );
+}
+
 /** A single local file opened from a `file://` link, sharing the same viewer as the touched-files pane */
 export function FilePane({ index, id }: { index: number; id: string }) {
   const t = useT();

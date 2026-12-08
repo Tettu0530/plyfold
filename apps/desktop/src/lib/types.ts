@@ -140,10 +140,27 @@ export type FormValue = string | string[] | number | boolean;
 export type FormAnswer = { action: "accept"; content: Record<string, FormValue> } | { action: "decline" };
 export type FormOutcome = FormAnswer | { action: "cancel" } | { action: "withdrawn" };
 
+export type SubagentState = "running" | "waiting" | "idle" | "requires_action" | "unknown";
+
+export interface SubagentInfo {
+  id: string;
+  title: string | null;
+  description: string | null;
+  can_cancel: boolean;
+  state: SubagentState;
+  stop_reason: string | null;
+  cwd: string | null;
+  model: string | null;
+  mode: string | null;
+  handed_back?: boolean;
+}
+
 export type EngineEvent =
   | { type: "session_created"; session: SessionRecord }
   | { type: "status"; session_id: string; status: SessionStatus }
   | { type: "update"; session_id: string; update: AcpUpdate }
+  | { type: "subagent_updated"; session_id: string; subagent: SubagentInfo }
+  | { type: "subagent_update"; session_id: string; subagent_id: string; update: AcpUpdate }
   | {
       type: "permission_requested";
       session_id: string;
@@ -151,8 +168,9 @@ export type EngineEvent =
       title: string;
       tool_call: Record<string, unknown>;
       options: PermissionChoice[];
+      subagent_id?: string | null;
     }
-  | { type: "permission_resolved"; session_id: string; permission_id: string; option_id: string | null }
+  | { type: "permission_resolved"; session_id: string; permission_id: string; option_id: string | null; subagent_id?: string | null }
   | { type: "form_requested"; session_id: string; form_id: string; tool_call_id?: string | null; message: string; schema: AgentForm["schema"] }
   | { type: "form_resolved"; session_id: string; form_id: string; outcome?: FormOutcome }
   | { type: "turn_ended"; session_id: string; stop_reason: string | null; error: string | null; limited?: boolean }
@@ -193,6 +211,7 @@ export interface FileStat {
 }
 
 export type EditorChoice = "auto" | "zed" | "cursor" | "code" | "finder";
+export type PanelMode = "subpanel" | "hybrid" | "legacy";
 
 export interface AppSettings {
   editor: EditorChoice;
@@ -202,7 +221,7 @@ export interface AppSettings {
   /** Key that sends from the input box */
   send_key: "enter" | "cmd_enter";
   /** UI language (auto follows macOS) */
-  language: "auto" | "ja" | "en" | "zh";
+  language: "auto" | "ja" | "en" | "zh" | "es" | "pt" | "fr";
   /** Sidebar density */
   sidebar_density: "comfortable" | "compact";
   /** Notify when a turn finishes in a session you are not looking at */
@@ -236,6 +255,8 @@ export interface AppSettings {
   max_parallel?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */
   resume_after_limit?: boolean;
+  /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */
+  panel_mode?: PanelMode;
 }
 
 /** Settings → Info (src-tauri app_info) */

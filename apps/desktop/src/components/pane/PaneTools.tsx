@@ -5,7 +5,7 @@ import { useT, type MessageKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { backgroundShells, currentPlan, touchedFiles, type BackgroundShell, type ShellState } from "@/state/paneData";
 import { localUrls } from "@/lib/urls";
-import { filesPaneOf, leavesShowing, useStore } from "@/state/store";
+import { filesPaneOf, leavesShowing, panelModeOf, useStore } from "@/state/store";
 import { isBackgroundTaskOutcome } from "@/state/transcript";
 import { Spinner } from "../icons";
 
@@ -52,7 +52,7 @@ export const relative = (path: string, base: string | null) => (base && path.sta
 function FilesButton({ scope, count, onClose }: { scope: string; count: number; onClose: () => void }) {
   const t = useT();
 
-  const open = useStore((s) => leavesShowing(s, filesPaneOf(scope)));
+  const open = useStore((s) => (panelModeOf(s.settings) !== "legacy" && s.sidePanels[scope]?.tab === "files") || leavesShowing(s, filesPaneOf(scope)));
   return (
     <button
       type="button"
@@ -71,7 +71,7 @@ function FilesButton({ scope, count, onClose }: { scope: string; count: number; 
   );
 }
 
-type BackgroundRow = Pick<BackgroundShell, "id" | "command" | "output"> & { state: ShellState | "paused"; monitor?: boolean };
+export type BackgroundRow = Pick<BackgroundShell, "id" | "command" | "output"> & { state: ShellState | "paused"; monitor?: boolean };
 
 const SHELL: Record<BackgroundRow["state"], { label: MessageKey; Icon: typeof Check; className: string; spin?: boolean }> = {
   running: { label: "pane.shellRunning", Icon: Spinner, className: "text-working" },
@@ -82,7 +82,7 @@ const SHELL: Record<BackgroundRow["state"], { label: MessageKey; Icon: typeof Ch
   unknown: { label: "pane.shellUnknown", Icon: CircleHelp, className: "text-muted-foreground" },
 };
 
-function ShellRow({ s, anchor, onClose }: { s: BackgroundRow; anchor: string; onClose: () => void }) {
+function ShellRow({ s, anchor, onClose }: { s: BackgroundRow; anchor: string; onClose?: () => void }) {
   const t = useT();
   const st = SHELL[s.state];
   const last = s.output.trim().split("\n").slice(-3).join("\n");
@@ -113,7 +113,7 @@ function ShellRow({ s, anchor, onClose }: { s: BackgroundRow; anchor: string; on
           <button
             type="button"
             onClick={() => {
-              onClose();
+              onClose?.();
               useStore.getState().openPreview(url, anchor);
             }}
             className="ml-auto flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -133,14 +133,12 @@ const PLAN_ICON: Record<string, { Icon: typeof Check; className: string; spin?: 
   pending: { Icon: Circle, className: "text-muted-foreground" },
 };
 
-export function PaneTools({ scope, alive, onClose }: { scope: string; alive: boolean; onClose: () => void }) {
-  const t = useT();
-  const [section, setSection] = useState<"plan" | "shells" | null>(null);
+export function useSessionToolsData(scope: string, alive: boolean) {
   const toolsKey = useStore((s) => {
     const v = s.sessions[scope];
     return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
   });
-  const { files, rows, plan } = useMemo(() => {
+  return useMemo(() => {
     void toolsKey;
     const transcript = useStore.getState().sessions[scope]?.transcript;
     const items = transcript?.items ?? [];
@@ -170,10 +168,46 @@ export function PaneTools({ scope, alive, onClose }: { scope: string; alive: boo
         .filter((shell) => !toolCallIds.has(shell.toolCallId) && (!shell.id || !taskIds.has(shell.id)))
         .map((shell) => ({ key: `shell:${shell.toolCallId}`, value: shell })),
     ];
-    return { files, rows, plan };
+    const running = rows.filter(({ value }) => value.state === "running").length;
+    const done = plan.filter((e) => e.status === "completed").length;
+    return { files, rows, plan, running, done };
   }, [scope, toolsKey, alive]);
-  const running = rows.filter(({ value }) => value.state === "running").length;
-  const done = plan.filter((e) => e.status === "completed").length;
+}
+
+export function PlanList({ plan }: { plan: ReturnType<typeof currentPlan> }) {
+  const t = useT();
+  if (plan.length === 0) return <Empty>{t("pane.planEmpty")}</Empty>;
+  return (
+    <>
+      {plan.map((e, i) => {
+        const p = PLAN_ICON[e.status] ?? PLAN_ICON.pending;
+        return (
+          <div key={i} className="flex items-start gap-2 px-1.5 py-1">
+            <p.Icon className={cn("mt-0.5 size-3.5 shrink-0", p.className, p.spin && "animate-spin")} aria-hidden />
+            <span className={cn("text-sm leading-snug", e.status === "completed" && "text-muted-foreground line-through")}>{e.content}</span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function BackgroundShellList({ rows, anchor, onClose }: { rows: { key: string; value: BackgroundRow }[]; anchor: string; onClose?: () => void }) {
+  const t = useT();
+  if (rows.length === 0) return <Empty>{t("pane.shellsEmpty")}</Empty>;
+  return (
+    <>
+      {rows.map(({ key, value }) => (
+        <ShellRow key={key} s={value} anchor={anchor} onClose={onClose} />
+      ))}
+    </>
+  );
+}
+
+export function PaneTools({ scope, alive, onClose }: { scope: string; alive: boolean; onClose: () => void }) {
+  const t = useT();
+  const [section, setSection] = useState<"plan" | "shells" | null>(null);
+  const { files, rows, plan, running, done } = useSessionToolsData(scope, alive);
 
   return (
     <>
@@ -185,16 +219,7 @@ export function PaneTools({ scope, alive, onClose }: { scope: string; alive: boo
         open={section === "plan"}
         onToggle={() => setSection((current) => (current === "plan" ? null : "plan"))}
       >
-        {plan.length === 0 && <Empty>{t("pane.planEmpty")}</Empty>}
-        {plan.map((e, i) => {
-          const p = PLAN_ICON[e.status] ?? PLAN_ICON.pending;
-          return (
-            <div key={i} className="flex items-start gap-2 px-1.5 py-1">
-              <p.Icon className={cn("mt-0.5 size-3.5 shrink-0", p.className, p.spin && "animate-spin")} aria-hidden />
-              <span className={cn("text-sm leading-snug", e.status === "completed" && "text-muted-foreground line-through")}>{e.content}</span>
-            </div>
-          );
-        })}
+        <PlanList plan={plan} />
       </ToolSection>
       <ToolSection
         label={t("pane.shells")}
@@ -204,10 +229,7 @@ export function PaneTools({ scope, alive, onClose }: { scope: string; alive: boo
         open={section === "shells"}
         onToggle={() => setSection((current) => (current === "shells" ? null : "shells"))}
       >
-        {rows.length === 0 && <Empty>{t("pane.shellsEmpty")}</Empty>}
-        {rows.map(({ key, value }) => (
-          <ShellRow key={key} s={value} anchor={`${scope}:shells`} onClose={onClose} />
-        ))}
+        <BackgroundShellList rows={rows} anchor={`${scope}:shells`} onClose={onClose} />
       </ToolSection>
       <FilesButton scope={scope} count={files.length} onClose={onClose} />
     </>

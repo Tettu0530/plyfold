@@ -131,8 +131,16 @@ pub fn history(dir: &Path) -> Result<History, WorktreeError> {
 
 pub fn checkout(dir: &Path, target: Checkout) -> Result<(), WorktreeError> {
     let switch = ["switch", "--no-guess", "--no-overwrite-ignore", "--no-recurse-submodules"];
-    let invalid =
-        || WorktreeError::Op(plyfold_i18n::tr!("ブランチ名またはコミット ID が無効です", "Invalid branch name or commit ID", "分支名称或提交 ID 无效"));
+    let invalid = || {
+        WorktreeError::Op(plyfold_i18n::tr!(
+            "ブランチ名またはコミット ID が無効です",
+            "Invalid branch name or commit ID",
+            "分支名称或提交 ID 无效",
+            "Nombre de rama o ID de commit no válido",
+            "Nome da branch ou ID do commit inválido",
+            "Nom de branche ou ID de commit non valide"
+        ))
+    };
     let mut args = switch.to_vec();
     let remote_ref;
     match &target {
