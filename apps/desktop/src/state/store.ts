@@ -33,10 +33,14 @@ import {
   addShell,
   applyUpdate,
   beginTurn,
+  cancelPendingQuestions,
   emptyTranscript,
   endTurn,
   fromHistory,
   isBackgroundTaskOutcome,
+  reconcilePendingForms,
+  recordFormRequested,
+  recordFormResolved,
   type PendingPermission,
   type Transcript,
   updateShell,
@@ -67,6 +71,8 @@ export const isListedRecord = (r: SessionRecord) => !r.side_of && !r.trashed_at;
 export const isTrashedRecord = (r: SessionRecord) => !r.side_of && !!r.trashed_at;
 export const isListed = (v: SessionView) => isListedRecord(v.record);
 export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
+/** Waiting on a user question form (rather than a tool permission prompt) */
+export const isAsking = (v?: Pick<SessionView, "forms" | "permissions"> | null) => !!v && v.forms.length > 0 && v.permissions.length === 0;
 
 /** The find bar of one session. `active` indexes findMatches; `token` changes when the view should scroll to it */
 export interface ConversationFind {
@@ -150,6 +156,11 @@ export const isFiles = (id: string | null | undefined): id is string => !!id && 
 export const filesSessionOf = (id: string) => id.slice("files:".length);
 export const filesPaneOf = (sessionId: string) => `files:${sessionId}`;
 
+/** A pane viewing a single local file opened from a `file://` link ("file:<path>") */
+export const isFile = (id: string | null | undefined): id is string => !!id && id.startsWith("file:");
+export const filePathOf = (id: string) => id.slice("file:".length);
+export const filePaneOf = (path: string) => `file:${path}`;
+
 export const isTerminal = (id: string | null | undefined): id is string => !!id && id.startsWith("terminal:");
 /** The terminal that is in no session's folder: it opens in the home folder (the id after "terminal:") */
 export const HOME_TERMINAL = "~";
@@ -157,6 +168,16 @@ export const HOME_TERMINAL = "~";
 export const terminalPaneOf = (sessionId: string, n = 1) => `terminal:${sessionId}#${n}`;
 export const terminalSessionOf = (id: string) => id.slice("terminal:".length).replace(/#\d+$/, "");
 export const terminalNumberOf = (id: string) => Number(/#(\d+)$/.exec(id)?.[1] ?? 1);
+
+export interface FilePage {
+  path: string;
+  /** 1-based starting line number from `#L10` */
+  line?: number;
+  /** 1-based inclusive ending line number from `#L10-L20` */
+  endLine?: number;
+  /** Incremented on each navigation so re-clicking a link re-scrolls to the target line */
+  navSeq: number;
+}
 
 export interface PreviewPage {
   url: string;
@@ -422,7 +443,7 @@ export function restoreLayout(saved: unknown, exists: (id: string) => boolean): 
 }
 
 function restorableTab(id: string) {
-  return !isDraft(id) && !isPreview(id) && !isArtifact(id) && !isGit(id) && !isDiff(id) && !isFiles(id) && !isTerminal(id) && !isCompare(id);
+  return !isDraft(id) && !isPreview(id) && !isArtifact(id) && !isGit(id) && !isDiff(id) && !isFiles(id) && !isFile(id) && !isTerminal(id) && !isCompare(id);
 }
 
 function readLayout(): unknown {
@@ -442,6 +463,7 @@ interface State extends PaneTabs {
   drafts: Record<string, Draft>;
   previews: Record<string, PreviewPage>;
   artifacts: Record<string, ArtifactPage>;
+  filePages: Record<string, FilePage>;
   /** The session that judged a comparison, by run group (kept on this machine, so the answer is found again) */
   verdicts: Record<string, string>;
   setVerdict: (group: string, session: string) => void;
@@ -503,6 +525,8 @@ interface State extends PaneTabs {
   openDiff: (id: string, scope?: "working" | "session" | "git") => void;
   /** The files the session read or edited, as a pane beside it */
   openFiles: (id: string) => void;
+  /** Open a local file (e.g. from a `file://` link) in a viewer pane, optionally jumping to a line range */
+  openFile: (path: string, line?: number, endLine?: number) => void;
   /** Opens the session's terminal beside its pane. */
   openTerminal: (id: string, anchor?: string) => void;
   /** The comparison a session belongs to, as a pane beside it (it grows out of that session's compare button) */
@@ -775,6 +799,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       if (e.status === "closed" || e.status === "error") {
         next.permissions = [];
         next.forms = [];
+        next.transcript = cancelPendingQuestions(v.transcript);
       }
       break;
     case "update": {
@@ -791,9 +816,16 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       break;
     case "form_requested":
       next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema }];
+      next.transcript = recordFormRequested(v.transcript, {
+        id: e.form_id,
+        toolCallId: e.tool_call_id ?? null,
+        message: e.message,
+        schema: e.schema,
+      });
       break;
     case "form_resolved":
       next.forms = v.forms.filter((form) => form.id !== e.form_id);
+      next.transcript = recordFormResolved(v.transcript, e.form_id, e.outcome);
       break;
     case "turn_ended":
       next.transcript = endTurn(v.transcript, v.info?.last_turn ?? null, e.stop_reason, e.error);
@@ -859,6 +891,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     drafts: {},
     previews: {},
     artifacts: {},
+    filePages: {},
     verdicts: readComparisonSessions(VERDICTS_KEY),
     comparisonSummaries: readComparisonSessions(SUMMARIES_KEY),
     setComparisonSummary: (group, summary) =>
@@ -1322,6 +1355,29 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const beside = paneOf(s, id) ?? s.focusedPane;
       const slot = get().splitPane(beside, "right", null);
       void get().openInPane(pane, slot, `${id}:files`);
+    },
+
+    openFile: (path, line, endLine) => {
+      const s = get();
+      const id = filePaneOf(path);
+      const prev = s.filePages[id];
+      const page: FilePage = { path, line, endLine, navSeq: (prev?.navSeq ?? 0) + 1 };
+      set({ filePages: { ...s.filePages, [id]: page } });
+      const existing = paneOf(s, id);
+      if (existing !== undefined) {
+        get().selectTab(id, existing);
+        return;
+      }
+      // Reuse a slot that already holds a file viewer or touched-files tab so clicking multiple links adds tabs cleanly
+      const sibling = openTabs(s).find((tab) => isFile(tab) || isFiles(tab));
+      const siblingSlot = sibling ? paneOf(s, sibling) : undefined;
+      if (siblingSlot !== undefined) {
+        void get().openInPane(id, siblingSlot);
+        return;
+      }
+      const empty = leaves(s.layout).find((slot) => !s.panes[slot] && tabsAt(s, slot).length === 0);
+      const slot = empty !== undefined ? empty : get().splitPane(s.focusedPane, "right", null);
+      void get().openInPane(id, slot);
     },
 
     openTerminal: (id, anchor) => {
@@ -2142,7 +2198,7 @@ async function readSession(id: string) {
     const commands = commandsFromHistory(events);
     useStore.setState((st) => {
       if (!st.sessions[id]) return st;
-      const transcript = fromHistory(events);
+      let transcript = fromHistory(events);
       // Live updates can arrive while the log is loading. Keep the latest state of those tasks.
       const live = st.sessions[id].transcript;
       const liveIds = new Set(live.backgroundTasks.map((task) => task.id));
@@ -2157,6 +2213,7 @@ async function readSession(id: string) {
         });
         transcript.items.push(...liveResults.values());
       }
+      transcript = reconcilePendingForms(transcript, st.sessions[id].forms);
       const sessions = { ...st.sessions, [id]: { ...st.sessions[id], transcript, historyLoaded: true, commands } };
       // New sessions with this profile can offer the same commands (when the profile's options are already remembered)
       const profile = st.sessions[id].record.profile;
@@ -2256,12 +2313,14 @@ function withoutTabResources(s: State, ids: readonly string[]) {
   const drafts = { ...s.drafts };
   const previews = { ...s.previews };
   const artifacts = { ...s.artifacts };
+  const filePages = { ...s.filePages };
   for (const id of ids) {
     if (isDraft(id)) delete drafts[id];
     if (isPreview(id)) delete previews[id];
     if (isArtifact(id)) delete artifacts[id];
+    if (isFile(id)) delete filePages[id];
   }
-  return { drafts, previews, artifacts };
+  return { drafts, previews, artifacts, filePages };
 }
 
 function markTabRead(s: State, id: string) {

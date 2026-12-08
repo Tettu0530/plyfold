@@ -49,6 +49,7 @@ function searchedText(item: TranscriptItem): string | null {
   if (item.kind === "user" || item.kind === "session_received") return item.text || null;
   if (item.kind === "agent") return item.text ? normalizeMath(item.text) : null;
   if (item.kind === "tool") return item.command;
+  if (item.kind === "question") return item.question || null;
   return null;
 }
 

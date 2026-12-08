@@ -6,6 +6,7 @@ import opencodeLogo from "@/assets/opencode.svg";
 import {
   Check,
   Circle,
+  CircleQuestionMark,
   CircleX,
   FilePen,
   Hand,
@@ -163,18 +164,20 @@ export const STATUS: Record<SessionStatus, StatusMeta> = {
   closed: statusMeta("status.closed", { Icon: PowerOff, color: "text-muted-foreground" }),
 };
 
-/** A conversation is answering rather than working (the same state, said the way a chat would) */
-export function statusLabelKey(status: SessionStatus, chat?: boolean): MessageKey {
+/** A conversation is answering rather than working, and a form prompt is waiting for an answer rather than a permission */
+export function statusLabelKey(status: SessionStatus, chat?: boolean, asking?: boolean): MessageKey {
+  if (status === "awaiting_permission" && asking) return "status.awaitingAnswer";
   return chat && status === "working" ? "status.answering" : STATUS[status].labelKey;
 }
 
-export function StatusIcon({ status, chat, className }: { status: SessionStatus; chat?: boolean; className?: string }) {
+export function StatusIcon({ status, chat, asking, className }: { status: SessionStatus; chat?: boolean; asking?: boolean; className?: string }) {
   const t = useT();
   const m = STATUS[status];
+  const Icon = status === "awaiting_permission" && asking ? CircleQuestionMark : m.Icon;
   return (
-    <m.Icon
+    <Icon
       role="img"
-      aria-label={t(statusLabelKey(status, chat))}
+      aria-label={t(statusLabelKey(status, chat, asking))}
       strokeWidth={2.25}
       className={cn("size-3.5 shrink-0", m.color, m.spin && "animate-spin [animation-duration:1.1s]", className)}
     />

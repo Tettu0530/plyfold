@@ -28,6 +28,12 @@ export const transcript: Record<keyof typeof source, string> = {
   exitCode: "退出码",
   toolFailed: "失败",
   toolDone: "完成",
+  questionPending: "等待回答",
+  questionAnswered: "已回答",
+  questionSkipped: "已跳过",
+  questionCancelled: "已取消",
+  questionWithdrawn: "已撤回",
+  questionNoAnswer: "未回答",
   // {n} is replaced by a number component (numbers render monospaced)
   showMore: "显示其余 {n} 行",
   noResult: "还没有结果",

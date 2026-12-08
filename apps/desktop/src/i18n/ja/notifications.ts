@@ -1,6 +1,7 @@
 // Notifications.tsx (bell notification panel)
 export const notifications = {
   awaitingPermission: "権限確認待ち",
+  awaitingAnswer: "質問への回答待ち",
   stalled: "無応答",
   stoppedWithError: "エラーで止まりました",
   turnEndedWithError: "ターンがエラーで終わりました",

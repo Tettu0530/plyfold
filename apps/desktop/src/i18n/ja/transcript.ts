@@ -26,6 +26,12 @@ export const transcript = {
   exitCode: "終了コード",
   toolFailed: "失敗",
   toolDone: "完了",
+  questionPending: "回答待ち",
+  questionAnswered: "回答済み",
+  questionSkipped: "スキップ",
+  questionCancelled: "キャンセル",
+  questionWithdrawn: "取り下げ",
+  questionNoAnswer: "未回答",
   // {n} is replaced by a number component (numbers render monospaced). {count} selects the plural form
   showMore: "残り {n} 行を表示",
   noResult: "結果なし",

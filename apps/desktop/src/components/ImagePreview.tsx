@@ -85,7 +85,8 @@ function closeImagePreview() {
 
 const MAX_IMAGE_CACHE = 32;
 const loaded = new Map<string, Promise<string | null>>();
-function loadImage(path: string): Promise<string | null> {
+function loadImage(path: string, fresh = false): Promise<string | null> {
+  if (fresh) loaded.delete(path);
   const existing = loaded.get(path);
   if (existing) {
     loaded.delete(path);
@@ -105,16 +106,19 @@ function loadImage(path: string): Promise<string | null> {
 }
 
 /** An image file's data URL: undefined while loading, null when it cannot be read (or outside the app) */
-export function useFileImage(path: string | null): string | null | undefined {
+export function useFileImage(path: string | null, refreshKey = 0): string | null | undefined {
   const [src, setSrc] = useState<{ path: string; src: string | null } | null>(null);
+  const loadedKey = useRef<{ path: string; key: number } | null>(null);
   useEffect(() => {
     if (!path) return;
     let alive = true;
-    void loadImage(path).then((s) => alive && setSrc({ path, src: s }));
+    const isRefresh = loadedKey.current?.path === path && loadedKey.current.key !== refreshKey;
+    loadedKey.current = { path, key: refreshKey };
+    void loadImage(path, isRefresh).then((s) => alive && setSrc((prev) => (prev?.path === path && prev.src === s ? prev : { path, src: s })));
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [path, refreshKey]);
   if (!path) return null;
   return src?.path === path ? src.src : undefined;
 }

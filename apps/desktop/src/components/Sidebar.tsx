@@ -5,7 +5,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, openTabs, isListedRecord, isTrashedRecord } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, openTabs, isAsking, isListedRecord, isTrashedRecord } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { SessionRecord } from "@/lib/types";
 import { Keys } from "./Keys";
@@ -201,6 +201,7 @@ type RowProps = {
  */
 function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focusedTab, open, unread, repoNames, renameSession, openInPane }: RowProps) {
   const t = useT();
+  const asking = useStore((s) => isAsking(s.sessions[r.id]));
   const st = STATUS[r.status];
   const quiet = r.status === "idle" || r.status === "closed" || r.status === "starting";
   const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
@@ -264,9 +265,9 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
             />
           )}
           <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
-            <StatusIcon status={r.status} chat={r.chat} className="size-3" />
+            <StatusIcon status={r.status} chat={r.chat} asking={asking} className="size-3" />
             {/* The word only while something is going on; a quiet session shows just its icon (compact never shows it) */}
-            {!compact && !quiet && t(statusLabelKey(r.status, r.chat))}
+            {!compact && !quiet && t(statusLabelKey(r.status, r.chat, asking))}
           </span>
         </span>
         {!compact && (

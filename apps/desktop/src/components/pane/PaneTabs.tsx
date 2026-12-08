@@ -5,16 +5,21 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
+import { fileNameOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { tabsAt } from "@/state/paneTabs";
 import {
   COMPARISON_HISTORY_PANE,
   HOME_TERMINAL,
+  filePathOf,
+  filesSessionOf,
   isArtifact,
+  isAsking,
   isCompare,
   isDraft,
   isDiff,
   isSessionDiff,
+  isFile,
   isFiles,
   isGit,
   isPreview,
@@ -39,18 +44,28 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   const t = useT();
   const record = useStore((s) => s.sessions[id]?.record);
   const previewUrl = useStore((s) => s.previews[id]?.url);
+  const filesSession = useStore((s) => (isFiles(id) ? s.records[filesSessionOf(id)]?.title : undefined));
   const terminalScope = useStore((s) => {
     if (!isTerminal(id)) return undefined;
     const session = terminalSessionOf(id);
     return session === HOME_TERMINAL ? "~" : s.sessions[session]?.record.title;
   });
-  const attention = useStore((s) => {
-    const needsResponse = (session: string) => {
+  const asking = useStore((s) => isAsking(s.sessions[id]));
+  const attention = useStore((s): "permission" | "question" | null => {
+    const kind = (session: string): "permission" | "question" | null => {
       const v = s.sessions[session];
-      return !!v && (v.permissions.length > 0 || v.forms.length > 0 || v.record.status === "awaiting_permission");
+      if (!v) return null;
+      if (v.permissions.length > 0) return "permission";
+      if (v.forms.length > 0) return "question";
+      if (v.record.status === "awaiting_permission") return "permission";
+      return null;
     };
+    const main = kind(id);
+    if (main === "permission") return "permission";
     const side = s.sideChats[id]?.id;
-    return needsResponse(id) || (!!side && needsResponse(side));
+    const sideKind = side ? kind(side) : null;
+    if (sideKind === "permission") return "permission";
+    return main ?? sideKind;
   });
   const unread = useStore((s) => !!s.unread[id]);
   const draftAgent = useStore((s) => {
@@ -83,21 +98,27 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
             : isDiff(id)
               ? t(isSessionDiff(id) ? "diff.sessionChanges" : "diff.diffTab")
               : isFiles(id)
-                ? t("pane.files")
-                : isTerminal(id)
-                  ? t("pane.terminalTab", { n: terminalNumberOf(id) })
-                  : id === COMPARISON_HISTORY_PANE
-                    ? t("compare.history")
-                    : isCompare(id)
-                      ? t("compare.title")
-                      : id);
+                ? filesSession
+                  ? t("pane.filesTab", { title: filesSession })
+                  : t("pane.files")
+                : isFile(id)
+                  ? fileNameOf(filePathOf(id))
+                  : isTerminal(id)
+                    ? t("pane.terminalTab", { n: terminalNumberOf(id) })
+                    : id === COMPARISON_HISTORY_PANE
+                      ? t("compare.history")
+                      : isCompare(id)
+                        ? t("compare.title")
+                        : id);
 
-  const tabLabel = attention ? t("pane.tabAttention", { title }) : title;
+  const tabLabel = attention === "question" ? t("pane.tabQuestion", { title }) : attention ? t("pane.tabAttention", { title }) : title;
   const profile = record && agentName(record.agent);
   const detail =
     record && profile
-      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(record.status, record.chat))}`
-      : terminalScope;
+      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(record.status, record.chat, asking))}`
+      : isFile(id)
+        ? filePathOf(id)
+        : terminalScope;
 
   useEffect(() => {
     const tab = selectedTab.current?.closest("[data-tab-item]");
@@ -174,7 +195,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
               className="pane-tab-label max-w-40 cursor-grab"
             >
               {agent && <ProviderLogo agent={agent} className="size-3.5 shrink-0" />}
-              {record && record.status !== "idle" && record.status !== "closed" && <StatusIcon status={record.status} chat={record.chat} />}
+              {record && record.status !== "idle" && record.status !== "closed" && <StatusIcon status={record.status} chat={record.chat} asking={asking} />}
               <span className="truncate">{title}</span>
               {(attention || unread) && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", attention ? "bg-permission" : "bg-foreground")} />}
             </button>

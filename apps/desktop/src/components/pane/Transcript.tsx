@@ -38,7 +38,7 @@ import { SentAttachments } from "./Attachments";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
-import { BackgroundTaskCall, ToolCalls } from "./ToolCall";
+import { BackgroundTaskCall, QuestionCall, ToolCalls } from "./ToolCall";
 import { isListed, useStore } from "@/state/store";
 import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
@@ -851,6 +851,16 @@ const Segment = memo(
                 return <Notice key={b.itemIndex} item={b} />;
               case "background_result":
                 return <BackgroundTaskCall key={b.itemIndex} result={b} />;
+              case "question":
+                return (
+                  <QuestionCall
+                    key={b.itemIndex}
+                    item={b}
+                    itemIndex={b.itemIndex}
+                    query={finding ? find.query : undefined}
+                    active={finding ? occurrenceIn(b.itemIndex) : null}
+                  />
+                );
             }
           })}
       </div>

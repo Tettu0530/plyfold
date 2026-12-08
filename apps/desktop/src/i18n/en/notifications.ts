@@ -3,6 +3,7 @@ import type { notifications as source } from "../ja/notifications";
 
 export const notifications: Record<keyof typeof source, string> = {
   awaitingPermission: "Waiting for permission",
+  awaitingAnswer: "Waiting for answer",
   stalled: "Stalled",
   stoppedWithError: "Stopped with an error",
   turnEndedWithError: "Turn ended with an error",

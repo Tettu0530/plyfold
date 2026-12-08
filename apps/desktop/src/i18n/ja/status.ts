@@ -4,6 +4,7 @@ export const status = {
   working: "実行中",
   answering: "回答中",
   awaitingPermission: "確認待ち",
+  awaitingAnswer: "回答待ち",
   stalled: "無応答",
   error: "エラー",
   idle: "待機",

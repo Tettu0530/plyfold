@@ -4,10 +4,10 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { isArtifact, isCompare, isDraft, isFiles, isDiff, isGit, isListed, isPreview, useStore } from "@/state/store";
+import { isArtifact, isCompare, isDraft, isFile, isFiles, isDiff, isGit, isListed, isPreview, useStore } from "@/state/store";
 import { ArtifactPane } from "./ArtifactPane";
 import { ComparePane } from "./ComparePane";
-import { FilesPane } from "./FilesPane";
+import { FilePane, FilesPane } from "./FilesPane";
 import { DraftPane } from "./DraftPane";
 import { PreviewPane } from "./PreviewPane";
 import { GitPane } from "./GitPane";
@@ -79,6 +79,7 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
   if (isArtifact(id)) return <ArtifactPane index={index} id={id} />;
   if (isGit(id) || isDiff(id)) return <GitPane index={index} id={id} />;
   if (isFiles(id)) return <FilesPane index={index} id={id} />;
+  if (isFile(id)) return <FilePane index={index} id={id} />;
   if (isCompare(id)) return <ComparePane index={index} id={id} />;
   return <SessionPane index={index} id={id} />;
 }
@@ -158,9 +159,11 @@ function SessionPane({ index, id }: { index: number; id: string }) {
                 ? t("pane.placeholderRestart")
                 : view.permissions.length
                   ? t("pane.placeholderPermission")
-                  : view.transcript.inTurn
-                    ? t("pane.placeholderWorking")
-                    : t("pane.placeholder")
+                  : view.forms.length
+                    ? t("pane.placeholderQuestion")
+                    : view.transcript.inTurn
+                      ? t("pane.placeholderWorking")
+                      : t("pane.placeholder")
             }
             onSend={(text, attachments) => submitPrompt(id, text, attachments)}
             sessionRecipients={recipients}

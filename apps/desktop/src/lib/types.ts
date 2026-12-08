@@ -138,6 +138,7 @@ export interface FormField {
 
 export type FormValue = string | string[] | number | boolean;
 export type FormAnswer = { action: "accept"; content: Record<string, FormValue> } | { action: "decline" };
+export type FormOutcome = FormAnswer | { action: "cancel" } | { action: "withdrawn" };
 
 export type EngineEvent =
   | { type: "session_created"; session: SessionRecord }
@@ -152,8 +153,8 @@ export type EngineEvent =
       options: PermissionChoice[];
     }
   | { type: "permission_resolved"; session_id: string; permission_id: string; option_id: string | null }
-  | { type: "form_requested"; session_id: string; form_id: string; message: string; schema: AgentForm["schema"] }
-  | { type: "form_resolved"; session_id: string; form_id: string }
+  | { type: "form_requested"; session_id: string; form_id: string; tool_call_id?: string | null; message: string; schema: AgentForm["schema"] }
+  | { type: "form_resolved"; session_id: string; form_id: string; outcome?: FormOutcome }
   | { type: "turn_ended"; session_id: string; stop_reason: string | null; error: string | null; limited?: boolean }
   | { type: "notice"; session_id: string; message: string; level?: NoticeLevel }
   | { type: "info"; session_id: string; info: SessionInfo }

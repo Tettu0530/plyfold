@@ -26,7 +26,7 @@ pub mod attach;
 pub mod check;
 pub mod compare_summary;
 pub use attach::Attachment;
-pub use elicitation::FormAnswer;
+pub use elicitation::{FormAnswer, FormOutcome};
 mod daily_limits;
 mod elicitation;
 pub mod info;
@@ -214,12 +214,15 @@ pub enum EngineEvent {
     FormRequested {
         session_id: String,
         form_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
         message: String,
         schema: Value,
     },
     FormResolved {
         session_id: String,
         form_id: String,
+        outcome: FormOutcome,
     },
     TurnEnded {
         session_id: String,

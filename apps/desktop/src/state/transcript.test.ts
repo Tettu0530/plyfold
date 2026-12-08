@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventRecord } from "@/lib/types";
-import { addShell, applyUpdate, beginTurn, emptyTranscript, endTurn, fromHistory, INTERRUPTED, updateShell } from "./transcript";
+import {
+  addShell,
+  applyUpdate,
+  beginTurn,
+  emptyTranscript,
+  endTurn,
+  fromHistory,
+  INTERRUPTED,
+  recordFormRequested,
+  recordFormResolved,
+  updateShell,
+} from "./transcript";
 
 const chunk = (sessionUpdate: string, text: string) => ({ sessionUpdate, content: { type: "text", text } });
 
@@ -362,5 +373,148 @@ describe("transcript", () => {
       { run: 2, command: "pwd", output: "", status: "running", code: null },
     ]);
     expect(t.inTurn).toBe(true);
+  });
+
+  it("records live form questions and resolves choice titles, declines, and cancellations", () => {
+    const schema = {
+      properties: {
+        target: {
+          type: "string",
+          title: "Target",
+          oneOf: [
+            { const: "staging", title: "Staging" },
+            { const: "prod", title: "Production" },
+          ],
+        },
+        checks: {
+          type: "array",
+          title: "Checks",
+          items: {
+            anyOf: [
+              { const: "tests", title: "Tests" },
+              { const: "lint", title: "Lint" },
+            ],
+          },
+        },
+        notify: { type: "boolean", title: "Notify" },
+      },
+    };
+    let t = beginTurn(emptyTranscript(), "deploy");
+    t = recordFormRequested(t, { id: "form-1", message: "Choose a deployment target", schema });
+    expect(t.items[1]).toMatchObject({ kind: "question", id: "form-1", question: "Choose a deployment target", status: "pending" });
+    t = recordFormResolved(t, "form-1", { action: "accept", content: { target: "staging", checks: ["tests", "lint"], notify: true } });
+    expect(t.items[1]).toMatchObject({
+      kind: "question",
+      status: "answered",
+      entries: [
+        { key: "target", label: "Target", answer: "Staging" },
+        { key: "checks", label: "Checks", answer: "Tests, Lint" },
+        { key: "notify", label: "Notify", booleanAnswer: true },
+      ],
+    });
+    t = recordFormRequested(t, { id: "form-2", message: "Optional follow-up", schema: { properties: { note: { type: "string", title: "Note" } } } });
+    t = recordFormResolved(t, "form-2", { action: "decline" });
+    expect(t.items[2]).toMatchObject({ kind: "question", status: "declined" });
+    t = recordFormRequested(t, { id: "form-3", message: "Pending when turn ends", schema: { properties: {} } });
+    t = endTurn(t, null, "cancelled", null);
+    expect(t.items[3]).toMatchObject({ kind: "question", status: "cancelled" });
+  });
+
+  it("rebuilds ACP elicitation and Antigravity fixed-choice questions from history", () => {
+    const ev = (id: number, kind: EventRecord["kind"], payload: unknown): EventRecord => ({
+      id,
+      session_id: "s",
+      ts: id * 100,
+      kind,
+      payload: JSON.stringify(payload),
+    });
+    const t = fromHistory([
+      ev(1, "frame_out", { id: 1, method: "session/prompt", params: { prompt: [{ type: "text", text: "build" }] } }),
+      ev(2, "frame_in", {
+        id: 10,
+        method: "elicitation/create",
+        params: {
+          mode: "form",
+          message: "Choose a deployment target",
+          requestedSchema: {
+            properties: {
+              target: { type: "string", title: "Target", oneOf: [{ const: "staging", title: "Staging" }] },
+            },
+          },
+        },
+      }),
+      ev(3, "frame_out", { id: 10, result: { action: "accept", content: { target: "staging" } } }),
+      ev(4, "frame_in", {
+        id: 11,
+        method: "elicitation/create",
+        params: { mode: "form", message: "Withdrawn question", requestedSchema: { properties: {} } },
+      }),
+      ev(5, "frame_in", { method: "$/cancel_request", params: { requestId: 11 } }),
+      // Antigravity fixed-choice question that also had a matching tool_call is deduplicated into one question item
+      ev(6, "frame_in", {
+        method: "session/update",
+        params: {
+          update: { sessionUpdate: "tool_call", toolCallId: "interaction_a1b2c3d4", title: "Choose a build target", kind: "other", status: "pending" },
+        },
+      }),
+      ev(7, "frame_in", {
+        id: 12,
+        method: "session/request_permission",
+        params: {
+          toolCall: { toolCallId: "interaction_a1b2c3d4", title: "Choose a build target", status: "pending", rawInput: {} },
+          options: [
+            { optionId: "1", name: "Build docs", kind: "allow_once" },
+            { optionId: "2", name: "Build desktop", kind: "allow_once" },
+          ],
+        },
+      }),
+      ev(8, "frame_out", { id: 12, result: { outcome: { outcome: "selected", optionId: "2" } } }),
+      ev(9, "frame_in", { id: 1, result: { stopReason: "end_turn" } }),
+    ]);
+    const questions = t.items.filter((i) => i.kind === "question");
+    expect(questions).toHaveLength(3);
+    expect(t.items.filter((i) => i.kind === "tool")).toHaveLength(0);
+    expect(questions[0]).toMatchObject({ question: "Choose a deployment target", status: "answered", entries: [{ label: "Target", answer: "Staging" }] });
+    expect(questions[1]).toMatchObject({ question: "Withdrawn question", status: "withdrawn" });
+    expect(questions[2]).toMatchObject({
+      toolCallId: "interaction_a1b2c3d4",
+      question: "Choose a build target",
+      status: "answered",
+      entries: [{ key: "choice", answer: "Build desktop" }],
+    });
+  });
+
+  it("extracts AskUserQuestion and ask_question tool calls as independent question items", () => {
+    let t = applyUpdate(emptyTranscript(), {
+      sessionUpdate: "tool_call",
+      toolCallId: "q1",
+      title: "AskUserQuestion",
+      kind: "other",
+      status: "in_progress",
+      _meta: { claudeCode: { toolName: "AskUserQuestion" } },
+      rawInput: {
+        questions: [
+          { question: "Which style?", header: "Style", options: [{ label: "Collapsed" }, { label: "Expanded" }] },
+          { question: "Keep composer form?", options: [{ label: "Yes" }, { label: "No" }] },
+        ],
+      },
+    });
+    t = applyUpdate(t, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "q1",
+      status: "completed",
+      rawOutput: "A1: Collapsed\nA2: Yes",
+    });
+    expect(t.items).toHaveLength(1);
+    expect(t.items[0]).toMatchObject({
+      kind: "question",
+      toolCallId: "q1",
+      question: "Which style?",
+      status: "answered",
+      entries: [
+        { label: "Which style?", answer: "Collapsed" },
+        { label: "Keep composer form?", answer: "Yes" },
+      ],
+    });
   });
 });

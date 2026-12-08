@@ -276,7 +276,13 @@ async fn form_questions_can_be_answered_skipped_stopped_and_withdrawn() {
                 eng.answer_form(&s.id, &form_id, serde_json::from_value(response.clone()).unwrap()).await.unwrap();
             }
         }
-        wait_for(&mut rx, |e| matches!(e, EngineEvent::FormResolved { form_id: resolved, .. } if *resolved == form_id)).await;
+        let resolved_event = wait_for(&mut rx, |e| matches!(e, EngineEvent::FormResolved { form_id: resolved, .. } if *resolved == form_id)).await;
+        let EngineEvent::FormResolved { outcome, .. } = resolved_event else { unreachable!() };
+        if response.is_null() {
+            assert_eq!(outcome, plyfold_core::FormOutcome::Withdrawn);
+        } else {
+            assert_eq!(serde_json::to_value(&outcome).unwrap(), response);
+        }
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == s.id)).await;
         assert!(matches!(eng.answer_form(&s.id, &form_id, FormAnswer::Decline).await, Err(plyfold_core::CoreError::FormClosed)));
     }
@@ -314,7 +320,8 @@ async fn antigravity_fixed_choices_use_forms_and_return_original_option_ids() {
     for answer in [json!({"action":"accept","content":{"choice":"2"}}), json!({"action":"decline"})] {
         eng.prompt(&session.id, "antigravity question").await.unwrap();
         let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::FormRequested { session_id, .. } if *session_id == session.id)).await;
-        let EngineEvent::FormRequested { form_id, message, schema, .. } = event else { unreachable!() };
+        let EngineEvent::FormRequested { form_id, tool_call_id, message, schema, .. } = event else { unreachable!() };
+        assert_eq!(tool_call_id.as_deref(), Some("interaction_a1b2c3d4"));
         assert_eq!(message, "Choose a build target");
         let choices = schema["properties"]["choice"]["oneOf"].as_array().unwrap();
         assert_eq!(choices.iter().map(|c| c["const"].as_str().unwrap()).collect::<Vec<_>>(), ["1", "2", "3"]);

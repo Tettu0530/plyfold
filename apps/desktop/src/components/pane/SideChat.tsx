@@ -176,7 +176,7 @@ function SideChatBody({ mainId }: { mainId: string }) {
             info={view.info}
             disabled={r.status === "starting"}
             busy={view.transcript.inTurn}
-            placeholder={view.permissions.length ? t("pane.placeholderPermission") : t("side.placeholder")}
+            placeholder={view.permissions.length ? t("pane.placeholderPermission") : view.forms.length ? t("pane.placeholderQuestion") : t("side.placeholder")}
             // Mid-turn, a question waits in the queue like in the main pane
             onSend={(text, attachments) => submitPrompt(r.id, text, attachments)}
             queue={queue ?? []}

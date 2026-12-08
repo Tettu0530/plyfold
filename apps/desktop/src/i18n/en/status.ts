@@ -6,6 +6,7 @@ export const status: Record<keyof typeof source, string> = {
   working: "Working",
   answering: "Answering",
   awaitingPermission: "Waiting for permission",
+  awaitingAnswer: "Waiting for answer",
   stalled: "Stalled",
   error: "Error",
   idle: "Idle",
