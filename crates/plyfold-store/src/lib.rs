@@ -234,8 +234,158 @@ pub struct EventRecord {
     pub payload: String,
 }
 
+struct PendingEvent {
+    session_id: String,
+    profile: Option<String>,
+    ts: i64,
+    kind: EventKind,
+    payload: String,
+}
+
+enum BatchCmd {
+    Event(PendingEvent),
+    Flush(std::sync::mpsc::Sender<()>),
+    Shutdown,
+}
+
+const BATCH_CHANNEL_CAP: usize = 4096;
+const BATCH_MAX_SIZE: usize = 128;
+const BATCH_MAX_WAIT: std::time::Duration = std::time::Duration::from_millis(25);
+
+struct EventBatcher {
+    tx: std::sync::mpsc::SyncSender<BatchCmd>,
+    pending: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl EventBatcher {
+    fn spawn(conn: std::sync::Arc<Mutex<Connection>>) -> Self {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<BatchCmd>(BATCH_CHANNEL_CAP);
+        let pending = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let pending_bg = std::sync::Arc::clone(&pending);
+        let handle =
+            std::thread::Builder::new().name("plyfold-store-writer".into()).spawn(move || Self::run(conn, rx, pending_bg)).expect("spawn plyfold-store-writer");
+        Self { tx, pending, handle: Some(handle) }
+    }
+
+    fn flush_batch(
+        conn: &Mutex<Connection>,
+        buf: &mut Vec<PendingEvent>,
+        pending: &std::sync::atomic::AtomicUsize,
+        waiters: &mut Vec<std::sync::mpsc::Sender<()>>,
+    ) {
+        if !buf.is_empty() {
+            let count = buf.len();
+            let mut guard = conn.lock().unwrap();
+            if let Ok(tx) = guard.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
+                for ev in buf.drain(..) {
+                    let uk = usage_kind(ev.kind, &ev.payload);
+                    match ev.profile {
+                        Some(ref profile) => {
+                            if let Ok(mut stmt) =
+                                tx.prepare_cached("INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+                            {
+                                let _ = stmt.execute(params![ev.session_id, ev.ts, ev.kind.as_str(), ev.payload, profile, uk]);
+                            }
+                        }
+                        None => {
+                            if let Ok(mut stmt) = tx.prepare_cached(
+                                "INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind)
+                                 VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1), ?5)",
+                            ) {
+                                let _ = stmt.execute(params![ev.session_id, ev.ts, ev.kind.as_str(), ev.payload, uk]);
+                            }
+                        }
+                    }
+                }
+                let _ = tx.commit();
+            } else {
+                buf.clear();
+            }
+            pending.fetch_sub(count, std::sync::atomic::Ordering::Release);
+        }
+        for reply in waiters.drain(..) {
+            let _ = reply.send(());
+        }
+    }
+
+    fn run(conn: std::sync::Arc<Mutex<Connection>>, rx: std::sync::mpsc::Receiver<BatchCmd>, pending: std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let mut buf: Vec<PendingEvent> = Vec::with_capacity(BATCH_MAX_SIZE);
+        let mut waiters: Vec<std::sync::mpsc::Sender<()>> = Vec::new();
+        while let Ok(cmd) = rx.recv() {
+            match cmd {
+                BatchCmd::Event(ev) => {
+                    buf.push(ev);
+                    let deadline = std::time::Instant::now() + BATCH_MAX_WAIT;
+                    let mut shutdown = false;
+                    while buf.len() < BATCH_MAX_SIZE {
+                        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                            break;
+                        };
+                        match rx.recv_timeout(remaining) {
+                            Ok(BatchCmd::Event(ev)) => buf.push(ev),
+                            Ok(BatchCmd::Flush(reply)) => {
+                                waiters.push(reply);
+                                break;
+                            }
+                            Ok(BatchCmd::Shutdown) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                shutdown = true;
+                                break;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                        }
+                    }
+                    Self::flush_batch(&conn, &mut buf, &pending, &mut waiters);
+                    if shutdown {
+                        break;
+                    }
+                }
+                BatchCmd::Flush(reply) => {
+                    waiters.push(reply);
+                    Self::flush_batch(&conn, &mut buf, &pending, &mut waiters);
+                }
+                BatchCmd::Shutdown => {
+                    Self::flush_batch(&conn, &mut buf, &pending, &mut waiters);
+                    break;
+                }
+            }
+        }
+        Self::flush_batch(&conn, &mut buf, &pending, &mut waiters);
+    }
+
+    fn enqueue(&self, ev: PendingEvent) -> Result<(), PendingEvent> {
+        self.pending.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if let Err(std::sync::mpsc::SendError(BatchCmd::Event(ev))) = self.tx.send(BatchCmd::Event(ev)) {
+            self.pending.fetch_sub(1, std::sync::atomic::Ordering::Release);
+            return Err(ev);
+        }
+        Ok(())
+    }
+
+    fn flush(&self) {
+        if self.pending.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        if self.tx.send(BatchCmd::Flush(tx)).is_ok() {
+            let _ = rx.recv();
+        }
+    }
+}
+
+impl Drop for EventBatcher {
+    fn drop(&mut self) {
+        let _ = self.tx.send(BatchCmd::Shutdown);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 pub struct Store {
-    conn: Mutex<Connection>,
+    /// Declared first so the background writer drains and releases its `Arc<Mutex<Connection>>` before `conn` drops.
+    batcher: Option<EventBatcher>,
+    conn: std::sync::Arc<Mutex<Connection>>,
     /// Separate read-only WAL connection for file-backed stores so concurrent readers do not block writers.
     reader: Option<Mutex<Connection>>,
 }
@@ -431,7 +581,9 @@ impl Store {
         }
         conn.execute_batch(EXTRA_INDEXES)?;
         usage_archive::prune(&conn, now_ms())?;
-        Ok(Self { conn: Mutex::new(conn), reader: None })
+        let conn = std::sync::Arc::new(Mutex::new(conn));
+        let batcher = Some(EventBatcher::spawn(std::sync::Arc::clone(&conn)));
+        Ok(Self { batcher, conn, reader: None })
     }
 
     pub fn create_session(&self, s: NewSession) -> Result<SessionRecord, StoreError> {
@@ -512,6 +664,7 @@ impl Store {
     }
 
     pub fn set_status(&self, id: &str, status: SessionStatus) -> Result<(), StoreError> {
+        self.flush();
         let now = now_ms();
         let s = status.as_str();
         let uk = usage_kind(EventKind::Status, s);
@@ -532,6 +685,7 @@ impl Store {
 
     /// Continue the session with another profile (another key of the same agent)
     pub fn set_profile(&self, id: &str, profile: &str) -> Result<(), StoreError> {
+        self.flush();
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         // Older frames only know the session's profile. Keep that attribution when it switches.
@@ -624,6 +778,7 @@ impl Store {
 
     /// Delete the conversation, keeping only recent numeric usage for the daily limit.
     pub fn delete_session(&self, id: &str) -> Result<(), StoreError> {
+        self.flush();
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now = now_ms();
@@ -649,7 +804,40 @@ impl Store {
         Ok(rows)
     }
 
+    /// Wait until all queued async events have been committed to SQLite.
+    /// Fast-paths without synchronization when the queue is empty.
+    pub fn flush(&self) {
+        if let Some(batcher) = &self.batcher {
+            batcher.flush();
+        }
+    }
+
+    /// Queue an event for batched persistence on the background writer thread without blocking the caller on SQLite.
+    pub fn enqueue_event(&self, session_id: &str, kind: EventKind, payload: &str) {
+        if let Some(batcher) = &self.batcher {
+            let ev = PendingEvent { session_id: session_id.to_string(), profile: None, ts: now_ms(), kind, payload: payload.to_string() };
+            if let Err(ev) = batcher.enqueue(ev) {
+                let _ = self.append_event(&ev.session_id, ev.kind, &ev.payload);
+            }
+        } else {
+            let _ = self.append_event(session_id, kind, payload);
+        }
+    }
+
+    /// Queue an event whose profile is already known for batched persistence on the background writer thread.
+    pub fn enqueue_event_with_profile(&self, session_id: &str, profile: &str, kind: EventKind, payload: &str) {
+        if let Some(batcher) = &self.batcher {
+            let ev = PendingEvent { session_id: session_id.to_string(), profile: Some(profile.to_string()), ts: now_ms(), kind, payload: payload.to_string() };
+            if let Err(ev) = batcher.enqueue(ev) {
+                let _ = self.append_event_with_profile(&ev.session_id, profile, ev.kind, &ev.payload);
+            }
+        } else {
+            let _ = self.append_event_with_profile(session_id, profile, kind, payload);
+        }
+    }
+
     pub fn append_event(&self, session_id: &str, kind: EventKind, payload: &str) -> Result<i64, StoreError> {
+        self.flush();
         let uk = usage_kind(kind, payload);
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(
@@ -662,6 +850,7 @@ impl Store {
 
     /// Append an event when the caller already knows the session's profile (avoids the correlated subquery).
     pub fn append_event_with_profile(&self, session_id: &str, profile: &str, kind: EventKind, payload: &str) -> Result<i64, StoreError> {
+        self.flush();
         let uk = usage_kind(kind, payload);
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached("INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
@@ -673,6 +862,7 @@ impl Store {
     /// Rewrite those updates so they are not usage, and append a copy after the notes so the transcript can show it.
     /// Used when adopting a CLI conversation, which has no earlier copy of its own.
     pub fn keep_resent_history(&self, session_id: &str, begin_note: &str, end_note: &str) -> Result<(), StoreError> {
+        self.flush();
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let begin: Option<i64> = tx
@@ -703,6 +893,7 @@ impl Store {
     /// Copies the source session's ACP frames so the fork shows the same conversation.
     /// Stored as `fork_in` / `fork_out` so usage totals are not counted twice. Timestamps are kept.
     pub fn copy_transcript(&self, from: &str, to: &str) -> Result<usize, StoreError> {
+        self.flush();
         let conn = self.conn.lock().unwrap();
         let n = conn
             .prepare_cached(
@@ -717,6 +908,7 @@ impl Store {
 
     /// Events after `after`, oldest first (from the start if `after` is None)
     pub fn events(&self, session_id: &str, after: Option<i64>, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
+        self.flush();
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3")?;
         let rows = stmt
@@ -729,6 +921,7 @@ impl Store {
 
     /// Up to `limit` most recent prompt events (`frame_out` / `fork_out`) for a session, oldest first.
     pub fn recent_prompt_events(&self, session_id: &str, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
+        self.flush();
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached(
             "SELECT id, session_id, ts, kind, payload FROM events
@@ -982,11 +1175,13 @@ impl Store {
     /// Prompt, turn-result and usage-update events of sessions active since `since`, oldest first.
     /// Include older costs as baselines for cumulative totals. Skip history replayed by session/load.
     pub fn usage_events(&self, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
+        self.flush();
         Self::read_usage_events(&self.read_conn(), since)
     }
 
     /// Include the recent usage of deleted sessions in the daily budget.
     pub fn daily_usage_events(&self, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
+        self.flush();
         let mut conn = self.read_conn();
         let tx = conn.transaction()?;
         let mut events = Self::read_usage_events(&tx, since)?;
@@ -1121,8 +1316,9 @@ mod tests {
 
     #[test]
     fn history_migrates_old_records_and_filters_before_paginating() {
-        let store = Store::open_in_memory().unwrap();
-        let conn = store.conn.into_inner().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        store.batcher.take();
+        let conn = std::sync::Arc::try_unwrap(store.conn).unwrap().into_inner().unwrap();
         conn.execute_batch(
             r#"ALTER TABLE comparisons DROP COLUMN taken_reason;
                INSERT INTO comparisons (run_group, repo_path, title, instruction, recorded_at, taken_session, runs)
@@ -1212,12 +1408,13 @@ mod tests {
 
     #[test]
     fn usage_keeps_the_profile_that_sent_each_turn_after_a_switch() {
-        let store = Store::open_in_memory().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
         let s = new(&store, "t");
         let prompt = r#"{"method":"session/prompt"}"#;
         let result = r#"{"result":{"stopReason":"end_turn"}}"#;
         store.append_event(&s.id, EventKind::FrameOut, prompt).unwrap();
-        let legacy = store.conn.into_inner().unwrap();
+        store.batcher.take();
+        let legacy = std::sync::Arc::try_unwrap(store.conn).unwrap().into_inner().unwrap();
         legacy.execute_batch("ALTER TABLE events DROP COLUMN profile").unwrap();
         let store = Store::init(legacy).unwrap();
         store.append_event(&s.id, EventKind::FrameIn, result).unwrap();
@@ -1356,5 +1553,38 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert_eq!(store.get_session(&id).unwrap().title, "disk");
         assert_eq!(store.events(&id, None, 10).unwrap()[0].payload, "hello");
+    }
+
+    #[test]
+    fn async_batched_events_preserve_order_usage_and_flush_on_drop() {
+        let path = std::env::temp_dir().join(format!("plyfold-store-batch-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let id = {
+            let store = Store::open(&path).unwrap();
+            let s = new(&store, "batch");
+            // Queue more than one batch worth of events + interleaved synchronous marker
+            for i in 0..150 {
+                store.enqueue_event_with_profile(&s.id, "p", EventKind::FrameIn, &format!("{{\"chunk\":{i}}}"));
+            }
+            store.append_event(&s.id, EventKind::Note, REPLAY_BEGIN).unwrap();
+            store.enqueue_event_with_profile(&s.id, "p", EventKind::FrameOut, r#"{"method":"session/prompt"}"#);
+            store.append_event(&s.id, EventKind::Note, REPLAY_END).unwrap();
+            // Queue a trailing event and drop Store without calling flush() explicitly
+            store.enqueue_event_with_profile(&s.id, "p", EventKind::FrameIn, r#"{"result":{"stopReason":"end_turn"}}"#);
+            s.id
+        };
+        let store = Store::open(&path).unwrap();
+        let all = store.events(&id, None, 500).unwrap();
+        assert_eq!(all.len(), 154);
+        assert_eq!(all[0].payload, "{\"chunk\":0}");
+        assert_eq!(all[149].payload, "{\"chunk\":149}");
+        assert_eq!(all[150].payload, REPLAY_BEGIN);
+        assert_eq!(all[151].payload, r#"{"method":"session/prompt"}"#);
+        assert_eq!(all[152].payload, REPLAY_END);
+        assert_eq!(all[153].payload, r#"{"result":{"stopReason":"end_turn"}}"#);
+        // Verify usage_kind index was populated for batched events (the trailing stop event is outside the replay markers)
+        let usage = store.usage_events(0).unwrap();
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].payload, r#"{"result":{"stopReason":"end_turn"}}"#);
     }
 }

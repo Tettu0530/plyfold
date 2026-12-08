@@ -63,6 +63,20 @@ describe("FilesPane FileView", () => {
     expect(html).not.toContain(`aria-label="${t("pane.showRaw")}"`);
     expect(html).not.toContain(`aria-label="${t("pane.showRich")}"`);
   });
+
+  it("virtualizes large files and seeds the initial window around deep line targets", () => {
+    const text = Array.from({ length: 2000 }, (_, i) => `line ${i + 1}`).join("\n");
+    const html = renderToStaticMarkup(
+      <FileView path="/repo/big.ts" base="/repo" line={1500} endLine={1502} initialFile={{ text, size: text.length, truncated: false }} />,
+    );
+    expect(html).toContain('data-line="1500" data-highlighted="true"');
+    expect(html).toContain('data-line="1502" data-highlighted="true"');
+    // Distant lines outside the virtualized window are omitted from the DOM
+    expect(html).not.toContain('data-line="1"');
+    expect(html).not.toContain('data-line="2000"');
+    const renderedRows = (html.match(/data-line="/g) ?? []).length;
+    expect(renderedRows).toBeLessThan(150);
+  });
 });
 
 describe("file:// links via openLink and store.openFile", () => {

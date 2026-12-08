@@ -1741,7 +1741,7 @@ impl Engine {
                 Arc::new(move |dir, line: &str| {
                     let Some(inner) = weak.upgrade() else { return };
                     let kind = if dir == Direction::In { EventKind::FrameIn } else { EventKind::FrameOut };
-                    let _ = inner.store.append_event_with_profile(&id, &profile, kind, line);
+                    inner.store.enqueue_event_with_profile(&id, &profile, kind, line);
                 })
             };
             let (client, rx) = AcpClient::connect_with_features(

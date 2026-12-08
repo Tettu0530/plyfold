@@ -1,8 +1,9 @@
 // Rendering of diff lines (shared by the diff screen and inline diffs in conversations)
-import { memo } from "react";
+import { memo, useMemo } from "react";
 
 import type { PatchLine } from "@/lib/patch";
 import { cn } from "@/lib/utils";
+import { useVirtualRange } from "@/lib/virtual";
 
 export const ROW: Record<PatchLine["kind"], string> = {
   ctx: "text-foreground/85",
@@ -12,21 +13,53 @@ export const ROW: Record<PatchLine["kind"], string> = {
   note: "text-muted-foreground",
 };
 
+const LINE_HEIGHT = 20;
+const HUNK_HEIGHT = 28;
+const VIRTUAL_THRESHOLD = 80;
+
 export function Num({ n }: { n: number | null }) {
   return <span className="inline-block w-10 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{n ?? ""}</span>;
 }
 
-export const Unified = memo(function Unified({ lines }: { lines: PatchLine[] }) {
+export const Unified = memo(function Unified({
+  lines,
+  scrollEl,
+  fallbackHeight,
+}: {
+  lines: PatchLine[];
+  scrollEl?: HTMLElement | null;
+  fallbackHeight?: number;
+}) {
+  const canVirtualize = scrollEl !== undefined;
+  const itemHeights = useMemo(
+    () => (canVirtualize && lines.length > VIRTUAL_THRESHOLD ? lines.map((l, i) => (l.kind === "hunk" && i > 0 ? HUNK_HEIGHT : LINE_HEIGHT)) : undefined),
+    [canVirtualize, lines],
+  );
+  const { start, end, topSpacer, bottomSpacer } = useVirtualRange({
+    scrollEl: scrollEl ?? null,
+    count: lines.length,
+    itemHeight: LINE_HEIGHT,
+    itemHeights,
+    overscan: 25,
+    threshold: canVirtualize ? VIRTUAL_THRESHOLD : Number.POSITIVE_INFINITY,
+    fallbackHeight,
+  });
+  const visible = start === 0 && end === lines.length ? lines : lines.slice(start, end);
   return (
     <div className="min-w-max">
-      {lines.map((l, i) => (
-        <div key={i} className={cn("flex pr-4 pl-1", ROW[l.kind])}>
-          <Num n={l.old} />
-          <Num n={l.new} />
-          <span className="w-4 shrink-0 text-muted-foreground select-none">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}</span>
-          <span className="whitespace-pre">{l.text}</span>
-        </div>
-      ))}
+      {topSpacer > 0 && <div aria-hidden style={{ height: topSpacer }} />}
+      {visible.map((l, offset) => {
+        const i = start + offset;
+        return (
+          <div key={i} className={cn("flex pr-4 pl-1", ROW[l.kind], i === 0 && "mt-0")}>
+            <Num n={l.old} />
+            <Num n={l.new} />
+            <span className="w-4 shrink-0 text-muted-foreground select-none">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}</span>
+            <span className="whitespace-pre">{l.text}</span>
+          </div>
+        );
+      })}
+      {bottomSpacer > 0 && <div aria-hidden style={{ height: bottomSpacer }} />}
     </div>
   );
 });

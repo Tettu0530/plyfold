@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { commitGraph } from "@/lib/commitGraph";
 import type { GitCheckout, GitHistory } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useVirtualRange } from "@/lib/virtual";
 import { useStore } from "@/state/store";
 import { CommitGraphCell, graphWidth } from "./CommitGraphCell";
 import { CopyButton } from "./MessageActions";
@@ -102,8 +103,22 @@ export function GitHistoryView({
     for (const labels of byCommit.values()) labels.sort((a, b) => Number(a.kind === "remote") - Number(b.kind === "remote"));
     return byCommit;
   }, [history]);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const lanes = useMemo(() => commitGraph(history?.commits ?? [], history?.head ?? null), [history]);
   const width = graphWidth(lanes.width);
+  const commits = history?.commits;
+  const commitHeights = useMemo(
+    () => (commits && commits.length > 40 ? commits.map((c) => ((refs.get(c.sha)?.length ?? 0) > 0 ? 64 : 48)) : undefined),
+    [commits, refs],
+  );
+  const { start, end, topSpacer, bottomSpacer } = useVirtualRange({
+    scrollEl,
+    count: commits?.length ?? 0,
+    itemHeight: 48,
+    itemHeights: commitHeights,
+    overscan: 12,
+    threshold: 40,
+  });
   const language = currentLang();
   const dateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: "medium" }), [language]);
   const fullDateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: "full", timeStyle: "short" }), [language]);
@@ -255,12 +270,14 @@ export function GitHistoryView({
           </p>
         )}
       </div>
-      <div aria-label={t("diff.gitHistory")} className="@container min-h-0 grow overflow-auto p-2">
+      <div ref={setScrollEl} aria-label={t("diff.gitHistory")} className="@container min-h-0 grow overflow-auto p-2">
         {!history && !loadError && <p className="px-2 py-1 text-xs text-muted-foreground">{t("diff.loading")}</p>}
         {history && history.commits.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{t("diff.gitNoHistory")}</p>}
-        {history?.commits.map((commit, i) => {
+        {topSpacer > 0 && <div aria-hidden style={{ height: topSpacer }} />}
+        {(commits ? (start === 0 && end === commits.length ? commits : commits.slice(start, end)) : []).map((commit, offset) => {
+          const i = start + offset;
           const labels = refs.get(commit.sha) ?? [];
-          const current = commit.sha === history.head;
+          const current = commit.sha === history?.head;
           const merge = commit.parents.length > 1;
           const date = new Date(commit.time * 1000);
           const fullDate = Number.isFinite(date.getTime()) && commit.time > 0 ? fullDateFormat.format(date) : "";
@@ -302,6 +319,7 @@ export function GitHistoryView({
             </button>
           );
         })}
+        {bottomSpacer > 0 && <div aria-hidden style={{ height: bottomSpacer }} />}
         {history?.truncated && <p className="px-2 py-1 text-xs text-muted-foreground">{t("diff.gitHistoryLimited")}</p>}
       </div>
     </div>
