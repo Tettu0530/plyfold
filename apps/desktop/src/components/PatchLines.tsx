@@ -1,5 +1,5 @@
 // Rendering of diff lines (shared by the diff screen and inline diffs in conversations)
-import { memo, useMemo } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 
 import type { PatchLine } from "@/lib/patch";
 import { cn } from "@/lib/utils";
@@ -21,12 +21,16 @@ export function Num({ n }: { n: number | null }) {
   return <span className="inline-block w-10 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{n ?? ""}</span>;
 }
 
+export type RenderDiffNumber = (side: "old" | "new", number: number) => ReactNode;
+
 export const Unified = memo(function Unified({
   lines,
   scrollEl,
   fallbackHeight,
+  renderNumber,
 }: {
   lines: PatchLine[];
+  renderNumber?: RenderDiffNumber;
   scrollEl?: HTMLElement | null;
   fallbackHeight?: number;
 }) {
@@ -52,8 +56,8 @@ export const Unified = memo(function Unified({
         const i = start + offset;
         return (
           <div key={i} className={cn("flex pr-4 pl-1", ROW[l.kind], i === 0 && "mt-0")}>
-            <Num n={l.old} />
-            <Num n={l.new} />
+            {l.old !== null && renderNumber ? renderNumber("old", l.old) : <Num n={l.old} />}
+            {l.new !== null && renderNumber ? renderNumber("new", l.new) : <Num n={l.new} />}
             <span className="w-4 shrink-0 text-muted-foreground select-none">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}</span>
             <span className="whitespace-pre">{l.text}</span>
           </div>

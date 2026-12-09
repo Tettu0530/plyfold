@@ -43,8 +43,8 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
     let alive = true;
     const refresh = () =>
       api
-        .sessionDiff(id, { kind: "working" })
-        .then((d) => alive && setDiffStat({ added: d.files.reduce((a, f) => a + f.added, 0), removed: d.files.reduce((a, f) => a + f.removed, 0) }))
+        .sessionDiffStats(id, true)
+        .then((stats) => alive && setDiffStat(stats))
         .catch(() => alive && setDiffStat(null));
     void refresh();
     window.addEventListener("focus", refresh);

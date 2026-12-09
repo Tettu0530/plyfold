@@ -1,0 +1,48 @@
+import type { PatchLine } from "./patch";
+
+export type DiffSide = "old" | "new";
+
+export interface DiffAnchor {
+  revision: string;
+  path: string;
+  side: DiffSide;
+  start: number;
+  end: number;
+  excerpt: string;
+}
+
+export interface DiffComment extends DiffAnchor {
+  id: string;
+  text: string;
+  sent: boolean;
+}
+
+export function diffAnchor(lines: PatchLine[], revision: string, path: string, side: DiffSide, number: number, origin: number): DiffAnchor {
+  const target = lines.findIndex((line) => line[side] === number);
+  const first = lines.findIndex((line) => line[side] === origin);
+  const span = lines.slice(Math.min(first, target), Math.max(first, target) + 1);
+  // A range can only refer to lines visible together on one side of a hunk.
+  const sameHunk = first >= 0 && !span.some((line) => line.kind === "hunk");
+  const start = sameHunk ? Math.min(number, origin) : number;
+  const end = sameHunk ? Math.max(number, origin) : number;
+  const excerpt = (sameHunk ? span : lines.slice(target, target + 1))
+    .filter((line) => line[side] !== null)
+    .map((line) => line.text)
+    .join("\n")
+    .slice(0, 2000);
+  return { revision, path, side, start, end, excerpt };
+}
+
+export function commentKey(id: string) {
+  return `plyfold.diffComments.${id}`;
+}
+
+export function readDiffComments(id: string): DiffComment[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(commentKey(id)) ?? "[]");
+    if (Array.isArray(saved)) return saved;
+  } catch {
+    /* The diff remains readable without local storage. */
+  }
+  return [];
+}

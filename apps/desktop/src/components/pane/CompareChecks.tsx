@@ -8,13 +8,15 @@ import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { parseCommands } from "@/lib/checks";
 import { seconds } from "@/lib/format";
-import type { VerifyResult, RepoSettings } from "@/lib/types";
+import type { CandidateEvidence, VerifyResult, RepoSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { stopVerification, useVerification, verifyComparison, type Verification } from "@/state/compareChecks";
-import type { SessionView } from "@/state/store";
+import { useStore, type SessionView } from "@/state/store";
 import { Spinner } from "../icons";
 
 export interface CompareChecks extends Verification {
+  evidence: Record<string, CandidateEvidence>;
+  refreshEvidence: () => void;
   commands: string[];
   selected: Set<string>;
   toggle: (command: string) => void;
@@ -24,11 +26,47 @@ export interface CompareChecks extends Verification {
   stop: () => void;
 }
 
+export function currentResults(evidence: CandidateEvidence | undefined): VerifyResult[] {
+  return evidence?.revision && evidence.checks?.revision === evidence.revision ? evidence.checks.results : [];
+}
+
 /** The repository's verification commands, which of them are picked, and the results of running them per session */
-export function useCompareChecks(group: string, repo: string | null, members: SessionView[]): CompareChecks {
+export function useCompareChecks(group: string, repo: string | null, members: SessionView[], active: boolean): CompareChecks {
   const [settings, setSettings] = useState<RepoSettings | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const verification = useVerification(group);
+  const [evidence, setEvidence] = useState<Record<string, CandidateEvidence>>({});
+  const [refresh, setRefresh] = useState(0);
+  const diffVersion = useStore((s) => s.diffVersion);
+  const candidateStates = JSON.stringify(members.map(({ record }) => [record.id, record.status]));
+  useEffect(() => {
+    if (!inTauri || !active) return;
+    const candidates = JSON.parse(candidateStates) as [string, string][];
+    if (!candidates.length) return;
+    let alive = true;
+    let request = 0;
+    const reload = async () => {
+      const version = ++request;
+      const entries = await Promise.all(
+        candidates.map(async ([id]) => {
+          try {
+            return [[id, await api.candidateEvidence(id)] as const];
+          } catch {
+            return [];
+          }
+        }),
+      );
+      if (alive && version === request) setEvidence(Object.fromEntries(entries.flat()));
+    };
+    void reload();
+    window.addEventListener("focus", reload);
+    const timer = setInterval(reload, 15_000);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", reload);
+      clearInterval(timer);
+    };
+  }, [active, candidateStates, diffVersion, refresh, verification.running]);
 
   useEffect(() => {
     if (!inTauri || !repo) return;
@@ -87,7 +125,18 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
     );
   const stop = () => stopVerification(group);
 
-  return { commands, selected, ...verification, toggle, add, remove, run, stop };
+  return {
+    commands,
+    selected,
+    ...verification,
+    evidence,
+    refreshEvidence: () => setRefresh((value) => value + 1),
+    toggle,
+    add,
+    remove,
+    run,
+    stop,
+  };
 }
 
 export function ChecksBar({ checks, busy }: { checks: CompareChecks; busy: boolean }) {
@@ -196,40 +245,48 @@ function StatusMark({ status, className }: { status: VerifyResult["status"]; cla
 }
 
 /** A run's results: one line per command (status, duration), with its output behind it */
-export function CheckResults({ results, current }: { results: VerifyResult[]; current?: string }) {
+export function CheckResults({ results, current, historical = false }: { results: VerifyResult[]; current?: string; historical?: boolean }) {
   const t = useT();
   if (results.length === 0 && !current) return null;
   return (
     <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs" aria-label={t("compare.checks")}>
-      {results.map((r) => (
-        <li key={r.command}>
-          <details className="group">
-            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent [&::-webkit-details-marker]:hidden">
-              <StatusMark status={r.status} className="size-3.5 shrink-0" />
-              <code className="min-w-0 grow truncate font-mono">{r.command}</code>
-              <span
-                className={cn(
-                  "shrink-0",
-                  r.status === "passed" ? "text-working" : r.status === "failed" || r.status === "timeout" ? "text-error" : "text-muted-foreground",
-                )}
-              >
-                {t(LABEL[r.status])}
-              </span>
-              {r.status !== "not_run" && <span className="shrink-0 font-mono tabular text-muted-foreground">{seconds(r.duration_ms)}</span>}
-            </summary>
-            {r.status !== "not_run" && (
-              <div className="flex flex-col gap-1 px-1 pt-1 pb-1.5">
-                <span className="text-muted-foreground">
-                  {r.exit_code !== null && t("compare.checkExit", { code: r.exit_code })} {r.truncated && t("compare.checkTruncated")}
+      {results
+        .filter((result) => result.command !== current)
+        .map((r) => (
+          <li key={r.command}>
+            <details className="group">
+              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent [&::-webkit-details-marker]:hidden">
+                <StatusMark status={r.status} className={cn("size-3.5 shrink-0", historical && "text-muted-foreground")} />
+                <code className="min-w-0 grow truncate font-mono">{r.command}</code>
+                <span
+                  className={cn(
+                    "shrink-0",
+                    historical
+                      ? "text-muted-foreground"
+                      : r.status === "passed"
+                        ? "text-working"
+                        : r.status === "failed" || r.status === "timeout"
+                          ? "text-error"
+                          : "text-muted-foreground",
+                  )}
+                >
+                  {t(LABEL[r.status])}
                 </span>
-                <pre className="m-0 max-h-60 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-[11px] leading-snug whitespace-pre-wrap">
-                  {r.output === "" ? t("compare.checkNoOutput") : r.output}
-                </pre>
-              </div>
-            )}
-          </details>
-        </li>
-      ))}
+                {r.status !== "not_run" && <span className="shrink-0 font-mono tabular text-muted-foreground">{seconds(r.duration_ms)}</span>}
+              </summary>
+              {r.status !== "not_run" && (
+                <div className="flex flex-col gap-1 px-1 pt-1 pb-1.5">
+                  <span className="text-muted-foreground">
+                    {r.exit_code !== null && t("compare.checkExit", { code: r.exit_code })} {r.truncated && t("compare.checkTruncated")}
+                  </span>
+                  <pre className="m-0 max-h-60 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-[11px] leading-snug whitespace-pre-wrap">
+                    {r.output === "" ? t("compare.checkNoOutput") : r.output}
+                  </pre>
+                </div>
+              )}
+            </details>
+          </li>
+        ))}
       {current && (
         <li className="flex items-center gap-2 px-1 py-0.5 text-muted-foreground">
           <Spinner className="size-3.5 shrink-0" />

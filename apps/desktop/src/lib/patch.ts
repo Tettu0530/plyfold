@@ -20,9 +20,24 @@ export interface FilePatch {
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
+const GIT_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+function decodePath(path: string): string {
+  if (!path.startsWith('"') || !path.endsWith('"')) return path;
+  const pieces = path.slice(1, -1).match(/\\[0-7]{3}|\\.|[^\\]+/gs) ?? [];
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (const piece of pieces) {
+    if (piece.startsWith("\\")) bytes.push(piece.length === 4 ? parseInt(piece.slice(1), 8) : (GIT_ESCAPES[piece[1]] ?? piece.charCodeAt(1)));
+    else for (const byte of encoder.encode(piece)) bytes.push(byte);
+  }
+  return new TextDecoder().decode(Uint8Array.from(bytes));
+}
+
 function stripPrefix(p: string): string | null {
-  if (p === "/dev/null") return null;
-  return p.replace(/^[ab]\//, "");
+  const path = decodePath(p.replace(/\t$/, ""));
+  if (path === "/dev/null") return null;
+  return path.replace(/^[ab]\//, "");
 }
 
 export function parsePatch(patch: string): FilePatch[] {
@@ -47,7 +62,7 @@ export function parsePatch(patch: string): FilePatch[] {
       else if (line.startsWith("deleted file mode")) cur.status = "deleted";
       else if (line.startsWith("rename to ")) {
         cur.status = "renamed";
-        cur.path = line.slice(10);
+        cur.path = decodePath(line.slice(10));
       } else if (line.startsWith("Binary files ")) cur.binary = true;
       else if (line.startsWith("+++ ")) {
         const p = stripPrefix(line.slice(4));

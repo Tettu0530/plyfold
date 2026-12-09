@@ -549,9 +549,21 @@ export interface ComparisonRun {
   diff_available?: boolean;
   /** How the verification commands went in this run's worktree (empty when none were run) */
   checks: VerifyResult[];
+  verification_revision?: string;
 }
 
 /** One verification command's outcome. Passing is evidence, not a verdict on quality */
+export interface CandidateChecks {
+  revision: string;
+  results: VerifyResult[];
+}
+
+export interface CandidateEvidence {
+  revision: string | null;
+  checks: CandidateChecks | null;
+  reviews: Record<string, string>;
+}
+
 export interface VerifyResult {
   command: string;
   status: "passed" | "failed" | "timeout" | "interrupted" | "not_run";

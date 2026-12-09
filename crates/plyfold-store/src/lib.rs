@@ -47,6 +47,8 @@ pub enum StoreError {
     NotFound(String),
     #[error("{}", plyfold_i18n::tr!("比較の記録がありません", "Comparison record not found", "找不到比较记录", "No se encontró el registro de comparación", "Registro de comparação não encontrado", "Enregistrement de comparaison introuvable"))]
     ComparisonNotFound,
+    #[error("{}", plyfold_i18n::tr!("比較の検証結果のエラー: {}", "Comparison verification error: {}", "候选验证结果错误：{}", "Error de verificación de la comparación: {}", "Erro de verificação da comparação: {}", "Erreur de vérification de la comparaison : {}", .0))]
+    ComparisonVerification(#[from] serde_json::Error),
     #[error("{}", plyfold_i18n::tr!("ディレクトリを作れません: {}", "Cannot create the directory: {}", "无法创建目录：{}", "No se puede crear el directorio: {}", "Não é possível criar o diretório: {}", "Impossible de créer le répertoire : {}", .0))]
     Io(#[from] std::io::Error),
 }
@@ -469,6 +471,15 @@ CREATE TABLE IF NOT EXISTS comparisons (
     verdict_session TEXT,
     verdict_run TEXT,
     runs TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS candidate_checks (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    results TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS candidate_review_revisions (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL
 );
 ";
 
@@ -1023,6 +1034,8 @@ pub struct ComparisonRun {
     pub diff_available: Option<bool>,
     /// How the verification commands went in this run's worktree (empty when none were run)
     pub checks: Vec<CheckRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification_revision: Option<String>,
 }
 
 /// One verification command's outcome, kept with the comparison. Passing is evidence, not a verdict on quality
@@ -1037,6 +1050,46 @@ pub struct CheckRecord {
     /// The end of what it printed (the start is dropped when it was long)
     pub output: String,
     pub truncated: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CandidateChecks {
+    pub revision: String,
+    pub results: Vec<CheckRecord>,
+}
+
+impl Store {
+    pub fn save_candidate_checks(&self, id: &str, checks: &CandidateChecks) -> Result<(), StoreError> {
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO candidate_checks (session_id, revision, results) VALUES (?1, ?2, ?3)
+             ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, results = excluded.results",
+            params![id, checks.revision, serde_json::to_string(&checks.results)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn candidate_checks(&self, id: &str) -> Result<Option<CandidateChecks>, StoreError> {
+        let row: Option<(String, String)> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT revision, results FROM candidate_checks WHERE session_id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((revision, results)) = row else { return Ok(None) };
+        Ok(Some(CandidateChecks { revision, results: serde_json::from_str(&results)? }))
+    }
+
+    pub fn save_candidate_review_revision(&self, id: &str, revision: &str) -> Result<(), StoreError> {
+        self.conn.lock().unwrap().execute("INSERT INTO candidate_review_revisions (session_id, revision) VALUES (?1, ?2)", params![id, revision])?;
+        Ok(())
+    }
+
+    pub fn candidate_review_revisions(&self, id: &str) -> Result<std::collections::HashMap<String, String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT r.session_id, r.revision FROM candidate_review_revisions r JOIN sessions s ON s.id = r.session_id WHERE s.side_of = ?1")?;
+        Ok(stmt.query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
+    }
 }
 
 /// A comparison (sessions started together from one prompt) once one of its runs was taken

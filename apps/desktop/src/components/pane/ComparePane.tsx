@@ -2,17 +2,18 @@
 // diff), and a way to take the one you want into the repository and put the rest in the trash
 import { Check, ExternalLink, GitBranch, GitMerge, Scale, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { money, seconds, tokens } from "@/lib/format";
-import type { VerifyResult, ComparisonRecord, SessionRecord } from "@/lib/types";
+import type { CandidateEvidence, VerifyResult, ComparisonRecord, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { verdictChoice } from "@/lib/verdict";
 import { COMPARISON_HISTORY_PANE, compareGroupOf, isAsking, isListed, loadSession, useStore, type SessionView } from "@/state/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon, statusLabelKey } from "../icons";
-import { CheckResults, ChecksBar, useCompareChecks } from "./CompareChecks";
+import { CheckResults, ChecksBar, currentResults, useCompareChecks } from "./CompareChecks";
 import { ComparisonHistory, runName } from "./ComparisonHistory";
 import { CompareAction as Action } from "./CompareAction";
 import { CompareSummary } from "./CompareSummary";
@@ -44,40 +45,47 @@ export function totals(v: SessionView): { ms: number; input: number; output: num
 type DiffSum = { files: number; added: number; removed: number };
 
 /** The worktree's changes, read again when the state changes and every few seconds while it works */
-function useDiff(id: string, status: string): DiffSum | null {
+function useDiff(id: string, status: string, active: boolean): DiffSum | null {
   const [sum, setSum] = useState<DiffSum | null>(null);
   const version = useStore((s) => s.diffVersion);
   useEffect(() => {
-    if (!inTauri) return;
+    if (!inTauri || !active) return;
     let alive = true;
-    const load = () =>
-      api.sessionDiff(id).then(
-        (d) => alive && setSum({ files: d.files.length, added: d.files.reduce((a, f) => a + f.added, 0), removed: d.files.reduce((a, f) => a + f.removed, 0) }),
-        () => alive && setSum(null),
-      );
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const stats = await api.sessionDiffStats(id);
+        if (alive) setSum(stats);
+      } catch {
+        if (alive) setSum(null);
+      } finally {
+        pending = false;
+      }
+    };
     void load();
     const timer = BUSY.has(status) ? setInterval(load, 5000) : undefined;
     return () => {
       alive = false;
       if (timer) clearInterval(timer);
     };
-  }, [id, status, version]);
+  }, [id, status, version, active]);
   return sum;
 }
 
-export function ComparePane({ index, id }: { index: number; id: string }) {
+export function ComparePane({ index, id, active }: { index: number; id: string; active: boolean }) {
   const t = useT();
   const group = compareGroupOf(id);
   const historyOnly = id === COMPARISON_HISTORY_PANE;
-  const sessions = useStore((s) => s.sessions);
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane } = useStore.getState();
-  const members = useMemo(
-    () =>
-      Object.values(sessions)
+  const members = useStore(
+    useShallow((s) =>
+      Object.values(s.sessions)
         .filter((v) => isListed(v) && v.record.run_group === group)
         .sort((a, b) => a.record.created_at - b.record.created_at),
-    [sessions, group],
+    ),
   );
   // The verdict on this comparison, if one was asked for: which run it names to take
   const verdictId = useStore((s) => s.verdicts[group]);
@@ -95,7 +103,7 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
         : null,
     [answer, members],
   );
-  const checks = useCompareChecks(group, members[0]?.record.repo_path ?? null, members);
+  const checks = useCompareChecks(group, members[0]?.record.repo_path ?? null, members, active);
   // After one is merged: which, and where it went
   const [merged, setMerged] = useState<{ id: string; target: string } | null>(null);
   const [merging, setMerging] = useState(false);
@@ -112,7 +120,11 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
       members.map(async (member) => {
         const m = savedViews[member.record.id] ?? member;
         const sum = totals(m);
-        const diff = await api.sessionDiff(m.record.id).catch(() => null);
+        const [diff, evidence] = await Promise.all([
+          api.sessionDiffStats(m.record.id).catch(() => null),
+          api.candidateEvidence(m.record.id).catch(() => undefined),
+        ]);
+        const results = currentResults(evidence);
         return {
           session_id: m.record.id,
           profile: m.record.profile,
@@ -124,11 +136,12 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
           tokens_available: sum.hasUsage,
           cost_amount: m.info?.cost?.amount ?? null,
           cost_currency: m.info?.cost?.currency ?? null,
-          files: diff?.files.length ?? 0,
-          added: diff?.files.reduce((n, f) => n + f.added, 0) ?? 0,
-          removed: diff?.files.reduce((n, f) => n + f.removed, 0) ?? 0,
+          files: diff?.files ?? 0,
+          added: diff?.added ?? 0,
+          removed: diff?.removed ?? 0,
           diff_available: diff !== null,
-          checks: checks.results[m.record.id] ?? [],
+          checks: results,
+          verification_revision: results.length ? evidence?.checks?.revision : undefined,
         };
       }),
     );
@@ -155,6 +168,11 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
       if (wt.dirty) {
         const candidate = members.find((member) => member.record.id === id);
         await api.commitSession(id, candidate?.record.title ?? record.title);
+      }
+      const taken = record.runs.find((run) => run.session_id === id);
+      if (taken?.verification_revision && (await api.comparisonRevision(id).catch(() => null)) !== taken.verification_revision) {
+        taken.checks = [];
+        delete taken.verification_revision;
       }
       const done = await api.mergeSession(id, record);
       const { bumpDiff, refreshComparisonHistory } = useStore.getState();
@@ -194,7 +212,7 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
       <div className="flex min-h-0 grow flex-col gap-2 overflow-y-auto p-3">
         {historyOnly && <ComparisonHistory />}
         {!historyOnly && members.length === 0 && <p className="p-1 text-xs text-muted-foreground">{t("compare.empty")}</p>}
-        {!historyOnly && <CompareSummary key={`summary:${group}`} group={group} members={members} checks={checks.results} blocked={changing || working} />}
+        {!historyOnly && <CompareSummary key={`summary:${group}`} group={group} members={members} blocked={changing || working} />}
         {members.length >= 2 && (
           <VerdictBar
             group={group}
@@ -207,7 +225,12 @@ export function ComparePane({ index, id }: { index: number; id: string }) {
         {members.map((v, position) => (
           <Row
             key={v.record.id}
-            checks={checks.results[v.record.id] ?? []}
+            active={active}
+            checks={checks.results[v.record.id] && checks.running ? checks.results[v.record.id] : (checks.evidence[v.record.id]?.checks?.results ?? [])}
+            evidence={checks.evidence[v.record.id]}
+            verificationError={checks.errors[v.record.id]}
+            verifying={checks.running}
+            refreshEvidence={checks.refreshEvidence}
             checking={checks.current[v.record.id]}
             v={v}
             merged={merged}
@@ -340,8 +363,13 @@ function VerdictBar({
 }
 
 function Row({
+  active,
   v,
   checks,
+  evidence,
+  verificationError,
+  verifying,
+  refreshEvidence,
   checking,
   merged,
   recommended,
@@ -350,9 +378,14 @@ function Row({
   mergeBlocked,
   onMerge,
 }: {
+  active: boolean;
   v: SessionView;
   /** How the verification commands went in this run's worktree, and the one now running */
   checks: VerifyResult[];
+  evidence?: CandidateEvidence;
+  verificationError?: string;
+  verifying: boolean;
+  refreshEvidence: () => void;
   checking?: string;
   merged: { id: string; target: string } | null;
   /** The verdict names this run to take */
@@ -365,7 +398,7 @@ function Row({
   const t = useT();
   const r = v.record;
   const sum = totals(v);
-  const diff = useDiff(r.id, r.status);
+  const diff = useDiff(r.id, r.status, active);
   const busy = BUSY.has(r.status);
   const asking = isAsking(v);
   const st = STATUS[r.status];
@@ -374,6 +407,7 @@ function Row({
   const { openInPane, openDiff } = useStore.getState();
   const isMerged = merged?.id === r.id;
   const profile = runName(r);
+  const outdatedChecks = !verifying && evidence?.checks && evidence.checks.revision !== evidence.revision;
 
   return (
     <div className={cn("flex flex-col gap-2 nested-surface-3 border", (isMerged || recommended) && "border-working/40")}>
@@ -420,7 +454,17 @@ function Row({
           )}
         </Fact>
       </dl>
-      <CheckResults results={checks} current={checking} />
+      {outdatedChecks && (
+        <p role="status" className="m-0 text-xs text-muted-foreground">
+          {t(evidence?.revision ? "compare.checksStale" : "compare.evidenceUnavailable")}
+        </p>
+      )}
+      {verificationError && (
+        <p role="alert" className="m-0 text-xs text-error">
+          {verificationError}
+        </p>
+      )}
+      <CheckResults results={checks} current={checking} historical={!!outdatedChecks} />
       <div className="flex flex-wrap items-center gap-1">
         <Action icon={<ExternalLink className="size-3.5" aria-hidden />} onClick={() => void openInPane(r.id, undefined, `session:${r.id}`)}>
           {t("compare.open")}
@@ -465,7 +509,7 @@ function Row({
             </Action>
           ))}
       </div>
-      <CompareReview candidate={v} blocked={mergeBlocked || busy || !!merged || !r.worktree_path} />
+      <CompareReview candidate={v} evidence={evidence} onEvidenceChanged={refreshEvidence} blocked={mergeBlocked || busy || !!merged || !r.worktree_path} />
     </div>
   );
 }

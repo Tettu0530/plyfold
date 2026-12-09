@@ -101,6 +101,19 @@ pub struct Diff {
 fn bytes_to_string(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct DiffStats {
+    pub files: usize,
+    pub added: u64,
+    pub removed: u64,
+}
+
+impl DiffStats {
+    fn from_files(files: &[FileStat]) -> Self {
+        Self { files: files.len(), added: files.iter().map(|f| u64::from(f.added)).sum(), removed: files.iter().map(|f| u64::from(f.removed)).sum() }
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     let out = git_command().args(args).current_dir(dir).output()?;
     if !out.status.success() {
@@ -250,6 +263,14 @@ pub fn on_session_branch(wt: &Worktree) -> bool {
 
 /// Diff from the base commit to the current working tree (committed, uncommitted and untracked)
 pub fn diff(wt: &Worktree) -> Result<Diff, WorktreeError> {
+    diff_worktree(wt, true)
+}
+
+pub fn diff_stats(wt: &Worktree) -> Result<DiffStats, WorktreeError> {
+    Ok(DiffStats::from_files(&diff_worktree(wt, false)?.files))
+}
+
+fn diff_worktree(wt: &Worktree, include_patch: bool) -> Result<Diff, WorktreeError> {
     verify(wt)?;
     let dir = &wt.path;
     let comparison = if !wt.branch.is_empty() && !on_session_branch(wt) {
@@ -257,23 +278,42 @@ pub fn diff(wt: &Worktree) -> Result<Diff, WorktreeError> {
     } else {
         wt.base.clone()
     };
-    diff_from(dir, &comparison, None)
+    diff_from(dir, &comparison, None, include_patch)
 }
 
 /// Staged and unstaged changes since HEAD, including untracked files.
 pub fn working_diff(dir: &Path) -> Result<Diff, WorktreeError> {
+    diff_from_working_tree(dir, true)
+}
+
+pub fn working_diff_stats(dir: &Path) -> Result<DiffStats, WorktreeError> {
+    Ok(DiffStats::from_files(&diff_from_working_tree(dir, false)?.files))
+}
+
+fn diff_from_working_tree(dir: &Path, include_patch: bool) -> Result<Diff, WorktreeError> {
     let base = match head(dir) {
         Some(head) => head,
         None => git(dir, &["hash-object", "-t", "tree", "--stdin"])?.trim().to_owned(),
     };
-    diff_from(dir, &base, None)
+    diff_from(dir, &base, None, include_patch)
 }
 
 /// Candidate evidence is valid only with the session branch checked out.
 pub fn candidate_diff(wt: &Worktree) -> Result<Diff, WorktreeError> {
     verify(wt)?;
     ops::require_session_branch(wt)?;
-    diff_from(&wt.path, &wt.base, None)
+    diff_from(&wt.path, &wt.base, None, true)
+}
+
+/// A review and future checks can refer to the same immutable content, even after the worktree changes.
+pub fn candidate_revision(wt: &Worktree) -> Result<String, WorktreeError> {
+    Ok(format!("{}:{}", wt.base, combine::snapshot(wt)?))
+}
+
+pub fn candidate_review_diff(wt: &Worktree) -> Result<(String, Diff), WorktreeError> {
+    let tree = combine::snapshot(wt)?;
+    let diff = diff_from(&wt.path, &wt.base, Some(&tree), true)?;
+    Ok((format!("{}:{tree}", wt.base), diff))
 }
 
 /// Committed changes on HEAD since it diverged from the selected local or remote branch.
@@ -291,7 +331,7 @@ pub fn branch_diff(dir: &Path, target: &str) -> Result<Diff, WorktreeError> {
     let reference = git(dir, &["show-ref", "--verify", "--hash", "--", target])?;
     let head = git(dir, &["rev-parse", "--verify", "HEAD"])?;
     let base = git(dir, &["merge-base", reference.trim(), head.trim()])?;
-    diff_from(dir, base.trim(), Some(head.trim()))
+    diff_from(dir, base.trim(), Some(head.trim()), true)
 }
 
 /// Matches git's 8000-byte NUL probe for binary detection.
@@ -371,7 +411,7 @@ fn read_untracked_file(dir: &Path, rel: &str, patch_out: &mut String) -> Result<
     Ok(FileStat { path: rel.to_string(), added: line_count, removed: 0, untracked: true, binary: false })
 }
 
-fn diff_from(dir: &Path, base: &str, head: Option<&str>) -> Result<Diff, WorktreeError> {
+fn diff_from(dir: &Path, base: &str, head: Option<&str>, include_patch: bool) -> Result<Diff, WorktreeError> {
     let mut out = Diff::default();
     let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", base];
     args.extend(head);
@@ -382,10 +422,13 @@ fn diff_from(dir: &Path, base: &str, head: Option<&str>) -> Result<Diff, Worktre
 
     let (stats, patch, untracked) = std::thread::scope(|s| {
         let stat_h = s.spawn(|| git(dir, &stat_args));
-        let patch_h = s.spawn(|| git(dir, &args));
+        let patch_h = include_patch.then(|| s.spawn(|| git(dir, &args)));
         let untracked_h = head.is_none().then(|| s.spawn(|| git(dir, &["ls-files", "--others", "--exclude-standard", "-z"])));
         let stats = stat_h.join().unwrap()?;
-        let patch = patch_h.join().unwrap()?;
+        let patch = match patch_h {
+            Some(h) => h.join().unwrap()?,
+            None => String::new(),
+        };
         let untracked = match untracked_h {
             Some(h) => Some(h.join().unwrap()?),
             None => None,
@@ -405,7 +448,10 @@ fn diff_from(dir: &Path, base: &str, head: Option<&str>) -> Result<Diff, Worktre
 
     if let Some(untracked) = untracked {
         for p in untracked.split('\0').filter(|s| !s.is_empty()) {
-            out.files.push(read_untracked_file(dir, p, &mut out.patch)?);
+            let mut scratch = String::new();
+            let patch_out = if include_patch { &mut out.patch } else { &mut scratch };
+            let stat = read_untracked_file(dir, p, patch_out)?;
+            out.files.push(stat);
         }
     }
     out.files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -490,6 +536,8 @@ mod tests {
         assert_eq!(paths(branch_diff(&wt.path, "refs/heads/main").unwrap()), ["committed.txt"]);
         assert!(branch_diff(&wt.path, "--help").is_err());
         assert_eq!(paths(candidate_diff(&wt).unwrap()), ["a.txt", "committed.txt", "untracked.txt"]);
+        assert_eq!(working_diff_stats(&wt.path).unwrap(), DiffStats { files: 2, added: 2, removed: 1 });
+        assert_eq!(diff_stats(&wt).unwrap(), DiffStats { files: 3, added: 3, removed: 1 });
         git(&wt.path, &["checkout", "--detach"]).unwrap();
         assert!(candidate_diff(&wt).is_err());
     }
@@ -503,6 +551,22 @@ mod tests {
         let diff = working_diff(&repo).unwrap();
         assert_eq!(diff.files[0].path, "first.txt");
         assert!(diff.patch.contains("+one"));
+    }
+
+    #[test]
+    fn snapshot_stats_keep_destination_paths_for_renames() {
+        let root = tmp("snapshot-renamed-path");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        let wt = Worktrees::new(root.join("trees")).create(&repo, "candidate", None).unwrap();
+        git(&wt.path, &["config", "diff.renames", "true"]).unwrap();
+        git(&wt.path, &["mv", "a.txt", "修正 ファイル.txt"]).unwrap();
+        std::fs::write(wt.path.join("added file.txt"), "new\n").unwrap();
+
+        let (_, diff) = candidate_review_diff(&wt).unwrap();
+        assert_eq!(diff.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["added file.txt", "修正 ファイル.txt"]);
+        assert!(diff.patch.contains("rename to "));
     }
 
     #[test]

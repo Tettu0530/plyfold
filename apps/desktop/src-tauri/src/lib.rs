@@ -412,8 +412,11 @@ fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
 #[tauri::command]
 async fn usage_summary(state: State<'_, AppState>, days: Option<u32>, since: Option<i64>) -> CmdResult<Vec<plyfold_core::ProfileUsage>> {
     let since = since.unwrap_or_else(|| plyfold_store::now_ms() - i64::from(days.unwrap_or(30)) * 86_400_000);
-    let events = state.engine.store().usage_events(since).map_err(err)?;
-    Ok(plyfold_core::usage::summarize(&events, since))
+    blocking(&state, move |engine| {
+        let events = engine.store().usage_events(since)?;
+        Ok(plyfold_core::usage::summarize(&events, since))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -556,9 +559,8 @@ async fn compare_summary(
     group: String,
     profile: String,
     instruction: String,
-    checks: std::collections::HashMap<String, Vec<(String, String)>>,
 ) -> CmdResult<plyfold_core::compare_summary::ComparisonSummary> {
-    state.engine.compare_summary(&group, &profile, &instruction, &checks).await.map_err(err)
+    state.engine.compare_summary(&group, &profile, &instruction).await.map_err(err)
 }
 
 #[tauri::command]
@@ -574,6 +576,34 @@ async fn combine_comparison(state: State<'_, AppState>, base: String, source: St
 #[tauri::command]
 async fn comparison_review(state: State<'_, AppState>, id: String, profile: String) -> CmdResult<Option<String>> {
     state.engine.comparison_review(&id, &profile).await.map_err(err)
+}
+
+#[derive(serde::Serialize)]
+struct CandidateEvidence {
+    revision: Option<String>,
+    checks: Option<plyfold_store::CandidateChecks>,
+    reviews: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+async fn candidate_evidence(state: State<'_, AppState>, id: String) -> CmdResult<CandidateEvidence> {
+    blocking(&state, move |engine| {
+        let checks = engine.store().candidate_checks(&id)?;
+        let reviews = engine.store().candidate_review_revisions(&id)?;
+        let revision = if checks.is_some() || !reviews.is_empty() { engine.comparison_revision(&id).ok() } else { None };
+        Ok(CandidateEvidence { revision, checks, reviews })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn comparison_revision(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    blocking(&state, move |engine| engine.comparison_revision(&id)).await
+}
+
+#[tauri::command]
+fn save_candidate_checks(state: State<'_, AppState>, id: String, checks: plyfold_store::CandidateChecks) -> CmdResult<()> {
+    state.engine.store().save_candidate_checks(&id, &checks).map_err(err)
 }
 
 /// Keep the record of a comparison once a run was taken (its runs' numbers are copied, so they outlive the sessions)
@@ -704,6 +734,16 @@ async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<Diff
         None => e.diff(&id),
     })
     .await
+}
+
+#[tauri::command]
+async fn session_diff_stats(state: State<'_, AppState>, id: String, working_only: bool) -> CmdResult<plyfold_worktree::DiffStats> {
+    blocking(&state, move |e| e.diff_stats(&id, working_only)).await
+}
+
+#[tauri::command]
+async fn candidate_diff_snapshot(state: State<'_, AppState>, id: String) -> CmdResult<(String, Diff)> {
+    blocking(&state, move |e| e.candidate_diff_snapshot(&id)).await
 }
 
 #[tauri::command]
@@ -1234,7 +1274,7 @@ async fn merge_session(state: State<'_, AppState>, id: String, comparison: Optio
     Ok(MergeResult { target, cleaned, history_error, cleanup_error })
 }
 
-/// Git commands run git (and the network for fetch / push / pull / gh) synchronously, so keep them off the async workers
+/// Run synchronous Git, network, and storage work on the blocking pool.
 async fn blocking<T: Send + 'static>(
     state: &AppState,
     f: impl FnOnce(&plyfold_core::Engine) -> Result<T, plyfold_core::CoreError> + Send + 'static,
@@ -1643,6 +1683,9 @@ pub fn run() {
             comparison_selection,
             combine_comparison,
             comparison_review,
+            candidate_evidence,
+            comparison_revision,
+            save_candidate_checks,
             record_comparison,
             comparison_history,
             set_comparison_reason,
@@ -1665,6 +1708,8 @@ pub fn run() {
             set_approval_mode,
             session_info,
             session_diff,
+            session_diff_stats,
+            candidate_diff_snapshot,
             diff_branches,
             profile_detail,
             save_profile,
