@@ -99,6 +99,12 @@ async fn git_info_after_the_worktree_is_cleaned_up() {
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
     let wt = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
     std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+    let original = eng.git_original_info(&s.id).unwrap();
+    let session = eng.git_info(&s.id).unwrap();
+    assert_eq!(original.branch.as_deref(), Some("main"));
+    assert_eq!(original.changed, 0);
+    assert_eq!(session.branch, s.branch);
+    assert_eq!(session.changed, 1);
     eng.close_session(&s.id).await.unwrap();
     eng.commit(&s.id, "add b").unwrap();
     eng.merge(&s.id).unwrap();
