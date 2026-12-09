@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use plyfold_core::{ApprovalMode, Category, CliSession, Engine, EngineOptions, SessionInfo, StartSession};
 use plyfold_profile::edit::{self, AuthKind, ProfileForm};
-use plyfold_profile::{Config, DailyLimit, KeychainStore, MemoryStore, SecretStore, default_state_dir};
+use plyfold_profile::{Config, DailyLimit, KeychainStore, McpScope, MemoryStore, SecretStore, default_state_dir};
 use plyfold_store::{EventRecord, SessionRecord};
 use plyfold_worktree::Diff;
 use serde::{Deserialize, Serialize};
@@ -937,7 +937,7 @@ struct ProfileDetail {
 
 #[tauri::command]
 async fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<ProfileDetail> {
-    let (supported, form, account, shared_with, config_dir_env) = {
+    let (supported, mut form, mcp_defs, account, shared_with, config_dir_env) = {
         let cfg = state.config.read().unwrap();
         let def = cfg.profiles.get(&name).ok_or_else(|| {
             plyfold_i18n::tr!(
@@ -950,6 +950,7 @@ async fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<P
             )
         })?;
         let form = edit::describe(&name, def);
+        let mcp_defs = def.mcp.clone();
         let account = edit::key_account(&name, def);
         let shared_with = match &account {
             Some((_, a)) => {
@@ -959,11 +960,19 @@ async fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<P
         };
         let supported = edit::supported_auth(&def.agent);
         let config_dir_env = cfg.agents.get(&def.agent).and_then(|a| a.config_dir_env.clone());
-        (supported, form, account, shared_with, config_dir_env)
+        (supported, form, mcp_defs, account, shared_with, config_dir_env)
     };
     let secrets = state.secrets.clone();
     let account_lookup = account.as_ref().map(|(_, a)| a.clone());
-    let value = tauri::async_runtime::spawn_blocking(move || account_lookup.and_then(|a| secrets.get(&a).ok())).await.map_err(err)?;
+    let scope = McpScope::Profile(name);
+    let (value, hydrated_mcp) = tauri::async_runtime::spawn_blocking(move || {
+        let value = account_lookup.and_then(|a| secrets.get(&a).ok());
+        let mcp = mcp_defs.iter().map(|s| edit::mcp_form_with_secrets(s, &scope, secrets.as_ref())).collect();
+        (value, mcp)
+    })
+    .await
+    .map_err(err)?;
+    form.mcp = hydrated_mcp;
     Ok(ProfileDetail {
         supported,
         key_var: account.as_ref().map(|(v, _)| v.clone()),
@@ -979,7 +988,7 @@ async fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<P
 /// Save. If the name differs from `original`, rename the profile (and move its keychain entry)
 #[tauri::command]
 async fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<String>) -> CmdResult<()> {
-    let (def, old_account) = {
+    let (def, old_account, old_mcp) = {
         let cfg = state.config.read().unwrap();
         let renaming = original.as_deref().is_some_and(|o| o != form.name);
         if original.is_none() || renaming {
@@ -1024,11 +1033,15 @@ async fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: O
             ));
         }
         let old_account = original.as_ref().zip(existing).and_then(|(o, d)| edit::key_account(o, d));
-        (def, old_account)
+        let old_mcp = existing.map(|d| d.mcp.clone()).unwrap_or_default();
+        (def, old_account, old_mcp)
     };
     let secrets = state.secrets.clone();
     let config_path = state.config_path.clone();
     tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+        let old_scope = McpScope::Profile(original.clone().unwrap_or_else(|| form.name.clone()));
+        let new_scope = McpScope::Profile(form.name.clone());
+        edit::sync_mcp_secrets(&old_scope, &new_scope, &old_mcp, &form.mcp, secrets.as_ref()).map_err(err)?;
         // On rename, move this profile's own key to the account under the new name
         if let (Some(orig), Some((_, old))) = (original.as_ref(), old_account.as_ref())
             && orig != &form.name
@@ -1066,14 +1079,26 @@ fn save_daily_limit(state: State<'_, AppState>, name: String, limit: DailyLimit)
 
 /// MCP servers passed to every profile, as forms for the settings screen
 #[tauri::command]
-fn shared_mcp(state: State<'_, AppState>) -> Vec<edit::McpForm> {
-    state.config.read().unwrap().mcp.iter().map(edit::McpForm::from).collect()
+async fn shared_mcp(state: State<'_, AppState>) -> CmdResult<Vec<edit::McpForm>> {
+    let defs = state.config.read().unwrap().mcp.clone();
+    let secrets = state.secrets.clone();
+    tauri::async_runtime::spawn_blocking(move || defs.iter().map(|s| edit::mcp_form_with_secrets(s, &McpScope::Shared, secrets.as_ref())).collect())
+        .await
+        .map_err(err)
 }
 
 #[tauri::command]
-fn save_shared_mcp(state: State<'_, AppState>, servers: Vec<edit::McpForm>) -> CmdResult<()> {
-    let servers = edit::mcp_servers(&servers).map_err(err)?;
-    edit::set_shared_mcp(&state.config_path, &servers).map_err(err)?;
+async fn save_shared_mcp(state: State<'_, AppState>, servers: Vec<edit::McpForm>) -> CmdResult<()> {
+    let new_servers = edit::mcp_servers(&servers).map_err(err)?;
+    let old_servers = state.config.read().unwrap().mcp.clone();
+    let secrets = state.secrets.clone();
+    let config_path = state.config_path.clone();
+    tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+        edit::sync_mcp_secrets(&McpScope::Shared, &McpScope::Shared, &old_servers, &servers, secrets.as_ref()).map_err(err)?;
+        edit::set_shared_mcp(&config_path, &new_servers).map_err(err)
+    })
+    .await
+    .map_err(err)??;
     state.reload()
 }
 
@@ -1112,10 +1137,10 @@ async fn set_profile_key(state: State<'_, AppState>, name: String, value: String
     tauri::async_runtime::spawn_blocking(move || secrets.set(&account, &value).map_err(err)).await.map_err(err)?
 }
 
-/// Delete. Also removes this profile's own key from the keychain (shared keys are kept)
+/// Delete. Also removes this profile's own key and MCP secrets from the keychain (shared keys are kept)
 #[tauri::command]
 async fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<()> {
-    let own = {
+    let (own, old_mcp) = {
         let cfg = state.config.read().unwrap();
         let def = cfg.profiles.get(&name).ok_or_else(|| {
             plyfold_i18n::tr!(
@@ -1127,7 +1152,7 @@ async fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<(
                 "Profil '{name}' introuvable"
             )
         })?;
-        edit::key_account(&name, def).filter(|(var, a)| *a == format!("{name}/{var}"))
+        (edit::key_account(&name, def).filter(|(var, a)| *a == format!("{name}/{var}")), def.mcp.clone())
     };
     let secrets = state.secrets.clone();
     let config_path = state.config_path.clone();
@@ -1136,6 +1161,7 @@ async fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<(
         if let Some((_, a)) = own {
             let _ = secrets.delete(&a);
         }
+        edit::delete_mcp_secrets(&McpScope::Profile(name), &old_mcp, secrets.as_ref());
         Ok(())
     })
     .await

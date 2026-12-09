@@ -32,7 +32,9 @@ export function SharedMcp() {
     setError(null);
     try {
       await api.saveSharedMcp(servers);
-      setSaved(JSON.stringify(servers));
+      const refreshed = await api.sharedMcp();
+      setServers(refreshed);
+      setSaved(JSON.stringify(refreshed));
     } catch (e) {
       setError(String(e));
     } finally {

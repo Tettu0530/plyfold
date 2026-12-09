@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 
@@ -230,15 +230,8 @@ impl Connection {
     }
 
     async fn send(&self, msg: Value) -> Result<(), AcpError> {
-        let mut line = msg.to_string();
-        if let Some(sink) = &self.sink {
-            sink(Direction::Out, &self.redactor.redact(&line));
-        }
-        line.push('\n');
         let mut stdin = self.stdin.lock().await;
-        stdin.write_all(line.as_bytes()).await?;
-        stdin.flush().await?;
-        Ok(())
+        write_outgoing_frame(&mut *stdin, &msg, &self.redactor, self.sink.as_ref()).await
     }
 
     pub async fn request_raw(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value, AcpError> {
@@ -404,6 +397,46 @@ async fn read_line_capped<R: AsyncBufRead + Unpin>(r: &mut R, buf: &mut Vec<u8>,
     }
 }
 
+async fn write_outgoing_frame<W: AsyncWrite + Unpin>(writer: &mut W, msg: &Value, redactor: &Redactor, sink: Option<&FrameSink>) -> Result<(), AcpError> {
+    let mut line = msg.to_string();
+    if let Some(sink) = sink {
+        let logged = redact_outgoing_frame(msg, &line, redactor);
+        sink(Direction::Out, &logged);
+    }
+    line.push('\n');
+    writer.write_all(line.as_bytes()).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+fn redact_outgoing_frame<'a>(msg: &Value, raw_line: &'a str, redactor: &Redactor) -> std::borrow::Cow<'a, str> {
+    let has_mcp_credentials = msg.get("params").and_then(|p| p.get("mcpServers")).and_then(Value::as_array).is_some_and(|servers| {
+        servers.iter().any(|s| {
+            s.get("headers").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) || s.get("env").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
+        })
+    });
+    if !has_mcp_credentials {
+        return redactor.redact(raw_line);
+    }
+    let mut sanitized = msg.clone();
+    if let Some(servers) = sanitized.pointer_mut("/params/mcpServers").and_then(Value::as_array_mut) {
+        for server in servers {
+            for field in ["headers", "env"] {
+                if let Some(entries) = server.get_mut(field).and_then(Value::as_array_mut) {
+                    for entry in entries {
+                        if let Some(obj) = entry.as_object_mut()
+                            && obj.contains_key("value")
+                        {
+                            obj.insert("value".into(), Value::String("***".into()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::borrow::Cow::Owned(redactor.redact(&sanitized.to_string()).into_owned())
+}
+
 #[cfg(test)]
 mod capped_tests {
     use super::*;
@@ -422,5 +455,106 @@ mod capped_tests {
             }
         }
         assert_eq!(got, ["one", "two", "three-is…", "four"]);
+    }
+
+    #[test]
+    fn outgoing_mcp_headers_and_env_values_are_structurally_redacted_even_when_short() {
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": {
+                "cwd": "/tmp",
+                "mcpServers": [
+                    {
+                        "type": "http",
+                        "name": "api",
+                        "url": "https://mcp.example.com",
+                        "headers": [
+                            {"name": "Authorization", "value": "Bearer short"},
+                            {"name": "X-Key", "value": "abc"}
+                        ]
+                    },
+                    {
+                        "name": "db",
+                        "command": "/usr/bin/env",
+                        "args": [],
+                        "env": [
+                            {"name": "DB_PASS", "value": "pw"}
+                        ]
+                    }
+                ]
+            }
+        });
+        let raw = msg.to_string();
+        let redactor = Redactor::new(vec![]);
+        let redacted = redact_outgoing_frame(&msg, &raw, &redactor);
+        assert!(!redacted.contains("Bearer short"));
+        assert!(!redacted.contains("\"abc\""));
+        assert!(!redacted.contains("\"pw\""));
+        assert!(redacted.contains("\"Authorization\""));
+        assert!(redacted.contains("\"DB_PASS\""));
+        assert!(redacted.contains("\"***\""));
+    }
+
+    #[tokio::test]
+    async fn wire_delivers_raw_mcp_credentials_while_sink_is_redacted() {
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "session/new",
+            "params": {
+                "cwd": "/tmp",
+                "mcpServers": [
+                    {
+                        "type": "http",
+                        "name": "gh",
+                        "url": "https://api.githubcopilot.com/mcp/",
+                        "headers": [
+                            {"name": "Authorization", "value": "Bearer ghp_real_token_12345"},
+                            {"name": "X-Short", "value": "ab12"}
+                        ]
+                    },
+                    {
+                        "name": "db",
+                        "command": "/usr/bin/env",
+                        "args": [],
+                        "env": [
+                            {"name": "DB_PASS", "value": "pw_real_secret_99"}
+                        ]
+                    }
+                ]
+            }
+        });
+        let redactor = Redactor::new(vec!["ghp_real_token_12345".into(), "pw_real_secret_99".into()]);
+        let logged = Arc::new(Mutex::new(Vec::<(Direction, String)>::new()));
+        let logged_ref = logged.clone();
+        let sink: FrameSink = Arc::new(move |dir, line| {
+            logged_ref.lock().unwrap().push((dir, line.to_string()));
+        });
+
+        let mut wire = Vec::new();
+        write_outgoing_frame(&mut wire, &msg, &redactor, Some(&sink)).await.unwrap();
+
+        // Wire output sent to the agent must contain the real credentials verbatim
+        let wire_str = String::from_utf8(wire).unwrap();
+        assert!(wire_str.ends_with('\n'));
+        let wire_json: Value = serde_json::from_str(wire_str.trim_end()).unwrap();
+        assert_eq!(wire_json["params"]["mcpServers"][0]["headers"][0]["value"], "Bearer ghp_real_token_12345");
+        assert_eq!(wire_json["params"]["mcpServers"][0]["headers"][1]["value"], "ab12");
+        assert_eq!(wire_json["params"]["mcpServers"][1]["env"][0]["value"], "pw_real_secret_99");
+
+        // Logged sink frame must have all header and env values structurally masked
+        let entries = logged.lock().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(matches!(entries[0].0, Direction::Out));
+        let sink_line = &entries[0].1;
+        assert!(!sink_line.contains("ghp_real_token_12345"), "{sink_line}");
+        assert!(!sink_line.contains("ab12"), "{sink_line}");
+        assert!(!sink_line.contains("pw_real_secret_99"), "{sink_line}");
+        let sink_json: Value = serde_json::from_str(sink_line).unwrap();
+        assert_eq!(sink_json["params"]["mcpServers"][0]["headers"][0]["value"], "***");
+        assert_eq!(sink_json["params"]["mcpServers"][0]["headers"][1]["value"], "***");
+        assert_eq!(sink_json["params"]["mcpServers"][1]["env"][0]["value"], "***");
     }
 }

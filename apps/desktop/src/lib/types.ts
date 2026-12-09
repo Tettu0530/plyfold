@@ -352,12 +352,39 @@ export type AuthKind = "login" | "api" | "custom";
 
 export type McpTransport = "stdio" | "http" | "sse";
 
+export type McpAuthKind = "none" | "bearer" | "headers";
+
+export interface McpHeaderForm {
+  name: string;
+  original_name?: string;
+  has_value: boolean;
+  /** Write-only secret input when saving; omitted when returned by the backend */
+  value?: string;
+}
+
+export interface McpEnvForm {
+  name: string;
+  original_name?: string;
+  /** True: stored in OS keychain; False: stored in config.toml */
+  secret: boolean;
+  has_value: boolean;
+  /** Plain value when secret is false; write-only secret input when secret is true */
+  value?: string;
+}
+
 export interface McpServerForm {
   transport: McpTransport;
   name: string;
+  original_name?: string;
   command: string;
   args: string[];
   url: string;
+  auth_kind: McpAuthKind;
+  bearer_set: boolean;
+  /** Write-only bearer token when saving; omitted when returned by the backend */
+  bearer_value?: string;
+  headers: McpHeaderForm[];
+  env: McpEnvForm[];
 }
 
 export interface ProfileForm {
