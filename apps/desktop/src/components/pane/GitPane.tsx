@@ -6,10 +6,12 @@ import { parsePatch, toSplit, type FilePatch, type PatchLine } from "@/lib/patch
 import type { Diff, FileStat, GitHistory, WtStatus } from "@/lib/types";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useVirtualRange } from "@/lib/virtual";
 import { useT, type MessageKey } from "@/i18n";
 import { diffSessionOf, gitSessionOf, isDiff, isSessionDiff, useIsGitFolder, useStore } from "@/state/store";
 import { Num, ROW, Unified } from "../PatchLines";
 import { Segmented } from "../Segmented";
+import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
 import { GitPanel, useGitInfo } from "./GitMenu";
 import { GitHistoryView } from "./GitHistory";
 import { PaneActions } from "./PaneActions";
@@ -22,9 +24,6 @@ const BADGE: Record<FilePatch["status"], { letter: string; className: string; la
   modified: { letter: "M", className: "text-muted-foreground", label: "diff.badgeModified" },
   renamed: { letter: "R", className: "text-muted-foreground", label: "diff.badgeRenamed" },
 };
-
-/** Below this pane width the Git pane shows one column: the list, or one file's diff */
-export const NARROW_PX = 720;
 
 const SECTION_DEFAULT = 260;
 const SECTION_MIN = 72;
@@ -117,19 +116,6 @@ function RowResizer({ height, onChange }: { height: number; onChange: (h: number
       />
     </div>
   );
-}
-
-export function useWidth(ref: React.RefObject<HTMLElement | null>) {
-  const [w, setW] = useState(1000);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    setW(el.clientWidth);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref]);
-  return w;
 }
 
 type FileRow = { stat: FileStat; patch: FilePatch | undefined };
@@ -248,9 +234,9 @@ export function GitPane({ index, id }: { index: number; id: string }) {
 
   const files: FileRow[] = useMemo(() => {
     if (!data) return [];
-    const parsed = parsePatch(data.patch);
+    const byPath = new Map(parsePatch(data.patch).map((p) => [p.path, p]));
     // Counts come from the engine (--numstat); lines come from the patch
-    return data.files.map((f) => ({ stat: f, patch: parsed.find((p) => p.path === f.path) }));
+    return data.files.map((f) => ({ stat: f, patch: byPath.get(f.path) }));
   }, [data]);
   const total = files.reduce((a, f) => ({ add: a.add + f.stat.added, del: a.del + f.stat.removed }), { add: 0, del: 0 });
 
@@ -462,6 +448,10 @@ function FileList({ files, sel, onPick }: { files: FileRow[]; sel: number; onPic
 /** One file's diff: its path and counts, then the lines. With onBack (narrow), a way back to the list */
 function FileDiff({ file, mode, onMode, onBack }: { file: FileRow; mode: View; onMode?: (v: View) => void; onBack?: () => void }) {
   const t = useT();
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (scrollEl) scrollEl.scrollTop = 0;
+  }, [scrollEl, file.stat.path]);
   return (
     <div className="flex min-h-0 min-w-0 grow flex-col">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-2">
@@ -494,147 +484,17 @@ function FileDiff({ file, mode, onMode, onBack }: { file: FileRow; mode: View; o
           />
         )}
       </div>
-      <div className="min-h-0 grow overflow-auto py-1 font-mono text-xs leading-5">
+      <div ref={setScrollEl} className="min-h-0 grow overflow-auto py-1 font-mono text-xs leading-5">
         {file.stat.binary || file.patch?.binary ? (
           <p className="px-4 py-2 text-muted-foreground">{t("diff.binaryFile")}</p>
         ) : !file.patch ? (
           <p className="px-4 py-2 text-muted-foreground">{t("diff.noPatchLines")}</p>
         ) : mode === "unified" ? (
-          <Unified lines={file.patch.lines} />
+          <Unified lines={file.patch.lines} scrollEl={scrollEl} />
         ) : (
-          <Split lines={file.patch.lines} />
+          <Split lines={file.patch.lines} scrollEl={scrollEl} />
         )}
       </div>
-    </div>
-  );
-}
-
-const COLUMN_DEFAULT = 340;
-const COLUMN_MIN = 260;
-const COLUMN_KEY = "plyfold.gitColumnWidth";
-const clampColumn = (w: number) => Math.round(Math.min(Math.max(w, COLUMN_MIN), Math.max(COLUMN_MIN, window.innerWidth * 0.6)));
-
-/** The left column's width, remembered on this machine (a viewer convenience, so local storage is enough) */
-export function useColumnWidth(key = COLUMN_KEY): [number, (w: number) => void] {
-  const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [w, setW] = useState(() => {
-    try {
-      const v = Number(localStorage.getItem(key));
-      return v > 0 ? clampColumn(v) : COLUMN_DEFAULT;
-    } catch {
-      return COLUMN_DEFAULT;
-    }
-  });
-  const set = (v: number) => {
-    const c = clampColumn(v);
-    setW(c);
-    // A drag reports many widths; write only the last one, once it settles
-    clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      try {
-        localStorage.setItem(key, String(c));
-      } catch {
-        // Not remembered, still applied
-      }
-    }, 200);
-  };
-  return [w, set];
-}
-
-/**
- * A column's edge: drag to resize, double-click or Enter for the default width, arrow keys to nudge. `edge` is the
- * side of the column it sits on: "right" for a column at the left of a pane, "left" for one at its right
- */
-export function ColumnResizer({
-  width,
-  onChange,
-  edge = "right",
-  min = COLUMN_MIN,
-  onReset,
-  onActiveChange,
-}: {
-  width: number;
-  onChange: (w: number) => void;
-  edge?: "left" | "right";
-  min?: number;
-  /** What double-click and Enter do (the default: the default width) */
-  onReset?: () => void;
-  /** Told when a drag starts and ends (a caller that animates the width should not while dragging) */
-  onActiveChange?: (active: boolean) => void;
-}) {
-  const t = useT();
-  const drag = useRef<{ origin: number } | null>(null);
-  const frame = useRef<number | null>(null);
-  const pending = useRef<number | null>(null);
-  const [active, setActive] = useState(false);
-  const end = () => {
-    if (frame.current !== null) cancelAnimationFrame(frame.current);
-    frame.current = null;
-    if (drag.current && pending.current !== null) onChange(pending.current);
-    pending.current = null;
-    drag.current = null;
-    document.body.classList.remove("resizing");
-    setActive(false);
-    onActiveChange?.(false);
-  };
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t("diff.resizeColumn")}
-      aria-valuenow={width}
-      aria-valuemin={min}
-      title={t("diff.resizeColumnHint")}
-      tabIndex={0}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          // Synthetic events have no capturable pointer
-        }
-        const box = e.currentTarget.parentElement?.getBoundingClientRect();
-        drag.current = { origin: (edge === "right" ? box?.left : box?.right) ?? 0 };
-        document.body.classList.add("resizing");
-        setActive(true);
-        onActiveChange?.(true);
-      }}
-      onPointerMove={(e) => {
-        const d = drag.current;
-        if (!d) return;
-        // At most one layout per frame, however fast the pointer reports
-        pending.current = edge === "right" ? e.clientX - d.origin : d.origin - e.clientX;
-        if (frame.current !== null) return;
-        frame.current = requestAnimationFrame(() => {
-          frame.current = null;
-          if (pending.current !== null) onChange(pending.current);
-          pending.current = null;
-        });
-      }}
-      onPointerUp={end}
-      onPointerCancel={end}
-      onDoubleClick={() => (onReset ? onReset() : onChange(COLUMN_DEFAULT))}
-      onKeyDown={(e) => {
-        const step = e.shiftKey ? 40 : 8;
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault();
-          // Dragging the right edge to the right widens the column; the left edge widens it to the left
-          const grow = (e.key === "ArrowRight") === (edge === "right");
-          onChange(width + (grow ? step : -step));
-        } else if (e.key === "Enter") {
-          if (onReset) onReset();
-          else onChange(COLUMN_DEFAULT);
-        }
-      }}
-      className={cn("group absolute top-0 bottom-0 z-10 flex w-2 cursor-col-resize justify-center outline-none", edge === "right" ? "-right-1" : "-left-1")}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          "h-full w-0.5 bg-foreground/25 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100",
-          active && "opacity-100",
-        )}
-      />
     </div>
   );
 }
@@ -831,8 +691,25 @@ function sameDiff(a: Diff, b: Diff): boolean {
   return true;
 }
 
-function Split({ lines }: { lines: PatchLine[] }) {
+const SPLIT_LINE_HEIGHT = 20;
+const SPLIT_HUNK_HEIGHT = 28;
+const SPLIT_VIRTUAL_THRESHOLD = 80;
+
+function Split({ lines, scrollEl }: { lines: PatchLine[]; scrollEl: HTMLElement | null }) {
   const rows = useMemo(() => toSplit(lines), [lines]);
+  const itemHeights = useMemo(
+    () => (rows.length > SPLIT_VIRTUAL_THRESHOLD ? rows.map((r, i) => (r.kind === "hunk" && i > 0 ? SPLIT_HUNK_HEIGHT : SPLIT_LINE_HEIGHT)) : undefined),
+    [rows],
+  );
+  const { start, end, topSpacer, bottomSpacer } = useVirtualRange({
+    scrollEl,
+    count: rows.length,
+    itemHeight: SPLIT_LINE_HEIGHT,
+    itemHeights,
+    overscan: 25,
+    threshold: SPLIT_VIRTUAL_THRESHOLD,
+  });
+  const visible = start === 0 && end === rows.length ? rows : rows.slice(start, end);
   const cell = (l: PatchLine | null, side: "old" | "new") => (
     <div className={cn("flex min-w-0 pr-3 pl-1", l ? ROW[l.kind] : "bg-card/40")}>
       <Num n={l ? l[side] : null} />
@@ -841,9 +718,11 @@ function Split({ lines }: { lines: PatchLine[] }) {
   );
   return (
     <div>
-      {rows.map((r, i) =>
-        r.kind === "hunk" ? (
-          <div key={i} className={cn("flex pr-4 pl-1", ROW.hunk)}>
+      {topSpacer > 0 && <div aria-hidden style={{ height: topSpacer }} />}
+      {visible.map((r, offset) => {
+        const i = start + offset;
+        return r.kind === "hunk" ? (
+          <div key={i} className={cn("flex pr-4 pl-1", ROW.hunk, i === 0 && "mt-0")}>
             <span className="w-12 shrink-0" />
             <span className="whitespace-pre">{r.left?.text}</span>
           </div>
@@ -852,8 +731,9 @@ function Split({ lines }: { lines: PatchLine[] }) {
             {cell(r.left, "old")}
             {cell(r.right, "new")}
           </div>
-        ),
-      )}
+        );
+      })}
+      {bottomSpacer > 0 && <div aria-hidden style={{ height: bottomSpacer }} />}
     </div>
   );
 }

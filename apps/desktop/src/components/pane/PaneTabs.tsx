@@ -35,7 +35,7 @@ import { MENU_ITEM } from "../SessionMenu";
 import { openTerminalHere } from "../TerminalButton";
 import { agentName, ProviderLogo, StatusIcon, statusLabelKey } from "../icons";
 import { startDrag } from "./dnd";
-import { useWidth } from "./GitPane";
+import { useWidth } from "./columnLayout";
 import { PaneMenu } from "./PaneMenu";
 import { SessionPaneActions } from "./SessionPaneActions";
 import { SubagentStateIcon, subagentStateLabelKey } from "./subagentStatus";

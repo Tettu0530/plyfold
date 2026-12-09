@@ -5,7 +5,7 @@ import { fromPath } from "@/lib/attachments";
 import type { EngineEvent, SessionInfo, SessionRecord } from "@/lib/types";
 import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
-import { ARTIFACT_LIBRARY_PANE, defaultProfile, modeIds, reduceEvent, restoreLayout, useStore, type SessionView } from "./store";
+import { ARTIFACT_LIBRARY_PANE, defaultProfile, evictInactiveTranscripts, modeIds, reduceEvent, restoreLayout, useStore, type SessionView } from "./store";
 
 const record: SessionRecord = {
   id: "s1",
@@ -1269,6 +1269,92 @@ describe("session side panels", () => {
       useStore.getState().openSidePanel("s1", { tab: "shells" });
       expect(useStore.getState().sidePanels.s1).toEqual({ tab: "shells" });
     } finally {
+      useStore.setState(original);
+    }
+  });
+
+  it("evicts oldest closed inactive transcripts beyond the limit while keeping open and active sessions", () => {
+    const original = useStore.getState();
+    const makeLoaded = (id: string, status: SessionRecord["status"] = "closed"): SessionView => ({
+      ...reduceEvent({}, { type: "session_created", session: { ...record, id, status } })[id],
+      historyLoaded: true,
+      transcript: { items: [{ kind: "agent", text: `hello ${id}` }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
+    });
+    const sessions: Record<string, SessionView> = {
+      open: makeLoaded("open"),
+      working: makeLoaded("working", "working"),
+      old1: makeLoaded("old1"),
+      old2: makeLoaded("old2"),
+      recent: makeLoaded("recent"),
+    };
+    useStore.setState({
+      layout: preset(1),
+      panes: ["open"],
+      paneTabs: {},
+      focusedPane: 0,
+      paneCount: 1,
+      sessions,
+      sideChats: {},
+      sidePanels: {},
+      queues: {},
+      find: null,
+    });
+    try {
+      evictInactiveTranscripts(1);
+      const st = useStore.getState();
+      // Open tab and active working session are never evicted
+      expect(st.sessions.open.historyLoaded).toBe(true);
+      expect(st.sessions.open.transcript.items).toHaveLength(1);
+      expect(st.sessions.working.historyLoaded).toBe(true);
+      expect(st.sessions.working.transcript.items).toHaveLength(1);
+      // Only 1 of the 3 closed inactive sessions remains loaded
+      const loadedInactive = ["old1", "old2", "recent"].filter((id) => st.sessions[id].historyLoaded);
+      expect(loadedInactive).toHaveLength(1);
+      for (const id of ["old1", "old2", "recent"]) {
+        if (!st.sessions[id].historyLoaded) expect(st.sessions[id].transcript.items).toHaveLength(0);
+      }
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
+  it("releases transcripts on trash and cleans up auxiliary maps on delete", async () => {
+    const original = useStore.getState();
+    const s1View: SessionView = {
+      ...reduceEvent({}, { type: "session_created", session: { ...record, id: "s1", status: "closed" } }).s1,
+      historyLoaded: true,
+      transcript: { items: [{ kind: "agent", text: "cached" }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
+    };
+    const trashSpy = vi.spyOn(api, "trashSession").mockResolvedValue({ ...s1View.record, trashed_at: 999 });
+    const delSpy = vi.spyOn(api, "deleteSession").mockResolvedValue();
+    useStore.setState({
+      layout: preset(1),
+      panes: [null],
+      paneTabs: {},
+      sessions: { s1: s1View },
+      queues: { s1: [{ key: "q1", text: "queued", attachments: [] }] },
+      resumes: { s1: 12345 },
+      sidePanels: { s1: { tab: "files" } },
+      effort: { profiles: {}, sessions: { s1: "high" } },
+      find: { sessionId: "s1", query: "cached", active: 0, token: 1 },
+    });
+    try {
+      await useStore.getState().trashSession("s1");
+      let st = useStore.getState();
+      expect(st.sessions.s1.historyLoaded).toBe(false);
+      expect(st.sessions.s1.transcript.items).toHaveLength(0);
+      expect(st.find).toBeNull();
+
+      await useStore.getState().removeSession("s1", false);
+      st = useStore.getState();
+      expect(st.sessions.s1).toBeUndefined();
+      expect(st.queues.s1).toBeUndefined();
+      expect(st.resumes.s1).toBeUndefined();
+      expect(st.sidePanels.s1).toBeUndefined();
+      expect(st.effort.sessions.s1).toBeUndefined();
+    } finally {
+      trashSpy.mockRestore();
+      delSpy.mockRestore();
       useStore.setState(original);
     }
   });

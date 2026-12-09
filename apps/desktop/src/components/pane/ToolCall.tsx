@@ -777,6 +777,7 @@ export const ToolCalls = memo(function ToolCalls({
 export const DiffBlock = memo(function DiffBlock({ d }: { d: DiffPreview }) {
   const t = useT();
   const [open, setOpen] = useState(true);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const diff = useMemo(() => lineDiff(d.oldText, d.newText), [d.oldText, d.newText]);
   return (
     <figure className="m-0 overflow-hidden rounded-[10px] border bg-card">
@@ -799,13 +800,9 @@ export const DiffBlock = memo(function DiffBlock({ d }: { d: DiffPreview }) {
       </button>
 
       {open && (
-        <div
-          key="lines"
-
-          className="overflow-hidden border-t"
-        >
-          <div className="max-h-72 overflow-auto py-1 font-mono text-xs leading-5 select-text">
-            <Unified lines={diff.lines} />
+        <div key="lines" className="overflow-hidden border-t">
+          <div ref={setScrollEl} className="max-h-72 overflow-auto py-1 font-mono text-xs leading-5 select-text">
+            <Unified lines={diff.lines} scrollEl={scrollEl} fallbackHeight={288} />
           </div>
         </div>
       )}

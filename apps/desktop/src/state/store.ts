@@ -259,7 +259,7 @@ function applyScale(percent: number | undefined) {
 /** Set the UI language and tell the engine to use it too (for error and notice text) */
 function applyLang(setting: AppSettings["language"] | undefined) {
   const lang = resolveLang(setting);
-  setLang(lang);
+  void setLang(lang).catch(console.error);
   if (inTauri) void api.setUiLang(lang).catch(() => {});
 }
 
@@ -1544,6 +1544,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (get().sidePanels[id]) get().closeSidePanel(id);
       }
       if (s.focusedPane === slot) get().focusPaneInput(get().focusedPane);
+      evictInactiveTranscripts();
     },
     focusPaneInput: (slot) => {
       const id = get().panes[slot];
@@ -1934,6 +1935,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (active) markTabRead(get(), active);
         get().focusPaneInput(focusedPane);
       }
+      evictInactiveTranscripts();
     },
 
     sideChats: {},
@@ -2556,7 +2558,24 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const slot = paneOf(get(), pane);
         if (slot !== undefined) get().closeTab(slot, pane);
       }
-      set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: rec } } } : s));
+      loadedSessionOrder.delete(id);
+      set((s) => {
+        const cur = s.sessions[id];
+        if (!cur) return s;
+        const patch: Partial<State> = {
+          sessions: { ...s.sessions, [id]: { ...cur, record: rec, transcript: emptyTranscript(), historyLoaded: false } },
+        };
+        if (s.find?.sessionId === id) patch.find = null;
+        if (s.subagentsByParent[id]?.length) {
+          const subagents = { ...s.subagents };
+          const subagentsByParent = { ...s.subagentsByParent };
+          for (const paneId of subagentsByParent[id]) delete subagents[paneId];
+          delete subagentsByParent[id];
+          patch.subagents = subagents;
+          patch.subagentsByParent = subagentsByParent;
+        }
+        return patch;
+      });
     },
 
     arrangeSessions: async (updates) => {
@@ -2575,30 +2594,57 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     emptyTrash: async (removeWorktree) => {
       const gone = await api.emptyTrash(removeWorktree);
+      const goneSet = new Set(gone);
+      for (const id of gone) loadedSessionOrder.delete(id);
       set((s) => {
         const sessions = { ...s.sessions };
         const unread = { ...s.unread };
         const readAttention = { ...s.readAttention };
         const approvalModes = { ...s.approvalModes };
+        const queues = { ...s.queues };
+        const resumes = { ...s.resumes };
+        const sidePanels = { ...s.sidePanels };
         const subagents = { ...s.subagents };
         const subagentsByParent = { ...s.subagentsByParent };
+        let effortSessions: Record<string, string> | null = null;
         for (const id of gone) {
           delete sessions[id];
           delete unread[id];
           delete readAttention[id];
           delete approvalModes[id];
+          delete queues[id];
+          delete resumes[id];
+          delete sidePanels[id];
+          if (id in s.effort.sessions) {
+            if (!effortSessions) effortSessions = { ...s.effort.sessions };
+            delete effortSessions[id];
+          }
           for (const paneId of subagentsByParent[id] ?? []) delete subagents[paneId];
           delete subagentsByParent[id];
         }
-        return {
+        const patch: Partial<State> = {
           sessions,
           subagents,
           subagentsByParent,
           unread,
           readAttention,
           approvalModes,
-          backgroundNotices: s.backgroundNotices.filter((notice) => !gone.includes(notice.sessionId)),
+          queues,
+          resumes,
+          sidePanels,
+          backgroundNotices: s.backgroundNotices.filter((notice) => !goneSet.has(notice.sessionId)),
         };
+        if (s.find && goneSet.has(s.find.sessionId)) patch.find = null;
+        if (effortSessions) {
+          const effort = { ...s.effort, sessions: effortSessions };
+          try {
+            localStorage.setItem(EFFORT_KEY, JSON.stringify(effort));
+          } catch {
+            // Keep updated effort in memory even if localStorage is unavailable.
+          }
+          patch.effort = effort;
+        }
+        return patch;
       });
     },
 
@@ -2607,36 +2653,64 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set((s) => {
         const sessions = { ...s.sessions };
         const approvalModes = { ...s.approvalModes };
+        const queues = { ...s.queues };
+        const resumes = { ...s.resumes };
+        const sidePanels = { ...s.sidePanels };
         const subagents = { ...s.subagents };
         const subagentsByParent = { ...s.subagentsByParent };
+        const removed = [id];
         delete sessions[id];
         delete approvalModes[id];
+        delete queues[id];
+        delete resumes[id];
+        delete sidePanels[id];
         for (const paneId of subagentsByParent[id] ?? []) delete subagents[paneId];
         delete subagentsByParent[id];
         // The engine deletes its side chat with it
         const sideChats = { ...s.sideChats };
         const side = sideChats[id]?.id;
         if (side) {
+          removed.push(side);
           delete sessions[side];
           delete approvalModes[side];
+          delete queues[side];
+          delete resumes[side];
+          delete sidePanels[side];
           for (const paneId of subagentsByParent[side] ?? []) delete subagents[paneId];
           delete subagentsByParent[side];
         }
+        for (const rid of removed) loadedSessionOrder.delete(rid);
         delete sideChats[id];
         const unread = { ...s.unread };
         delete unread[id];
         const readAttention = { ...s.readAttention };
         delete readAttention[id];
-        return {
+        const patch: Partial<State> = {
           sessions,
           subagents,
           subagentsByParent,
           unread,
           readAttention,
           approvalModes,
+          queues,
+          resumes,
+          sidePanels,
           backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== id),
           sideChats,
         };
+        if (s.find && removed.includes(s.find.sessionId)) patch.find = null;
+        if (removed.some((rid) => rid in s.effort.sessions)) {
+          const effortSessions = { ...s.effort.sessions };
+          for (const rid of removed) delete effortSessions[rid];
+          const effort = { ...s.effort, sessions: effortSessions };
+          try {
+            localStorage.setItem(EFFORT_KEY, JSON.stringify(effort));
+          } catch {
+            // Keep updated effort in memory even if localStorage is unavailable.
+          }
+          patch.effort = effort;
+        }
+        return patch;
       });
       for (const pane of [
         id,
@@ -2686,6 +2760,80 @@ async function runTask(queued: QueuedTask) {
   }
 }
 
+/** Maximum number of closed, inactive sessions whose transcripts remain cached in memory */
+export const MAX_LOADED_INACTIVE = 16;
+
+/** Tracks recently loaded/accessed session ids from oldest to newest for transcript LRU eviction */
+const loadedSessionOrder = new Set<string>();
+
+function touchLoadedSession(id: string) {
+  loadedSessionOrder.delete(id);
+  loadedSessionOrder.add(id);
+}
+
+/** Release transcripts of oldest closed, inactive sessions above `limit` (reopened sessions reload from SQLite). */
+export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
+  useStore.setState((st) => {
+    const keep = new Set<string>();
+    for (const tab of openTabs(st)) {
+      if (st.sessions[tab]) keep.add(tab);
+      else if (isGit(tab)) keep.add(gitSessionOf(tab));
+      else if (isDiff(tab)) keep.add(diffSessionOf(tab));
+      else if (isFiles(tab)) keep.add(filesSessionOf(tab));
+      else if (isTerminal(tab)) keep.add(terminalSessionOf(tab));
+      else {
+        const sub = subagentTargetOf(tab);
+        if (sub) keep.add(sub.parentId);
+      }
+    }
+    for (const [mainId, side] of Object.entries(st.sideChats)) {
+      keep.add(mainId);
+      if (side.id) keep.add(side.id);
+    }
+    for (const sessionId of Object.keys(st.sidePanels)) keep.add(sessionId);
+    if (st.find) keep.add(st.find.sessionId);
+
+    const candidates: string[] = [];
+    const seen = new Set<string>();
+    const consider = (id: string) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const v = st.sessions[id];
+      if (!v || !v.historyLoaded || keep.has(id)) return;
+      if (BUSY.includes(v.record.status) || v.permissions.length > 0 || v.forms.length > 0 || v.sendingFirstPrompt || (st.queues[id]?.length ?? 0) > 0) return;
+      candidates.push(id);
+    };
+    // Any loaded session not tracked in loadedSessionOrder is considered oldest first
+    for (const id of Object.keys(st.sessions)) {
+      if (!loadedSessionOrder.has(id)) consider(id);
+    }
+    for (const id of loadedSessionOrder) consider(id);
+
+    const excess = candidates.length - Math.max(0, limit);
+    if (excess <= 0) return st;
+
+    const sessions = { ...st.sessions };
+    let subagents = st.subagents;
+    let subagentsByParent = st.subagentsByParent;
+    let subagentsCopied = false;
+    for (let i = 0; i < excess; i++) {
+      const id = candidates[i];
+      loadedSessionOrder.delete(id);
+      sessions[id] = { ...sessions[id], transcript: emptyTranscript(), historyLoaded: false };
+      if (subagentsByParent[id]?.length) {
+        if (!subagentsCopied) {
+          subagents = { ...st.subagents };
+          subagentsByParent = { ...st.subagentsByParent };
+          subagentsCopied = true;
+        }
+        for (const paneId of subagentsByParent[id]) delete subagents[paneId];
+        delete subagentsByParent[id];
+      }
+    }
+    return subagentsCopied ? { sessions, subagents, subagentsByParent } : { sessions };
+  });
+}
+
 /** For a stopped session, load the conversation from the log, and fetch config options if missing */
 const sessionLoads = new Map<string, Promise<void>>();
 
@@ -2700,6 +2848,7 @@ export function loadSession(id: string): Promise<void> {
 async function readSession(id: string) {
   const v = useStore.getState().sessions[id];
   if (!v) return;
+  touchLoadedSession(id);
   if (!v.historyLoaded) {
     const events = await api.sessionHistory(id);
     const commands = commandsFromHistory(events);
@@ -2770,6 +2919,7 @@ async function readSession(id: string) {
       saveInfoCache(infoCache);
       return { ...patch, infoCache };
     });
+    evictInactiveTranscripts();
   }
   if (v.info === null) {
     const info = await api.sessionInfo(id);

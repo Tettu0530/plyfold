@@ -4,7 +4,9 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
-import { parsePatch } from "@/lib/patch";
+import { parsePatch, type PatchLine } from "@/lib/patch";
+import { cn } from "@/lib/utils";
+import { useVirtualRange } from "@/lib/virtual";
 import { invalidateVerification } from "@/state/compareChecks";
 import { loadSession, useStore, type SessionView } from "@/state/store";
 import { fromHistory, type TranscriptItem } from "@/state/transcript";
@@ -244,12 +246,62 @@ function ReviewResult({ review, candidate, blocked }: { review: SessionView; can
   );
 }
 
+type ReviewRow = { kind: "header"; fileIndex: number; path: string } | { kind: "line"; line: PatchLine };
+
+const REVIEW_HEADER_HEIGHT = 28;
+const REVIEW_LINE_HEIGHT = 20;
+const REVIEW_VIRTUAL_THRESHOLD = 80;
+
 function ReviewedDiff({ patch, answer }: { patch: string; answer: string }) {
   const t = useT();
   const id = useId();
   const [open, setOpen] = useState(false);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<{ fileIndex: number; seq: number } | null>(null);
   const files = useMemo(() => parsePatch(patch), [patch]);
-  const references = files.flatMap((file, index) => (answer.includes(`${file.path}:`) ? [{ file, index }] : []));
+  const references = useMemo(() => files.flatMap((file, index) => (answer.includes(`${file.path}:`) ? [{ file, index }] : [])), [files, answer]);
+
+  const { rows, heights, fileRowIndex } = useMemo(() => {
+    const out: ReviewRow[] = [];
+    const h: number[] = [];
+    const indexMap: number[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      indexMap.push(out.length);
+      out.push({ kind: "header", fileIndex: i, path: file.path });
+      h.push(REVIEW_HEADER_HEIGHT);
+      for (const line of file.lines) {
+        out.push({ kind: "line", line });
+        h.push(REVIEW_LINE_HEIGHT);
+      }
+    }
+    return { rows: out, heights: h, fileRowIndex: indexMap };
+  }, [files]);
+
+  const { start, end, topSpacer, bottomSpacer, offsetOf } = useVirtualRange({
+    scrollEl,
+    count: open ? rows.length : 0,
+    itemHeight: REVIEW_LINE_HEIGHT,
+    itemHeights: rows.length > REVIEW_VIRTUAL_THRESHOLD ? heights : undefined,
+    overscan: 20,
+    threshold: REVIEW_VIRTUAL_THRESHOLD,
+    fallbackHeight: 384,
+  });
+
+  useEffect(() => {
+    if (!open || !scrollEl || !jumpTarget) return;
+    const rowIdx = fileRowIndex[jumpTarget.fileIndex];
+    if (rowIdx == null) return;
+    scrollEl.scrollTop = offsetOf(rowIdx);
+    const frame = requestAnimationFrame(() => {
+      const el = document.getElementById(`${id}-${jumpTarget.fileIndex}`);
+      el?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, scrollEl, jumpTarget, fileRowIndex, offsetOf, id]);
+
+  const visible = start === 0 && end === rows.length ? rows : rows.slice(start, end);
+
   return (
     <>
       {references.length > 0 && (
@@ -261,11 +313,7 @@ function ReviewedDiff({ patch, answer }: { patch: string; answer: string }) {
               onClick={(event) => {
                 event.preventDefault();
                 setOpen(true);
-                requestAnimationFrame(() => {
-                  const file = document.getElementById(`${id}-${index}`);
-                  file?.focus({ preventScroll: true });
-                  file?.scrollIntoView({ block: "nearest" });
-                });
+                setJumpTarget((prev) => ({ fileIndex: index, seq: (prev?.seq ?? 0) + 1 }));
               }}
               className="max-w-full font-mono break-all underline underline-offset-2"
             >
@@ -277,22 +325,37 @@ function ReviewedDiff({ patch, answer }: { patch: string; answer: string }) {
       <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="text-xs">
         <summary className="cursor-pointer rounded-md text-muted-foreground">{t("compare.reviewSnapshot")}</summary>
         {open && (
-          <div className="mt-2 max-h-96 overflow-auto rounded-md border">
-            {files.length ? (
-              files.map((file, index) => (
-                <section id={`${id}-${index}`} key={index} tabIndex={-1} className="border-b p-2 last:border-b-0">
-                  <h4 className="m-0 mb-1 font-mono break-all">{file.path}</h4>
-                  <pre className="m-0">
-                    {file.lines.map((line, index) => (
-                      <span key={index} className={line.kind === "add" ? "text-working" : line.kind === "del" ? "text-error" : undefined}>
-                        {line.kind === "add" ? "+" : line.kind === "del" ? "-" : line.kind === "ctx" ? " " : ""}
-                        {line.text}
-                        {"\n"}
-                      </span>
-                    ))}
-                  </pre>
-                </section>
-              ))
+          <div ref={setScrollEl} className="mt-2 max-h-96 overflow-auto rounded-md border font-mono leading-5">
+            {rows.length ? (
+              <div className="min-w-max">
+                {topSpacer > 0 && <div aria-hidden style={{ height: topSpacer }} />}
+                {visible.map((row, offset) => {
+                  const idx = start + offset;
+                  if (row.kind === "header") {
+                    return (
+                      <h4
+                        key={`h-${row.fileIndex}`}
+                        id={`${id}-${row.fileIndex}`}
+                        tabIndex={-1}
+                        className={cn("m-0 flex h-7 items-center bg-card/60 px-2 font-mono font-medium whitespace-pre", row.fileIndex > 0 && "border-t")}
+                      >
+                        {row.path}
+                      </h4>
+                    );
+                  }
+                  const { line } = row;
+                  return (
+                    <div
+                      key={`l-${idx}`}
+                      className={cn("h-5 px-2 whitespace-pre", line.kind === "add" ? "text-working" : line.kind === "del" ? "text-error" : undefined)}
+                    >
+                      {line.kind === "add" ? "+" : line.kind === "del" ? "-" : line.kind === "ctx" ? " " : ""}
+                      {line.text}
+                    </div>
+                  );
+                })}
+                {bottomSpacer > 0 && <div aria-hidden style={{ height: bottomSpacer }} />}
+              </div>
             ) : (
               <pre className="m-0 p-2">{patch}</pre>
             )}

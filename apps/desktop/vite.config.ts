@@ -26,6 +26,24 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   envPrefix: ["VITE_", "TAURI_ENV_"],
-  build: { target: "safari17", outDir: "dist" },
+  build: {
+    target: "safari17",
+    outDir: "dist",
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler|zustand)[\\/]/ },
+            {
+              name: "vendor-markdown",
+              test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-|hast-|micromark|katex|vfile|unist-|property-information|comma-separated-tokens|space-separated-tokens|decode-named-character-reference|character-entities)/,
+            },
+            { name: "vendor-radix", test: /node_modules[\\/](@radix-ui|radix-ui)[\\/]/ },
+            { name: "vendor-icons", test: /node_modules[\\/]lucide-react[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
   test: { environment: "node" },
 });

@@ -417,16 +417,21 @@ async fn usage_summary(state: State<'_, AppState>, days: Option<u32>, since: Opt
 }
 
 #[tauri::command]
-fn session_history(state: State<'_, AppState>, id: String) -> CmdResult<Vec<EventRecord>> {
-    let mut all = Vec::new();
-    let mut after = None;
-    loop {
-        let page = state.engine.store().events(&id, after, 2000).map_err(err)?;
-        let Some(last) = page.last() else { break };
-        after = Some(last.id);
-        all.extend(page);
-    }
-    Ok(all)
+async fn session_history(state: State<'_, AppState>, id: String) -> CmdResult<Vec<EventRecord>> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut all = Vec::new();
+        let mut after = None;
+        loop {
+            let page = engine.store().events(&id, after, 2000).map_err(err)?;
+            let Some(last) = page.last() else { break };
+            after = Some(last.id);
+            all.extend(page);
+        }
+        Ok(plyfold_store::coalesce_history_events(all))
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -931,42 +936,49 @@ struct ProfileDetail {
 }
 
 #[tauri::command]
-fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<ProfileDetail> {
-    let cfg = state.config.read().unwrap();
-    let def = cfg.profiles.get(&name).ok_or_else(|| {
-        plyfold_i18n::tr!(
-            "プロファイル '{name}' はありません",
-            "Profile '{name}' not found",
-            "配置 '{name}' 不存在",
-            "No se encontró el perfil '{name}'",
-            "Perfil '{name}' não encontrado",
-            "Profil '{name}' introuvable"
-        )
-    })?;
-    let form = edit::describe(&name, def);
-    let account = edit::key_account(&name, def);
-    let value = account.as_ref().and_then(|(_, a)| state.secrets.get(a).ok());
-    let shared_with = match &account {
-        Some((_, a)) => {
-            cfg.profiles.iter().filter(|(n, d)| **n != name && edit::key_account(n, d).is_some_and(|(_, b)| &b == a)).map(|(n, _)| n.clone()).collect()
-        }
-        None => Vec::new(),
+async fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<ProfileDetail> {
+    let (supported, form, account, shared_with, config_dir_env) = {
+        let cfg = state.config.read().unwrap();
+        let def = cfg.profiles.get(&name).ok_or_else(|| {
+            plyfold_i18n::tr!(
+                "プロファイル '{name}' はありません",
+                "Profile '{name}' not found",
+                "配置 '{name}' 不存在",
+                "No se encontró el perfil '{name}'",
+                "Perfil '{name}' não encontrado",
+                "Profil '{name}' introuvable"
+            )
+        })?;
+        let form = edit::describe(&name, def);
+        let account = edit::key_account(&name, def);
+        let shared_with = match &account {
+            Some((_, a)) => {
+                cfg.profiles.iter().filter(|(n, d)| **n != name && edit::key_account(n, d).is_some_and(|(_, b)| &b == a)).map(|(n, _)| n.clone()).collect()
+            }
+            None => Vec::new(),
+        };
+        let supported = edit::supported_auth(&def.agent);
+        let config_dir_env = cfg.agents.get(&def.agent).and_then(|a| a.config_dir_env.clone());
+        (supported, form, account, shared_with, config_dir_env)
     };
+    let secrets = state.secrets.clone();
+    let account_lookup = account.as_ref().map(|(_, a)| a.clone());
+    let value = tauri::async_runtime::spawn_blocking(move || account_lookup.and_then(|a| secrets.get(&a).ok())).await.map_err(err)?;
     Ok(ProfileDetail {
-        supported: edit::supported_auth(&def.agent),
+        supported,
         key_var: account.as_ref().map(|(v, _)| v.clone()),
         key_account: account.as_ref().map(|(_, a)| a.clone()),
         key_set: value.is_some(),
         key_tail: value.map(|v| v.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect()),
         shared_with,
-        config_dir_env: cfg.agents.get(&def.agent).and_then(|a| a.config_dir_env.clone()),
+        config_dir_env,
         form,
     })
 }
 
 /// Save. If the name differs from `original`, rename the profile (and move its keychain entry)
 #[tauri::command]
-fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<String>) -> CmdResult<()> {
+async fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<String>) -> CmdResult<()> {
     let (def, old_account) = {
         let cfg = state.config.read().unwrap();
         let renaming = original.as_deref().is_some_and(|o| o != form.name);
@@ -1014,17 +1026,23 @@ fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<
         let old_account = original.as_ref().zip(existing).and_then(|(o, d)| edit::key_account(o, d));
         (def, old_account)
     };
-    // On rename, move this profile's own key to the account under the new name
-    if let (Some(orig), Some((_, old))) = (original.as_ref(), old_account.as_ref())
-        && orig != &form.name
-        && let Some((_, new)) = edit::key_account(&form.name, &def)
-        && new != *old
-        && let Ok(v) = state.secrets.get(old)
-    {
-        state.secrets.set(&new, &v).map_err(err)?;
-        let _ = state.secrets.delete(old);
-    }
-    edit::save_profile(&state.config_path, &form.name, &def, original.as_deref()).map_err(err)?;
+    let secrets = state.secrets.clone();
+    let config_path = state.config_path.clone();
+    tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+        // On rename, move this profile's own key to the account under the new name
+        if let (Some(orig), Some((_, old))) = (original.as_ref(), old_account.as_ref())
+            && orig != &form.name
+            && let Some((_, new)) = edit::key_account(&form.name, &def)
+            && new != *old
+            && let Ok(v) = secrets.get(old)
+        {
+            secrets.set(&new, &v).map_err(err)?;
+            let _ = secrets.delete(old);
+        }
+        edit::save_profile(&config_path, &form.name, &def, original.as_deref()).map_err(err)
+    })
+    .await
+    .map_err(err)??;
     state.reload()
 }
 
@@ -1061,38 +1079,42 @@ fn save_shared_mcp(state: State<'_, AppState>, servers: Vec<edit::McpForm>) -> C
 
 /// Save a key to the keychain (the value is never logged or returned to the UI)
 #[tauri::command]
-fn set_profile_key(state: State<'_, AppState>, name: String, value: String) -> CmdResult<()> {
-    let value = value.trim();
+async fn set_profile_key(state: State<'_, AppState>, name: String, value: String) -> CmdResult<()> {
+    let value = value.trim().to_string();
     if value.is_empty() {
         return Err(plyfold_i18n::tr!("キーが空です", "The key is empty", "密钥为空", "La clave está vacía", "A chave está vazia", "La clé est vide"));
     }
-    let cfg = state.config.read().unwrap();
-    let def = cfg.profiles.get(&name).ok_or_else(|| {
-        plyfold_i18n::tr!(
-            "プロファイル '{name}' はありません",
-            "Profile '{name}' not found",
-            "配置 '{name}' 不存在",
-            "No se encontró el perfil '{name}'",
-            "Perfil '{name}' não encontrado",
-            "Profil '{name}' introuvable"
-        )
-    })?;
-    let (_, account) = edit::key_account(&name, def).ok_or_else(|| {
-        plyfold_i18n::tr!(
-            "このプロファイルはキーを使いません",
-            "This profile does not use a key",
-            "此配置不使用密钥",
-            "Este perfil no usa una clave",
-            "Este perfil não usa uma chave",
-            "Ce profil n'utilise pas de clé"
-        )
-    })?;
-    state.secrets.set(&account, value).map_err(err)
+    let account = {
+        let cfg = state.config.read().unwrap();
+        let def = cfg.profiles.get(&name).ok_or_else(|| {
+            plyfold_i18n::tr!(
+                "プロファイル '{name}' はありません",
+                "Profile '{name}' not found",
+                "配置 '{name}' 不存在",
+                "No se encontró el perfil '{name}'",
+                "Perfil '{name}' não encontrado",
+                "Profil '{name}' introuvable"
+            )
+        })?;
+        let (_, account) = edit::key_account(&name, def).ok_or_else(|| {
+            plyfold_i18n::tr!(
+                "このプロファイルはキーを使いません",
+                "This profile does not use a key",
+                "此配置不使用密钥",
+                "Este perfil no usa una clave",
+                "Este perfil não usa uma chave",
+                "Ce profil n'utilise pas de clé"
+            )
+        })?;
+        account
+    };
+    let secrets = state.secrets.clone();
+    tauri::async_runtime::spawn_blocking(move || secrets.set(&account, &value).map_err(err)).await.map_err(err)?
 }
 
 /// Delete. Also removes this profile's own key from the keychain (shared keys are kept)
 #[tauri::command]
-fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<()> {
+async fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<()> {
     let own = {
         let cfg = state.config.read().unwrap();
         let def = cfg.profiles.get(&name).ok_or_else(|| {
@@ -1107,10 +1129,17 @@ fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<()> {
         })?;
         edit::key_account(&name, def).filter(|(var, a)| *a == format!("{name}/{var}"))
     };
-    edit::remove_profile(&state.config_path, &name).map_err(err)?;
-    if let Some((_, a)) = own {
-        let _ = state.secrets.delete(&a);
-    }
+    let secrets = state.secrets.clone();
+    let config_path = state.config_path.clone();
+    tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+        edit::remove_profile(&config_path, &name).map_err(err)?;
+        if let Some((_, a)) = own {
+            let _ = secrets.delete(&a);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(err)??;
     state.reload()
 }
 

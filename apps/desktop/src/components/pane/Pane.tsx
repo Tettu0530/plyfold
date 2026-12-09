@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useRef } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
@@ -19,12 +19,7 @@ import {
   subagentPaneOf,
   useStore,
 } from "@/state/store";
-import { ArtifactPane } from "./ArtifactPane";
-import { ComparePane } from "./ComparePane";
-import { FilePane, FilesPane } from "./FilesPane";
 import { DraftPane } from "./DraftPane";
-import { PreviewPane } from "./PreviewPane";
-import { GitPane } from "./GitPane";
 import { SubagentPane } from "./SubagentPane";
 import { withChoices } from "@/state/infoCache";
 import { Keys } from "../Keys";
@@ -41,6 +36,13 @@ import { SessionSidePanel } from "./SessionSidePanel";
 import { SideChatColumn } from "./SideChat";
 import type { SlashCommand } from "@/lib/types";
 import type { Queued } from "@/state/store";
+
+const ArtifactPane = lazy(() => import("./ArtifactPane").then((m) => ({ default: m.ArtifactPane })));
+const ComparePane = lazy(() => import("./ComparePane").then((m) => ({ default: m.ComparePane })));
+const FilePane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilePane })));
+const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
+const GitPane = lazy(() => import("./GitPane").then((m) => ({ default: m.GitPane })));
+const PreviewPane = lazy(() => import("./PreviewPane").then((m) => ({ default: m.PreviewPane })));
 
 const EMPTY_COMMANDS: SlashCommand[] = [];
 const EMPTY_QUEUE: Queued[] = [];
@@ -91,12 +93,48 @@ export function EmptyPane({ index }: { index: number }) {
 
 export function Pane({ index, id, active }: { index: number; id: string; active: boolean }) {
   if (isDraft(id)) return <DraftPane index={index} id={id} />;
-  if (isPreview(id)) return <PreviewPane index={index} id={id} active={active} />;
-  if (isArtifact(id)) return <ArtifactPane index={index} id={id} />;
-  if (isGit(id) || isDiff(id)) return <GitPane index={index} id={id} />;
-  if (isFiles(id)) return <FilesPane index={index} id={id} />;
-  if (isFile(id)) return <FilePane index={index} id={id} />;
-  if (isCompare(id)) return <ComparePane index={index} id={id} />;
+  if (isPreview(id)) {
+    return (
+      <Suspense fallback={null}>
+        <PreviewPane index={index} id={id} active={active} />
+      </Suspense>
+    );
+  }
+  if (isArtifact(id)) {
+    return (
+      <Suspense fallback={null}>
+        <ArtifactPane index={index} id={id} />
+      </Suspense>
+    );
+  }
+  if (isGit(id) || isDiff(id)) {
+    return (
+      <Suspense fallback={null}>
+        <GitPane index={index} id={id} />
+      </Suspense>
+    );
+  }
+  if (isFiles(id)) {
+    return (
+      <Suspense fallback={null}>
+        <FilesPane index={index} id={id} />
+      </Suspense>
+    );
+  }
+  if (isFile(id)) {
+    return (
+      <Suspense fallback={null}>
+        <FilePane index={index} id={id} />
+      </Suspense>
+    );
+  }
+  if (isCompare(id)) {
+    return (
+      <Suspense fallback={null}>
+        <ComparePane index={index} id={id} />
+      </Suspense>
+    );
+  }
   if (isSubagent(id)) return <SubagentPane index={index} id={id} />;
   return <SessionPane index={index} id={id} />;
 }

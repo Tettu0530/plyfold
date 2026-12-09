@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { panelModeOf, useStore } from "@/state/store";
 import { ProfileOption, ProviderLogo, profileTitle } from "../icons";
 import { Composer } from "./Composer";
-import { ColumnResizer } from "./GitPane";
+import { ColumnResizer } from "./columnLayout";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { Transcript } from "./Transcript";
 

@@ -20,11 +20,12 @@ import { api, inTauri } from "@/lib/api";
 import type { TextFile } from "@/lib/types";
 import { fileNameOf, parentDirOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
+import { useVirtualRange } from "@/lib/virtual";
 import { touchedFiles, type TouchedFile } from "@/state/paneData";
 import { filePathOf, filesSessionOf, useStore } from "@/state/store";
 import { isImagePreviewOpen, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
-import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./GitPane";
+import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
 import { Markdown } from "./Markdown";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
@@ -523,6 +524,10 @@ function ImageView({ path, refreshKey }: { path: string; refreshKey: number }) {
   );
 }
 
+const FILE_ROW_HEIGHT = 20;
+const FILE_VIRTUAL_THRESHOLD = 80;
+const FILE_BANNER_HEIGHT = 24;
+
 function TextView({
   path,
   isMarkdown,
@@ -545,7 +550,7 @@ function TextView({
   const t = useT();
   const [file, setFile] = useState<TextFile | null>(initialFile ?? null);
   const [error, setError] = useState<string | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (initialFile !== undefined || !inTauri) return;
@@ -564,19 +569,37 @@ function TextView({
   }, [path, initialFile, refreshKey, navSeq]);
 
   const lines = useMemo(() => (file?.text != null ? file.text.replace(/\r?\n$/, "").split(/\r?\n/) : []), [file]);
+  const shown = useMemo(() => (lines.length > MAX_LINES ? lines.slice(0, MAX_LINES) : lines), [lines]);
   const linesCount = useRef(0);
   linesCount.current = lines.length;
   const hasText = file?.text != null;
   const showRich = isMarkdown && !raw;
+  const hasBanner = file != null && (file.truncated || lines.length > MAX_LINES);
+
+  const { start, end, topSpacer, bottomSpacer } = useVirtualRange({
+    scrollEl,
+    count: showRich ? 0 : shown.length,
+    itemHeight: FILE_ROW_HEIGHT,
+    overscan: 25,
+    threshold: FILE_VIRTUAL_THRESHOLD,
+    scrollMargin: hasBanner ? FILE_BANNER_HEIGHT : 0,
+    initialIndex: line != null ? line - 1 : undefined,
+  });
 
   useEffect(() => {
-    if (showRich || line == null || !hasText) return;
+    if (showRich || line == null || !hasText || !scrollEl) return;
     const shownCount = Math.min(linesCount.current, MAX_LINES);
     if (shownCount === 0) return;
     const targetLine = Math.min(Math.max(1, line), shownCount);
-    const el = scroller.current?.querySelector<HTMLElement>(`[data-line="${targetLine}"]`);
+    if (shownCount > FILE_VIRTUAL_THRESHOLD) {
+      const topOffset = (hasBanner ? FILE_BANNER_HEIGHT : 0) + (targetLine - 1) * FILE_ROW_HEIGHT;
+      const view = scrollEl.clientHeight || 400;
+      scrollEl.scrollTop = Math.max(0, Math.round(topOffset - view / 2 + FILE_ROW_HEIGHT / 2));
+      return;
+    }
+    const el = scrollEl.querySelector<HTMLElement>(`[data-line="${targetLine}"]`);
     if (typeof el?.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
-  }, [hasText, showRich, line, endLine, navSeq]);
+  }, [hasText, showRich, line, endLine, navSeq, scrollEl, hasBanner]);
 
   if (error) return <p className="px-4 py-3 text-xs whitespace-pre-wrap text-error">{t("pane.fileUnreadable", { error })}</p>;
   if (!file) return null;
@@ -594,18 +617,20 @@ function TextView({
     );
   }
 
-  const shown = lines.slice(0, MAX_LINES);
   const digits = String(shown.length).length;
   const hiEnd = endLine ?? line;
+  const visible = start === 0 && end === shown.length ? shown : shown.slice(start, end);
   return (
-    <div ref={scroller} className="min-h-0 grow overflow-auto py-1 font-mono text-xs leading-5 select-text">
-      {(file.truncated || lines.length > MAX_LINES) && (
+    <div ref={setScrollEl} className="min-h-0 grow overflow-auto py-1 font-mono text-xs leading-5 select-text">
+      {hasBanner && (
         <p className="px-4 pb-1 font-sans text-muted-foreground">
           {lines.length > MAX_LINES ? t("pane.fileLines", { count: MAX_LINES }) : t("pane.fileTruncated")}
         </p>
       )}
       <div className="w-max min-w-full">
-        {shown.map((l, i) => {
+        {topSpacer > 0 && <div aria-hidden style={{ height: topSpacer }} />}
+        {visible.map((l, offset) => {
+          const i = start + offset;
           const num = i + 1;
           const highlighted = line != null && hiEnd != null && num >= line && num <= hiEnd;
           return (
@@ -625,6 +650,7 @@ function TextView({
             </div>
           );
         })}
+        {bottomSpacer > 0 && <div aria-hidden style={{ height: bottomSpacer }} />}
       </div>
     </div>
   );

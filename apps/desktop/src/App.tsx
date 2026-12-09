@@ -1,19 +1,16 @@
 import { PanelLeft } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { canFork } from "@/lib/agents";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ImagePreview } from "./components/ImagePreview";
-import { ProfilesView } from "./components/ProfilesView";
 import { Notifications } from "./components/Notifications";
 import { UsageLimitsButton } from "./components/UsageLimitsButton";
-import { SettingsView } from "./components/SettingsView";
 import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { updatePromptIsOpen, useUpdate } from "./state/update";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { tabDomId } from "./components/pane/PaneTabs";
-import { SearchCard } from "./components/SearchCard";
 import { Sidebar } from "./components/Sidebar";
 import { useT } from "./i18n";
 import { inTauri } from "./lib/api";
@@ -30,6 +27,10 @@ import { BrowserButton } from "./components/BrowserButton";
 import { TerminalButton } from "./components/TerminalButton";
 import { PlyfoldMark } from "./components/Logo";
 import { isMac, useFullscreen } from "./lib/platform";
+
+const ProfilesView = lazy(() => import("./components/ProfilesView").then((m) => ({ default: m.ProfilesView })));
+const SettingsView = lazy(() => import("./components/SettingsView").then((m) => ({ default: m.SettingsView })));
+const SearchCard = lazy(() => import("./components/SearchCard").then((m) => ({ default: m.SearchCard })));
 
 function useShortcuts() {
   useEffect(() => {
@@ -138,6 +139,9 @@ export default function App() {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const toggleSidebar = useStore((s) => s.toggleSidebar);
   const sidebarWidth = useStore((s) => s.sidebarWidth);
+  const profilesOpen = useStore((s) => s.profilesView !== null);
+  const settingsOpen = useStore((s) => s.settingsView !== null);
+  const searchOpen = useStore((s) => s.searchOpen);
   const focusedRepo = useStore((s) => {
     const id = s.panes[s.focusedPane];
     return id ? (s.sessions[id]?.record.repo_path ?? null) : null;
@@ -207,9 +211,11 @@ export default function App() {
         </div>
         {!inTauri && <p className="fixed right-3 bottom-3 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
       </div>
-      <ProfilesView />
-      <SettingsView />
-      <SearchCard />
+      <Suspense fallback={null}>
+        {profilesOpen && <ProfilesView />}
+        {settingsOpen && <SettingsView />}
+        {searchOpen && <SearchCard />}
+      </Suspense>
       <ImagePreview />
       <DragLayer />
       <UpdateRestartDialog />
