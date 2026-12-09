@@ -6,7 +6,7 @@ export const profiles = {
   title: "プロファイル",
   back: "戻る",
   agents: "エージェント",
-  keychainNote: "API キーは macOS のキーチェーンに保存され、ログではマスクされます。",
+  keychainNote: "API キーは OS の資格情報ストアに保存され、ログではマスクされます。",
   agentProfiles: "{agent} のプロファイル",
   add: "追加",
   sessionCount: "セッション {count}",

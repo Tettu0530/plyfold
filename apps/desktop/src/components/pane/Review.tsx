@@ -71,7 +71,7 @@ export function ReviewColumn({ mainId, pane }: { mainId: string; pane: React.Ref
   const [width, setWidth, resetWidth] = useSideColumnWidth(pane, "plyfold.reviewWidth");
   if (!on) return null;
   return (
-    <div style={{ width }} className="relative flex shrink-0 flex-col border-l">
+    <div style={{ width }} data-drop-scope className="relative flex shrink-0 flex-col border-l">
       <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} />
       <div className="flex min-h-0 grow flex-col overflow-hidden">
         <ReviewBody mainId={mainId} />

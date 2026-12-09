@@ -8,7 +8,7 @@ export const profiles: Record<keyof typeof source, string> = {
   title: "Profils",
   back: "Retour",
   agents: "Agents",
-  keychainNote: "Les clés API sont stockées dans le Trousseau macOS et masquées dans les journaux.",
+  keychainNote: "Les clés API sont stockées dans le gestionnaire d'identifiants du système et masquées dans les journaux.",
   agentProfiles: "Profils {agent}",
   add: "Ajouter",
   sessionCount: "{count, plural, one {# session} other {# sessions}}",

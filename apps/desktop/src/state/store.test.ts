@@ -450,6 +450,77 @@ describe("saved effort", () => {
       useStore.setState({ effort: saved });
     }
   });
+
+  it("syncs model and effort from info events onto the session record", () => {
+    const initial = reduceEvent({}, { type: "session_created", session: { ...record, status: "idle" } });
+    const updated = reduceEvent(initial, {
+      type: "info",
+      session_id: "s1",
+      info: {
+        ...info(0),
+        config: [
+          { id: "model", category: "model", name: "Model", current: "sonnet", choices: [{ value: "sonnet", name: "Sonnet" }] },
+          { id: "effort", category: "thought_level", name: "Effort", current: "medium", choices: [{ value: "medium", name: "Medium" }] },
+        ],
+      },
+    });
+    expect(updated.s1.record.model).toBe("sonnet");
+    expect(updated.s1.record.effort).toBe("medium");
+  });
+
+  it("persists model and effort while stopped and restores them on reopen", async () => {
+    const saved = useStore.getState().effort;
+    const closed = { ...record, status: "closed" as const, model: "sonnet", effort: "medium" };
+    useStore.setState({
+      sessions: reduceEvent({}, { type: "session_created", session: closed }),
+      effort: { profiles: {}, sessions: {} },
+    });
+    const change = vi.spyOn(api, "setByCategory").mockResolvedValue();
+    const reopen = vi.spyOn(api, "reopenSession").mockResolvedValue();
+    const sessionInfo = vi.spyOn(api, "sessionInfo").mockResolvedValue({
+      ...info(0),
+      config: [
+        {
+          id: "model",
+          category: "model",
+          name: "Model",
+          current: "opus",
+          choices: [
+            { value: "opus", name: "Opus" },
+            { value: "haiku", name: "Haiku" },
+          ],
+        },
+        {
+          id: "effort",
+          category: "thought_level",
+          name: "Effort",
+          current: "low",
+          choices: [
+            { value: "low", name: "Low" },
+            { value: "medium", name: "Medium" },
+          ],
+        },
+      ],
+    });
+    try {
+      const store = useStore.getState();
+      await store.setCategory("s1", "model", "haiku");
+      await store.setCategory("s1", "mode", "plan");
+      expect(useStore.getState().sessions.s1.record.model).toBe("haiku");
+      expect(change).toHaveBeenCalledWith("s1", "model", "haiku");
+      expect(change).not.toHaveBeenCalledWith("s1", "mode", "plan");
+
+      change.mockClear();
+      await store.reopen("s1");
+      expect(change).toHaveBeenCalledWith("s1", "model", "haiku");
+      expect(change).toHaveBeenCalledWith("s1", "thought_level", "medium");
+    } finally {
+      change.mockRestore();
+      reopen.mockRestore();
+      sessionInfo.mockRestore();
+      useStore.setState({ effort: saved });
+    }
+  });
 });
 
 it("opens the new session pane while the agent is still starting", async () => {

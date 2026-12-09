@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hasMention, insertMention, mentionAt, removeMention } from "./Mention";
+import { hasMention, insertMention, mentionAt, removeMention, resolveFileHits } from "./Mention";
 import { addressRange } from "@/lib/sessionAddress";
 
 describe("mentions", () => {
@@ -53,5 +53,19 @@ describe("mentions", () => {
     expect(removeMention("look at @src/a.ts please", "src/a.ts")).toBe("look at please");
     expect(removeMention("@src/a.ts and @src/a.ts again", "src/a.ts")).toBe("and again");
     expect(removeMention("keep @src/a.tsx", "src/a.ts")).toBe("keep @src/a.tsx");
+  });
+
+  it("keeps previous hits for the same token while debouncing a refinement, but drops them across tokens or path modes", () => {
+    const hits = [{ path: "src/Composer.tsx", abs: "/repo/src/Composer.tsx" }];
+    const prev = { root: "/repo", tokenStart: 4, query: "co", hits };
+
+    expect(resolveFileHits(prev, "/repo", 4, "co")).toEqual({ hits, fresh: true });
+    // Refining the same token keeps previous hits (marked stale) to prevent popover flicker
+    expect(resolveFileHits(prev, "/repo", 4, "comp")).toEqual({ hits, fresh: false });
+    // Switching to an explicit path mode, a different @ token, or a different root clears stale hits
+    expect(resolveFileHits(prev, "/repo", 4, "/etc")).toEqual({ hits: [], fresh: false });
+    expect(resolveFileHits(prev, "/repo", 12, "comp")).toEqual({ hits: [], fresh: false });
+    expect(resolveFileHits(prev, "/other", 4, "co")).toEqual({ hits: [], fresh: false });
+    expect(resolveFileHits(null, "/repo", 4, "co")).toEqual({ hits: [], fresh: false });
   });
 });

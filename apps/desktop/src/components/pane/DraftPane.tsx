@@ -249,7 +249,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   };
 
   return (
-    <section aria-label={t("draft.paneLabel", { n: index + 1 })} onMouseDown={() => focusPane(index)} className="flex min-w-0 flex-col">
+    <section data-drop-scope aria-label={t("draft.paneLabel", { n: index + 1 })} onMouseDown={() => focusPane(index)} className="flex min-w-0 flex-col">
       {/* List sits in the middle of the pane; scrolls vertically if it doesn't fit (my-auto keeps the top from being cut off) */}
       <div className="flex min-h-0 grow flex-col overflow-y-auto px-3 py-4">
         <div className="mx-auto my-auto w-full max-w-xl">

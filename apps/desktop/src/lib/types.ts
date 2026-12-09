@@ -33,6 +33,10 @@ export interface SessionRecord {
   pinned_at?: number | null;
   /** Place in the sidebar's manual order (smaller is higher) */
   sort_rank?: number | null;
+  /** Last configured model value for this session (restored when reopening) */
+  model?: string | null;
+  /** Last configured thought_level / effort value for this session (restored when reopening) */
+  effort?: string | null;
 }
 
 export type Category = "model" | "thought_level" | "mode" | "other";

@@ -675,7 +675,11 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
                 let _ = std::fs::copy(&path, &dest);
             }
             st.bind(&sid, cwd);
-            reply(json!({}));
+            st.config.lock().unwrap().insert(sid.clone(), HashMap::new());
+            reply(json!({
+                "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]},
+                "configOptions": config_options(&HashMap::new())
+            }));
         }
         "session/list" => {
             let want = params["cwd"].as_str().map(str::to_string);

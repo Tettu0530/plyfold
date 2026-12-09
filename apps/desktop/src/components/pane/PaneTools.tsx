@@ -46,7 +46,13 @@ function Empty({ children }: { children: React.ReactNode }) {
 }
 
 /** A path shown from the session's folder when it is inside it */
-export const relative = (path: string, base: string | null) => (base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path);
+export const relative = (path: string, base: string | null) => {
+  if (!base) return path;
+  const trimmed = base.replace(/[\\/]+$/, "");
+  if (!trimmed) return path;
+  if (path.startsWith(`${trimmed}/`) || path.startsWith(`${trimmed}\\`)) return path.slice(trimmed.length + 1);
+  return path;
+};
 
 /** Opens the touched files as a pane beside the session */
 function FilesButton({ scope, count, onClose }: { scope: string; count: number; onClose: () => void }) {

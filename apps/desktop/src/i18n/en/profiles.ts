@@ -8,7 +8,7 @@ export const profiles: Record<keyof typeof source, string> = {
   title: "Profiles",
   back: "Back",
   agents: "Agents",
-  keychainNote: "API keys are stored in the macOS Keychain and masked in logs",
+  keychainNote: "API keys are stored in the OS credential store and masked in logs",
   agentProfiles: "{agent} profiles",
   add: "Add",
   sessionCount: "{count, plural, one {# session} other {# sessions}}",

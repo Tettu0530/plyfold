@@ -852,6 +852,68 @@ async fn session_info_config_switching_and_usage() {
 }
 
 #[tokio::test]
+async fn reopen_restores_persisted_model_and_effort_across_restart_and_stopped_edits() {
+    use plyfold_core::Category;
+    let base = tmp("restore-model-effort");
+    let state = base.join("state");
+    let id = {
+        let eng = engine(&state, 60_000);
+        let mut rx = eng.subscribe();
+        let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+        // Send a turn so the mock agent saves a transcript on disk for session/load
+        eng.prompt(&s.id, "hello").await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+        eng.set_by_category(&s.id, Category::Model, "mock-small").await.unwrap();
+        eng.set_by_category(&s.id, Category::ThoughtLevel, "high").await.unwrap();
+        let saved = eng.store().get_session(&s.id).unwrap();
+        assert_eq!(saved.model.as_deref(), Some("mock-small"));
+        assert_eq!(saved.effort.as_deref(), Some("high"));
+        eng.close_session(&s.id).await.unwrap();
+        s.id
+    };
+
+    // Simulate restarting the app with a fresh Engine pointing at the same SQLite store
+    let eng = engine(&state, 60_000);
+    let mut rx = eng.subscribe();
+    let rec = eng.store().get_session(&id).unwrap();
+    assert_eq!(rec.model.as_deref(), Some("mock-small"));
+    assert_eq!(rec.effort.as_deref(), Some("high"));
+
+    eng.reopen_session(&id).await.unwrap();
+    let info = eng.session_info(&id).unwrap();
+    assert_eq!(info.option(Category::Model).unwrap().current.as_deref(), Some("mock-small"));
+    assert_eq!(info.option(Category::ThoughtLevel).unwrap().current.as_deref(), Some("high"));
+
+    // Every EngineEvent::Info emitted during reopen must already carry the restored model (never default mock-large)
+    let mut saw_info = false;
+    while let Ok(ev) = rx.try_recv() {
+        if let EngineEvent::Info { session_id, info } = ev
+            && session_id == id
+        {
+            saw_info = true;
+            assert_eq!(info.option(Category::Model).unwrap().current.as_deref(), Some("mock-small"));
+            assert_eq!(info.option(Category::ThoughtLevel).unwrap().current.as_deref(), Some("high"));
+        }
+    }
+    assert!(saw_info, "reopen should emit EngineEvent::Info");
+
+    // Changing model/effort while stopped persists to SQLite and applies on the next reopen
+    eng.close_session(&id).await.unwrap();
+    eng.set_by_category(&id, Category::Model, "mock-large").await.unwrap();
+    eng.set_by_category(&id, Category::ThoughtLevel, "medium").await.unwrap();
+    assert!(eng.set_by_category(&id, Category::Mode, "plan").await.is_err());
+    let stopped = eng.store().get_session(&id).unwrap();
+    assert_eq!(stopped.model.as_deref(), Some("mock-large"));
+    assert_eq!(stopped.effort.as_deref(), Some("medium"));
+
+    eng.reopen_session(&id).await.unwrap();
+    let info2 = eng.session_info(&id).unwrap();
+    assert_eq!(info2.option(Category::Model).unwrap().current.as_deref(), Some("mock-large"));
+    assert_eq!(info2.option(Category::ThoughtLevel).unwrap().current.as_deref(), Some("medium"));
+    eng.close_session(&id).await.unwrap();
+}
+
+#[tokio::test]
 async fn check_profile_reports_reply_and_model() {
     let state = tmp("check");
     let engine = engine(&state, 30_000);

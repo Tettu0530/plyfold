@@ -141,6 +141,12 @@ pub struct SessionRecord {
     /// Place in the sidebar's manual order (smaller is higher); None until the session has been placed by hand
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_rank: Option<f64>,
+    /// Last configured model value for this session (restored when reopening)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Last configured thought_level / effort value for this session (restored when reopening)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -155,6 +161,8 @@ pub struct NewSession {
     pub side_of: Option<String>,
     pub chat: bool,
     pub review: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,9 +481,9 @@ CREATE INDEX IF NOT EXISTS comparisons_by_recorded ON comparisons(recorded_at DE
 CREATE INDEX IF NOT EXISTS comparisons_by_repo ON comparisons(repo_path, recorded_at DESC, run_group);
 ";
 
-const INSERT_SESSION_SQL: &str = "INSERT INTO sessions (id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)";
-const SELECT_SESSION_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank FROM sessions WHERE id = ?1";
-const LIST_SESSIONS_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank FROM sessions ORDER BY updated_at DESC, id DESC";
+const INSERT_SESSION_SQL: &str = "INSERT INTO sessions (id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)";
+const SELECT_SESSION_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort FROM sessions WHERE id = ?1";
+const LIST_SESSIONS_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort FROM sessions ORDER BY updated_at DESC, id DESC";
 
 fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {
@@ -500,6 +508,8 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         review: r.get::<_, i64>(18)? != 0,
         pinned_at: r.get(19)?,
         sort_rank: r.get(20)?,
+        model: r.get(21)?,
+        effort: r.get(22)?,
     })
 }
 
@@ -567,6 +577,8 @@ impl Store {
             ("run_group", "ALTER TABLE sessions ADD COLUMN run_group TEXT"),
             ("reviewer", "ALTER TABLE sessions ADD COLUMN reviewer TEXT; ALTER TABLE sessions ADD COLUMN review INTEGER NOT NULL DEFAULT 0"),
             ("pinned_at", "ALTER TABLE sessions ADD COLUMN pinned_at INTEGER; ALTER TABLE sessions ADD COLUMN sort_rank REAL"),
+            ("model", "ALTER TABLE sessions ADD COLUMN model TEXT"),
+            ("effort", "ALTER TABLE sessions ADD COLUMN effort TEXT"),
         ] {
             if !session_cols.contains(col) {
                 conn.execute_batch(ddl)?;
@@ -624,6 +636,8 @@ impl Store {
             review: s.review,
             pinned_at: None,
             sort_rank: None,
+            model: s.model,
+            effort: s.effort,
         };
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(INSERT_SESSION_SQL)?;
@@ -648,7 +662,9 @@ impl Store {
             rec.reviewer,
             rec.review as i64,
             rec.pinned_at,
-            rec.sort_rank
+            rec.sort_rank,
+            rec.model,
+            rec.effort
         ])?;
         Ok(rec)
     }
@@ -739,6 +755,26 @@ impl Store {
     pub fn set_arrangement(&self, id: &str, pinned_at: Option<i64>, sort_rank: Option<f64>) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         let n = conn.prepare_cached("UPDATE sessions SET pinned_at = ?1, sort_rank = ?2 WHERE id = ?3")?.execute(params![pinned_at, sort_rank, id])?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id.into()));
+        }
+        Ok(())
+    }
+
+    /// Remember the session's model choice without changing updated_at (so sidebar ordering stays stable)
+    pub fn set_session_model(&self, id: &str, model: Option<&str>) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.prepare_cached("UPDATE sessions SET model = ?1 WHERE id = ?2")?.execute(params![model, id])?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id.into()));
+        }
+        Ok(())
+    }
+
+    /// Remember the session's thought_level / effort choice without changing updated_at
+    pub fn set_session_effort(&self, id: &str, effort: Option<&str>) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.prepare_cached("UPDATE sessions SET effort = ?1 WHERE id = ?2")?.execute(params![effort, id])?;
         if n == 0 {
             return Err(StoreError::NotFound(id.into()));
         }
@@ -1404,6 +1440,39 @@ mod tests {
         store.set_arrangement(&rec.id, None, None).unwrap();
         assert_eq!(store.get_session(&rec.id).unwrap().pinned_at, None);
         assert!(matches!(store.set_arrangement("missing", None, None), Err(StoreError::NotFound(_))));
+    }
+
+    #[test]
+    fn session_model_and_effort_persist_and_migrate_without_touching_updated_at() {
+        let mut store = Store::open_in_memory().unwrap();
+        let rec = store
+            .create_session(NewSession {
+                title: "t".into(),
+                profile: "p".into(),
+                agent: "mock".into(),
+                model: Some("sonnet".into()),
+                effort: Some("medium".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!((rec.model.as_deref(), rec.effort.as_deref()), (Some("sonnet"), Some("medium")));
+        store.set_session_model(&rec.id, Some("haiku")).unwrap();
+        store.set_session_effort(&rec.id, Some("high")).unwrap();
+        let after = store.get_session(&rec.id).unwrap();
+        assert_eq!((after.model.as_deref(), after.effort.as_deref()), (Some("haiku"), Some("high")));
+        assert_eq!(after.updated_at, rec.updated_at);
+        assert!(matches!(store.set_session_model("missing", Some("x")), Err(StoreError::NotFound(_))));
+        assert!(matches!(store.set_session_effort("missing", Some("x")), Err(StoreError::NotFound(_))));
+
+        // Simulate migrating an older database without model/effort columns
+        store.batcher.take();
+        let conn = std::sync::Arc::try_unwrap(store.conn).unwrap().into_inner().unwrap();
+        conn.execute_batch("ALTER TABLE sessions DROP COLUMN model; ALTER TABLE sessions DROP COLUMN effort;").unwrap();
+        let migrated = Store::init(conn).unwrap();
+        let old = migrated.get_session(&rec.id).unwrap();
+        assert_eq!((old.model, old.effort), (None, None));
+        migrated.set_session_model(&rec.id, Some("opus")).unwrap();
+        assert_eq!(migrated.get_session(&rec.id).unwrap().model.as_deref(), Some("opus"));
     }
 
     #[test]

@@ -8,7 +8,7 @@ export const profiles: Record<keyof typeof source, string> = {
   title: "Perfiles",
   back: "Volver",
   agents: "Agentes",
-  keychainNote: "Las claves de API se guardan en el Llavero de macOS y se ocultan en los registros.",
+  keychainNote: "Las claves de API se guardan en el almacén de credenciales del sistema y se ocultan en los registros.",
   agentProfiles: "Perfiles de {agent}",
   add: "Añadir",
   sessionCount: "{count, plural, one {# sesión} other {# sesiones}}",

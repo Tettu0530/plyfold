@@ -3,6 +3,7 @@ import { lazy, Suspense, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
+import type { Category } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   isArtifact,
@@ -186,7 +187,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
       className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
     >
       <div className="flex min-h-0 grow">
-        <div className="flex min-w-0 grow flex-col">
+        <div data-drop-scope className="flex min-w-0 grow flex-col">
           <Transcript
             items={view.transcript.items}
             info={view.info}
@@ -230,10 +231,16 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             scope={id}
             agent={r.agent}
             info={(() => {
-              // While not running, show the last known values (remembered for this profile) with the chosen values applied on top
+              // While not running, show the last known values (remembered for this profile) with the session's saved & pending choices applied on top
               const base = r.status === "closed" || r.status === "error" || r.status === "starting" ? (view.info ?? cached ?? null) : view.info;
-              const stopped = r.status === "closed" || r.status === "error";
-              const choices = stopped && savedEffort !== undefined ? { ...view.pending, thought_level: savedEffort } : view.pending;
+              const useSaved = r.status === "closed" || r.status === "error" || (r.status === "starting" && !view.info);
+              const savedChoices: Partial<Record<Category, string>> = {};
+              if (useSaved) {
+                if (r.model) savedChoices.model = r.model;
+                const eff = r.effort ?? savedEffort;
+                if (eff !== undefined && eff !== null) savedChoices.thought_level = eff;
+              }
+              const choices = { ...savedChoices, ...view.pending };
               return base && Object.keys(choices).length > 0 ? withChoices(base, choices) : base;
             })()}
             disabled={r.status === "starting" || !!view.sendingFirstPrompt}

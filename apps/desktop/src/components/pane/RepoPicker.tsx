@@ -60,7 +60,7 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
         .completeDirs(query)
         .then((d) => alive && setDirs(d))
         .catch(() => alive && setDirs([]));
-    }, 80);
+    }, 150);
     return () => {
       alive = false;
       clearTimeout(timer);
