@@ -990,6 +990,121 @@ url = "https://mcp.example.invalid/sse"
 }
 
 #[tokio::test]
+async fn mcp_auth_secrets_are_redacted_in_sqlite_events() {
+    use plyfold_profile::{McpScope, SecretStore, mcp_bearer_account, mcp_env_account, mcp_header_account};
+
+    let base = tmp("mcp-auth-redact");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let marker = base.join("mcp-bin");
+    std::fs::write(&marker, "").unwrap();
+
+    let toml = format!(
+        r#"
+[agents.mock]
+command = '{}'
+
+[profiles.mock]
+agent = "mock"
+
+[[profiles.mock.mcp]]
+transport = "http"
+name = "gh"
+url = "https://mcp.example.invalid/gh"
+auth = {{ kind = "bearer" }}
+
+[[profiles.mock.mcp]]
+transport = "http"
+name = "short-hdr"
+url = "https://mcp.example.invalid/short"
+auth = {{ kind = "headers", header_names = ["X-Short"] }}
+
+[[profiles.mock.mcp]]
+transport = "http"
+name = "missing-auth"
+url = "https://mcp.example.invalid/missing"
+auth = {{ kind = "bearer" }}
+
+[[profiles.mock.mcp]]
+transport = "stdio"
+name = "db"
+command = '{}'
+env = {{ MODE = "read" }}
+env_keys = ["DB_PASS"]
+"#,
+        mock_agent().display(),
+        marker.display()
+    );
+
+    let secrets = Arc::new(MemoryStore::default());
+    let scope = McpScope::Profile("mock".into());
+    let bearer_secret = r#"ghp_engine"secret\9999"#;
+    secrets.set(&mcp_bearer_account(&scope, "gh"), bearer_secret).unwrap();
+    secrets.set(&mcp_header_account(&scope, "short-hdr", "X-Short"), "ab12").unwrap();
+    secrets.set(&mcp_env_account(&scope, "db", "DB_PASS"), "db_pw_secret_8888").unwrap();
+
+    let eng = Engine::open(EngineOptions {
+        state_dir: base.join("state"),
+        data_dir: None,
+        config: Config::from_toml(&toml).unwrap(),
+        secrets,
+        stall_after: Duration::from_secs(60),
+    })
+    .unwrap();
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo, worktree: false }).await.unwrap();
+
+    let assert_mcp_redacted = |frame: &str| {
+        let parsed: serde_json::Value = serde_json::from_str(frame).unwrap();
+        let servers = parsed["params"]["mcpServers"].as_array().unwrap();
+        // missing-auth must be skipped; gh, short-hdr, and db are sent
+        assert_eq!(servers.len(), 3, "{frame}");
+        let gh = servers.iter().find(|v| v["name"] == "gh").unwrap();
+        assert_eq!(gh["headers"][0]["name"], "Authorization");
+        assert_eq!(gh["headers"][0]["value"], "***");
+        let short_hdr = servers.iter().find(|v| v["name"] == "short-hdr").unwrap();
+        assert_eq!(short_hdr["headers"][0]["name"], "X-Short");
+        assert_eq!(short_hdr["headers"][0]["value"], "***");
+        let db = servers.iter().find(|v| v["name"] == "db").unwrap();
+        let db_env = db["env"].as_array().unwrap();
+        assert!(db_env.iter().any(|e| e["name"] == "DB_PASS" && e["value"] == "***"), "{frame}");
+        assert!(db_env.iter().any(|e| e["name"] == "MODE" && e["value"] == "***"), "{frame}");
+    };
+
+    assert_mcp_redacted(&sent(&eng, &s.id, "session/new"));
+
+    // Also verify Redactor catches JSON-escaped and plain long MCP secrets echoed back in FrameIn
+    eng.prompt(&s.id, &format!("echo {bearer_secret} and db_pw_secret_8888")).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+
+    // Verify session/load and session/fork also redact MCP credentials in SQLite
+    eng.close_session(&s.id).await.unwrap();
+    eng.reopen_session(&s.id).await.unwrap();
+    assert_mcp_redacted(&sent(&eng, &s.id, "session/load"));
+    eng.close_session(&s.id).await.unwrap();
+
+    let forked = eng.fork_session(&s.id, true).await.unwrap();
+    assert_mcp_redacted(&sent(&eng, &forked.id, "session/fork"));
+    eng.close_session(&forked.id).await.unwrap();
+
+    let bearer_escaped = serde_json::to_string(bearer_secret).unwrap();
+    let bearer_escaped_inner = &bearer_escaped[1..bearer_escaped.len() - 1];
+    for sid in [&s.id, &forked.id] {
+        let events = eng.store().events(sid, None, 1000).unwrap();
+        assert!(events.iter().any(|e| e.payload.contains("missing-auth")), "missing secret notice should be recorded for {sid}");
+        for ev in &events {
+            if ev.kind == plyfold_store::EventKind::FrameOut || ev.kind == plyfold_store::EventKind::FrameIn {
+                assert!(!ev.payload.contains(bearer_secret), "leaked bearer secret in {:?}: {}", ev.kind, ev.payload);
+                assert!(!ev.payload.contains(bearer_escaped_inner), "leaked escaped bearer secret in {:?}: {}", ev.kind, ev.payload);
+                assert!(!ev.payload.contains("db_pw_secret_8888"), "leaked env secret in {:?}: {}", ev.kind, ev.payload);
+                assert!(!ev.payload.contains("\"ab12\""), "leaked short header secret in {:?}: {}", ev.kind, ev.payload);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn subagent_lifecycle_routes_child_updates_without_polluting_parent_info() {
     use plyfold_core::SubagentState;
 

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use plyfold_acp::SpawnSpec;
-use plyfold_acp::schema::{McpServer, McpServerHttp, McpServerSse, McpServerStdio};
+use plyfold_acp::schema::{EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerSse, McpServerStdio};
 use serde::{Deserialize, Serialize};
 
 pub mod edit;
@@ -162,12 +162,35 @@ pub struct ProfileDef {
     /// Mode to switch to right after session/new
     pub default_mode: Option<String>,
     /// MCP servers for this profile. Passed on session/new, session/load and session/fork.
-    /// Headers and environment values are not stored: both would be secrets, and the agent starts the server itself
+    /// Secret values (Bearer tokens, HTTP header values, secret env vars) live in the OS keychain;
+    /// only non-secret metadata and explicitly plain stdio env vars are written to config.toml.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<McpServerDef>,
     /// Another profile of the same agent to continue with when this one's key hits a rate or usage limit
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
+}
+
+/// Static authentication configuration for an HTTP or SSE MCP server.
+/// Secret values always live in the OS keychain; config.toml stores only the kind and header names.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpAuthDef {
+    #[default]
+    None,
+    /// `Authorization: Bearer <secret>` (token lives in Keychain)
+    Bearer,
+    /// Arbitrary HTTP headers whose values live in Keychain
+    Headers {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        header_names: Vec<String>,
+    },
+}
+
+impl McpAuthDef {
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
 }
 
 /// One MCP server, as written in config.toml. `transport` is `stdio`, `http` or `sse`
@@ -179,15 +202,81 @@ pub enum McpServerDef {
         command: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         args: Vec<String>,
+        /// Non-secret environment variables stored in config.toml
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        env: BTreeMap<String, String>,
+        /// Secret environment variable names whose values live in the OS keychain
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        env_keys: Vec<String>,
     },
     Http {
         name: String,
         url: String,
+        #[serde(default, skip_serializing_if = "McpAuthDef::is_none")]
+        auth: McpAuthDef,
     },
     Sse {
         name: String,
         url: String,
+        #[serde(default, skip_serializing_if = "McpAuthDef::is_none")]
+        auth: McpAuthDef,
     },
+}
+
+/// Scope of an MCP server definition, used to namespace its OS keychain entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "profile", rename_all = "snake_case")]
+pub enum McpScope {
+    Shared,
+    Profile(String),
+}
+
+impl McpScope {
+    fn prefix(&self) -> String {
+        match self {
+            Self::Shared => "mcp/shared".into(),
+            Self::Profile(profile) => format!("mcp/profile/{profile}"),
+        }
+    }
+}
+
+pub fn mcp_bearer_account(scope: &McpScope, server: &str) -> String {
+    format!("{}/{}/bearer", scope.prefix(), server.trim())
+}
+
+pub fn mcp_header_account(scope: &McpScope, server: &str, header: &str) -> String {
+    format!("{}/{}/header/{}", scope.prefix(), server.trim(), header.trim())
+}
+
+pub fn mcp_env_account(scope: &McpScope, server: &str, var: &str) -> String {
+    format!("{}/{}/env/{}", scope.prefix(), server.trim(), var.trim())
+}
+
+/// An MCP server definition together with any credentials resolved from the OS keychain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedMcp {
+    pub def: McpServerDef,
+    pub headers: Vec<(String, String)>,
+    pub env: Vec<(String, String)>,
+    /// Secret entries that were expected in the keychain but missing
+    pub missing_secrets: Vec<String>,
+    /// Non-empty when a stored secret failed validation (e.g. control characters)
+    pub invalid_secret: Option<String>,
+}
+
+impl ResolvedMcp {
+    pub fn name(&self) -> &str {
+        self.def.name()
+    }
+
+    /// Build a ResolvedMcp for an unauthenticated server (or tests that do not need keychain lookups)
+    pub fn unauthenticated(def: McpServerDef) -> Self {
+        let env = match &def {
+            McpServerDef::Stdio { env, .. } => env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            _ => Vec::new(),
+        };
+        Self { def, headers: Vec::new(), env, missing_secrets: Vec::new(), invalid_secret: None }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -250,8 +339,8 @@ pub struct Resolved {
     pub label: String,
     pub spawn: SpawnSpec,
     pub default_mode: Option<String>,
-    /// MCP servers from the profile, before capability and path checks
-    pub mcp: Vec<McpServerDef>,
+    /// MCP servers for the profile with keychain credentials resolved (before capability and path checks)
+    pub mcp: Vec<ResolvedMcp>,
     /// Summary of env vars for display (values masked)
     pub env_summary: Vec<String>,
 }
@@ -462,27 +551,151 @@ impl Config {
             None => agent.command.clone(),
         };
         let args = profile.args.clone().unwrap_or_else(|| agent.args.clone());
+        let profile_scope = McpScope::Profile(target.into());
+        let mut mcp = Vec::with_capacity(self.mcp.len() + profile.mcp.len());
+        for server in &self.mcp {
+            if !profile.mcp.iter().any(|p| p.name().trim() == server.name().trim()) {
+                mcp.push(resolve_mcp_server(server, &McpScope::Shared, secrets, &mut secret_values));
+            }
+        }
+        for server in &profile.mcp {
+            mcp.push(resolve_mcp_server(server, &profile_scope, secrets, &mut secret_values));
+        }
         Ok(Resolved {
             profile: target.into(),
             agent: profile.agent.clone(),
             label: profile.label.clone().unwrap_or_else(|| target.to_string()),
             spawn: SpawnSpec { command: command.clone(), args: args.clone(), cwd: cwd.to_path_buf(), env_set, env_remove, secrets: secret_values },
             default_mode: profile.default_mode.clone(),
-            mcp: self.mcp.iter().filter(|s| !profile.mcp.iter().any(|p| p.name() == s.name())).chain(&profile.mcp).cloned().collect(),
+            mcp,
             env_summary,
         })
     }
 }
 
+fn push_redaction_secret(secrets: &mut Vec<String>, raw: &str) {
+    if raw.is_empty() {
+        return;
+    }
+    secrets.push(raw.to_string());
+    if let Ok(json_str) = serde_json::to_string(raw) {
+        let escaped = json_str.trim_matches('"');
+        if escaped != raw && !escaped.is_empty() {
+            secrets.push(escaped.to_string());
+        }
+    }
+}
+
+/// Resolve keychain-backed credentials for one MCP server and register their values for log redaction.
+pub fn resolve_mcp_server(def: &McpServerDef, scope: &McpScope, secrets: &dyn SecretStore, secret_values: &mut Vec<String>) -> ResolvedMcp {
+    let mut headers = Vec::new();
+    let mut env = Vec::new();
+    let mut missing_secrets = Vec::new();
+    let mut invalid_secret = None;
+    let name = def.name().trim();
+
+    match def {
+        McpServerDef::Stdio { env: plain_env, env_keys, .. } => {
+            let mut by_key: BTreeMap<String, String> = BTreeMap::new();
+            for (k, v) in plain_env {
+                if !valid_mcp_env_name(k) || forbidden_mcp_env_name(k) || v.contains('\0') {
+                    invalid_secret.get_or_insert_with(|| invalid_env_notice(name, k));
+                    continue;
+                }
+                by_key.insert(k.clone(), v.clone());
+            }
+            for var in env_keys {
+                if !valid_mcp_env_name(var) || forbidden_mcp_env_name(var) {
+                    invalid_secret.get_or_insert_with(|| invalid_env_notice(name, var));
+                    continue;
+                }
+                match secrets.get(&mcp_env_account(scope, name, var)) {
+                    Ok(val) => {
+                        if val.contains('\0') {
+                            invalid_secret.get_or_insert_with(|| invalid_env_notice(name, var));
+                            continue;
+                        }
+                        push_redaction_secret(secret_values, &val);
+                        by_key.insert(var.clone(), val);
+                    }
+                    Err(_) => missing_secrets.push(var.clone()),
+                }
+            }
+            env.extend(by_key);
+        }
+        McpServerDef::Http { auth, .. } | McpServerDef::Sse { auth, .. } => match auth {
+            McpAuthDef::None => {}
+            McpAuthDef::Bearer => match secrets.get(&mcp_bearer_account(scope, name)) {
+                Ok(val) => {
+                    let token = normalize_bearer_token(&val);
+                    if token.is_empty() || !valid_http_header_value(token) {
+                        invalid_secret = Some(invalid_header_notice(name, "Authorization"));
+                    } else {
+                        let header_val = format!("Bearer {token}");
+                        push_redaction_secret(secret_values, token);
+                        push_redaction_secret(secret_values, &header_val);
+                        headers.push(("Authorization".into(), header_val));
+                    }
+                }
+                Err(_) => missing_secrets.push("Bearer".into()),
+            },
+            McpAuthDef::Headers { header_names } => {
+                for header in header_names {
+                    if !valid_http_header_name(header) || forbidden_http_header_name(header) {
+                        invalid_secret.get_or_insert_with(|| invalid_header_notice(name, header));
+                        continue;
+                    }
+                    match secrets.get(&mcp_header_account(scope, name, header)) {
+                        Ok(val) => {
+                            if !valid_http_header_value(&val) {
+                                invalid_secret.get_or_insert_with(|| invalid_header_notice(name, header));
+                                continue;
+                            }
+                            push_redaction_secret(secret_values, &val);
+                            headers.push((header.clone(), val));
+                        }
+                        Err(_) => missing_secrets.push(header.clone()),
+                    }
+                }
+            }
+        },
+    }
+
+    ResolvedMcp { def: def.clone(), headers, env, missing_secrets, invalid_secret }
+}
+
+fn invalid_header_notice(name: &str, header: &str) -> String {
+    plyfold_i18n::tr!(
+        "MCP サーバー「{name}」は渡しません。ヘッダー「{header}」の設定または値が不正です",
+        "MCP server “{name}” was not passed. Header “{header}” has an invalid name or value",
+        "未传递 MCP 服务器“{name}”。请求头“{header}”的名称或值无效",
+        "No se pasó el servidor MCP “{name}”. El encabezado “{header}” tiene un nombre o valor no válido",
+        "O servidor MCP “{name}” não foi passado. O cabeçalho “{header}” tem um nome ou valor inválido",
+        "Le serveur MCP « {name} » n'a pas été transmis. L'en-tête « {header} » a un nom ou une valeur invalide"
+    )
+}
+
+fn invalid_env_notice(name: &str, var: &str) -> String {
+    plyfold_i18n::tr!(
+        "MCP サーバー「{name}」は渡しません。環境変数「{var}」の名前または値が不正です",
+        "MCP server “{name}” was not passed. Environment variable “{var}” has an invalid name or value",
+        "未传递 MCP 服务器“{name}”。环境变量“{var}”的名称或值无效",
+        "No se pasó el servidor MCP “{name}”. La variable de entorno “{var}” tiene un nombre o valor no válido",
+        "O servidor MCP “{name}” não foi passado. A variável de ambiente “{var}” tem um nome ou valor inválido",
+        "Le serveur MCP « {name} » n'a pas été transmis. La variable d'environnement « {var} » a un nom ou une valeur invalide"
+    )
+}
+
 /// Servers to send, and one notice per server that was left out.
 /// stdio is always allowed. HTTP and SSE are sent only when the agent advertised them.
 /// A relative command with no path separator is looked up on PATH, because the protocol asks for an absolute path.
-/// A server that cannot be sent is skipped; the session still starts.
-pub fn prepare_mcp(servers: &[McpServerDef], http: bool, sse: bool) -> (Vec<McpServer>, Vec<String>) {
+/// A server that cannot be sent (including missing keychain credentials) is skipped; the session still starts.
+pub fn prepare_mcp(servers: &[ResolvedMcp], http: bool, sse: bool) -> (Vec<McpServer>, Vec<String>) {
     let mut out = Vec::new();
     let mut skipped = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for server in servers {
+    for resolved in servers {
+        let server = &resolved.def;
         let name = server.name().trim();
         if name.is_empty() {
             skipped.push(plyfold_i18n::tr!(
@@ -506,13 +719,38 @@ pub fn prepare_mcp(servers: &[McpServerDef], http: bool, sse: bool) -> (Vec<McpS
             ));
             continue;
         }
+        if let Some(reason) = &resolved.invalid_secret {
+            skipped.push(reason.clone());
+            continue;
+        }
+        if !resolved.missing_secrets.is_empty() {
+            let keys = resolved.missing_secrets.join(", ");
+            skipped.push(plyfold_i18n::tr!(
+                "MCP サーバー「{name}」は渡しません。認証情報（{keys}）がキーチェーンに登録されていません",
+                "MCP server “{name}” was not passed. Credentials ({keys}) are not saved in the keychain",
+                "未传递 MCP 服务器“{name}”。凭据（{keys}）未保存在钥匙串中",
+                "No se pasó el servidor MCP “{name}”. Las credenciales ({keys}) no están guardadas en el Keychain",
+                "O servidor MCP “{name}” não foi passado. As credenciais ({keys}) não estão salvas no Keychain",
+                "Le serveur MCP « {name} » n'a pas été transmis. Les identifiants ({keys}) ne sont pas enregistrés dans le Keychain"
+            ));
+            continue;
+        }
         let built = match server {
             McpServerDef::Stdio { command, args, .. } => match resolve_stdio(name, command) {
-                Ok(path) => Ok(McpServer::Stdio(McpServerStdio::new(name, path).args(args.clone()))),
+                Ok(path) => {
+                    let env: Vec<EnvVariable> = resolved.env.iter().map(|(k, v)| EnvVariable::new(k, v)).collect();
+                    Ok(McpServer::Stdio(McpServerStdio::new(name, path).args(args.clone()).env(env)))
+                }
                 Err(reason) => Err(reason),
             },
-            McpServerDef::Http { url, .. } => remote(name, url, http, "HTTP").map(|()| McpServer::Http(McpServerHttp::new(name, url.trim()))),
-            McpServerDef::Sse { url, .. } => remote(name, url, sse, "SSE").map(|()| McpServer::Sse(McpServerSse::new(name, url.trim()))),
+            McpServerDef::Http { url, .. } => remote(name, url, http, "HTTP").map(|()| {
+                let headers: Vec<HttpHeader> = resolved.headers.iter().map(|(k, v)| HttpHeader::new(k, v)).collect();
+                McpServer::Http(McpServerHttp::new(name, url.trim()).headers(headers))
+            }),
+            McpServerDef::Sse { url, .. } => remote(name, url, sse, "SSE").map(|()| {
+                let headers: Vec<HttpHeader> = resolved.headers.iter().map(|(k, v)| HttpHeader::new(k, v)).collect();
+                McpServer::Sse(McpServerSse::new(name, url.trim()).headers(headers))
+            }),
         };
         match built {
             Ok(built) => {
@@ -531,6 +769,75 @@ impl McpServerDef {
             Self::Stdio { name, .. } | Self::Http { name, .. } | Self::Sse { name, .. } => name,
         }
     }
+
+    /// All OS keychain account names owned by this MCP server definition under `scope`.
+    pub fn secret_accounts(&self, scope: &McpScope) -> Vec<String> {
+        let name = self.name().trim();
+        if name.is_empty() {
+            return Vec::new();
+        }
+        match self {
+            Self::Stdio { env_keys, .. } => env_keys.iter().map(|var| mcp_env_account(scope, name, var)).collect(),
+            Self::Http { auth, .. } | Self::Sse { auth, .. } => match auth {
+                McpAuthDef::None => Vec::new(),
+                McpAuthDef::Bearer => vec![mcp_bearer_account(scope, name)],
+                McpAuthDef::Headers { header_names } => header_names.iter().map(|h| mcp_header_account(scope, name, h)).collect(),
+            },
+        }
+    }
+}
+
+/// Strip surrounding whitespace and an accidental leading `Bearer ` prefix from a bearer token.
+pub fn normalize_bearer_token(value: &str) -> &str {
+    let trimmed = value.trim();
+    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") { trimmed[7..].trim_start() } else { trimmed }
+}
+
+/// RFC 7230 HTTP header token validation (`tchar+`), bounded to 128 bytes.
+pub fn valid_http_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
+        })
+}
+
+/// Hop-by-hop and framing headers that must not be overridden on MCP HTTP/SSE requests.
+pub fn forbidden_http_header_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "host" | "content-length" | "transfer-encoding" | "connection" | "upgrade" | "te" | "keep-alive" | "proxy-connection"
+    )
+}
+
+/// Reject CR, LF and NUL to prevent HTTP header injection.
+pub fn valid_http_header_value(value: &str) -> bool {
+    !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0'))
+}
+
+/// POSIX-style environment variable name (`[A-Za-z_][A-Za-z0-9_]*`), bounded to 128 bytes.
+pub fn valid_mcp_env_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else { return false };
+    name.len() <= 128 && (first.is_ascii_alphabetic() || first == b'_') && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Process-injection / loader environment variables that must not be set on stdio MCP servers.
+pub fn forbidden_mcp_env_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_uppercase().as_str(),
+        "PATH"
+            | "LD_PRELOAD"
+            | "LD_LIBRARY_PATH"
+            | "DYLD_INSERT_LIBRARIES"
+            | "DYLD_LIBRARY_PATH"
+            | "DYLD_FRAMEWORK_PATH"
+            | "IFS"
+            | "BASH_ENV"
+            | "ENV"
+            | "NODE_OPTIONS"
+            | "PYTHONPATH"
+    )
 }
 
 fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
@@ -889,7 +1196,8 @@ command = "git"
         let again = Config::from_toml(&toml::to_string(&cfg).unwrap()).unwrap();
         assert_eq!(again.profiles["p"].mcp, cfg.profiles["p"].mcp);
 
-        let (sent, skipped) = prepare_mcp(&cfg.profiles["p"].mcp, true, false);
+        let resolved: Vec<ResolvedMcp> = cfg.profiles["p"].mcp.iter().cloned().map(ResolvedMcp::unauthenticated).collect();
+        let (sent, skipped) = prepare_mcp(&resolved, true, false);
         assert_eq!(sent.len(), 3, "{skipped:?}");
         match &sent[0] {
             McpServer::Stdio(s) => {
@@ -916,7 +1224,7 @@ command = "git"
         }
         assert!(notes.contains("名前のない") || notes.contains("no name") || notes.contains("没有名称"), "{notes}");
 
-        let (no_http, skipped) = prepare_mcp(&cfg.profiles["p"].mcp, false, false);
+        let (no_http, skipped) = prepare_mcp(&resolved, false, false);
         assert!(no_http.iter().all(|s| !matches!(s, McpServer::Http(_))));
         assert!(skipped.iter().any(|s| s.contains("docs") && s.contains("HTTP")));
     }
@@ -997,7 +1305,7 @@ url = "https://own.example.com/docs"
         let urls: Vec<_> = r
             .mcp
             .iter()
-            .map(|s| match s {
+            .map(|s| match &s.def {
                 McpServerDef::Http { url, .. } => url.as_str(),
                 _ => "",
             })
@@ -1005,6 +1313,106 @@ url = "https://own.example.com/docs"
         assert_eq!(urls, ["https://shared.example.com/search", "https://own.example.com/docs"]);
         let plain = cfg.resolve("claude", &state, &state, &MemoryStore::default()).unwrap();
         assert_eq!(plain.mcp.len(), 2, "a bare agent gets the shared ones too");
+    }
+
+    #[test]
+    fn mcp_static_auth_resolves_secrets_registers_redaction_and_skips_missing() {
+        let bin = tmp("mcp-auth-bin").join("server");
+        std::fs::write(&bin, "").unwrap();
+        let cfg = Config::from_toml(&format!(
+            r#"
+[[mcp]]
+transport = "http"
+name = "shared-api"
+url = "https://shared.example.com/mcp"
+auth = {{ kind = "bearer" }}
+
+[[mcp]]
+transport = "http"
+name = "overridden"
+url = "https://shared.example.com/old"
+auth = {{ kind = "bearer" }}
+
+[profiles.p]
+agent = "claude"
+
+[[profiles.p.mcp]]
+transport = "http"
+name = "overridden"
+url = "https://profile.example.com/mcp"
+auth = {{ kind = "headers", header_names = ["X-Tenant", "X-Api-Key"] }}
+
+[[profiles.p.mcp]]
+transport = "sse"
+name = "missing-auth"
+url = "https://missing.example.com/sse"
+auth = {{ kind = "bearer" }}
+
+[[profiles.p.mcp]]
+transport = "stdio"
+name = "db"
+command = '{}'
+args = ["--stdio"]
+env = {{ LOG_LEVEL = "info" }}
+env_keys = ["DATABASE_URL"]
+"#,
+            bin.display()
+        ))
+        .unwrap();
+
+        let again = Config::from_toml(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(again.mcp, cfg.mcp);
+        assert_eq!(again.profiles["p"].mcp, cfg.profiles["p"].mcp);
+
+        let secrets = MemoryStore::default();
+        secrets.set(&mcp_bearer_account(&McpScope::Shared, "shared-api"), "Bearer shared-secret-token-1234").unwrap();
+        secrets.set(&mcp_bearer_account(&McpScope::Shared, "overridden"), "wrong-shared-token").unwrap();
+        secrets.set(&mcp_header_account(&McpScope::Profile("p".into()), "overridden", "X-Tenant"), "tenant-alpha").unwrap();
+        secrets.set(&mcp_header_account(&McpScope::Profile("p".into()), "overridden", "X-Api-Key"), "profile-key-987654").unwrap();
+        secrets.set(&mcp_env_account(&McpScope::Profile("p".into()), "db", "DATABASE_URL"), "postgres://u:pass1234@localhost/db").unwrap();
+
+        let state = tmp("mcp-auth-resolve");
+        let resolved = cfg.resolve("p", &state, &state, &secrets).unwrap();
+        assert!(resolved.spawn.secrets.contains(&"shared-secret-token-1234".to_string()));
+        assert!(resolved.spawn.secrets.contains(&"Bearer shared-secret-token-1234".to_string()));
+        assert!(resolved.spawn.secrets.contains(&"profile-key-987654".to_string()));
+        assert!(resolved.spawn.secrets.contains(&"postgres://u:pass1234@localhost/db".to_string()));
+        assert!(!resolved.spawn.secrets.contains(&"wrong-shared-token".to_string()));
+        assert!(!resolved.spawn.secrets.contains(&"info".to_string()));
+
+        let (sent, skipped) = prepare_mcp(&resolved.mcp, true, true);
+        assert_eq!(sent.len(), 3, "{skipped:?}");
+        assert_eq!(skipped.len(), 1);
+        assert!(skipped[0].contains("missing-auth") && skipped[0].contains("Bearer"), "{skipped:?}");
+
+        match &sent[0] {
+            McpServer::Http(s) => {
+                assert_eq!(s.name, "shared-api");
+                assert_eq!(s.headers.len(), 1);
+                assert_eq!(s.headers[0].name, "Authorization");
+                assert_eq!(s.headers[0].value, "Bearer shared-secret-token-1234");
+            }
+            other => panic!("expected shared-api http, got {other:?}"),
+        }
+        match &sent[1] {
+            McpServer::Http(s) => {
+                assert_eq!(s.name, "overridden");
+                assert_eq!(s.headers.len(), 2);
+                assert_eq!(s.headers[0].name, "X-Tenant");
+                assert_eq!(s.headers[0].value, "tenant-alpha");
+                assert_eq!(s.headers[1].name, "X-Api-Key");
+                assert_eq!(s.headers[1].value, "profile-key-987654");
+            }
+            other => panic!("expected overridden http, got {other:?}"),
+        }
+        match &sent[2] {
+            McpServer::Stdio(s) => {
+                assert_eq!(s.name, "db");
+                let pairs: Vec<_> = s.env.iter().map(|e| (e.name.as_str(), e.value.as_str())).collect();
+                assert_eq!(pairs, [("DATABASE_URL", "postgres://u:pass1234@localhost/db"), ("LOG_LEVEL", "info")]);
+            }
+            other => panic!("expected db stdio, got {other:?}"),
+        }
     }
 
     #[test]
@@ -1043,5 +1451,45 @@ url = "https://own.example.com/docs"
         let downloaded = Config::from_toml("[agents.antigravity-acp]\ncommand = \"/x/agy\"\nregistry_version = \"1.5.2\"\n").unwrap();
         assert_eq!(downloaded.agents["antigravity-acp"].command, "/x/agy");
         assert_eq!(downloaded.agents["antigravity-acp"].config_dir_env.as_deref(), Some("GEMINI_HOME"));
+    }
+
+    #[test]
+    fn mcp_json_escaped_secret_and_invalid_keychain_value() {
+        let cfg = Config::from_toml(
+            r#"
+[[mcp]]
+transport = "http"
+name = "escaped"
+url = "https://mcp.example.com/escaped"
+auth = { kind = "bearer" }
+
+[[mcp]]
+transport = "http"
+name = "corrupted"
+url = "https://mcp.example.com/corrupted"
+auth = { kind = "headers", header_names = ["X-Key"] }
+"#,
+        )
+        .unwrap();
+
+        let store = crate::secrets::MemoryStore::default();
+        let escaped_raw = r#"tok"en\secret_12345"#;
+        store.set(&mcp_bearer_account(&McpScope::Shared, "escaped"), escaped_raw).unwrap();
+        // Corrupted value placed directly into keychain with CRLF
+        store.set(&mcp_header_account(&McpScope::Shared, "corrupted", "X-Key"), "bad\r\nEvil: 1").unwrap();
+
+        let resolved = cfg.resolve("claude", Path::new("/tmp/s"), Path::new("/tmp"), &store).unwrap();
+        // Both raw and JSON-escaped forms must be registered for redaction
+        assert!(resolved.spawn.secrets.iter().any(|s| s == escaped_raw));
+        let json_escaped = serde_json::to_string(escaped_raw).unwrap();
+        let json_inner = &json_escaped[1..json_escaped.len() - 1];
+        assert_ne!(json_inner, escaped_raw);
+        assert!(resolved.spawn.secrets.iter().any(|s| s == json_inner));
+
+        // Corrupted header value is skipped with a notice; escaped server is passed
+        let (sent, notices) = prepare_mcp(&resolved.mcp, true, false);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("corrupted"), "{notices:?}");
     }
 }
