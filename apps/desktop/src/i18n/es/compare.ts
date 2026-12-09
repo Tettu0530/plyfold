@@ -119,4 +119,7 @@ export const compare: Record<keyof typeof source, string> = {
   checkOutput: "Salida",
   checkNoOutput: "Sin salida",
   checkTruncated: "(solo el final: era muy larga)",
+  checksStale: "Vuelve a ejecutar las comprobaciones para verificar los cambios actuales.",
+  reviewStale: "Vuelve a revisar para inspeccionar los cambios actuales.",
+  evidenceUnavailable: "No se pudo confirmar que esta evidencia corresponda a los cambios actuales.",
 };

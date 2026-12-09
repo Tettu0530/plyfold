@@ -1,7 +1,8 @@
-import { ArrowLeft, ExternalLink, GitCommitHorizontal, GitMerge, GitPullRequest, Trash2 } from "lucide-react";
+import { ArrowLeft, ExternalLink, GitCommitHorizontal, GitMerge, GitPullRequest, MessageSquare, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "@/lib/api";
+import { diffAnchor, readDiffComments, type DiffAnchor, type DiffSide } from "@/lib/diffAnnotations";
 import { parsePatch, toSplit, type FilePatch, type PatchLine } from "@/lib/patch";
 import type { Diff, FileStat, GitHistory, WtStatus } from "@/lib/types";
 import { Input } from "@/components/ui/input";
@@ -9,9 +10,10 @@ import { cn } from "@/lib/utils";
 import { useVirtualRange } from "@/lib/virtual";
 import { useT, type MessageKey } from "@/i18n";
 import { diffSessionOf, gitSessionOf, isDiff, isSessionDiff, useIsGitFolder, useStore } from "@/state/store";
-import { Num, ROW, Unified } from "../PatchLines";
+import { Num, ROW, Unified, type RenderDiffNumber } from "../PatchLines";
 import { Segmented } from "../Segmented";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
+import { DiffComments } from "./DiffComments";
 import { GitPanel, useGitInfo } from "./GitMenu";
 import { GitHistoryView } from "./GitHistory";
 import { PaneActions } from "./PaneActions";
@@ -124,18 +126,26 @@ type FileRow = { stat: FileStat; patch: FilePatch | undefined };
  * The Git and diff-only tabs share the same responsive file list and diff viewer.
  */
 export function GitPane({ index, id }: { index: number; id: string }) {
+  return <GitPaneContent key={id} index={index} id={id} />;
+}
+
+function GitPaneContent({ index, id }: { index: number; id: string }) {
   const t = useT();
   const diffOnly = isDiff(id);
   const sessionDiff = isSessionDiff(id);
   const sid = diffOnly ? diffSessionOf(id) : gitSessionOf(id);
   const record = useStore((s) => s.records[sid]);
+  const inTurn = useStore((s) => !!s.sessions[sid]?.transcript.inTurn);
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane, closeTab, bumpDiff } = useStore.getState();
   const diffVersion = useStore((s) => s.diffVersion);
   const pane = useRef<HTMLElement>(null);
   const width = useWidth(pane);
   const narrow = width < NARROW_PX;
-  const [loaded, setLoaded] = useState<{ key: string; data: Diff | null; error: string | null }>();
+  const [loaded, setLoaded] = useState<{ key: string; data: Diff | null; error: string | null; revision?: string; snapshotError?: string }>();
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [comments, setComments] = useState(() => (sessionDiff ? readDiffComments(sid) : []));
+  const [selection, setSelection] = useState<{ anchor: DiffAnchor; origin: number } | null>(null);
   const [sel, setSel] = useState(0);
   // Narrow: whether a file's diff replaces the list
   const [reading, setReading] = useState(false);
@@ -157,6 +167,7 @@ export function GitPane({ index, id }: { index: number; id: string }) {
 
   const isGit = useIsGitFolder(record?.repo_path);
   const canRead = !!record?.repo_path && !record.chat && !record.side_of && isGit;
+  const canReview = sessionDiff && !!record?.run_group && !record.trashed_at;
   const targets = branchInfo?.branches.map((b) => ({ ...b, ref: `refs/${b.remote ? "remotes" : "heads"}/${b.name}` })) ?? [];
   const target =
     targets.find((b) => b.ref === chosenTarget) ??
@@ -165,6 +176,7 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   const targetRef = target?.ref;
   const diffKey = `${tab}:${targetRef ?? ""}`;
   const data = loaded?.key === diffKey ? loaded.data : null;
+  const revision = loaded?.key === diffKey ? loaded.revision : undefined;
   const error = tab === "branch" && branchError ? branchError : loaded?.key === diffKey ? loaded.error : null;
 
   useEffect(() => {
@@ -199,11 +211,31 @@ export function GitPane({ index, id }: { index: number; id: string }) {
     const reload = () => {
       const current = ++request;
       const scope = tab === "branch" && targetRef ? ({ kind: "branch", target: targetRef } as const) : ({ kind: sessionDiff ? "session" : "working" } as const);
-      void api.sessionDiff(sid, scope).then(
-        (data) => {
+      const read = async () => {
+        let snapshotError: string | undefined;
+        if (canReview && commentsOpen) {
+          try {
+            const [revision, data] = await api.candidateDiffSnapshot(sid);
+            return { revision, data };
+          } catch (problem) {
+            snapshotError = String(problem);
+          }
+        }
+        return { data: await api.sessionDiff(sid, scope), snapshotError };
+      };
+      void read().then(
+        (result) => {
           if (alive && request === current) {
             setLoaded((prev) =>
-              prev && prev.key === diffKey && prev.error === null && prev.data && sameDiff(prev.data, data) ? prev : { key: diffKey, data, error: null },
+              prev &&
+              prev.key === diffKey &&
+              prev.error === null &&
+              prev.data &&
+              prev.revision === result.revision &&
+              prev.snapshotError === result.snapshotError &&
+              sameDiff(prev.data, result.data)
+                ? prev
+                : { key: diffKey, ...result, error: null },
             );
           }
         },
@@ -224,21 +256,28 @@ export function GitPane({ index, id }: { index: number; id: string }) {
     };
     reload();
     window.addEventListener("focus", reload);
-    const timer = busy ? setInterval(reload, 5000) : undefined;
+    const timer = busy || (canReview && commentsOpen) ? setInterval(reload, busy ? 5000 : 15000) : undefined;
     return () => {
       alive = false;
       window.removeEventListener("focus", reload);
       if (timer) clearInterval(timer);
     };
-  }, [sid, status, busy, diffVersion, tab, targetRef, diffOnly, diffKey, sessionDiff, canRead]);
+  }, [sid, status, busy, diffVersion, tab, targetRef, diffOnly, diffKey, sessionDiff, canRead, canReview, commentsOpen]);
 
-  const files: FileRow[] = useMemo(() => {
-    if (!data) return [];
-    const byPath = new Map(parsePatch(data.patch).map((p) => [p.path, p]));
+  const { files, total } = useMemo(() => {
+    const byPath = new Map<string, FilePatch>();
+    for (const patch of parsePatch(data?.patch ?? "")) {
+      if (!byPath.has(patch.path)) byPath.set(patch.path, patch);
+    }
+    const total = { add: 0, del: 0 };
     // Counts come from the engine (--numstat); lines come from the patch
-    return data.files.map((f) => ({ stat: f, patch: byPath.get(f.path) }));
+    const files: FileRow[] = (data?.files ?? []).map((stat) => {
+      total.add += stat.added;
+      total.del += stat.removed;
+      return { stat, patch: byPath.get(stat.path) };
+    });
+    return { files, total };
   }, [data]);
-  const total = files.reduce((a, f) => ({ add: a.add + f.stat.added, del: a.del + f.stat.removed }), { add: 0, del: 0 });
 
   // A conversation and a side chat have no repository, so there is no Git view for them. A pane opened before this
   // was checked (an older layout saved with one, say) says so rather than reading a folder that is not a repository
@@ -254,6 +293,39 @@ export function GitPane({ index, id }: { index: number; id: string }) {
   }
   const r = record;
   const current = files[Math.min(sel, files.length - 1)];
+  const patch = current?.patch;
+  const commentedLines = new Set(
+    comments.filter((comment) => comment.revision === revision && comment.path === patch?.path).map((comment) => `${comment.side}:${comment.start}`),
+  );
+  const renderNumber =
+    commentsOpen && revision && patch
+      ? (side: DiffSide, number: number) => {
+          const anchor = selection?.anchor;
+          const sameRange = anchor?.revision === revision && anchor.path === patch.path && anchor.side === side;
+          const selected = sameRange && number >= anchor.start && number <= anchor.end;
+          const commented = commentedLines.has(`${side}:${number}`);
+          return (
+            <button
+              type="button"
+              aria-label={t(side === "old" ? "diff.commentSelectOldLine" : "diff.commentSelectNewLine", { number })}
+              aria-description={commented ? t("diff.commentOnLine") : undefined}
+              aria-pressed={selected}
+              className={cn(
+                "relative w-10 shrink-0 pr-2 text-right select-none hover:bg-accent hover:text-foreground focus-visible:bg-accent",
+                selected ? "bg-primary text-primary-foreground" : "text-muted-foreground",
+              )}
+              onClick={() => {
+                const first = sameRange ? (selection?.origin ?? number) : number;
+                const next = diffAnchor(patch.lines, revision, patch.path, side, number, first);
+                setSelection({ origin: next.start === next.end ? number : first, anchor: next });
+              }}
+            >
+              {number}
+              {commented && <span className="absolute top-1/2 right-0.5 size-1 -translate-y-1/2 rounded-full bg-current" aria-hidden />}
+            </button>
+          );
+        }
+      : undefined;
   const emptyLabel =
     tab === "branch" && branchInfo && !target
       ? t(targets.length ? "diff.chooseComparisonBranch" : "diff.noComparisonBranches")
@@ -355,6 +427,20 @@ export function GitPane({ index, id }: { index: number; id: string }) {
             </select>
           </label>
         )}
+        {canReview && (
+          <button
+            type="button"
+            aria-expanded={commentsOpen}
+            onClick={() => setCommentsOpen(!commentsOpen)}
+            className={cn(
+              "ml-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent hover:text-foreground",
+              commentsOpen ? "bg-accent text-foreground" : "text-muted-foreground",
+            )}
+          >
+            <MessageSquare className="size-4" aria-hidden />
+            {t("diff.comments")}
+          </button>
+        )}
       </div>
 
       {tab === "history" ? (
@@ -370,7 +456,7 @@ export function GitPane({ index, id }: { index: number; id: string }) {
       ) : narrow ? (
         // One column: the list, or the picked file's diff in its place
         reading && current ? (
-          <FileDiff file={current} mode="unified" onBack={() => setReading(false)} />
+          <FileDiff file={current} mode="unified" onBack={() => setReading(false)} renderNumber={renderNumber} />
         ) : (
           list
         )
@@ -385,9 +471,23 @@ export function GitPane({ index, id }: { index: number; id: string }) {
           <div className="flex min-w-0 grow flex-col">
             {error && <p className="p-4 text-xs whitespace-pre-wrap text-error">{t("diff.loadFailed", { error })}</p>}
             {empty}
-            {current && <FileDiff file={current} mode={mode} onMode={setMode} />}
+            {current && <FileDiff file={current} mode={mode} onMode={setMode} renderNumber={renderNumber} />}
           </div>
         </div>
+      )}
+
+      {canReview && (
+        <DiffComments
+          id={sid}
+          open={commentsOpen}
+          comments={comments}
+          setComments={setComments}
+          revision={revision}
+          snapshotError={loaded?.snapshotError ?? error}
+          anchor={selection?.anchor ?? null}
+          busy={busy || inTurn}
+          onClearAnchor={() => setSelection(null)}
+        />
       )}
 
       {tab !== "history" && !diffOnly && wt && (
@@ -446,7 +546,19 @@ function FileList({ files, sel, onPick }: { files: FileRow[]; sel: number; onPic
 }
 
 /** One file's diff: its path and counts, then the lines. With onBack (narrow), a way back to the list */
-function FileDiff({ file, mode, onMode, onBack }: { file: FileRow; mode: View; onMode?: (v: View) => void; onBack?: () => void }) {
+function FileDiff({
+  file,
+  mode,
+  onMode,
+  onBack,
+  renderNumber,
+}: {
+  file: FileRow;
+  mode: View;
+  onMode?: (v: View) => void;
+  onBack?: () => void;
+  renderNumber?: RenderDiffNumber;
+}) {
   const t = useT();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -490,9 +602,9 @@ function FileDiff({ file, mode, onMode, onBack }: { file: FileRow; mode: View; o
         ) : !file.patch ? (
           <p className="px-4 py-2 text-muted-foreground">{t("diff.noPatchLines")}</p>
         ) : mode === "unified" ? (
-          <Unified lines={file.patch.lines} scrollEl={scrollEl} />
+          <Unified lines={file.patch.lines} scrollEl={scrollEl} renderNumber={renderNumber} />
         ) : (
-          <Split lines={file.patch.lines} scrollEl={scrollEl} />
+          <Split lines={file.patch.lines} scrollEl={scrollEl} renderNumber={renderNumber} />
         )}
       </div>
     </div>
@@ -695,7 +807,7 @@ const SPLIT_LINE_HEIGHT = 20;
 const SPLIT_HUNK_HEIGHT = 28;
 const SPLIT_VIRTUAL_THRESHOLD = 80;
 
-function Split({ lines, scrollEl }: { lines: PatchLine[]; scrollEl: HTMLElement | null }) {
+function Split({ lines, scrollEl, renderNumber }: { lines: PatchLine[]; scrollEl: HTMLElement | null; renderNumber?: RenderDiffNumber }) {
   const rows = useMemo(() => toSplit(lines), [lines]);
   const itemHeights = useMemo(
     () => (rows.length > SPLIT_VIRTUAL_THRESHOLD ? rows.map((r, i) => (r.kind === "hunk" && i > 0 ? SPLIT_HUNK_HEIGHT : SPLIT_LINE_HEIGHT)) : undefined),
@@ -712,7 +824,7 @@ function Split({ lines, scrollEl }: { lines: PatchLine[]; scrollEl: HTMLElement 
   const visible = start === 0 && end === rows.length ? rows : rows.slice(start, end);
   const cell = (l: PatchLine | null, side: "old" | "new") => (
     <div className={cn("flex min-w-0 pr-3 pl-1", l ? ROW[l.kind] : "bg-card/40")}>
-      <Num n={l ? l[side] : null} />
+      {l?.[side] != null && renderNumber ? renderNumber(side, l[side]) : <Num n={l?.[side] ?? null} />}
       <span className="min-w-0 overflow-hidden whitespace-pre">{l?.text ?? ""}</span>
     </div>
   );

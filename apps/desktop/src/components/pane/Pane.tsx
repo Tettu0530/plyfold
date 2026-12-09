@@ -132,7 +132,7 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
   if (isCompare(id)) {
     return (
       <Suspense fallback={null}>
-        <ComparePane index={index} id={id} />
+        <ComparePane index={index} id={id} active={active} />
       </Suspense>
     );
   }

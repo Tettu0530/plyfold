@@ -47,6 +47,14 @@ describe("parsePatch", () => {
     expect(a[5]).toMatchObject({ kind: "ctx", old: 12, new: 13 });
     expect(files[1].lines.at(-1)?.kind).toBe("note");
   });
+  it("uses the actual path for spaced and Git-quoted filenames", () => {
+    const named = parsePatch(
+      ["diff --git a/a file b/a file", "+++ b/a file\t", "diff --git a/from b/to", String.raw`rename to "caf\303\251"`, String.raw`+++ "b/caf\303\251"`].join(
+        "\n",
+      ),
+    );
+    expect(named.map((file) => file.path)).toEqual(["a file", "café"]);
+  });
   it("pairs deletions with additions side by side", () => {
     const rows = toSplit(files[0].lines);
     expect(rows.map((r) => [r.left?.text ?? null, r.right?.text ?? null])).toEqual([

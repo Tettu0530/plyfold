@@ -5,9 +5,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { parsePatch, type PatchLine } from "@/lib/patch";
+import type { CandidateEvidence } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useVirtualRange } from "@/lib/virtual";
-import { invalidateVerification } from "@/state/compareChecks";
 import { loadSession, useStore, type SessionView } from "@/state/store";
 import { fromHistory, type TranscriptItem } from "@/state/transcript";
 import { ProfileOption, Spinner } from "../icons";
@@ -18,7 +18,17 @@ import { Markdown } from "./Markdown";
 const BUSY = new Set(["starting", "working", "awaiting_permission", "stalled"]);
 const NO_FINDINGS = /^(?:no findings|指摘なし|没有发现问题)[.!。！]?$/i;
 
-export function CompareReview({ candidate, blocked }: { candidate: SessionView; blocked: boolean }) {
+export function CompareReview({
+  candidate,
+  blocked,
+  evidence,
+  onEvidenceChanged,
+}: {
+  candidate: SessionView;
+  blocked: boolean;
+  evidence?: CandidateEvidence;
+  onEvidenceChanged: () => void;
+}) {
   const t = useT();
   const id = candidate.record.id;
   const profiles = useStore((s) => s.profiles);
@@ -44,6 +54,7 @@ export function CompareReview({ candidate, blocked }: { candidate: SessionView; 
     setError("");
     try {
       if (!(await api.comparisonReview(id, profile.name))) setError(t("compare.reviewNoDiff"));
+      else onEvidenceChanged();
     } catch (problem) {
       setError(String(problem));
     } finally {
@@ -88,7 +99,15 @@ export function CompareReview({ candidate, blocked }: { candidate: SessionView; 
             </p>
           )}
           {reviews.map((review) => (
-            <ReviewResult key={review.record.id} review={review} candidate={candidate} blocked={blocked} />
+            <ReviewResult
+              key={review.record.id}
+              review={review}
+              candidate={candidate}
+              blocked={blocked}
+              revision={evidence?.revision}
+              reviewedRevision={evidence?.reviews[review.record.id]}
+              onEvidenceChanged={onEvidenceChanged}
+            />
           ))}
         </div>
       )}
@@ -117,7 +136,21 @@ function revisionStatus(items: TranscriptItem[], startedAt: number, working: boo
   return end.kind === "stats" && !end.error && end.stopReason === "end_turn" ? "compare.revisionDone" : "compare.revisionFailed";
 }
 
-function ReviewResult({ review, candidate, blocked }: { review: SessionView; candidate: SessionView; blocked: boolean }) {
+function ReviewResult({
+  review,
+  candidate,
+  blocked,
+  revision: candidateRevision,
+  reviewedRevision,
+  onEvidenceChanged,
+}: {
+  review: SessionView;
+  candidate: SessionView;
+  blocked: boolean;
+  revision?: string | null;
+  reviewedRevision?: string;
+  onEvidenceChanged: () => void;
+}) {
   const t = useT();
   const id = review.record.id;
   const candidateId = candidate.record.id;
@@ -156,7 +189,8 @@ function ReviewResult({ review, candidate, blocked }: { review: SessionView; can
   const diff = useMemo(() => reviewSnapshot(items ?? []), [items]);
   const working = candidate.transcript.inTurn || BUSY.has(candidate.record.status);
   const state = revision && candidateHistoryReady ? revisionStatus(candidate.transcript.items, revision, working) : "compare.revisionWorking";
-  const canRevise = complete && !NO_FINDINGS.test(answer) && (!revision || state === "compare.revisionFailed");
+  const currentReview = !!candidateRevision && candidateRevision === reviewedRevision;
+  const canRevise = complete && currentReview && !NO_FINDINGS.test(answer) && (!revision || state === "compare.revisionFailed");
 
   const revise = async () => {
     if (blocked || sending || !canRevise || !candidate.record.worktree_path) return;
@@ -170,13 +204,18 @@ function ReviewResult({ review, candidate, blocked }: { review: SessionView; can
         setError(t("compare.reviewCandidateBusy"));
         return;
       }
+      if ((await api.comparisonRevision(candidateId)) !== reviewedRevision) {
+        onEvidenceChanged();
+        setError(t("compare.reviewStale"));
+        return;
+      }
       const at = Date.now();
       const problem = await store.sendPrompt(candidateId, t("compare.revisionInstruction", { findings: answer }));
       if (problem) {
         setError(problem);
         return;
       }
-      if (current.record.run_group) invalidateVerification(current.record.run_group, candidateId);
+      onEvidenceChanged();
       setRevision(at);
       try {
         localStorage.setItem(revisionKey, String(at));
@@ -209,6 +248,11 @@ function ReviewResult({ review, candidate, blocked }: { review: SessionView; can
         {!running && items && !complete && (
           <span role="status" className="text-error">
             {end?.error || t("compare.reviewFailed")}
+          </span>
+        )}
+        {!running && complete && !currentReview && (
+          <span role="status" className="text-muted-foreground">
+            {t(candidateRevision && reviewedRevision ? "compare.reviewStale" : "compare.evidenceUnavailable")}
           </span>
         )}
         {revision > 0 && (

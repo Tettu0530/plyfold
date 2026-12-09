@@ -15,7 +15,7 @@ use plyfold_acp::schema::{McpServer, McpServerStdio, SessionUpdate, StateUpdate,
 use plyfold_acp::{AcpClient, AcpError, AgentMessage, ClientFeatures, Direction, FrameSink, MaybeUndefined};
 use plyfold_profile::{Config, ProfileError, SecretStore};
 use plyfold_store::{EventKind, NewSession, SessionRecord, SessionStatus, Store, StoreError};
-use plyfold_worktree::{Diff, Worktree, WorktreeError, Worktrees};
+use plyfold_worktree::{Diff, DiffStats, Worktree, WorktreeError, Worktrees};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc};
@@ -820,8 +820,8 @@ impl Engine {
         let store = Store::open(&data_dir.join("plyfold.db"))?;
         // Sessions that were running in the previous launch no longer have a process, so mark them Closed
         for s in store.list_sessions()? {
-            // Reviewers are recreated as needed. Side conversations are kept across launches.
-            if s.review && s.side_of.is_some() {
+            // Automatic reviewers are recreated as needed. Candidate review chats retain their evidence.
+            if s.review && !s.chat && s.side_of.is_some() {
                 if let Some(acp) = &s.acp_session_id {
                     store.dismiss_conversation(acp)?;
                 }
@@ -1374,7 +1374,11 @@ impl Engine {
 
         let summary = self.ask_summary(&src).await;
         for side in inner.store.list_sessions()?.into_iter().filter(|s| s.side_of.as_deref() == Some(id)) {
-            self.close_side_chat(&side.id).await?;
+            if side.chat && side.review {
+                self.close_session(&side.id).await?;
+            } else {
+                self.close_side_chat(&side.id).await?;
+            }
         }
         self.close_session(id).await?;
         if workspace_in_use(inner, &cwd) {
@@ -2363,10 +2367,11 @@ impl Engine {
 
     /// Take a candidate's diff and send it to an independent reviewer in its own chat directory.
     pub async fn comparison_review(&self, id: &str, profile: &str) -> Result<Option<String>, CoreError> {
-        let (candidate, diff, instruction) = {
+        let (candidate, revision, diff, instruction) = {
             let _starting = self.reserve_turn_start(id)?;
             let (candidate, wt) = self.comparison_worktree(id)?;
-            (candidate, plyfold_worktree::diff(&wt)?, self.instructions_of(id).pop())
+            let (revision, diff) = plyfold_worktree::candidate_review_diff(&wt)?;
+            (candidate, revision, diff, self.instructions_of(id).pop())
         };
         if diff.files.is_empty() {
             return Ok(None);
@@ -2375,7 +2380,14 @@ impl Engine {
         let title =
             plyfold_i18n::tr!("候補のレビュー", "Candidate review", "候选审查", "Revisión del candidato", "Revisão do candidato", "Révision du candidat");
         let review = self.start_chat_session(profile, &title, true, Some(id), |_| {}).await?;
-        self.prompt(&review.id, &review_prompt(&diff, instruction.as_deref(), Some(&rules), true)).await?;
+        let started = async {
+            self.inner.store.save_candidate_review_revision(&review.id, &revision)?;
+            self.prompt(&review.id, &review_prompt(&diff, instruction.as_deref(), Some(&rules), true)).await
+        };
+        if let Err(problem) = started.await {
+            let _ = self.close_session(&review.id).await;
+            return Err(problem);
+        }
         Ok(Some(review.id))
     }
 
@@ -3004,7 +3016,7 @@ impl Engine {
     /// stay, so restore_session puts it back as it was
     pub async fn trash_session(&self, id: &str) -> Result<SessionRecord, CoreError> {
         for side in self.inner.store.list_sessions()?.into_iter().filter(|s| s.side_of.as_deref() == Some(id)) {
-            if side.review {
+            if side.review && !side.chat {
                 self.close_side_chat(&side.id).await?;
             } else {
                 self.close_session(&side.id).await?;
@@ -3093,21 +3105,32 @@ impl Engine {
     /// The changes since the base commit for a worktree session. A session working in the repository itself shows its
     /// uncommitted changes (against HEAD); committing, merging and discarding stay with worktree sessions
     pub fn diff(&self, id: &str) -> Result<Diff, CoreError> {
+        Ok(plyfold_worktree::diff(&self.diff_worktree(id)?)?)
+    }
+
+    pub fn diff_stats(&self, id: &str, working_only: bool) -> Result<DiffStats, CoreError> {
+        if working_only {
+            let (_, dir) = self.git_workspace(id)?;
+            return Ok(plyfold_worktree::working_diff_stats(&dir)?);
+        }
+        Ok(plyfold_worktree::diff_stats(&self.diff_worktree(id)?)?)
+    }
+
+    fn diff_worktree(&self, id: &str) -> Result<Worktree, CoreError> {
         let rec = self.reconcile_workspace(id)?;
         // A conversation and a side chat have no repository: their folder is not one, and git would walk up from it to
         // whatever repository contains it
         if rec.chat || rec.side_of.is_some() {
             return Err(CoreError::NoWorkspace(id.into()));
         }
-        let wt = match worktree_of(&rec) {
+        Ok(match worktree_of(&rec) {
             Some(wt) => wt,
             None => {
                 let dir = PathBuf::from(rec.repo_path.as_deref().ok_or_else(|| CoreError::NoWorkspace(id.into()))?);
                 let head = plyfold_worktree::head(&dir).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
                 Worktree { repo: dir.clone(), path: dir, branch: String::new(), base: head }
             }
-        };
-        Ok(plyfold_worktree::diff(&wt)?)
+        })
     }
 
     /// The session's record, after checking that its worktree still exists. One removed outside Plyfold (by hand, or by
@@ -3172,6 +3195,13 @@ impl Engine {
         let _starting = self.reserve_turn_start(id)?;
         let (_, worktree) = self.comparison_worktree(id)?;
         Ok(plyfold_worktree::combine::selection(&worktree)?)
+    }
+
+    pub fn comparison_revision(&self, id: &str) -> Result<String, CoreError> {
+        let (_, wt) = self.comparison_worktree(id)?;
+        let revision = plyfold_worktree::candidate_revision(&wt)?;
+        self.comparison_worktree(id)?;
+        Ok(revision)
     }
 
     /// Create a new comparison candidate from selected files, leaving both source candidates intact.
@@ -3275,6 +3305,12 @@ impl Engine {
         let record = self.reconcile_workspace(id)?;
         let wt = worktree_of(&record).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
         Ok(plyfold_worktree::candidate_diff(&wt)?)
+    }
+
+    pub fn candidate_diff_snapshot(&self, id: &str) -> Result<(String, Diff), CoreError> {
+        let record = self.reconcile_workspace(id)?;
+        let wt = worktree_of(&record).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        Ok(plyfold_worktree::candidate_review_diff(&wt)?)
     }
 
     pub fn branch_diff(&self, id: &str, target: &str) -> Result<Diff, CoreError> {

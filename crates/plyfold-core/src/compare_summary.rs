@@ -3,7 +3,6 @@
 use super::{CoreError, Engine, REVIEW_DIFF_MAX, SessionRecord, SessionStatus, worktree_of};
 use serde::Serialize;
 use serde_json::json;
-use std::collections::HashMap;
 
 #[derive(Debug, Serialize)]
 pub struct ComparisonSummary {
@@ -30,13 +29,7 @@ pub enum DiffCoverage {
 }
 
 impl Engine {
-    pub async fn compare_summary(
-        &self,
-        group: &str,
-        profile: &str,
-        instruction: &str,
-        checks: &HashMap<String, Vec<(String, String)>>,
-    ) -> Result<ComparisonSummary, CoreError> {
+    pub async fn compare_summary(&self, group: &str, profile: &str, instruction: &str) -> Result<ComparisonSummary, CoreError> {
         let mut members: Vec<SessionRecord> = self
             .inner
             .store
@@ -69,14 +62,17 @@ impl Engine {
         let mut evidence = Vec::with_capacity(members.len());
         for (index, member) in members.iter().enumerate() {
             // Read the original worktree only. A missing worktree must never substitute the repository's current diff.
-            let diff = worktree_of(member).and_then(|wt| plyfold_worktree::diff(&wt).ok());
+            let snapshot = worktree_of(member).and_then(|wt| plyfold_worktree::candidate_review_diff(&wt).ok());
+            let diff = snapshot.as_ref().map(|(_, diff)| diff);
             let (coverage, patch) = match &diff {
                 Some(diff) if diff.patch.len() > share => (DiffCoverage::Partial, Some(diff.patch.split_at(diff.patch.floor_char_boundary(share)).0)),
                 Some(diff) if diff.files.iter().any(|file| file.binary) => (DiffCoverage::Partial, Some(diff.patch.as_str())),
                 Some(diff) => (DiffCoverage::Full, Some(diff.patch.as_str())),
                 None => (DiffCoverage::Unavailable, None),
             };
-            let results = checks.get(&member.id).map(Vec::as_slice).unwrap_or_default();
+            let checks =
+                self.inner.store.candidate_checks(&member.id)?.filter(|checks| snapshot.as_ref().is_some_and(|(revision, _)| checks.revision == *revision));
+            let results = checks.as_ref().map(|checks| checks.results.as_slice()).unwrap_or_default();
             let failed = member.status == SessionStatus::Error;
             evidence.push(json!({
                 "candidate": index + 1,
@@ -85,7 +81,7 @@ impl Engine {
                 "session_status": member.status,
                 "diff": coverage,
                 "patch": patch,
-                "checks": results.iter().map(|(command, status)| json!({ "command": command, "status": status })).collect::<Vec<_>>(),
+                "checks": results.iter().map(|result| json!({ "command": result.command, "status": result.status })).collect::<Vec<_>>(),
             }));
             candidates.push(SummaryCandidate {
                 session_id: member.id.clone(),
@@ -93,7 +89,7 @@ impl Engine {
                 branch: member.branch.clone(),
                 diff: coverage,
                 failed,
-                has_checks: results.iter().any(|(_, status)| status != "not_run"),
+                has_checks: results.iter().any(|result| result.status != "not_run"),
             });
         }
 

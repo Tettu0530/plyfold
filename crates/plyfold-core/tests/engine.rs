@@ -211,8 +211,41 @@ async fn comparison_review_is_separate_and_keeps_a_snapshot_of_its_candidate() {
     assert!(eng.store().events(&review, None, 500).unwrap().iter().any(|event| {
         event.payload.contains("\"session/prompt\"") && event.payload.contains("review-me.txt") && event.payload.contains("candidate change")
     }));
-    eng.close_side_chat(&review).await.unwrap();
+    let tested = eng.comparison_revision(&candidate.id).unwrap();
+    let (displayed_revision, displayed_diff) = eng.candidate_diff_snapshot(&candidate.id).unwrap();
+    assert_eq!(displayed_revision, tested);
+    assert!(displayed_diff.patch.contains("+candidate change"));
+    assert_eq!(eng.store().candidate_review_revisions(&candidate.id).unwrap().get(&review), Some(&tested));
+    eng.store()
+        .save_candidate_checks(
+            &candidate.id,
+            &plyfold_store::CandidateChecks {
+                revision: tested.clone(),
+                results: vec![plyfold_store::CheckRecord {
+                    command: "test".into(),
+                    status: "passed".into(),
+                    output: "check output".into(),
+                    ..Default::default()
+                }],
+            },
+        )
+        .unwrap();
+    eng.close_session(&review).await.unwrap();
     eng.close_session(&candidate.id).await.unwrap();
+    drop(eng);
+
+    let reopened = engine(&root.join("state"), 60_000);
+    assert_eq!(reopened.store().get_session(&review).unwrap().status, plyfold_store::SessionStatus::Closed);
+    assert!(reopened.store().events(&review, None, 500).unwrap().iter().any(|event| event.payload.contains("candidate change")));
+    assert_eq!(reopened.store().candidate_review_revisions(&candidate.id).unwrap().get(&review), Some(&tested));
+    let checks = reopened.store().candidate_checks(&candidate.id).unwrap().unwrap();
+    assert_eq!(checks.revision, tested);
+    assert_eq!(checks.results[0].output, "check output");
+    std::fs::write(worktree.join("review-me.txt"), "a new edit").unwrap();
+    assert_ne!(reopened.comparison_revision(&candidate.id).unwrap(), checks.revision);
+    let (new_revision, new_diff) = reopened.candidate_diff_snapshot(&candidate.id).unwrap();
+    assert_ne!(new_revision, displayed_revision);
+    assert!(new_diff.patch.contains("+a new edit"));
 }
 
 #[tokio::test]
@@ -437,7 +470,6 @@ async fn verdict_session_is_asked_with_every_run() {
 #[tokio::test]
 async fn comparison_summary_captures_candidate_evidence_in_an_isolated_session() {
     use plyfold_core::compare_summary::DiffCoverage;
-    use std::collections::HashMap;
 
     let base = tmp("compare-summary");
     let repo = base.join("repo");
@@ -456,8 +488,16 @@ async fn comparison_summary_captures_candidate_evidence_in_an_isolated_session()
     eng.close_session(&b.id).await.unwrap();
     std::fs::remove_dir_all(b.worktree_path.as_deref().unwrap()).unwrap();
 
-    let checks = HashMap::from([(a.id.clone(), vec![("cargo test".to_string(), "passed".to_string())])]);
-    let summary = eng.compare_summary("g", "mock", "implement the feature", &checks).await.unwrap();
+    eng.store()
+        .save_candidate_checks(
+            &a.id,
+            &plyfold_store::CandidateChecks {
+                revision: eng.comparison_revision(&a.id).unwrap(),
+                results: vec![plyfold_store::CheckRecord { command: "cargo test".into(), status: "passed".into(), ..Default::default() }],
+            },
+        )
+        .unwrap();
+    let summary = eng.compare_summary("g", "mock", "implement the feature").await.unwrap();
     let available = summary.candidates.iter().find(|candidate| candidate.session_id == a.id).unwrap();
     let missing = summary.candidates.iter().find(|candidate| candidate.session_id == b.id).unwrap();
     assert!(matches!(available.diff, DiffCoverage::Full) && available.has_checks);
@@ -486,6 +526,10 @@ async fn comparison_summary_captures_candidate_evidence_in_an_isolated_session()
     assert!(text.contains("unique candidate change") && !text.contains("must not be included"));
     assert!(evidence["candidates"].as_array().unwrap().iter().any(|candidate| candidate["checks"][0]["status"] == "passed"));
     eng.close_session(&session.id).await.unwrap();
+    std::fs::write(Path::new(a.worktree_path.as_deref().unwrap()).join("candidate.txt"), "changed after verification\n").unwrap();
+    let newer = eng.compare_summary("g", "mock", "implement the feature").await.unwrap();
+    assert!(!newer.candidates.iter().find(|candidate| candidate.session_id == a.id).unwrap().has_checks);
+    eng.close_session(&newer.session_id).await.unwrap();
 }
 
 #[tokio::test]

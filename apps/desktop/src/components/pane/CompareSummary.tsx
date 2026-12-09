@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { summaryFindings } from "@/lib/compareSummary";
-import type { ComparisonSummary, VerifyResult } from "@/lib/types";
+import type { ComparisonSummary } from "@/lib/types";
 import { loadSession, useStore, type SessionView } from "@/state/store";
 import { ProfileOption, Spinner } from "../icons";
 import { CompareAction as Action } from "./CompareAction";
@@ -18,17 +18,7 @@ const KIND_LABEL = {
 } as const;
 type Candidate = ComparisonSummary["candidates"][number];
 
-export function CompareSummary({
-  group,
-  members,
-  checks,
-  blocked,
-}: {
-  group: string;
-  members: SessionView[];
-  checks: Record<string, VerifyResult[]>;
-  blocked: boolean;
-}) {
+export function CompareSummary({ group, members, blocked }: { group: string; members: SessionView[]; blocked: boolean }) {
   const t = useT();
   const profiles = useStore((s) => s.profiles);
   const saved = useStore((s) => s.comparisonSummaries[group]);
@@ -58,8 +48,7 @@ export function CompareSummary({
       const id = members[0].record.id;
       if (!members[0].historyLoaded) await loadSession(id).catch(() => {});
       const first = useStore.getState().sessions[id]?.transcript.items.find((item) => item.kind === "user");
-      const results = Object.fromEntries(Object.entries(checks).map(([id, results]) => [id, results.map((r) => [r.command, r.status] as [string, string])]));
-      const summary = await api.compareSummary(group, reviewProfile.name, first?.text ?? "", results);
+      const summary = await api.compareSummary(group, reviewProfile.name, first?.text ?? "");
       useStore.getState().setComparisonSummary(group, summary);
     } catch (problem) {
       setError(String(problem));

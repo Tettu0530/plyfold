@@ -1,15 +1,17 @@
 import { create } from "zustand";
 
+import { api } from "@/lib/api";
 import { notRun, runCheck, type CheckRun } from "@/lib/checks";
 import type { VerifyResult } from "@/lib/types";
 
 export interface Verification {
   results: Record<string, VerifyResult[]>;
   current: Record<string, string>;
+  errors: Record<string, string>;
   running: boolean;
 }
 
-const EMPTY: Verification = { results: {}, current: {}, running: false };
+const EMPTY: Verification = { results: {}, current: {}, errors: {}, running: false };
 const useVerifications = create<Record<string, Verification>>(() => ({}));
 
 export const useVerification = (group: string) => useVerifications((s) => s[group] ?? EMPTY);
@@ -27,22 +29,36 @@ export function verifyComparison(group: string, sessions: string[], commands: st
   // Candidates run side by side. Each candidate runs its commands in order.
   void Promise.all(
     sessions.map(async (id) => {
-      for (const command of commands) {
-        let result = notRun(command);
-        if (!batch.interrupted) {
+      try {
+        if (batch.interrupted) return;
+        const revision = await api.comparisonRevision(id);
+        if (batch.interrupted) return;
+        const results = commands.map(notRun);
+        await api.saveCandidateChecks(id, { revision, results });
+        update((s) => ({ ...s, results: { ...s.results, [id]: [...results] } }));
+        for (const [index, command] of commands.entries()) {
+          if (batch.interrupted) break;
+          // If the app exits while the command is active, the persisted result is interrupted.
+          results[index] = { ...notRun(command), status: "interrupted" };
+          await api.saveCandidateChecks(id, { revision, results });
+          if (batch.interrupted) break;
           update((s) => ({ ...s, current: { ...s.current, [id]: command } }));
           const job = runCheck(id, command);
           batch.commands.add(job);
-          result = await job.done;
+          results[index] = await job.done;
           batch.commands.delete(job);
+          await api.saveCandidateChecks(id, { revision, results });
+          update((s) => ({ ...s, results: { ...s.results, [id]: [...results] } }));
         }
-        update((s) => ({ ...s, results: { ...s.results, [id]: [...(s.results[id] ?? []), result] } }));
+      } catch (problem) {
+        update((s) => ({ ...s, errors: { ...s.errors, [id]: String(problem) } }));
+      } finally {
+        update((s) => {
+          const current = { ...s.current };
+          delete current[id];
+          return { ...s, current };
+        });
       }
-      update((s) => {
-        const current = { ...s.current };
-        delete current[id];
-        return { ...s, current };
-      });
     }),
   ).finally(() => {
     activeBatches.delete(group);
@@ -55,14 +71,4 @@ export function stopVerification(group: string): void {
   if (!batch) return;
   batch.interrupted = true;
   for (const job of batch.commands) job.stop();
-}
-
-export function invalidateVerification(group: string, id: string): void {
-  useVerifications.setState((all) => {
-    const state = all[group];
-    if (!state?.results[id]) return all;
-    const results = { ...state.results };
-    delete results[id];
-    return { [group]: { ...state, results } };
-  });
 }

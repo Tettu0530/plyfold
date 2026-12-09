@@ -22,7 +22,7 @@ fn output(command: &mut Command, operation: &str) -> Result<Vec<u8>, WorktreeErr
     Ok(out.stdout)
 }
 
-fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
+pub(super) fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
     verify(wt)?;
     if !crate::on_session_branch(wt) {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
