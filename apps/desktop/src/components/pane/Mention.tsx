@@ -72,9 +72,38 @@ interface Options {
 
 type MentionHit = { kind: "session"; session: SessionRecord; address: string } | { kind: "file"; file: FileHit };
 
+export const MENTION_DEBOUNCE_MS = 150;
+
+export interface FileSearchResult {
+  root: string | null;
+  tokenStart: number;
+  query: string;
+  hits: FileHit[];
+}
+
+/**
+ * File hits to display for the current `@query`:
+ * - `fresh: true` when `result` matches the current query
+ * - `fresh: false` while debouncing/searching, keeping the previous hits for the same token and path mode
+ *   so the popover does not collapse and flicker on every keystroke.
+ */
+export function resolveFileHits(result: FileSearchResult | null, root: string | null, tokenStart: number, query: string): { hits: FileHit[]; fresh: boolean } {
+  if (!result || result.root !== root || result.tokenStart !== tokenStart) {
+    return { hits: [], fresh: false };
+  }
+  if (result.query === query) {
+    return { hits: result.hits, fresh: true };
+  }
+  if (explicitPath(result.query) === explicitPath(query)) {
+    return { hits: result.hits, fresh: false };
+  }
+  return { hits: [], fresh: false };
+}
+
 export function useMention({ root, text, setText, textRef, onPick, sessions, onPickSession }: Options) {
   const [caret, setCaret] = useState(0);
-  const [result, setResult] = useState<{ root: string | null; query: string; hits: FileHit[] } | null>(null);
+  const [result, setResult] = useState<FileSearchResult | null>(null);
+  const [searchingKey, setSearchingKey] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   // A token the user dismissed with esc stays closed until they start a different one
   const [dismissed, setDismissed] = useState<number | null>(null);
@@ -83,11 +112,12 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, onP
   const [hidden, setHidden] = useState(false);
   useEffect(() => setHidden(false), [text, caret]);
   const token = useMemo(() => mentionAt(text, caret), [text, caret]);
+  const tokenStart = token?.start ?? -1;
   const query = token?.query ?? "";
   const searchSessions = !!token && !!sessions?.length && !text.slice(0, token.start).trim() && !explicitPath(query);
   const searchFiles = !!root || explicitPath(query);
-  const open = !!token && (searchFiles || searchSessions) && token.start !== dismissed && !hidden;
-  const current = result?.query === query && result.root === root ? result : null;
+  const enabled = !!token && (searchFiles || searchSessions) && token.start !== dismissed && !hidden;
+  const fileHits = searchFiles && token ? resolveFileHits(result, root, tokenStart, query) : { hits: [], fresh: true };
   const hits: MentionHit[] = [];
   if (searchSessions && sessions) {
     const needle = query.toLowerCase();
@@ -99,26 +129,35 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, onP
       }
     }
   }
-  if (searchFiles) hits.push(...(current?.hits ?? []).map((file): MentionHit => ({ kind: "file", file })));
-  const loaded = !searchFiles || !inTauri || current !== null;
+  if (searchFiles) hits.push(...fileHits.hits.map((file): MentionHit => ({ kind: "file", file })));
+  const loaded = !searchFiles || !inTauri || fileHits.fresh;
+  const stale = searchFiles && inTauri && !fileHits.fresh && fileHits.hits.length > 0;
+  const searchKey = enabled && searchFiles && inTauri ? `${root ?? ""}\0${tokenStart}\0${query}` : null;
+  const searching = searchKey !== null && searchingKey === searchKey;
+  // Delay opening an empty file-only popover until the debounce fires or results arrive, avoiding a brief loading flash
+  const open = enabled && (hits.length > 0 || loaded || searching);
   useEffect(() => setActive(0), [query]);
 
-  // Search while the token changes (a short delay so fast typing doesn't queue many searches)
+  // Search while the token changes (debounced so fast typing doesn't spam searches or flicker the popover)
   useEffect(() => {
-    if (!open || !searchFiles || !inTauri) return;
+    if (!searchKey || !token) return;
     let alive = true;
-    const receive = (hits: FileHit[]) => {
+    const start = token.start;
+    const receive = (nextHits: FileHit[]) => {
       if (!alive) return;
-      setResult({ root, query, hits });
+      setSearchingKey(null);
+      setResult({ root, tokenStart: start, query, hits: nextHits });
     };
     const timer = setTimeout(() => {
+      if (!alive) return;
+      setSearchingKey(searchKey);
       void api.searchFiles(root, queryPath(query), explicitPath(query)).then(receive, () => receive([]));
-    }, 60);
+    }, MENTION_DEBOUNCE_MS);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [open, root, query, searchFiles]);
+  }, [searchKey, root, query, token]);
 
   useEffect(() => {
     if (dismissed !== null && token?.start !== dismissed) setDismissed(null);
@@ -148,14 +187,14 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, onP
 
   /** Call first in the textarea's onKeyDown; returns true when the key was used by the list */
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (!open || isImeKey(e)) return false;
+    if (!enabled || isImeKey(e)) return false;
     if (e.key === "Escape") {
       e.preventDefault();
       setDismissed(token!.start);
       return true;
     }
     const accept = (e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
-    if (hits.length === 0) {
+    if (!open || hits.length === 0) {
       if (!loaded && explicitPath(query) && accept) {
         e.preventDefault();
         return true;
@@ -168,8 +207,17 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, onP
       return true;
     }
     if (accept) {
+      const chosen = hits[Math.min(active, hits.length - 1)];
+      // Never auto-accept a stale file hit while the new query is still debouncing/loading
+      if (chosen.kind === "file" && !loaded) {
+        if (explicitPath(query)) {
+          e.preventDefault();
+          return true;
+        }
+        return false;
+      }
       e.preventDefault();
-      pick(hits[Math.min(active, hits.length - 1)]);
+      pick(chosen);
       return true;
     }
     return false;
@@ -182,6 +230,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, onP
     open,
     hits,
     loaded,
+    stale,
     active,
     setActive,
     pick,
@@ -240,7 +289,11 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
                   onMouseDown={(e) => e.preventDefault()}
                   onMouseMove={() => m.setActive(i)}
                   onClick={() => m.pick(h)}
-                  className={cn("flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left", i === m.active && "bg-accent")}
+                  className={cn(
+                    "flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left transition-opacity",
+                    i === m.active && "bg-accent",
+                    h.kind === "file" && m.stale && "opacity-60",
+                  )}
                 >
                   {h.kind === "session" ? (
                     <>

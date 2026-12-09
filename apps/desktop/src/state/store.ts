@@ -8,6 +8,7 @@ import { evenSizes, freeSlot, leaves, moveSlot, preset, removeSlot, setSizes, sp
 import { detachTabs, paneOf, placeTab, replaceTab, setTabs, tabsAt, type PaneTabs } from "./paneTabs";
 import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
+import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
@@ -249,6 +250,7 @@ const LAST_PROFILE_KEY = "plyfold.lastProfile";
 /** Size of the whole UI (webview zoom; CSS zoom in the browser preview) */
 function applyScale(percent: number | undefined) {
   const f = (percent ?? 100) / 100;
+  setDropZoom(f);
   if (inTauri) {
     void import("@tauri-apps/api/webview").then((w) => w.getCurrentWebview().setZoom(f)).catch(() => {});
   } else {
@@ -1055,9 +1057,16 @@ async function sendStartingPrompt(id: string, text: string, attachments: Attache
 async function reopenWithChoices(id: string) {
   await api.reopenSession(id);
   const s = useStore.getState();
-  const pending = s.sessions[id]?.pending ?? {};
-  const effort = s.effort.sessions[id];
-  await applyChoices(id, effort === undefined ? pending : { ...pending, thought_level: effort });
+  const view = s.sessions[id];
+  const pending = view?.pending ?? {};
+  const savedModel = view?.record.model ?? undefined;
+  const savedEffort = view?.record.effort ?? s.effort.sessions[id];
+  const choices: Partial<Record<Category, string>> = {
+    ...(savedModel ? { model: savedModel } : {}),
+    ...(savedEffort !== undefined && savedEffort !== null ? { thought_level: savedEffort } : {}),
+    ...pending,
+  };
+  await applyChoices(id, choices);
   useStore.setState((state) => (state.sessions[id] ? { sessions: { ...state.sessions, [id]: { ...state.sessions[id], pending: {} } } } : state));
 }
 
@@ -1171,9 +1180,19 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       if (e.message.startsWith("起動:")) return sessions;
       next.transcript = addNotice(v.transcript, e.message, e.level);
       break;
-    case "info":
+    case "info": {
       next.info = e.info;
+      const model = e.info.config.find((o) => o.category === "model")?.current;
+      const effort = e.info.config.find((o) => o.category === "thought_level")?.current;
+      if ((model && model !== v.record.model) || (effort && effort !== v.record.effort)) {
+        next.record = {
+          ...v.record,
+          ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
+        };
+      }
       break;
+    }
     case "renamed":
       next.record = { ...v.record, title: e.title };
       break;
@@ -2451,10 +2470,23 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     setCategory: async (id, category, value) => {
       const v = get().sessions[id];
-      // If not running, remember it and apply right after the next start
+      // If not running, remember it and apply right after the next start (and persist model/effort to SQLite)
       if (v && !RUNNING.includes(v.record.status)) {
-        set((s) => ({ sessions: { ...s.sessions, [id]: { ...s.sessions[id], pending: { ...s.sessions[id].pending, [category]: value } } } }));
+        set((s) => {
+          const cur = s.sessions[id];
+          if (!cur) return s;
+          const record = category === "model" ? { ...cur.record, model: value } : category === "thought_level" ? { ...cur.record, effort: value } : cur.record;
+          return {
+            sessions: {
+              ...s.sessions,
+              [id]: { ...cur, record, pending: { ...cur.pending, [category]: value } },
+            },
+          };
+        });
         if (category === "thought_level") rememberEffort(v.record, value, true);
+        if (category === "model" || category === "thought_level") {
+          await api.setByCategory(id, category, value).catch(() => {});
+        }
         return;
       }
       await api.setByCategory(id, category, value);

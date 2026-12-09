@@ -95,7 +95,7 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
     );
 
   return (
-    <aside aria-label={t("side.panelLabel")} style={{ width }} className="relative flex shrink-0 flex-col border-l">
+    <aside aria-label={t("side.panelLabel")} data-drop-scope style={{ width }} className="relative flex shrink-0 flex-col border-l">
       <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} />
       <div className="flex min-h-0 grow flex-col overflow-hidden">
         <div role="tablist" aria-label={t("side.panelLabel")} className="flex h-9 shrink-0 items-center gap-0.5 border-b px-1.5">

@@ -8,7 +8,7 @@ export const profiles: Record<keyof typeof source, string> = {
   title: "配置文件",
   back: "返回",
   agents: "智能体",
-  keychainNote: "API 密钥保存在 macOS 钥匙串中，在日志中以掩码显示",
+  keychainNote: "API 密钥保存在系统凭据存储中，在日志中以掩码显示",
   agentProfiles: "{agent} 的配置文件",
   add: "添加",
   sessionCount: "{count, plural, other {# 个会话}}",

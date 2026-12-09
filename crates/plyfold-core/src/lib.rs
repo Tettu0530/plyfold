@@ -610,6 +610,12 @@ struct Live {
     /// SessionInfo, but are not sent to the UI: it already has the conversation from the event log, and showing the
     /// resend would duplicate it and push the message being sent above the earlier output
     replaying: AtomicBool,
+    /// False while launch() is opening the session and restoring saved model/effort. While false, pump still applies
+    /// updates to live.info, but defers emitting EngineEvent::Info and writing back to SQLite so agent startup
+    /// defaults (e.g. Claude Code resetting to Opus on session/load) never clobber saved choices or infoCache
+    ready: AtomicBool,
+    /// Saved (model, effort) still waiting to be applied if the agent did not provide configOptions during launch
+    pending_restore: Mutex<(Option<String>, Option<String>)>,
     /// The start of this turn's answer, to tell a rate or usage limit reported as a message (see hit_limit)
     turn_text: Mutex<String>,
     /// Permission policy for this session kind
@@ -1253,7 +1259,14 @@ impl Engine {
         }
         let t = src.title.clone();
         let title = plyfold_i18n::tr!("「{t}」の分岐", "Fork of {t}", "「{t}」的分叉", "Bifurcación de {t}", "Bifurcação de {t}", "Bifurcation de {t}");
-        let rec = inner.store.create_session(NewSession { title, profile: src.profile.clone(), agent: src.agent.clone(), ..Default::default() })?;
+        let rec = inner.store.create_session(NewSession {
+            title,
+            profile: src.profile.clone(),
+            agent: src.agent.clone(),
+            model: src.model.clone(),
+            effort: src.effort.clone(),
+            ..Default::default()
+        })?;
         inner.store.copy_transcript(id, &rec.id)?;
 
         let cwd = if new_worktree {
@@ -1515,6 +1528,8 @@ impl Engine {
             side_of: Some(id.to_string()),
             chat: src.chat,
             review: false,
+            model: src.model.clone(),
+            effort: src.effort.clone(),
         })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         if let Err(e) = self.launch(&rec.id, &src.profile, Path::new(&cwd), Resume::Fork(acp)).await {
@@ -1774,6 +1789,8 @@ impl Engine {
                 clock: Mutex::new(None),
                 last_live_emit: Mutex::new(Instant::now()),
                 replaying: AtomicBool::new(false),
+                ready: AtomicBool::new(false),
+                pending_restore: Mutex::new((None, None)),
                 turn_text: Mutex::new(String::new()),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
             });
@@ -1945,8 +1962,11 @@ impl Engine {
                 }
             }
             .await;
-            match opened {
-                Ok(sid) => *live.acp_sid.lock().unwrap() = sid,
+            let sid = match opened {
+                Ok(sid) => {
+                    *live.acp_sid.lock().unwrap() = sid.clone();
+                    sid
+                }
                 Err(e) => {
                     live.closing.store(true, Ordering::SeqCst);
                     let tail = live.client.connection().stderr_tail();
@@ -1967,7 +1987,9 @@ impl Engine {
                     }
                     return Err(e);
                 }
-            }
+            };
+            restore_saved_config(&inner, id, &live, &sid).await;
+            live.ready.store(true, Ordering::SeqCst);
             inner.live.lock().unwrap().insert(id.to_string(), live.clone());
             emit_info(&inner, id, &live);
             tokio::spawn(watchdog(inner.clone(), id.to_string(), live));
@@ -2421,6 +2443,7 @@ impl Engine {
             side_of: Some(rec.id.clone()),
             chat: false,
             review: true,
+            ..Default::default()
         })?;
         inner.emit(EngineEvent::SessionCreated { session: r.clone() });
         if let Err(e) = self.launch(&r.id, profile, Path::new(&cwd), Resume::New).await {
@@ -2851,17 +2874,44 @@ impl Engine {
     async fn apply_config_option(&self, id: &str, config_id: &str, value: &str) -> Result<(), CoreError> {
         let live = self.inner.live(id)?;
         let opts = live.client.set_config_option(&live.sid(), config_id, value).await?;
-        live.info.lock().unwrap().set_config(&opts);
+        {
+            let mut info = live.info.lock().unwrap();
+            info.set_config(&opts);
+            let mut pending = live.pending_restore.lock().unwrap();
+            if info.option(Category::Model).is_some() {
+                pending.0 = None;
+            }
+            if info.option(Category::ThoughtLevel).is_some() {
+                pending.1 = None;
+            }
+        }
+        sync_session_config(&self.inner.store, id, &live);
         emit_info(&self.inner, id, &live);
         Ok(())
     }
 
     /// Change model / effort / mode without caring how each agent names them.
     /// For mode, fall back to the legacy session/set_mode when configOptions lacks it.
+    /// Model and effort can also be updated while a session is stopped; they are persisted and applied on next reopen.
     /// A side chat or automatic reviewer keeps the read-only mode Plyfold chose for it.
     pub async fn set_by_category(&self, id: &str, category: Category, value: &str) -> Result<(), CoreError> {
-        if category == Category::Mode && Policy::of(&self.inner.store.get_session(id)?).locks_mode() {
+        let rec = self.inner.store.get_session(id)?;
+        if category == Category::Mode && Policy::of(&rec).locks_mode() {
             return Err(CoreError::ModeLocked);
+        }
+        if !self.is_running(id) {
+            let val = Some(value).filter(|s| !s.is_empty());
+            match category {
+                Category::Model => {
+                    self.inner.store.set_session_model(id, val)?;
+                    return Ok(());
+                }
+                Category::ThoughtLevel => {
+                    self.inner.store.set_session_effort(id, val)?;
+                    return Ok(());
+                }
+                _ => return Err(CoreError::NotRunning(id.into())),
+            }
         }
         self.set_category(id, category, value).await?;
         if category == Category::Mode {
@@ -4053,13 +4103,20 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 {
                     inner.emit(EngineEvent::Renamed { session_id: id.to_string(), title: title.to_string() });
                 }
+                let is_config_update = update_kind == Some("config_option_update");
                 // History resent by session/load stays out of the live transcript (see Live::replaying)
                 if !live.replaying.load(Ordering::SeqCst) {
                     let update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
                     inner.emit(EngineEvent::Update { session_id: id.to_string(), update });
                 }
-                if changed || live_due {
-                    emit_info(inner, id, live);
+                if live.ready.load(Ordering::SeqCst) {
+                    if is_config_update {
+                        apply_pending_restore(inner, id, live).await;
+                        sync_session_config(&inner.store, id, live);
+                    }
+                    if changed || live_due {
+                        emit_info(inner, id, live);
+                    }
                 }
             }
             AgentMessage::PermissionRequest { request_id, request }
@@ -4299,6 +4356,89 @@ async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
 fn emit_info(inner: &Inner, id: &str, live: &Live) {
     let info = live.info.lock().unwrap().clone();
     inner.emit(EngineEvent::Info { session_id: id.into(), info: Box::new(info) });
+}
+
+/// Restore a single saved config option category if the agent currently offers it.
+/// Returns `true` if the category is present on `live.info`, or `false` if the agent has not sent `configOptions` for it yet.
+async fn restore_category_option(store: &Store, id: &str, live: &Live, sid: &str, category: Category, saved: Option<&str>) -> bool {
+    let opt = {
+        let info = live.info.lock().unwrap();
+        info.option(category).map(|o| (o.id.clone(), o.current.clone(), o.choices.clone()))
+    };
+    let Some((opt_id, current, choices)) = opt else {
+        return false;
+    };
+    if let Some(want) = saved {
+        if current.as_deref() != Some(want)
+            && (choices.is_empty() || choices.iter().any(|c| c.value == want))
+            && let Ok(opts) = live.client.set_config_option(sid, &opt_id, want).await
+        {
+            live.info.lock().unwrap().set_config(&opts);
+        }
+    } else if let Some(cur) = current {
+        match category {
+            Category::Model => {
+                let _ = store.set_session_model(id, Some(&cur));
+            }
+            Category::ThoughtLevel => {
+                let _ = store.set_session_effort(id, Some(&cur));
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Apply the session's saved model and effort right after session/new, session/load, or session/fork,
+/// before emitting EngineEvent::Info. Model is applied first because changing models can change available effort choices.
+async fn restore_saved_config(inner: &Inner, id: &str, live: &Live, sid: &str) {
+    let Ok(saved) = inner.store.get_session(id) else {
+        return;
+    };
+    if !restore_category_option(&inner.store, id, live, sid, Category::Model, saved.model.as_deref()).await && saved.model.is_some() {
+        live.pending_restore.lock().unwrap().0 = saved.model;
+    }
+    if !restore_category_option(&inner.store, id, live, sid, Category::ThoughtLevel, saved.effort.as_deref()).await && saved.effort.is_some() {
+        live.pending_restore.lock().unwrap().1 = saved.effort;
+    }
+}
+
+/// Apply any deferred model/effort restoration when an agent sends configOptions asynchronously after launch.
+async fn apply_pending_restore(inner: &Inner, id: &str, live: &Live) {
+    let (pending_model, pending_effort) = {
+        let info = live.info.lock().unwrap();
+        let mut pending = live.pending_restore.lock().unwrap();
+        let m = if info.option(Category::Model).is_some() { pending.0.take() } else { None };
+        let e = if info.option(Category::ThoughtLevel).is_some() { pending.1.take() } else { None };
+        (m, e)
+    };
+    if pending_model.is_none() && pending_effort.is_none() {
+        return;
+    }
+    let sid = live.sid();
+    if let Some(m) = pending_model {
+        restore_category_option(&inner.store, id, live, &sid, Category::Model, Some(&m)).await;
+    }
+    if let Some(e) = pending_effort {
+        restore_category_option(&inner.store, id, live, &sid, Category::ThoughtLevel, Some(&e)).await;
+    }
+}
+
+/// Persist the session's current model and effort to SQLite (skipping any category still awaiting deferred restore).
+fn sync_session_config(store: &Store, id: &str, live: &Live) {
+    let (model, effort) = {
+        let info = live.info.lock().unwrap();
+        let pending = live.pending_restore.lock().unwrap();
+        let m = if pending.0.is_none() { info.option(Category::Model).and_then(|o| o.current.clone()) } else { None };
+        let e = if pending.1.is_none() { info.option(Category::ThoughtLevel).and_then(|o| o.current.clone()) } else { None };
+        (m, e)
+    };
+    if let Some(m) = model {
+        let _ = store.set_session_model(id, Some(&m));
+    }
+    if let Some(e) = effort {
+        let _ = store.set_session_effort(id, Some(&e));
+    }
 }
 
 /// Whether a turn ended on a rate or usage limit (of the key, not a fault in the work). `answer` is the turn's own

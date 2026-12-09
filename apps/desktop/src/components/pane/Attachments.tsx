@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { inTauri } from "@/lib/api";
 import { fromPath, readImage, type Attached, type AttachmentPreview } from "@/lib/attachments";
-import { addDropTarget } from "@/lib/drop";
+import { addDropTarget, dropScopeOf } from "@/lib/drop";
 import { hasMention } from "./Mention";
 import { openImagePreview, PreviewGroup, useImageSrc, usePreviewGroup } from "../ImagePreview";
 import { cn } from "@/lib/utils";
@@ -34,8 +34,8 @@ export function useAttachments({
   useEffect(
     () =>
       addDropTarget({
-        // Dropping anywhere on the pane attaches to that pane's input
-        el: () => boxRef.current?.closest<HTMLElement>("[data-pane-index]") ?? boxRef.current,
+        // Dropping anywhere in this composer's drop scope attaches to its input
+        el: () => dropScopeOf(boxRef.current),
         onOver: setOver,
         onDrop: (paths) => setItems((a) => [...a, ...paths.map(fromPath)]),
       }),

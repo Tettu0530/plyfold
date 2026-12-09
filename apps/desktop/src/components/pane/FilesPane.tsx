@@ -39,6 +39,12 @@ const FOCUS_DEBOUNCE_MS = 50;
 
 export const isMarkdownPath = (path: string) => MARKDOWN.test(path);
 
+/** Split a path (relative to `base` when inside it) into its file name and parent directory so narrow columns keep the file name readable */
+export function splitDisplayPath(path: string, base: string | null): { name: string; dir: string } {
+  const rel = relative(path, base);
+  return { name: fileNameOf(rel), dir: parentDirOf(rel) ?? "" };
+}
+
 /** Identical file snapshot — returning the previous state avoids re-rendering and preserves scroll/selection */
 export const sameTextFile = (a: TextFile | null, b: TextFile) => a !== null && a.text === b.text && a.size === b.size && a.truncated === b.truncated;
 
@@ -293,7 +299,7 @@ export function FilePane({ index, id }: { index: number; id: string }) {
   );
 }
 
-function FileList({
+export function FileList({
   files,
   base,
   sel,
@@ -320,27 +326,33 @@ function FileList({
       }}
       className="flex flex-col gap-0.5 px-2 pb-2 outline-none"
     >
-      {files.map((f) => (
-        <button
-          key={f.path}
-          type="button"
-          role="option"
-          aria-selected={f.path === sel}
-          title={f.path}
-          onClick={() => onPick(f)}
-          className={cn("flex h-7 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent", f.path === sel && "bg-muted")}
-        >
-          {f.edited ? (
-            <Pencil className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileEdited")} />
-          ) : IMAGE.test(f.path) ? (
-            <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
-          ) : (
-            <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
-          )}
-          <span className="min-w-0 grow truncate font-mono text-xs">{relative(f.path, base)}</span>
-          {f.count > 1 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{f.count}</span>}
-        </button>
-      ))}
+      {files.map((f) => {
+        const { name, dir } = splitDisplayPath(f.path, base);
+        return (
+          <button
+            key={f.path}
+            type="button"
+            role="option"
+            aria-selected={f.path === sel}
+            title={f.path}
+            onClick={() => onPick(f)}
+            className={cn("flex h-7 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent", f.path === sel && "bg-muted")}
+          >
+            {f.edited ? (
+              <Pencil className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileEdited")} />
+            ) : IMAGE.test(f.path) ? (
+              <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
+            ) : (
+              <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
+            )}
+            <span className="flex min-w-0 grow items-baseline gap-1.5 font-mono text-xs">
+              <span className="max-w-full shrink-0 truncate">{name}</span>
+              {dir && <span className="min-w-0 truncate text-muted-foreground">{dir}</span>}
+            </span>
+            {f.count > 1 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{f.count}</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -407,6 +419,7 @@ export function FileView({
     setRaw(line != null);
   }, [path, line, navSeq]);
   const act = (p: Promise<unknown>) => void p.catch((e) => setError(String(e)));
+  const { name, dir } = splitDisplayPath(path, base);
   return (
     <div className="flex min-h-0 min-w-0 grow flex-col">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
@@ -420,9 +433,12 @@ export function FileView({
             {t("diff.backToFiles")}
           </button>
         )}
-        <span className={cn("min-w-0 truncate font-mono text-xs", !onBack && "pl-2")} title={path}>
-          {relative(path, base)}
-          {line != null && <span className="text-muted-foreground">:{endLine && endLine > line ? `${line}–${endLine}` : line}</span>}
+        <span className={cn("flex min-w-0 items-baseline gap-1.5 font-mono text-xs", !onBack && "pl-2")} title={path}>
+          <span className="max-w-full shrink-0 truncate">
+            {name}
+            {line != null && <span className="text-muted-foreground">:{endLine && endLine > line ? `${line}–${endLine}` : line}</span>}
+          </span>
+          {dir && <span className="min-w-0 truncate text-muted-foreground">{dir}</span>}
         </span>
         <span className="grow" />
         {count > 1 && onStep && (

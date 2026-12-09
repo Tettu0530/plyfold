@@ -19,6 +19,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { useT, LANGS, type Lang, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
+import { isMac, isWindows } from "@/lib/platform";
 import type { AppInfo, AppSettings, EditorChoice, SettingsView as Paths } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DEFAULT_QUOTA_SUMMARY_COUNT, QUOTA_SUMMARY_COUNTS } from "@/state/quotaSummary";
@@ -35,13 +36,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SCALES } from "@/lib/scale";
 import { PlyfoldMark } from "./Logo";
 
-// The label for auto is resolved at render time (the language can change)
+// The labels for auto and the OS file manager are resolved at render time (the language can change)
 const EDITORS: { value: EditorChoice; label: string | null }[] = [
   { value: "auto", label: null },
   { value: "zed", label: "Zed" },
   { value: "cursor", label: "Cursor" },
   { value: "code", label: "VS Code" },
-  { value: "finder", label: "Finder" },
+  { value: "finder", label: null },
 ];
 const STALL = [60, 120, 300, 600];
 
@@ -345,14 +346,21 @@ export function SettingsView() {
               </Section>
 
               <Section id="keyboard" title={t("settings.sectionKeyboard")}>
-                <Row label={t("settings.sendKey")} detail={settings.send_key === "cmd_enter" ? t("settings.sendCmdEnter") : t("settings.sendEnter")}>
+                <Row
+                  label={t("settings.sendKey")}
+                  detail={settings.send_key === "cmd_enter" ? t("settings.sendCmdEnter", { mod: isMac ? "⌘" : "Ctrl+" }) : t("settings.sendEnter")}
+                >
                   <Segmented<"enter" | "cmd_enter">
                     label={t("settings.sendKey")}
                     value={settings.send_key ?? "enter"}
                     onChange={(v) => change({ send_key: v })}
                     options={[
                       { value: "enter", aria: "Enter", label: <Keys keys={["enter"]} className="px-2" /> },
-                      { value: "cmd_enter", aria: t("settings.cmdEnterAria"), label: <Keys keys={["cmd", "enter"]} className="px-2" /> },
+                      {
+                        value: "cmd_enter",
+                        aria: t("settings.cmdEnterAria", { mod: isMac ? "Command" : "Ctrl" }),
+                        label: <Keys keys={["cmd", "enter"]} className="px-2" />,
+                      },
                     ]}
                   />
                 </Row>
@@ -378,7 +386,15 @@ export function SettingsView() {
                     label={t("settings.editor")}
                     value={settings.editor}
                     onChange={(editor) => change({ editor })}
-                    options={EDITORS.map((e) => ({ value: e.value, label: <span className="px-1.5">{e.label ?? t("settings.auto")}</span> }))}
+                    options={EDITORS.map((e) => ({
+                      value: e.value,
+                      label: (
+                        <span className="px-1.5">
+                          {e.label ??
+                            (e.value === "finder" ? (isMac ? "Finder" : isWindows ? "Explorer" : t("settings.editorFileManager")) : t("settings.auto"))}
+                        </span>
+                      ),
+                    }))}
                   />
                 </Row>
                 <Row
@@ -442,6 +458,7 @@ function Row({ label, detail, htmlFor, children }: { label: string; detail?: Rea
 
 function PathRow({ label, path, onReveal }: { label: string; path?: string; onReveal: () => void }) {
   const t = useT();
+  const revealLabel = t(isMac ? "pane.revealMac" : isWindows ? "pane.revealWindows" : "pane.revealLinux");
   return (
     <div className="flex items-center gap-4">
       <div className="flex min-w-0 grow flex-col gap-1">
@@ -452,7 +469,7 @@ function PathRow({ label, path, onReveal }: { label: string; path?: string; onRe
       </div>
       <button type="button" onClick={onReveal} className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent">
         <FolderOpen className="size-3.5" aria-hidden />
-        {t("settings.revealInFinder")}
+        {revealLabel}
       </button>
     </div>
   );
