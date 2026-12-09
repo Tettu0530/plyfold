@@ -3357,6 +3357,14 @@ impl Engine {
         Ok(plyfold_worktree::remote::info(&dir, base.as_deref())?)
     }
 
+    /// Read the checkout that the session was opened from, without changing its workspace.
+    pub fn git_original_info(&self, id: &str) -> Result<plyfold_worktree::remote::GitInfo, CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        let dir = rec.repo_path.as_deref().filter(|_| !rec.chat && rec.side_of.is_none()).map(Path::new).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        let base = plyfold_worktree::remote::remote_default(dir);
+        Ok(plyfold_worktree::remote::info(dir, base.as_deref())?)
+    }
+
     pub fn git_fetch(&self, id: &str) -> Result<(), CoreError> {
         let (dir, _) = self.git_dir(id)?;
         Ok(plyfold_worktree::remote::fetch(&dir)?)

@@ -42,7 +42,8 @@ const ArtifactPane = lazy(() => import("./ArtifactPane").then((m) => ({ default:
 const ComparePane = lazy(() => import("./ComparePane").then((m) => ({ default: m.ComparePane })));
 const FilePane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilePane })));
 const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
-const GitPane = lazy(() => import("./GitPane").then((m) => ({ default: m.GitPane })));
+const DiffPane = lazy(() => import("./GitPane").then((m) => ({ default: m.DiffPane })));
+const GitWorkspacePane = lazy(() => import("./GitWorkspacePane").then((m) => ({ default: m.GitWorkspacePane })));
 const PreviewPane = lazy(() => import("./PreviewPane").then((m) => ({ default: m.PreviewPane })));
 
 const EMPTY_COMMANDS: SlashCommand[] = [];
@@ -108,10 +109,17 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
       </Suspense>
     );
   }
-  if (isGit(id) || isDiff(id)) {
+  if (isGit(id)) {
     return (
       <Suspense fallback={null}>
-        <GitPane index={index} id={id} />
+        <GitWorkspacePane key={id} index={index} id={id} active={active} />
+      </Suspense>
+    );
+  }
+  if (isDiff(id)) {
+    return (
+      <Suspense fallback={null}>
+        <DiffPane index={index} id={id} />
       </Suspense>
     );
   }

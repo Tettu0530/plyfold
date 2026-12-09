@@ -1284,8 +1284,8 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
-async fn git_info(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::remote::GitInfo> {
-    blocking(&state, move |e| e.git_info(&id)).await
+async fn git_info(state: State<'_, AppState>, id: String, original: Option<bool>) -> CmdResult<plyfold_worktree::remote::GitInfo> {
+    blocking(&state, move |e| if original == Some(true) { e.git_original_info(&id) } else { e.git_info(&id) }).await
 }
 
 #[tauri::command]
