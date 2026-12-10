@@ -4,6 +4,28 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-09
+
+### Added
+
+- Keep each comparison candidate's verification results and review revision in the database, so comparison evidence survives restarts. Checks and reviews are marked stale when the candidate changes.
+- Comment on line ranges in the diff pane and send the comments to the agent as one review request.
+- Open Git in its own overview pane (branch, upstream, pull request, commit, push, pull, discard and history) that can read the session worktree or the original checkout. The diff pane now holds only the file list and the diff viewer, and shows which range it compares.
+- Authenticate HTTP / SSE MCP servers with a bearer token or custom headers, and set environment variables for stdio MCP servers. Secret values are stored in the OS keychain, and logged ACP frames mask them.
+- Remember each session's model and effort across reopening and restarting.
+
+### Changed
+
+- Write high-frequency session events to SQLite in batches, read the macOS Keychain natively, and run profile commands off the UI thread.
+- Window large diffs, file trees, commit histories, review diffs and tool output, compute line diffs with the Myers algorithm, and release the transcripts of inactive sessions from memory.
+- Show a touched file's name first, with its directory beside it.
+- Use platform-neutral wording for settings, credentials and the file manager in all languages.
+
+### Fixed
+
+- Attach dropped files to the session under the pointer, accounting for window scale and UI zoom.
+- Stop file mention and directory completion from flickering or accepting stale results.
+
 ## [0.16.0] - 2026-12-08
 
 ### Added
@@ -566,6 +588,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.17.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.16.0
 [0.15.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.15.1
 [0.15.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.15.0
