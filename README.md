@@ -47,6 +47,14 @@ Plyfold does not implement its own agent loop. It is an ACP client: the agent CL
 - Sessions can be reopened later. If the agent supports `session/load`, the conversation context comes back too
 - Every ACP message is written to an event log, with secrets redacted
 
+Comparing candidates: run the same task with several agents in separate worktrees, then see each one's time, tokens, cost and test results side by side, read the diffs, and merge the one you pick.
+
+![Comparing two candidates: a summary of what they share and where they differ, a verdict, verification commands with their results, and each candidate's time, tokens, cost and changes, next to a diff](docs/assets/compare-candidates.png)
+
+Side chat asks about a session in a read-only fork beside it while the session keeps working.
+
+![A session running tests with a side chat open beside it, answering a question about the main conversation](docs/assets/side-chat.png)
+
 ## Supported agents
 
 These are built in. Plyfold starts each one as an ACP server over stdio.
@@ -72,6 +80,8 @@ You can override these definitions or add other ACP agents in `config.toml` unde
 ## Open Artifact
 
 [Open Artifact](https://openartifact.net/) is included in the desktop app. Ask an agent that supports stdio MCP to create an artifact, such as a slide deck or a whiteboard. Open **Artifacts** in the top-right toolbar to browse and edit your creations, or click an artifact link in chat to open its editor in a pane.
+
+![A slide deck artifact open in the Artifacts pane next to the session that made it](docs/assets/open-artifact.png)
 
 Plyfold keeps artifact files in a separate local workspace for each session, so closing a session or cleaning up its Git worktree leaves the artifacts available in the library. For source builds, the Tauri dev and build commands prepare the bundled runtime automatically.
 
