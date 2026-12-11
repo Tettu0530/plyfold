@@ -10,7 +10,7 @@ Plyfold is a desktop app for running coding agents side by side and comparing wh
 
 Plyfold does not implement its own agent loop. The agent CLI does the model calls, tool use and file edits. Plyfold launches it, shows what it does, answers its permission requests and handles the git side.
 
-![Three sessions in a split layout: one is running cargo test and showing an inline diff, one has just written a CHANGELOG entry, and one is waiting for permission to run a benchmark](docs/assets/screenshot.png)
+![Two sessions side by side working on the same prompt: Claude Code and Codex each follow their own plan and run their tests in separate worktrees](docs/assets/parallel-coding.png)
 
 ## Why
 
@@ -64,8 +64,6 @@ Turn on Compare on the new session screen and pick 2 to 4 profiles. Each gets th
 - MCP servers shared by every profile or set per profile, with tokens and headers kept in the OS credential store
 
 See [docs/agents.md](docs/agents.md) for the details.
-
-![The new session screen with three profiles and their usage over the last 30 days](docs/assets/new-session.png)
 
 ### Built-in tools
 

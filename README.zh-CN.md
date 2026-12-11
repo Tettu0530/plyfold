@@ -12,7 +12,7 @@ Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编
 
 > 本文档译自英文版 [README.md](README.md)。如有出入，以英文版为准。
 
-![分屏显示的三个会话：一个正在运行 cargo test 并显示内联差异，一个刚写完 CHANGELOG 条目，一个正在等待运行基准测试的授权](docs/assets/screenshot.png)
+![并排显示两个接收相同指令的会话：Claude Code 和 Codex 各自按照自己的计划，在不同的 worktree 中运行测试](docs/assets/parallel-coding.png)
 
 ## 为什么选择 Plyfold
 
@@ -66,8 +66,6 @@ Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编
 - MCP 服务器可以在所有配置文件间共享，也可以按配置文件单独设置。令牌和请求头保存在系统的凭据存储中
 
 详情请参阅 [docs/agents.md](docs/agents.md)（英文）。
-
-![新建会话界面：列出三个配置文件及其最近 30 天的使用情况](docs/assets/new-session.png)
 
 ### 内置工具
 
