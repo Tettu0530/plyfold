@@ -9,3 +9,8 @@
 /apps/desktop/src-tauri/resources/artifact/cli
 /apps/desktop/src-tauri/resources/artifact/node
 /.local
+
+# Local agent skills installed with `npx skills add`
+/.claude/skills/yomiyasu
+/skills-lock.json
+/.yomiyasu
