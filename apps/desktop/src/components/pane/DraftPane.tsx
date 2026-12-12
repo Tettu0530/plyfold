@@ -2,13 +2,15 @@ import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlu
 import { PLAIN_TEXT } from "@/lib/fields";
 import { canList } from "@/lib/agents";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { money, repoName, tokens } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { COMPARE_MAX, modeIds, useIsGitFolder, useStore } from "@/state/store";
+import { COMPARE_MAX, isListed, modeIds, useIsGitFolder, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "../icons";
-import { ControlRow } from "./Composer";
+import { CommandLayer, ControlRow } from "./Composer";
+import { Transcript } from "./Transcript";
 import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, removeMention, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
@@ -19,6 +21,7 @@ import type { Category, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { api } from "@/lib/api";
 import type { CliSession } from "@/lib/types";
 import { isImeKey, isSendKey } from "@/lib/keys";
+import { addressRange, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT, type MessageKey } from "@/i18n";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
@@ -121,11 +124,22 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   // Shown for a moment after a prompt went into the queue
   const [queued, setQueued] = useState(false);
   const [text, setText] = useState(draft?.retryInput?.text ?? "");
+  // The session a first message is addressed to ("@name" at the start of the text); the rest of the text is what is sent
+  const [recipient, setRecipient] = useState<SessionRecipient | null>(draft?.retryInput?.recipient ?? null);
+  const range = recipient ? addressRange(text, recipient.address) : null;
+  const updateText = (value: string) => {
+    setText(value);
+    if (recipient && !addressRange(value, recipient.address)) setRecipient(null);
+  };
   // A chip added with @ and its "@path" in the text are kept together: removing either removes the other
   const att = useAttachments({
     scope: id,
     initialItems: draft?.retryInput?.attachments,
-    onMentionRemoved: (path) => setText((cur) => removeMention(cur, path)),
+    onMentionRemoved: (path) =>
+      setText((cur) => {
+        const address = recipient ? addressRange(cur, recipient.address) : null;
+        return address ? cur.slice(0, address.end) + removeMention(cur.slice(address.end), path) : removeMention(cur, path);
+      }),
   });
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const textRef = useAutoGrow(text);
@@ -140,21 +154,34 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   }, [insert?.n]);
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
-  // @-mentions search the repository the session will start in
+  const [startKind, setStartKind] = useState<"conversation" | "coding" | "parallel" | "continue">(draft?.chat ? "conversation" : "coding");
+  const recipients = useStore(
+    useShallow((s) =>
+      Object.values(s.sessions)
+        .filter(isListed)
+        .map((view) => view.record),
+    ),
+  );
+  // @-mentions search the repository the session will start in, and (for a conversation or coding session) the sessions
+  // that can receive a message
   const mention = useMention({
     root: draft?.repo ?? null,
     text,
-    setText,
+    setText: updateText,
     textRef,
-    onPick: (h) => att.addMention(h.abs, h.path),
+    sessions: startKind === "conversation" || startKind === "coding" ? recipients : undefined,
+    onPick: (h, leading) => {
+      if (leading) setRecipient(null);
+      att.addMention(h.abs, h.path);
+    },
+    onPickSession: (session, address) => setRecipient({ id: session.id, address }),
   });
   useEffect(() => {
-    att.syncMentions(text);
+    att.syncMentions(range ? text.slice(range.end) : text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text]);
+  }, [text, range?.end]);
   const [repoOpen, setRepoOpen] = useState(false);
   const [continueOpen, setContinueOpen] = useState(false);
-  const [startKind, setStartKind] = useState<"conversation" | "coding" | "parallel" | "continue">(draft?.chat ? "conversation" : "coding");
   const isGit = useIsGitFolder(draft?.repo);
   // A folder that is not a git repository has no worktree to work in, and nothing to compare runs in
   useEffect(() => {
@@ -229,7 +256,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const modes = info ? (info.config.find((o) => o.category === "mode")?.choices.map((c) => c.value) ?? info.modes.map((m) => m.value)) : [];
   const mode = info ? (info.config.find((o) => o.category === "mode")?.current ?? info.current_mode) : null;
   const continueMode = startKind === "continue";
-  const canStart = !draft.busy && (activePicks ? activePicks.length >= 2 : !!draft.profile) && (!continueMode || canList(current?.agent));
+  const canStart =
+    !draft.busy &&
+    (activePicks ? activePicks.length >= 2 : !!draft.profile) &&
+    (!continueMode || canList(current?.agent)) &&
+    (!range || !!text.slice(range.end).trim() || att.items.length > 0);
   const focusRow = (name: string) => requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-profile="${CSS.escape(name)}"]`)?.focus());
   // Move the choice up or down the list (when comparing, only the focus moves: a click adds or removes)
   const step = (delta: 1 | -1) => {
@@ -246,8 +277,24 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   };
   const send = () => {
     if (!canStart || continueMode) return;
-    void (activePicks ? startCompare(id, text, att.items) : startDraft(id, text, att.items));
+    void (activePicks ? startCompare(id, text, att.items) : startDraft(id, text, att.items, range && recipient ? recipient : undefined));
   };
+
+  // While the session starts, the first prompt and "Starting" take the place of the draft
+  if (draft.busy) {
+    return (
+      <section data-drop-scope aria-label={t("draft.paneLabel", { n: index + 1 })} onMouseDown={() => focusPane(index)} className="flex min-w-0 flex-col">
+        <Transcript
+          items={[]}
+          info={null}
+          streaming={false}
+          startup={continueMode ? "reopening" : "starting"}
+          startingPrompt={draft.startingPrompt}
+          commands={cached?.commands}
+        />
+      </section>
+    );
+  }
 
   return (
     <section data-drop-scope aria-label={t("draft.paneLabel", { n: index + 1 })} onMouseDown={() => focusPane(index)} className="flex min-w-0 flex-col">
@@ -326,6 +373,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                   value={startKind}
                   onValueChange={(value) => {
                     const next = value as typeof startKind;
+                    // A message to another session has no parallel or continue form
+                    if (range && (next === "parallel" || next === "continue")) {
+                      setText(text.slice(range.end).trimStart());
+                      setRecipient(null);
+                    }
                     setStartKind(next);
                     updateDraft(id, {
                       chat: next === "conversation",
@@ -434,51 +486,59 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
               <MentionMenu m={mention} boxRef={att.boxRef} />
               <SlashMenu m={slash} boxRef={att.boxRef} />
               <AttachBox att={att}>
-                <textarea
-                  ref={textRef}
-                  aria-label={t("draft.firstPrompt")}
-                  rows={1}
-                  wrap="soft"
-                  autoFocus
-                  value={text}
-                  placeholder={
-                    startKind === "conversation" ? t("draft.chatPlaceholder") : continueMode ? t("draft.chooseSession") : t("draft.firstPromptPlaceholder")
-                  }
-                  onChange={(e) => {
-                    setText(e.target.value);
-                    mention.syncCaret();
-                    slash.syncCaret();
-                  }}
-                  onSelect={() => {
-                    mention.syncCaret();
-                    slash.syncCaret();
-                  }}
-                  onKeyDown={(e) => {
-                    if (mention.onKeyDown(e) || slash.onKeyDown(e)) return;
-                    if (isSendKey(e, sendKey)) {
-                      e.preventDefault();
-                      send();
-                    } else if (e.key === "Tab" && e.shiftKey && startKind === "conversation") {
-                      e.preventDefault();
-                      updateDraft(id, { approvalMode: (draft.approvalMode ?? "ask") === "ask" ? "auto" : "ask" });
-                    } else if (e.key === "Tab" && e.shiftKey && modes.length > 0) {
-                      e.preventDefault();
-                      const i = mode ? modes.indexOf(mode) : -1;
-                      choose("mode", modes[(i + 1) % modes.length]);
+                <div className="relative flex min-h-0 min-w-0 grow">
+                  {range && <CommandLayer text={text} head={0} ghost={null} textRef={textRef} recipient={range} />}
+                  <textarea
+                    ref={textRef}
+                    aria-label={t("draft.firstPrompt")}
+                    rows={1}
+                    wrap="soft"
+                    autoFocus
+                    value={text}
+                    placeholder={
+                      startKind === "conversation" ? t("draft.chatPlaceholder") : continueMode ? t("draft.chooseSession") : t("draft.firstPromptPlaceholder")
                     }
-                  }}
-                  className={cn(
-                    "min-h-0 min-w-0 grow resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-muted-foreground",
-                    COMPOSER_TEXT_METRICS,
-                    COMPOSER_TEXT_WRAP,
-                  )}
-                />
+                    onChange={(e) => {
+                      updateText(e.target.value);
+                      mention.syncCaret();
+                      slash.syncCaret();
+                    }}
+                    onSelect={() => {
+                      mention.syncCaret();
+                      slash.syncCaret();
+                    }}
+                    onKeyDown={(e) => {
+                      if (mention.onKeyDown(e) || slash.onKeyDown(e)) return;
+                      if (isSendKey(e, sendKey)) {
+                        e.preventDefault();
+                        send();
+                      } else if (e.key === "Tab" && e.shiftKey && startKind === "conversation") {
+                        e.preventDefault();
+                        updateDraft(id, { approvalMode: (draft.approvalMode ?? "ask") === "ask" ? "auto" : "ask" });
+                      } else if (e.key === "Tab" && e.shiftKey && modes.length > 0) {
+                        e.preventDefault();
+                        const i = mode ? modes.indexOf(mode) : -1;
+                        choose("mode", modes[(i + 1) % modes.length]);
+                      }
+                    }}
+                    onScroll={(e) => {
+                      const layer = e.currentTarget.previousElementSibling;
+                      if (layer) layer.scrollTop = e.currentTarget.scrollTop;
+                    }}
+                    className={cn(
+                      "relative min-h-0 w-full min-w-0 grow resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-muted-foreground",
+                      COMPOSER_TEXT_METRICS,
+                      COMPOSER_TEXT_WRAP,
+                      range && "text-transparent caret-foreground",
+                    )}
+                  />
+                </div>
                 {!draft.chat && !activePicks && !continueMode && (
                   <button
                     type="button"
                     aria-label={t("draft.queue")}
                     title={t("draft.queueHint", { count: waiting })}
-                    disabled={!canStart || !text.trim()}
+                    disabled={!canStart || !text.trim() || !!range}
                     onClick={() =>
                       void queueTask(id, text).then(() => {
                         setText("");

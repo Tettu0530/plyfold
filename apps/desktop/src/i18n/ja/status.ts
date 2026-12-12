@@ -1,6 +1,7 @@
 // icons.tsx (session states, mode names, agent names)
 export const status = {
   starting: "起動中",
+  reopening: "再開中",
   working: "実行中",
   answering: "回答中",
   awaitingPermission: "確認待ち",

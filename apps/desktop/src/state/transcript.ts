@@ -1244,22 +1244,23 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
   }
 }
 
-function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPreview[], at: number | null, replay = false): Transcript {
+/** The log item for a user prompt (a message from another session becomes a received message) */
+export function promptItem(prompt: string, attachments: AttachmentPreview[], at: number | null): TranscriptItem {
   const message = mailboxPrompt(prompt);
   if (message && message.kind !== "handoff") {
-    return {
-      ...t,
-      items: appendItem(t.items, { kind: "session_received", sender: message.peer, reply: message.kind === "reply", text: message.text, at }, replay),
-    };
+    return { kind: "session_received", sender: message.peer, reply: message.kind === "reply", text: message.text, at };
   }
-  const item: TranscriptItem = {
+  return {
     kind: "user",
     text: message?.text ?? prompt,
     ...(message ? { recipient: message.peer } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(at ? { at } : {}),
   };
-  return { ...t, items: appendItem(t.items, item, replay) };
+}
+
+function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPreview[], at: number | null, replay = false): Transcript {
+  return { ...t, items: appendItem(t.items, promptItem(prompt, attachments, at), replay) };
 }
 
 function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean): Transcript {

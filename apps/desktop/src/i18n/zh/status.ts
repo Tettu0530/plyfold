@@ -3,6 +3,7 @@ import type { status as source } from "../ja/status";
 
 export const status: Record<keyof typeof source, string> = {
   starting: "启动中",
+  reopening: "正在重新打开",
   working: "运行中",
   answering: "回答中",
   awaitingPermission: "等待授权",

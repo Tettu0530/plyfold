@@ -926,10 +926,12 @@ const Segment = memo(
 );
 
 export function Transcript({
-  items,
+  items: savedItems,
   info,
   streaming,
   busy = streaming,
+  startup,
+  startingPrompt,
   onResend,
   onQuote,
   onSendBack,
@@ -941,6 +943,10 @@ export function Transcript({
   items: TranscriptItem[];
   info: SessionInfo | null;
   streaming: boolean;
+  /** The agent is starting (or a stopped session is reopening): shows "Starting" in place of the working line */
+  startup?: "starting" | "reopening";
+  /** The first prompt, shown at the end of the log while the agent starts, before the engine has recorded it */
+  startingPrompt?: TranscriptItem;
   /** Mid-turn (including waiting on a permission prompt). Can't resend mid-turn */
   busy?: boolean;
   /** Send the user's own message (possibly edited) as a new turn */
@@ -959,6 +965,7 @@ export function Transcript({
   sessionId?: string;
 }) {
   const tr = useT();
+  const items = useMemo(() => (startingPrompt ? [...savedItems, startingPrompt] : savedItems), [savedItems, startingPrompt]);
   // The user message being edited (index in items)
   const [editing, setEditing] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -1018,7 +1025,7 @@ export function Transcript({
     if (finding) return;
     if (atBottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
     else setUnseen(true);
-  }, [items.length, last, lastConversationItem, finding, busy, streaming]);
+  }, [items.length, last, lastConversationItem, finding, busy, streaming, startup]);
   useLayoutEffect(() => {
     if (!root || finding || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -1086,7 +1093,7 @@ export function Transcript({
       return show ? start : null;
     });
   }, [segments]);
-  const work = streaming ? workingLabel(items) : null;
+  const work = startup ? (startup === "reopening" ? "status.reopening" : "status.starting") : streaming ? workingLabel(items) : null;
   const thinking = work === "message.thinking";
   // The callbacks come from the parent as new closures on every render; the segments see steady ones
   const handlers = useRef({ onResend, onQuote, onSendBack });
@@ -1168,7 +1175,7 @@ export function Transcript({
         onScroll={onScroll}
         className={cn("flex min-h-0 grow flex-col gap-3 overflow-y-auto pt-4 pb-2", compact ? "px-3" : "px-[max(1.25rem,calc((100%_-_52rem)/2))]")}
       >
-        {items.length === 0 && <p className="m-auto text-xs text-muted-foreground">{tr("transcript.empty")}</p>}
+        {items.length === 0 && !startup && <p className="m-auto text-xs text-muted-foreground">{tr("transcript.empty")}</p>}
         <LazyContext.Provider value={lazy}>
           {segments.map((segment, s) => {
             const isLast = s === segments.length - 1;
@@ -1208,7 +1215,7 @@ export function Transcript({
         {work && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Working label={tr(work)} />
-            {(info?.live || thinking) && (
+            {!startup && (info?.live || thinking) && (
               <TurnStatsRow
                 showMissingRate={thinking}
                 startedAt={info?.live?.started_at_ms}

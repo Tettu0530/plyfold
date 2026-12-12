@@ -12,6 +12,7 @@ import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
+import { addressRange, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { SlashCommand } from "@/lib/types";
 import type {
@@ -47,6 +48,7 @@ import {
   INTERRUPTED,
   interruptSubagentCalls,
   isBackgroundTaskOutcome,
+  promptItem,
   reconcilePendingForms,
   recordFormRequested,
   recordFormResolved,
@@ -54,6 +56,7 @@ import {
   syncParentSubagentCard,
   type PendingPermission,
   type Transcript,
+  type TranscriptItem,
   updateShell,
 } from "./transcript";
 
@@ -103,6 +106,10 @@ export interface SessionView {
   historyLoaded: boolean;
   lastError: string | null;
   sendingFirstPrompt?: boolean;
+  /** The first prompt, shown while the agent starts, until the engine has recorded it */
+  startingPrompt?: TranscriptItem;
+  /** A stopped session is being reopened to take a prompt */
+  reopening?: boolean;
   /** model / effort / mode chosen while the agent wasn't running (applied right after the next start) */
   pending: Partial<Record<Category, string>>;
   /** Slash commands from the session's log (used while the agent isn't running) */
@@ -124,7 +131,9 @@ export interface Draft {
   compare?: string[] | null;
   /** Comparing: the model / effort / mode chosen for each profile (applied to that profile's session right after start) */
   compareChoices?: Record<string, Partial<Record<Category, string>>>;
-  retryInput?: { text: string; attachments: Attached[] };
+  retryInput?: { text: string; attachments: Attached[]; recipient?: SessionRecipient };
+  /** The first prompt, shown in place of the draft while the session starts */
+  startingPrompt?: TranscriptItem;
   busy: boolean;
   error: string | null;
 }
@@ -833,7 +842,7 @@ interface State extends PaneTabs {
   loadUsage: () => Promise<void>;
   updateDraft: (id: string, patch: Partial<Draft>) => void;
   /** Start a draft as a real session (swapped in place in the same pane) */
-  startDraft: (id: string, prompt: string, attachments?: Attached[]) => Promise<void>;
+  startDraft: (id: string, prompt: string, attachments?: Attached[], recipient?: SessionRecipient) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen */
   openDiff: (id: string, scope?: "working" | "session" | "git") => void;
@@ -1039,7 +1048,7 @@ async function applyStartingChoices(record: SessionRecord, choices: Partial<Reco
   return null;
 }
 
-async function sendStartingPrompt(id: string, text: string, attachments: Attached[], choiceError: string | null) {
+async function sendStartingPrompt(id: string, text: string, attachments: Attached[], choiceError: string | null, ownTurn?: boolean) {
   const store = useStore.getState();
   const hasPrompt = !!text.trim() || attachments.length > 0;
   if (!choiceError) {
@@ -1049,25 +1058,32 @@ async function sendStartingPrompt(id: string, text: string, attachments: Attache
   // Keep the live session and its unsent input so the user can correct the choice.
   useStore.setState((s) => {
     const view = s.sessions[id];
-    return view ? { sessions: { ...s.sessions, [id]: { ...view, transcript: addNotice(view.transcript, choiceError, "warning") } } } : s;
+    return view
+      ? { sessions: { ...s.sessions, [id]: { ...view, startingPrompt: undefined, transcript: addNotice(view.transcript, choiceError, "warning") } } }
+      : s;
   });
-  if (hasPrompt) store.enqueue(id, text, attachments);
+  if (hasPrompt) store.enqueue(id, text, attachments, ownTurn);
 }
 
 async function reopenWithChoices(id: string) {
-  await api.reopenSession(id);
-  const s = useStore.getState();
-  const view = s.sessions[id];
-  const pending = view?.pending ?? {};
-  const savedModel = view?.record.model ?? undefined;
-  const savedEffort = view?.record.effort ?? s.effort.sessions[id];
-  const choices: Partial<Record<Category, string>> = {
-    ...(savedModel ? { model: savedModel } : {}),
-    ...(savedEffort !== undefined && savedEffort !== null ? { thought_level: savedEffort } : {}),
-    ...pending,
-  };
-  await applyChoices(id, choices);
-  useStore.setState((state) => (state.sessions[id] ? { sessions: { ...state.sessions, [id]: { ...state.sessions[id], pending: {} } } } : state));
+  useStore.setState((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], reopening: true } } } : s));
+  try {
+    await api.reopenSession(id);
+    const s = useStore.getState();
+    const view = s.sessions[id];
+    const pending = view?.pending ?? {};
+    const savedModel = view?.record.model ?? undefined;
+    const savedEffort = view?.record.effort ?? s.effort.sessions[id];
+    const choices: Partial<Record<Category, string>> = {
+      ...(savedModel ? { model: savedModel } : {}),
+      ...(savedEffort !== undefined && savedEffort !== null ? { thought_level: savedEffort } : {}),
+      ...pending,
+    };
+    await applyChoices(id, choices);
+    useStore.setState((state) => (state.sessions[id] ? { sessions: { ...state.sessions, [id]: { ...state.sessions[id], pending: {} } } } : state));
+  } finally {
+    useStore.setState((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], reopening: false } } } : s));
+  }
 }
 
 /** Right after start, apply the preselected model / effort / mode (skipped if unchanged) */
@@ -1658,7 +1674,15 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const d = drafts[id];
       const picks = d?.compare ?? [];
       if (!d || d.busy || d.chat || picks.length < 2) return;
-      get().updateDraft(id, { busy: true, error: null });
+      const startingPrompt =
+        prompt.trim() || attachments.length
+          ? promptItem(
+              prompt,
+              attachments.map((file) => file.preview),
+              Date.now(),
+            )
+          : undefined;
+      get().updateDraft(id, { busy: true, error: null, startingPrompt });
       try {
         try {
           localStorage.setItem(LAST_REPO_KEY, d.repo);
@@ -1674,7 +1698,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const place = (rec: SessionRecord) => {
           set((s) => {
             const sessions = { ...s.sessions };
-            sessions[rec.id] = sessions[rec.id] ? { ...sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true };
+            const view = sessions[rec.id] ?? { ...newView(rec), historyLoaded: true };
+            sessions[rec.id] = { ...view, record: rec, startingPrompt };
             if (placed.length > 0) return { sessions };
             const drafts = { ...s.drafts };
             delete drafts[id];
@@ -1694,7 +1719,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             place(rec);
             // The profile's own model, effort and mode go in before the prompt does
             const choices = draftModelChoice(infoCache[profile], d.compareChoices?.[profile] ?? {});
-            const choiceError = await applyStartingChoices(rec, choices, get().settings.default_mode, infoCache[profile]);
+            const choiceError = await applyStartingChoices(rec, choices, get().settings.default_mode, infoCache[profile]).catch((error) => {
+              set((s) => {
+                const view = s.sessions[rec.id];
+                return view ? { sessions: { ...s.sessions, [rec.id]: { ...view, startingPrompt: undefined } } } : s;
+              });
+              throw error;
+            });
             void sendStartingPrompt(rec.id, prompt, attachments, choiceError);
             return rec;
           }),
@@ -1708,7 +1739,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             return v ? { sessions: { ...s.sessions, [placed[0]]: { ...v, lastError: t("store.compareStartFailed", { error: String(failed.reason) }) } } } : s;
           });
       } catch (e) {
-        get().updateDraft(id, { busy: false, error: String(e) });
+        get().updateDraft(id, { busy: false, error: String(e), startingPrompt: undefined });
       }
     },
 
@@ -1912,6 +1943,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (patch.steer_while_working) for (const id of Object.keys(get().queues)) scheduleSteering(id);
       } catch (e) {
         set({ settings: prev });
+        if (patch.language) applyLang(prev.language);
         if (patch.ui_scale) applyScale(prev.ui_scale);
         throw e;
       }
@@ -2261,17 +2293,31 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
-    startDraft: async (id, prompt, attachments = []) => {
-      const { drafts, infoCache } = get();
+    startDraft: async (id, prompt, attachments = [], recipient) => {
+      const { drafts, infoCache, sessions } = get();
       const d = drafts[id];
       if (!d?.profile || d.busy) return;
-      const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
-      // A folder that is not a git repository has no worktree to start in
-      if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
-        get().updateDraft(id, { worktree: false, compare: null, error: t("draft.notGit") });
-        return;
+      // A first message to another session: "@address text". The address is not part of what is sent
+      const range = recipient ? addressRange(prompt, recipient.address) : null;
+      const body = range ? prompt.slice(range.end).trim() : prompt;
+      if (recipient) {
+        const target = sessions[recipient.id];
+        if (!range || !target || !isListed(target)) {
+          get().updateDraft(id, { error: t("composer.sessionRecipientUnavailable") });
+          return;
+        }
+        if (!body && attachments.length === 0) return;
       }
-      get().updateDraft(id, { busy: true, error: null });
+      const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
+      const previews = attachments.map((file) => file.preview);
+      const target = recipient ? sessions[recipient.id]?.record : undefined;
+      const startingPrompt: TranscriptItem | undefined =
+        body.trim() || previews.length
+          ? target
+            ? { kind: "user", text: body, attachments: previews, at: Date.now(), recipient: { id: target.id, title: target.title } }
+            : promptItem(body, previews, Date.now())
+          : undefined;
+      get().updateDraft(id, { busy: true, error: null, startingPrompt });
       let createdId: string | undefined;
       const showSession = (record: SessionRecord) => {
         createdId = record.id;
@@ -2279,18 +2325,23 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const cur = s.sessions[record.id] ?? { ...newView(record), historyLoaded: true };
           return {
             ...replaceTab(s, id, record.id),
-            sessions: { ...s.sessions, [record.id]: { ...cur, sendingFirstPrompt: true } },
+            sessions: { ...s.sessions, [record.id]: { ...cur, sendingFirstPrompt: true, startingPrompt } },
           };
         });
       };
       try {
+        // A folder that is not a git repository has no worktree to start in
+        if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
+          get().updateDraft(id, { worktree: false, compare: null, busy: false, error: t("draft.notGit"), startingPrompt: undefined });
+          return;
+        }
         try {
           if (!d.chat) localStorage.setItem(LAST_REPO_KEY, d.repo);
           localStorage.setItem(LAST_PROFILE_KEY, d.profile);
         } catch {
           // Continue even if saving fails
         }
-        const title = prompt.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
+        const title = body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
         const rec = d.chat
           ? await api.startChat(d.profile, title, showSession)
           : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
@@ -2305,6 +2356,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (d.chat && d.approvalMode && d.approvalMode !== "ask") {
           await get().setApprovalMode(rec.id, d.approvalMode);
         }
+        const firstPrompt = recipient ? await api.prepareSessionMessage(rec.id, recipient.id, body) : body;
         set((s) => {
           const tabs = replaceTab(s, id, rec.id);
           const drafts = { ...s.drafts };
@@ -2314,7 +2366,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
           return { ...tabs, drafts, sessions };
         });
-        await sendStartingPrompt(rec.id, prompt, attachments, choiceError);
+        await sendStartingPrompt(rec.id, firstPrompt, attachments, choiceError, !!recipient);
       } catch (e) {
         const session = createdId;
         if (session) {
@@ -2324,12 +2376,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             // Preserve the draft and allow a retry if workspace setup or startup failed.
             return {
               ...replaceTab(s, session, id),
-              sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false } },
-              drafts: { ...s.drafts, [id]: { ...d, busy: false, error: String(e), retryInput: { text: prompt, attachments } } },
+              sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false, startingPrompt: undefined } },
+              drafts: { ...s.drafts, [id]: { ...d, busy: false, error: String(e), retryInput: { text: prompt, attachments, recipient } } },
             };
           });
         }
-        get().updateDraft(id, { busy: false, error: String(e) });
+        get().updateDraft(id, { busy: false, error: String(e), startingPrompt: undefined });
       } finally {
         const session = createdId;
         if (session) {
@@ -2417,15 +2469,42 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     sendPrompt: async (id, text, attachments = []) => {
-      set((s) => {
-        const v = s.sessions[id];
-        const previews = attachments.map((a) => a.preview);
-        return { sessions: { ...s.sessions, [id]: { ...v, transcript: beginTurn(v.transcript, text, previews), lastError: null } } };
-      });
+      const status = get().sessions[id]?.record.status;
+      // A stopped session shows the prompt and "Reopening" until it is running again
+      const reopening = status === "closed" || status === "error";
+      const previews = attachments.map((a) => a.preview);
+      const at = Date.now();
+      const showPrompt = () =>
+        set((s) => {
+          const v = s.sessions[id];
+          return v
+            ? {
+                sessions: {
+                  ...s.sessions,
+                  [id]: { ...v, startingPrompt: undefined, transcript: beginTurn(v.transcript, text, previews, at), lastError: null },
+                },
+              }
+            : s;
+        });
+      if (reopening) {
+        set((s) => {
+          const v = s.sessions[id];
+          return v
+            ? {
+                sessions: {
+                  ...s.sessions,
+                  [id]: { ...v, startingPrompt: promptItem(text, previews, at), transcript: { ...v.transcript, inTurn: true }, lastError: null },
+                },
+              }
+            : s;
+        });
+      } else showPrompt();
       try {
         // Reopen a stopped session and restore its selected effort before sending.
-        const status = get().sessions[id]?.record.status;
-        if (status === "closed" || status === "error") await reopenWithChoices(id);
+        if (reopening) {
+          await reopenWithChoices(id);
+          showPrompt();
+        }
         await api.prompt(
           id,
           text,
@@ -2440,7 +2519,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           return {
             sessions: {
               ...s.sessions,
-              [id]: { ...v, transcript: endTurn(v.transcript, null, null, message), lastError: message },
+              [id]: {
+                ...v,
+                startingPrompt: undefined,
+                transcript: endTurn(v.startingPrompt ? beginTurn(v.transcript, text, previews, at) : v.transcript, null, null, message),
+                lastError: message,
+              },
             },
           };
         });

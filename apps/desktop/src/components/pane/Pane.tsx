@@ -186,6 +186,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
 
   if (!view) return null;
   const r = view.record;
+  // The first prompt and a "Starting" line show while the agent starts, or while a stopped session reopens to take a prompt
+  const startup = view.reopening ? "reopening" : r.status === "starting" || view.startingPrompt ? "starting" : undefined;
 
   return (
     <section
@@ -200,7 +202,9 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             items={view.transcript.items}
             info={view.info}
             streaming={r.status === "working"}
-            busy={view.transcript.inTurn}
+            startup={startup}
+            startingPrompt={view.startingPrompt}
+            busy={view.transcript.inTurn || !!startup}
             onResend={(t, a) => void sendPrompt(id, t, a)}
             base={r.worktree_path ?? r.repo_path ?? undefined}
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
@@ -251,8 +255,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
               const choices = { ...savedChoices, ...view.pending };
               return base && Object.keys(choices).length > 0 ? withChoices(base, choices) : base;
             })()}
-            disabled={r.status === "starting" || !!view.sendingFirstPrompt}
-            busy={view.transcript.inTurn}
+            disabled={!!startup || !!view.sendingFirstPrompt}
+            busy={view.transcript.inTurn && !startup}
             placeholder={
               r.status === "closed" || r.status === "error"
                 ? t("pane.placeholderRestart")
