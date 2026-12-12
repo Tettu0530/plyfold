@@ -154,7 +154,7 @@ impl Runtime {
         if cfg!(debug_assertions) {
             roots.insert(0, Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/artifact"));
         }
-        roots.into_iter().find_map(|root| {
+        let runtime = roots.into_iter().find_map(|root| {
             let node = root.join("node").join(&native);
             let cli = root.join("cli/scripts/open-artifact.mjs");
             let launcher = root.join("mcp.mjs");
@@ -171,7 +171,10 @@ impl Runtime {
                     started: AtomicBool::new(false),
                 }),
             })
-        })
+        })?;
+        // Before anything starts: workspaces inside Open Artifact's home cannot hold new artifacts
+        plyfold_core::migrate_legacy_artifact_workspaces(data_dir);
+        Some(runtime)
     }
 
     fn env(&self) -> [(&str, String); 3] {
