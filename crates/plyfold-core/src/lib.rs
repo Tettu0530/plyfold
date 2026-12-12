@@ -1543,6 +1543,8 @@ impl Engine {
                 && !t.contains(HANDOVER_MARK_ES)
                 && !t.contains(HANDOVER_MARK_PT)
                 && !t.contains(HANDOVER_MARK_FR)
+                && !t.contains(HANDOVER_MARK_KO)
+                && !t.contains(HANDOVER_MARK_RU)
         });
         let skip = out.len().saturating_sub(HANDOVER_INSTRUCTIONS);
         out.split_off(skip)
@@ -4827,6 +4829,8 @@ const HANDOVER_MARK_ZH: &str = "写一份交接说明";
 const HANDOVER_MARK_ES: &str = "escribe una nota de traspaso";
 const HANDOVER_MARK_PT: &str = "escreva uma nota de passagem";
 const HANDOVER_MARK_FR: &str = "rédigez une note de passation";
+const HANDOVER_MARK_KO: &str = "인계 메모를 작성해 주세요";
+const HANDOVER_MARK_RU: &str = "напишите заметку для передачи";
 
 /// What the new agent is sent: the instructions so far, the old agent's note, and the diff
 fn handover_prompt(instructions: &[String], summary: Option<&str>, diff: &Diff) -> String {
