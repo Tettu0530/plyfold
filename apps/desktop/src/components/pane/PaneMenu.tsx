@@ -7,7 +7,7 @@ import { useStore } from "@/state/store";
 import { MENU_ITEM, pickByKey, Shortcut } from "../SessionMenu";
 
 /**
- * Context menu for a pane's header (or an empty pane): split right or down (R / D), even out the layout (E), close the
+ * Context menu for a pane: split right or down (R / D), even out the layout (E), close the
  * pane (W).
  */
 export function PaneMenu({ slot, children }: { slot: number; children: React.ReactNode }) {

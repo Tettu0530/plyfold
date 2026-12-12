@@ -142,11 +142,14 @@ export default function App() {
   const profilesOpen = useStore((s) => s.profilesView !== null);
   const settingsOpen = useStore((s) => s.settingsView !== null);
   const searchOpen = useStore((s) => s.searchOpen);
+  const uiScale = useStore((s) => s.settings.ui_scale ?? 100);
   const focusedRepo = useStore((s) => {
     const id = s.panes[s.focusedPane];
     return id ? (s.sessions[id]?.record.repo_path ?? null) : null;
   });
   const fullscreen = useFullscreen();
+  // The macOS window controls are drawn by the system, not the page, so the header keeps its size when the page zooms
+  const nativeTitleBar = isMac && inTauri && !fullscreen;
   // In full screen, macOS takes an Esc the page did not handle as "exit full screen". Esc closes menus, the find bar,
   // previews and the like here, so in full screen it is always marked handled: on reaching its target, after the
   // menus' own handling (which runs while it travels down) and before any handler that might stop it on the way up.
@@ -172,9 +175,10 @@ export default function App() {
             hidden); Windows has a regular title bar */}
         <header
           data-tauri-drag-region
-          className="grid h-10 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)] items-center gap-2 border-b"
+          style={nativeTitleBar ? { zoom: 100 / uiScale } : undefined}
+          className={`grid shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)] items-center gap-2 border-b ${nativeTitleBar ? "h-11" : "h-10"}`}
         >
-          <div data-tauri-drag-region className={`flex items-center gap-2 ${isMac && !fullscreen ? "pl-[84px]" : "pl-2"}`}>
+          <div data-tauri-drag-region className={`flex items-center gap-2 ${nativeTitleBar ? "pl-[84px]" : "pl-2"}`}>
             <button
               type="button"
               aria-label={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
@@ -205,21 +209,22 @@ export default function App() {
           </div>
         </header>
 
-        <div className="flex min-h-0 grow">
+        <div className="relative flex min-h-0 grow">
           {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
               While closed it is inert, so focus and screen readers skip it */}
           <div style={{ width: sidebarOpen ? sidebarWidth : 0 }} inert={!sidebarOpen} className="flex shrink-0 overflow-hidden">
             <Sidebar />
           </div>
           <PaneGrid />
+          {/* Profiles and Settings cover the area under the header, whatever its height */}
+          <Suspense fallback={null}>
+            {profilesOpen && <ProfilesView />}
+            {settingsOpen && <SettingsView />}
+          </Suspense>
         </div>
         {!inTauri && <p className="fixed right-3 bottom-3 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
       </div>
-      <Suspense fallback={null}>
-        {profilesOpen && <ProfilesView />}
-        {settingsOpen && <SettingsView />}
-        {searchOpen && <SearchCard />}
-      </Suspense>
+      <Suspense fallback={null}>{searchOpen && <SearchCard />}</Suspense>
       <ImagePreview />
       <DragLayer />
       <UpdateRestartDialog />

@@ -39,6 +39,11 @@ pub fn status(wt: &Worktree) -> Result<WtStatus, WorktreeError> {
 /// Commits all changes in the working tree. Returns the short hash
 pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
     crate::verify(wt)?;
+    commit_all(&wt.path, message)
+}
+
+/// Commits tracked and untracked changes in a checkout that has been checked. Returns the short hash
+pub fn commit_all(dir: &std::path::Path, message: &str) -> Result<String, WorktreeError> {
     let message = message.trim();
     if message.is_empty() {
         return Err(fail(plyfold_i18n::tr!(
@@ -52,8 +57,8 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
             "Сообщение коммита пустое"
         )));
     }
-    git(&wt.path, &["add", "-A"])?;
-    if git(&wt.path, &["diff", "--cached", "--quiet"]).is_ok() {
+    git(dir, &["add", "-A"])?;
+    if git(dir, &["diff", "--cached", "--quiet"]).is_ok() {
         return Err(fail(plyfold_i18n::tr!(
             "コミットする変更がありません",
             "No changes to commit",
@@ -65,8 +70,8 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
             "Нет изменений для коммита"
         )));
     }
-    git(&wt.path, &["commit", "-q", "-m", message])?;
-    Ok(git(&wt.path, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
+    git(dir, &["commit", "-q", "-m", message])?;
+    Ok(git(dir, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
 }
 
 pub(crate) fn require_session_branch(wt: &Worktree) -> Result<(), WorktreeError> {

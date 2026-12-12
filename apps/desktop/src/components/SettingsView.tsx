@@ -121,7 +121,7 @@ export function SettingsView() {
   };
 
   return (
-    <div data-settings-view role="dialog" aria-label={t("settings.title")} className="fixed inset-x-0 top-10 bottom-0 z-40 flex flex-col bg-background">
+    <div data-settings-view role="dialog" aria-label={t("settings.title")} className="absolute inset-0 z-40 flex flex-col bg-background">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-2">
         <button
           type="button"

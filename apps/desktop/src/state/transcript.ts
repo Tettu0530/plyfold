@@ -1244,22 +1244,23 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
   }
 }
 
-function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPreview[], at: number | null, replay = false): Transcript {
+/** The log item for a user prompt (a message from another session becomes a received message) */
+export function promptItem(prompt: string, attachments: AttachmentPreview[], at: number | null): TranscriptItem {
   const message = mailboxPrompt(prompt);
   if (message && message.kind !== "handoff") {
-    return {
-      ...t,
-      items: appendItem(t.items, { kind: "session_received", sender: message.peer, reply: message.kind === "reply", text: message.text, at }, replay),
-    };
+    return { kind: "session_received", sender: message.peer, reply: message.kind === "reply", text: message.text, at };
   }
-  const item: TranscriptItem = {
+  return {
     kind: "user",
     text: message?.text ?? prompt,
     ...(message ? { recipient: message.peer } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(at ? { at } : {}),
   };
-  return { ...t, items: appendItem(t.items, item, replay) };
+}
+
+function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPreview[], at: number | null, replay = false): Transcript {
+  return { ...t, items: appendItem(t.items, promptItem(prompt, attachments, at), replay) };
 }
 
 function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean): Transcript {
@@ -1732,12 +1733,12 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
       if (typeof result.stopReason === "string") {
         const u = result.usage;
         const elapsed = startedAt > 0 ? Math.max(0, e.ts - startedAt) : 0;
-        // Same rule as the engine: tokens over the time since the first text, or characters / 4 when no count came
-        const genSecs = firstTextAt > 0 ? Math.max(0, e.ts - firstTextAt) / 1000 : 0;
+        // Same rule as the engine: tokens over the whole turn, or characters / 4 when no count came
+        const secs = elapsed / 1000;
         const ttft = firstTextAt > 0 && startedAt > 0 ? Math.max(0, firstTextAt - startedAt) : null;
         const outTokens = u?.outputTokens ?? 0;
         const estimated = !(outTokens > 0);
-        const rate = genSecs < 0.2 ? null : outTokens > 0 ? outTokens / genSecs : chars > 0 ? chars / 4 / genSecs : null;
+        const rate = secs < 0.2 ? null : outTokens > 0 ? outTokens / secs : chars > 0 ? chars / 4 / secs : null;
         const stats: TurnStats | null =
           u || elapsed > 0
             ? {

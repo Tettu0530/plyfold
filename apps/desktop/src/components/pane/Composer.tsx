@@ -17,7 +17,7 @@ import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useStore, type Queued } from "@/state/store";
-import { addressRange, mailboxPrompt, sessionAddress } from "@/lib/sessionAddress";
+import { addressRange, mailboxPrompt, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
 
@@ -369,7 +369,7 @@ function QueueEdit({ initial, onSave, onCancel }: { initial: string; onSave: (te
  * same way, with the command in blue and the command's input hint after "/name ". The textarea's own text is
  * transparent then, so typing, the caret, selection and IME input are untouched
  */
-function CommandLayer({
+export function CommandLayer({
   text,
   head,
   ghost,
@@ -465,7 +465,7 @@ export function Composer({
 }) {
   const t = useT();
   const [text, setText] = useState("");
-  const [recipient, setRecipient] = useState<{ id: string; address: string } | null>(null);
+  const [recipient, setRecipient] = useState<SessionRecipient | null>(null);
   const [recipientError, setRecipientError] = useState<string | null>(null);
   const [sendingToSession, setSendingToSession] = useState(false);
   const range = recipient ? addressRange(text, recipient.address) : null;

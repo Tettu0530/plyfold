@@ -5,6 +5,7 @@ import {
   artifactLibraryUrl,
   fileNameOf,
   isArtifactId,
+  isClaudeArtifactLink,
   localUrls,
   normalizeUrl,
   openArtifactLink,
@@ -14,6 +15,24 @@ import {
 } from "./urls";
 
 describe("urls", () => {
+  it("identifies hosted Claude artifact links by origin and path", () => {
+    const id = "00000000-0000-4000-a000-000000000001";
+    for (const path of ["code/artifact", "public/artifacts", "artifacts"]) {
+      expect(isClaudeArtifactLink(`https://claude.ai/${path}/${id}?view=1#content`)).toBe(true);
+    }
+    for (const url of [
+      `https://claude.ai.example.com/code/artifact/${id}`,
+      `https://user@claude.ai/code/artifact/${id}`,
+      `http://claude.ai/code/artifact/${id}`,
+      `https://claude.ai:8443/code/artifact/${id}`,
+      `https://claude.ai/chat/${id}`,
+      `https://claude.ai/code/artifact/${id}/another-page`,
+      "https://claude.ai/code/artifacts",
+    ]) {
+      expect(isClaudeArtifactLink(url)).toBe(false);
+    }
+  });
+
   it("recognizes Open Artifact references and local editor links without reclassifying ordinary links", () => {
     const id = "art_0123456789abc";
     expect(isArtifactId(id)).toBe(true);

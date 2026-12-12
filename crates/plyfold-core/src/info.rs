@@ -103,7 +103,7 @@ pub struct TurnStats {
     pub elapsed_ms: u64,
     /// Time until the first character arrives
     pub ttft_ms: Option<u64>,
-    /// Output tokens per second (from the first character to the end)
+    /// Output tokens per second over the full turn, including waits and tool calls
     pub tokens_per_sec: Option<f64>,
     /// If true, estimated from the character count because no token count was available
     pub estimated: bool,
@@ -111,10 +111,11 @@ pub struct TurnStats {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LiveTurn {
+    pub started_at_ms: i64,
     pub elapsed_ms: u64,
     pub ttft_ms: Option<u64>,
     pub streamed_chars: u64,
-    /// Estimated tokens per second while streaming (characters ÷ 4)
+    /// Estimated output tokens (characters ÷ 4) per second since the turn started
     pub est_tokens_per_sec: Option<f64>,
 }
 
@@ -255,13 +256,14 @@ fn flatten_choices(v: &Value) -> Vec<Choice> {
 /// Timing for a single turn
 pub(crate) struct TurnClock {
     pub started: Instant,
+    started_at_ms: i64,
     pub first_token: Option<Instant>,
     pub chars: u64,
 }
 
 impl TurnClock {
     pub fn new() -> Self {
-        Self { started: Instant::now(), first_token: None, chars: 0 }
+        Self { started: Instant::now(), started_at_ms: jiff::Timestamp::now().as_millisecond(), first_token: None, chars: 0 }
     }
 
     pub fn on_text(&mut self, text: &str) {
@@ -271,12 +273,12 @@ impl TurnClock {
 
     pub fn live(&self) -> LiveTurn {
         let ttft = self.first_token.map(|t| t.duration_since(self.started));
-        let est = self.first_token.and_then(|t| {
-            let secs = t.elapsed().as_secs_f64();
-            (secs >= 0.5).then(|| self.chars as f64 / 4.0 / secs)
-        });
+        let elapsed_ms = self.started.elapsed().as_millis() as u64;
+        let secs = elapsed_ms as f64 / 1000.0;
+        let est = (self.chars > 0 && secs >= 0.5).then(|| self.chars as f64 / 4.0 / secs);
         LiveTurn {
-            elapsed_ms: self.started.elapsed().as_millis() as u64,
+            started_at_ms: self.started_at_ms,
+            elapsed_ms,
             ttft_ms: ttft.map(|d| d.as_millis() as u64),
             streamed_chars: self.chars,
             est_tokens_per_sec: est,
@@ -285,19 +287,14 @@ impl TurnClock {
 
     pub fn finish(&self, usage: &Value) -> TurnStats {
         let usage = TokenUsage::from_json(usage);
-        let gen_secs = self.first_token.map(|t| t.elapsed().as_secs_f64());
-        let (tps, estimated) = match (usage.map(|u| u.output), gen_secs) {
-            (Some(out), Some(secs)) if out > 0 && secs >= 0.2 => (Some(out as f64 / secs), false),
-            (_, Some(secs)) if self.chars > 0 && secs >= 0.2 => (Some(self.chars as f64 / 4.0 / secs), true),
+        let elapsed_ms = self.started.elapsed().as_millis() as u64;
+        let secs = elapsed_ms as f64 / 1000.0;
+        let (tps, estimated) = match usage.map(|u| u.output) {
+            Some(out) if out > 0 && secs >= 0.2 => (Some(out as f64 / secs), false),
+            _ if self.chars > 0 && secs >= 0.2 => (Some(self.chars as f64 / 4.0 / secs), true),
             _ => (None, false),
         };
-        TurnStats {
-            usage,
-            elapsed_ms: self.started.elapsed().as_millis() as u64,
-            ttft_ms: self.first_token.map(|t| t.duration_since(self.started).as_millis() as u64),
-            tokens_per_sec: tps,
-            estimated,
-        }
+        TurnStats { usage, elapsed_ms, ttft_ms: self.first_token.map(|t| t.duration_since(self.started).as_millis() as u64), tokens_per_sec: tps, estimated }
     }
 }
 
@@ -357,18 +354,25 @@ mod tests {
     #[test]
     fn turn_stats_prefer_tokens_and_fall_back_to_chars() {
         let mut clock = TurnClock::new();
-        clock.on_text("hello world");
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        let exact = clock.finish(&json!({"inputTokens": 10, "outputTokens": 50, "totalTokens": 60}));
+        clock.started -= std::time::Duration::from_secs(8);
+        assert!(clock.live().est_tokens_per_sec.is_none());
+        clock.on_text(&"x".repeat(16_000));
+        let live = clock.live();
+        let expected_live = 4_000.0 / (live.elapsed_ms as f64 / 1000.0);
+        assert_eq!(live.est_tokens_per_sec, Some(expected_live));
+        let exact = clock.finish(&json!({"inputTokens": 10, "outputTokens": 4400, "totalTokens": 4410}));
+        let expected_exact = 4_400.0 / (exact.elapsed_ms as f64 / 1000.0);
         assert!(!exact.estimated);
-        assert!(exact.tokens_per_sec.unwrap() > 50.0 && exact.tokens_per_sec.unwrap() < 250.0);
+        assert_eq!(exact.tokens_per_sec, Some(expected_exact));
         let est = clock.finish(&Value::Null);
+        let expected_est = 4_000.0 / (est.elapsed_ms as f64 / 1000.0);
         assert!(est.estimated && est.usage.is_none());
+        assert_eq!(est.tokens_per_sec, Some(expected_est));
 
         let mut info = SessionInfo::default();
         info.finish_turn(exact.clone());
         info.finish_turn(exact);
-        assert_eq!(info.total.output, 100);
+        assert_eq!(info.total.output, 8800);
     }
 
     #[test]

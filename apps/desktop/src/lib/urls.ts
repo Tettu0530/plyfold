@@ -28,6 +28,21 @@ export function openArtifactLink(href: string | undefined): "reference" | "view"
   return null;
 }
 
+/** Hosted Claude artifacts open in the browser pane with the user's Claude sign-in. */
+export function isClaudeArtifactLink(href: string): boolean {
+  try {
+    const url = new URL(href);
+    return (
+      url.origin === "https://claude.ai" &&
+      !url.username &&
+      !url.password &&
+      /^\/(?:code\/artifact|public\/artifacts|artifacts)\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\/?$/i.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Extract the artifact id from a local Open Artifact editor URL (`/a/art_...`). */
 export function artifactIdOfUrl(href: string | undefined): string | null {
   if (openArtifactLink(href) !== "view" || !href) return null;

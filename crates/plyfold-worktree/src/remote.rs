@@ -183,7 +183,7 @@ fn counts(dir: &Path, range: &str) -> (u32, u32) {
 
 /// Where the branch stands. `base` is the branch it is compared with (None: compare with nothing, list recent commits)
 pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
-    let status = git(dir, &["status", "--porcelain=v2", "--branch"]).map_err(|_| WorktreeError::NotARepo(dir.to_path_buf()))?;
+    let status = git(dir, &["status", "--porcelain=v2", "--branch", "--untracked-files=all"]).map_err(|_| WorktreeError::NotARepo(dir.to_path_buf()))?;
     let mut branch: Option<String> = None;
     let mut upstream_name: Option<String> = None;
     let mut ab: Option<(u32, u32)> = None;

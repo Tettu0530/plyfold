@@ -545,15 +545,90 @@ it("opens the new session pane while the agent is still starting", async () => {
     const opening = useStore.getState().startDraft(draftId, "Hello");
     expect(useStore.getState().panes[0]).toBe("early");
     expect(useStore.getState().sessions.early.sendingFirstPrompt).toBe(true);
+    // The prompt shows at once, ahead of the log the engine has not written yet
+    expect(useStore.getState().sessions.early.startingPrompt).toMatchObject({ kind: "user", text: "Hello" });
+    expect(useStore.getState().sessions.early.transcript.items).toEqual([]);
     expect(prompt).not.toHaveBeenCalled();
     finish({ ...recordStarting, status: "idle" });
     await opening;
     expect(prompt).toHaveBeenCalledWith("early", "Hello", []);
     expect(useStore.getState().sessions.early.sendingFirstPrompt).toBe(false);
+    expect(useStore.getState().sessions.early.startingPrompt).toBeUndefined();
+    expect(useStore.getState().sessions.early.transcript.items).toMatchObject([{ kind: "user", text: "Hello" }]);
   } finally {
     prompt.mockRestore();
     start.mockRestore();
     useStore.setState({ panes: original.panes, drafts: original.drafts, sessions: original.sessions, effort: original.effort });
+  }
+});
+
+it.each([false, true])("shows a pending prompt while reopening and records it once (failure: %s)", async (failure) => {
+  const original = useStore.getState();
+  const stopped = { ...record, status: "closed" as const };
+  useStore.setState({
+    sessions: reduceEvent({}, { type: "session_created", session: stopped }),
+    effort: { profiles: {}, sessions: {} },
+  });
+  let finish!: () => void;
+  const reopen = new Promise<void>((resolve, reject) => {
+    finish = failure ? () => reject(new Error("Could not start")) : resolve;
+  });
+  const start = vi.spyOn(api, "reopenSession").mockReturnValue(reopen);
+  const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
+  try {
+    const sending = useStore.getState().sendPrompt(stopped.id, "Continue");
+    expect(useStore.getState().sessions[stopped.id]).toMatchObject({
+      reopening: true,
+      startingPrompt: { kind: "user", text: "Continue" },
+      transcript: { items: [] },
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    finish();
+    await sending;
+    const view = useStore.getState().sessions[stopped.id];
+    expect(view.reopening).toBe(false);
+    expect(view.startingPrompt).toBeUndefined();
+    expect(view.transcript.items.filter((item) => item.kind === "user")).toMatchObject([{ kind: "user", text: "Continue" }]);
+    if (failure) {
+      expect(prompt).not.toHaveBeenCalled();
+      expect(view.lastError).toContain("Could not start");
+    } else expect(prompt).toHaveBeenCalledExactlyOnceWith(stopped.id, "Continue", []);
+  } finally {
+    start.mockRestore();
+    prompt.mockRestore();
+    useStore.setState(original);
+  }
+});
+
+it("routes the first draft prompt through the new session and uses the selected recipient's ID", async () => {
+  const original = useStore.getState();
+  const draftId = "draft:handoff";
+  const source = { ...record, id: "new-source", status: "idle" as const };
+  const target = { ...source, id: "review", title: "Renamed review", repo_path: "/other", status: "closed" as const };
+  useStore.setState({
+    panes: [draftId],
+    drafts: { [draftId]: { profile: "mock", repo: "/repo", chat: false, worktree: false, choices: {}, busy: false, error: null } },
+    sessions: reduceEvent({}, { type: "session_created", session: target }),
+    effort: { profiles: {}, sessions: {} },
+  });
+  const start = vi.spyOn(api, "startSession").mockResolvedValue(source);
+  const prepare = vi.spyOn(api, "prepareSessionMessage").mockResolvedValue("Mailbox handoff");
+  const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
+  try {
+    const { startDraft } = useStore.getState();
+    const file = fromPath("/repo/detail.txt");
+    await startDraft(draftId, "@Missing Review this", [], { id: "missing", address: "Missing" });
+    expect(start).not.toHaveBeenCalled();
+    await startDraft(draftId, "@Review Review this", [file], { id: target.id, address: "Review" });
+    expect(start.mock.calls[0]?.[0].title).toBe("Review this");
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(source.id, target.id, "Review this");
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(source.id, "Mailbox handoff", [file.wire]);
+    expect(useStore.getState().panes[0]).toBe(source.id);
+  } finally {
+    start.mockRestore();
+    prepare.mockRestore();
+    prompt.mockRestore();
+    useStore.setState(original);
   }
 });
 

@@ -2,6 +2,9 @@ import type { SessionRecord } from "@/lib/types";
 
 export type SessionPeer = Pick<SessionRecord, "id" | "title">;
 
+/** The session a message is addressed to, and the `@address` that names it in the text */
+export type SessionRecipient = { id: string; address: string };
+
 export function sessionAddress(record: SessionPeer): string {
   return (
     record.title
