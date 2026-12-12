@@ -4,6 +4,7 @@
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, LoaderCircle, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { PLAIN_TEXT } from "@/lib/fields";
 import { useT } from "@/i18n";
 import { api, browser, inTauri, onBrowserEvent } from "@/lib/api";
 import { nativeBrowser } from "@/lib/platform";
@@ -136,7 +137,7 @@ export function PreviewPane({ index, id, active }: { index: number; id: string; 
           <input
             aria-label={t("pane.previewUrl")}
             value={draft}
-            spellCheck={false}
+            {...PLAIN_TEXT}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing) {

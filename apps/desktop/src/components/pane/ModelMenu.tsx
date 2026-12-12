@@ -4,6 +4,7 @@ import { Check, ChevronRight, ChevronsUpDown, Search } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useState } from "react";
 
+import { PLAIN_TEXT } from "@/lib/fields";
 import { useT } from "@/i18n";
 import type { ConfigOption } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -89,6 +90,7 @@ export function ModelMenu({
               <input
                 // Radix moves focus to the menu itself once it opens, so take it back a frame later
                 ref={focusOnMount}
+                {...PLAIN_TEXT}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("composer.modelSearch")}

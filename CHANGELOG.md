@@ -4,6 +4,23 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Rename a session from the context menu of its tab.
+
+### Changed
+
+- Show subagents in the sidebar as a count badge on the parent session's row instead of a list under it. The badge counts the subagents still working or waiting, and all of them once they finish. Its color shows when one needs approval. The list stays in the pane's subagent button and the side panel.
+- Turn off automatic capitalization, correction and spell checking in settings, profile and other plain text fields, so an IME conversion no longer capitalizes the value.
+
+### Removed
+
+- Remove the warning icon on the pane toolbar that appeared when the reported model differed from the configured one. The connection test in Profiles still compares them, and the composer still shows the reported model.
+
+### Fixed
+
+- Focus the rename field, with its text selected, when renaming a session or a sidebar group, including from the context menu.
+
 ## [0.17.0] - 2026-12-09
 
 ### Added

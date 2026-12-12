@@ -32,6 +32,7 @@ import {
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 
+import { PLAIN_TEXT } from "@/lib/fields";
 import { useLang, useT, type Lang } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
@@ -517,6 +518,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
               <input
                 ref={renameInputRef}
                 type="text"
+                {...PLAIN_TEXT}
                 value={renameDraft}
                 maxLength={200}
                 aria-label={t("pane.artifactRenameLabel")}

@@ -1,9 +1,10 @@
-import { AppWindow, Bot, ChevronDown, Globe, ListX, MessageSquarePlus, PanelTopClose, Plus, SquareTerminal, X } from "lucide-react";
+import { AppWindow, Bot, ChevronDown, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
+import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { fileNameOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
@@ -88,6 +89,8 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   const [editing, setEditing] = useState(false);
   const selectedTab = useRef<HTMLButtonElement>(null);
   const cancelledRename = useRef(false);
+  // Set when Rename is picked from the menu: the menu must not give focus back to the tab, or it takes it from the field
+  const renamePicked = useRef(false);
   const openTab = () => useStore.getState().selectTab(id, slot);
   const closeTab = () => useStore.getState().closeTab(slot, id);
   const closeTabs = (keep?: string) => {
@@ -171,8 +174,8 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
             <input
               aria-label={t("pane.renameLabel")}
               defaultValue={title}
-              autoFocus
-              onFocus={(e) => e.currentTarget.select()}
+              ref={focusAndSelect}
+              {...PLAIN_TEXT}
               onKeyDown={(e) => {
                 if (isImeKey(e)) return;
                 if (e.key === "Escape") {
@@ -242,7 +245,26 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
         </div>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className="z-[80] flex min-w-44 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md">
+        <ContextMenu.Content
+          className="z-[80] flex min-w-44 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
+          onCloseAutoFocus={(e) => {
+            if (!renamePicked.current) return;
+            renamePicked.current = false;
+            e.preventDefault();
+          }}
+        >
+          {record && (
+            <ContextMenu.Item
+              className={MENU_ITEM}
+              onSelect={() => {
+                renamePicked.current = true;
+                edit();
+              }}
+            >
+              <Pencil className="size-3.5 text-muted-foreground" aria-hidden />
+              {t("sessionMenu.rename")}
+            </ContextMenu.Item>
+          )}
           <ContextMenu.Item className={MENU_ITEM} onSelect={closeTab}>
             <X className="size-3.5 text-muted-foreground" aria-hidden />
             {t("common.close")}

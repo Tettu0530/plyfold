@@ -1,4 +1,4 @@
-import { ArrowUp, Bot, Columns3, Diff, Ellipsis, GitBranch, PanelRight, PanelRightClose, Square, TriangleAlert } from "lucide-react";
+import { ArrowUp, Bot, Columns3, Diff, Ellipsis, GitBranch, PanelRight, PanelRightClose, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -21,8 +21,6 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   const t = useT();
   const r = useStore((s) => s.records[id]);
   const panelMode = useStore((s) => panelModeOf(s.settings));
-  const model = useStore((s) => s.sessions[id]?.info?.config.find((o) => o.category === "model")?.current);
-  const reported = useStore((s) => s.sessions[id]?.info?.reported_model);
   const sidePanel = useStore((s) => s.sidePanels[id]);
   const sideChatActive = useStore((s) => !!s.sideChats[id]);
   const sideOpen = panelMode === "legacy" ? sideChatActive : sidePanel?.tab === "sideChat";
@@ -59,7 +57,6 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   if (!r) return null;
   const isFullSubpanel = panelMode === "subpanel";
   const isLegacy = panelMode === "legacy";
-  const mismatch = model && reported && !reported.toLowerCase().includes(model.toLowerCase());
   const canSideChat = !!r.acp_session_id && canFork(r.agent);
   const showSideChatInMenu = !isFullSubpanel && canSideChat && !sideOpen;
   const showReviewInMenu = !isFullSubpanel && inRepo && !r.reviewer;
@@ -149,11 +146,6 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
 
   return (
     <div role="group" aria-label={t("pane.sessionActions")} className="flex shrink-0 items-center gap-0.5 border-l px-1">
-      {mismatch && (
-        <span title={t("pane.modelMismatch", { model })} className="px-1 text-permission">
-          <TriangleAlert className="size-3.5" role="img" aria-label={t("pane.modelMismatch", { model })} />
-        </span>
-      )}
       {!compact && tools}
       {!isFullSubpanel && inRepo && r.reviewer && <ReviewButton mainId={id} />}
       {!isFullSubpanel && canSideChat && sideOpen && <SideChatButton mainId={id} />}

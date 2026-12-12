@@ -18,7 +18,6 @@ export const pane: Record<keyof typeof source, string> = {
   newSession: "新建会话",
   label: "窗格 {n}：{title}",
   profileTitle: "{agent} 配置文件：{profile}",
-  modelMismatch: "API 返回的模型名称与设置的模型（{model}）不一致",
   openDiff: "Git（{branch}）",
   closePane: "关闭窗格（会话会保留）",
   placeholderRestart: "发送后将重新启动智能体并继续",

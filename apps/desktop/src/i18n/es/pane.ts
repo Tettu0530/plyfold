@@ -18,7 +18,6 @@ export const pane: Record<keyof typeof source, string> = {
   newSession: "Nueva sesión",
   label: "Panel {n}: {title}",
   profileTitle: "Perfil de {agent}: {profile}",
-  modelMismatch: "El nombre del modelo devuelto por la API difiere del modelo configurado ({model}).",
   openDiff: "Git ({branch})",
   closePane: "Cerrar panel (la sesión se conserva)",
   placeholderRestart: "Envía para reiniciar el agente y continuar",

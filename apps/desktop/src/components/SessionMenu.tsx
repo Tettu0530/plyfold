@@ -1,6 +1,6 @@
 import { ArrowRightLeft, GitFork, Pencil, Pin, PinOff, Repeat2, Square, Trash2 } from "lucide-react";
 import { ContextMenu } from "radix-ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import type { SessionRecord } from "@/lib/types";
@@ -41,6 +41,8 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
   // The profile picked in "Run again", while its model is being chosen
   const [rerunProfile, setRerunProfile] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Set when Rename is picked: the menu must not give focus back to the row, or it takes it from the field
+  const renamePicked = useRef(false);
   const running = record.status !== "closed" && record.status !== "error";
   const inTurn = record.status === "starting" || record.status === "working" || record.status === "awaiting_permission" || record.status === "stalled";
   const run = (f: () => Promise<void>) => void f().catch((e) => setError(String(e)));
@@ -71,6 +73,11 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
       <ContextMenu.Portal>
         <ContextMenu.Content
           className={cn("z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]")}
+          onCloseAutoFocus={(e) => {
+            if (!renamePicked.current) return;
+            renamePicked.current = false;
+            e.preventDefault();
+          }}
           onKeyDown={(e) => {
             // esc in the delete options goes back to the first menu instead of closing it
             if (view !== "main" && e.key === "Escape") {
@@ -83,7 +90,14 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
         >
           {view === "main" ? (
             <>
-              <ContextMenu.Item data-key="r" className={MENU_ITEM} onSelect={onRename}>
+              <ContextMenu.Item
+                data-key="r"
+                className={MENU_ITEM}
+                onSelect={() => {
+                  renamePicked.current = true;
+                  onRename();
+                }}
+              >
                 <Pencil className="size-3.5 text-muted-foreground" aria-hidden />
                 {t("sessionMenu.rename")}
                 <Shortcut k="r" />
