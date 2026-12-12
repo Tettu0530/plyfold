@@ -16,7 +16,6 @@ export const pane = {
   newSession: "新しいセッション",
   label: "ペイン {n}: {title}",
   profileTitle: "{agent} のプロファイル {profile}",
-  modelMismatch: "API が返したモデル名が設定値（{model}）と一致しません。",
   openDiff: "Git（{branch}）",
   closePane: "ペインを閉じる（セッションは保持されます）",
   placeholderRestart: "送信するとエージェントを再起動して続行します",

@@ -21,6 +21,7 @@ import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./i
 import type { SessionRecord } from "@/lib/types";
 import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
+import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
 import { SubagentStateIcon } from "./pane/subagentStatus";
@@ -246,8 +247,8 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
               <input
                 aria-label={t("sidebar.renameLabel")}
                 defaultValue={r.title}
-                autoFocus
-                onFocus={(e) => e.currentTarget.select()}
+                ref={focusAndSelect}
+                {...PLAIN_TEXT}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -723,9 +724,9 @@ function GroupHeader({
         <input
           aria-label={t("sidebar.groupName")}
           defaultValue={label}
-          autoFocus
+          ref={focusAndSelect}
+          {...PLAIN_TEXT}
           maxLength={80}
-          onFocus={(e) => e.currentTarget.select()}
           onKeyDown={(e) => {
             e.stopPropagation();
             if (e.key === "Enter" && !isImeKey(e)) done(e.currentTarget.value);

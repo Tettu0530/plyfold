@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { PLAIN_TEXT } from "@/lib/fields";
 import { currentLang, useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
@@ -1096,6 +1097,7 @@ export function Transcript({
         <div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-3">
           <input
             ref={findInput}
+            {...PLAIN_TEXT}
             aria-label={tr("transcript.findPlaceholder")}
             placeholder={tr("transcript.findPlaceholder")}
             value={find.query}

@@ -1,6 +1,7 @@
 import { Equal, GitCompare, KeyRound, ListChecks, MessageSquare, PanelBottom, PanelRight, Plus, Search, Settings, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { PLAIN_TEXT } from "@/lib/fields";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { repoName } from "@/lib/format";
@@ -223,6 +224,7 @@ function SearchCardContent() {
           <Search className="size-4 text-muted-foreground" aria-hidden />
           <input
             ref={input}
+            {...PLAIN_TEXT}
             aria-label={t("search.placeholder")}
             placeholder={t("search.placeholder")}
             value={q}

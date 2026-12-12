@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlus, MessageSquare, Repeat2, Search, Sparkles } from "lucide-react";
+import { PLAIN_TEXT } from "@/lib/fields";
 import { canList } from "@/lib/agents";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -262,7 +263,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
               <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <input
                 value={query}
-                spellCheck={false}
+                {...PLAIN_TEXT}
                 aria-label={t("draft.searchProfiles")}
                 placeholder={t("draft.searchProfiles")}
                 onChange={(e) => setQuery(e.target.value)}

@@ -5,6 +5,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Folder, FolderOpen, GitBranch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { PLAIN_TEXT } from "@/lib/fields";
 import { api, inTauri } from "@/lib/api";
 import type { DirCandidate } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -123,6 +124,7 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
       <div className="flex gap-1">
         <input
           aria-label={t("draft.repoPath")}
+          {...PLAIN_TEXT}
           role="combobox"
           aria-expanded={rows.length > 0}
           aria-controls="repo-picker-list"
