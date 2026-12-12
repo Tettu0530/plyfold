@@ -33,6 +33,5 @@ export const subagent: Record<keyof typeof source, string> = {
   tabDetail: "{parent} · {state}",
   empty: "Waiting for subagent output",
   missing: "This subagent is no longer available",
-  toggleList: "Toggle subagents ({count})",
   count: "{count} subagents",
 };

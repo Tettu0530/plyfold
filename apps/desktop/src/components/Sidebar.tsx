@@ -1,4 +1,4 @@
-import { Bot, ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Shield, Trash2, X } from "lucide-react";
+import { Bot, ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
 import { Spinner } from "./icons";
 import { useId, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -15,7 +15,6 @@ import {
   isAsking,
   isListedRecord,
   isTrashedRecord,
-  panelModeOf,
 } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { SessionRecord } from "@/lib/types";
@@ -24,7 +23,6 @@ import { SessionMenu } from "./SessionMenu";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
-import { SubagentStateIcon } from "./pane/subagentStatus";
 import { CHAT_GROUP, groupsOf, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
 import { keysOf } from "@/lib/keymap";
 import { useBindings } from "@/state/keys";
@@ -271,6 +269,7 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
             ) : (
               <span className="min-w-0 grow truncate">{r.title}</span>
             )}
+            <SubagentBadge parentId={r.id} />
             {unread[r.id] && (
               <span
                 role="img"
@@ -292,100 +291,45 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
           )}
         </a>
       </SessionMenu>
-      <SubagentBranch parentId={r.id} focusedTab={focusedTab} open={open} />
     </>
   );
 }
 
-function SubagentSidebarRow({
-  parentId,
-  paneId,
-  focusedTab,
-  open,
-}: {
-  parentId: string;
-  paneId: string;
-  focusedTab: string | null | undefined;
-  open: Set<string>;
-}) {
+/**
+ * A subagent count on the parent's row: the number still working (or waiting for an answer), or all of them once they
+ * have finished. The list itself is in the pane's subagent button and in the side panel, so many subagents never grow
+ * the sidebar
+ */
+function SubagentBadge({ parentId }: { parentId: string }) {
   const t = useT();
-  const info = useStore((s) => s.subagents[paneId]?.info);
-  const hasPermission = useStore((s) => (s.subagents[paneId]?.permissions.length ?? 0) > 0);
-  const inSidePanel = useStore((s) => {
-    if (panelModeOf(s.settings) === "legacy") return false;
-    const panel = s.sidePanels[parentId];
-    return panel?.tab === "subagent" && panel.subagentId === info?.id;
-  });
-  if (!info) return null;
-  const title = info.title || t("subagent.defaultTitle");
-  const isFocused = focusedTab === paneId || (focusedTab === parentId && inSidePanel);
-  const isOpen = open.has(paneId) || (open.has(parentId) && inSidePanel);
-  return (
-    <button
-      type="button"
-      aria-current={isFocused ? "true" : undefined}
-      title={t("subagent.openPane", { title })}
-      onClick={() => useStore.getState().openSubagent(parentId, info.id)}
-      className={cn(
-        "flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground",
-        isFocused ? "bg-accent text-foreground" : isOpen && "bg-accent/45 text-foreground",
-      )}
-    >
-      <SubagentStateIcon state={info.state} stopReason={info.stop_reason} hasPermission={hasPermission} handedBack={info.handed_back} className="size-3" />
-      <span className="min-w-0 grow truncate">{title}</span>
-    </button>
-  );
-}
-
-/** Compact collapsible subagent indicator under a parent session row; stays collapsed so many subagents never bloat the sidebar. */
-function SubagentBranch({ parentId, focusedTab, open }: { parentId: string; focusedTab: string | null | undefined; open: Set<string> }) {
-  const t = useT();
-  const [expanded, setExpanded] = useState(false);
-  const ids = useStore((s) => s.subagentsByParent[parentId]);
   const summary = useStore(
     useShallow((s) => {
-      const list = s.subagentsByParent[parentId] ?? [];
       let count = 0;
+      let active = 0;
       let needsApproval = false;
-      let running = false;
-      for (const paneId of list) {
+      for (const paneId of s.subagentsByParent[parentId] ?? []) {
         const sub = s.subagents[paneId];
         if (!sub) continue;
         count++;
-        if (sub.permissions.length > 0 || sub.info.state === "requires_action") needsApproval = true;
-        else if (sub.info.state === "running" || sub.info.state === "waiting") running = true;
+        const approval = sub.permissions.length > 0 || sub.info.state === "requires_action";
+        if (approval) needsApproval = true;
+        if (approval || sub.info.state === "running" || sub.info.state === "waiting") active++;
       }
-      return { count, needsApproval, running };
+      return { count, active, needsApproval };
     }),
   );
-  if (!ids?.length || summary.count === 0) return null;
-
+  if (summary.count === 0) return null;
+  const label = t("subagent.count", { count: summary.count });
   return (
-    <div className="mb-1 ml-4 border-l border-border pl-1.5">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-label={t("subagent.toggleList", { count: summary.count })}
-        onClick={() => setExpanded((v) => !v)}
-        className="flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <ChevronRight className={cn("size-3 shrink-0 transition-transform", expanded && "rotate-90")} aria-hidden />
-        <Bot className="size-3 shrink-0" aria-hidden />
-        <span className="min-w-0 grow truncate">{t("subagent.count", { count: summary.count })}</span>
-        {summary.needsApproval ? (
-          <Shield className="size-3 shrink-0 text-permission" aria-hidden />
-        ) : summary.running ? (
-          <Spinner className="size-3 shrink-0 text-working" aria-hidden />
-        ) : null}
-      </button>
-      {expanded && (
-        <div className="mt-0.5 flex max-h-48 flex-col gap-0.5 overflow-y-auto">
-          {ids.map((paneId) => (
-            <SubagentSidebarRow key={paneId} parentId={parentId} paneId={paneId} focusedTab={focusedTab} open={open} />
-          ))}
-        </div>
-      )}
-    </div>
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className={cn("flex shrink-0 items-center gap-0.5 font-mono text-xs tabular", summary.needsApproval ? "text-permission" : summary.active > 0 ? "text-working" : "text-muted-foreground")}
+    >
+      <Bot className="size-3" aria-hidden />
+      {summary.active > 0 ? summary.active : summary.count}
+    </span>
   );
 }
 

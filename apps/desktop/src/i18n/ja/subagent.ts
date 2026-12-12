@@ -31,6 +31,5 @@ export const subagent = {
   tabDetail: "{parent} · {state}",
   empty: "サブエージェントの出力を待っています",
   missing: "このサブエージェントは見つかりませんでした",
-  toggleList: "サブエージェント一覧を切り替え（{count}件）",
   count: "{count} 件のサブエージェント",
 } satisfies Record<string, string>;

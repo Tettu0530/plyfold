@@ -33,6 +33,5 @@ export const subagent: Record<keyof typeof source, string> = {
   tabDetail: "{parent} · {state}",
   empty: "等待子代理输出",
   missing: "找不到该子代理",
-  toggleList: "切换子代理列表（{count} 项）",
   count: "{count} 个子代理",
 };
