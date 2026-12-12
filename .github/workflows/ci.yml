@@ -136,10 +136,20 @@ jobs:
         run: cargo test --workspace --locked --no-fail-fast
 
   linux-packages:
-    name: Linux packages
-    # Builds the AppImage and .deb so a pull request can be tried on Linux (download from the run's artifacts)
+    name: ${{ matrix.name }}
+    # Builds native AppImage and .deb packages for download from the run's artifacts
     if: github.event_name != 'push'
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux packages
+            runner: ubuntu-24.04
+            artifact: plyfold-linux
+          - name: Linux ARM64 packages
+            runner: ubuntu-24.04-arm
+            artifact: plyfold-linux-arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - name: Check out
@@ -147,9 +157,12 @@ jobs:
 
       - name: Install system libraries
         run: |
-          printf '%s\tpriority:1\n%s\tpriority:2\n' \
-            'http://azure.archive.ubuntu.com/ubuntu' 'https://mirrors.edge.kernel.org/ubuntu' |
-            sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+          # ARM64 uses Ubuntu Ports, which has a different archive from the x64 mirrors.
+          if [ "$(uname -m)" = x86_64 ]; then
+            printf '%s\tpriority:1\n%s\tpriority:2\n' \
+              'http://azure.archive.ubuntu.com/ubuntu' 'https://mirrors.edge.kernel.org/ubuntu' |
+              sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+          fi
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev pkg-config file
 
@@ -172,15 +185,97 @@ jobs:
 
       - name: Build packages
         working-directory: apps/desktop
-        run: npm run tauri build
+        run: npm run tauri build -- --bundles appimage,deb
+
+      - name: Check the package architecture and bundled Open Artifact CLI
+        run: |
+          dpkg-deb --field target/release/bundle/deb/*.deb Architecture | grep -Fx "$(dpkg --print-architecture)"
+          artifact=apps/desktop/src-tauri/resources/artifact
+          "$artifact/node/linux-$(node -p process.arch)" "$artifact/cli/scripts/open-artifact.mjs" --version
 
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
-          name: plyfold-linux
+          name: ${{ matrix.artifact }}
           path: |
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/deb/*.deb
+          if-no-files-found: error
+
+  linux-distributions:
+    name: Build (${{ matrix.distribution }})
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distribution: Arch Linux
+            image: archlinux:base-devel
+          - distribution: Fedora 44
+            image: fedora:44
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 40
+    steps:
+      - name: Install Arch build dependencies
+        if: matrix.distribution == 'Arch Linux'
+        run: |
+          pacman -Syu --noconfirm --needed base-devel ca-certificates curl file git xz \
+            gtk3 glib2-devel webkit2gtk-4.1 libayatana-appindicator librsvg xdotool openssl dbus
+
+      - name: Install Fedora build dependencies
+        if: matrix.distribution == 'Fedora 44'
+        run: |
+          dnf install -y --setopt=install_weak_deps=False ca-certificates curl-minimal file gcc gcc-c++ git make pkgconf-pkg-config tar xz \
+            gtk3-devel webkit2gtk4.1-devel libayatana-appindicator-gtk3-devel librsvg2-devel libxdo-devel openssl-devel dbus-devel
+
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Build the desktop app
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run tauri build -- --no-bundle -- --locked
+
+      - name: Check the linked libraries and bundled Open Artifact CLI
+        run: |
+          ldd target/release/plyfold-desktop > linked-libraries.txt
+          cat linked-libraries.txt
+          if grep -q 'not found' linked-libraries.txt; then exit 1; fi
+          artifact=apps/desktop/src-tauri/resources/artifact
+          "$artifact/node/linux-x64" "$artifact/cli/scripts/open-artifact.mjs" --version
+
+      - name: Build the Fedora RPM
+        if: matrix.distribution == 'Fedora 44'
+        working-directory: apps/desktop
+        run: npm run tauri bundle -- --bundles rpm
+
+      - name: Check Fedora package installation
+        if: matrix.distribution == 'Fedora 44'
+        run: |
+          dnf install -y --setopt=install_weak_deps=False target/release/bundle/rpm/*.rpm
+          package_name=$(rpm -qp --queryformat '%{NAME}' target/release/bundle/rpm/*.rpm)
+          rpm -ql "$package_name" > rpm-files.txt
+          grep -E '/artifact/cli/scripts/open-artifact\.mjs$' rpm-files.txt
+          grep -E '/artifact/node/linux-x64$' rpm-files.txt
+
+      - name: Upload the Fedora RPM
+        if: matrix.distribution == 'Fedora 44'
+        uses: actions/upload-artifact@v7
+        with:
+          name: plyfold-fedora-rpm
+          path: target/release/bundle/rpm/*.rpm
           if-no-files-found: error
 
   frontend:

@@ -1,92 +1,36 @@
 # Roadmap
 
-Where Plyfold is heading on the way to 1.0. Plans change; the [changelog](CHANGELOG.md) records what actually shipped. Ideas and feedback are welcome in the issues.
+Plyfold is a local desktop app for running the same task with different coding agents, profiles, and models, then deciding which changes to adopt. Git worktrees, ACP sessions, verification commands, and independent reviews are already available. The next releases should connect those features so people can inspect what changed and recover the evidence behind a decision. See the [roadmap tracker](https://github.com/Tettu0530/plyfold/issues/117) for progress and the [changelog](CHANGELOG.md) for shipped work.
 
-## Focus
+## Phase 1 — Preserve comparison evidence (shipped in 0.17.0)
 
-Plyfold is for **running one task on several agents, keys and models, having another agent check the work, and taking the best result**. Work goes first to what serves that:
+- Keep candidate reviews, reviewed diffs, and verification results across app restarts. [#104](https://github.com/Tettu0530/plyfold/issues/104)
+- Attach evidence to the candidate revision and show when it needs to be refreshed. Exclude stale verification from the evidence presented for adoption. [#105](https://github.com/Tettu0530/plyfold/issues/105)
 
-- Running a task more than once, side by side, and comparing the results
-- Having another agent review the work before you take it
-- The keys, providers and models to compare (profiles, custom providers, limits)
+Reopening a comparison restores its evidence, and editing a candidate marks outdated evidence as stale.
 
-Plyfold stays a desktop app for your own machine. Reaching it from a phone or the web, and growing into a general control panel for agents, are not on the way to 1.0.
+## Phase 2 — Review and combine changes
 
-## What 1.0 means
+- Comment on diff lines and send selected findings as one revision request (shipped in 0.17.0). [#106](https://github.com/Tettu0530/plyfold/issues/106)
+- Show per-turn changes. Add rollback only where workspace restoration can be coordinated with the provider conversation. [#107](https://github.com/Tettu0530/plyfold/issues/107)
+- Compare two candidates directly and extend file composition to selected hunks, with conflict previews. [#108](https://github.com/Tettu0530/plyfold/issues/108)
+- Add cross-file diff search, hunk navigation, whitespace controls, and selective staging in the Git pane. [#109](https://github.com/Tettu0530/plyfold/issues/109)
 
-- **Stable data**: the shapes of `config.toml`, `settings.json` and the database are a promise. When one has to change, Plyfold migrates your data itself
-- **Tried on every system**: macOS, Windows and Linux have each been tried on real machines, not only built in CI
-- **Updates itself**: a new version can be installed from inside the app
-- **Reviewed for safety**: how keys are stored, what agents are allowed to do, and what is sent to custom providers have been looked over again
+## Phase 3 — Repeat comparisons and review their outcomes
 
-## 0.4 — Easier to live with
+- Link GitHub PRs and let users send selected check failures or review comments to a session. [#110](https://github.com/Tettu0530/plyfold/issues/110)
+- Save repeatable comparison templates and record actual models, fallbacks, costs, and verification outcomes. [#111](https://github.com/Tettu0530/plyfold/issues/111)
+- Compare local previews at the same route and collect screenshots, diff links, checks, and adoption reasons in a local report. [#112](https://github.com/Tettu0530/plyfold/issues/112)
 
-- Switching a session to a mode that acts without asking (bypass permissions) also allows the permission request it is waiting on
-- The development build keeps its data apart from the installed app, so running both never mixes sessions
-- Updates from inside the app
-- A setup script per repository that runs in every new worktree (installing dependencies, copying `.env` files)
-- Permission rules per repository ("always allow", "always ask") that answer for any agent
-- Windows and Linux tried on real machines
+## Performance and the path to 1.0
 
-## 0.5 — Run in parallel, compare
+- Measure diff latency and Git process counts with several candidates, then share duplicate requests and load patches on demand. [#113](https://github.com/Tettu0530/plyfold/issues/113)
+- Measure long-session reopen and search, then page transcripts and index cross-session search. [#114](https://github.com/Tettu0530/plyfold/issues/114)
+- Limit concurrent verification and add serial runs for timing comparisons. [#115](https://github.com/Tettu0530/plyfold/issues/115)
+- Stabilize data formats and migrations. Verify accessibility, updates and recovery on real macOS, Windows, and Linux systems. Review credential handling and track distribution signing separately from updater signatures. [#116](https://github.com/Tettu0530/plyfold/issues/116)
 
-- Send one prompt to several agents or keys, each in its own worktree side by side, then compare their diffs, time, tokens and cost and take the best
-- A port per session for dev servers, with the preview opening on it
-- A queue of tasks that runs a set number at a time
-- Moving on to another key of the same kind when one hits a rate limit or runs out of credit
+Remote execution, a web client, mobile apps, and a general automation dashboard are outside the 1.0 scope.
 
-## 0.6 — Agents working together
+## Future exploration
 
-- A second agent reviews each turn's diff read-only and lists what it finds
-- Handing a session over to another agent, with a summary and the diff, in the same worktree
-- MCP servers set up once in Plyfold and passed to every agent
-- Agents from the ACP Registry that ship as binaries (downloaded, checked against their checksum and unpacked for you)
-
-## 0.7 — Compare and check, deeper
-
-- A comparison verdict: after a Compare run, a reviewer agent reads every diff and says which one to take and why
-- A record of past comparisons: which run was taken, and each one's time, tokens and cost
-- Running the same task again with another key or model from a finished session, to compare after the fact
-- Sending a review finding back to the session as an instruction with one click
-- Review rules per repository (what the reviewer should look for, and which profile reviews by default)
-
-## 0.8 — Browser and everyday use (shipped)
-
-- A browser pane that is a real browser (any site, Artifacts included, sign-ins kept) on macOS and Windows
-- A terminal button beside the browser button, opening in the session's folder or in `~`
-- A search field for profiles on the new session screen
-- Long conversations stay responsive, and panes keep the keyboard focus where you expect it
-
-## 0.9 — Verify and keys
-
-- Verification commands per comparison, run in each candidate's worktree after the run, with status, duration and output shown as evidence next to the usual metrics
-- Usage and cost per profile over time (today, this week, this month) on the profiles screen
-- Spending limits per profile (cost or tokens per day): a session stops starting turns on a profile past its limit, and moves on to its fallback if it has one
-- Spreading queued tasks over several API key or provider profiles of the same agent
-- The remaining rate limit or credit of a key, where the provider tells it, shown before it runs out
-- Fallback chains that are easy to see and edit (A → B → C) on the profiles screen
-
-## 0.10 — Settling
-
-- The data formats fixed for 1.0, with migrations
-- Accessibility, performance and documentation passes
-- A decision on signing and notarizing the builds
-- Only fixes in the last stretch before 1.0
-
-## Later
-
-Not needed for 1.0:
-
-- A breakdown of what fills the context window
-- Checkpoints: going back to before a turn
-- Staging and committing from inside the app
-- Prompting from the browser pane (sending a page or selection to a session)
-- A browser pane on Linux (it still shows pages in a frame, so some sites refuse to load)
-- Searching every session at once
-- Starting a session from a GitHub issue
-- Lighter everyday conversations that call a provider's API directly with an API key profile
-- The menu bar, and answering a permission request from a notification
-
-## Not planned
-
-- Remote access, a web client or phone apps
+- Let users create and load local plugins through a versioned manifest. Start with a JUnit report template that adds results to each comparison candidate and its revision. Use local reload to develop and test plugins before opening up executable extensions or distribution.

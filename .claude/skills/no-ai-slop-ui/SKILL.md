@@ -74,9 +74,9 @@ Motion is minimal. Surfaces (panes, menus, popovers, search, settings, profiles)
 
 ## 6. UI copy
 
-The app ships English, Japanese and Simplified Chinese UIs.
+The app ships Japanese, English, Simplified Chinese, Spanish, Portuguese, French, Korean and Russian UIs.
 
-- **Never write UI strings directly in components**. Add them to the Japanese dictionary (`src/i18n/ja/<namespace>.ts`), write the English (`src/i18n/en/`) and Chinese (`src/i18n/zh/`) versions at the same time, and look them up with `t()`. Rules, glossaries and the English and Chinese style guides are in `docs/i18n.md`. Engine (Rust) strings use `plyfold_i18n::tr!("<Japanese>", "<English>", "<Chinese>")`
+- **Never write UI strings directly in components**. Add them to the Japanese dictionary (`src/i18n/ja/<namespace>.ts`) and every other language's dictionary. Look them up with `t()`. See `docs/i18n.md` for the style guides and the argument order for `plyfold_i18n::tr!`.
 
 All languages:
 
