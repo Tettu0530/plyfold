@@ -61,7 +61,7 @@ struct AppSettings {
     send_key: String,
     /// Add messages to a running turn when the agent supports it
     steer_while_working: bool,
-    /// UI language: "auto" (the macOS language) / "ja" / "en" / "zh" / "es" / "pt" / "fr"
+    /// UI language: "auto" (the system language) / "ja" / "en" / "zh" / "es" / "pt" / "fr" / "ko" / "ru"
     language: String,
     /// Sidebar density: "comfortable" (two lines per session) / "compact" (one line)
     sidebar_density: String,
@@ -211,6 +211,8 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
             "El editor '{}' no está disponible",
             "O editor '{}' não está disponível",
             "L'éditeur '{}' n'est pas disponible",
+            "편집기 '{0}'이 사용할 수 없습니다",
+            "Редактор '{0}' не доступен",
             settings.editor
         ));
     }
@@ -221,7 +223,9 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
             "判定为无响应的时间须在 30 秒到 1 小时之间",
             "El tiempo de espera sin respuesta debe estar entre 30 segundos y 1 hora",
             "O tempo limite sem resposta deve estar entre 30 segundos e 1 hora",
-            "Le délai d'inactivité doit être compris entre 30 secondes et 1 heure"
+            "Le délai d'inactivité doit être compris entre 30 secondes et 1 heure",
+            "응답 대기 제한은 30초에서 1시간 사이여야 합니다",
+            "Время ожидания должно быть от 30 секунд до 1 часа"
         ));
     }
     if !(80..=150).contains(&settings.ui_scale) {
@@ -231,7 +235,9 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
             "显示大小须在 80% 到 150% 之间",
             "El tamaño de visualización debe estar entre 80% y 150%",
             "O tamanho da exibição deve estar entre 80% e 150%",
-            "La taille d'affichage doit être comprise entre 80% et 150%"
+            "La taille d'affichage doit être comprise entre 80% et 150%",
+            "표시 크기는 80%에서 150% 사이여야 합니다",
+            "Масштаб должен быть от 80% до 150%"
         ));
     }
     if settings.default_profile.len() > 128
@@ -246,7 +252,9 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
             "某项设置的值无效",
             "Una configuración tiene un valor no válido",
             "Uma configuração tem um valor inválido",
-            "Un paramètre contient une valeur non valide"
+            "Un paramètre contient une valeur non valide",
+            "설정 값이 올바르지 않습니다",
+            "Недопустимое значение настройки"
         ));
     }
     // Shortcuts are checked fully in the UI; here only keep the file small and plain
@@ -258,7 +266,9 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
             "快捷键设置无效",
             "La configuración de atajos de teclado no es válida",
             "As configurações de atalhos de teclado não são válidas",
-            "Les paramètres de raccourcis clavier ne sont pas valides"
+            "Les paramètres de raccourcis clavier ne sont pas valides",
+            "키보드 단축키 설정이 유효하지 않습니다",
+            "Клавишныеshortcuts не действительны"
         ));
     }
     let path = state.state_dir.join("settings.json");
@@ -760,7 +770,16 @@ async fn read_image(path: String) -> CmdResult<String> {
     let p = std::path::PathBuf::from(expand_home(&path));
     let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
-        return Err(plyfold_i18n::tr!("画像ではありません", "Not an image", "不是图片", "No es una imagen", "Não é uma imagem", "Ce n'est pas une image"));
+        return Err(plyfold_i18n::tr!(
+            "画像ではありません",
+            "Not an image",
+            "不是图片",
+            "No es una imagen",
+            "Não é uma imagem",
+            "Ce n'est pas une image",
+            "이미지 파일이 아닙니다",
+            "Это не изображение"
+        ));
     }
     // The name alone says nothing (a link named .png may point at any file): the bytes must be an image, and the
     // type shown is theirs. Base64-encode on the blocking pool as well for large images.
@@ -772,7 +791,7 @@ async fn read_image(path: String) -> CmdResult<String> {
                 "无法作为图片读取（不是图片，或超过 20 MB）",
                 "No se puede leer como imagen (no es una imagen o supera los 20 MB)",
                 "Não é possível ler como imagem (não é uma imagem ou excede 20 MB)",
-                "Impossible de lire comme image (ce n'est pas une image ou la taille dépasse 20 MB)"
+                "Impossible de lire comme image (ce n'est pas une image ou la taille dépasse 20 MB)", "이미지로 읽을 수 없습니다. (이미지가 아니거나, 크기가 20MB를 초과하는 경우입니다.)", "Необходимо читать данный текст, а не представлять его в виде изображения (если изображение не является изображением, или размер файла превышает 20 МБ)."
             ));
         };
         Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
@@ -868,7 +887,9 @@ fn rename_repo(state: State<'_, AppState>, path: String, name: String) -> CmdRes
             "名称太长（最多 80 个字符）",
             "El nombre es demasiado largo (máximo 80 caracteres)",
             "O nome é muito longo (máximo de 80 caracteres)",
-            "Le nom est trop long (80 caractères maximum)"
+            "Le nom est trop long (80 caractères maximum)",
+            "이름은 80자까지 입력할 수 있습니다",
+            "Имя не может быть длиннее 80 символов"
         ));
     }
     let mut settings = state.engine.repo_settings(&path);
@@ -893,7 +914,9 @@ fn open_file_in_editor(state: State<'_, AppState>, path: String) -> CmdResult<St
             "找不到文件",
             "Archivo no encontrado",
             "Arquivo não encontrado",
-            "Fichier introuvable"
+            "Fichier introuvable",
+            "파일을 찾을 수 없습니다",
+            "Файл не найден"
         ));
     }
     plyfold_worktree::ops::open_path_in_editor(&p, &editor).map_err(err)
@@ -986,7 +1009,9 @@ async fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<P
                 "配置 '{name}' 不存在",
                 "No se encontró el perfil '{name}'",
                 "Perfil '{name}' não encontrado",
-                "Profil '{name}' introuvable"
+                "Profil '{name}' introuvable",
+                "프로필 ‘{name}’을 찾을 수 없습니다",
+                "Профиль «{name}» не найден"
             )
         })?;
         let form = edit::describe(&name, def);
@@ -1041,6 +1066,8 @@ async fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: O
                     "Ya existe un perfil llamado '{}'",
                     "Já existe um perfil chamado '{}'",
                     "Un profil nommé '{}' existe déjà",
+                    "‘{0}’이라는 프로필이 이미 존재합니다",
+                    "Профиль с названием '{0}' уже существует",
                     form.name
                 ));
             }
@@ -1053,6 +1080,8 @@ async fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: O
                 "No se encontró el agente '{}'",
                 "Agente '{}' não encontrado",
                 "Agent '{}' introuvable",
+                "에이전트 ‘{}’을 찾을 수 없습니다",
+                "Агент «{}» не найден",
                 form.agent
             ));
         }
@@ -1069,7 +1098,9 @@ async fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: O
                 "切换目标只能是同一代理中使用 API 密钥或自定义提供商的配置（不能选择沿用 CLI 登录的配置）",
                 "El perfil alternativo debe pertenecer al mismo agente y usar una clave API o un proveedor personalizado (no uno que use el inicio de sesión propio del CLI)",
                 "O perfil alternativo deve ser do mesmo agente e usar uma chave API ou um provedor personalizado (não um que use o login próprio do CLI)",
-                "Le profil de secours doit appartenir au même agent et utiliser une clé API ou un fournisseur personnalisé (et non la connexion propre au CLI)"
+                "Le profil de secours doit appartenir au même agent et utiliser une clé API ou un fournisseur personnalisé (et non la connexion propre au CLI)",
+                "백그라운드는 API 키를 사용하거나 커스텀 프로바이더를 사용하는 동일한 에이전트의 프로필여야 합니다. (CLI 자체의 로그인 방식을 사용하는 것은 아닙니다.)",
+                "В качестве альтернативы должно использоваться профиль того же агента, который работает с API-ключом или пользовательским провайдером (а не с встроенным в CLI способом входа)."
             ));
         }
         let old_account = original.as_ref().zip(existing).and_then(|(o, d)| edit::key_account(o, d));
@@ -1109,7 +1140,9 @@ fn save_daily_limit(state: State<'_, AppState>, name: String, limit: DailyLimit)
             "配置 '{name}' 不存在",
             "No se encontró el perfil '{name}'",
             "Perfil '{name}' não encontrado",
-            "Profil '{name}' introuvable"
+            "Profil '{name}' introuvable",
+            "프로필 ‘{name}’을 찾을 수 없습니다",
+            "Профиль «{name}» не найден"
         ));
     }
     drop(cfg);
@@ -1147,7 +1180,16 @@ async fn save_shared_mcp(state: State<'_, AppState>, servers: Vec<edit::McpForm>
 async fn set_profile_key(state: State<'_, AppState>, name: String, value: String) -> CmdResult<()> {
     let value = value.trim().to_string();
     if value.is_empty() {
-        return Err(plyfold_i18n::tr!("キーが空です", "The key is empty", "密钥为空", "La clave está vacía", "A chave está vazia", "La clé est vide"));
+        return Err(plyfold_i18n::tr!(
+            "キーが空です",
+            "The key is empty",
+            "密钥为空",
+            "La clave está vacía",
+            "A chave está vazia",
+            "La clé est vide",
+            "키가 비어 있습니다",
+            "Ключ пуст"
+        ));
     }
     let account = {
         let cfg = state.config.read().unwrap();
@@ -1158,7 +1200,9 @@ async fn set_profile_key(state: State<'_, AppState>, name: String, value: String
                 "配置 '{name}' 不存在",
                 "No se encontró el perfil '{name}'",
                 "Perfil '{name}' não encontrado",
-                "Profil '{name}' introuvable"
+                "Profil '{name}' introuvable",
+                "프로필 ‘{name}’을 찾을 수 없습니다",
+                "Профиль «{name}» не найден"
             )
         })?;
         let (_, account) = edit::key_account(&name, def).ok_or_else(|| {
@@ -1168,7 +1212,9 @@ async fn set_profile_key(state: State<'_, AppState>, name: String, value: String
                 "此配置不使用密钥",
                 "Este perfil no usa una clave",
                 "Este perfil não usa uma chave",
-                "Ce profil n'utilise pas de clé"
+                "Ce profil n'utilise pas de clé",
+                "이 프로필은 키를 사용하지 않습니다",
+                "Этот профиль не использует ключ"
             )
         })?;
         account
@@ -1189,7 +1235,9 @@ async fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<(
                 "配置 '{name}' 不存在",
                 "No se encontró el perfil '{name}'",
                 "Perfil '{name}' não encontrado",
-                "Profil '{name}' introuvable"
+                "Profil '{name}' introuvable",
+                "프로필 ‘{name}’을 찾을 수 없습니다",
+                "Профиль «{name}» не найден"
             )
         })?;
         (edit::key_account(&name, def).filter(|(var, a)| *a == format!("{name}/{var}")), def.mcp.clone())
@@ -1239,7 +1287,9 @@ async fn merge_session(state: State<'_, AppState>, id: String, comparison: Optio
                 "所选会话与比较记录不匹配",
                 "La sesión seleccionada no coincide con el registro de comparación",
                 "A sessão selecionada não corresponde ao registro de comparação",
-                "La session sélectionnée ne correspond pas à l'enregistrement de comparaison"
+                "La session sélectionnée ne correspond pas à l'enregistrement de comparaison",
+                "선택된 세션이 비교 기록과 일치하지 않습니다",
+                "Выбранный сеанс не соответствует записям для сравнения"
             ));
         }
     }
@@ -1259,7 +1309,9 @@ async fn merge_session(state: State<'_, AppState>, id: String, comparison: Optio
                     "已合并到 {target}，但清理失败：{e}",
                     "Se fusionó en {target}, pero falló la limpieza: {e}",
                     "Mesclado em {target}, mas a limpeza falhou: {e}",
-                    "Fusionné dans {target}, mais le nettoyage a échoué : {e}"
+                    "Fusionné dans {target}, mais le nettoyage a échoué : {e}",
+                    "{target}과 병합되었지만, 정리 작업이 실패했습니다: {e}",
+                    "Слияние прошла успешно в {target}, но процедура очистки не удалась: {e}"
                 );
                 if comparison.is_none() {
                     return Err(message);
@@ -1335,7 +1387,9 @@ fn open_url(url: String) -> CmdResult<()> {
             "无法打开此链接",
             "No se puede abrir este enlace",
             "Não é possível abrir este link",
-            "Impossible d'ouvrir ce lien"
+            "Impossible d'ouvrir ce lien",
+            "이 링크는 열리지 않습니다",
+            "Этот ссылок нельзя открыть"
         ));
     }
     platform::open(&url).map_err(err)?;
@@ -1353,7 +1407,9 @@ fn reveal_file(path: String) -> CmdResult<()> {
             "找不到文件",
             "Archivo no encontrado",
             "Arquivo não encontrado",
-            "Fichier introuvable"
+            "Fichier introuvable",
+            "파일을 찾을 수 없습니다",
+            "Файл не найден"
         ));
     }
     platform::reveal(p).map_err(err)
@@ -1375,7 +1431,16 @@ async fn discard_session_changes(state: State<'_, AppState>, id: String) -> CmdR
 fn rename_session(state: State<'_, AppState>, id: String, title: String) -> CmdResult<()> {
     let title = title.trim();
     if title.is_empty() {
-        return Err(plyfold_i18n::tr!("名前が空です", "The name is empty", "名称为空", "El nombre está vacío", "O nome está vazio", "Le nom est vide"));
+        return Err(plyfold_i18n::tr!(
+            "名前が空です",
+            "The name is empty",
+            "名称为空",
+            "El nombre está vacío",
+            "O nome está vazio",
+            "Le nom est vide",
+            "이름이 비어 있습니다",
+            "Имя не указано"
+        ));
     }
     state.engine.store().rename_by_user(&id, title).map_err(err)?;
     if let Some(runtime) = &state.artifact {

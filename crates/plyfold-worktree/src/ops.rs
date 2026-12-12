@@ -47,7 +47,9 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
             "提交信息为空",
             "El mensaje del commit está vacío",
             "A mensagem do commit está vazia",
-            "Le message de commit est vide"
+            "Le message de commit est vide",
+            "커밋 메시지가 비어 있습니다",
+            "Сообщение коммита пустое"
         )));
     }
     git(&wt.path, &["add", "-A"])?;
@@ -58,7 +60,9 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
             "没有可提交的更改",
             "No hay cambios para hacer commit",
             "Não há alterações para fazer commit",
-            "Aucune modification à committer"
+            "Aucune modification à committer",
+            "커밋할 변경 사항이 없습니다",
+            "Нет изменений для коммита"
         )));
     }
     git(&wt.path, &["commit", "-q", "-m", message])?;
@@ -79,7 +83,9 @@ fn session_branch_error() -> WorktreeError {
         "当前未检出会话的原始分支。请检查当前分支",
         "La rama original de la sesión no está activa. Revisa la rama actual",
         "A branch original da sessão não está em checkout. Verifique a branch atual",
-        "La branche d'origine de la session n'est pas active. Vérifiez la branche actuelle"
+        "La branche d'origine de la session n'est pas active. Vérifiez la branche actuelle",
+        "세션의 원래 브랜치는 체크아웃되어 있지 않습니다. 현재 브랜치를 확인하세요.",
+        "Сессионная ветка не выделена. Убедитесь в актуальной ветке."
     ))
 }
 
@@ -97,7 +103,9 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
             "有未提交的更改。请先提交",
             "Hay cambios sin confirmar. Haz commit primero",
             "Há alterações não commitadas. Faça commit primeiro",
-            "Il y a des modifications non committées. Committez-les d'abord"
+            "Il y a des modifications non committées. Committez-les d'abord",
+            "변경 사항이 아직 커밋되지 않았습니다. 먼저 그 변경 사항들을 커밋해야 합니다",
+            "Есть незавершенные изменения. Сначала необходимо комитетировать их"
         )));
     }
     if st.commits == 0 {
@@ -107,7 +115,9 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
             "没有可合并的提交",
             "No hay commits para fusionar",
             "Não há commits para mesclar",
-            "Aucun commit à fusionner"
+            "Aucun commit à fusionner",
+            "병합할 커밋이 없습니다",
+            "Нет коммитов для слияния"
         )));
     }
     let target = st.target.ok_or_else(|| {
@@ -117,7 +127,9 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
             "原仓库的 HEAD 不在分支上，无法确定合并目标",
             "El HEAD del repositorio original no está en una rama, por lo que no hay destino de fusión",
             "O HEAD do repositório original não está em uma branch, portanto não há destino de mesclagem",
-            "HEAD du dépôt d'origine n'est pas sur une branche, il n'y a donc pas de cible de fusion"
+            "HEAD du dépôt d'origine n'est pas sur une branche, il n'y a donc pas de cible de fusion",
+            "원본 저장소의 HEAD는 브랜치에 있지 않으므로, 병합 대상이 없습니다.",
+            "В оригинальном репозитории не установлена версия HEAD, поэтому нет цели для слияния."
         ))
     })?;
     if st.merged {
@@ -127,7 +139,9 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
             "已合并到 {target}",
             "Ya está fusionado en {target}",
             "Já mesclado em {target}",
-            "Déjà fusionné dans {target}"
+            "Déjà fusionné dans {target}",
+            "이미 {target}에 병합되었습니다",
+            "Уже влито в {target}"
         )));
     }
     let msg = format!("Merge {} (Plyfold)", wt.branch);
@@ -139,7 +153,9 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
             "无法合并到 {target}。更改存在冲突，或原仓库有未提交的更改。原仓库已恢复到合并前的状态。\n{e}",
             "No se pudo fusionar en {target}. Los cambios entran en conflicto o el repositorio original tiene cambios sin confirmar. El repositorio original se restauró a su estado anterior a la fusión.\n{e}",
             "Não foi possível mesclar em {target}. As alterações entram em conflito ou o repositório original tem alterações não commitadas. O repositório original foi restaurado ao estado anterior à mesclagem.\n{e}",
-            "Impossible de fusionner dans {target}. Les modifications sont en conflit ou le dépôt d'origine contient des modifications non committées. Le dépôt d'origine a été restauré dans son état d'avant la fusion.\n{e}"
+            "Impossible de fusionner dans {target}. Les modifications sont en conflit ou le dépôt d'origine contient des modifications non committées. Le dépôt d'origine a été restauré dans son état d'avant la fusion.\n{e}",
+            "{target}에 병합할 수 없습니다. 변경 사항이 충돌하거나 원본 저장소에 커밋하지 않은 변경 사항이 있습니다. 원본 저장소를 병합 전 상태로 되돌렸습니다.\n{e}",
+            "Не удалось выполнить слияние с {target}. Изменения конфликтуют либо в исходном репозитории есть незакоммиченные правки. Исходный репозиторий возвращён к состоянию до слияния.\n{e}"
         )));
     }
     Ok(target)
@@ -162,7 +178,9 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
             "有未提交的更改。请先提交",
             "Hay cambios sin confirmar. Haz commit primero",
             "Há alterações não commitadas. Faça commit primeiro",
-            "Il y a des modifications non committées. Committez-les d'abord"
+            "Il y a des modifications non committées. Committez-les d'abord",
+            "변경 사항이 아직 커밋되지 않았습니다. 먼저 그 변경 사항들을 커밋해야 합니다",
+            "Есть незавершенные изменения. Сначала необходимо комитетировать их"
         )));
     }
     if st.commits == 0 {
@@ -172,7 +190,9 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
             "没有可用于创建 PR 的提交",
             "No hay commits para un PR",
             "Não há commits para um PR",
-            "Aucun commit pour une PR"
+            "Aucun commit pour une PR",
+            "PR에 포함할 커밋이 없습니다",
+            "Нет коммитов для PR"
         )));
     }
     if !has("gh") {
@@ -182,7 +202,9 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
             "找不到 gh（GitHub CLI）。请用 brew install gh 安装，然后运行 gh auth login",
             "No se encontró gh (GitHub CLI). Instálalo con brew install gh y luego ejecuta gh auth login",
             "gh (GitHub CLI) não encontrado. Instale com brew install gh e depois execute gh auth login",
-            "gh (GitHub CLI) introuvable. Installez-le avec brew install gh, puis exécutez gh auth login"
+            "gh (GitHub CLI) introuvable. Installez-le avec brew install gh, puis exécutez gh auth login",
+            "GitHub CLI가 찾을 수 없습니다. brew install gh 명령으로 설치한 후, gh auth login을 실행하세요.",
+            "gh (GitHub CLI) не найден. Установите его с помощью команды brew install gh, затем выполните команду gh auth login."
         )));
     }
     if git(&wt.repo, &["remote", "get-url", "origin"]).is_err() {
@@ -192,7 +214,9 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
             "此仓库没有 origin",
             "Este repositorio no tiene un remoto origin",
             "Este repositório não tem o remoto origin",
-            "Ce dépôt n'a pas de dépôt distant origin"
+            "Ce dépôt n'a pas de dépôt distant origin",
+            "이 리포지엄에는 원래의 원격 저장소가 없습니다",
+            "В этом репозитории нет исходного кода"
         )));
     }
     git(&wt.path, &["push", "-q", "-u", "origin", &wt.branch])?;
@@ -202,7 +226,9 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
         "在 Plyfold 会话中做出的更改。",
         "Cambios realizados en una sesión de Plyfold.",
         "Alterações feitas em uma sessão do Plyfold.",
-        "Modifications effectuées dans une session Plyfold."
+        "Modifications effectuées dans une session Plyfold.",
+        "Plyfold 세션에서 이루어진 변경 사항들.",
+        "Изменения, сделанные в сессии Plyfold."
     );
     let mut args = vec!["pr", "create", "--head", &wt.branch, "--title", title, "--body", &body];
     if let Some(t) = st.target.as_deref() {
@@ -217,6 +243,8 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
             "No se pudo crear el PR (la rama fue enviada con push): {}",
             "Não foi possível criar o PR (a branch foi enviada por push): {}",
             "Impossible de créer la PR (la branche a été poussée) : {}",
+            "PR을 생성할 수 없습니다 (브랜치가 푸시되었습니다): {0}",
+            "Не удалось создать PR-запрос (ветка не была поставлена): {0}",
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
@@ -242,7 +270,9 @@ pub fn open_path_in_editor(path: &std::path::Path, prefer: &str) -> Result<Strin
                 "找不到 {name} 的命令（{cmd}）。请在设置中重新选择编辑器",
                 "No se encontró el comando de {name} ({cmd}). Elige otro editor en Configuración",
                 "Comando do {name} ({cmd}) não encontrado. Escolha outro editor nas Configurações",
-                "Commande {name} ({cmd}) introuvable. Choisissez un autre éditeur dans les Paramètres"
+                "Commande {name} ({cmd}) introuvable. Choisissez un autre éditeur dans les Paramètres",
+                "{name} 명령어({cmd})를 찾을 수 없습니다. 설정에서 다른 편집기를 선택하세요.",
+                "Не найден командой {name} команда {cmd}. Выберите другой редактор в настройках."
             )));
         }
         crate::command(cmd).arg(&path).spawn()?;

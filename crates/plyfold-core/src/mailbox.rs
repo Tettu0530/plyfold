@@ -81,7 +81,9 @@ fn unavailable() -> CoreError {
         "当前无法向该会话发送消息。",
         "Esta sesión no puede recibir mensajes en este momento.",
         "Esta sessão não pode receber mensagens no momento.",
-        "Cette session ne peut pas recevoir de messages pour le moment."
+        "Cette session ne peut pas recevoir de messages pour le moment.",
+        "이 세션은 현재 메시지를 받지 못할 수 있습니다.",
+        "В данный момент сеанс не может принимать сообщений."
     ))
 }
 
@@ -213,6 +215,8 @@ impl Engine {
                     "No se pudo entregar el mensaje a {}: {error}",
                     "Não foi possível entregar a mensagem para {}: {error}",
                     "Impossible de remettre le message à {} : {error}",
+                    "{0}으로 메시지를 전송할 수 없었습니다: {error}",
+                    "Не удалось передать сообщение в {0}: {error}",
                     to.title
                 ),
             );

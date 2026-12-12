@@ -56,17 +56,17 @@ pub type FrameSink = Arc<dyn Fn(Direction, &str) + Send + Sync>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcpError {
-    #[error("{}", plyfold_i18n::tr!("RPC エラー {}: {}", "RPC error {}: {}", "RPC 错误 {}：{}", "Error RPC {}: {}", "Erro RPC {}: {}", "Erreur RPC {} : {}", .code, .message))]
+    #[error("{}", plyfold_i18n::tr!("RPC エラー {}: {}", "RPC error {}: {}", "RPC 错误 {}：{}", "Error RPC {}: {}", "Erro RPC {}: {}", "Erreur RPC {} : {}", "RPC 오류 {0}: {1}", "Ошибка RPC: {0}: {1}", .code, .message))]
     Rpc { code: i64, message: String, data: Option<Value> },
-    #[error("{}", plyfold_i18n::tr!("{} が {} 秒でタイムアウトしました", "{} timed out after {} seconds", "{} 在 {} 秒后超时", "{} agotó el tiempo de espera tras {} segundos", "{} expirou após {} segundos", "{} a expiré après {} secondes", .method, .secs))]
+    #[error("{}", plyfold_i18n::tr!("{} が {} 秒でタイムアウトしました", "{} timed out after {} seconds", "{} 在 {} 秒后超时", "{} agotó el tiempo de espera tras {} segundos", "{} expirou após {} segundos", "{} a expiré après {} secondes", "{0}은 {1}초 후에 시간 초과되었습니다", "{0} зашло в течение {1} секунд", .method, .secs))]
     Timeout { method: String, secs: u64 },
-    #[error("{}", plyfold_i18n::tr!("エージェントとの接続が切れました: {}", "Lost the connection to the agent: {}", "与代理的连接已断开：{}", "Se perdió la conexión con el agente: {}", "A conexão com o agente foi perdida: {}", "Connexion avec l'agent perdue : {}", .0))]
+    #[error("{}", plyfold_i18n::tr!("エージェントとの接続が切れました: {}", "Lost the connection to the agent: {}", "与代理的连接已断开：{}", "Se perdió la conexión con el agente: {}", "A conexão com o agente foi perdida: {}", "Connexion avec l'agent perdue : {}", "에이전트와의 연결이 끊겼습니다: {0}", "Перерыв в связи с агентом: {0}", .0))]
     Closed(String),
-    #[error("{}", plyfold_i18n::tr!("エージェントを起動できません（{}）: {}", "Cannot start the agent ({}): {}", "无法启动代理（{}）：{}", "No se puede iniciar el agente ({}): {}", "Não é possível iniciar o agente ({}): {}", "Impossible de démarrer l'agent ({}) : {}", .command, .source))]
+    #[error("{}", plyfold_i18n::tr!("エージェントを起動できません（{}）: {}", "Cannot start the agent ({}): {}", "无法启动代理（{}）：{}", "No se puede iniciar el agente ({}): {}", "Não é possível iniciar o agente ({}): {}", "Impossible de démarrer l'agent ({}) : {}", "에이전트({})를 시작할 수 없습니다: {}", "Не удалось запустить агента ({}): {}", .command, .source))]
     Spawn { command: String, source: std::io::Error },
-    #[error("{}", plyfold_i18n::tr!("応答の形式が想定と違います（{}）: {}", "Unexpected response format ({}): {}", "响应格式与预期不符（{}）：{}", "Formato de respuesta inesperado ({}): {}", "Formato de resposta inesperado ({}): {}", "Format de réponse inattendu ({}) : {}", .method, .source))]
+    #[error("{}", plyfold_i18n::tr!("応答の形式が想定と違います（{}）: {}", "Unexpected response format ({}): {}", "响应格式与预期不符（{}）：{}", "Formato de respuesta inesperado ({}): {}", "Formato de resposta inesperado ({}): {}", "Format de réponse inattendu ({}) : {}", "예상치 못한 응답 형식({0}): {1}", "Неожиданный формат ответа ({0}): {1}", .method, .source))]
     Decode { method: String, source: serde_json::Error },
-    #[error("{}", plyfold_i18n::tr!("書き込みに失敗しました: {}", "Write failed: {}", "写入失败：{}", "Error de escritura: {}", "Falha na gravação: {}", "Échec de l'écriture : {}", .0))]
+    #[error("{}", plyfold_i18n::tr!("書き込みに失敗しました: {}", "Write failed: {}", "写入失败：{}", "Error de escritura: {}", "Falha na gravação: {}", "Échec de l'écriture : {}", "실패했습니다: {0}", "Ошибка при записи: {0}", .0))]
     Io(#[from] std::io::Error),
 }
 
@@ -181,6 +181,8 @@ impl Connection {
                                 "(el agente envió una línea de más de {} MiB, por lo que se cerró la conexión)",
                                 "(o agente enviou uma linha com mais de {} MiB, portanto a conexão foi encerrada)",
                                 "(l'agent a envoyé une ligne de plus de {} MiB, la connexion a donc été fermée)",
+                                "(에이전트가 {0} MiB 크기의 데이터를 전송했기 때문에 연결이 종료되었습니다.)",
+                                "Агент отправил файл размером {0} МБ, поэтому соединение было закрыто.",
                                 MAX_FRAME >> 20
                             ));
                             break;
@@ -210,7 +212,9 @@ impl Connection {
                         "进程已退出",
                         "el proceso finalizó",
                         "o processo foi encerrado",
-                        "le processus s'est terminé"
+                        "le processus s'est terminé",
+                        "프로세스가 종료되었습니다",
+                        "Процесс завершился"
                     ))));
                 }
                 let _ = tx.send(Incoming::Closed);
@@ -256,7 +260,9 @@ impl Connection {
                     "未收到响应",
                     "no se recibió respuesta",
                     "nenhuma resposta foi recebida",
-                    "aucune réponse reçue"
+                    "aucune réponse reçue",
+                    "응답이 전혀 받지 못했습니다",
+                    "Никакого ответа не было получено"
                 )))
             })
         };

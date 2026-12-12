@@ -25,7 +25,7 @@ pub enum ProfileError {
         "'{}' 既不是配置，也不是代理",
         "'{}' no es ni un perfil ni un agente",
         "'{}' não é nem um perfil nem um agente",
-        "'{}' n'est ni un profil ni un agent",
+        "'{}' n'est ni un profil ni un agent", "“{0}”은 프로필이거나 에이전트가 아닙니다", "“{0}” не является ни профилем, ни агентом",
         .0
     ))]
     UnknownTarget(String),
@@ -35,7 +35,7 @@ pub enum ProfileError {
         "配置 '{}' 的代理 '{}' 未定义",
         "El agente '{1}' para el perfil '{0}' no está definido",
         "O agente '{1}' do perfil '{0}' não está definido",
-        "L'agent '{1}' pour le profil '{0}' n'est pas défini",
+        "L'agent '{1}' pour le profil '{0}' n'est pas défini", "프로필 '{0}'에 대한 에이전트 '{1}'이 정의되어 있지 않습니다", "Агент '{1}' для профиля '{0}' не определен",
         .profile,
         .agent
     ))]
@@ -46,7 +46,7 @@ pub enum ProfileError {
         "代理 '{}' 没有 config_dir_env，无法 isolate",
         "El agente '{}' no tiene config_dir_env, por lo que no se puede aislar",
         "O agente '{}' não tem config_dir_env, portanto não pode ser isolado",
-        "L'agent '{}' n'a pas de config_dir_env et ne peut donc pas être isolé",
+        "L'agent '{}' n'a pas de config_dir_env et ne peut donc pas être isolé", "에이전트 '{0}'에는 config_dir_env이 없으므로, 격리될 수 없습니다", "Агент '{0}' не имеет переменной config_dir_env, поэтому его нельзя изолировать",
         .0
     ))]
     CannotIsolate(String),
@@ -56,7 +56,7 @@ pub enum ProfileError {
         "{} 的路径必须位于配置目录内：{}",
         "Las rutas de {} deben permanecer dentro del directorio del perfil: {}",
         "Os caminhos de {} devem permanecer dentro do diretório do perfil: {}",
-        "Les chemins de {} doivent rester dans le répertoire du profil : {}",
+        "Les chemins de {} doivent rester dans le répertoire du profil : {}", "{} 경로는 프로필 디렉터리 안에 있어야 합니다: {}", "Пути {} должны находиться внутри каталога профиля: {}",
         .0,
         .1
     ))]
@@ -67,7 +67,7 @@ pub enum ProfileError {
         "未知的密钥来源 '{}'（keychain / keychain:<名称>/<变量名> / env:VAR）",
         "Origen de clave desconocido '{}' (usa keychain / keychain:<nombre>/<variable> / env:VAR)",
         "Origem de chave desconhecida '{}' (use keychain / keychain:<nome>/<variável> / env:VAR)",
-        "Source de clé inconnue '{}' (utilisez keychain / keychain:<nom>/<variable> / env:VAR)",
+        "Source de clé inconnue '{}' (utilisez keychain / keychain:<nom>/<variable> / env:VAR)", "알 수 없는 키 소스 '{0}'입니다. (키체인 사용 / 키체인:<이름>/<변수> / env:VAR)를 사용하세요.", "Неизвестный ключ источника '{0}' (используйте keychain / keychain:<название>/<переменная> / env:VAR)",
         .0
     ))]
     BadKeySource(String),
@@ -77,7 +77,7 @@ pub enum ProfileError {
         "无法获取机密值（{}）：{}",
         "No se puede obtener el secreto ({}): {}",
         "Não é possível obter o segredo ({}): {}",
-        "Impossible d'obtenir le secret ({}) : {}",
+        "Impossible d'obtenir le secret ({}) : {}", "비밀 값({})을 가져올 수 없습니다: {}", "Не удалось получить секрет ({}): {}",
         .account,
         .reason
     ))]
@@ -88,7 +88,7 @@ pub enum ProfileError {
         "无法读取设置文件：{}",
         "No se puede leer el archivo de configuración: {}",
         "Não é possível ler o arquivo de configuração: {}",
-        "Impossible de lire le fichier de configuration : {}",
+        "Impossible de lire le fichier de configuration : {}", "config 파일을 읽을 수 없습니다: {0}", "Невозможно прочитать файл конфигурации: {0}",
         .0
     ))]
     Io(#[from] std::io::Error),
@@ -98,7 +98,7 @@ pub enum ProfileError {
         "设置文件格式无效：{}",
         "El archivo de configuración tiene un formato no válido: {}",
         "O arquivo de configuração está malformado: {}",
-        "Le fichier de configuration est mal formé : {}",
+        "Le fichier de configuration est mal formé : {}", "설정 파일이 잘못된 형태입니다: {0}", "Файл конфигурации некорректно сформирован: {0}",
         .0
     ))]
     Parse(#[from] toml::de::Error),
@@ -310,7 +310,9 @@ impl DailyLimit {
                 "令牌上限须为正整数，费用上限须为正金额并指定 USD 等三字母货币代码",
                 "Usa un número entero positivo para los tokens, y un importe positivo con un código de moneda de tres letras como USD para el costo",
                 "Use um número inteiro positivo para tokens e um valor positivo com um código de moeda de três letras como USD para o custo",
-                "Utilisez un entier positif pour les tokens, ainsi qu'un montant positif et un code de devise à trois lettres tel que USD pour le coût"
+                "Utilisez un entier positif pour les tokens, ainsi qu'un montant positif et un code de devise à trois lettres tel que USD pour le coût",
+                "토큰에는 양의 전체 숫자를 사용하고, 비용에는 양의 금액과 USD와 같은 세 글자로 된 통화 코드를 사용하세요.",
+                "Используйте положительные целые числа для обозначения токенов, а также положительные значения и трехбуквенный код валюты, такой как USD, для обозначения стоимости."
             )));
         }
         Ok(())
@@ -482,7 +484,9 @@ impl Config {
                     "设置目录必须是绝对路径或以 ~/ 开头",
                     "El directorio de configuración debe ser una ruta absoluta o empezar con ~/",
                     "O diretório de configuração deve ser um caminho absoluto ou começar com ~/",
-                    "Le répertoire de configuration doit être un chemin absolu ou commencer par ~/"
+                    "Le répertoire de configuration doit être un chemin absolu ou commencer par ~/",
+                    "config 디렉터리는 절대 경로여야 하거나 ~/로 시작해야 합니다.",
+                    "Паттерн для UI-образования должен соответствовать следующему формату: `Паттерн для UI-образования`. Необходимо сохранить все позиции с"
                 )));
             }
             env_summary.push(format!("{var}={}", dir.display()));
@@ -528,7 +532,9 @@ impl Config {
                         "环境变量未设置",
                         "La variable de entorno no está definida",
                         "A variável de ambiente não está definida",
-                        "La variable d'environnement n'est pas définie"
+                        "La variable d'environnement n'est pas définie",
+                        "환경 변수가 설정되어 있지 않습니다",
+                        "Строка UI приложения Plyfold-coding-agent не задана"
                     ),
                 })?
             } else {
@@ -671,7 +677,9 @@ fn invalid_header_notice(name: &str, header: &str) -> String {
         "未传递 MCP 服务器“{name}”。请求头“{header}”的名称或值无效",
         "No se pasó el servidor MCP “{name}”. El encabezado “{header}” tiene un nombre o valor no válido",
         "O servidor MCP “{name}” não foi passado. O cabeçalho “{header}” tem um nome ou valor inválido",
-        "Le serveur MCP « {name} » n'a pas été transmis. L'en-tête « {header} » a un nom ou une valeur invalide"
+        "Le serveur MCP « {name} » n'a pas été transmis. L'en-tête « {header} » a un nom ou une valeur invalide",
+        "MCP 서버 ‘{name}’은(는) 전달하지 않습니다. 헤더 ‘{header}’의 이름 또는 값이 올바르지 않습니다",
+        "MCP-сервер «{name}» не передан. Недопустимое имя или значение заголовка «{header}»"
     )
 }
 
@@ -682,7 +690,9 @@ fn invalid_env_notice(name: &str, var: &str) -> String {
         "未传递 MCP 服务器“{name}”。环境变量“{var}”的名称或值无效",
         "No se pasó el servidor MCP “{name}”. La variable de entorno “{var}” tiene un nombre o valor no válido",
         "O servidor MCP “{name}” não foi passado. A variável de ambiente “{var}” tem um nome ou valor inválido",
-        "Le serveur MCP « {name} » n'a pas été transmis. La variable d'environnement « {var} » a un nom ou une valeur invalide"
+        "Le serveur MCP « {name} » n'a pas été transmis. La variable d'environnement « {var} » a un nom ou une valeur invalide",
+        "MCP 서버 ‘{name}’은(는) 전달하지 않습니다. 환경 변수 ‘{var}’의 이름 또는 값이 올바르지 않습니다",
+        "MCP-сервер «{name}» не передан. Недопустимое имя или значение переменной окружения «{var}»"
     )
 }
 
@@ -704,7 +714,9 @@ pub fn prepare_mcp(servers: &[ResolvedMcp], http: bool, sse: bool) -> (Vec<McpSe
                 "未传递没有名称的 MCP 服务器",
                 "No se pasó un servidor MCP sin nombre",
                 "Um servidor MCP sem nome não foi passado",
-                "Un serveur MCP sans nom n'a pas été transmis"
+                "Un serveur MCP sans nom n'a pas été transmis",
+                "이름이 없는 MCP 서버는 전달되지 않았습니다",
+                "Не был передан сервер MCP без имени"
             ));
             continue;
         }
@@ -715,7 +727,9 @@ pub fn prepare_mcp(servers: &[ResolvedMcp], http: bool, sse: bool) -> (Vec<McpSe
                 "未传递 MCP 服务器“{name}”。已有同名服务器",
                 "No se pasó el servidor MCP “{name}”. Ese nombre ya está en uso",
                 "O servidor MCP “{name}” não foi passado. Esse nome já está em uso",
-                "Le serveur MCP « {name} » n'a pas été transmis. Ce nom est déjà utilisé"
+                "Le serveur MCP « {name} » n'a pas été transmis. Ce nom est déjà utilisé",
+                "MCP 서버 “{name}”은 전달되지 않았습니다. 그 이름은 이미 사용 중입니다.",
+                "Сервер MCP “{name}” не был указан. Это имя уже используется."
             ));
             continue;
         }
@@ -731,7 +745,9 @@ pub fn prepare_mcp(servers: &[ResolvedMcp], http: bool, sse: bool) -> (Vec<McpSe
                 "未传递 MCP 服务器“{name}”。凭据（{keys}）未保存在钥匙串中",
                 "No se pasó el servidor MCP “{name}”. Las credenciales ({keys}) no están guardadas en el Keychain",
                 "O servidor MCP “{name}” não foi passado. As credenciais ({keys}) não estão salvas no Keychain",
-                "Le serveur MCP « {name} » n'a pas été transmis. Les identifiants ({keys}) ne sont pas enregistrés dans le Keychain"
+                "Le serveur MCP « {name} » n'a pas été transmis. Les identifiants ({keys}) ne sont pas enregistrés dans le Keychain",
+                "MCP 서버 ‘{name}’은(는) 전달하지 않습니다. 인증 정보({keys})가 키체인에 저장되어 있지 않습니다",
+                "MCP-сервер «{name}» не передан. Учётные данные ({keys}) не сохранены в связке ключей"
             ));
             continue;
         }
@@ -849,7 +865,9 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
             "未传递 MCP 服务器“{name}”。命令为空",
             "No se pasó el servidor MCP “{name}”. El comando está vacío",
             "O servidor MCP “{name}” não foi passado. O comando está vazio",
-            "Le serveur MCP « {name} » n'a pas été transmis. La commande est vide"
+            "Le serveur MCP « {name} » n'a pas été transmis. La commande est vide",
+            "MCP 서버 “{name}”이 전달되지 않았습니다. 명령어는 비어 있습니다",
+            "Сервер MCP “{name}” не был передан. Команда пустая"
         ));
     }
     let path = Path::new(command);
@@ -863,7 +881,9 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
             "未传递 MCP 服务器“{name}”。找不到命令 {command}",
             "No se pasó el servidor MCP “{name}”. No se encontró el comando {command}",
             "O servidor MCP “{name}” não foi passado. O comando {command} não foi encontrado",
-            "Le serveur MCP « {name} » n'a pas été transmis. La commande {command} est introuvable"
+            "Le serveur MCP « {name} » n'a pas été transmis. La commande {command} est introuvable",
+            "MCP 서버 “{name}”이 전달되지 않았습니다. 명령어 {command}을 찾을 수 없었습니다.",
+            "Сервер MCP “{name}” не был указан. Команда {command} не была найдена."
         ));
     }
     if command.contains('/') || command.contains('\\') {
@@ -873,7 +893,9 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
             "未传递 MCP 服务器“{name}”。请使用绝对路径，或 PATH 中的命令名",
             "No se pasó el servidor MCP “{name}”. Usa una ruta absoluta o el nombre de un comando en PATH",
             "O servidor MCP “{name}” não foi passado. Use um caminho absoluto ou o nome de um comando no PATH",
-            "Le serveur MCP « {name} » n'a pas été transmis. Utilisez un chemin absolu ou le nom d'une commande dans PATH"
+            "Le serveur MCP « {name} » n'a pas été transmis. Utilisez un chemin absolu ou le nom d'une commande dans PATH",
+            "MCP 서버 “{name}”는 전달되지 않았습니다. 절대적인 경로를 사용하거나 PATH에 있는 명령어의 이름을 사용해야 합니다.",
+            "Сервер MCP “{name}” не был указан. Необходимо использовать абсолютный путь или имя команды, находящейся в PATH."
         ));
     }
     match which::which(command) {
@@ -884,7 +906,9 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
             "未传递 MCP 服务器“{name}”。找不到命令 {command}",
             "No se pasó el servidor MCP “{name}”. No se encontró el comando {command}",
             "O servidor MCP “{name}” não foi passado. O comando {command} não foi encontrado",
-            "Le serveur MCP « {name} » n'a pas été transmis. La commande {command} est introuvable"
+            "Le serveur MCP « {name} » n'a pas été transmis. La commande {command} est introuvable",
+            "MCP 서버 “{name}”이 전달되지 않았습니다. 명령어 {command}을 찾을 수 없었습니다.",
+            "Сервер MCP “{name}” не был указан. Команда {command} не была найдена."
         )),
     }
 }
@@ -898,7 +922,9 @@ fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), Str
             "未传递没有名称的 MCP 服务器",
             "No se pasó un servidor MCP sin nombre",
             "Um servidor MCP sem nome não foi passado",
-            "Un serveur MCP sans nom n'a pas été transmis"
+            "Un serveur MCP sans nom n'a pas été transmis",
+            "이름이 없는 MCP 서버는 전달되지 않았습니다",
+            "Не был передан сервер MCP без имени"
         ));
     }
     if !advertised {
@@ -908,7 +934,9 @@ fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), Str
             "未传递 MCP 服务器“{name}”。此代理不支持 {kind}",
             "No se pasó el servidor MCP “{name}”. Este agente no admite {kind}",
             "O servidor MCP “{name}” não foi passado. Este agente não oferece suporte a {kind}",
-            "Le serveur MCP « {name} » n'a pas été transmis. Cet agent ne prend pas en charge {kind}"
+            "Le serveur MCP « {name} » n'a pas été transmis. Cet agent ne prend pas en charge {kind}",
+            "MCP 서버 “{name}”이 전달되지 않았습니다. 이 에이전트는 {kind}을 지원하지 않습니다.",
+            "Сервер MCP “{name}” не был передан. Этот агент не поддерживает тип {kind}."
         ));
     }
     if mcp_url_ok(url) {
@@ -920,7 +948,9 @@ fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), Str
         "未传递 MCP 服务器“{name}”。URL 必须以 https:// 开头（http:// 仅限本机的服务器）",
         "No se pasó el servidor MCP “{name}”. La URL debe empezar con https:// (http:// solo para un servidor en esta máquina)",
         "O servidor MCP “{name}” não foi passado. A URL deve começar com https:// (http:// apenas para um servidor nesta máquina)",
-        "Le serveur MCP « {name} » n'a pas été transmis. L'URL doit commencer par https:// (http:// uniquement pour un serveur sur cette machine)"
+        "Le serveur MCP « {name} » n'a pas été transmis. L'URL doit commencer par https:// (http:// uniquement pour un serveur sur cette machine)",
+        "MCP 서버 “{name}”이 전달되지 않았습니다. URL은 반드시 https://로 시작해야 합니다 (이 머신상의 서버의 경우 http://로 시작하는 URL은 사용할 수 없습니다).",
+        "Сервер MCP “{name}” не был указан. URL должен начинаться с https:// (http:// – только для серверов, находящихся на этой машине)."
     ))
 }
 

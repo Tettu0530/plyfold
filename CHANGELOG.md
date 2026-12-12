@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Add Korean and Russian localizations across the desktop UI and engine messages. They are drafts and have not been reviewed by native speakers.
 - Rename a session from the context menu of its tab.
 
 ### Changed

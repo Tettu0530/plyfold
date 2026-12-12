@@ -35,7 +35,9 @@ pub fn save(dir: &Path, tasks: &[Task]) -> Result<(), String> {
             "无法保存排队任务（过多或过长）",
             "No se puede guardar la cola (demasiadas tareas o demasiado largas)",
             "Não é possível salvar a fila (tarefas demais ou muito longas)",
-            "Impossible d'enregistrer la file d'attente (trop de tâches ou trop longues)"
+            "Impossible d'enregistrer la file d'attente (trop de tâches ou trop longues)",
+            "큐를 저장할 수 없습니다. (너무 많거나 길어서 저장할 수 없습니다.)",
+            "Невозможно сохранить очередь (очень большая или слишком длинная)."
         ));
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

@@ -1,4 +1,5 @@
 // Types matching the serde shapes on the Rust side (plyfold-core / plyfold-store)
+import type { LangSetting } from "@/i18n";
 
 export type SessionStatus = "starting" | "idle" | "working" | "awaiting_permission" | "stalled" | "error" | "closed";
 
@@ -225,7 +226,7 @@ export interface AppSettings {
   /** Key that sends from the input box */
   send_key: "enter" | "cmd_enter";
   /** UI language (auto follows macOS) */
-  language: "auto" | "ja" | "en" | "zh" | "es" | "pt" | "fr";
+  language: LangSetting;
   /** Sidebar density */
   sidebar_density: "comfortable" | "compact";
   /** Notify when a turn finishes in a session you are not looking at */

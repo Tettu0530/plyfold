@@ -405,6 +405,8 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
             "{} no admite la conexión con una clave",
             "{} não oferece suporte à conexão com uma chave",
             "{} ne prend pas en charge la connexion par clé",
+            "{0}은 키를 사용하여 연결을 지원하지 않습니다",
+            "{0} не поддерживает подключение с использованием ключа",
             form.agent
         )));
     }
@@ -431,7 +433,9 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
             "模型名称不能包含空格或引号",
             "El nombre del modelo no puede tener espacios ni comillas",
             "O nome do modelo não pode conter espaços ou aspas",
-            "Le nom du modèle ne peut pas contenir d'espaces ni de guillemets"
+            "Le nom du modèle ne peut pas contenir d'espaces ni de guillemets",
+            "모델 이름에는 공백이나 인용문이 없습니다",
+            "Название модели не должно содержать пробелов или скобок"
         )));
     }
     if def.agent == "codex" || changed_agent {
@@ -451,7 +455,9 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
                     "请输入 Base URL",
                     "Ingresa una URL base",
                     "Insira uma URL base",
-                    "Saisissez une URL de base"
+                    "Saisissez une URL de base",
+                    "기본 URL을 입력하세요",
+                    "Введите базовый URL-адрес"
                 ))
             })?;
             if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -461,7 +467,9 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
                     "Base URL 必须以 http:// 或 https:// 开头",
                     "La URL base debe empezar con http:// o https://",
                     "A URL base deve começar com http:// ou https://",
-                    "L'URL de base doit commencer par http:// ou https://"
+                    "L'URL de base doit commencer par http:// ou https://",
+                    "기본 URL은 http:// 또는 https://로 시작해야 합니다",
+                    "Основная URL должна начинаться с http:// или https://"
                 )));
             }
             match s.custom_base {
@@ -513,7 +521,9 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
             "此配置文件的设置会写入专用目录，因此不能与现有设置目录一起使用",
             "La configuración de este perfil se guarda en su propio directorio, por lo que no puede usar un directorio de configuración existente",
             "As configurações deste perfil são gravadas em um diretório próprio, portanto não pode usar um diretório de configuração existente",
-            "Les paramètres de ce profil sont écrits dans son propre répertoire ; il ne peut donc pas utiliser un répertoire de configuration existant"
+            "Les paramètres de ce profil sont écrits dans son propre répertoire ; il ne peut donc pas utiliser un répertoire de configuration existant",
+            "이 프로필의 설정은 별도의 디렉터리에 저장되므로, 기존의 설정 파일을 사용할 수 없습니다.",
+            "Настройки этого профиля сохраняются в отдельной директиве, поэтому они не могут использовать существующую директиву конфигурации."
         )));
     }
     def.mcp = mcp_servers(&form.mcp)?;
@@ -533,7 +543,9 @@ pub fn mcp_servers(forms: &[McpForm]) -> Result<Vec<McpServerDef>, ProfileError>
                 "MCP 服务器的名称“{name}”重复",
                 "El nombre de servidor MCP “{name}” se usa más de una vez",
                 "O nome do servidor MCP “{name}” é usado mais de uma vez",
-                "Le nom du serveur MCP « {name} » est utilisé plusieurs fois"
+                "Le nom du serveur MCP « {name} » est utilisé plusieurs fois",
+                "MCP 서버 이름 “{name}”이 중복으로 사용되고 있습니다",
+                "Название сервера MCP “{name}” используется более одного раза"
             )));
         }
     }
@@ -567,7 +579,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
             "MCP 服务器的名称不能含空格，且不超过 40 个字符",
             "El nombre de un servidor MCP no debe tener espacios y debe tener como máximo 40 caracteres",
             "O nome de um servidor MCP não pode ter espaços e deve ter no máximo 40 caracteres",
-            "Le nom d'un serveur MCP ne doit pas contenir d'espaces et doit comporter au maximum 40 caractères"
+            "Le nom d'un serveur MCP ne doit pas contenir d'espaces et doit comporter au maximum 40 caractères",
+            "MCP 서버 이름은 공백이 없으며, 최대 40자입니다.",
+            "Название сервера MCP не содержит пробелов и имеет максимум 40 символов."
         )));
     }
     let names_ok = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
@@ -578,7 +592,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
             "MCP 服务器的名称只能包含字母、数字、.、- 和 _",
             "Usa solo letras, dígitos, . - y _ en el nombre de un servidor MCP",
             "Use apenas letras, dígitos, . - e _ no nome de um servidor MCP",
-            "Utilisez uniquement des lettres, des chiffres, . - et _ dans le nom d'un serveur MCP"
+            "Utilisez uniquement des lettres, des chiffres, . - et _ dans le nom d'un serveur MCP",
+            "MCP 서버 이름에는 문자, 숫자, 점(-), 하이픈(_)만 사용해야 합니다",
+            "Используйте только буквы, цифры, знаки . и _ в названии сервера MCP"
         )));
     }
     match form.transport.as_str() {
@@ -591,7 +607,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                     "请输入 MCP 服务器“{name}”的命令",
                     "Ingresa un comando para el servidor MCP “{name}”",
                     "Insira um comando para o servidor MCP “{name}”",
-                    "Saisissez une commande pour le serveur MCP « {name} »"
+                    "Saisissez une commande pour le serveur MCP « {name} »",
+                    "“{name}”이라는 MCP 서버에 대한 명령어를 입력하세요",
+                    "Введите команду для сервера MCP “{name}”"
                 )));
             }
             let args = form.args.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).map(str::to_string).collect();
@@ -607,7 +625,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                         "MCP 服务器“{name}”的环境变量名“{var}”无效（需以字母或 _ 开头，仅限字母、数字和 _）",
                         "El nombre de variable de entorno “{var}” del servidor MCP “{name}” no es válido (debe empezar con una letra o _ y usar solo letras, dígitos o _)",
                         "Nome de variável de ambiente inválido “{var}” para o servidor MCP “{name}” (comece com uma letra ou _ e use apenas letras, dígitos ou _)",
-                        "Nom de variable d'environnement invalide « {var} » pour le serveur MCP « {name} » (commencez par une lettre ou _, puis lettres, chiffres ou _)"
+                        "Nom de variable d'environnement invalide « {var} » pour le serveur MCP « {name} » (commencez par une lettre ou _, puis lettres, chiffres ou _)",
+                        "MCP 서버 ‘{name}’의 환경 변수 이름 ‘{var}’이(가) 올바르지 않습니다 (영문자 또는 _로 시작하고 영문자, 숫자, _만 사용)",
+                        "Недопустимое имя переменной окружения «{var}» для MCP-сервера «{name}» (начинайте с буквы или _, далее только буквы, цифры и _)"
                     )));
                 }
                 if forbidden_mcp_env_name(var) {
@@ -617,7 +637,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                         "出于安全原因，无法为 MCP 服务器“{name}”设置环境变量“{var}”",
                         "Por motivos de seguridad, no se puede definir la variable de entorno “{var}” en el servidor MCP “{name}”",
                         "Por motivos de segurança, não é possível definir a variável de ambiente “{var}” no servidor MCP “{name}”",
-                        "Pour des raisons de sécurité, la variable d'environnement « {var} » ne peut pas être définie pour le serveur MCP « {name} »"
+                        "Pour des raisons de sécurité, la variable d'environnement « {var} » ne peut pas être définie pour le serveur MCP « {name} »",
+                        "보안상 MCP 서버 ‘{name}’의 환경 변수 ‘{var}’은(는) 지정할 수 없습니다",
+                        "Переменную окружения «{var}» нельзя задать для MCP-сервера «{name}» из соображений безопасности"
                     )));
                 }
                 if !seen_env.insert(var.to_string()) {
@@ -627,7 +649,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                         "MCP 服务器“{name}”的环境变量“{var}”重复",
                         "La variable de entorno “{var}” está duplicada en el servidor MCP “{name}”",
                         "A variável de ambiente “{var}” está duplicada no servidor MCP “{name}”",
-                        "La variable d'environnement « {var} » est en double dans le serveur MCP « {name} »"
+                        "La variable d'environnement « {var} » est en double dans le serveur MCP « {name} »",
+                        "MCP 서버 ‘{name}’의 환경 변수 ‘{var}’이(가) 중복되었습니다",
+                        "Переменная окружения «{var}» для MCP-сервера «{name}» указана повторно"
                     )));
                 }
                 if let Some(val) = entry.value.as_deref()
@@ -639,7 +663,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                         "MCP 服务器“{name}”的环境变量“{var}”的值不能包含 NUL 字符",
                         "El valor de la variable de entorno “{var}” del servidor MCP “{name}” no puede contener caracteres NUL",
                         "O valor da variável de ambiente “{var}” do servidor MCP “{name}” não pode conter caracteres NUL",
-                        "La valeur de la variable d'environnement « {var} » du serveur MCP « {name} » ne peut pas contenir de caractères NUL"
+                        "La valeur de la variable d'environnement « {var} » du serveur MCP « {name} » ne peut pas contenir de caractères NUL",
+                        "MCP 서버 ‘{name}’의 환경 변수 ‘{var}’ 값에는 NUL 문자를 사용할 수 없습니다",
+                        "Значение переменной окружения «{var}» для MCP-сервера «{name}» не может содержать символ NUL"
                     )));
                 }
                 if entry.secret {
@@ -659,7 +685,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                     "MCP 服务器“{name}”的 URL 必须以 https:// 开头（http:// 仅限本机的服务器）",
                     "La URL del servidor MCP “{name}” debe empezar con https:// (http:// solo para un servidor en esta máquina)",
                     "A URL do servidor MCP “{name}” deve começar com https:// (http:// apenas para um servidor nesta máquina)",
-                    "L'URL du serveur MCP « {name} » doit commencer par https:// (http:// uniquement pour un serveur sur cette machine)"
+                    "L'URL du serveur MCP « {name} » doit commencer par https:// (http:// uniquement pour un serveur sur cette machine)",
+                    "“{name}” MCP 서버의 URL은 반드시 https://로 시작해야 합니다 (이 서버의 경우 http:// 형태로도 가능합니다).",
+                    "URL для сервера MCP “{name}” должен начинаться с https:// (http:// – только для серверов, находящихся на этой машине)."
                 )));
             }
             let auth = match form.auth_kind {
@@ -676,7 +704,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                                 "MCP 服务器“{name}”的 Bearer 令牌不能包含换行符或控制字符",
                                 "El token Bearer del servidor MCP “{name}” no puede contener saltos de línea ni caracteres de control",
                                 "O token Bearer do servidor MCP “{name}” não pode conter quebras de linha ou caracteres de controle",
-                                "Le jeton Bearer du serveur MCP « {name} » ne peut pas contenir de retours à la ligne ni de caractères de contrôle"
+                                "Le jeton Bearer du serveur MCP « {name} » ne peut pas contenir de retours à la ligne ni de caractères de contrôle",
+                                "MCP 서버 ‘{name}’의 Bearer 토큰에는 줄바꿈이나 제어 문자를 사용할 수 없습니다",
+                                "Bearer-токен для MCP-сервера «{name}» не может содержать переводы строк и управляющие символы"
                             )));
                         }
                     }
@@ -690,7 +720,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                             "请为 MCP 服务器“{name}”至少添加一个自定义请求头",
                             "Agrega al menos un encabezado personalizado para el servidor MCP “{name}”",
                             "Adicione pelo menos um cabeçalho personalizado para o servidor MCP “{name}”",
-                            "Ajoutez au moins un en-tête personnalisé pour le serveur MCP « {name} »"
+                            "Ajoutez au moins un en-tête personnalisé pour le serveur MCP « {name} »",
+                            "MCP 서버 ‘{name}’의 사용자 지정 헤더를 하나 이상 입력하세요",
+                            "Добавьте хотя бы один собственный заголовок для MCP-сервера «{name}»"
                         )));
                     }
                     let mut seen_headers = HashSet::new();
@@ -704,7 +736,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                                 "MCP 服务器“{name}”的 HTTP 请求头名称“{hname}”无效",
                                 "El nombre de encabezado HTTP “{hname}” del servidor MCP “{name}” no es válido",
                                 "Nome de cabeçalho HTTP inválido “{hname}” para o servidor MCP “{name}”",
-                                "Nom d'en-tête HTTP invalide « {hname} » pour le serveur MCP « {name} »"
+                                "Nom d'en-tête HTTP invalide « {hname} » pour le serveur MCP « {name} »",
+                                "MCP 서버 ‘{name}’의 HTTP 헤더 이름 ‘{hname}’이(가) 올바르지 않습니다",
+                                "Недопустимое имя HTTP-заголовка «{hname}» для MCP-сервера «{name}»"
                             )));
                         }
                         if forbidden_http_header_name(hname) {
@@ -714,7 +748,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                                 "HTTP 请求头“{hname}”为保留字段，无法为 MCP 服务器“{name}”设置",
                                 "El encabezado HTTP “{hname}” está reservado y no se puede definir en el servidor MCP “{name}”",
                                 "O cabeçalho HTTP “{hname}” é reservado e não pode ser definido no servidor MCP “{name}”",
-                                "L'en-tête HTTP « {hname} » est réservé et ne peut pas être défini pour le serveur MCP « {name} »"
+                                "L'en-tête HTTP « {hname} » est réservé et ne peut pas être défini pour le serveur MCP « {name} »",
+                                "HTTP 헤더 ‘{hname}’은(는) 예약되어 있어 MCP 서버 ‘{name}’에 지정할 수 없습니다",
+                                "HTTP-заголовок «{hname}» зарезервирован и не может быть задан для MCP-сервера «{name}»"
                             )));
                         }
                         if !seen_headers.insert(hname.to_ascii_lowercase()) {
@@ -724,7 +760,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                                 "MCP 服务器“{name}”的 HTTP 请求头“{hname}”重复",
                                 "El encabezado HTTP “{hname}” está duplicado en el servidor MCP “{name}”",
                                 "O cabeçalho HTTP “{hname}” está duplicado no servidor MCP “{name}”",
-                                "L'en-tête HTTP « {hname} » est en double dans le serveur MCP « {name} »"
+                                "L'en-tête HTTP « {hname} » est en double dans le serveur MCP « {name} »",
+                                "MCP 서버 ‘{name}’의 HTTP 헤더 ‘{hname}’이(가) 중복되었습니다",
+                                "HTTP-заголовок «{hname}» для MCP-сервера «{name}» указан повторно"
                             )));
                         }
                         if let Some(val) = header.value.as_deref()
@@ -737,7 +775,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                                 "MCP 服务器“{name}”的请求头“{hname}”的值不能包含换行符或控制字符",
                                 "El valor del encabezado “{hname}” del servidor MCP “{name}” no puede contener saltos de línea ni caracteres de control",
                                 "O valor do cabeçalho “{hname}” do servidor MCP “{name}” não pode conter quebras de linha ou caracteres de controle",
-                                "La valeur de l'en-tête « {hname} » du serveur MCP « {name} » ne peut pas contenir de retours à la ligne ni de caractères de contrôle"
+                                "La valeur de l'en-tête « {hname} » du serveur MCP « {name} » ne peut pas contenir de retours à la ligne ni de caractères de contrôle",
+                                "MCP 서버 ‘{name}’의 헤더 ‘{hname}’ 값에는 줄바꿈이나 제어 문자를 사용할 수 없습니다",
+                                "Значение заголовка «{hname}» для MCP-сервера «{name}» не может содержать переводы строк и управляющие символы"
                             )));
                         }
                         header_names.push(hname.to_string());
@@ -757,7 +797,9 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
             "MCP 服务器“{name}”的类型未知",
             "El servidor MCP “{name}” tiene un tipo desconocido",
             "O servidor MCP “{name}” tem um tipo desconhecido",
-            "Le serveur MCP « {name} » a un type inconnu"
+            "Le serveur MCP « {name} » a un type inconnu",
+            "MCP 서버 “{name}”의 종류가 알려지지 않았습니다",
+            "Сервер MCP “{name}” имеет неизвестный тип"
         ))),
     }
 }
@@ -799,7 +841,9 @@ pub fn sync_mcp_secrets(
                                 "MCP 服务器“{new_server}”的 Bearer 令牌不能包含换行符或控制字符",
                                 "El token Bearer del servidor MCP “{new_server}” no puede contener saltos de línea ni caracteres de control",
                                 "O token Bearer do servidor MCP “{new_server}” não pode conter quebras de linha ou caracteres de controle",
-                                "Le jeton Bearer du serveur MCP « {new_server} » ne peut pas contenir de retours à la ligne ni de caractères de contrôle"
+                                "Le jeton Bearer du serveur MCP « {new_server} » ne peut pas contenir de retours à la ligne ni de caractères de contrôle",
+                                "MCP 서버 ‘{new_server}’의 Bearer 토큰에는 줄바꿈이나 제어 문자를 사용할 수 없습니다",
+                                "Bearer-токен для MCP-сервера «{new_server}» не может содержать переводы строк и управляющие символы"
                             )));
                         }
                         desired_writes.push((new_acct.clone(), token.to_string()));
@@ -818,7 +862,9 @@ pub fn sync_mcp_secrets(
                             "请输入 MCP 服务器“{new_server}”的 Bearer 令牌",
                             "Ingresa un token Bearer para el servidor MCP “{new_server}”",
                             "Insira um token Bearer para o servidor MCP “{new_server}”",
-                            "Saisissez un jeton Bearer pour le serveur MCP « {new_server} »"
+                            "Saisissez un jeton Bearer pour le serveur MCP « {new_server} »",
+                            "MCP 서버 ‘{new_server}’의 Bearer 토큰을 입력하세요",
+                            "Введите Bearer-токен для MCP-сервера «{new_server}»"
                         )));
                     }
                 }
@@ -836,7 +882,9 @@ pub fn sync_mcp_secrets(
                                     "MCP 服务器“{new_server}”的请求头“{new_hname}”的值不能包含换行符或控制字符",
                                     "El valor del encabezado “{new_hname}” del servidor MCP “{new_server}” no puede contener saltos de línea ni caracteres de control",
                                     "O valor do cabeçalho “{new_hname}” do servidor MCP “{new_server}” não pode conter quebras de linha ou caracteres de controle",
-                                    "La valeur de l'en-tête « {new_hname} » du serveur MCP « {new_server} » ne peut pas contenir de retours à la ligne ni de caractères de contrôle"
+                                    "La valeur de l'en-tête « {new_hname} » du serveur MCP « {new_server} » ne peut pas contenir de retours à la ligne ni de caractères de contrôle",
+                                    "MCP 서버 ‘{new_server}’의 헤더 ‘{new_hname}’ 값에는 줄바꿈이나 제어 문자를 사용할 수 없습니다",
+                                    "Значение заголовка «{new_hname}» для MCP-сервера «{new_server}» не может содержать переводы строк и управляющие символы"
                                 )));
                             }
                             desired_writes.push((new_acct.clone(), val.to_string()));
@@ -855,7 +903,9 @@ pub fn sync_mcp_secrets(
                                 "请输入 MCP 服务器“{new_server}”的请求头“{new_hname}”的值",
                                 "Ingresa un valor para el encabezado “{new_hname}” del servidor MCP “{new_server}”",
                                 "Insira um valor para o cabeçalho “{new_hname}” do servidor MCP “{new_server}”",
-                                "Saisissez une valeur pour l'en-tête « {new_hname} » du serveur MCP « {new_server} »"
+                                "Saisissez une valeur pour l'en-tête « {new_hname} » du serveur MCP « {new_server} »",
+                                "MCP 서버 ‘{new_server}’의 헤더 ‘{new_hname}’ 값을 입력하세요",
+                                "Введите значение заголовка «{new_hname}» для MCP-сервера «{new_server}»"
                             )));
                         }
                     }
@@ -887,7 +937,9 @@ pub fn sync_mcp_secrets(
                             "请输入 MCP 服务器“{new_server}”的环境变量“{new_var}”的值",
                             "Ingresa un valor para la variable de entorno “{new_var}” del servidor MCP “{new_server}”",
                             "Insira um valor para a variável de ambiente “{new_var}” do servidor MCP “{new_server}”",
-                            "Saisissez une valeur pour la variable d'environnement « {new_var} » du serveur MCP « {new_server} »"
+                            "Saisissez une valeur pour la variable d'environnement « {new_var} » du serveur MCP « {new_server} »",
+                            "MCP 서버 ‘{new_server}’의 환경 변수 ‘{new_var}’ 값을 입력하세요",
+                            "Введите значение переменной окружения «{new_var}» для MCP-сервера «{new_server}»"
                         )));
                     }
                 }
@@ -938,7 +990,9 @@ pub fn validate_name(name: &str, config: &Config) -> Result<(), ProfileError> {
             "名称只能包含字母、数字、- 和 _，且不超过 40 个字符",
             "Usa solo letras, dígitos, - y _ en el nombre, hasta 40 caracteres",
             "Use apenas letras, dígitos, - e _ no nome, com até 40 caracteres",
-            "Utilisez uniquement des lettres, des chiffres, - et _ dans le nom, jusqu'à 40 caractères"
+            "Utilisez uniquement des lettres, des chiffres, - et _ dans le nom, jusqu'à 40 caractères",
+            "이름에는 문자, 숫자, 그리고 _만을 사용하세요. 최대 40자까지 입력할 수 있습니다.",
+            "Используйте только буквы, цифры, знак \"-\" и пробелы в названии; длина названия не должна превышать 40 символов."
         )));
     }
     if config.agents.contains_key(name) {
@@ -948,7 +1002,9 @@ pub fn validate_name(name: &str, config: &Config) -> Result<(), ProfileError> {
             "'{name}' 是代理的名称，不能使用",
             "'{name}' es el nombre de un agente y no se puede usar",
             "'{name}' é o nome de um agente e não pode ser usado",
-            "'{name}' est un nom d'agent et ne peut pas être utilisé"
+            "'{name}' est un nom d'agent et ne peut pas être utilisé",
+            "“{name}”은 에이전트 이름이므로 사용할 수 없습니다",
+            "‘{name}’ является названием агента и не может использоваться"
         )));
     }
     Ok(())
@@ -967,7 +1023,9 @@ fn read_doc(path: &Path) -> Result<DocumentMut, ProfileError> {
             "设置文件格式无效：{e}",
             "El archivo de configuración tiene un formato no válido: {e}",
             "O arquivo de configuração está malformado: {e}",
-            "Le fichier de configuration est mal formé : {e}"
+            "Le fichier de configuration est mal formé : {e}",
+            "설정 파일이 잘못된 형태입니다: {e}",
+            "Файл конфигурации некорректно сформирован: {e}"
         ))
     })
 }
@@ -1009,7 +1067,9 @@ pub fn save_profile(path: &Path, name: &str, def: &ProfileDef, original: Option<
             "profiles 不是表",
             "profiles no es una tabla",
             "profiles não é uma tabela",
-            "profiles n'est pas une table"
+            "profiles n'est pas une table",
+            "프로필은 테이블이 아닙니다",
+            "Профили не являются таблицей"
         ))
     })?;
     let mut table = value.as_table().clone();
@@ -1046,7 +1106,9 @@ pub fn upsert_agent(path: &Path, id: &str, def: &crate::AgentDef) -> Result<(), 
             "agents 不是表",
             "agents no es una tabla",
             "agents não é uma tabela",
-            "agents n'est pas une table"
+            "agents n'est pas une table",
+            "agents는 테이블이 아닙니다",
+            "Агенты не являются таблицей"
         ))
     })?;
     let mut table = value.as_table().clone();
@@ -1093,7 +1155,9 @@ pub fn set_daily_limit(path: &Path, name: &str, limit: &DailyLimit) -> Result<()
             "daily_limits 不是表",
             "daily_limits no es una tabla",
             "daily_limits não é uma tabela",
-            "daily_limits n'est pas une table"
+            "daily_limits n'est pas une table",
+            "daily_limits는 테이블이 아닙니다",
+            "daily_limits – это не таблица"
         ))
     })?;
     if limit.is_empty() {

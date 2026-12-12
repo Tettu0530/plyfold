@@ -59,7 +59,7 @@ pub enum CoreError {
             "无法确定用量上限的每日开始时间：{}",
             "No se puede determinar el inicio del día para los límites de uso: {}",
             "Não é possível determinar o início do dia para os limites de uso: {}",
-            "Impossible de déterminer le début de la journée pour les limites d'utilisation : {}",
+            "Impossible de déterminer le début de la journée pour les limites d'utilisation : {}", "사용 제한의 시작일을 결정할 수 없습니다: {0}", "Не возможно определить начальный день для установления лимитов использования: {0}",
             .0
         )
     )]
@@ -77,7 +77,7 @@ pub enum CoreError {
             "此问题已关闭",
             "Esta pregunta se ha cerrado",
             "Esta pergunta foi encerrada",
-            "Cette question est fermée"
+            "Cette question est fermée", "이 질문은 종료되었습니다", "Этот вопрос уже закрыт"
         )
     )]
     FormClosed,
@@ -89,7 +89,7 @@ pub enum CoreError {
             "请选择问题中的一个选项",
             "Selecciona una opción de la pregunta",
             "Selecione uma opção da pergunta",
-            "Sélectionnez une option de la question"
+            "Sélectionnez une option de la question", "질문 중 하나를 선택하세요", "Выберите вариант из списка вопросов:"
         )
     )]
     InvalidFormChoice,
@@ -101,7 +101,7 @@ pub enum CoreError {
             "侧边对话和审查会话的模式不能更改（以防编辑工作区文件）",
             "No se puede cambiar el modo de un chat lateral o revisor (evita que se editen los archivos del espacio de trabajo)",
             "Não é possível alterar o modo de um chat lateral ou revisor (evita a edição de arquivos do espaço de trabalho)",
-            "Impossible de changer le mode d'un chat latéral ou d'un réviseur (empêche la modification des fichiers de l'espace de travail)"
+            "Impossible de changer le mode d'un chat latéral ou d'un réviseur (empêche la modification des fichiers de l'espace de travail)", "측면 채팅 또는 검토자의 모드는 변경할 수 없습니다(워크스페이스 파일이 수정되지 않도록 보호됩니다).", "Режим боковой переписки или работы с рецензентом не может быть изменен (это предотвращает редактирование файлов рабочей области)."
         )
     )]
     ModeLocked,
@@ -113,7 +113,7 @@ pub enum CoreError {
             "会话 {} 的代理未在运行",
             "El agente de la sesión {} no está en ejecución",
             "O agente da sessão {} não está em execução",
-            "L'agent de la session {} n'est pas en cours d'exécution",
+            "L'agent de la session {} n'est pas en cours d'exécution", "세션 {0}의 에이전트가 실행 중이 아닙니다", "Агент для сессии {0} не работает",
             .0
         )
     )]
@@ -126,7 +126,7 @@ pub enum CoreError {
             "会话 {} 的代理已在运行",
             "El agente de la sesión {} ya está en ejecución",
             "O agente da sessão {} já está em execução",
-            "L'agent de la session {} est déjà en cours d'exécution",
+            "L'agent de la session {} est déjà en cours d'exécution", "세션 {0}의 에이전트는 이미 실행 중입니다", "Агент для сессии {0} уже работает",
             .0
         )
     )]
@@ -139,7 +139,7 @@ pub enum CoreError {
             "会话 {} 的轮次尚未结束",
             "La sesión {} está en medio de un turno",
             "A sessão {} está no meio de um turno",
-            "La session {} est au milieu d'un tour",
+            "La session {} est au milieu d'un tour", "세션 {}에서 턴이 진행 중입니다", "В сеансе {} уже выполняется ход",
             .0
         )
     )]
@@ -152,7 +152,7 @@ pub enum CoreError {
             "找不到权限请求 {}（已答复，或轮次已结束）",
             "No se encontró la solicitud de permiso {} (ya respondida o el turno terminó)",
             "Solicitação de permissão {} não encontrada (já respondida ou o turno terminou)",
-            "Demande d'autorisation {} introuvable (déjà traitée ou le tour est terminé)",
+            "Demande d'autorisation {} introuvable (déjà traitée ou le tour est terminé)", "요청된 권한 {0}이 발견되지 않았습니다. (이미 답변되었거나, 턴이 종료된 경우입니다.)", "Запрос на разрешение не найден: {0} (уже ответен или сеанс уже завершен).",
             .0
         )
     )]
@@ -165,7 +165,7 @@ pub enum CoreError {
             "此子代理不支持停止",
             "Este subagente no admite la cancelación",
             "Este subagente não suporta cancelamento",
-            "Ce sous-agent ne prend pas en charge l'annulation"
+            "Ce sous-agent ne prend pas en charge l'annulation", "이 서브에이전트는 중지할 수 없습니다", "Этот субагент нельзя остановить"
         )
     )]
     SubagentCancelUnsupported,
@@ -177,7 +177,7 @@ pub enum CoreError {
             "会话 {} 没有工作区",
             "La sesión {} no tiene espacio de trabajo",
             "A sessão {} não tem espaço de trabalho",
-            "La session {} n'a pas d'espace de travail",
+            "La session {} n'a pas d'espace de travail", "세션 {}에 작업 공간이 없습니다", "В сеансе {} нет рабочей области",
             .0
         )
     )]
@@ -190,7 +190,7 @@ pub enum CoreError {
             "没有两个可比较的运行",
             "No hay dos ejecuciones para comparar",
             "Não há duas execuções para comparar",
-            "Il n'y a pas deux exécutions à comparer"
+            "Il n'y a pas deux exécutions à comparer", "비교할 두 개의 실행은 없습니다", "Есть только одна возможность сравнения"
         )
     )]
     NotEnoughRuns,
@@ -202,7 +202,7 @@ pub enum CoreError {
             "此代理没有 {:?} 设置项",
             "Este agente no tiene la opción {:?}",
             "Este agente não tem a opção {:?}",
-            "Cet agent n'a pas l'option {:?}",
+            "Cet agent n'a pas l'option {:?}", "이 에이전트에는 {0:?} 옵션이 없습니다", "Этот агент не имеет опции {0:?}",
             .0
         )
     )]
@@ -215,7 +215,7 @@ pub enum CoreError {
             "无法读取附件：{}",
             "No se puede leer el archivo adjunto: {}",
             "Não é possível ler o anexo: {}",
-            "Impossible de lire la pièce jointe : {}",
+            "Impossible de lire la pièce jointe : {}", "첨부 파일을 읽을 수 없습니다: {0}", "Невозможно прочитать приложение: {0}",
             .0
         )
     )]
@@ -230,7 +230,7 @@ pub enum CoreError {
             "此代理不支持分叉会话",
             "Este agente no puede bifurcar una sesión",
             "Este agente não pode bifurcar uma sessão",
-            "Cet agent ne peut pas bifurquer une session"
+            "Cet agent ne peut pas bifurquer une session", "이 에이전트는 세션을 포크할 수 없습니다", "Этот агент не может отсоединяться от сессии"
         )
     )]
     ForkUnsupported,
@@ -242,7 +242,7 @@ pub enum CoreError {
             "会话 {} 没有可分叉的对话",
             "La sesión {} no tiene conversación para bifurcar",
             "A sessão {} não tem conversa para bifurcar",
-            "La session {} n'a pas de conversation à bifurquer",
+            "La session {} n'a pas de conversation à bifurquer", "세션 {}에 분기할 대화가 없습니다", "В сеансе {} нет разговора для ответвления",
             .0
         )
     )]
@@ -255,7 +255,7 @@ pub enum CoreError {
             "会话 {} 的工作区里有代理在运行。请先停止再分叉，或在新 worktree 中分叉",
             "Hay un agente ejecutándose en el espacio de trabajo de la sesión {}. Detenlo y vuelve a bifurcar, o bifurca en un nuevo worktree",
             "Há um agente em execução no espaço de trabalho da sessão {}. Pare-o e bifurque novamente, ou bifurque em um novo worktree",
-            "Un agent est en cours d'exécution dans l'espace de travail de la session {}. Arrêtez-le et bifurquez à nouveau, ou bifurquez dans un nouveau worktree",
+            "Un agent est en cours d'exécution dans l'espace de travail de la session {}. Arrêtez-le et bifurquez à nouveau, ou bifurquez dans un nouveau worktree", "세션 {0}의 작업 공간에서 에이전트가 실행 중입니다. 해당 에이전트를 중단시키고, 새로운 worktree로 포크하세요.", "Агент работает в рабочей области сессии {0}. Необходимо остановить его и снова выделиться в новую worktree.",
             .0
         )
     )]
@@ -268,7 +268,7 @@ pub enum CoreError {
             "另一个会话仍在使用此 worktree，因此现在不能放弃这些更改",
             "Otra sesión todavía usa este worktree, por lo que estos cambios aún no se pueden descartar",
             "Outra sessão ainda usa este worktree, portanto essas alterações ainda não podem ser descartadas",
-            "Une autre session utilise encore ce worktree, ces modifications ne peuvent donc pas encore être annulées"
+            "Une autre session utilise encore ce worktree, ces modifications ne peuvent donc pas encore être annulées", "또 다른 세션에서는 여전히 이 worktree를 사용하고 있으므로, 이러한 변경 사항들은 아직 삭제할 수 없습니다.", "Ещё одна сессия всё ещё использует этот worktree, поэтому эти изменения пока нельзя отменить."
         )
     )]
     SharedWorktree,
@@ -280,7 +280,7 @@ pub enum CoreError {
             "此代理不支持列出会话",
             "Este agente no puede listar sus conversaciones",
             "Este agente não pode listar suas conversas",
-            "Cet agent ne peut pas lister ses conversations"
+            "Cet agent ne peut pas lister ses conversations", "이 에이전트는 자신의 대화 내용을 목록으로 표시할 수 없습니다", "Этот агент не может просматривать свои собственные разговоры"
         )
     )]
     ListUnsupported,
@@ -292,7 +292,7 @@ pub enum CoreError {
             "此代理无法打开已有对话",
             "Este agente no puede abrir una conversación existente",
             "Este agente não pode abrir uma conversa existente",
-            "Cet agent ne peut pas ouvrir une conversation existante"
+            "Cet agent ne peut pas ouvrir une conversation existante", "이 에이전트는 기존의 대화를 열 수 없습니다", "Этот агент не может открывать уже существующий разговор"
         )
     )]
     CannotResume,
@@ -304,7 +304,7 @@ pub enum CoreError {
             "代理端没有此对话的记录",
             "El agente no tiene registro de esta conversación",
             "O agente não tem registro desta conversa",
-            "L'agent n'a aucune trace de cette conversation"
+            "L'agent n'a aucune trace de cette conversation", "이 대화에 대한 에이전트의 기록은 없습니다", "Агент не имеет записей о данной беседе"
         )
     )]
     ConversationMissing,
@@ -316,7 +316,7 @@ pub enum CoreError {
             "此对话已在 Plyfold 中",
             "Esta conversación ya está en Plyfold",
             "Esta conversa já está no Plyfold",
-            "Cette conversation est déjà dans Plyfold"
+            "Cette conversation est déjà dans Plyfold", "이 대화는 이미 Plyfold 형식으로 저장되어 있습니다", "Эта конференция уже находится в состоянии Plyfold"
         )
     )]
     AlreadyInPlyfold,
@@ -329,7 +329,7 @@ pub enum CoreError {
             "此对话正在 Claude Code 的后台运行，无法在此继续。请用 `claude attach {0}` 打开，或用 `claude stop {0}` 停止后再试",
             "Esta conversación se está ejecutando en segundo plano en Claude Code, por lo que no puede continuar aquí. Ábrela con `claude attach {0}` o detenla con `claude stop {0}`, e inténtalo de nuevo",
             "Esta conversa está em execução em segundo plano no Claude Code, portanto não pode continuar aqui. Abra-a com `claude attach {0}` ou pare-a com `claude stop {0}` e tente novamente",
-            "Cette conversation est en cours d'exécution en arrière-plan dans Claude Code et ne peut donc pas être poursuivie ici. Ouvrez-la avec `claude attach {0}` ou arrêtez-la avec `claude stop {0}`, puis réessayez",
+            "Cette conversation est en cours d'exécution en arrière-plan dans Claude Code et ne peut donc pas être poursuivie ici. Ouvrez-la avec `claude attach {0}` ou arrêtez-la avec `claude stop {0}`, puis réessayez", "이 대화는 Claude Code의 배경에서 실행되고 있으므로, 여기서 계속 진행할 수 없습니다. `claude attach {0}` 명령어로 이 대화를 열거나, `claude stop {0}` 명령어로 중단시킨 후 다시 시도해 주세요.", "Эта конференция происходит в фоновом режиме в Claude Code, поэтому её нельзя продолжить здесь. Откройте её с помощью команды `claude attach {0}`, или остановите её с помощью команды `claude stop {0}`. Затем попробуйте снова.",
             .0
         )
     )]
@@ -972,7 +972,9 @@ impl Engine {
                         "无法准备工作区：{e}",
                         "No se puede preparar el espacio de trabajo: {e}",
                         "Não é possível preparar o espaço de trabalho: {e}",
-                        "Impossible de préparer l'espace de travail : {e}"
+                        "Impossible de préparer l'espace de travail : {e}",
+                        "작업 공간을 준비할 수 없습니다: {e}",
+                        "Невозможно подготовить рабочую область: {e}"
                     ),
                 );
                 inner.set_status(&rec.id, SessionStatus::Error);
@@ -1010,7 +1012,9 @@ impl Engine {
                     "无法设置此仓库的默认审阅者：{e}",
                     "No se puede establecer el revisor predeterminado de este repositorio: {e}",
                     "Não é possível definir o revisor padrão deste repositório: {e}",
-                    "Impossible de définir le réviseur par défaut de ce dépôt : {e}"
+                    "Impossible de définir le réviseur par défaut de ce dépôt : {e}",
+                    "이 리포지셔리의 기본 검토자를 설정할 수 없습니다: {e}",
+                    "Не возможно установить обычного ревизора для этого репозитория: {e}"
                 ),
             );
         }
@@ -1033,6 +1037,8 @@ impl Engine {
                         "Copiado en el worktree: {}",
                         "Copiado para o worktree: {}",
                         "Copié dans le worktree : {}",
+                        "worktree에 복사된 내용: {0}",
+                        "Передана в worktree: {0}",
                         done.join(", ")
                     ),
                 );
@@ -1046,7 +1052,9 @@ impl Engine {
                         "无法复制：{p}",
                         "No se pudo copiar: {p}",
                         "Não foi possível copiar: {p}",
-                        "Impossible de copier : {p}"
+                        "Impossible de copier : {p}",
+                        "복사할 수 없습니다: {p}",
+                        "Невозможно копировать: {p}"
                     ),
                 );
             }
@@ -1063,7 +1071,9 @@ impl Engine {
                 "正在运行准备脚本",
                 "Ejecutando el script de configuración",
                 "Executando o script de configuração",
-                "Exécution du script de configuration"
+                "Exécution du script de configuration",
+                "설치 스크립트 실행",
+                "Запуск скрипты установки"
             ),
         );
         let log = inner.data_dir.join("setup-logs").join(format!("{id}.log"));
@@ -1078,6 +1088,8 @@ impl Engine {
                 "El script de configuración terminó ({} s)",
                 "O script de configuração terminou ({} s)",
                 "Le script de configuration s'est terminé ({} s)",
+                "설치 스크립트가 완료되었습니다 ({0} 초)",
+                "Скрипт настройки завершен (время: {0} с)",
                 r.elapsed.as_secs()
             ),
             Ok(Ok(r)) if r.timed_out => plyfold_i18n::tr!(
@@ -1087,6 +1099,8 @@ impl Engine {
                 "Se detuvo el script de configuración después de 15 minutos. Última salida:\n{}",
                 "O script de configuração foi interrompido após 15 minutos. Última saída:\n{}",
                 "Le script de configuration a été arrêté après 15 minutes. Dernière sortie :\n{}",
+                "설정 스크립트가 15분을 넘겨 중단했습니다. 마지막 출력:\n{}",
+                "Скрипт настройки остановлен через 15 минут. Последний вывод:\n{}",
                 r.tail
             ),
             Ok(Ok(r)) => plyfold_i18n::tr!(
@@ -1096,6 +1110,8 @@ impl Engine {
                 "El script de configuración falló. Última salida:\n{}",
                 "O script de configuração falhou. Última saída:\n{}",
                 "Le script de configuration a échoué. Dernière sortie :\n{}",
+                "설정 스크립트가 실패했습니다. 마지막 출력:\n{}",
+                "Не удалось выполнить скрипт настройки. Последний вывод:\n{}",
                 r.tail
             ),
             Ok(Err(e)) => plyfold_i18n::tr!(
@@ -1104,7 +1120,9 @@ impl Engine {
                 "无法运行准备脚本：{e}",
                 "No se puede ejecutar el script de configuración: {e}",
                 "Não é possível executar o script de configuração: {e}",
-                "Impossible d'exécuter le script de configuration : {e}"
+                "Impossible d'exécuter le script de configuration : {e}",
+                "설치 스크립트를 실행할 수 없습니다: {e}",
+                "Невозможно запустить скрипт установки: {e}"
             ),
             Err(e) => plyfold_i18n::tr!(
                 "準備スクリプトを実行できません: {e}",
@@ -1112,7 +1130,9 @@ impl Engine {
                 "无法运行准备脚本：{e}",
                 "No se puede ejecutar el script de configuración: {e}",
                 "Não é possível executar o script de configuração: {e}",
-                "Impossible d'exécuter le script de configuration : {e}"
+                "Impossible d'exécuter le script de configuration : {e}",
+                "설치 스크립트를 실행할 수 없습니다: {e}",
+                "Невозможно запустить скрипт установки: {e}"
             ),
         };
         inner.notice(id, note);
@@ -1198,7 +1218,7 @@ impl Engine {
                         "未找到此代理在操作前确认的模式，因此即使在对话中，代理也可能不经确认就编辑文件或执行命令",
                         "Este agente no tiene ningún modo que Plyfold reconozca para preguntar antes de actuar, por lo que incluso en una conversación puede editar archivos o ejecutar comandos sin preguntar",
                         "Este agente não tem nenhum modo que o Plyfold reconheça para perguntar antes de agir, portanto, mesmo em uma conversa, ele pode editar arquivos ou executar comandos sem perguntar",
-                        "Cet agent ne dispose d'aucun mode reconnu par Plyfold pour demander avant d'agir ; même dans une conversation, il peut donc modifier des fichiers ou exécuter des commandes sans demander"
+                        "Cet agent ne dispose d'aucun mode reconnu par Plyfold pour demander avant d'agir ; même dans une conversation, il peut donc modifier des fichiers ou exécuter des commandes sans demander", "이 에이전트는 행동을 취하기 전에 요청을 받는 모드가 없습니다. 따라서 대화 중에도 요청 없이 파일을 편집하거나 명령을 실행할 수 있습니다.", "Этот агент не имеет режима, который позволял бы ему спрашивать разрешение перед выполнением действий. Поэтому даже в процессе разговора он может редактировать файлы или выполнять команды без какого-либо разрешения."
                     ),
                 );
             }
@@ -1258,7 +1278,16 @@ impl Engine {
             }
         }
         let t = src.title.clone();
-        let title = plyfold_i18n::tr!("「{t}」の分岐", "Fork of {t}", "「{t}」的分叉", "Bifurcación de {t}", "Bifurcação de {t}", "Bifurcation de {t}");
+        let title = plyfold_i18n::tr!(
+            "「{t}」の分岐",
+            "Fork of {t}",
+            "「{t}」的分叉",
+            "Bifurcación de {t}",
+            "Bifurcação de {t}",
+            "Bifurcation de {t}",
+            "{t}의 복제본",
+            "Реплика {t}:"
+        );
         let rec = inner.store.create_session(NewSession {
             title,
             profile: src.profile.clone(),
@@ -1292,7 +1321,9 @@ impl Engine {
                             "无法准备工作区：{e}",
                             "No se puede preparar el espacio de trabajo: {e}",
                             "Não é possível preparar o espaço de trabalho: {e}",
-                            "Impossible de préparer l'espace de travail : {e}"
+                            "Impossible de préparer l'espace de travail : {e}",
+                            "작업 공간을 준비할 수 없습니다: {e}",
+                            "Невозможно подготовить рабочую область: {e}"
                         ),
                     );
                     inner.set_status(&rec.id, SessionStatus::Error);
@@ -1314,7 +1345,9 @@ impl Engine {
                 "已在新 worktree 中分叉（不含未提交的更改）",
                 "Bifurcado en un nuevo worktree (los cambios sin confirmar no están incluidos)",
                 "Bifurcado em um novo worktree (alterações não confirmadas não estão incluídas)",
-                "Bifurqué dans un nouveau worktree (les modifications non validées ne sont pas incluses)"
+                "Bifurqué dans un nouveau worktree (les modifications non validées ne sont pas incluses)",
+                "새로운 worktree로 분기됨 (커밍아웃된 변경사항은 포함되지 않음)",
+                "Работа в новом worktree (не включены незавершенные изменения)"
             )
         } else {
             plyfold_i18n::tr!(
@@ -1323,7 +1356,9 @@ impl Engine {
                 "已在同一工作区中分叉",
                 "Bifurcado en este espacio de trabajo",
                 "Bifurcado neste espaço de trabalho",
-                "Bifurqué dans cet espace de travail"
+                "Bifurqué dans cet espace de travail",
+                "이 작업 공간에서는 분기되었습니다",
+                "В этой рабочей области происходит деление на несколько ветвей"
             )
         };
         inner.notice(&rec.id, note);
@@ -1346,7 +1381,9 @@ impl Engine {
                     "无法交给 {profile}：{e}",
                     "No se pudo transferir a {profile}: {e}",
                     "Não foi possível transferir para {profile}: {e}",
-                    "Impossible de transférer à {profile} : {e}"
+                    "Impossible de transférer à {profile} : {e}",
+                    "{profile}에 인계할 수 없습니다: {e}",
+                    "Не удалось передать работу профилю {profile}: {e}"
                 ),
             );
         }
@@ -1410,7 +1447,9 @@ impl Engine {
                 "已从 {from} 接手",
                 "Recibido de {from}",
                 "Assumido de {from}",
-                "Repris de {from}"
+                "Repris de {from}",
+                "{from}에서 가져온 내용입니다",
+                "Принято из {from}"
             ),
         );
         inner.notice_ok(
@@ -1421,7 +1460,9 @@ impl Engine {
                 "已交给 {profile}",
                 "Transferido a {profile}",
                 "Transferido para {profile}",
-                "Transféré à {profile}"
+                "Transféré à {profile}",
+                "{profile}에 인계했습니다",
+                "Работа передана профилю {profile}"
             ),
         );
         self.prompt(&rec.id, &handover_prompt(&self.instructions_of(id), summary.as_deref(), &diff)).await?;
@@ -1442,7 +1483,9 @@ impl Engine {
             "这项工作将交给另一个代理。请不要更改任何文件，写一份交接说明：被要求做什么、已完成什么、还剩什么、需要注意什么。",
             "Este trabajo se va a transferir a otro agente. Sin modificar ningún archivo, escribe una nota de traspaso: qué se pidió, qué se hizo, qué falta y cualquier aspecto a tener en cuenta.",
             "Este trabalho está sendo transferido para outro agente. Sem alterar nenhum arquivo, escreva uma nota de passagem: o que foi pedido, o que foi feito, o que falta e qualquer ponto de atenção.",
-            "Ce travail est transféré à un autre agent. Sans modifier aucun fichier, rédigez une note de passation : ce qui a été demandé, ce qui a été fait, ce qu'il reste à faire et tout point d'attention."
+            "Ce travail est transféré à un autre agent. Sans modifier aucun fichier, rédigez une note de passation : ce qui a été demandé, ce qui a été fait, ce qu'il reste à faire et tout point d'attention.",
+            "이 작업을 다른 에이전트에게 인계합니다. 파일을 변경하지 말고 인계 메모를 작성해 주세요. 받은 요청, 완료한 작업, 남은 작업, 주의할 점을 적어 주세요.",
+            "Работа передаётся другому агенту. Не меняя файлов, напишите заметку для передачи: что было поручено, что сделано, что осталось и на что обратить внимание."
         );
         self.prompt(&src.id, &ask).await.ok()?;
         let mut text = String::new();
@@ -1520,7 +1563,7 @@ impl Engine {
         }
         let repo = src.repo_path.clone().ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
         let cwd = src.worktree_path.clone().unwrap_or_else(|| repo.clone());
-        let title = plyfold_i18n::tr!("サイドチャット", "Side chat", "侧边对话", "Chat lateral", "Chat lateral", "Chat latéral");
+        let title = plyfold_i18n::tr!("サイドチャット", "Side chat", "侧边对话", "Chat lateral", "Chat lateral", "Chat latéral", "사이드 채팅", "Боковой чат");
         let rec = inner.store.create_session(NewSession {
             title,
             profile: src.profile.clone(),
@@ -1652,7 +1695,7 @@ impl Engine {
         }
         let agent = inner.config.read().unwrap().profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
         let title = if title.trim().is_empty() {
-            plyfold_i18n::tr!("（無題）", "(untitled)", "（无标题）", "(sin título)", "(sem título)", "(sans titre)")
+            plyfold_i18n::tr!("（無題）", "(untitled)", "（无标题）", "(sin título)", "(sem título)", "(sans titre)", "(제목 없음)", "(Беззапятнанный)")
         } else {
             title.to_string()
         };
@@ -1688,7 +1731,9 @@ impl Engine {
                         "无法准备工作区：{e}",
                         "No se puede preparar el espacio de trabajo: {e}",
                         "Não é possível preparar o espaço de trabalho: {e}",
-                        "Impossible de préparer l'espace de travail : {e}"
+                        "Impossible de préparer l'espace de travail : {e}",
+                        "작업 공간을 준비할 수 없습니다: {e}",
+                        "Невозможно подготовить рабочую область: {e}"
                     ),
                 );
                 inner.set_status(&rec.id, SessionStatus::Error);
@@ -1716,7 +1761,7 @@ impl Engine {
                             "正在下载 {name}",
                             "Descargando {name}",
                             "Baixando {name}",
-                            "Téléchargement de {name}"
+                            "Téléchargement de {name}", "{name} 다운로드", "Скачивание {name}"
                         ),
                     );
                     let _installing = inner.provisioning.lock().await;
@@ -1886,7 +1931,7 @@ impl Engine {
                                                 "已在新 worktree 中打开此 CLI 已有的对话（不含未提交的更改）",
                                                 "Se abrió una conversación que este CLI ya tenía, en un nuevo worktree (los cambios sin confirmar no están incluidos)",
                                                 "Aberta uma conversa que esta CLI já tinha, em um novo worktree (alterações não confirmadas não estão incluídas)",
-                                                "Conversation existante de cette CLI ouverte dans un nouveau worktree (les modifications non validées ne sont pas incluses)"
+                                                "Conversation existante de cette CLI ouverte dans un nouveau worktree (les modifications non validées ne sont pas incluses)", "이 CLI에 이미 존재하는 대화상태를 새 작업 트리에서 열었습니다. (변경사항이 없는 상태는 포함되지 않습니다.)", "Открыта переписка в новой worktree (не включены незавершенные изменения)"
                                             )
                                         } else {
                                             plyfold_i18n::tr!(
@@ -1895,7 +1940,7 @@ impl Engine {
                                                 "已在此文件夹中打开此 CLI 已有的对话",
                                                 "Se abrió una conversación que este CLI ya tenía, en esta carpeta",
                                                 "Aberta uma conversa que esta CLI já tinha, nesta pasta",
-                                                "Conversation existante de cette CLI ouverte dans ce dossier"
+                                                "Conversation existante de cette CLI ouverte dans ce dossier", "이 CLI에 이미 존재하는 대화상태를 이 폴더에서 열었습니다", "Открыт диалог, который уже был доступен в этом CLI, в этой папке"
                                             )
                                         },
                                     );
@@ -1908,7 +1953,7 @@ impl Engine {
                                             "已通过 session/load 重新打开（历史记录由代理重新发送）",
                                             "Reabierto con session/load (el agente reenvía el historial)",
                                             "Reaberto com session/load (o agente reenvia o histórico)",
-                                            "Rouvert avec session/load (l'agent renvoie l'historique)"
+                                            "Rouvert avec session/load (l'agent renvoie l'historique)", "세션/로드 상태로 다시 열림 (에이전트가 이전 세션의 기록을 다시 전송함)", "Возобновлено с сеанс/загрузки (агент повторно отправляет историю действий)."
                                         ),
                                     );
                                 }
@@ -1930,7 +1975,7 @@ impl Engine {
                                     "代理端找不到此对话的记录，因此新建了会话（上下文不会延续。Plyfold 的记录仍会保留）",
                                     "El agente no tiene registro de esta conversación, por lo que se creó una nueva sesión (el contexto no se conserva; Plyfold mantiene su propio registro)",
                                     "O agente não tem registro desta conversa, portanto foi criada uma nova sessão (o contexto não é mantido; o Plyfold mantém seu próprio registro)",
-                                    "L'agent n'a aucune trace de cette conversation, une nouvelle session a donc été créée (le contexte n'est pas conservé ; Plyfold conserve son propre historique)"
+                                    "L'agent n'a aucune trace de cette conversation, une nouvelle session a donc été créée (le contexte n'est pas conservé ; Plyfold conserve son propre historique)", "에이전트는 이 대화에 대한 기록이 없으므로, 새로운 세션이 생성되었습니다. (컨텐츠는 이어지지 않으며, Plyfold은 자체 기록을 유지합니다.)", "Агент не имеет записей этого разговора, поэтому была создана новая сессия (контекст не передается; Plyfold сохраняет свои записи)."
                                 ));
                             }
                             Err(e) => return Err(e.into()),
@@ -1944,7 +1989,7 @@ impl Engine {
                             "此代理不支持重新打开会话，因此新建了会话（上下文不会延续）",
                             "Este agente no puede reabrir sesiones, por lo que se creó una nueva sesión (el contexto no se conserva)",
                             "Este agente não pode reabrir sessões, portanto foi criada uma nova sessão (o contexto não é mantido)",
-                            "Cet agent ne peut pas rouvrir de sessions, une nouvelle session a donc été créée (le contexte n'est pas conservé)"
+                            "Cet agent ne peut pas rouvrir de sessions, une nouvelle session a donc été créée (le contexte n'est pas conservé)", "이 에이전트는 세션을 다시 열 수 없으므로, 새로운 세션이 생성되었습니다 (컨텐츠는 이어지지 않습니다).", "Этот агент не может снова открывать сессии, поэтому была создана новая сессия (контекст не передается в следующую сессию)."
                         ));
                     }
                 }
@@ -1984,7 +2029,7 @@ impl Engine {
                                 "stderr 的最后几行：\n{}",
                                 "Última salida de stderr:\n{}",
                                 "Última saída de stderr:\n{}",
-                                "Dernière sortie stderr :\n{}",
+                                "Dernière sortie stderr :\n{}", "마지막 stderr 출력:\n{}", "Последний вывод stderr:\n{}",
                                 tail.join("\n")
                             ),
                         );
@@ -2014,7 +2059,9 @@ impl Engine {
                         "无法启动代理：{e}",
                         "No se puede iniciar el agente: {e}",
                         "Não é possível iniciar o agente: {e}",
-                        "Impossible de démarrer l'agent : {e}"
+                        "Impossible de démarrer l'agent : {e}",
+                        "에이전트를 시작할 수 없습니다: {e}",
+                        "Невозможно запустить агента: {e}"
                     ),
                 );
                 inner.set_status(id, SessionStatus::Error);
@@ -2136,6 +2183,8 @@ impl Engine {
                     "{} alcanzó su límite diario de uso. Enviando la instrucción con {to}",
                     "{} atingiu seu limite diário de uso. Enviando a instrução com {to}",
                     "{} a atteint sa limite d'utilisation quotidienne. Envoi de l'instruction avec {to}",
+                    "{0}의 일일 사용 제한에 도달했습니다. {to}와 함께 프롬프트를 전송합니다.",
+                    "{0} достигло своего ежедневного лимита использования. Отправляю команду с {to}.",
                     rec.profile
                 ),
             );
@@ -2230,7 +2279,9 @@ impl Engine {
                             "轮次因错误而结束：{e}",
                             "El turno terminó con un error: {e}",
                             "O turno terminou com um erro: {e}",
-                            "Le tour s'est terminé par une erreur : {e}"
+                            "Le tour s'est terminé par une erreur : {e}",
+                            "세션이 오류로 끝났습니다: {e}",
+                            "Ход закончился с ошибкой: {e}"
                         ),
                     );
                     inner.emit(EngineEvent::TurnEnded { session_id: id.clone(), stop_reason: None, error: Some(e.to_string()), limited });
@@ -2281,7 +2332,9 @@ impl Engine {
                     "无法开始审查：{e}",
                     "No se pudo iniciar la revisión: {e}",
                     "Não foi possível iniciar a revisão: {e}",
-                    "Impossible de démarrer la révision : {e}"
+                    "Impossible de démarrer la révision : {e}",
+                    "리뷰를 시작할 수 없음: {e}",
+                    "Не удалось начать процесс обзора: {e}"
                 ),
             );
         }
@@ -2377,8 +2430,16 @@ impl Engine {
             return Ok(None);
         }
         let rules = candidate.repo_path.as_deref().map(|r| self.inner.repos.get(r).review).unwrap_or_default();
-        let title =
-            plyfold_i18n::tr!("候補のレビュー", "Candidate review", "候选审查", "Revisión del candidato", "Revisão do candidato", "Révision du candidat");
+        let title = plyfold_i18n::tr!(
+            "候補のレビュー",
+            "Candidate review",
+            "候选审查",
+            "Revisión del candidato",
+            "Revisão do candidato",
+            "Révision du candidat",
+            "후보 리뷰",
+            "Ревью кандидата"
+        );
         let review = self.start_chat_session(profile, &title, true, Some(id), |_| {}).await?;
         let started = async {
             self.inner.store.save_candidate_review_revision(&review.id, &revision)?;
@@ -2428,7 +2489,16 @@ impl Engine {
 
         let agent = inner.config.read().unwrap().profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
         let first = members[0].title.clone();
-        let title = plyfold_i18n::tr!("判定: {first}", "Verdict: {first}", "判定：{first}", "Veredicto: {first}", "Veredicto: {first}", "Verdict : {first}");
+        let title = plyfold_i18n::tr!(
+            "判定: {first}",
+            "Verdict: {first}",
+            "判定：{first}",
+            "Veredicto: {first}",
+            "Veredicto: {first}",
+            "Verdict : {first}",
+            "판단 결과: {first}",
+            "Решение: {first}"
+        );
         let rec = inner.store.create_session(NewSession { title, profile: profile.to_string(), agent, repo_path: Some(repo.clone()), ..Default::default() })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         self.launch(&rec.id, profile, Path::new(&repo), Resume::New).await?;
@@ -2445,7 +2515,7 @@ impl Engine {
         let cwd = rec.worktree_path.clone().or(rec.repo_path.clone()).ok_or_else(|| CoreError::NoWorkspace(rec.id.clone()))?;
         let agent = inner.config.read().unwrap().profiles.get(profile).map(|p| p.agent.clone()).unwrap_or_else(|| profile.to_string());
         let r = inner.store.create_session(NewSession {
-            title: plyfold_i18n::tr!("レビュー", "Review", "审查", "Revisión", "Revisão", "Révision"),
+            title: plyfold_i18n::tr!("レビュー", "Review", "审查", "Revisión", "Revisão", "Révision", "리뷰", "Ревью"),
             profile: profile.to_string(),
             agent,
             repo_path: rec.repo_path.clone(),
@@ -2498,6 +2568,8 @@ impl Engine {
                 "La clave de {} alcanzó su límite, por lo que la sesión continúa con {to} y vuelve a enviar la instrucción",
                 "A chave de {} atingiu o limite, portanto a sessão continua com {to} e envia a instrução novamente",
                 "La clé de {} a atteint sa limite ; la session continue donc avec {to} et renvoie l'instruction",
+                "{0}의 키 사용 제한이 도달했으므로, 세션은 {to}로 계속 진행되며 다시 프롬프트가 표시됩니다.",
+                "Ключ {0} достиг своего лимита, поэтому сессия продолжается с {to} и снова отправляется с просьбой о вводе команды.",
                 rec.profile
             ),
         );
@@ -2517,7 +2589,9 @@ impl Engine {
                         "无法切换到 {to}：{e}",
                         "No se pudo continuar con {to}: {e}",
                         "Não foi possível continuar com {to}: {e}",
-                        "Impossible de continuer avec {to} : {e}"
+                        "Impossible de continuer avec {to} : {e}",
+                        "{to}(으)로 계속 진행할 수 없습니다: {e}",
+                        "Не удалось продолжить с профилем {to}: {e}"
                     ),
                 );
                 false
@@ -2548,7 +2622,7 @@ impl Engine {
                         "其中一个配置使用常规设置，因此无法复制对话文件；如果代理无法打开该对话，将在新对话中继续",
                         "Uno de los perfiles usa la configuración habitual, por lo que no se pueden copiar los archivos de la conversación; si el agente no puede abrir la conversación, continuará en una nueva",
                         "Um dos perfis usa a configuração habitual, portanto os arquivos da conversa não podem ser copiados; se o agente não conseguir abrir a conversa, ele continuará em uma nova",
-                        "L'un des profils utilise la configuration habituelle, les fichiers de la conversation ne peuvent donc pas être copiés ; si l'agent ne peut pas ouvrir la conversation, il poursuit dans une nouvelle"
+                        "L'un des profils utilise la configuration habituelle, les fichiers de la conversation ne peuvent donc pas être copiés ; si l'agent ne peut pas ouvrir la conversation, il poursuit dans une nouvelle", "프로필 중 하나는 일반적인 설정을 사용하기 때문에, 대화 파일을 복사할 수 없습니다. 에이전트가 대화 파일을 열 수 없다면, 새로운 대화로 이동합니다.", "Один из профилей использует обычную конфигурацию, поэтому файлы, связанные с разговором, не могут быть скопированы. Если агент не может открыть файлы, связанные с разговором, процесс продолжается в новом профиле."
                     ),
                 ),
             }
@@ -2600,7 +2674,7 @@ impl Engine {
                         "同一指令连续 {MAX_RESUMES} 次遇到用量上限，已停止自动继续",
                         "La misma instrucción alcanzó un límite {MAX_RESUMES} veces seguidas, por lo que ya no se reanudará automáticamente",
                         "A mesma instrução atingiu um limite {MAX_RESUMES} vezes seguidas, portanto não será mais retomada automaticamente",
-                        "La même instruction a atteint une limite {MAX_RESUMES} fois de suite ; elle ne sera donc plus reprise automatiquement"
+                        "La même instruction a atteint une limite {MAX_RESUMES} fois de suite ; elle ne sera donc plus reprise automatiquement", "동일한 프롬프트가 {MAX_RESUMES}번 연속으로 발생하므로, 이제 더 이상 자동으로 재시도되지 않습니다.", "Тот же запрос был использован в течение максимального количества раз: {MAX_RESUMES}. Поэтому его больше не нужно использовать в одном цикле."
                     ),
                 );
                 return;
@@ -2618,7 +2692,9 @@ impl Engine {
                     "已达到用量上限。上限将于 {when} 解除，届时会用同一密钥自动继续",
                     "Se alcanzó un límite de uso. Se levantará a las {when}, momento en que la sesión se reanudará con la misma clave",
                     "Limite de uso atingido. Ele será liberado em {when}, quando a sessão será retomada com a mesma chave",
-                    "Limite d'utilisation atteinte. Elle sera levée à {when}, moment auquel la session reprendra avec la même clé"
+                    "Limite d'utilisation atteinte. Elle sera levée à {when}, moment auquel la session reprendra avec la même clé",
+                    "사용 한도에 도달했습니다. {when}에 한도가 해제되면 같은 키로 세션을 재개합니다",
+                    "Достигнут лимит использования. Он снимется в {when}, и сеанс продолжится с тем же ключом"
                 )
             } else {
                 plyfold_i18n::tr!(
@@ -2627,7 +2703,9 @@ impl Engine {
                     "已达到用量上限。不知道何时解除，将于 {when} 用同一密钥重试",
                     "Se alcanzó un límite de uso. No se sabe cuándo se levantará, por lo que la sesión volverá a intentarlo con la misma clave a las {when}",
                     "Limite de uso atingido. Não se sabe quando será liberado, portanto a sessão tentará novamente com a mesma chave em {when}",
-                    "Limite d'utilisation atteinte. L'heure de levée est inconnue ; la session réessaiera donc avec la même clé à {when}"
+                    "Limite d'utilisation atteinte. L'heure de levée est inconnue ; la session réessaiera donc avec la même clé à {when}",
+                    "사용 한도에 도달했습니다. 해제 시점을 알 수 없어 {when}에 같은 키로 다시 시도합니다",
+                    "Достигнут лимит использования. Время сброса неизвестно. Сеанс повторит попытку с тем же ключом в {when}"
                 )
             },
         );
@@ -2680,7 +2758,9 @@ impl Engine {
                     "上限已解除，正在继续",
                     "El límite se ha levantado; reanudando",
                     "O limite foi liberado; retomando",
-                    "La limite a été levée ; reprise en cours"
+                    "La limite a été levée ; reprise en cours",
+                    "사용 한도가 해제되어 작업을 재개합니다",
+                    "Лимит снят. Работа возобновляется"
                 ),
             );
             let again = plyfold_i18n::tr!(
@@ -2689,7 +2769,9 @@ impl Engine {
                 "用量上限已解除。请继续执行因上限而停止的指令：\n{text}",
                 "El límite de uso se ha levantado. Continúa con la instrucción que se detuvo por el límite:\n{text}",
                 "O limite de uso foi liberado. Continue com a instrução que parou no limite:\n{text}",
-                "La limite d'utilisation a été levée. Poursuivez l'instruction qui s'est arrêtée à cause de la limite :\n{text}"
+                "La limite d'utilisation a été levée. Poursuivez l'instruction qui s'est arrêtée à cause de la limite :\n{text}",
+                "사용 한도가 해제되었습니다. 한도에 도달해 중단한 지시를 이어서 진행하세요:\n{text}",
+                "Лимит использования снят. Продолжите выполнение прерванной инструкции:\n{text}"
             );
             self.start_checked_turn(id, &again, &attachments, Vec::new(), starting, false).await
         }
@@ -2704,7 +2786,9 @@ impl Engine {
                     "无法自动继续：{e}",
                     "No se pudo reanudar automáticamente: {e}",
                     "Não foi possível retomar automaticamente: {e}",
-                    "Impossible de reprendre automatiquement : {e}"
+                    "Impossible de reprendre automatiquement : {e}",
+                    "자체적으로 다시 시작할 수 없음: {e}",
+                    "Не удалось возобновить самостоятельно: {e}"
                 ),
             );
         }
@@ -2734,7 +2818,9 @@ impl Engine {
                     "已取消自动继续",
                     "Se canceló la reanudación automática",
                     "A retomada automática foi cancelada",
-                    "La reprise automatique a été annulée"
+                    "La reprise automatique a été annulée",
+                    "자동 재개가 취소되었습니다",
+                    "Автоматическое возобновление отменено"
                 ),
             );
         }
@@ -2864,6 +2950,8 @@ impl Engine {
                         "Se permitieron {} solicitud(es) de permiso en espera, ya que el modo de aprobación ahora es Auto",
                         "Permitida(s) {} solicitação(ões) de permissão pendente(s), pois o modo de aprovação agora é Auto",
                         "{} demande(s) d'autorisation en attente autorisée(s), le mode d'approbation étant désormais Auto",
+                        "자동 승인 모드로 전환하여 대기 중인 권한 요청 {}개를 허용했습니다",
+                        "Ожидающие запросы разрешений ({}) одобрены после включения автоматического режима",
                         allowed.len()
                     ),
                 );
@@ -2964,6 +3052,8 @@ impl Engine {
                 "Se permitieron {} solicitud(es) de permiso en espera, ya que el nuevo modo no pregunta",
                 "Permitida(s) {} solicitação(ões) de permissão pendente(s), pois o novo modo não pergunta",
                 "{} demande(s) d'autorisation en attente autorisée(s), le nouveau mode ne demandant pas confirmation",
+                "새로운 모드에서는 권한 요청을 요청하지 않으므로, 허용되는 {0} 권한 요청이 있습니다.",
+                "Допустимо {0} запросов на получение разрешения, поскольку новый режим не требует этого.",
                 allowed.len()
             ),
         );
@@ -3085,7 +3175,9 @@ impl Engine {
                     "已删除一个共用此 worktree 的会话。此会话仍在使用，因此保留了 worktree 和分支",
                     "Se eliminó una sesión que compartía este worktree. El worktree y la rama se conservaron porque esta sesión aún los usa",
                     "Uma sessão que compartilhava este worktree foi excluída. O worktree e a branch foram mantidos porque esta sessão ainda os usa",
-                    "Une session qui partageait ce worktree a été supprimée. Le worktree et la branche ont été conservés car cette session les utilise encore"
+                    "Une session qui partageait ce worktree a été supprimée. Le worktree et la branche ont été conservés car cette session les utilise encore",
+                    "이 worktree를 공유했던 세션이 삭제되었습니다. worktree와 branch은 그대로 유지되었습니다. 왜냐하면 이 세션은 여전히 이를 사용하고 있기 때문입니다.",
+                    "Сессия, на которой использовался этот worktree, была удалена. Однако worktree и ветка сохранились, так как эта сессия до сих пор использует их."
                 );
                 for other in &others {
                     self.inner.notice(other, note.clone());
@@ -3154,7 +3246,7 @@ impl Engine {
                 "worktree {wt} 的文件夹不存在，但 git 中仍有登记。若要在原仓库中继续，请在仓库中运行 git worktree prune 后重新打开会话",
                 "La carpeta del worktree {wt} ya no existe, pero git todavía la registra. Para continuar en el repositorio original, ejecuta git worktree prune en él y vuelve a abrir la sesión",
                 "A pasta do worktree {wt} desapareceu, mas o git ainda a lista. Para continuar no repositório original, execute git worktree prune nele e abra a sessão novamente",
-                "Le dossier du worktree {wt} n'existe plus, mais git le référence toujours. Pour continuer dans le dépôt d'origine, exécutez git worktree prune dedans puis rouvrez la session"
+                "Le dossier du worktree {wt} n'existe plus, mais git le référence toujours. Pour continuer dans le dépôt d'origine, exécutez git worktree prune dedans puis rouvrez la session", "worktree {wt}의 폴더는 사라졌지만, git에서는 여전히 그 폴더가 목록에 표시됩니다. 원래의 리포지터리에서 작업을 계속 진행하려면, git worktree prune 명령을 실행하고 세션을 다시 열어주세요.", "Папка worktree {wt} исчезла, но git все еще указывает на нее. Чтобы продолжить работу в оригинальном репозитории, выполните команду git worktree prune и снова откройте сеанс."
             ))
             .into());
         }
@@ -3167,7 +3259,9 @@ impl Engine {
                 "找不到 worktree {wt}，此会话将在原仓库中继续",
                 "El worktree {wt} ya no existe, por lo que esta sesión continúa en el repositorio original",
                 "O worktree {wt} desapareceu, portanto esta sessão continua no repositório original",
-                "Le worktree {wt} n'existe plus ; cette session continue donc dans le dépôt d'origine"
+                "Le worktree {wt} n'existe plus ; cette session continue donc dans le dépôt d'origine",
+                "worktree {wt}이 사라졌으므로, 이 세션은 원래의 리포지터리에서 계속 진행됩니다.",
+                "Репозиторий {wt} больше нет, поэтому сеанс продолжается в оригинальном репозитории."
             ),
         );
         let rec = self.inner.store.get_session(id)?;
@@ -3217,13 +3311,24 @@ impl Engine {
                 "请选择同一比较中从同一提交开始的不同候选",
                 "Elige distintos candidatos de la misma comparación que hayan partido del mismo commit",
                 "Escolha candidatos diferentes na mesma comparação que começaram a partir do mesmo commit",
-                "Choisissez des candidats différents d'une même comparaison ayant démarré à partir du même commit"
+                "Choisissez des candidats différents d'une même comparaison ayant démarré à partir du même commit",
+                "동일한 커밋에서 시작된 동일한 비교에서 다른 후보를 선택합니다.",
+                "Выберите разные кандидаты в рамках одного сравнения, которое началось с одного и того же коммита."
             ))
             .into());
         }
         let inner = &self.inner;
         let rec = inner.store.create_session(NewSession {
-            title: plyfold_i18n::tr!("組み合わせた候補", "Combined candidate", "组合候选", "Candidato combinado", "Candidato combinado", "Candidat combiné"),
+            title: plyfold_i18n::tr!(
+                "組み合わせた候補",
+                "Combined candidate",
+                "组合候选",
+                "Candidato combinado",
+                "Candidato combinado",
+                "Candidat combiné",
+                "혼합 후보",
+                "Совместимый кандидат"
+            ),
             profile: base.profile,
             agent: base.agent,
             ..Default::default()
@@ -3257,7 +3362,9 @@ impl Engine {
                         "{error}\n无法移除临时 worktree {path}：{cleanup}",
                         "{error}\nNo se pudo eliminar el worktree temporal {path}: {cleanup}",
                         "{error}\nNão foi possível remover o worktree temporário {path}: {cleanup}",
-                        "{error}\nImpossible de supprimer le worktree temporaire {path} : {cleanup}"
+                        "{error}\nImpossible de supprimer le worktree temporaire {path} : {cleanup}",
+                        "{error}\n임시 worktree {path}을 삭제할 수 없습니다: {cleanup}",
+                        "{error}\nНе удалось удалить временный worktree {path}: {cleanup}"
                     ))
                     .into());
                 }
@@ -3382,7 +3489,9 @@ impl Engine {
                 "已推送到 {upstream}",
                 "Se hizo push a {upstream}",
                 "Push feito para {upstream}",
-                "Push effectué vers {upstream}"
+                "Push effectué vers {upstream}",
+                "{upstream}에 push했습니다",
+                "Отправлено в {upstream}"
             ),
         );
         Ok(upstream)
@@ -3405,7 +3514,9 @@ impl Engine {
                 "已拉取远程的新提交",
                 "Se hizo pull de los nuevos commits del remoto",
                 "Pull feito dos novos commits do remoto",
-                "Pull des nouveaux commits depuis le dépôt distant effectué"
+                "Pull des nouveaux commits depuis le dépôt distant effectué",
+                "원격 저장소에서 새 커밋을 가져왔습니다",
+                "Новые коммиты получены из удалённого репозитория"
             ),
         );
         Ok(())
@@ -3436,6 +3547,8 @@ impl Engine {
                 "Commit realizado: {hash} {}",
                 "Commit feito: {hash} {}",
                 "Commit effectué : {hash} {}",
+                "커밋했습니다: {hash} {}",
+                "Создан коммит {hash} {}",
                 message.lines().next().unwrap_or("")
             ),
         );
@@ -3456,6 +3569,8 @@ impl Engine {
                 "Se fusionó {} en {target}",
                 "Mesclado {} em {target}",
                 "Fusion de {} dans {target} effectuée",
+                "{0}을 {target}과 결합했습니다",
+                "Слияние {0} в {target}",
                 wt.branch
             ),
         );
@@ -3476,7 +3591,9 @@ impl Engine {
                 "已创建 PR：{url}",
                 "Se creó un PR: {url}",
                 "PR criado: {url}",
-                "PR créée : {url}"
+                "PR créée : {url}",
+                "PR 생성됨: {url}",
+                "Создан PR: {url}"
             ),
         );
         Ok(url)
@@ -3504,7 +3621,9 @@ impl Engine {
                     "另一个会话仍在使用同一 worktree，因此保留了 worktree 和分支",
                     "Se conservaron el worktree y la rama porque otra sesión aún los usa",
                     "O worktree e a branch foram mantidos porque outra sessão ainda os usa",
-                    "Le worktree et la branche ont été conservés car une autre session les utilise encore"
+                    "Le worktree et la branche ont été conservés car une autre session les utilise encore",
+                    "작업 트리와 브랜치를 유지했습니다. 다른 세션에서 여전히 이를 사용하고 있기 때문입니다.",
+                    "Были сохранены worktree и branch, так как другая сессия все еще использует их."
                 ),
             );
             return Ok(false);
@@ -3520,6 +3639,8 @@ impl Engine {
                 "Se eliminaron el worktree y la rama {}",
                 "Worktree e branch {} removidos",
                 "Worktree et branche {} supprimés",
+                "worktree와 branch {0}을 제거했습니다",
+                "Удалено worktree и ветка {0}",
                 wt.branch
             ),
         );
@@ -3550,6 +3671,8 @@ impl Engine {
                 "Se descartaron los cambios y se restableció a {}",
                 "Alterações descartadas e redefinido para {}",
                 "Modifications annulées et réinitialisation à {}",
+                "변경 사항을 취소하고 {0}으로 재설정합니다",
+                "Отброшенные изменения, сброс на значение {0}",
                 &wt.base[..wt.base.len().min(7)]
             ),
         );
@@ -4196,7 +4319,9 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                                 "自动审查为只读，因此已拒绝：{title}",
                                 "Rechazado, porque la revisión automática es de solo lectura: {title}",
                                 "Recusado, porque a revisão automática é somente leitura: {title}",
-                                "Refusé, car la revue automatique est en lecture seule : {title}"
+                                "Refusé, car la revue automatique est en lecture seule : {title}",
+                                "자동 검토 기능이 읽기 전용이기 때문에 거부되었습니다: {title}",
+                                "Отказано, поскольку автоматический контроль является только для чтения: {title}"
                             ),
                         );
                         return;
@@ -4214,7 +4339,9 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                                     "侧边对话不会更改工作区文件，因此已拒绝：{title}",
                                     "Rechazado, porque un chat paralelo no edita archivos del espacio de trabajo: {title}",
                                     "Recusado, porque um chat paralelo não edita arquivos do espaço de trabalho: {title}",
-                                    "Refusé, car un chat parallèle ne modifie pas les fichiers de l'espace de travail : {title}"
+                                    "Refusé, car un chat parallèle ne modifie pas les fichiers de l'espace de travail : {title}",
+                                    "거부된 이유는, 사이드 채팅 기능이 작업 공간 파일을 편집할 수 없기 때문입니다: {title}",
+                                    "Отказано, поскольку дополнительная обработка файлов рабочей области не требуется: {title}"
                                 ),
                             );
                             return;
@@ -4298,7 +4425,16 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                             permission_id: pid,
                             subagent_id,
                             title: v["toolCall"]["title"].as_str().map(str::to_string).unwrap_or_else(|| {
-                                plyfold_i18n::tr!("（タイトルなし）", "(untitled)", "（无标题）", "(sin título)", "(sem título)", "(sans titre)")
+                                plyfold_i18n::tr!(
+                                    "（タイトルなし）",
+                                    "(untitled)",
+                                    "（无标题）",
+                                    "(sin título)",
+                                    "(sem título)",
+                                    "(sans titre)",
+                                    "(제목 없음)",
+                                    "(Беззапятнанный)"
+                                )
                             }),
                             tool_call: v["toolCall"].clone(),
                             options,
@@ -4331,7 +4467,9 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         "已拒绝不支持的请求 {method}",
                         "Se rechazó la solicitud no compatible {method}",
                         "A solicitação não suportada {method} foi recusada",
-                        "Demande non prise en charge {method} refusée"
+                        "Demande non prise en charge {method} refusée",
+                        "지원하지 않는 요청 {method}을 거부했습니다",
+                        "Неподдерживаемый запрос {method} отклонён"
                     ),
                 );
             }
@@ -4346,7 +4484,9 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         "代理进程已退出",
                         "El proceso del agente finalizó",
                         "O processo do agente foi encerrado",
-                        "Le processus de l'agent s'est terminé"
+                        "Le processus de l'agent s'est terminé",
+                        "에이전트 프로세스가 종료되었습니다",
+                        "Процесс агента завершился"
                     );
                     if !tail.is_empty() {
                         msg += &plyfold_i18n::tr!(
@@ -4356,6 +4496,8 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                             "\nÚltima salida de stderr:\n{}",
                             "\nÚltima saída do stderr:\n{}",
                             "\nDernière sortie stderr :\n{}",
+                            "\n마지막 stderr 출력:\n{0}",
+                            "\nПоследний вывод stderr:\n{0}",
                             tail.iter().rev().take(20).rev().cloned().collect::<Vec<_>>().join("\n")
                         );
                     }
@@ -4390,6 +4532,8 @@ async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
                     "No ha llegado nada del agente durante {} segundos",
                     "Nada chegou do agente há {} segundos",
                     "Rien n'est arrivé de l'agent depuis {} secondes",
+                    "{0}초 동안 에이전트로부터 아무런 메시지도 전송되지 않았습니다",
+                    "Ничего не пришло от агента в течение {0} секунд",
                     idle.as_secs()
                 ),
             );
@@ -4537,7 +4681,9 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
         "同一条指令被并行交给多个代理执行。请比较各自的结果，判断应采用哪一个。不要编辑文件，也不要运行会更改任何内容的命令（可以读取文件）。\n\n共同的指令：\n{instruction}",
         "La misma instrucción se ejecutó en paralelo en varios agentes. Compara los resultados y decide cuál adoptar. No edites archivos ni ejecutes comandos que cambien algo (leer archivos está bien).\n\nLa instrucción compartida:\n{instruction}",
         "A mesma instrução foi executada em paralelo em vários agentes. Compare os resultados e decida qual adotar. Não edite arquivos nem execute comandos que alterem algo (ler arquivos tudo bem).\n\nA instrução compartilhada:\n{instruction}",
-        "La même instruction a été exécutée en parallèle sur plusieurs agents. Comparez les résultats et décidez lequel adopter. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit (lire des fichiers est autorisé).\n\nL'instruction partagée :\n{instruction}"
+        "La même instruction a été exécutée en parallèle sur plusieurs agents. Comparez les résultats et décidez lequel adopter. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit (lire des fichiers est autorisé).\n\nL'instruction partagée :\n{instruction}",
+        "같은 지시를 여러 에이전트가 병렬로 실행했습니다. 결과를 비교해 채택할 결과를 정하세요. 파일을 읽어도 되지만 파일을 편집하거나 상태를 변경하는 명령은 실행하지 마세요.\n\n공통 지시:\n{instruction}",
+        "Несколько агентов параллельно выполнили одну и ту же инструкцию. Сравните результаты и выберите подходящий. Можно читать файлы, но нельзя редактировать их или выполнять команды, которые меняют состояние.\n\nОбщая инструкция:\n{instruction}"
     );
     if let Some(rules) = rules.map(str::trim).filter(|r| !r.is_empty()) {
         text += &plyfold_i18n::tr!(
@@ -4546,7 +4692,9 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
             "\n\n此仓库的审查规则（请用于判断）：\n{rules}",
             "\n\nReglas de revisión para este repositorio (úsalas en tu criterio):\n{rules}",
             "\n\nRegras de revisão para este repositório (use-as no seu julgamento):\n{rules}",
-            "\n\nRègles de revue pour ce dépôt (utilisez-les dans votre jugement) :\n{rules}"
+            "\n\nRègles de revue pour ce dépôt (utilisez-les dans votre jugement) :\n{rules}",
+            "\n\n이 저장소의 리뷰 규칙을 판단에 반영하세요:\n{rules}",
+            "\n\nПри оценке учитывайте правила ревью этого репозитория:\n{rules}"
         );
     }
     for (i, run) in runs.iter().enumerate() {
@@ -4560,7 +4708,8 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
             }
             patch = &patch[..end];
         }
-        text += &format!("\n\n## {} {}: {}", plyfold_i18n::tr!("実行", "Run", "运行", "Ejecución", "Execução", "Exécution"), i + 1, run.label);
+        text +=
+            &format!("\n\n## {} {}: {}", plyfold_i18n::tr!("実行", "Run", "运行", "Ejecución", "Execução", "Exécution", "실행", "Запустить"), i + 1, run.label);
         if !run.branch.is_empty() {
             text += &format!(" ({})", run.branch);
         }
@@ -4575,7 +4724,9 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
                 "\n（差异过长，已在此截断；其余部分请读取工作文件夹中的文件）",
                 "\n(El diff es largo y se cortó aquí; lee los archivos en el worktree para ver el resto)",
                 "\n(O diff é longo e foi cortado aqui; leia os arquivos no worktree para ver o restante)",
-                "\n(Le diff est long et a été tronqué ici ; lisez les fichiers dans le worktree pour la suite)"
+                "\n(Le diff est long et a été tronqué ici ; lisez les fichiers dans le worktree pour la suite)",
+                "\n변경 사항은 길이가 길어 여기에 잘려 있습니다. 나머지 내용은 worktree에 있는 파일들을 확인해보세요.",
+                "\n(Дополнение длинное, поэтому его сокращено здесь. Необходимо прочитать файлы в worktree для получения полного текста.)"
             );
         }
     }
@@ -4585,7 +4736,9 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
         "\n\n第一行写「采用：<运行名称>」，然后简要说明理由：正确性、对指令的贴合度、改动是否精简、风险。如果其他运行中有值得采纳的部分，或都不应采用，请一并说明。",
         "\n\nEmpieza con `Adoptar: <nombre de la ejecución>` y luego expón brevemente los motivos: corrección, qué tan bien sigue la instrucción, qué tan pequeño es el cambio y riesgos. Menciona cualquier cosa que valga la pena tomar de las otras ejecuciones o explica por qué no debería adoptarse ninguna.",
         "\n\nComece com `Adotar: <nome da execução>` e depois dê os motivos brevemente: correção, o quanto segue a instrução, o quão pequena é a alteração e os riscos. Mencione qualquer coisa que valha a pena aproveitar das outras execuções ou diga por que nenhuma deve ser adotada.",
-        "\n\nCommencez par `Adopter : <nom de l'exécution>`, puis donnez brièvement les raisons : exactitude, respect de l'instruction, taille réduite du changement et risques. Mentionnez tout ce qui mérite d'être repris des autres exécutions, ou expliquez pourquoi aucune ne devrait être adoptée."
+        "\n\nCommencez par `Adopter : <nom de l'exécution>`, puis donnez brièvement les raisons : exactitude, respect de l'instruction, taille réduite du changement et risques. Mentionnez tout ce qui mérite d'être repris des autres exécutions, ou expliquez pourquoi aucune ne devrait être adoptée.",
+        "\n\n첫 줄에 ‘채택: <실행 이름>’을 쓰고 정확성, 지시 준수, 변경 범위, 위험을 기준으로 이유를 짧게 설명하세요. 다른 실행에서 가져올 만한 부분이 있거나 어느 것도 채택할 수 없다면 그 이유도 알려 주세요.",
+        "\n\nНачните со строки «Выбор: <название запуска>». Кратко объясните выбор с учётом корректности, выполнения инструкции, размера изменений и рисков. Укажите, что стоит взять из других вариантов, или объясните, почему ни один не подходит."
     );
     text
 }
@@ -4609,7 +4762,9 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
         "请审查以下候选的更改。不要编辑文件，也不要运行会更改任何内容的命令。\n\n该代理收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
         "Revisa los cambios candidatos a continuación. No edites archivos ni ejecutes comandos que cambien algo.\n\nLa última instrucción que recibió ese agente:\n{instruction}\n\nArchivos modificados:\n{files}\n\nDiff respecto a la base:\n~~~~diff\n{patch}\n~~~~",
         "Revise as alterações candidatas abaixo. Não edite arquivos nem execute comandos que alterem algo.\n\nA última instrução dada a esse agente:\n{instruction}\n\nArquivos alterados:\n{files}\n\nDiff em relação à base:\n~~~~diff\n{patch}\n~~~~",
-        "Examinez les modifications candidates ci-dessous. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit.\n\nLa dernière instruction donnée à cet agent :\n{instruction}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~"
+        "Examinez les modifications candidates ci-dessous. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit.\n\nLa dernière instruction donnée à cet agent :\n{instruction}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~",
+        "아래 후보의 변경 사항을 검토하세요. 파일을 편집하거나 상태를 변경하는 명령은 실행하지 마세요.\n\n에이전트에게 마지막으로 전달된 지시:\n{instruction}\n\n변경된 파일:\n{files}\n\n기준과의 차이:\n~~~~diff\n{patch}\n~~~~",
+        "Проверьте изменения кандидата ниже. Не редактируйте файлы и не выполняйте команды, которые меняют состояние.\n\nПоследняя инструкция для агента:\n{instruction}\n\nИзменённые файлы:\n{files}\n\nРазница с базовой версией:\n~~~~diff\n{patch}\n~~~~"
     );
     if cut && snapshot_only {
         text += &plyfold_i18n::tr!(
@@ -4618,7 +4773,9 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
             "\n\n（差异仅展示了一部分，请审查此处所示的更改。）",
             "\n\n(El diff es parcial. Revisa los cambios que se muestran aquí.)",
             "\n\n(O diff é parcial. Revise as alterações mostradas aqui.)",
-            "\n\n(Le diff est partiel. Examinez les modifications présentées ici.)"
+            "\n\n(Le diff est partiel. Examinez les modifications présentées ici.)",
+            "\n\n(변경 사항의 일부만 표시했습니다. 표시된 범위를 검토하세요.)",
+            "\n\n(Показана часть изменений. Проверьте их в указанном объёме.)"
         );
     } else if cut {
         text += &plyfold_i18n::tr!(
@@ -4627,7 +4784,9 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
             "\n\n（差异过长，已在此截断；其余部分请直接读取文件）",
             "\n\n(El diff es largo y se cortó aquí; lee los archivos para ver el resto)",
             "\n\n(O diff é longo e foi cortado aqui; leia os arquivos para ver o restante)",
-            "\n\n(Le diff est long et a été tronqué ici ; lisez les fichiers pour la suite)"
+            "\n\n(Le diff est long et a été tronqué ici ; lisez les fichiers pour la suite)",
+            "\n\n(변경 사항이 길어 일부만 표시했습니다. 나머지는 파일에서 확인하세요.)",
+            "\n\n(Список изменений обрезан. Остальную часть проверьте по файлам.)"
         );
     }
     if let Some(rules) = rules.map(str::trim).filter(|r| !r.is_empty()) {
@@ -4637,7 +4796,9 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
             "\n\n此仓库的审查规则（请据此检查）：\n{rules}",
             "\n\nReglas de revisión para este repositorio (comprueba según estas reglas):\n{rules}",
             "\n\nRegras de revisão para este repositório (verifique conforme estas regras):\n{rules}",
-            "\n\nRègles de revue pour ce dépôt (vérifiez par rapport à celles-ci) :\n{rules}"
+            "\n\nRègles de revue pour ce dépôt (vérifiez par rapport à celles-ci) :\n{rules}",
+            "\n\n이 리포지엄의 검토 규칙 (이 규칙들을 참고하여 검토해야 합니다):\n{rules}",
+            "\n\nПравила проверки для этого репозитория (согласуйте с этими правилами):\n{rules}"
         );
     }
     text += &plyfold_i18n::tr!(
@@ -4646,7 +4807,9 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
         "\n\n请按严重程度从高到低逐条列出问题，每条一行，格式为「路径:行 — 问题 — 修复方法」。本对话中之前审查已提出的问题，仅在仍未修复时再列出。如果没有问题，只回答「没有发现问题」。",
         "\n\nEnumera los problemas, del más grave al menos grave, uno por línea como `ruta:línea — problema — solución`. Menciona un problema de una revisión anterior de esta conversación solo si sigue sin corregirse. Si no hay nada mal, responde solo \"Sin hallazgos\".",
         "\n\nListe os problemas, do mais grave ao menos grave, um por linha como `caminho:linha — problema — correção`. Mencione um problema de uma revisão anterior nesta conversa apenas se ainda não tiver sido corrigido. Se não houver nada errado, responda apenas \"Sem apontamentos\".",
-        "\n\nListez les problèmes, du plus grave au moins grave, un par ligne au format `chemin:ligne — problème — correction`. Mentionnez un problème d'une revue précédente de cette conversation uniquement s'il n'est toujours pas corrigé. Si rien ne pose problème, répondez uniquement \"Aucun problème\"."
+        "\n\nListez les problèmes, du plus grave au moins grave, un par ligne au format `chemin:ligne — problème — correction`. Mentionnez un problème d'une revue précédente de cette conversation uniquement s'il n'est toujours pas corrigé. Si rien ne pose problème, répondez uniquement \"Aucun problème\".",
+        "\n\n문제마다 한 줄씩, 심각한 순서대로 ‘경로:줄 — 문제 — 수정 방법’ 형식으로 나열하세요. 이 대화의 앞선 리뷰에서 이미 지적한 문제는 아직 해결되지 않았을 때만 포함하세요. 문제가 없으면 ‘지적 사항 없음’이라고만 답하세요.",
+        "\n\nПеречислите проблемы по убыванию серьёзности, по одной на строку в формате «путь:строка — проблема — исправление». Замечания из предыдущего ревью в этом разговоре повторяйте, только если проблема осталась. Если проблем нет, ответьте только «Замечаний нет»."
     );
     text
 }
@@ -4693,7 +4856,9 @@ fn handover_prompt(instructions: &[String], summary: Option<&str>, diff: &Diff) 
         "请接手另一个代理在此工作文件夹中进行的工作。\n\n它收到的指令（从旧到新）：\n{asked}\n\n它的交接说明：\n{note}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
         "Continúa el trabajo que otro agente estaba haciendo en esta carpeta de trabajo.\n\nLas instrucciones que recibió (de la más antigua a la más reciente):\n{asked}\n\nSu nota de traspaso:\n{note}\n\nArchivos modificados:\n{files}\n\nDiff respecto a la base:\n~~~~diff\n{patch}\n~~~~",
         "Assuma o trabalho que outro agente estava fazendo nesta pasta de trabalho.\n\nAs instruções que ele recebeu (da mais antiga para a mais recente):\n{asked}\n\nSua nota de passagem:\n{note}\n\nArquivos alterados:\n{files}\n\nDiff em relação à base:\n~~~~diff\n{patch}\n~~~~",
-        "Prenez la suite du travail qu'un autre agent effectuait dans ce dossier de travail.\n\nLes instructions qu'il a reçues (de la plus ancienne à la plus récente) :\n{asked}\n\nSa note de passation :\n{note}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~"
+        "Prenez la suite du travail qu'un autre agent effectuait dans ce dossier de travail.\n\nLes instructions qu'il a reçues (de la plus ancienne à la plus récente) :\n{asked}\n\nSa note de passation :\n{note}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~",
+        "이 작업 폴더에서 다른 에이전트가 하던 작업을 이어서 진행하세요.\n\n지금까지 받은 지시(오래된 순):\n{asked}\n\n이전 에이전트의 인계 메모:\n{note}\n\n변경된 파일:\n{files}\n\n기준과의 차이:\n~~~~diff\n{patch}\n~~~~",
+        "Продолжите работу другого агента в этой рабочей папке.\n\nПолученные инструкции (от старых к новым):\n{asked}\n\nЗаметка предыдущего агента:\n{note}\n\nИзменённые файлы:\n{files}\n\nРазница с базовой версией:\n~~~~diff\n{patch}\n~~~~"
     );
     if cut {
         text += &plyfold_i18n::tr!(
@@ -4702,7 +4867,9 @@ fn handover_prompt(instructions: &[String], summary: Option<&str>, diff: &Diff) 
             "\n\n（差异过长，已在此截断；其余部分请直接读取文件）",
             "\n\n(El diff es largo y se cortó aquí; lee los archivos para ver el resto)",
             "\n\n(O diff é longo e foi cortado aqui; leia os arquivos para ver o restante)",
-            "\n\n(Le diff est long et a été tronqué ici ; lisez les fichiers pour la suite)"
+            "\n\n(Le diff est long et a été tronqué ici ; lisez les fichiers pour la suite)",
+            "\n\n(변경 사항이 길어 일부만 표시했습니다. 나머지는 파일에서 확인하세요.)",
+            "\n\n(Список изменений обрезан. Остальную часть проверьте по файлам.)"
         );
     }
     text += &plyfold_i18n::tr!(
@@ -4711,7 +4878,9 @@ fn handover_prompt(instructions: &[String], summary: Option<&str>, diff: &Diff) 
         "\n\n请先确认文件的当前状态，然后继续完成剩余的工作。如果没有剩余工作，请直接说明。",
         "\n\nPrimero comprueba el estado actual de los archivos y luego continúa con lo que queda. Si no queda nada, indícalo.",
         "\n\nPrimeiro verifique os arquivos como estão agora e depois continue com o que falta. Se não faltar nada, informe.",
-        "\n\nVérifiez d'abord l'état actuel des fichiers, puis poursuivez ce qu'il reste à faire. S'il ne reste rien, dites-le."
+        "\n\nVérifiez d'abord l'état actuel des fichiers, puis poursuivez ce qu'il reste à faire. S'il ne reste rien, dites-le.",
+        "\n\n먼저 현재 파일들을 확인합니다. 그 후 남은 파일들로 작업을 계속합니다. 남은 파일이 없다면, 그렇게 말하세요.",
+        "\n\nСначала проверим файлы на текущем состоянии. После этого продолжим с тем, что осталось. Если ничего не осталось, то скажем об этом."
     );
     text
 }

@@ -1,0 +1,31 @@
+// SessionMenu.tsx (row context menu)
+import type { sessionMenu as source } from "../ja/sessionMenu";
+
+export const sessionMenu: Record<keyof typeof source, string> = {
+  rename: "Переименовать",
+  stop: "Остановить",
+  fork: "Ответвить…",
+  forkTitle: "Ответвить «{title}»",
+  forkNew: "Ответвить в новом worktree",
+  forkSame: "Ответвить в этой рабочей области",
+  forkNeedsConversation: "Пока нет разговора для ответвления",
+  forkBusy: "В процессе выполнения сеанса",
+  forkStopFirst: "Сначала нужно остановить агента",
+  delete: "Переместить в корзину",
+  deleteWithWorktree: "Также удалить worktree и ветку",
+  deleteRecordOnly: "Удалить только сессию (оставить worktree)",
+  deleteRecord: "Удалить сессию",
+  cancel: "Отмена",
+  handOver: "Передать работу…",
+  handOverTitle: "Передайте «{title}» другому агенту. Текущий агент оставит заметку и остановится. Новый сеанс продолжит работу в той же рабочей области",
+  rerun: "Запустить снова…",
+  rerunTitle: "Выполните ту же инструкцию, что и для “{title}”, но с другим профилем в новом worktree. Потом сравните их результаты.",
+  rerunModelTitle: "Выбрать модель для «{profile}»",
+  rerunDefaultModel: "Типовая модель",
+  pin: "Закрепить сверху",
+  unpin: "Открепить",
+  handOverConfirm: "Передать «{title}» профилю «{target}»? Текущий агент оставит заметку и остановится.",
+  rerunConfirm: "Выполнить ту же инструкцию, что и для “{title}”, но с использованием параметра “{target}” в новом worktree?",
+  handOverRun: "Передать работу",
+  rerunRun: "Запустить снова",
+};

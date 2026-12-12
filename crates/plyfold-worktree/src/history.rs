@@ -138,7 +138,9 @@ pub fn checkout(dir: &Path, target: Checkout) -> Result<(), WorktreeError> {
             "分支名称或提交 ID 无效",
             "Nombre de rama o ID de commit no válido",
             "Nome da branch ou ID do commit inválido",
-            "Nom de branche ou ID de commit non valide"
+            "Nom de branche ou ID de commit non valide",
+            "유효하지 않은 브랜드 이름 또는 커밋 ID",
+            "Название некорректной ветки или ID коммита неверен"
         ))
     };
     let mut args = switch.to_vec();
