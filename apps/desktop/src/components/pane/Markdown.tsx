@@ -17,7 +17,7 @@ import { useReducedMotion } from "@/lib/reducedMotion";
 import { useT, contentLang } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { normalizeMath } from "@/lib/math";
-import { openArtifactLink, parseFileLink, resolveRelativeFileLink } from "@/lib/urls";
+import { isClaudeArtifactLink, openArtifactLink, parseFileLink, resolveRelativeFileLink } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { markHast } from "@/state/find";
 import { useStore } from "@/state/store";
@@ -110,16 +110,23 @@ function AnswerLink({ href, children }: { href: string | undefined; children: Re
         {children}
       </OpenArtifactLink>
     );
+  // Hosted Claude artifacts open in the browser pane (a click with a modifier key still opens the system browser)
+  const openInPane = inTauri && !!href && isClaudeArtifactLink(href);
   return (
     <a
       href={href}
       title={href}
       onClick={(e) => {
         e.preventDefault();
+        if (href && openInPane && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+          useStore.getState().openPreview(href, "app:browser");
+          return;
+        }
         openLink(href, linkBase);
       }}
       className="text-foreground underline decoration-muted-foreground underline-offset-2 hover:decoration-foreground"
     >
+      {openInPane && <AppWindow className="mr-1 inline size-3.5 align-text-bottom text-muted-foreground" aria-hidden />}
       {children}
     </a>
   );
