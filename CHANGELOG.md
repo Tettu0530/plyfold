@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-12
+
+Korean and Russian, a clearer start of every session, and a fix for artifacts that could not be created in older sessions.
+
 ### Added
 
 - Open hosted Claude artifact links (`claude.ai/code/artifact/…`, `/public/artifacts/…`, `/artifacts/…`) in the browser pane, where your Claude sign-in stays. Hold a modifier key to open the system browser instead.
@@ -618,6 +622,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.18.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.0
 [0.17.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.16.0
 [0.15.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.15.1
