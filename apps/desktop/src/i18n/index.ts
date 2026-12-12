@@ -1,4 +1,4 @@
-// UI string localization (Japanese, English, Simplified Chinese, Spanish, Portuguese, French; more languages only need a dictionary)
+// UI string localization (Japanese, English, Simplified Chinese, Spanish, Portuguese, French, Korean, Russian; more languages only need a dictionary)
 //
 //   const t = useT();  t("sidebar.newSession")  t("diff.files", { count: 3 })
 //
@@ -10,20 +10,22 @@ import { create } from "zustand";
 import { en } from "./en";
 import type { ja } from "./ja";
 
-export type Lang = "ja" | "en" | "zh" | "es" | "pt" | "fr";
-export type LangSetting = "auto" | Lang;
-
-export const LANGS: { value: Lang; label: string }[] = [
+export const LANGS = [
   { value: "ja", label: "日本語" },
   { value: "en", label: "English" },
   { value: "zh", label: "简体中文" },
   { value: "es", label: "Español" },
   { value: "pt", label: "Português" },
   { value: "fr", label: "Français" },
-];
+  { value: "ko", label: "한국어" },
+  { value: "ru", label: "Русский" },
+] as const;
+
+export type Lang = (typeof LANGS)[number]["value"];
+export type LangSetting = "auto" | Lang;
 
 /** Value for <html lang> (WebKit uses it to pick CJK glyphs and fonts) */
-const HTML_LANG: Record<Lang, string> = { ja: "ja", en: "en", zh: "zh-CN", es: "es", pt: "pt", fr: "fr" };
+const HTML_LANG: Record<Lang, string> = { ja: "ja", en: "en", zh: "zh-CN", es: "es", pt: "pt", fr: "fr", ko: "ko", ru: "ru" };
 
 type Dict = typeof ja;
 type RawDict = Record<string, Record<string, string>>;
@@ -39,23 +41,24 @@ const LOADERS: Record<Exclude<Lang, "en">, () => Promise<RawDict>> = {
   es: () => import("./es").then((m) => m.es),
   pt: () => import("./pt").then((m) => m.pt),
   fr: () => import("./fr").then((m) => m.fr),
+  ko: () => import("./ko").then((m) => m.ko),
+  ru: () => import("./ru").then((m) => m.ru),
 };
 const pendingLoads = new Map<Lang, Promise<void>>();
 
+const isLang = (value: string): value is Lang => Object.hasOwn(HTML_LANG, value);
+
 /** Pick from the system (WebView) language, falling back to English. Chinese means Simplified only (Traditional locales aren't supported yet, so move on to the next candidate) */
-export function detectLang(): Lang {
-  const langs = typeof navigator === "undefined" ? [] : [...(navigator.languages ?? []), navigator.language];
+export function detectLang(langs: readonly string[] = typeof navigator === "undefined" ? [] : [...(navigator.languages ?? []), navigator.language]): Lang {
   for (const l of langs) {
     const tag = l?.toLowerCase() ?? "";
     const base = tag.split("-")[0];
-    if (base === "ja" || base === "en" || base === "es" || base === "pt" || base === "fr") return base;
-    if (base === "zh" && !/hant|-tw|-hk|-mo/.test(tag)) return "zh";
+    if (isLang(base) && (base !== "zh" || !/hant|-tw|-hk|-mo/.test(tag))) return base;
   }
   return "en";
 }
 
-export const resolveLang = (s: LangSetting | undefined | null): Lang =>
-  s === "ja" || s === "en" || s === "zh" || s === "es" || s === "pt" || s === "fr" ? s : detectLang();
+export const resolveLang = (s: LangSetting | undefined | null): Lang => (s && isLang(s) ? s : detectLang());
 
 const useLangStore = create<{ lang: Lang; rev: number }>(() => ({ lang: detectLang(), rev: 0 }));
 
@@ -109,6 +112,8 @@ const PLURAL_RULES: Record<Lang, Intl.PluralRules> = {
   es: new Intl.PluralRules("es"),
   pt: new Intl.PluralRules("pt"),
   fr: new Intl.PluralRules("fr"),
+  ko: new Intl.PluralRules("ko"),
+  ru: new Intl.PluralRules("ru"),
 };
 
 /** Pick the branch of {count, plural, one {...} other {...}} using the language's plural rules */
@@ -147,6 +152,8 @@ function makeBoundT(): Record<Lang, T> {
     es: (key, params) => t(key, params, "es"),
     pt: (key, params) => t(key, params, "pt"),
     fr: (key, params) => t(key, params, "fr"),
+    ko: (key, params) => t(key, params, "ko"),
+    ru: (key, params) => t(key, params, "ru"),
   };
 }
 

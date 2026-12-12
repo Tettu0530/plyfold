@@ -31,7 +31,9 @@ pub(super) fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
             "请先检出候选的原始分支",
             "Cambia primero a la rama original del candidato",
             "Faça checkout da branch original do candidato primeiro",
-            "Basculez d'abord sur la branche d'origine du candidat"
+            "Basculez d'abord sur la branche d'origine du candidat",
+            "먼저 후보의 원본 브랜치를 확인해 보세요",
+            "Сначала выберите оригинальную ветвь кандидата"
         )));
     }
     let unmerged = git(&wt.path, &["ls-files", "-u", "-z"])?;
@@ -42,7 +44,9 @@ pub(super) fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
             "候选中有未解决的冲突",
             "El candidato tiene conflictos sin resolver",
             "O candidato tem conflitos não resolvidos",
-            "Le candidat présente des conflits non résolus"
+            "Le candidat présente des conflits non résolus",
+            "후보에 해결하지 않은 충돌이 있습니다",
+            "У кандидата есть неразрешённые конфликты"
         )));
     }
     let temp = tempfile::tempdir()?;
@@ -75,7 +79,9 @@ pub fn selection(wt: &Worktree) -> Result<Selection, WorktreeError> {
             "此候选包含非 UTF-8 路径，无法选择更改",
             "No se pueden seleccionar cambios de este candidato porque una ruta no es UTF-8",
             "Não é possível selecionar alterações deste candidato porque um caminho não é UTF-8",
-            "Impossible de sélectionner les modifications de ce candidat car un chemin n'est pas en UTF-8"
+            "Impossible de sélectionner les modifications de ce candidat car un chemin n'est pas en UTF-8",
+            "이 후보 항목에서 변경 사항을 선택할 수 없습니다. 왜냐하면 경로가 UTF-8 형식이 아니기 때문입니다.",
+            "Не возможно выбрать изменения этого кандидата, поскольку путь не соответствует стандарту UTF-8."
         ))
     })?;
     Ok(Selection { tree, files: files.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect() })
@@ -92,7 +98,9 @@ pub fn apply(base: &Worktree, source: &Worktree, expected: &str, paths: &[String
             "候选的更改已更新，请重新加载文件并选择",
             "El candidato cambió. Recarga sus archivos y vuelve a hacer la selección",
             "O candidato mudou. Recarregue seus arquivos e faça a seleção novamente",
-            "Le candidat a changé. Rechargez ses fichiers et refaites la sélection"
+            "Le candidat a changé. Rechargez ses fichiers et refaites la sélection",
+            "후보가 변경되었습니다. 파일을 다시 로드하고, 다시 선택을 해야 합니다.",
+            "Кандидат изменил свои данные. Необходимо снова загрузить его файлы и произвести выбор."
         )));
     }
     let base_tree = snapshot(base)?;

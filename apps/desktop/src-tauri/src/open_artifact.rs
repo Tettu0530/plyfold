@@ -658,7 +658,9 @@ fn runtime<'a>(window: &Webview, state: &'a AppState) -> CmdResult<&'a Runtime> 
             "成果物运行时不可用",
             "El entorno de ejecución de artefactos no está disponible",
             "O runtime de artefatos não está disponível",
-            "L'environnement d'exécution des artefacts n'est pas disponible"
+            "L'environnement d'exécution des artefacts n'est pas disponible",
+            "아티팩트의 실행 시간이 사용할 수 없습니다",
+            "Время выполнения артефакта недоступно"
         )
     })
 }
@@ -670,7 +672,9 @@ fn unavailable() -> String {
         "无法打开成果物",
         "No se pudieron abrir los artefactos",
         "Não foi possível abrir os artefatos",
-        "Impossible d'ouvrir les artefacts"
+        "Impossible d'ouvrir les artefacts",
+        "아티팩트를 열 수 없었습니다",
+        "Не удалось открыть артефакты"
     )
 }
 
@@ -690,7 +694,9 @@ pub async fn open_artifact_view(window: Webview, state: State<'_, AppState>, ref
             "无法打开此成果物。请检查成果物库中是否有该成果物",
             "No se pudo abrir este artefacto. Comprueba si está en la biblioteca de artefactos",
             "Não foi possível abrir este artefato. Verifique se ele está na biblioteca de artefatos",
-            "Impossible d'ouvrir cet artefact. Vérifiez s'il se trouve dans la bibliothèque d'artefacts"
+            "Impossible d'ouvrir cet artefact. Vérifiez s'il se trouve dans la bibliothèque d'artefacts",
+            "이 아티팩트를 열 수 없습니다. 해당 아티팩트가 아티팩트 라이브러리에 있는지 확인해 주세요.",
+            "Не удалось открыть этот артефакт. Проверьте, находится ли он в библиотеке артефактов."
         )
     })
 }

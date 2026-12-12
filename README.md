@@ -181,7 +181,7 @@ See [DESIGN.md](DESIGN.md) for the design decisions.
 
 ## Languages
 
-The UI is available in Japanese, English, Simplified Chinese, Spanish, Portuguese and French. It follows the system language and falls back to English. You can change it in Settings.
+The UI is available in Japanese, English, Simplified Chinese, Spanish, Portuguese, French, Korean and Russian. It follows the system language and falls back to English. You can change it in Settings.
 
 ## Status
 

@@ -47,6 +47,8 @@ pub async fn check_profile(config: &Config, profile: &str, state_dir: &Path, sec
                 "La respuesta no terminó en {} segundos",
                 "A resposta não terminou em {} segundos",
                 "La réponse ne s'est pas terminée en {} secondes",
+                "응답이 {0}초 이내에 완료되지 않았습니다",
+                "Ответ не был получен в течение {0} секунд",
                 TIMEOUT.as_secs()
             ))
         }
@@ -120,7 +122,9 @@ async fn run(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn Sec
                 "未收到回复文本",
                 "No llegó ningún texto de respuesta",
                 "Nenhum texto de resposta chegou",
-                "Aucun texte de réponse n'est arrivé"
+                "Aucun texte de réponse n'est arrivé",
+                "답변 메시지가 도착하지 않았습니다",
+                "Никакого ответа не получено"
             ));
         }
         Ok(())

@@ -1,0 +1,17 @@
+// User-facing text from state/store.ts, state/transcript.ts, lib/lineDiff.ts
+import type { store as source } from "../ja/store";
+
+export const store: Record<keyof typeof source, string> = {
+  fallbackTitle: "세션",
+  notifyPermission: "권한 확인 대기 중",
+  notifyError: "오류로 인해 중단되었습니다: {error}",
+  notifyTurnEnded: "턴 종료",
+  newSessionTitle: "새 세션",
+  skippedLines: "… {count}줄",
+  newChatTitle: "새 대화",
+  startModelFailed: "{model}로 전환하지 못했습니다. 대기열의 메시지를 보내기 전에 모델을 확인하세요.",
+  startModeFailed: "{mode} 모드로 전환하지 못했습니다. 대기열의 메시지를 보내기 전에 권한 모드를 확인하세요.",
+  compareStartFailed: "병렬 세션 중 하나를 시작할 수 없습니다: {error}",
+  rerunUnavailable: "이 세션에는 worktree나 첫 번째 지시사항이 없으므로, 다시 실행할 수 없습니다.",
+  rerunFailed: "다시 실행하지 못했습니다: {error}",
+};

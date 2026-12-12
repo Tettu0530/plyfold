@@ -45,7 +45,9 @@ fn not_found(account: &str) -> ProfileError {
             "未在钥匙串中找到",
             "No se encontró en el Keychain",
             "Não encontrado no Keychain",
-            "Introuvable dans le Keychain"
+            "Introuvable dans le Keychain",
+            "키체인에서 찾지 못함",
+            "Не найдено в ключевом списке"
         ),
     )
 }
@@ -59,7 +61,9 @@ fn save_failed(account: &str) -> ProfileError {
             "保存到钥匙串失败",
             "No se pudo guardar en el Keychain",
             "Não foi possível salvar no Keychain",
-            "Impossible d'enregistrer dans le Keychain"
+            "Impossible d'enregistrer dans le Keychain",
+            "키체인에 저장할 수 없습니다",
+            "Не удалось сохранить в ключевой файл"
         ),
     )
 }
@@ -73,7 +77,9 @@ fn delete_failed(account: &str) -> ProfileError {
             "删除失败（可能不在钥匙串中）",
             "No se pudo eliminar (puede que no esté en el Keychain)",
             "Não foi possível excluir (pode não estar no Keychain)",
-            "Impossible de supprimer (il n'est peut-être pas dans le Keychain)"
+            "Impossible de supprimer (il n'est peut-être pas dans le Keychain)",
+            "삭제할 수 없습니다. (아마도 키체인에 있지 않을 수도 있습니다.)",
+            "Невозможно удалить (возможно, файл не находится в блоке ключей)."
         ),
     )
 }
@@ -119,7 +125,9 @@ fn unavailable_or(account: &str, e: &keyring::Error) -> ProfileError {
                 "无法保存密钥：需要运行 Secret Service（GNOME 密钥环、KWallet 等）",
                 "No se puede guardar la clave: debe estar en ejecución un Secret Service (GNOME Keyring, KWallet)",
                 "Não é possível salvar a chave: um Secret Service (GNOME Keyring, KWallet) precisa estar em execução",
-                "Impossible d'enregistrer la clé : un Secret Service (GNOME Keyring, KWallet) doit être en cours d'exécution"
+                "Impossible d'enregistrer la clé : un Secret Service (GNOME Keyring, KWallet) doit être en cours d'exécution",
+                "키를 저장할 수 없습니다: Secret Service(GNOME Keyring, KWallet)이 실행 중이어야 합니다.",
+                "Невозможно сохранить ключ: необходимо, чтобы работало Secret Service (GNOME Keyring, KWallet)."
             ),
         );
     }
@@ -152,23 +160,23 @@ impl<const N: usize> From<[(&str, &str); N]> for MemoryStore {
 
 impl SecretStore for MemoryStore {
     fn get(&self, account: &str) -> Result<String, ProfileError> {
-        self.0
-            .lock()
-            .unwrap()
-            .get(account)
-            .cloned()
-            .ok_or_else(|| err(account, plyfold_i18n::tr!("登録されていません", "Not found", "未找到", "No encontrado", "Não encontrado", "Introuvable")))
+        self.0.lock().unwrap().get(account).cloned().ok_or_else(|| {
+            err(
+                account,
+                plyfold_i18n::tr!("登録されていません", "Not found", "未找到", "No encontrado", "Não encontrado", "Introuvable", "찾을 수 없음", "Не найдено"),
+            )
+        })
     }
     fn set(&self, account: &str, value: &str) -> Result<(), ProfileError> {
         self.0.lock().unwrap().insert(account.into(), value.into());
         Ok(())
     }
     fn delete(&self, account: &str) -> Result<(), ProfileError> {
-        self.0
-            .lock()
-            .unwrap()
-            .remove(account)
-            .map(|_| ())
-            .ok_or_else(|| err(account, plyfold_i18n::tr!("登録されていません", "Not found", "未找到", "No encontrado", "Não encontrado", "Introuvable")))
+        self.0.lock().unwrap().remove(account).map(|_| ()).ok_or_else(|| {
+            err(
+                account,
+                plyfold_i18n::tr!("登録されていません", "Not found", "未找到", "No encontrado", "Não encontrado", "Introuvable", "찾을 수 없음", "Не найдено"),
+            )
+        })
     }
 }

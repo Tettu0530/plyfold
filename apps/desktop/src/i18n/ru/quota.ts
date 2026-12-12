@@ -1,0 +1,18 @@
+// Usage limit menu and inline balances
+import type { quota as source } from "../ja/quota";
+
+export const quota: Record<keyof typeof source, string> = {
+  title: "Остаток лимита",
+  defaultProfile: "Стандартный профиль",
+  refresh: "Обновить",
+  remaining: "Осталось {percent}%",
+  loading: "Загрузка",
+  fiveHours: "5 часов",
+  week: "Еженедельно",
+  month: "Ежемесячно",
+  used: "Использовано {percent}%",
+  resetsIn: "Сброс через {time}",
+  signed_out: "Не зарегистрирован",
+  unsupported: "Для этого профиля данные о лимитах недоступны.",
+  unavailable: "Не удалось прочитать о лимитах использования. Проверьте установку CLI и процедуру входа.",
+};

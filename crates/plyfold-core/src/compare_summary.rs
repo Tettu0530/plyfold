@@ -55,7 +55,9 @@ impl Engine {
             "比较摘要：{first}",
             "Resumen comparativo: {first}",
             "Resumo comparativo: {first}",
-            "Résumé comparatif : {first}"
+            "Résumé comparatif : {first}",
+            "비교 요약: {first}",
+            "Сводка сравнения: {first}"
         );
         let share = REVIEW_DIFF_MAX / members.len();
         let mut candidates = Vec::with_capacity(members.len());
@@ -104,7 +106,7 @@ impl Engine {
 }
 
 fn summary_prompt(instruction: &str, evidence: &[serde_json::Value]) -> String {
-    let language = plyfold_i18n::tr!("Japanese", "English", "Simplified Chinese", "Spanish", "Portuguese", "French");
+    let language = plyfold_i18n::tr!("Japanese", "English", "Simplified Chinese", "Spanish", "Portuguese", "French", "Korean", "Russian");
     let evidence = json!({ "task": instruction, "candidates": evidence });
     format!(
         r#"Summarize the changes from several implementations of the same task. Write for the person choosing between them.

@@ -271,6 +271,10 @@
 :root:lang(zh) {
   --font-cjk: "PingFang SC", "Hiragino Sans GB", "Heiti SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC";
 }
+:root:lang(ko),
+[lang="ko"] {
+  --font-cjk: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR";
+}
 
 /* Conversation text uses glyphs for its own language (lang is set via contentLang). Applies only to elements with the attribute;
    code inside them (the font-mono class) keeps its own font */
@@ -281,6 +285,10 @@
 [lang="zh-CN"]:not(:root),
 [lang="zh"]:not(:root) {
   font-family: "Geist Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
+}
+
+[lang="ko"]:not(:root) {
+  font-family: "Geist Variable", var(--font-cjk), system-ui, sans-serif;
 }
 
 /* Math in messages (KaTeX): a little larger than the text, long display formulas scroll sideways rather than

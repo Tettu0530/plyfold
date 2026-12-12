@@ -108,6 +108,8 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
             "No se puede obtener el ACP Registry: {}",
             "Não é possível obter o ACP Registry: {}",
             "Impossible de récupérer l'ACP Registry : {}",
+            "ACP 레지스트리를 가져올 수 없습니다: {0}",
+            "Не удалось получить информацию из реестра ACP: {0}",
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
@@ -229,6 +231,8 @@ fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
             "{} no tiene una compilación para este sistema",
             "{} não tem uma compilação para este sistema",
             "{} n'a pas de version pour ce système",
+            "{0}은 이 시스템용으로 빌드가 없습니다",
+            "У пользователя {0} нет сборок для этой системы",
             e.name
         )
     })?;
@@ -240,6 +244,8 @@ fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
             "{} no publica suma de verificación, por lo que no se puede comprobar y no se añade",
             "{} não publica checksum, portanto não pode ser verificado e não foi adicionado",
             "{} ne publie pas de somme de contrôle, il ne peut donc pas être vérifié et n'est pas ajouté",
+            "{0}은 체크섬을 발행하지 않으므로 확인할 수 없으며, 추가되지도 않습니다.",
+            "{0} не содержит проверочного идентификатора, поэтому его нельзя проверить и невозможно добавить в список.",
             e.name
         )
     })?;
@@ -251,6 +257,8 @@ fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
             "El ID o la versión de {} no es válido",
             "O ID ou a versão de {} não é válido",
             "L'identifiant ou la version de {} n'est pas valide",
+            "{0}의 ID 또는 버전이 유효하지 않습니다",
+            "Идентификатор или версия проекта {0} некорректны",
             e.name
         ));
     }
@@ -262,6 +270,8 @@ fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
             "{} no se distribuye mediante https",
             "{} não é distribuído por https",
             "{} n'est pas distribué via https",
+            "{0}은 https를 통해 제공되지 않습니다",
+            "{0} не предоставляется через https",
             e.name
         ));
     }
@@ -286,6 +296,8 @@ fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
                 "No se puede descargar {}: {}",
                 "Não é possível baixar {}: {}",
                 "Impossible de télécharger {} : {}",
+                "{0}을 다운로드할 수 없습니다: {1}",
+                "Невозможно скачать {0}: {1}",
                 e.name,
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
@@ -330,7 +342,9 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
             "下载的文件与校验和不一致（文件已损坏或被替换）",
             "El archivo descargado no coincide con su suma de verificación (está dañado o fue reemplazado)",
             "O arquivo baixado não corresponde ao checksum (está corrompido ou foi substituído)",
-            "Le fichier téléchargé ne correspond pas à sa somme de contrôle (il est endommagé ou a été remplacé)"
+            "Le fichier téléchargé ne correspond pas à sa somme de contrôle (il est endommagé ou a été remplacé)",
+            "다운로드된 파일의 체크섬과 일치하지 않습니다. (파일이 손상되었거나 교체된 것 같습니다.)",
+            "Загруженный файл не соответствует своей контрольнойSumе (файл поврежден или был заменен)."
         ));
     }
     drop(bytes);
@@ -341,7 +355,9 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
             "程序路径无效：{cmd}",
             "La ruta del programa no es válida: {cmd}",
             "O caminho do programa não é válido: {cmd}",
-            "Le chemin du programme n'est pas valide : {cmd}"
+            "Le chemin du programme n'est pas valide : {cmd}",
+            "프로그램 경로가 유효하지 않습니다: {cmd}",
+            "Путь программы неверен: {cmd}"
         )
     })?;
     std::fs::create_dir_all(into).map_err(|e| e.to_string())?;
@@ -368,6 +384,8 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
                 "No se puede descomprimir: {}",
                 "Não é possível descompactar: {}",
                 "Impossible de décompresser : {}",
+                "해제할 수 없습니다: {0}",
+                "Невозможно распаковать: {0}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
@@ -388,7 +406,9 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
             "解压内容中没有 {cmd}",
             "{cmd} no está en el contenido descomprimido",
             "{cmd} não está no conteúdo descompactado",
-            "{cmd} est introuvable dans le contenu décompressé"
+            "{cmd} est introuvable dans le contenu décompressé",
+            "압축을 푼 파일에 {cmd}이 없습니다",
+            "Распакованные файлы не содержат {cmd}"
         )
     })?;
     if !real.starts_with(&base) || !real.is_file() {
@@ -398,7 +418,9 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
             "程序路径无效：{cmd}",
             "La ruta del programa no es válida: {cmd}",
             "O caminho do programa não é válido: {cmd}",
-            "Le chemin du programme n'est pas valide : {cmd}"
+            "Le chemin du programme n'est pas valide : {cmd}",
+            "프로그램 경로가 유효하지 않습니다: {cmd}",
+            "Путь программы неверен: {cmd}"
         ));
     }
     #[cfg(unix)]
@@ -439,7 +461,9 @@ pub fn add(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), String>
             "ACP Registry 中没有 {id}",
             "{id} no está en el ACP Registry",
             "{id} não está no ACP Registry",
-            "{id} ne figure pas dans l'ACP Registry"
+            "{id} ne figure pas dans l'ACP Registry",
+            "{id}는 ACP 레지스트리에 등재되어 있지 않습니다",
+            "{id} не зарегистрирован в реестре ACP"
         )
     })?;
     if BUILT_IN.iter().any(|(rid, _)| *rid == id) && !DOWNLOADED_ON_USE.contains(&id) {
@@ -449,7 +473,9 @@ pub fn add(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), String>
             "{id} 已内置",
             "{id} ya está integrado",
             "{id} já é integrado",
-            "{id} est déjà intégré"
+            "{id} est déjà intégré",
+            "{id}는 내장되어 있습니다",
+            "{id} построен внутри"
         ));
     }
     let def = match definition(e) {
@@ -510,7 +536,9 @@ pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, Ag
             "{id} 不是从 ACP Registry 添加的代理",
             "{id} no se añadió desde el ACP Registry",
             "{id} não foi adicionado a partir do ACP Registry",
-            "{id} n'a pas été ajouté depuis l'ACP Registry"
+            "{id} n'a pas été ajouté depuis l'ACP Registry",
+            "{id}는 ACP 레지스트리에서 추가되지 않았습니다",
+            "{id} не был добавлен из реестра ACP"
         ));
     }
     if !used_by.is_empty() {
@@ -521,6 +549,8 @@ pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, Ag
             "El perfil {} usa este agente; elimínalo primero",
             "O perfil {} usa este agente; exclua-o primeiro",
             "Le profil {} utilise cet agent ; supprimez-le d'abord",
+            "프로필 {0}은 이 에이전트를 사용하고 있습니다. 먼저 이 에이전트를 삭제해 주세요",
+            "Профиль {0} использует этот агент; сначала его нужно удалить",
             used_by.join(", ")
         ));
     }

@@ -70,7 +70,9 @@ fn web_url(url: &str) -> CmdResult<Url> {
             "无法打开此链接",
             "No se puede abrir este enlace",
             "Não é possível abrir este link",
-            "Impossible d'ouvrir ce lien"
+            "Impossible d'ouvrir ce lien",
+            "이 링크는 열리지 않습니다",
+            "Этот ссылок нельзя открыть"
         ));
     }
     let parsed: Url = url.parse().map_err(|_| {
@@ -80,7 +82,9 @@ fn web_url(url: &str) -> CmdResult<Url> {
             "无法打开此链接",
             "No se puede abrir este enlace",
             "Não é possível abrir este link",
-            "Impossible d'ouvrir ce lien"
+            "Impossible d'ouvrir ce lien",
+            "이 링크는 열리지 않습니다",
+            "Этот ссылок нельзя открыть"
         )
     })?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -90,7 +94,9 @@ fn web_url(url: &str) -> CmdResult<Url> {
             "无法打开此链接",
             "No se puede abrir este enlace",
             "Não é possível abrir este link",
-            "Impossible d'ouvrir ce lien"
+            "Impossible d'ouvrir ce lien",
+            "이 링크는 열리지 않습니다",
+            "Этот ссылок нельзя открыть"
         ));
     }
     Ok(parsed)

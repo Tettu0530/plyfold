@@ -111,6 +111,8 @@ fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, Workt
                     "Se detuvo {program} {} después de {} segundos",
                     "{program} {} foi interrompido após {} segundos",
                     "{program} {} arrêté après {} secondes",
+                    "{program} {}을 {}초 후에 중지했습니다",
+                    "Команда {program} {} остановлена через {} сек.",
                     args.first().copied().unwrap_or(""),
                     NETWORK_TIMEOUT.as_secs()
                 )));
@@ -309,7 +311,9 @@ fn need_origin(dir: &Path) -> Result<(), WorktreeError> {
             "此仓库没有 origin",
             "Este repositorio no tiene un remoto origin",
             "Este repositório não tem o remoto origin",
-            "Ce dépôt n'a pas de dépôt distant origin"
+            "Ce dépôt n'a pas de dépôt distant origin",
+            "이 리포지엄에는 원래의 원격 저장소가 없습니다",
+            "В этом репозитории нет исходного кода"
         ))
     })
 }
@@ -330,7 +334,9 @@ pub fn push(dir: &Path) -> Result<String, WorktreeError> {
             "不在分支上，无法推送",
             "No estás en una rama, por lo que no hay nada que hacer push",
             "Não está em uma branch, portanto não há nada para fazer push",
-            "Vous n'êtes pas sur une branche, il n'y a donc rien à pousser"
+            "Vous n'êtes pas sur une branche, il n'y a donc rien à pousser",
+            "브랜치에는 있지 않으므로, 푸시할 것이 아무것도 없습니다",
+            "Не на ветке, поэтому нет ничего, что можно было бы пушить"
         ))
     })?;
     // A branch named like an option ("-f") would change what push does
@@ -341,7 +347,9 @@ pub fn push(dir: &Path) -> Result<String, WorktreeError> {
             "分支 {branch} 以 - 开头，因此不推送",
             "La rama {branch} empieza con -, por lo que no se hace push",
             "A branch {branch} começa com -, portanto não foi enviada por push",
-            "La branche {branch} commence par -, elle n'est donc pas poussée"
+            "La branche {branch} commence par -, elle n'est donc pas poussée",
+            "브랜치 {branch} 이름이 -로 시작하므로 push하지 않았습니다",
+            "Ветка {branch} не отправлена, поскольку её имя начинается с -"
         )));
     }
     run_network("git", dir, &["push", "--quiet", "--set-upstream", "origin", &branch])?;
@@ -357,7 +365,9 @@ pub fn pull(dir: &Path) -> Result<(), WorktreeError> {
             "此分支尚未推送，没有可拉取的来源",
             "Esta rama aún no se ha enviado con push, por lo que no hay nada de donde hacer pull",
             "Esta branch ainda não foi enviada por push, portanto não há de onde fazer pull",
-            "Cette branche n'a pas encore été poussée, il n'y a donc rien à récupérer"
+            "Cette branche n'a pas encore été poussée, il n'y a donc rien à récupérer",
+            "이 브랜치는 아직 푸시되지 않았으므로, 가져올 것이 아무것도 없습니다.",
+            "Этот флагган еще не был пушен, поэтому нет ничего, что можно было бы вытянуть."
         )));
     }
     run_network("git", dir, &["pull", "--quiet", "--ff-only"]).map(|_| ()).map_err(|e| {
@@ -367,7 +377,7 @@ pub fn pull(dir: &Path) -> Result<(), WorktreeError> {
             "无法快进合并。本地和远程都有新的提交，或更改存在冲突。\n{e}",
             "No se pudo hacer fast-forward. Tanto esta rama como el remoto tienen nuevos commits, o los cambios entran en conflicto.\n{e}",
             "Não foi possível fazer fast-forward. Tanto esta branch quanto o remoto têm novos commits, ou as alterações entram em conflito.\n{e}",
-            "Impossible d'effectuer un fast-forward. Cette branche et le dépôt distant ont tous deux de nouveaux commits, ou les modifications sont en conflit.\n{e}"
+            "Impossible d'effectuer un fast-forward. Cette branche et le dépôt distant ont tous deux de nouveaux commits, ou les modifications sont en conflit.\n{e}", "fast-forward로 반영할 수 없습니다. 로컬과 원격에 모두 새 커밋이 있거나 변경 사항이 충돌합니다.\n{e}", "Не удалось выполнить fast-forward. И в этой ветке, и в удалённой появились новые коммиты либо изменения конфликтуют.\n{e}"
         ))
     })
 }

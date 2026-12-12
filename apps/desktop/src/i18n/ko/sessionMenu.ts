@@ -1,0 +1,31 @@
+// SessionMenu.tsx (row context menu)
+import type { sessionMenu as source } from "../ja/sessionMenu";
+
+export const sessionMenu: Record<keyof typeof source, string> = {
+  rename: "이름 변경",
+  stop: "중지",
+  fork: "분기…",
+  forkTitle: "‘{title}’ 분기",
+  forkNew: "새 worktree에서 분기",
+  forkSame: "이 작업 공간에서 분기",
+  forkNeedsConversation: "아직 분기할 대화가 없습니다",
+  forkBusy: "진행 중인 턴이 있습니다",
+  forkStopFirst: "먼저 에이전트를 중단하세요",
+  delete: "휴지통으로 이동",
+  deleteWithWorktree: "worktree와 브랜치도 삭제",
+  deleteRecordOnly: "세션만 삭제 (worktree는 유지)",
+  deleteRecord: "세션 삭제",
+  cancel: "취소",
+  handOver: "인계…",
+  handOverTitle: "‘{title}’을 다른 에이전트에게 인계합니다. 현재 에이전트가 인계 메모를 남기고 멈추면 새 세션이 같은 작업 공간에서 이어서 작업합니다",
+  rerun: "다시 실행…",
+  rerunTitle: "새로운 worktree에서 “{title}”와 같은 명령을 다른 프로필로 실행하고, 두 결과를 비교해 보세요.",
+  rerunModelTitle: "‘{profile}’의 모델 선택",
+  rerunDefaultModel: "기본 모델",
+  pin: "상단에 고정",
+  unpin: "고정 해제",
+  handOverConfirm: "‘{title}’을 ‘{target}’에 인계할까요? 현재 에이전트는 인계 메모를 남기고 중지합니다.",
+  rerunConfirm: "“{target}”를 사용하여 “{title}”와 동일한 명령을 새로운 worktree에서 실행하시겠습니까?",
+  handOverRun: "인계",
+  rerunRun: "다시 실행",
+};
