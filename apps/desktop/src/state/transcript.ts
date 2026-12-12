@@ -1732,12 +1732,12 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
       if (typeof result.stopReason === "string") {
         const u = result.usage;
         const elapsed = startedAt > 0 ? Math.max(0, e.ts - startedAt) : 0;
-        // Same rule as the engine: tokens over the time since the first text, or characters / 4 when no count came
-        const genSecs = firstTextAt > 0 ? Math.max(0, e.ts - firstTextAt) / 1000 : 0;
+        // Same rule as the engine: tokens over the whole turn, or characters / 4 when no count came
+        const secs = elapsed / 1000;
         const ttft = firstTextAt > 0 && startedAt > 0 ? Math.max(0, firstTextAt - startedAt) : null;
         const outTokens = u?.outputTokens ?? 0;
         const estimated = !(outTokens > 0);
-        const rate = genSecs < 0.2 ? null : outTokens > 0 ? outTokens / genSecs : chars > 0 ? chars / 4 / genSecs : null;
+        const rate = secs < 0.2 ? null : outTokens > 0 ? outTokens / secs : chars > 0 ? chars / 4 / secs : null;
         const stats: TurnStats | null =
           u || elapsed > 0
             ? {

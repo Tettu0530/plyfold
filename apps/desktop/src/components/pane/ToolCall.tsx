@@ -45,6 +45,7 @@ import { Spinner, taskOutcomePresentation } from "../icons";
 import { fetchedUrl, isWebSearch, parseSearchHits, type SearchHit } from "@/lib/web";
 import { Markdown, openLink } from "./Markdown";
 import { isSubagentActive, SubagentStateBadge } from "./subagentStatus";
+import { useNow } from "./useNow";
 
 const TOOL_ICONS: Record<string, typeof FileText> = {
   read: FileText,
@@ -82,17 +83,6 @@ function SearchHits({ hits }: { hits: SearchHit[] }) {
 
 /** Result lines shown at first. Click for the rest (no scrolling while collapsed) */
 const FIRST_LINES = 12;
-
-/** Refresh the elapsed time at the displayed tenths-of-a-second precision while running. */
-function useNow(active: boolean) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const t = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(t);
-  }, [active]);
-  return now;
-}
 
 const shortPath = (p: string) => p.split("/").slice(-3).join("/");
 

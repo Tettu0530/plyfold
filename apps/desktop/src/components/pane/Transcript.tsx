@@ -43,6 +43,7 @@ import { BackgroundTaskCall, QuestionCall, SubagentCall, SubagentEventCard, Suba
 import { isListed, useStore } from "@/state/store";
 import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
+import { useNow } from "./useNow";
 
 function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; children: React.ReactNode; title: string; className?: string }) {
   return (
@@ -149,6 +150,16 @@ export function usedNoTokens(stats: TurnStats | null): boolean {
   return !!u && u.input + u.cached_read + u.cached_write + u.output === 0;
 }
 
+/** The time taken so far, counted from the start of the turn and updated every tenth of a second */
+function LiveElapsed({ startedAt, elapsedMs, title }: { startedAt: number; elapsedMs: number; title: string }) {
+  const now = useNow(true);
+  return (
+    <Stat icon={Clock} title={title}>
+      {seconds(Math.max(elapsedMs, now - startedAt))}
+    </Stat>
+  );
+}
+
 export function TurnStatsRow({
   stats,
   cost,
@@ -156,10 +167,13 @@ export function TurnStatsRow({
   stopReason,
   actions,
   showMissingRate = false,
+  startedAt,
   endedAt,
 }: {
   stats: TurnStats | null;
   showMissingRate?: boolean;
+  /** Start time of a turn still in progress */
+  startedAt?: number;
   /** When the turn ended (ms): shown at the left, before the buttons, without an icon, so it reads apart from the time taken */
   endedAt?: number | null;
   cost?: string;
@@ -203,11 +217,13 @@ export function TurnStatsRow({
             {cost}
           </Stat>
         )}
-        {stats && stats.elapsed_ms > 0 && (
+        {startedAt != null ? (
+          <LiveElapsed startedAt={startedAt} elapsedMs={stats?.elapsed_ms ?? 0} title={t("transcript.elapsed")} />
+        ) : stats && stats.elapsed_ms > 0 ? (
           <Stat icon={Clock} title={t("transcript.elapsed")}>
             {seconds(stats.elapsed_ms)}
           </Stat>
-        )}
+        ) : null}
         {stopReason === "cancelled" && <span>{t("transcript.stopped")}</span>}
         {stopReason === INTERRUPTED && <span>{t("transcript.interrupted")}</span>}
       </div>
@@ -1195,6 +1211,7 @@ export function Transcript({
             {(info?.live || thinking) && (
               <TurnStatsRow
                 showMissingRate={thinking}
+                startedAt={info?.live?.started_at_ms}
                 stats={
                   info?.live
                     ? {

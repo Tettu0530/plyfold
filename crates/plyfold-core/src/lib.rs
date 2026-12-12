@@ -2224,13 +2224,16 @@ impl Engine {
         }
         live.touch();
         live.stalled.store(false, Ordering::SeqCst);
-        *live.clock.lock().unwrap() = Some(TurnClock::new());
-        live.info.lock().unwrap().live = Some(LiveTurn::default());
+        let clock = TurnClock::new();
+        live.info.lock().unwrap().live = Some(clock.live());
+        *live.clock.lock().unwrap() = Some(clock);
         live.turn_text.lock().unwrap().clear();
         if mailbox {
             inner.emit(EngineEvent::Update { session_id: id.into(), update: serde_json::json!({ "sessionUpdate": "plyfold_mailbox_turn", "text": text }) });
         }
         inner.set_status(id, SessionStatus::Working);
+        // The start time goes out right away, so the time taken counts from the first moment
+        emit_info(&inner, id, &live);
         drop(checkouts);
         drop(starting);
         let id = id.to_string();

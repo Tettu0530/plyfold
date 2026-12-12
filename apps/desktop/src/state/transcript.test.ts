@@ -248,7 +248,10 @@ describe("transcript", () => {
     const t = fromHistory(events);
     expect(t.items.map((i) => i.kind)).toEqual(["user", "agent", "stats", "notice", "user"]);
     const stats = t.items[2];
-    expect(stats).toMatchObject({ kind: "stats", stats: { elapsed_ms: 3_000, usage: { input: 100 }, ttft_ms: 2_000, tokens_per_sec: 4, estimated: false } });
+    expect(stats).toMatchObject({
+      kind: "stats",
+      stats: { elapsed_ms: 3_000, usage: { input: 100 }, ttft_ms: 2_000, tokens_per_sec: 4 / 3, estimated: false },
+    });
   });
 
   it("rebuilds a forked conversation from the copied frames", () => {

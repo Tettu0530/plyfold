@@ -74,6 +74,8 @@ export interface TurnStats {
 }
 
 export interface LiveTurn {
+  /** When the turn started (ms since the epoch), so the time taken keeps counting between updates */
+  started_at_ms?: number;
   elapsed_ms: number;
   ttft_ms: number | null;
   streamed_chars: number;

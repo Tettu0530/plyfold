@@ -11,6 +11,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Show the time taken by a running turn from the moment the turn starts, updated every tenth of a second, instead of from the first update the engine sent.
+- Report tokens per second over the whole turn, waits and tool calls included, in running turns and in saved history alike. Before, a running turn used the time since the first text, so the figure jumped when the turn ended.
 - Keep the Plyfold mark and name beside the sidebar button in the header. The centered title shows only the focused session's repository.
 - Show subagents in the sidebar as a count badge on the parent session's row instead of a list under it. The badge counts the subagents still working or waiting, and all of them once they finish. Its color shows when one needs approval. The list stays in the pane's subagent button and the side panel.
 - Turn off automatic capitalization, correction and spell checking in settings, profile and other plain text fields, so an IME conversion no longer capitalizes the value.
