@@ -197,8 +197,11 @@ fn app_info(state: State<'_, AppState>) -> AppInfo {
 }
 
 #[tauri::command]
-fn set_ui_lang(lang: String) {
+fn set_ui_lang(app: tauri::AppHandle, lang: String) {
     plyfold_i18n::set_lang(&lang);
+    if let Err(error) = menu::refresh_titles(&app) {
+        eprintln!("Could not update the tab menu titles: {error}");
+    }
 }
 
 #[tauri::command]

@@ -3438,6 +3438,12 @@ impl Engine {
     }
 
     pub fn git_checkout(&self, id: &str, target: plyfold_worktree::history::Checkout) -> Result<(), CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        self.with_idle_git_workspace(id, &dir, || plyfold_worktree::history::checkout(&dir, target))
+    }
+
+    /// Run a change to a checkout only while no session is working in it and no other change to it is running
+    fn with_idle_git_workspace<T>(&self, id: &str, dir: &Path, operation: impl FnOnce() -> Result<T, plyfold_worktree::WorktreeError>) -> Result<T, CoreError> {
         struct CheckoutGuard<'a> {
             set: &'a Mutex<HashSet<PathBuf>>,
             root: PathBuf,
@@ -3447,8 +3453,7 @@ impl Engine {
                 self.set.lock().unwrap().remove(&self.root);
             }
         }
-        let (_, dir) = self.git_workspace(id)?;
-        let root = plyfold_worktree::repo_root(&dir)?;
+        let root = plyfold_worktree::repo_root(dir)?;
         let root = root.canonicalize().unwrap_or(root);
         let _guard = {
             let mut checkouts = self.inner.checkouts.lock().unwrap();
@@ -3463,7 +3468,7 @@ impl Engine {
             checkouts.insert(root.clone());
             CheckoutGuard { set: &self.inner.checkouts, root }
         };
-        plyfold_worktree::history::checkout(&dir, target).map_err(Into::into)
+        operation().map_err(Into::into)
     }
 
     pub fn git_info(&self, id: &str) -> Result<plyfold_worktree::remote::GitInfo, CoreError> {
@@ -3542,8 +3547,16 @@ impl Engine {
 
     /// Commit every change in the working tree (not allowed mid-turn)
     pub fn commit(&self, id: &str, message: &str) -> Result<String, CoreError> {
-        let wt = self.idle_worktree(id)?;
-        let hash = plyfold_worktree::ops::commit(&wt, message)?;
+        let rec = self.inner.store.get_session(id)?;
+        let hash = if rec.worktree_path.is_some() {
+            let wt = self.idle_worktree(id)?;
+            plyfold_worktree::verify(&wt)?;
+            self.with_idle_git_workspace(id, &wt.path, || plyfold_worktree::ops::commit(&wt, message))?
+        } else {
+            // A session working in the repository itself commits there once nothing is running in it
+            let (_, dir) = self.git_workspace(id)?;
+            self.with_idle_git_workspace(id, &dir, || plyfold_worktree::ops::commit_all(&dir, message))?
+        };
         self.inner.notice_at(
             NoticeLevel::Commit,
             id,
@@ -3607,9 +3620,8 @@ impl Engine {
     }
 
     pub fn open_in_editor(&self, id: &str, prefer: &str) -> Result<String, CoreError> {
-        let rec = self.inner.store.get_session(id)?;
-        let wt = worktree_of(&rec).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
-        Ok(plyfold_worktree::ops::open_in_editor(&wt, prefer)?)
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::ops::open_path_in_editor(&dir, prefer)?)
     }
 
     /// Cleanup after merging: stop the agent and delete the worktree and branch. The record stays; reopening runs in the original repository.

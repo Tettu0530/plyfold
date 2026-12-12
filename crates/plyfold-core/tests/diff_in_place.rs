@@ -67,6 +67,9 @@ async fn a_session_in_place_shows_its_uncommitted_changes() {
     std::fs::write(repo.join("a.txt"), "one\n").unwrap();
     git(&repo, &["add", "a.txt"]);
     git(&repo, &["commit", "-qm", "init"]);
+    // Plyfold commits with the repository's identity; CI machines have none of their own
+    git(&repo, &["config", "user.name", "t"]);
+    git(&repo, &["config", "user.email", "t@example.invalid"]);
 
     let eng = engine(&base.join("state"));
     let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: false }).await.unwrap();
@@ -77,9 +80,12 @@ async fn a_session_in_place_shows_its_uncommitted_changes() {
     let d = eng.diff(&s.id).unwrap();
     let paths: Vec<_> = d.files.iter().map(|f| (f.path.as_str(), f.added, f.untracked)).collect();
     assert_eq!(paths, vec![("a.txt", 1, false), ("new.txt", 1, true)]);
-    // Worktree operations stay with worktree sessions
+    // Worktree-only status still requires a worktree, while commit also works in place
     assert!(eng.worktree_status(&s.id).is_err());
+    assert_eq!(eng.git_info(&s.id).unwrap().changed, 2);
     eng.close_session(&s.id).await.unwrap();
+    assert!(!eng.commit(&s.id, "Commit in place").unwrap().is_empty());
+    assert!(eng.working_diff(&s.id).unwrap().files.is_empty());
 }
 
 #[tokio::test]
