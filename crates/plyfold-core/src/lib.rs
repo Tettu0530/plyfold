@@ -22,9 +22,11 @@ use tokio::sync::{broadcast, mpsc};
 
 pub use plyfold_store::SessionStatus as Status;
 
+pub mod artifact_workspaces;
 pub mod attach;
 pub mod check;
 pub mod compare_summary;
+pub use artifact_workspaces::{Migrated, migrate_legacy_artifact_workspaces};
 pub use attach::Attachment;
 pub use elicitation::{FormAnswer, FormOutcome};
 mod daily_limits;
@@ -3663,10 +3665,13 @@ pub fn legacy_artifact_workspaces_root(data_dir: &Path) -> PathBuf {
     data_dir.join("open-artifact").join("workspaces")
 }
 
-/// A session's artifact workspace: the old location if it already exists there, otherwise the current one.
+/// A session's artifact workspace: the current one, or the old location when it still holds something (it is moved at
+/// startup, and stays only if that could not be done). An empty old folder is not used, since Open Artifact refuses to
+/// create artifacts inside its home.
 pub fn artifact_workspace(data_dir: &Path, id: &str) -> PathBuf {
     let legacy = legacy_artifact_workspaces_root(data_dir).join(id);
-    if legacy.is_dir() { legacy } else { artifact_workspaces_root(data_dir).join(id) }
+    let in_use = std::fs::read_dir(&legacy).is_ok_and(|mut entries| entries.next().is_some());
+    if in_use { legacy } else { artifact_workspaces_root(data_dir).join(id) }
 }
 
 fn self_artifact_dir(inner: &Inner, id: &str) -> PathBuf {
@@ -4836,13 +4841,16 @@ mod policy_tests {
     use serde_json::json;
 
     #[test]
-    fn artifact_workspaces_sit_beside_open_artifact_home_unless_already_in_it() {
+    fn artifact_workspaces_sit_beside_open_artifact_home_unless_one_in_it_holds_artifacts() {
         let dir = std::env::temp_dir().join(format!("plyfold-ws-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let new = artifact_workspace(&dir, "s1");
         assert_eq!(new, dir.join("open-artifact-workspaces").join("s1"));
         assert!(!new.starts_with(dir.join("open-artifact")));
+        // An empty folder left by an earlier version is not used
         std::fs::create_dir_all(dir.join("open-artifact").join("workspaces").join("s2")).unwrap();
+        assert_eq!(artifact_workspace(&dir, "s2"), dir.join("open-artifact-workspaces").join("s2"));
+        std::fs::create_dir_all(dir.join("open-artifact").join("workspaces").join("s2").join("artifacts")).unwrap();
         assert_eq!(artifact_workspace(&dir, "s2"), dir.join("open-artifact").join("workspaces").join("s2"));
         let _ = std::fs::remove_dir_all(&dir);
     }

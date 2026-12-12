@@ -20,6 +20,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- Let sessions created by earlier versions make Open Artifact artifacts again. Their workspace sat inside Open Artifact's home, which refuses to hold artifacts. At startup Plyfold moves a workspace that holds artifacts to `open-artifact-workspaces/`, rewriting the records that name its path, and removes the empty ones.
 - Focus the rename field, with its text selected, when renaming a session or a sidebar group, including from the context menu.
 
 ## [0.17.0] - 2026-12-09

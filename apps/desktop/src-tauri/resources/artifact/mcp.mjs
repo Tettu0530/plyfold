@@ -1,12 +1,20 @@
 import { fileURLToPath } from "node:url";
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const [root, legacyRoot, session] = process.argv.slice(2);
 const cli = new URL("./cli/scripts/open-artifact.mjs", import.meta.url);
-// Workspaces created by earlier versions stay where their artifacts point; new ones live outside Open Artifact's home.
+// New workspaces live outside Open Artifact's home, which refuses to hold artifacts. The app moves older ones there at
+// startup; one still in the old place (it could not be moved) stays in use only while it holds something.
 const legacy = join(legacyRoot, session);
-const workspace = existsSync(legacy) ? legacy : join(root, session);
+const inUse = (dir) => {
+  try {
+    return readdirSync(dir).length > 0;
+  } catch {
+    return false;
+  }
+};
+const workspace = inUse(legacy) ? legacy : join(root, session);
 mkdirSync(workspace, { recursive: true, mode: 0o700 });
 process.chdir(workspace);
 process.env.OPEN_ARTIFACT_SESSION = session;
