@@ -6,16 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import {
-  COMPARISON_HISTORY_PANE,
-  SIDEBAR_DEFAULT,
-  SIDEBAR_MIN,
-  useStore,
-  openTabs,
-  isAsking,
-  isListedRecord,
-  isTrashedRecord,
-} from "@/state/store";
+import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, openTabs, isAsking, isListedRecord, isTrashedRecord } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { SessionRecord } from "@/lib/types";
 import { Keys } from "./Keys";
@@ -325,7 +316,10 @@ function SubagentBadge({ parentId }: { parentId: string }) {
       role="img"
       aria-label={label}
       title={label}
-      className={cn("flex shrink-0 items-center gap-0.5 font-mono text-xs tabular", summary.needsApproval ? "text-permission" : summary.active > 0 ? "text-working" : "text-muted-foreground")}
+      className={cn(
+        "flex shrink-0 items-center gap-0.5 font-mono text-xs tabular",
+        summary.needsApproval ? "text-permission" : summary.active > 0 ? "text-working" : "text-muted-foreground",
+      )}
     >
       <Bot className="size-3" aria-hidden />
       {summary.active > 0 ? summary.active : summary.count}
