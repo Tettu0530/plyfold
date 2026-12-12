@@ -174,23 +174,27 @@ export default function App() {
           data-tauri-drag-region
           className="grid h-10 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)] items-center gap-2 border-b"
         >
-          <div data-tauri-drag-region className={isMac && !fullscreen ? "pl-[84px]" : "pl-2"}>
+          <div data-tauri-drag-region className={`flex items-center gap-2 ${isMac && !fullscreen ? "pl-[84px]" : "pl-2"}`}>
             <button
               type="button"
               aria-label={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
               title={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
               aria-pressed={sidebarOpen}
               onClick={toggleSidebar}
-              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <PanelLeft className="size-4" aria-hidden />
             </button>
+            {/* The app's mark and name stay beside the sidebar button (clicks pass through to the drag region) */}
+            <span className="pointer-events-none flex items-center gap-1.5 font-medium whitespace-nowrap">
+              <PlyfoldMark className="size-4 shrink-0" />
+              <span>Plyfold</span>
+            </span>
           </div>
-          {/* The repository of the focused session, or the app's name and mark when there is none. Centred in the
-              window like a macOS title (clicks pass through to the drag region; long names are cut off) */}
-          <span data-tauri-drag-region className="pointer-events-none flex min-w-0 items-center justify-self-center gap-1.5 font-medium">
-            {!focusedRepo && <PlyfoldMark className="size-4 shrink-0" />}
-            <span className="truncate">{focusedRepo ? repoName(focusedRepo) : "Plyfold"}</span>
+          {/* The repository of the focused session, centred in the window like a macOS title (clicks pass through to the
+              drag region; long names are cut off) */}
+          <span data-tauri-drag-region className="pointer-events-none truncate justify-self-center font-medium">
+            {focusedRepo ? repoName(focusedRepo) : null}
           </span>
           <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
             <UsageLimitsButton />
