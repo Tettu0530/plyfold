@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Keep the Plyfold mark and name beside the sidebar button in the header. The centered title shows only the focused session's repository.
 - Show subagents in the sidebar as a count badge on the parent session's row instead of a list under it. The badge counts the subagents still working or waiting, and all of them once they finish. Its color shows when one needs approval. The list stays in the pane's subagent button and the side panel.
 - Turn off automatic capitalization, correction and spell checking in settings, profile and other plain text fields, so an IME conversion no longer capitalizes the value.
 
