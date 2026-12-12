@@ -7,6 +7,7 @@ import { leaves, type LayoutNode } from "@/state/layout";
 import { tabsAt } from "@/state/paneTabs";
 import { isTerminal, useStore } from "@/state/store";
 import { EmptyPane, Pane } from "./Pane";
+import { PaneMenu } from "./PaneMenu";
 import { PaneTabBar, panelDomId, tabDomId } from "./PaneTabs";
 
 const TerminalPane = memo(lazy(() => import("./TerminalPane")));
@@ -17,7 +18,7 @@ const StablePane = memo(Pane);
 function TabContent({ index, id, layout, active }: { index: number; id: string; layout: LayoutNode; active: boolean }) {
   const [container] = useState(() => {
     const element = document.createElement("div");
-    element.className = "flex min-h-0 min-w-0 grow [&>section]:min-w-0 [&>section]:grow";
+    element.className = "flex min-h-0 min-w-0 grow";
     return element;
   });
 
@@ -39,13 +40,30 @@ function TabContent({ index, id, layout, active }: { index: number; id: string; 
   useLayoutEffect(() => () => container.remove(), [container]);
 
   return createPortal(
-    isTerminal(id) ? (
-      <Suspense fallback={null}>
-        <TerminalPane index={index} id={id} />
-      </Suspense>
-    ) : (
-      <StablePane index={index} id={id} active={active} />
-    ),
+    <PaneMenu slot={index}>
+      <div className="flex min-h-0 min-w-0 grow">
+        <div
+          className="flex min-h-0 min-w-0 grow [&>section]:min-w-0 [&>section]:grow"
+          onContextMenu={(event) => {
+            const target = event.target;
+            if (
+              target instanceof Element &&
+              (!event.currentTarget.contains(target) || target.closest("input, textarea, [contenteditable]:not([contenteditable=false])"))
+            ) {
+              event.stopPropagation();
+            }
+          }}
+        >
+          {isTerminal(id) ? (
+            <Suspense fallback={null}>
+              <TerminalPane index={index} id={id} />
+            </Suspense>
+          ) : (
+            <StablePane index={index} id={id} active={active} />
+          )}
+        </div>
+      </div>
+    </PaneMenu>,
     container,
   );
 }
