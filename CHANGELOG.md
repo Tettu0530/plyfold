@@ -6,11 +6,16 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Open hosted Claude artifact links (`claude.ai/code/artifact/…`, `/public/artifacts/…`, `/artifacts/…`) in the browser pane, where your Claude sign-in stays. Hold a modifier key to open the system browser instead.
+- Show the first prompt and a "Starting" line as soon as you send it from the new session screen, and show a stopped session's prompt with "Reopening" while it restarts, instead of an empty pane until the engine has logged the prompt.
+- Start a session by sending its first message to another session from the new session screen: type `@` and pick a session, then the message.
 - Add Korean and Russian localizations across the desktop UI and engine messages. They are drafts and have not been reviewed by native speakers.
 - Rename a session from the context menu of its tab.
 
 ### Changed
 
+- Open the pane menu (split right or down, even out the layout, close) with a right-click anywhere in a pane, not only on its header or when it is empty. Text fields keep the system menu.
+- Keep the macOS header at its normal size when the UI scale changes, so it stays level with the window controls, and let Profiles and Settings fill the area below it.
 - Show the time taken by a running turn from the moment the turn starts, updated every tenth of a second, instead of from the first update the engine sent.
 - Report tokens per second over the whole turn, waits and tool calls included, in running turns and in saved history alike. Before, a running turn used the time since the first text, so the figure jumped when the turn ended.
 - Keep the Plyfold mark and name beside the sidebar button in the header. The centered title shows only the focused session's repository.
@@ -23,6 +28,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- Commit and open in the editor from the Git pane for a session working in the repository itself, not only for worktree sessions. A commit waits until nothing is running in the checkout, like a branch switch does.
+- Count each untracked file in the Git pane's changed-files number, as the diff lists them, instead of one entry per untracked folder.
+- Update the macOS tab menu titles (Close Tab, Go to Tab) when the UI language changes, not only at startup.
 - Let sessions created by earlier versions make Open Artifact artifacts again. Their workspace sat inside Open Artifact's home, which refuses to hold artifacts. At startup Plyfold moves a workspace that holds artifacts to `open-artifact-workspaces/`, rewriting the records that name its path, and removes the empty ones.
 - Focus the rename field, with its text selected, when renaming a session or a sidebar group, including from the context menu.
 
