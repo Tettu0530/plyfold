@@ -162,6 +162,15 @@ export interface SubagentInfo {
   handed_back?: boolean;
 }
 
+/** A message from another session, held until its recipient is free */
+export interface PendingMail {
+  id: string;
+  from: { id: string; title: string };
+  text: string;
+  /** An answer to a message this session sent, not a request */
+  reply: boolean;
+}
+
 export type EngineEvent =
   | { type: "session_created"; session: SessionRecord }
   | { type: "status"; session_id: string; status: SessionStatus }
@@ -182,6 +191,9 @@ export type EngineEvent =
   | { type: "form_resolved"; session_id: string; form_id: string; outcome?: FormOutcome }
   | { type: "turn_ended"; session_id: string; stop_reason: string | null; error: string | null; limited?: boolean }
   | { type: "notice"; session_id: string; message: string; level?: NoticeLevel }
+  /** A message from another session is waiting for this session to finish what it is doing */
+  | { type: "mail_waiting"; session_id: string; mail: PendingMail }
+  | { type: "mail_resolved"; session_id: string; mail_id: string }
   | { type: "info"; session_id: string; info: SessionInfo }
   | { type: "renamed"; session_id: string; title: string }
   /** Where the session works changed (its worktree folder was removed, so it continues in the repository) */

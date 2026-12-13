@@ -694,6 +694,22 @@ fn prepare_session_message(state: State<'_, AppState>, from: String, to: String,
     state.engine.prepare_session_message(&from, &to, &text).map_err(err)
 }
 
+/// Messages from other sessions that are waiting for their recipient: (recipient session, message)
+#[tauri::command]
+fn waiting_mail(state: State<'_, AppState>) -> Vec<(String, plyfold_core::mailbox::PendingMail)> {
+    state.engine.waiting_mail()
+}
+
+#[tauri::command]
+async fn send_mail_now(state: State<'_, AppState>, session: String, mail: String) -> CmdResult<()> {
+    state.engine.send_mail_now(&session, &mail).await.map_err(err)
+}
+
+#[tauri::command]
+fn drop_mail(state: State<'_, AppState>, session: String, mail: String) -> CmdResult<()> {
+    state.engine.drop_mail(&session, &mail).map_err(err)
+}
+
 #[tauri::command]
 async fn cancel(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.engine.cancel(&id).await.map_err(err)
@@ -1509,6 +1525,8 @@ fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
         | E::Info { session_id, .. }
         | E::Renamed { session_id, .. }
         | E::ResumeScheduled { session_id, .. }
+        | E::MailWaiting { session_id, .. }
+        | E::MailResolved { session_id, .. }
         | E::ApprovalMode { session_id, .. } => session_id,
     }
 }
@@ -1771,6 +1789,9 @@ pub fn run() {
             prompt,
             steer_prompt,
             prepare_session_message,
+            waiting_mail,
+            send_mail_now,
+            drop_mail,
             cancel,
             cancel_subagent,
             answer_form,

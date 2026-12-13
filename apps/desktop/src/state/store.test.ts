@@ -213,7 +213,8 @@ describe("queue", () => {
     return useStore.getState();
   }
 
-  function currentTurn(supportsSteering = true) {
+  /** A running turn. By default the agent has just got a tool result back, which is where a follow-up can go in */
+  function currentTurn(supportsSteering = true, atToolBoundary = true) {
     idleQueue();
     useStore.setState((s) => {
       const view = s.sessions.s1;
@@ -223,6 +224,10 @@ describe("queue", () => {
         },
       };
     });
+    if (atToolBoundary) {
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "tool_call", toolCallId: "earlier", status: "in_progress" } });
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "earlier", status: "completed" } });
+    }
     return useStore.getState();
   }
 
@@ -304,6 +309,38 @@ describe("queue", () => {
     } finally {
       steer.mockRestore();
       prompt.mockRestore();
+    }
+  });
+
+  it("holds a follow-up while the agent is writing and sends it after the next tool call", async () => {
+    const steer = vi.spyOn(api, "steerPrompt").mockResolvedValue(true);
+    try {
+      const st = currentTurn(true, false);
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Let me look." } } });
+      st.submitPrompt("s1", "also check the tests");
+      await Promise.resolve();
+      expect(steer).not.toHaveBeenCalled();
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "tool_call", toolCallId: "read", status: "in_progress" } });
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "read", status: "completed" } });
+      st.sendQueued("s1", true);
+      expect(steer).toHaveBeenCalledExactlyOnceWith("s1", "also check the tests", []);
+      await Promise.resolve();
+    } finally {
+      steer.mockRestore();
+    }
+  });
+
+  it("does not interrupt text written after a tool call", async () => {
+    const steer = vi.spyOn(api, "steerPrompt").mockResolvedValue(true);
+    try {
+      const st = currentTurn();
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Found it." } } });
+      st.submitPrompt("s1", "and the docs");
+      await Promise.resolve();
+      expect(steer).not.toHaveBeenCalled();
+      expect(useStore.getState().queues.s1.map((item) => item.text)).toEqual(["and the docs"]);
+    } finally {
+      steer.mockRestore();
     }
   });
 

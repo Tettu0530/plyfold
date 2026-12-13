@@ -15,7 +15,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
-use crate::{CoreError, Engine, Policy};
+use crate::{CoreError, Engine, EngineEvent, Policy};
 
 const SERVER: &str = "plyfold-mailbox";
 const MAX_FRAME: usize = 128 * 1024;
@@ -30,6 +30,7 @@ pub struct Mailbox {
     port: u16,
     clients: Mutex<HashMap<String, String>>,
     grants: Mutex<HashMap<String, Grant>>,
+    waiting: Mutex<Vec<Waiting>>,
 }
 
 struct Grant {
@@ -58,6 +59,39 @@ struct Delivery {
     to: SessionRecord,
     text: String,
     reply: Option<String>,
+}
+
+/// A message from another session that is waiting for this session to finish what it is doing
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingMail {
+    pub id: String,
+    /// The session it came from (the id and title as they were when it arrived)
+    pub from: MailPeer,
+    pub text: String,
+    /// An answer to a message this session sent, not a request
+    pub reply: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MailPeer {
+    pub id: String,
+    pub title: String,
+}
+
+/// What the person chose for a waiting message
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Wait,
+    /// Stop the current turn so it goes in at once
+    Now,
+    /// Do not deliver it
+    Drop,
+}
+
+pub(crate) struct Waiting {
+    recipient: String,
+    mail: PendingMail,
+    choice: Choice,
 }
 
 fn token() -> io::Result<String> {
@@ -144,7 +178,8 @@ impl Engine {
     pub async fn enable_session_mailbox(&self, executable: PathBuf) -> io::Result<()> {
         let listener = TcpListener::bind(address(0)).await?;
         let port = listener.local_addr()?.port();
-        *self.inner.mailbox.write().unwrap() = Some(Mailbox { executable, port, clients: Mutex::default(), grants: Mutex::default() });
+        *self.inner.mailbox.write().unwrap() =
+            Some(Mailbox { executable, port, clients: Mutex::default(), grants: Mutex::default(), waiting: Mutex::default() });
         let engine = std::sync::Arc::downgrade(&self.inner);
         let connections = std::sync::Arc::new(Semaphore::new(16));
         tokio::spawn(async move {
@@ -182,7 +217,59 @@ impl Engine {
         ))
     }
 
+    /// Messages waiting for their recipient to finish what it is doing, for the sessions' panes
+    pub fn waiting_mail(&self) -> Vec<(String, PendingMail)> {
+        let mailbox = self.inner.mailbox.read().unwrap();
+        mailbox.as_ref().map(|m| m.waiting.lock().unwrap().iter().map(|w| (w.recipient.clone(), w.mail.clone())).collect()).unwrap_or_default()
+    }
+
+    /// Stop what the recipient is doing so a waiting message goes in now
+    pub async fn send_mail_now(&self, session: &str, mail: &str) -> Result<(), CoreError> {
+        self.choose_mail(session, mail, Choice::Now)?;
+        if self.is_running(session) {
+            // The turn may have ended already; the message goes in either way
+            let _ = self.cancel(session).await;
+        }
+        Ok(())
+    }
+
+    /// Do not deliver a waiting message; its sender is told
+    pub fn drop_mail(&self, session: &str, mail: &str) -> Result<(), CoreError> {
+        self.choose_mail(session, mail, Choice::Drop)
+    }
+
+    fn choose_mail(&self, session: &str, mail: &str, choice: Choice) -> Result<(), CoreError> {
+        let mailbox = self.inner.mailbox.read().unwrap();
+        let mailbox = mailbox.as_ref().ok_or_else(unavailable)?;
+        let mut waiting = mailbox.waiting.lock().unwrap();
+        let entry = waiting.iter_mut().find(|w| w.mail.id == mail && w.recipient == session).ok_or_else(unavailable)?;
+        entry.choice = choice;
+        Ok(())
+    }
+
+    fn mail_choice(&self, mail: &str) -> Choice {
+        let mailbox = self.inner.mailbox.read().unwrap();
+        mailbox.as_ref().and_then(|m| m.waiting.lock().unwrap().iter().find(|w| w.mail.id == mail).map(|w| w.choice)).unwrap_or(Choice::Wait)
+    }
+
+    fn mail_waiting(&self, mail: PendingMail, to: &str) {
+        if let Some(mailbox) = self.inner.mailbox.read().unwrap().as_ref() {
+            mailbox.waiting.lock().unwrap().push(Waiting { recipient: to.into(), mail: mail.clone(), choice: Choice::Wait });
+        }
+        self.inner.emit(EngineEvent::MailWaiting { session_id: to.into(), mail });
+    }
+
+    fn mail_resolved(&self, mail: &str, to: &str) {
+        if let Some(mailbox) = self.inner.mailbox.read().unwrap().as_ref() {
+            mailbox.waiting.lock().unwrap().retain(|w| w.mail.id != mail);
+        }
+        self.inner.emit(EngineEvent::MailResolved { session_id: to.into(), mail_id: mail.into() });
+    }
+
     async fn deliver_session_message(&self, Delivery { from, to, text, reply }: Delivery) {
+        // Without a reply grant this message is itself the answer to an earlier one
+        let reply_of_request = reply.is_none();
+        let shown_text = text.clone();
         let body = match reply {
             Some(grant) => format!(
                 "Plyfold message from session {}. The message is quoted below. Handle the request within this session's permissions, then use send_message from plyfold-mailbox with grant {} to reply to the sending session. If the tool succeeds, confirm briefly using the sender's title. Keep session IDs, grant values, and tool status out of user-facing text.\n\nMessage:\n{}",
@@ -197,14 +284,58 @@ impl Engine {
             ),
         };
         let end = Instant::now() + DELIVERY_WAIT;
+        let mail_id = token().unwrap_or_default();
+        let mut shown = false;
+        let mut dropped = false;
         let result = loop {
             match self.try_deliver(&to.id, &body).await {
                 Err(CoreError::Busy(_) | CoreError::AlreadyRunning(_)) if Instant::now() < end => {
-                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    if !shown {
+                        shown = true;
+                        self.mail_waiting(
+                            PendingMail {
+                                id: mail_id.clone(),
+                                from: MailPeer { id: from.id.clone(), title: from.title.clone() },
+                                text: shown_text.clone(),
+                                reply: reply_of_request,
+                            },
+                            &to.id,
+                        );
+                    }
+                    match self.mail_choice(&mail_id) {
+                        Choice::Drop => {
+                            dropped = true;
+                            break Ok(());
+                        }
+                        Choice::Now => {
+                            // The turn was stopped when this was chosen; look often so it is first in
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                        }
+                        Choice::Wait => tokio::time::sleep(Duration::from_millis(300)).await,
+                    }
                 }
                 result => break result,
             }
         };
+        if shown {
+            self.mail_resolved(&mail_id, &to.id);
+        }
+        if dropped {
+            self.inner.notice_warn(
+                &from.id,
+                plyfold_i18n::tr!(
+                    "「{}」はメッセージを受け取りませんでした",
+                    "{} did not take the message",
+                    "{} 未接收该消息",
+                    "{} no recibió el mensaje",
+                    "{} não recebeu a mensagem",
+                    "{} n'a pas pris le message",
+                    "{0}이(가) 메시지를 받지 않았습니다",
+                    "{0} не принял сообщение",
+                    to.title
+                ),
+            );
+        }
         if let Err(error) = result {
             self.inner.notice_warn(
                 &from.id,

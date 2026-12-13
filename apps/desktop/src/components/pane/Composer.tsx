@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ArrowUp, CornerDownRight, Hand, ListOrdered, ListPlus, Minimize2, Paperclip, Pencil, Repeat, Square, Terminal, X } from "lucide-react";
+import { ArrowUp, CornerDownRight, Hand, ListOrdered, ListPlus, Mail, Minimize2, Paperclip, Pencil, Repeat, Reply, Square, Terminal, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -322,6 +322,64 @@ const QueueList = memo(function QueueList({
   );
 });
 
+/**
+ * Messages from other sessions that are waiting for this one to finish what it is doing. They go in by themselves once it
+ * has; "send now" stops the running turn so one goes in at once, and removing one means it is not delivered.
+ */
+const MailList = memo(function MailList({ scope, busy }: { scope: string; busy: boolean }) {
+  const t = useT();
+  const items = useStore((s) => s.mail[scope]);
+  const { sendMailNow, dropMail } = useStore.getState();
+  if (!items?.length) return null;
+  return (
+    <div data-composer-mail className="overflow-hidden">
+      <div className="mb-2 flex flex-col gap-2 nested-surface-2.5 border bg-card/60">
+        <div className="flex items-center gap-1.5 px-0.5 text-xs text-muted-foreground">
+          <Mail className="size-3.5" aria-hidden />
+          {t("composer.mailWaiting")}
+          <span className="font-mono tabular">{items.length}</span>
+        </div>
+        {items.map((m) => (
+          <div key={m.id} className="flex flex-col gap-2 rounded-lg border bg-background px-3 py-2">
+            <div className="flex items-start gap-2">
+              {m.reply ? (
+                <Reply className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              ) : (
+                <Mail className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              )}
+              <span className="line-clamp-4 min-w-0 grow leading-relaxed wrap-anywhere whitespace-pre-wrap select-text">
+                <span className={SESSION_MENTION}>@{sessionAddress(m.from)}</span>{" "}
+                <span className="text-muted-foreground">{t(m.reply ? "composer.mailReply" : "composer.mailRequest")}</span>
+                {"\n"}
+                {m.text}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 text-xs">
+              <button
+                type="button"
+                onClick={() => void sendMailNow(scope, m.id).catch(() => {})}
+                title={busy ? t("composer.sendNowInterruptHint") : undefined}
+                className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-foreground hover:bg-accent"
+              >
+                <ArrowUp className="size-3" aria-hidden />
+                {busy ? t("composer.sendNowInterrupt") : t("composer.sendNow")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void dropMail(scope, m.id).catch(() => {})}
+                className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3" aria-hidden />
+                {t("composer.mailDrop")}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+});
+
 const EMPTY_QUEUE: Queued[] = [];
 const EMPTY_COMMANDS: SlashCommand[] = [];
 const EMPTY_MODELS: string[] = [];
@@ -562,6 +620,7 @@ export function Composer({
   return (
     // Same width as the conversation above in a wide pane (its edges line up with the messages, as in a narrow one)
     <div data-session-composer className="flex shrink-0 flex-col gap-1 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-3">
+      <MailList scope={scope} busy={busy} />
       <QueueList scope={scope} items={queue} busy={busy} steer={steer} onRemove={handleRemoveQueued} onSendNow={handleSendQueued} />
       <ControlRow
         agent={agent}

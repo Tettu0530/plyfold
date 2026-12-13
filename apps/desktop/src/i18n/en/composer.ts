@@ -54,4 +54,8 @@ export const composer: Record<keyof typeof source, string> = {
   approvalChatAskHint: "Default: asks for confirmation on every operation",
   approvalSideAutoHint: "Auto: allows file reads and artifacts. Commands require confirmation, and workspace file edits are declined.",
   approvalSideAskHint: "Default: asks for confirmation on reads and commands too (workspace edits declined)",
+  mailWaiting: "Messages from other sessions, waiting for this one to finish",
+  mailRequest: "sent a message",
+  mailReply: "replied",
+  mailDrop: "Don't deliver",
 };

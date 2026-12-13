@@ -23,6 +23,7 @@ import type {
   ComparisonSummary,
   SessionStatus,
   EngineEvent,
+  PendingMail,
   ProfileSummary,
   ProfileUsage,
   QueuedTask,
@@ -302,6 +303,20 @@ function hasForegroundTools(transcript: Transcript) {
     const item = transcript.items[index];
     if (item.kind === "stats") break;
     if (item.kind === "tool" && !item.background && (item.status === "pending" || item.status === "in_progress")) return true;
+  }
+  return false;
+}
+
+/**
+ * The agent has just got a tool result back and is about to carry on. A follow-up goes in here, as in Claude Code, and
+ * not while text is being written (it would cut that text off); without a tool call it waits for the turn to end.
+ */
+function atToolBoundary(transcript: Transcript) {
+  for (let index = transcript.items.length - 1; index >= 0; index--) {
+    const item = transcript.items[index];
+    // Things the app adds beside the conversation do not move the boundary
+    if (item.kind === "notice" || item.kind === "plan" || item.kind === "shell" || item.kind === "background_result") continue;
+    return item.kind === "tool" && !item.background && (item.status === "completed" || item.status === "failed");
   }
   return false;
 }
@@ -933,6 +948,10 @@ interface State extends PaneTabs {
   checkGitFolder: (path: string) => Promise<boolean>;
   /** Send this queued message first, stopping the current turn if one is running */
   sendQueuedNow: (id: string, key: string) => Promise<void>;
+  /** Stop what the session is doing so a waiting message from another session goes in now */
+  sendMailNow: (id: string, mail: string) => Promise<void>;
+  /** Do not deliver a waiting message from another session */
+  dropMail: (id: string, mail: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
   respondPermission: (id: string, permissionId: string, optionId: string | null) => Promise<void>;
   setCategory: (id: string, category: Category, value: string) => Promise<void>;
@@ -946,6 +965,8 @@ interface State extends PaneTabs {
   /** Delete along with the log. With removeWorktree, also delete the worktree and branch */
   /** Sessions whose prompt waits for a usage limit to lift, and when it goes out (ms) */
   resumes: Record<string, number>;
+  /** Messages from other sessions that are waiting for the session to finish what it is doing */
+  mail: Record<string, PendingMail[]>;
   /** Prompts waiting to start as sessions, first first */
   tasks: QueuedTask[];
   /** Put the draft's prompt in the queue instead of starting it now */
@@ -1364,6 +1385,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     repoNames: {},
     tasks: [],
     resumes: {},
+    mail: {},
     approvalModes: {},
     diffVersion: 0,
     bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
@@ -1443,6 +1465,20 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             else delete resumes[e.session_id];
             return { resumes };
           });
+        }
+        if (e.type === "mail_waiting") {
+          set((s) => ({ mail: { ...s.mail, [e.session_id]: [...(s.mail[e.session_id] ?? []).filter((m) => m.id !== e.mail.id), e.mail] } }));
+          return;
+        }
+        if (e.type === "mail_resolved") {
+          set((s) => {
+            const rest = (s.mail[e.session_id] ?? []).filter((m) => m.id !== e.mail_id);
+            const mail = { ...s.mail };
+            if (rest.length) mail[e.session_id] = rest;
+            else delete mail[e.session_id];
+            return { mail };
+          });
+          return;
         }
         if (e.type === "approval_mode") {
           set((s) => ({ approvalModes: { ...s.approvalModes, [e.session_id]: e.mode } }));
@@ -1530,6 +1566,14 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       void get().loadRepoNames();
       void api.scheduledResumes().then(
         (list) => set({ resumes: Object.fromEntries(list) }),
+        () => {},
+      );
+      void api.waitingMail().then(
+        (list) => {
+          const mail: Record<string, PendingMail[]> = {};
+          for (const [session, item] of list) (mail[session] ??= []).push(item);
+          set({ mail });
+        },
         () => {},
       );
       void api.listTasks().then(
@@ -2212,7 +2256,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       if (!first || first.editing || first.deliveryUncertain) return;
       if (duringTurn) {
         if (needsOwnTurn(first) || deferredSteering.has(id) || s.settings.steer_while_working === false || !session.info?.supports_steering) return;
-        if (session.permissions.length || session.forms.length || hasForegroundTools(session.transcript)) return;
+        if (session.permissions.length || session.forms.length || hasForegroundTools(session.transcript) || !atToolBoundary(session.transcript)) return;
       }
 
       const boundary = needsOwnTurn(first) ? 1 : queue.findIndex((item, index) => index > 0 && (item.editing || item.deliveryUncertain || needsOwnTurn(item)));
@@ -2236,6 +2280,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           set((s) => (s.sessions[id] ? { queues: { ...s.queues, [id]: [...retry, ...(s.queues[id] ?? [])] } } : s));
         });
     },
+
+    sendMailNow: (id, mail) => api.sendMailNow(id, mail),
+    dropMail: (id, mail) => api.dropMail(id, mail),
 
     sendQueuedNow: async (id, key) => {
       const queue = get().queues[id] ?? [];
