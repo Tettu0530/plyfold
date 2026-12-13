@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-13
+
+A message waiting for a busy session now shows in its pane, follow-ups no longer cut off text, and a message can go to several sessions.
+
 ### Added
 
 - Address a message to several sessions at once (`@a @b message`), in a session's composer and on the new session screen. The agent sends one message to each, one after another.
@@ -635,6 +639,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.18.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.1
 [0.18.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.0
 [0.17.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.16.0
