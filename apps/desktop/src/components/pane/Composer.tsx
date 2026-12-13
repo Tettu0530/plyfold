@@ -17,7 +17,7 @@ import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useStore, type Queued } from "@/state/store";
-import { addressRange, mailboxPrompt, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
+import { mailboxPrompt, recipientsRange, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
 
@@ -432,14 +432,15 @@ export function CommandLayer({
   head,
   ghost,
   textRef,
-  recipient,
+  recipients,
 }: {
   text: string;
   /** How many leading characters are drawn in the command colour */
   head: number;
   ghost: string | null;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
-  recipient: { start: number; end: number } | null;
+  /** The addresses at the start of the text, drawn as session mentions */
+  recipients: { start: number; end: number }[] | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Follow the textarea's scroll when it is taller than its box
@@ -448,13 +449,17 @@ export function CommandLayer({
   }, [text, textRef]);
   return (
     <div ref={ref} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden", COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP)}>
-      {recipient ? (
+      {recipients ? (
         <>
-          {text.slice(0, recipient.start)}
-          <span data-session-mention className={SESSION_MENTION}>
-            {text.slice(recipient.start, recipient.end)}
-          </span>
-          {text.slice(recipient.end)}
+          {recipients.map((r, i) => (
+            <span key={r.start}>
+              {text.slice(i === 0 ? 0 : recipients[i - 1].end, r.start)}
+              <span data-session-mention className={SESSION_MENTION}>
+                {text.slice(r.start, r.end)}
+              </span>
+            </span>
+          ))}
+          {text.slice(recipients[recipients.length - 1].end)}
         </>
       ) : (
         <>
@@ -523,13 +528,18 @@ export function Composer({
 }) {
   const t = useT();
   const [text, setText] = useState("");
-  const [recipient, setRecipient] = useState<SessionRecipient | null>(null);
+  // The sessions a message is addressed to: "@a @b message", with their addresses at the start of the text
+  const [recipients, setRecipients] = useState<SessionRecipient[]>([]);
   const [recipientError, setRecipientError] = useState<string | null>(null);
   const [sendingToSession, setSendingToSession] = useState(false);
-  const range = recipient ? addressRange(text, recipient.address) : null;
+  const range = recipients.length ? recipientsRange(text, recipients) : null;
   const updateText = (value: string) => {
     setText(value);
-    if (recipient && !addressRange(value, recipient.address)) setRecipient(null);
+    if (recipients.length) {
+      const still = recipientsRange(value, recipients)?.tokens ?? [];
+      const kept = recipients.filter((r) => still.some((t) => t.address === r.address));
+      if (kept.length !== recipients.length) setRecipients(kept);
+    }
     setRecipientError(null);
   };
   // Shell mode: typing "!" into an empty input turns it into a command line. The "!" itself is not kept
@@ -540,7 +550,7 @@ export function Composer({
     scope,
     onMentionRemoved: (path) =>
       setText((cur) => {
-        const address = recipient ? addressRange(cur, recipient.address) : null;
+        const address = recipients.length ? recipientsRange(cur, recipients) : null;
         return address ? cur.slice(0, address.end) + removeMention(cur.slice(address.end), path) : removeMention(cur, path);
       }),
   });
@@ -553,11 +563,13 @@ export function Composer({
     setText: updateText,
     textRef,
     sessions: sessionRecipients,
+    recipientsEnd: range?.end ?? text.length - text.trimStart().length,
+    exclude: recipients.map((r) => r.id),
     onPick: (h, leading) => {
-      if (leading) setRecipient(null);
+      if (leading) setRecipients([]);
       att.addMention(h.abs, h.path);
     },
-    onPickSession: (session, address) => setRecipient({ id: session.id, address }),
+    onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
   });
   // "/" at the start lists the agent's slash commands
   const cmds = useMemo(() => commands ?? info?.commands ?? EMPTY_COMMANDS, [commands, info?.commands]);
@@ -596,13 +608,16 @@ export function Composer({
       setShell(false);
       return;
     }
-    if (recipient && range && onSendToSession) {
+    if (recipients.length && range && onSendToSession) {
       setSendingToSession(true);
       try {
-        const error = await onSendToSession(recipient.id, body, att.items);
-        if (error) {
-          setRecipientError(error);
-          return;
+        // One message to each, one after another: the agent sends each in a turn of its own
+        for (const recipient of recipients) {
+          const error = await onSendToSession(recipient.id, body, att.items);
+          if (error) {
+            setRecipientError(error);
+            return;
+          }
         }
       } catch {
         setRecipientError(t("composer.sessionRecipientUnavailable"));
@@ -662,7 +677,9 @@ export function Composer({
         }
       >
         <div className="relative flex min-h-0 min-w-0 grow">
-          {(command || shellMode || range) && <CommandLayer text={text} head={head} ghost={command ? ghost : null} textRef={textRef} recipient={range} />}
+          {(command || shellMode || range) && (
+            <CommandLayer text={text} head={head} ghost={command ? ghost : null} textRef={textRef} recipients={range?.tokens ?? null} />
+          )}
           <textarea
             ref={textRef}
             aria-label={t("composer.message")}

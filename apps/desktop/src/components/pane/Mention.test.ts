@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { hasMention, insertMention, mentionAt, removeMention, resolveFileHits } from "./Mention";
-import { addressRange } from "@/lib/sessionAddress";
+import { hasMention, insertMention, mentionAt, placeRecipient, removeMention, resolveFileHits } from "./Mention";
+import { addressRange, recipientsRange } from "@/lib/sessionAddress";
 
 describe("mentions", () => {
   it("only treats the full leading session address as a recipient", () => {
@@ -9,6 +9,36 @@ describe("mentions", () => {
     expect(addressRange("@reviewer.ts Review this file", "reviewer")).toBeNull();
     expect(addressRange("Review @reviewer", "reviewer")).toBeNull();
   });
+  it("reads several addresses at the start, and stops at one that is not a recipient", () => {
+    const recipients = [
+      { id: "a", address: "reviewer" },
+      { id: "b", address: "docs" },
+    ];
+    const text = " @docs   @reviewer Check this @other";
+    expect(recipientsRange(text, recipients)).toEqual({
+      start: 1,
+      end: 18,
+      tokens: [
+        { start: 1, end: 6, address: "docs" },
+        { start: 9, end: 18, address: "reviewer" },
+      ],
+    });
+    expect(recipientsRange("@reviewer.ts @docs hi", recipients)).toBeNull();
+    expect(recipientsRange("@docs @docs hi", recipients)?.tokens).toHaveLength(1);
+    expect(recipientsRange("Check @docs", recipients)).toBeNull();
+  });
+
+  it("puts a picked session's address at the front, after the ones already there", () => {
+    // Typed in the middle of the message: the @query moves to the front
+    expect(placeRecipient("Please ask @re", { start: 11 }, 14, 0, "reviewer")).toEqual({ text: "@reviewer Please ask ", caret: 21 });
+    // Typed next to the addresses already there
+    expect(placeRecipient("@docs @re", { start: 6 }, 9, 5, "reviewer")).toEqual({ text: "@docs @reviewer ", caret: 16 });
+    // With the message already after it
+    expect(placeRecipient("@docs @re Look", { start: 6 }, 9, 5, "reviewer")).toEqual({ text: "@docs @reviewer Look", caret: 16 });
+    // First of all, with text after the caret
+    expect(placeRecipient("@re check", { start: 0 }, 3, 0, "reviewer")).toEqual({ text: "@reviewer check", caret: 10 });
+  });
+
   it("finds the @query right before the caret", () => {
     expect(mentionAt("fix @comp", 9)).toEqual({ start: 4, query: "comp" });
     expect(mentionAt("@", 1)).toEqual({ start: 0, query: "" });

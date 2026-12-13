@@ -12,7 +12,7 @@ import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
-import { addressRange, type SessionRecipient } from "@/lib/sessionAddress";
+import { recipientsRange, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { SlashCommand } from "@/lib/types";
 import type {
@@ -132,7 +132,7 @@ export interface Draft {
   compare?: string[] | null;
   /** Comparing: the model / effort / mode chosen for each profile (applied to that profile's session right after start) */
   compareChoices?: Record<string, Partial<Record<Category, string>>>;
-  retryInput?: { text: string; attachments: Attached[]; recipient?: SessionRecipient };
+  retryInput?: { text: string; attachments: Attached[]; recipients?: SessionRecipient[] };
   /** The first prompt, shown in place of the draft while the session starts */
   startingPrompt?: TranscriptItem;
   busy: boolean;
@@ -857,7 +857,7 @@ interface State extends PaneTabs {
   loadUsage: () => Promise<void>;
   updateDraft: (id: string, patch: Partial<Draft>) => void;
   /** Start a draft as a real session (swapped in place in the same pane) */
-  startDraft: (id: string, prompt: string, attachments?: Attached[], recipient?: SessionRecipient) => Promise<void>;
+  startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[]) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen */
   openDiff: (id: string, scope?: "working" | "session" | "git") => void;
@@ -2340,21 +2340,21 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
-    startDraft: async (id, prompt, attachments = [], recipient) => {
+    startDraft: async (id, prompt, attachments = [], recipients = []) => {
       const { drafts, infoCache, sessions } = get();
       const d = drafts[id];
       if (!d?.profile || d.busy) return;
-      // A first message to another session: "@address text". The address is not part of what is sent
-      const range = recipient ? addressRange(prompt, recipient.address) : null;
+      // A first message to other sessions: "@a @b text". The addresses are not part of what is sent
+      const range = recipients.length ? recipientsRange(prompt, recipients) : null;
       const body = range ? prompt.slice(range.end).trim() : prompt;
-      if (recipient) {
-        const target = sessions[recipient.id];
-        if (!range || !target || !isListed(target)) {
+      if (recipients.length) {
+        if (!range || recipients.some((r) => !sessions[r.id] || !isListed(sessions[r.id]))) {
           get().updateDraft(id, { error: t("composer.sessionRecipientUnavailable") });
           return;
         }
         if (!body && attachments.length === 0) return;
       }
+      const recipient = recipients[0];
       const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
       const previews = attachments.map((file) => file.preview);
       const target = recipient ? sessions[recipient.id]?.record : undefined;
@@ -2404,6 +2404,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           await get().setApprovalMode(rec.id, d.approvalMode);
         }
         const firstPrompt = recipient ? await api.prepareSessionMessage(rec.id, recipient.id, body) : body;
+        // Each further recipient is a turn of its own, after the first
+        const furtherPrompts = await Promise.all(recipients.slice(1).map((r) => api.prepareSessionMessage(rec.id, r.id, body)));
+        for (const further of furtherPrompts) get().enqueue(rec.id, further, attachments, true);
         set((s) => {
           const tabs = replaceTab(s, id, rec.id);
           const drafts = { ...s.drafts };
@@ -2424,7 +2427,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             return {
               ...replaceTab(s, session, id),
               sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false, startingPrompt: undefined } },
-              drafts: { ...s.drafts, [id]: { ...d, busy: false, error: String(e), retryInput: { text: prompt, attachments, recipient } } },
+              drafts: { ...s.drafts, [id]: { ...d, busy: false, error: String(e), retryInput: { text: prompt, attachments, recipients } } },
             };
           });
         }

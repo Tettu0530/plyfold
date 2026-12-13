@@ -21,7 +21,7 @@ import type { Category, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { api } from "@/lib/api";
 import type { CliSession } from "@/lib/types";
 import { isImeKey, isSendKey } from "@/lib/keys";
-import { addressRange, type SessionRecipient } from "@/lib/sessionAddress";
+import { recipientsRange, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT, type MessageKey } from "@/i18n";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
@@ -125,11 +125,15 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const [queued, setQueued] = useState(false);
   const [text, setText] = useState(draft?.retryInput?.text ?? "");
   // The session a first message is addressed to ("@name" at the start of the text); the rest of the text is what is sent
-  const [recipient, setRecipient] = useState<SessionRecipient | null>(draft?.retryInput?.recipient ?? null);
-  const range = recipient ? addressRange(text, recipient.address) : null;
+  const [recipients, setRecipients] = useState<SessionRecipient[]>(draft?.retryInput?.recipients ?? []);
+  const range = recipients.length ? recipientsRange(text, recipients) : null;
   const updateText = (value: string) => {
     setText(value);
-    if (recipient && !addressRange(value, recipient.address)) setRecipient(null);
+    if (recipients.length) {
+      const still = recipientsRange(value, recipients)?.tokens ?? [];
+      const kept = recipients.filter((r) => still.some((t) => t.address === r.address));
+      if (kept.length !== recipients.length) setRecipients(kept);
+    }
   };
   // A chip added with @ and its "@path" in the text are kept together: removing either removes the other
   const att = useAttachments({
@@ -137,7 +141,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     initialItems: draft?.retryInput?.attachments,
     onMentionRemoved: (path) =>
       setText((cur) => {
-        const address = recipient ? addressRange(cur, recipient.address) : null;
+        const address = recipients.length ? recipientsRange(cur, recipients) : null;
         return address ? cur.slice(0, address.end) + removeMention(cur.slice(address.end), path) : removeMention(cur, path);
       }),
   });
@@ -155,7 +159,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   const [startKind, setStartKind] = useState<"conversation" | "coding" | "parallel" | "continue">(draft?.chat ? "conversation" : "coding");
-  const recipients = useStore(
+  const sessionChoices = useStore(
     useShallow((s) =>
       Object.values(s.sessions)
         .filter(isListed)
@@ -169,12 +173,14 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     text,
     setText: updateText,
     textRef,
-    sessions: startKind === "conversation" || startKind === "coding" ? recipients : undefined,
+    sessions: startKind === "conversation" || startKind === "coding" ? sessionChoices : undefined,
+    recipientsEnd: range?.end ?? text.length - text.trimStart().length,
+    exclude: recipients.map((r) => r.id),
     onPick: (h, leading) => {
-      if (leading) setRecipient(null);
+      if (leading) setRecipients([]);
       att.addMention(h.abs, h.path);
     },
-    onPickSession: (session, address) => setRecipient({ id: session.id, address }),
+    onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
   });
   useEffect(() => {
     att.syncMentions(range ? text.slice(range.end) : text);
@@ -277,7 +283,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   };
   const send = () => {
     if (!canStart || continueMode) return;
-    void (activePicks ? startCompare(id, text, att.items) : startDraft(id, text, att.items, range && recipient ? recipient : undefined));
+    void (activePicks ? startCompare(id, text, att.items) : startDraft(id, text, att.items, range ? recipients : undefined));
   };
 
   // While the session starts, the first prompt and "Starting" take the place of the draft
@@ -376,7 +382,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     // A message to another session has no parallel or continue form
                     if (range && (next === "parallel" || next === "continue")) {
                       setText(text.slice(range.end).trimStart());
-                      setRecipient(null);
+                      setRecipients([]);
                     }
                     setStartKind(next);
                     updateDraft(id, {
@@ -487,7 +493,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
               <SlashMenu m={slash} boxRef={att.boxRef} />
               <AttachBox att={att}>
                 <div className="relative flex min-h-0 min-w-0 grow">
-                  {range && <CommandLayer text={text} head={0} ghost={null} textRef={textRef} recipient={range} />}
+                  {range && <CommandLayer text={text} head={0} ghost={null} textRef={textRef} recipients={range.tokens} />}
                   <textarea
                     ref={textRef}
                     aria-label={t("draft.firstPrompt")}

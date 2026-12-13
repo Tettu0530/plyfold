@@ -46,3 +46,23 @@ export function addressRange(text: string, address: string): { start: number; en
   const end = start + token.length;
   return text.slice(start, end) === token && (end === text.length || /\s/.test(text[end])) ? { start, end } : null;
 }
+
+/**
+ * The addresses at the start of the message, one after another ("@a @b message"). Only the given recipients count; an
+ * address that is not one of them ends the chain. `end` is where the last one ends, so the message follows it.
+ */
+export function recipientsRange(
+  text: string,
+  recipients: readonly SessionRecipient[],
+): { start: number; end: number; tokens: { start: number; end: number; address: string }[] } | null {
+  const tokens: { start: number; end: number; address: string }[] = [];
+  let at = text.length - text.trimStart().length;
+  for (;;) {
+    const found = recipients.find((r) => !tokens.some((t) => t.address === r.address) && addressRange(text.slice(at), r.address));
+    if (!found) break;
+    const end = at + 1 + found.address.length;
+    tokens.push({ start: at, end, address: found.address });
+    at = end + (text.slice(end).length - text.slice(end).trimStart().length);
+  }
+  return tokens.length ? { start: tokens[0].start, end: tokens[tokens.length - 1].end, tokens } : null;
+}
