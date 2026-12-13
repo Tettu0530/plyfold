@@ -637,29 +637,44 @@ it.each([false, true])("shows a pending prompt while reopening and records it on
   }
 });
 
-it("routes the first draft prompt through the new session and uses the selected recipient's ID", async () => {
+it("routes the first draft prompt through the new session, one turn for each selected recipient", async () => {
   const original = useStore.getState();
   const draftId = "draft:handoff";
   const source = { ...record, id: "new-source", status: "idle" as const };
   const target = { ...source, id: "review", title: "Renamed review", repo_path: "/other", status: "closed" as const };
+  const second = { ...target, id: "docs", title: "Docs" };
   useStore.setState({
     panes: [draftId],
     drafts: { [draftId]: { profile: "mock", repo: "/repo", chat: false, worktree: false, choices: {}, busy: false, error: null } },
-    sessions: reduceEvent({}, { type: "session_created", session: target }),
+    sessions: { ...reduceEvent({}, { type: "session_created", session: target }), ...reduceEvent({}, { type: "session_created", session: second }) },
+    queues: {},
     effort: { profiles: {}, sessions: {} },
   });
   const start = vi.spyOn(api, "startSession").mockResolvedValue(source);
-  const prepare = vi.spyOn(api, "prepareSessionMessage").mockResolvedValue("Mailbox handoff");
+  const prepare = vi.spyOn(api, "prepareSessionMessage").mockImplementation(async (_from, to) => `Mailbox handoff to ${to}`);
   const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
   try {
     const { startDraft } = useStore.getState();
     const file = fromPath("/repo/detail.txt");
-    await startDraft(draftId, "@Missing Review this", [], { id: "missing", address: "Missing" });
+    await startDraft(draftId, "@Missing Review this", [], [{ id: "missing", address: "Missing" }]);
     expect(start).not.toHaveBeenCalled();
-    await startDraft(draftId, "@Review Review this", [file], { id: target.id, address: "Review" });
+    await startDraft(
+      draftId,
+      "@Review @Docs Review this",
+      [file],
+      [
+        { id: target.id, address: "Review" },
+        { id: second.id, address: "Docs" },
+      ],
+    );
     expect(start.mock.calls[0]?.[0].title).toBe("Review this");
-    expect(prepare).toHaveBeenCalledExactlyOnceWith(source.id, target.id, "Review this");
-    expect(prompt).toHaveBeenCalledExactlyOnceWith(source.id, "Mailbox handoff", [file.wire]);
+    expect(prepare.mock.calls.map(([, to, text]) => [to, text])).toEqual([
+      [target.id, "Review this"],
+      [second.id, "Review this"],
+    ]);
+    // The first goes out at once; the other waits for its own turn
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(source.id, `Mailbox handoff to ${target.id}`, [file.wire]);
+    expect(useStore.getState().queues[source.id]).toMatchObject([{ text: `Mailbox handoff to ${second.id}`, ownTurn: true }]);
     expect(useStore.getState().panes[0]).toBe(source.id);
   } finally {
     start.mockRestore();

@@ -67,6 +67,10 @@ interface Options {
   /** Element the list rises from (the composer box) */
   onPick: (hit: FileHit, leading: boolean) => void;
   sessions?: readonly SessionRecord[];
+  /** Where the addresses already at the start of the text end (a session picked next goes in after them) */
+  recipientsEnd?: number;
+  /** Sessions that are already recipients: not offered again */
+  exclude?: readonly string[];
   onPickSession?: (session: SessionRecord, address: string) => void;
 }
 
@@ -100,7 +104,26 @@ export function resolveFileHits(result: FileSearchResult | null, root: string | 
   return { hits: [], fresh: false };
 }
 
-export function useMention({ root, text, setText, textRef, onPick, sessions, onPickSession }: Options) {
+/**
+ * Put `@address` at the start of the text, after the addresses already there, and take the `@query` being typed out of
+ * where it was. A session can be chosen from an `@` anywhere in the message; its address always leads.
+ */
+export function placeRecipient(text: string, token: { start: number }, caret: number, recipientsEnd: number, address: string): { text: string; caret: number } {
+  const before = text.slice(0, token.start);
+  let after = text.slice(caret);
+  // The space that followed the typed token would double the one before it
+  if (before === "" || /\s$/.test(before)) after = after.replace(/^[ \t]/, "");
+  const base = before + after;
+  const at = token.start < recipientsEnd ? token.start : Math.min(recipientsEnd, base.length);
+  const head = base.slice(0, at);
+  const rest = base.slice(at);
+  const lead = head === "" || /\s$/.test(head) ? "" : " ";
+  const tail = /^\s/.test(rest) ? "" : " ";
+  const inserted = `${lead}@${address}${tail}`;
+  return { text: head + inserted + rest, caret: Math.min(token.start + inserted.length, head.length + inserted.length + rest.length) };
+}
+
+export function useMention({ root, text, setText, textRef, onPick, sessions, recipientsEnd = 0, exclude, onPickSession }: Options) {
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<FileSearchResult | null>(null);
   const [searchingKey, setSearchingKey] = useState<string | null>(null);
@@ -114,7 +137,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, onP
   const token = useMemo(() => mentionAt(text, caret), [text, caret]);
   const tokenStart = token?.start ?? -1;
   const query = token?.query ?? "";
-  const searchSessions = !!token && !!sessions?.length && !text.slice(0, token.start).trim() && !explicitPath(query);
+  const searchSessions = !!token && !!sessions?.length && !explicitPath(query);
   const searchFiles = !!root || explicitPath(query);
   const enabled = !!token && (searchFiles || searchSessions) && token.start !== dismissed && !hidden;
   const fileHits = searchFiles && token ? resolveFileHits(result, root, tokenStart, query) : { hits: [], fresh: true };
@@ -123,6 +146,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, onP
     const needle = query.toLowerCase();
     const ordered = [...sessions].sort((a, b) => b.updated_at - a.updated_at);
     for (const session of ordered) {
+      if (exclude?.includes(session.id)) continue;
       const address = sessionAddress(session);
       if ([address, session.title, session.profile, session.agent, session.branch].some((value) => value?.toLowerCase().includes(needle))) {
         hits.push({ kind: "session", session, address });
@@ -169,9 +193,12 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, onP
     const address = hit.kind === "session" ? hit.address : hit.file.path;
     const path = directory ? `${address}/` : address;
     const prefix = mentionToken(path);
-    const next = directory
-      ? { text: text.slice(0, token.start) + prefix + text.slice(caret), caret: token.start + prefix.length - (prefix.startsWith('@"') ? 1 : 0) }
-      : insertMention(text, token.start, caret, path);
+    const next =
+      hit.kind === "session"
+        ? placeRecipient(text, token, caret, recipientsEnd, address)
+        : directory
+          ? { text: text.slice(0, token.start) + prefix + text.slice(caret), caret: token.start + prefix.length - (prefix.startsWith('@"') ? 1 : 0) }
+          : insertMention(text, token.start, caret, path);
     setText(next.text);
     if (hit.kind === "session") onPickSession?.(hit.session, hit.address);
     else if (!directory) onPick(hit.file, !text.slice(0, token.start).trim());
