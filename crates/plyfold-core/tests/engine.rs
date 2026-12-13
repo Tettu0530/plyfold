@@ -155,6 +155,89 @@ async fn session_mailbox_routes_one_reply_to_the_original_sender() {
 }
 
 #[tokio::test]
+async fn a_message_for_a_busy_session_waits_and_can_be_sent_now_or_dropped() {
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let root = tmp("session-mailbox-waiting");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
+    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let source = start("Author").await.unwrap();
+    let target = start("Reviewer").await.unwrap();
+    let mut events = eng.subscribe();
+    let source_args: Vec<String> = eng
+        .store()
+        .events(&source.id, None, 100)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .find_map(|value| {
+            let servers = value["params"]["mcpServers"].as_array()?;
+            let server = servers.iter().find(|server| server["name"] == "plyfold-mailbox")?;
+            serde_json::from_value(server["args"].clone()).ok()
+        })
+        .unwrap();
+    let send = |text: &'static str| {
+        let handoff = eng.prepare_session_message(&source.id, &target.id, "Ask for a review").unwrap();
+        let grant = handoff.split_once("with grant ").unwrap().1.split_ascii_whitespace().next().unwrap().trim_end_matches('.').to_string();
+        let args = source_args.clone();
+        async move {
+            let mut socket = tokio::net::TcpStream::connect(format!("127.0.0.1:{}", args[1])).await.unwrap();
+            let message = json!({"session":args[2],"token":args[3],"grant":grant,"text":text});
+            socket.write_all(format!("{message}\n").as_bytes()).await.unwrap();
+            let mut result = String::new();
+            BufReader::new(socket).read_line(&mut result).await.unwrap();
+            serde_json::from_str::<Value>(&result).unwrap()
+        }
+    };
+
+    // The reviewer is in the middle of a turn
+    eng.prompt(&target.id, "wait for follow-up").await.unwrap();
+    wait_for(&mut events, |event| is_status(event, Status::Working)).await;
+
+    // A message to a busy session waits, and the pane is told
+    assert_eq!(send("Review this patch").await["session_id"], target.id);
+    let EngineEvent::MailWaiting { session_id, mail: first } = wait_for(&mut events, |event| matches!(event, EngineEvent::MailWaiting { .. })).await else {
+        unreachable!()
+    };
+    assert_eq!(session_id, target.id);
+    assert_eq!(
+        (first.from.id.as_str(), first.from.title.as_str(), first.text.as_str(), first.reply),
+        (source.id.as_str(), "Author", "Review this patch", false)
+    );
+
+    // A second one is dropped: it is not delivered, and its sender is told
+    assert_eq!(send("Never mind this one").await["session_id"], target.id);
+    let EngineEvent::MailWaiting { mail: second, .. } = wait_for(&mut events, |event| matches!(event, EngineEvent::MailWaiting { .. })).await else {
+        unreachable!()
+    };
+    assert_eq!(eng.waiting_mail().len(), 2);
+    eng.drop_mail(&target.id, &second.id).unwrap();
+    wait_for(&mut events, |event| matches!(event, EngineEvent::MailResolved { mail_id, .. } if *mail_id == second.id)).await;
+    wait_for(&mut events, |event| matches!(event, EngineEvent::Notice { session_id, .. } if *session_id == source.id)).await;
+    assert!(eng.drop_mail(&target.id, &second.id).is_err());
+
+    // The first one is sent now: the running turn is stopped and the message goes in
+    eng.send_mail_now(&target.id, &first.id).await.unwrap();
+    let delivered = wait_for(
+        &mut events,
+        |event| matches!(event, EngineEvent::Update { session_id, update } if *session_id == target.id && update["sessionUpdate"] == "plyfold_mailbox_turn"),
+    )
+    .await;
+    let EngineEvent::Update { update, .. } = delivered else { unreachable!() };
+    let text = update["text"].as_str().unwrap();
+    assert!(text.contains("Review this patch") && !text.contains("Never mind"));
+    wait_for(&mut events, |event| matches!(event, EngineEvent::MailResolved { mail_id, .. } if *mail_id == first.id)).await;
+    assert!(eng.waiting_mail().is_empty());
+    eng.close_session(&source.id).await.unwrap();
+    eng.close_session(&target.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn combined_candidate_is_saved_in_its_own_worktree() {
     let root = tmp("combine-candidates");
     let repo = root.join("repo");

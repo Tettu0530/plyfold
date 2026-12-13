@@ -52,4 +52,8 @@ export const composer = {
   approvalChatAskHint: "デフォルト: すべての操作を毎回確認します",
   approvalSideAutoHint: "自動: ファイルの読み取りやアーティファクト操作を自動許可します。コマンドは確認し、作業フォルダのファイル変更は拒否します。",
   approvalSideAskHint: "デフォルト: 読み取りやコマンドを含め毎回確認します（作業フォルダの変更は拒否）",
+  mailWaiting: "他のセッションからのメッセージ（このセッションの作業が終わるのを待っています）",
+  mailRequest: "からのメッセージ",
+  mailReply: "からの返信",
+  mailDrop: "配信しない",
 } satisfies Record<string, string>;

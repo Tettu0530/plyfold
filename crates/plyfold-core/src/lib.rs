@@ -476,6 +476,16 @@ pub enum EngineEvent {
         error: Option<String>,
         limited: bool,
     },
+    /// A message from another session is waiting for this session to finish what it is doing
+    MailWaiting {
+        session_id: String,
+        mail: mailbox::PendingMail,
+    },
+    /// A waiting message was delivered, dropped or gave up
+    MailResolved {
+        session_id: String,
+        mail_id: String,
+    },
     /// Something to tell the user (launch failures, no response, reopen results, etc.)
     Notice {
         session_id: String,

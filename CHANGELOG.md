@@ -4,6 +4,14 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Show a message from another session in the recipient's pane while it waits for the recipient to finish its turn, with "Stop and send now" and "Don't deliver" buttons, like a queued follow-up. A message that is not delivered tells its sender.
+
+### Changed
+
+- Send a follow-up typed during a turn after the agent's next tool call, as Claude Code does, instead of at once. Sending while text is being written cut that text off. Without a tool call the follow-up waits for the turn to end.
+
 ## [0.18.0] - 2026-12-12
 
 Korean and Russian, a clearer start of every session, and a fix for artifacts that could not be created in older sessions.
