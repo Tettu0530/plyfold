@@ -31,6 +31,7 @@ export const transcript: Record<keyof typeof source, string> = {
   sumTasksDone: "{count} tarefas em segundo plano concluídas",
   sumTasksFailed: "{count} tarefas em segundo plano com falha",
   toolGroup: "Chamadas de ferramenta ({count})",
+  outputOmitted: "… {count} caracteres omitidos …",
   toolGroupRunning: "Executando ({count})",
   toolGroupPending: "Pendentes ({count})",
   toolGroupPermission: "Aguardando permissão",
