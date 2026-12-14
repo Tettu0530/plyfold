@@ -7,6 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Fixed
 
 - Stop logging the same slash-command list again and again. Agents resend it (50 KB or more) every few turns, and across a long history it was a quarter of the database and of what the window loaded when a session opened. Only changed lists are logged, and a session's history now carries just the latest one. Existing logs are not rewritten.
+- Stop storing the history an agent resends each time a session reopens or forks. The transcript never used it, and every reopen added a whole copy of the conversation to the database (40% of it in one real database). Opening a session also skips the copies older logs already hold.
 - Free what the ⌘K search read once the card closes, hold fewer attached-image previews, and clear a deleted session's waiting messages and quote.
 
 ### Changed

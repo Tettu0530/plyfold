@@ -716,6 +716,9 @@ struct Inner {
     subagent_support: AtomicBool,
     /// Per reviewed session: what was last reviewed, and a review waiting for the reviewer to finish its turn
     reviews: Mutex<HashMap<String, ReviewState>>,
+    /// Sessions whose agent is resending history (session/load, fork) that the log does not need to keep: the
+    /// transcript already has it, and every reopen would otherwise store the whole conversation again
+    unlogged_replays: Mutex<HashSet<String>>,
     /// Send a prompt again when the limit it hit lifts (Settings → Sessions)
     resume_after_limit: AtomicBool,
     /// Per session: the prompt waiting for a limit to lift
@@ -826,6 +829,32 @@ pub struct Engine {
     inner: Arc<Inner>,
 }
 
+/// While alive, the session's resent history is not logged (see Inner::unlogged_replays). A guard, so an early
+/// return or error cannot leave the session unlogged
+struct UnloggedReplay {
+    inner: Arc<Inner>,
+    id: String,
+}
+
+impl UnloggedReplay {
+    fn start(inner: &Arc<Inner>, id: &str) -> Self {
+        inner.unlogged_replays.lock().unwrap().insert(id.to_string());
+        Self { inner: inner.clone(), id: id.to_string() }
+    }
+}
+
+impl Drop for UnloggedReplay {
+    fn drop(&mut self) {
+        self.inner.unlogged_replays.lock().unwrap().remove(&self.id);
+    }
+}
+
+/// A conversation update an agent resends when a session is loaded or forked. The slash-command list is kept:
+/// a closed session's history reads its commands from the last one
+fn is_resent_update(line: &str) -> bool {
+    line.contains("\"session/update\"") && !line.contains("available_commands_update")
+}
+
 /// Whether this command-list frame has not been logged on this connection yet. Frames that merely mention the
 /// update name in other text are always logged.
 fn first_command_list(seen: &Mutex<HashSet<u64>>, line: &str) -> bool {
@@ -890,6 +919,7 @@ impl Engine {
                 background_task_support: AtomicBool::new(false),
                 subagent_support: AtomicBool::new(false),
                 reviews: Mutex::new(HashMap::new()),
+                unlogged_replays: Mutex::new(HashSet::new()),
                 resume_after_limit: AtomicBool::new(true),
                 resumes: Mutex::new(HashMap::new()),
                 resume_seq: AtomicU64::new(0),
@@ -1843,6 +1873,9 @@ impl Engine {
                     if dir == Direction::In && line.contains("available_commands_update") && !first_command_list(&seen_lists, line) {
                         return;
                     }
+                    if dir == Direction::In && is_resent_update(line) && inner.unlogged_replays.lock().unwrap().contains(&id) {
+                        return;
+                    }
                     inner.store.enqueue_event_with_profile(&id, &profile, kind, line);
                 })
             };
@@ -1914,10 +1947,12 @@ impl Engine {
                     // has the conversation, copied from the source session's log
                     let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
                     live.replaying.store(true, Ordering::SeqCst);
+                    let quiet = UnloggedReplay::start(&inner, id);
                     let forked = live.client.fork_session(old, cwd, mcp_servers.clone()).await;
                     if let Ok((_, barrier)) = &forked {
                         live.wait_processed(*barrier).await;
                     }
+                    drop(quiet);
                     live.replaying.store(false, Ordering::SeqCst);
                     let _ = inner.store.append_event(id, EventKind::Note, REPLAY_END);
                     let resp = match forked {
@@ -1946,10 +1981,13 @@ impl Engine {
                         // Mark the resent history in the event log so it is not rebuilt as a second copy of the conversation
                         let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
                         live.replaying.store(true, Ordering::SeqCst);
+                        // An adopted CLI conversation has no copy of its own yet: keep_resent_history copies it from here
+                        let quiet = (!*adopted).then(|| UnloggedReplay::start(&inner, id));
                         let loaded = live.client.load_session(old, cwd, mcp_servers.clone()).await;
                         if let Ok((_, barrier)) = &loaded {
                             live.wait_processed(*barrier).await;
                         }
+                        drop(quiet);
                         live.replaying.store(false, Ordering::SeqCst);
                         let _ = inner.store.append_event(id, EventKind::Note, REPLAY_END);
                         match loaded {
