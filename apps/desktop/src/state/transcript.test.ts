@@ -192,7 +192,7 @@ describe("transcript", () => {
     expect(t.items).toHaveLength(1);
   });
 
-  it("shows attachments of a stored prompt", () => {
+  it("shows attachments of a stored prompt, referring to its images by where they are in the log", () => {
     const frame = {
       jsonrpc: "2.0",
       id: 1,
@@ -210,7 +210,7 @@ describe("transcript", () => {
       kind: "user",
       text: "これを見て",
       attachments: [
-        { kind: "image", name: "a b.png", src: "data:image/png;base64,AAAA" },
+        { kind: "image", name: "a b.png", ref: { event: 1, index: 1 } },
         { kind: "file", name: "notes.md", path: "/tmp/notes.md" },
       ],
     });

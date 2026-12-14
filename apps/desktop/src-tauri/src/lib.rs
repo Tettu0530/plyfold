@@ -22,7 +22,7 @@ use std::time::Duration;
 use plyfold_core::{ApprovalMode, Category, CliSession, Engine, EngineOptions, SessionInfo, StartSession};
 use plyfold_profile::edit::{self, AuthKind, ProfileForm};
 use plyfold_profile::{Config, DailyLimit, KeychainStore, McpScope, MemoryStore, SecretStore, default_state_dir};
-use plyfold_store::{EventRecord, SessionRecord};
+use plyfold_store::SessionRecord;
 use plyfold_worktree::Diff;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
@@ -441,21 +441,63 @@ async fn usage_summary(state: State<'_, AppState>, days: Option<u32>, since: Opt
 }
 
 #[tauri::command]
-async fn session_history(state: State<'_, AppState>, id: String) -> CmdResult<Vec<EventRecord>> {
+async fn session_history(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_store::History> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.store().history(&id).map_err(err)).await.map_err(err)?
+}
+
+/// An image the user sent in a prompt, as a data: URL: block `index` of the prompt in log event `event`. A restored
+/// transcript refers to images this way instead of holding them
+#[tauri::command]
+async fn prompt_image(state: State<'_, AppState>, event: i64, index: usize) -> CmdResult<Option<String>> {
     let engine = state.engine.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut all = Vec::new();
-        let mut after = None;
-        loop {
-            let page = engine.store().events(&id, after, 2000).map_err(err)?;
-            let Some(last) = page.last() else { break };
-            after = Some(last.id);
-            all.extend(page);
+        let Some(ev) = engine.store().event(event).map_err(err)? else { return Ok(None) };
+        if !matches!(ev.kind, plyfold_store::EventKind::FrameOut | plyfold_store::EventKind::ForkOut) {
+            return Ok(None);
         }
-        Ok(plyfold_store::coalesce_history_events(all))
+        let Ok(msg) = serde_json::from_str::<serde_json::Value>(&ev.payload) else { return Ok(None) };
+        let block = &msg["params"]["prompt"][index];
+        if block["type"] != "image" {
+            return Ok(None);
+        }
+        let (Some(data), mime) = (block["data"].as_str(), block["mimeType"].as_str().unwrap_or("image/png")) else { return Ok(None) };
+        Ok(Some(format!("data:{mime};base64,{data}")))
     })
     .await
     .map_err(err)?
+}
+
+/// A saved transcript is tied to the app version as well as the window's own format number, so a release that
+/// changes how the transcript is built never shows one built the old way
+fn transcript_format(format: u32) -> String {
+    format!("{}:{format}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The transcript the window saved for this session, as one JSON array of its pages, when it is still current
+#[tauri::command]
+async fn transcript_pages(state: State<'_, AppState>, id: String, format: u32) -> CmdResult<Option<Box<serde_json::value::RawValue>>> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(pages) = engine.store().transcript_pages(&id, &transcript_format(format)).map_err(err)? else { return Ok(None) };
+        // The pages are JSON already: join them as they are instead of parsing and writing them again
+        let joined = format!("[{}]", pages.join(","));
+        serde_json::value::RawValue::from_string(joined).map(Some).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Save the transcript the window built from the log up to event `upto`. Each page is a JSON text
+#[tauri::command]
+async fn save_transcript_pages(state: State<'_, AppState>, id: String, format: u32, upto: i64, pages: Vec<String>) -> CmdResult<bool> {
+    if pages.iter().any(|p| serde_json::from_str::<serde::de::IgnoredAny>(p).is_err()) {
+        return Err("invalid transcript page".into());
+    }
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.store().save_transcript_pages(&id, &transcript_format(format), upto, &pages).map_err(err))
+        .await
+        .map_err(err)?
 }
 
 #[tauri::command]
@@ -1738,6 +1780,9 @@ pub fn run() {
             profile_quota,
             list_sessions,
             session_history,
+            transcript_pages,
+            prompt_image,
+            save_transcript_pages,
             usage_summary,
             complete_dirs,
             search_files,

@@ -24,7 +24,7 @@ plyfold-store = { version = "0.18.1", path = "../../../crates/plyfold-store" }
 plyfold-worktree = { version = "0.18.1", path = "../../../crates/plyfold-worktree" }
 portable-pty = "0.9"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11"
 # unstable: a webview inside the main window (the browser pane)
 tauri = { version = "2", features = ["unstable"] }

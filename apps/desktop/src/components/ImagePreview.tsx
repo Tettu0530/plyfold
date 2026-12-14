@@ -5,7 +5,7 @@ import { create } from "zustand";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
-import type { AttachmentPreview } from "@/lib/attachments";
+import type { AttachmentPreview, ImageRef } from "@/lib/attachments";
 
 interface Preview {
   src: string;
@@ -81,27 +81,32 @@ function closeImagePreview() {
   usePreview.setState({ current: null });
 }
 
-// ---- thumbnails of images that were attached by path (dropped or picked): loaded once per path
+// ---- thumbnails of images attached by path (dropped or picked) or sent earlier (read from the log): loaded once each
 
 const MAX_IMAGE_CACHE = 8;
 const loaded = new Map<string, Promise<string | null>>();
 function loadImage(path: string, fresh = false): Promise<string | null> {
   if (fresh) loaded.delete(path);
-  const existing = loaded.get(path);
+  return cached(path, () => (inTauri ? api.readImage(path).catch(() => null) : Promise.resolve(null)));
+}
+
+/** The most recently used images stay; a failed read is not kept, so it is tried again next time */
+function cached(key: string, read: () => Promise<string | null>): Promise<string | null> {
+  const existing = loaded.get(key);
   if (existing) {
-    loaded.delete(path);
-    loaded.set(path, existing);
+    loaded.delete(key);
+    loaded.set(key, existing);
     return existing;
   }
-  const p = (inTauri ? api.readImage(path).catch(() => null) : Promise.resolve(null)).then((res) => {
-    if (res === null && loaded.get(path) === p) loaded.delete(path);
+  const p = read().then((res) => {
+    if (res === null && loaded.get(key) === p) loaded.delete(key);
     return res;
   });
   if (loaded.size >= MAX_IMAGE_CACHE) {
     const oldest = loaded.keys().next().value;
     if (oldest !== undefined) loaded.delete(oldest);
   }
-  loaded.set(path, p);
+  loaded.set(key, p);
   return p;
 }
 
@@ -124,16 +129,26 @@ export function useFileImage(path: string | null, refreshKey = 0): string | null
 }
 
 /** The image's data URL: the one it already has, or read from its path. null while loading or for non-images */
+/** An image sent earlier, read from the log (cached with the dropped files, by the same rule) */
+export function loadPromptImage(ref: ImageRef): Promise<string | null> {
+  return cached(`log:${ref.event}:${ref.index}`, () => (inTauri ? api.promptImage(ref.event, ref.index).catch(() => null) : Promise.resolve(null)));
+}
+
 export function useImageSrc(preview: AttachmentPreview): string | null {
   const [src, setSrc] = useState<string | null>(preview.src ?? null);
+  const refEvent = preview.ref?.event;
+  const refIndex = preview.ref?.index;
   useEffect(() => {
-    if (preview.src || preview.kind !== "image" || !preview.path) return;
+    if (preview.src || preview.kind !== "image") return;
+    const pending =
+      refEvent !== undefined && refIndex !== undefined ? loadPromptImage({ event: refEvent, index: refIndex }) : preview.path ? loadImage(preview.path) : null;
+    if (!pending) return;
     let alive = true;
-    void loadImage(preview.path).then((s) => alive && setSrc(s));
+    void pending.then((s) => alive && setSrc(s));
     return () => {
       alive = false;
     };
-  }, [preview.src, preview.kind, preview.path]);
+  }, [preview.src, preview.kind, preview.path, refEvent, refIndex]);
   return preview.src ?? src;
 }
 
