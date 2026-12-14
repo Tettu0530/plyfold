@@ -5,6 +5,7 @@ import {
   addShell,
   applyUpdate,
   beginTurn,
+  capOutput,
   emptyTranscript,
   endTurn,
   fromHistory,
@@ -947,5 +948,18 @@ describe("transcript", () => {
     });
     const interrupted = interruptSubagentCalls(live, 500);
     expect(interrupted.items[0]).toMatchObject({ kind: "subagent", state: "idle", stopReason: INTERRUPTED, endedAt: 500 });
+  });
+});
+
+describe("capOutput", () => {
+  it("keeps the start and the end of a long output", () => {
+    const out = capOutput("a".repeat(150) + "b".repeat(150), 100);
+    expect(out.startsWith("a".repeat(50))).toBe(true);
+    expect(out.endsWith("b".repeat(50))).toBe(true);
+    expect(out).toContain("200");
+  });
+
+  it("leaves a short output alone", () => {
+    expect(capOutput("short", 100)).toBe("short");
   });
 });

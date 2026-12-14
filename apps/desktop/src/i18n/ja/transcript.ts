@@ -29,6 +29,7 @@ export const transcript = {
   sumTasksDone: "完了したバックグラウンドタスク {count} 件",
   sumTasksFailed: "失敗したバックグラウンドタスク {count} 件",
   toolGroup: "ツール呼び出し {count} 件",
+  outputOmitted: "…（{count} 文字を省略）…",
   toolGroupRunning: "実行中 {count} 件",
   toolGroupPending: "待機中 {count} 件",
   toolGroupPermission: "許可待ち",

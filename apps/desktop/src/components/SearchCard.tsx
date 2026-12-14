@@ -26,12 +26,14 @@ interface Entry {
 
 /** Saved logs, keyed by session and its updated time, so typing again does not re-read them */
 const historyCache = new Map<string, Promise<TranscriptItem[]>>();
+/** Long sessions hold tens of megabytes once read, so only the latest few stay while the card is open */
+const MAX_CACHED_HISTORIES = 24;
 
 function loadHistory(v: SessionView): Promise<TranscriptItem[]> {
   const key = `${v.record.id}:${v.record.updated_at}`;
   const cached = historyCache.get(key);
   if (cached) return cached;
-  if (historyCache.size >= 80) {
+  if (historyCache.size >= MAX_CACHED_HISTORIES) {
     const first = historyCache.keys().next().value;
     if (first) historyCache.delete(first);
   }
@@ -55,6 +57,8 @@ export function SearchCard() {
 
 function SearchCardContent() {
   const t = useT();
+  // Closing the card lets go of every log it read
+  useEffect(() => () => historyCache.clear(), []);
   const bindings = useBindings();
   const records = useStore((s) => s.records);
   const { setSearchOpen, openInPane, newDraft, cancel, openSettings, openProfiles } = useStore.getState();

@@ -876,12 +876,14 @@ async fn reopen_after_close_and_restart_uses_session_load() {
     assert_eq!(eng.store().get_session(&id).unwrap().status, Status::Closed);
     let mut rx = eng.subscribe();
     eng.reopen_session(&id).await.unwrap();
-    // The agent resends the history. It is recorded in the event log between the replay markers...
+    // The agent resends the history. The log already has the conversation, so the resend is not stored again
+    // (every reopen used to add a whole copy); only the markers say a reopen happened
     let log: Vec<_> = eng.store().events(&id, None, 10_000).unwrap();
     let begin = log.iter().rposition(|e| e.payload == plyfold_core::REPLAY_BEGIN).expect("replay begin marker");
     let end = log.iter().rposition(|e| e.payload == plyfold_core::REPLAY_END).expect("replay end marker");
     assert!(begin < end);
-    assert!(log[begin..end].iter().any(|e| e.payload.contains("user_message_chunk") && e.payload.contains("remember me")));
+    assert!(!log[begin..end].iter().any(|e| e.payload.contains("user_message_chunk")), "the resent history was logged");
+    assert_eq!(log.iter().filter(|e| e.payload.contains("user_message_chunk") && e.payload.contains("remember me")).count(), 1);
     // ...but not sent to the UI, which already has the conversation (it would be shown twice, after the new message)
     while let Ok(e) = rx.try_recv() {
         assert!(!matches!(e, EngineEvent::Update { ref update, .. } if update["sessionUpdate"] == "user_message_chunk"), "replayed history reached the UI");

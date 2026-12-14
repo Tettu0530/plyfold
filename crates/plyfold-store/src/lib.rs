@@ -545,6 +545,9 @@ impl Store {
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // A checkpoint empties the WAL but leaves the file at its largest size; cut it back to this afterwards
+        // (one long-running app had a 544 MB WAL file)
+        conn.pragma_update(None, "journal_size_limit", 33_554_432)?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.pragma_update(None, "cache_size", -16000)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
@@ -1429,9 +1432,47 @@ impl PendingChunkRun {
     }
 }
 
+/// Drop the conversation updates an agent resent between the replay markers (a session/load or fork): the
+/// transcript skips them, and older logs hold a whole copy of the conversation for every reopen. The requests,
+/// responses, notes and states in between stay, since the transcript reads those
+fn drop_resent_updates(events: Vec<EventRecord>) -> Vec<EventRecord> {
+    let mut replaying = false;
+    events
+        .into_iter()
+        .filter(|ev| {
+            if let Some(mark) = replay_mark(ev.kind, &ev.payload) {
+                replaying = mark;
+                return true;
+            }
+            !(replaying
+                && ev.kind == EventKind::FrameIn
+                && ev.payload.contains("\"session/update\"")
+                && !ev.payload.contains("available_commands_update")
+                && serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v.get("id").is_none() && v["method"] == "session/update"))
+        })
+        .collect()
+}
+
+/// Whether the event is an agent's slash-command list (`available_commands_update`). Agents resend the whole list
+/// (often 50 KB or more) every few turns, and only the latest matters.
+fn is_command_list(ev: &EventRecord) -> bool {
+    if !matches!(ev.kind, EventKind::FrameIn | EventKind::ForkIn) || !ev.payload.contains("available_commands_update") {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v["params"]["update"]["sessionUpdate"] == "available_commands_update")
+}
+
+/// Keep only the last command list. A history of a few thousand turns carries a few hundred copies of it, a quarter
+/// of everything sent to the window when a session opens.
+fn drop_superseded_command_lists(events: Vec<EventRecord>) -> Vec<EventRecord> {
+    let Some(last) = events.iter().rposition(is_command_list) else { return events };
+    events.into_iter().enumerate().filter(|(i, ev)| *i == last || !is_command_list(ev)).map(|(_, ev)| ev).collect()
+}
+
 /// Coalesce consecutive streaming text/thought chunks (`agent_message_chunk` / `agent_thought_chunk`)
 /// so history replay sends far fewer IPC events and JSON-parse calls without altering transcript semantics.
 pub fn coalesce_history_events(events: Vec<EventRecord>) -> Vec<EventRecord> {
+    let events = drop_superseded_command_lists(drop_resent_updates(events));
     let mut out = Vec::with_capacity(events.len());
     let mut pending: Option<PendingChunkRun> = None;
 
@@ -1863,6 +1904,50 @@ mod tests {
     }
 
     #[test]
+    fn history_drops_updates_resent_between_replay_markers() {
+        let ev = |id: i64, kind: EventKind, payload: &str| EventRecord { id, session_id: "s".into(), ts: id, kind, payload: payload.into() };
+        let update = |text: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"a","update":{{"sessionUpdate":"user_message_chunk","content":{{"type":"text","text":"{text}"}}}}}}}}"#
+            )
+        };
+        let load = r#"{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"a"}}"#;
+        let loaded = r#"{"jsonrpc":"2.0","id":7,"result":{}}"#;
+        let out = coalesce_history_events(vec![
+            ev(1, EventKind::FrameIn, &update("first")),
+            ev(2, EventKind::Note, REPLAY_BEGIN),
+            ev(3, EventKind::FrameOut, load),
+            ev(4, EventKind::FrameIn, &update("first again")),
+            ev(5, EventKind::FrameIn, loaded),
+            ev(6, EventKind::Note, REPLAY_END),
+            ev(7, EventKind::FrameIn, &update("second")),
+        ]);
+        let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 5, 6, 7]);
+    }
+
+    #[test]
+    fn history_keeps_only_the_last_command_list() {
+        let ev = |id: i64, payload: &str| EventRecord { id, session_id: "s".into(), ts: id, kind: EventKind::FrameIn, payload: payload.into() };
+        let list = |names: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"a","update":{{"sessionUpdate":"available_commands_update","availableCommands":[{names}]}}}}}}"#
+            )
+        };
+        // User text that merely mentions the update name is not a command list
+        let mention = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"available_commands_update"}}}}"#;
+        let out = coalesce_history_events(vec![
+            ev(1, &list(r#"{"name":"old"}"#)),
+            ev(2, mention),
+            ev(3, &list(r#"{"name":"mid"}"#)),
+            ev(4, &list(r#"{"name":"new"}"#)),
+            ev(5, mention),
+        ]);
+        let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![2, 4, 5]);
+    }
+
+    #[test]
     fn coalesce_history_events_merges_consecutive_text_and_thought_chunks_safely() {
         let mk = |id: i64, ts: i64, kind: EventKind, payload: &str| EventRecord { id, session_id: "s1".into(), ts, kind, payload: payload.into() };
         let chunk = |sid: &str, update: &str, text: &str| {
@@ -1879,8 +1964,8 @@ mod tests {
             // Subagent chunk with different ACP sessionId must not merge with parent
             mk(6, 125, EventKind::FrameIn, &chunk("child", "agent_message_chunk", "sub ")),
             mk(7, 130, EventKind::FrameIn, &chunk("child", "agent_message_chunk", "msg")),
-            // Replay marker breaks runs
-            mk(8, 135, EventKind::Note, REPLAY_BEGIN),
+            // A replay marker breaks runs (the end marker: updates after a begin marker are dropped as resent)
+            mk(8, 135, EventKind::Note, REPLAY_END),
             mk(9, 140, EventKind::FrameIn, &chunk("p", "agent_message_chunk", "after")),
             // Non-text content chunk is preserved untouched
             mk(
@@ -1909,7 +1994,7 @@ mod tests {
         assert_eq!(v2["params"]["sessionId"], "child");
         assert_eq!(v2["params"]["update"]["content"]["text"], "sub msg");
 
-        assert_eq!(out[3].payload, REPLAY_BEGIN);
+        assert_eq!(out[3].payload, REPLAY_END);
         assert_eq!(out[4].id, 9);
         assert_eq!(out[5].id, 10);
     }

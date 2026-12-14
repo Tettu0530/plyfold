@@ -1,5 +1,6 @@
 // Builds a session's conversation from engine events (or the saved log). Pure functions only
 
+import { t as translate } from "@/i18n";
 import { previewsOfPrompt, type AttachmentPreview } from "@/lib/attachments";
 import { mailboxPrompt, type SessionPeer } from "@/lib/sessionAddress";
 import type {
@@ -792,15 +793,34 @@ function mergeTool(prev: ToolCall | null, update: AcpUpdate, now: number | null)
     if (diffs.length) next.diffs = diffs;
     const text = contentText(update.content);
     // Don't use text identical to the description as the result
-    if (text && text !== next.note) next.result = text;
+    if (text && text !== next.note) next.result = capOutput(text);
   }
   const raw = resultOf(update.rawOutput);
-  if (raw) next.result = raw;
+  if (raw) next.result = capOutput(raw);
   const meta = (update._meta ?? {}) as { terminal_output_delta?: { data?: unknown }; terminal_exit?: { exit_code?: unknown } };
-  if (typeof meta.terminal_output_delta?.data === "string") next.stream = base.stream + meta.terminal_output_delta.data;
+  if (typeof meta.terminal_output_delta?.data === "string") next.stream = capStream(base.stream + meta.terminal_output_delta.data);
   if (typeof meta.terminal_exit?.exit_code === "number") next.exitCode = meta.terminal_exit.exit_code;
   if (next.endedAt == null && (next.status === "completed" || next.status === "failed")) next.endedAt = now;
   return next;
+}
+
+/**
+ * How much of a tool's output the transcript keeps. A file read or a test log can be megabytes, the view shows a
+ * few screens of it, and every open session holds its whole transcript
+ */
+export const OUTPUT_KEEP = 200_000;
+
+/** The start and the end of a long output (where a file begins and where a failure is printed), with the middle left out */
+export function capOutput(text: string, keep = OUTPUT_KEEP): string {
+  if (text.length <= keep) return text;
+  const half = Math.floor(keep / 2);
+  const omitted = text.length - half * 2;
+  return `${text.slice(0, half)}\n\n${translate("transcript.outputOmitted", { count: omitted.toLocaleString() })}\n\n${text.slice(text.length - half)}`;
+}
+
+/** Live terminal output: only the end matters while it is still coming in */
+function capStream(text: string, keep = OUTPUT_KEEP): string {
+  return text.length <= keep ? text : text.slice(text.length - keep);
 }
 
 const subagentToolKey = (subagentId: string) => `subagent:${subagentId}`;

@@ -31,6 +31,7 @@ export const transcript: Record<keyof typeof source, string> = {
   sumTasksDone: "완료된 백그라운드 작업 {count}개",
   sumTasksFailed: "실패한 백그라운드 작업 {count}개",
   toolGroup: "도구 호출({count})",
+  outputOmitted: "… ({count}자 생략) …",
   toolGroupRunning: "실행 중입니다: ({count})",
   toolGroupPending: "지정되지 않음 ({count})",
   toolGroupPermission: "권한 승인을 기다리고 있습니다",

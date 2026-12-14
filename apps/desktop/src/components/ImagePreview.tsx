@@ -83,7 +83,7 @@ function closeImagePreview() {
 
 // ---- thumbnails of images that were attached by path (dropped or picked): loaded once per path
 
-const MAX_IMAGE_CACHE = 32;
+const MAX_IMAGE_CACHE = 8;
 const loaded = new Map<string, Promise<string | null>>();
 function loadImage(path: string, fresh = false): Promise<string | null> {
   if (fresh) loaded.delete(path);

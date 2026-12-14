@@ -716,6 +716,9 @@ struct Inner {
     subagent_support: AtomicBool,
     /// Per reviewed session: what was last reviewed, and a review waiting for the reviewer to finish its turn
     reviews: Mutex<HashMap<String, ReviewState>>,
+    /// Sessions whose agent is resending history (session/load, fork) that the log does not need to keep: the
+    /// transcript already has it, and every reopen would otherwise store the whole conversation again
+    unlogged_replays: Mutex<HashSet<String>>,
     /// Send a prompt again when the limit it hit lifts (Settings → Sessions)
     resume_after_limit: AtomicBool,
     /// Per session: the prompt waiting for a limit to lift
@@ -826,6 +829,50 @@ pub struct Engine {
     inner: Arc<Inner>,
 }
 
+/// While alive, the session's resent history is not logged (see Inner::unlogged_replays). A guard, so an early
+/// return or error cannot leave the session unlogged
+struct UnloggedReplay {
+    inner: Arc<Inner>,
+    id: String,
+}
+
+impl UnloggedReplay {
+    fn start(inner: &Arc<Inner>, id: &str) -> Self {
+        inner.unlogged_replays.lock().unwrap().insert(id.to_string());
+        Self { inner: inner.clone(), id: id.to_string() }
+    }
+}
+
+impl Drop for UnloggedReplay {
+    fn drop(&mut self) {
+        self.inner.unlogged_replays.lock().unwrap().remove(&self.id);
+    }
+}
+
+/// A conversation update an agent resends when a session is loaded or forked. The slash-command list is kept:
+/// a closed session's history reads its commands from the last one
+fn is_resent_update(line: &str) -> bool {
+    line.contains("\"session/update\"") && !line.contains("available_commands_update")
+}
+
+/// Whether this command-list frame has not been logged on this connection yet. Frames that merely mention the
+/// update name in other text are always logged.
+fn first_command_list(seen: &Mutex<HashSet<u64>>, line: &str) -> bool {
+    use std::hash::{Hash, Hasher};
+    let is_list = serde_json::from_str::<Value>(line).is_ok_and(|v| v["params"]["update"]["sessionUpdate"] == "available_commands_update");
+    if !is_list {
+        return true;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    line.hash(&mut hasher);
+    let mut seen = seen.lock().unwrap();
+    // A connection sees a handful of distinct lists (one per subagent at most); the cap only guards a runaway agent
+    if seen.len() >= 64 {
+        seen.clear();
+    }
+    seen.insert(hasher.finish())
+}
+
 impl Engine {
     pub fn open(opts: EngineOptions) -> Result<Self, CoreError> {
         let data_dir = opts.data_dir.clone().unwrap_or_else(|| opts.state_dir.clone());
@@ -872,6 +919,7 @@ impl Engine {
                 background_task_support: AtomicBool::new(false),
                 subagent_support: AtomicBool::new(false),
                 reviews: Mutex::new(HashMap::new()),
+                unlogged_replays: Mutex::new(HashSet::new()),
                 resume_after_limit: AtomicBool::new(true),
                 resumes: Mutex::new(HashMap::new()),
                 resume_seq: AtomicU64::new(0),
@@ -1816,9 +1864,18 @@ impl Engine {
                 let weak = Arc::downgrade(&inner);
                 let id = id.to_string();
                 let profile = profile.to_string();
+                // Agents resend an unchanged slash-command list (50 KB or more) every few turns. One copy is enough
+                // in the log, and the history only reads the last
+                let seen_lists = Mutex::new(HashSet::<u64>::new());
                 Arc::new(move |dir, line: &str| {
                     let Some(inner) = weak.upgrade() else { return };
                     let kind = if dir == Direction::In { EventKind::FrameIn } else { EventKind::FrameOut };
+                    if dir == Direction::In && line.contains("available_commands_update") && !first_command_list(&seen_lists, line) {
+                        return;
+                    }
+                    if dir == Direction::In && is_resent_update(line) && inner.unlogged_replays.lock().unwrap().contains(&id) {
+                        return;
+                    }
                     inner.store.enqueue_event_with_profile(&id, &profile, kind, line);
                 })
             };
@@ -1890,10 +1947,12 @@ impl Engine {
                     // has the conversation, copied from the source session's log
                     let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
                     live.replaying.store(true, Ordering::SeqCst);
+                    let quiet = UnloggedReplay::start(&inner, id);
                     let forked = live.client.fork_session(old, cwd, mcp_servers.clone()).await;
                     if let Ok((_, barrier)) = &forked {
                         live.wait_processed(*barrier).await;
                     }
+                    drop(quiet);
                     live.replaying.store(false, Ordering::SeqCst);
                     let _ = inner.store.append_event(id, EventKind::Note, REPLAY_END);
                     let resp = match forked {
@@ -1922,10 +1981,13 @@ impl Engine {
                         // Mark the resent history in the event log so it is not rebuilt as a second copy of the conversation
                         let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
                         live.replaying.store(true, Ordering::SeqCst);
+                        // An adopted CLI conversation has no copy of its own yet: keep_resent_history copies it from here
+                        let quiet = (!*adopted).then(|| UnloggedReplay::start(&inner, id));
                         let loaded = live.client.load_session(old, cwd, mcp_servers.clone()).await;
                         if let Ok((_, barrier)) = &loaded {
                             live.wait_processed(*barrier).await;
                         }
+                        drop(quiet);
                         live.replaying.store(false, Ordering::SeqCst);
                         let _ = inner.store.append_event(id, EventKind::Note, REPLAY_END);
                         match loaded {
@@ -4292,7 +4354,8 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 }
                 let is_config_update = update_kind == Some("config_option_update");
                 // History resent by session/load stays out of the live transcript (see Live::replaying)
-                if !live.replaying.load(Ordering::SeqCst) {
+                // (The window reads the slash commands from the session info, not from this update, so the list is not sent twice)
+                if !live.replaying.load(Ordering::SeqCst) && update_kind != Some("available_commands_update") {
                     let update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
                     inner.emit(EngineEvent::Update { session_id: id.to_string(), update });
                 }

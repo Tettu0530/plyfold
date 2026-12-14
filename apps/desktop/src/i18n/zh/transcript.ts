@@ -31,6 +31,7 @@ export const transcript: Record<keyof typeof source, string> = {
   sumTasksDone: "{count} 个后台任务已完成",
   sumTasksFailed: "{count} 个后台任务失败",
   toolGroup: "工具调用 {count} 项",
+  outputOmitted: "…（省略了 {count} 个字符）…",
   toolGroupRunning: "运行中 {count} 项",
   toolGroupPending: "待处理 {count} 项",
   toolGroupPermission: "等待授权",
