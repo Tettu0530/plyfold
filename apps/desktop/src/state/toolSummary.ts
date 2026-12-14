@@ -7,6 +7,8 @@ export interface ToolSummary {
   created: string[];
   edited: string[];
   commands: number;
+  /** What the agent said each command was for (Claude's `description`), where it said */
+  commandNotes: string[];
   reads: number;
   searches: number;
   fetches: number;
@@ -34,6 +36,7 @@ export function summarizeTools(tools: ToolCall[], tasks: BackgroundTaskResult[] 
     created: [],
     edited: [],
     commands: 0,
+    commandNotes: [],
     reads: 0,
     searches: 0,
     fetches: 0,
@@ -69,6 +72,7 @@ export function summarizeTools(tools: ToolCall[], tasks: BackgroundTaskResult[] 
         break;
       case "execute":
         out.commands++;
+        if (tool.note) out.commandNotes.push(tool.note);
         break;
       case "read":
         out.reads++;

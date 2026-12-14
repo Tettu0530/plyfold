@@ -20,6 +20,7 @@ import {
   Reply,
   TriangleAlert,
   X,
+  Quote,
 } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -32,6 +33,7 @@ import { sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
 import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { findMatches, MIN_QUERY } from "@/state/find";
+import { splitQuote } from "@/lib/quote";
 import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type ToolCall, type TranscriptItem } from "@/state/transcript";
 import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
@@ -294,6 +296,9 @@ function UserPrompt({
   const content = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const revealingMatch = active !== null;
+  // A side-chat question carries the answer it is about: shown as a card (not while finding, so matches line up with the text)
+  const split = query ? null : splitQuote(text);
+  const [quoteOpen, setQuoteOpen] = useState(false);
   const open = expanded || revealingMatch;
 
   useLayoutEffect(() => {
@@ -336,7 +341,18 @@ function UserPrompt({
               <SessionMention peer={recipient} />{" "}
             </>
           )}
-          {query ? <Marked text={text} query={query} active={active} /> : <CommandText text={text} commands={commands} />}
+          {split && (
+            <button
+              type="button"
+              aria-expanded={quoteOpen}
+              onClick={() => setQuoteOpen(!quoteOpen)}
+              className="mb-1.5 flex w-full items-start gap-2 rounded-md border-l-2 bg-background/60 px-2 py-1 text-left text-xs text-muted-foreground"
+            >
+              <Quote className="mt-0.5 size-3 shrink-0" aria-hidden />
+              <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{split.quote}</span>
+            </button>
+          )}
+          {query ? <Marked text={text} query={query} active={active} /> : <CommandText text={split ? split.rest : text} commands={commands} />}
         </div>
       </div>
     </div>

@@ -918,6 +918,9 @@ interface State extends PaneTabs {
   openSideChat: (mainId: string) => Promise<void>;
   /** Open the side chat and put a quote of an answer in its input, ready for a question about it */
   askSideChat: (mainId: string, answer: string) => Promise<void>;
+  /** The answer the next side-chat question is about, by side chat session id */
+  sideQuotes: Record<string, string>;
+  setSideQuote: (sideId: string, text: string | null) => void;
   /** Hide the side chat while keeping its conversation */
   closeSideChat: (mainId: string) => Promise<void>;
   /** Clear the side conversation and fork again from the main conversation */
@@ -2133,13 +2136,20 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       }
     },
 
+    sideQuotes: {},
+    setSideQuote: (sideId, text) =>
+      set((s) => {
+        const rest = { ...s.sideQuotes };
+        if (text) rest[sideId] = text;
+        else delete rest[sideId];
+        return { sideQuotes: rest };
+      }),
     askSideChat: async (mainId, answer) => {
       await get().openSideChat(mainId);
       const sideId = get().sideChats[mainId]?.id;
       if (!sideId) return;
-      const flat = answer.trim().replace(/\s+/g, " ");
-      const excerpt = flat.length > 200 ? `${flat.slice(0, 200)}…` : flat;
-      get().insertIntoComposer(sideId, `> ${excerpt}\n\n`);
+      get().setSideQuote(sideId, answer.trim());
+      get().insertIntoComposer(sideId, "");
     },
 
     closeSideChat: async (mainId) => {

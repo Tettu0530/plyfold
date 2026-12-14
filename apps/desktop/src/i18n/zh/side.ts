@@ -3,6 +3,7 @@ import type { side as source } from "../ja/side";
 export const side: Record<keyof typeof source, string> = {
   open: "侧边对话",
   ask: "在侧边聊天中提问",
+  removeQuote: "移除引用",
   title: "侧边对话",
   forkedNow: "刚刚分叉",
   forkedAgo: "{n} 分钟前分叉",
