@@ -3037,7 +3037,7 @@ const sessionLoads = new Map<string, Promise<void>>();
  * A session's transcript: the one saved when it was last built, while the log has not grown since; otherwise built
  * from the log, and saved for next time when the session is not running (a running one would add to the log at once)
  */
-async function restoreTranscript(id: string): Promise<Restored> {
+export async function restoreTranscript(id: string): Promise<Restored> {
   try {
     const saved = fromPages(await api.transcriptPages(id, TRANSCRIPT_FORMAT));
     if (saved) return saved;

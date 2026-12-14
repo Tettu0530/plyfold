@@ -8,8 +8,8 @@ import { parsePatch, type PatchLine } from "@/lib/patch";
 import type { CandidateEvidence } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useVirtualRange } from "@/lib/virtual";
-import { loadSession, useStore, type SessionView } from "@/state/store";
-import { fromHistory, type TranscriptItem } from "@/state/transcript";
+import { restoreTranscript, loadSession, useStore, type SessionView } from "@/state/store";
+import type { TranscriptItem } from "@/state/transcript";
 import { ProfileOption, Spinner } from "../icons";
 import { CompareAction as Action } from "./CompareAction";
 import { runName } from "./ComparisonHistory";
@@ -164,9 +164,9 @@ function ReviewResult({
   useEffect(() => {
     if (running) return;
     let current = true;
-    void api.sessionHistory(id).then(
-      (history) => {
-        if (current) setItems(fromHistory(history.events).items);
+    void restoreTranscript(id).then(
+      (restored) => {
+        if (current) setItems(restored.transcript.items);
       },
       (problem) => {
         if (current) setError(String(problem));

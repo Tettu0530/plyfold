@@ -8,6 +8,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Save a session's transcript once it has been built from the log, and open the session from the saved copy while the log has not grown since. The window no longer receives and parses the whole raw log each time; a release that changes how transcripts are built rebuilds them once.
 - Keep images sent in earlier prompts out of the restored transcript: it refers to them by where they are in the log, and each is read when shown (or sent again). In one session the images were 44 MB of the 45 MB transcript.
+- ⌘K search and the comparison review read saved transcripts too, instead of building every session from its raw log; a session searched for the first time is saved for the next search.
 - Read a session's log page by page when building its transcript, letting go of what is not needed as it goes, instead of holding the whole log at once.
 - Describe what a run of tool calls did (files created or edited with the lines added, commands run, tools used, background tasks finished) instead of "N tool calls". Finished background tasks now sit inside the run they followed.
 - Add an "Ask in side chat" button next to Copy on each answer. It opens the side chat with that answer attached as a removable quote card above the input. The question goes out with the quote, and the transcript shows the quote as a card.
