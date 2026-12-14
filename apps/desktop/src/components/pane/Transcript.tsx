@@ -403,7 +403,6 @@ function SessionMessage({
   kind,
   query,
   active,
-  sent = false,
 }: {
   icon: typeof Mail;
   label: string;
@@ -413,15 +412,15 @@ function SessionMessage({
   kind: string;
   query: string;
   active: number | null;
-  sent?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   // The match being looked at may be in the text, which is folded until then
   const open = expanded || active !== null;
   const preview = text.replace(/\s+/g, " ").trim();
+  // The same frame as a run of tool calls
   return (
-    <div data-session-event={kind} className={cn("min-w-0 text-xs", sent ? "w-full rounded-[10px] bg-muted" : "border-l border-border pl-3")}>
-      <div className={cn("flex min-w-0 items-center gap-x-2", sent && "px-3 py-1.5")}>
+    <div data-session-event={kind} className="min-w-0 overflow-hidden rounded-[10px] border bg-card text-xs">
+      <div className="flex min-w-0 items-center gap-x-2 px-2.5 py-2 hover:bg-accent/50">
         <button
           type="button"
           aria-expanded={open}
@@ -429,10 +428,10 @@ function SessionMessage({
           onClick={() => setExpanded(!open)}
           className="flex min-w-0 grow items-center gap-x-2 text-left text-muted-foreground"
         >
+          <ChevronRight className={cn("size-3.5 shrink-0", open && "rotate-90", !text && "invisible")} aria-hidden />
           <Icon className="size-3.5 shrink-0" aria-hidden />
           <span className="shrink-0">{label}</span>
           {!open && preview && <span className="min-w-0 truncate">{preview}</span>}
-          {text && <ChevronRight className={cn("ml-auto size-3.5 shrink-0", open && "rotate-90")} aria-hidden />}
         </button>
         <SessionMention peer={peer} />
         {at != null && (
@@ -442,7 +441,7 @@ function SessionMessage({
         )}
       </div>
       {open && text && (
-        <p lang={contentLang(text)} className={cn("m-0 wrap-anywhere whitespace-pre-wrap select-text", sent ? "px-3 pb-2" : "mt-1")}>
+        <p lang={contentLang(text)} className="m-0 border-t px-3 py-2 wrap-anywhere whitespace-pre-wrap select-text">
           {query ? <Marked text={text} query={query} active={active} /> : text}
         </p>
       )}
@@ -864,7 +863,6 @@ const Segment = memo(
                                 kind="sent"
                                 query={finding ? find.query : ""}
                                 active={finding ? occurrenceIn(b.itemIndex) : null}
-                                sent
                               />
                             ) : (
                               <UserPrompt
