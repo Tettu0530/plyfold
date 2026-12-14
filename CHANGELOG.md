@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-14
+
+Sessions open from a saved transcript instead of the whole raw log, the database stops storing duplicated history, and the transcript describes what tool runs did.
+
 ### Changed
 
 - Save a session's transcript once it has been built from the log, and open the session from the saved copy while the log has not grown since. The window no longer receives and parses the whole raw log each time; a release that changes how transcripts are built rebuilds them once.
@@ -664,6 +668,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.18.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.2
 [0.18.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.1
 [0.18.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.0
 [0.17.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.17.0
