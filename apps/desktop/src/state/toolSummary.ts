@@ -1,0 +1,97 @@
+// What a run of tool calls did, in words a person can scan: which files were written, how many commands ran, which
+// tools were used. This replaces a bare "N tool calls" in the transcript.
+import { lineDiff } from "@/lib/lineDiff";
+import type { BackgroundTaskResult, ToolCall } from "./transcript";
+
+export interface ToolSummary {
+  created: string[];
+  edited: string[];
+  commands: number;
+  reads: number;
+  searches: number;
+  fetches: number;
+  /** Other tools by name, in the order first used */
+  named: { name: string; count: number }[];
+  added: number;
+  removed: number;
+  tasksDone: number;
+  tasksFailed: number;
+}
+
+const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** A readable name for a tool that is not one of the built-in kinds: the MCP server, or the tool's own name */
+export function namedTool(tool: Pick<ToolCall, "toolName" | "title">): string {
+  const mcp = /^mcp__(.+?)__/.exec(tool.toolName ?? "");
+  if (mcp) return mcp[1];
+  const fromTitle = /^([^:]+):\s/.exec(tool.title);
+  if (fromTitle) return fromTitle[1].trim();
+  return tool.toolName ?? (tool.title.split(/\s+/)[0] || "tool");
+}
+
+export function summarizeTools(tools: ToolCall[], tasks: BackgroundTaskResult[] = []): ToolSummary {
+  const out: ToolSummary = {
+    created: [],
+    edited: [],
+    commands: 0,
+    reads: 0,
+    searches: 0,
+    fetches: 0,
+    named: [],
+    added: 0,
+    removed: 0,
+    tasksDone: 0,
+    tasksFailed: 0,
+  };
+  const files = new Set<string>();
+  const touch = (list: string[], path: string) => {
+    const name = baseName(path);
+    if (files.has(name)) return;
+    files.add(name);
+    list.push(name);
+  };
+  for (const tool of tools) {
+    if (tool.diffs.length > 0) {
+      for (const diff of tool.diffs) {
+        touch(diff.oldText === null ? out.created : out.edited, diff.path);
+        const stat = lineDiff(diff.oldText, diff.newText, 0);
+        out.added += stat.added;
+        out.removed += stat.removed;
+      }
+      continue;
+    }
+    switch (tool.toolKind) {
+      case "edit":
+      case "delete":
+      case "move":
+        if (tool.path) touch(out.edited, tool.path);
+        else out.named = bump(out.named, namedTool(tool));
+        break;
+      case "execute":
+        out.commands++;
+        break;
+      case "read":
+        out.reads++;
+        break;
+      case "search":
+        out.searches++;
+        break;
+      case "fetch":
+        out.fetches++;
+        break;
+      default:
+        out.named = bump(out.named, namedTool(tool));
+    }
+  }
+  for (const task of tasks) {
+    if (task.state === "completed") out.tasksDone++;
+    else out.tasksFailed++;
+  }
+  return out;
+}
+
+function bump(list: { name: string; count: number }[], name: string) {
+  const found = list.find((x) => x.name === name);
+  if (found) return list.map((x) => (x === found ? { ...x, count: x.count + 1 } : x));
+  return [...list, { name, count: 1 }];
+}

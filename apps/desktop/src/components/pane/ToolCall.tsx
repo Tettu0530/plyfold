@@ -26,6 +26,7 @@ import { useT } from "@/i18n";
 import { seconds } from "@/lib/format";
 
 import { lineDiff } from "@/lib/lineDiff";
+import { summarizeTools, type ToolSummary } from "@/state/toolSummary";
 import { cn } from "@/lib/utils";
 import { subagentPaneOf, useStore } from "@/state/store";
 import {
@@ -328,12 +329,20 @@ function ToolDisclosure({
 }
 
 export function BackgroundTaskCall({ result }: { result: BackgroundTaskResult }) {
+  return (
+    <div className={TOOL_FRAME}>
+      <BackgroundTaskRow result={result} />
+    </div>
+  );
+}
+
+function BackgroundTaskRow({ result }: { result: BackgroundTaskResult }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const { label, color, Icon } = taskOutcomePresentation(result.taskType, result.state);
   const status = result.state === "completed" ? "transcript.toolDone" : result.state === "failed" ? "transcript.toolFailed" : "pane.shellStopped";
   return (
-    <div className={TOOL_FRAME}>
+    <>
       <ToolDisclosure
         icon={result.taskType === "monitor" ? Activity : result.taskType === "shell" ? SquareTerminal : Wrench}
         title={result.description}
@@ -351,7 +360,7 @@ export function BackgroundTaskCall({ result }: { result: BackgroundTaskResult })
           {result.summary && <Output text={result.summary} />}
         </div>
       </ToolDisclosure>
-    </div>
+    </>
   );
 }
 
@@ -706,13 +715,34 @@ export const SubagentEventCard = memo(function SubagentEventCard({ item, liveWai
   );
 });
 
+/** The sentence-like summary of a run of calls: what was written, run and used, with the lines added */
+function summaryParts(sum: ToolSummary, t: ReturnType<typeof useT>): string[] {
+  const files = (list: string[]) => {
+    const shown = list.slice(0, 2).join(", ");
+    return list.length > 2 ? t("transcript.sumMoreFiles", { files: shown, count: list.length - 2 }) : shown;
+  };
+  const parts: string[] = [];
+  if (sum.created.length) parts.push(t("transcript.sumCreated", { files: files(sum.created) }));
+  if (sum.edited.length) parts.push(t("transcript.sumEdited", { files: files(sum.edited) }));
+  if (sum.commands) parts.push(t("transcript.sumCommands", { count: sum.commands }));
+  if (sum.reads) parts.push(t("transcript.sumReads", { count: sum.reads }));
+  if (sum.searches) parts.push(t("transcript.sumSearches", { count: sum.searches }));
+  if (sum.fetches) parts.push(t("transcript.sumFetches", { count: sum.fetches }));
+  for (const n of sum.named) parts.push(t("transcript.sumUsed", { name: n.name, count: n.count }));
+  if (sum.tasksDone) parts.push(t("transcript.sumTasksDone", { count: sum.tasksDone }));
+  if (sum.tasksFailed) parts.push(t("transcript.sumTasksFailed", { count: sum.tasksFailed }));
+  return parts;
+}
+
 /** A turn’s tool calls in one frame. `find` marks the command the in-pane find is on (`active` is that occurrence, or null) */
 export const ToolCalls = memo(function ToolCalls({
   tools,
+  tasks = [],
   find,
   permissionTool,
 }: {
   tools: { tool: ToolCall; itemIndex: number }[];
+  tasks?: { task: BackgroundTaskResult; itemIndex: number }[];
   permissionTool?: string;
   find?: { query: string; activeItem: number | null; activeOccurrence: number | null };
 }) {
@@ -729,6 +759,17 @@ export const ToolCalls = memo(function ToolCalls({
     else if (tool.status === "in_progress") running++;
     else if (tool.status === "pending") pending++;
   }
+  const sum = useMemo(
+    () =>
+      summarizeTools(
+        tools.map((row) => row.tool),
+        tasks.map((row) => row.task),
+      ),
+    [tools, tasks],
+  );
+  const parts = summaryParts(sum, t);
+  // Nothing recognisable yet (calls only just started): fall back to the count
+  const text = parts.length > 0 ? parts.join(", ") : t("transcript.toolGroup", { count: tools.length });
 
   return (
     <div className={TOOL_FRAME}>
@@ -739,7 +780,9 @@ export const ToolCalls = memo(function ToolCalls({
         className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-2 text-left text-xs hover:bg-accent"
       >
         <ChevronRight className={cn("size-3.5 text-muted-foreground", open && "rotate-90")} aria-hidden />
-        {t("transcript.toolGroup", { count: tools.length })}
+        <span className="min-w-0 text-muted-foreground">{text}</span>
+        {sum.added > 0 && <span className="text-working">+{sum.added}</span>}
+        {sum.removed > 0 && <span className="text-error">-{sum.removed}</span>}
         {running > 0 && <span className="text-working">{t("transcript.toolGroupRunning", { count: running })}</span>}
         {pending > 0 && <span className="text-muted-foreground">{t("transcript.toolGroupPending", { count: pending })}</span>}
         {awaitingPermission && <span className="text-foreground">{t("transcript.toolGroupPermission")}</span>}
@@ -755,6 +798,11 @@ export const ToolCalls = memo(function ToolCalls({
                   <DiffBlock d={diff} />
                 </div>
               ))}
+            </div>
+          ))}
+          {tasks.map(({ task, itemIndex }) => (
+            <div key={itemIndex} className="border-t">
+              <BackgroundTaskRow result={task} />
             </div>
           ))}
         </div>

@@ -4,6 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Describe what a run of tool calls did (files created or edited with the lines added, commands run, tools used, background tasks finished) instead of "N tool calls". Finished background tasks now sit inside the run they followed.
+- While subagents are working, the main agent shows "Waiting for subagents" instead of "Thinking".
+
 ## [0.18.1] - 2026-12-13
 
 A message waiting for a busy session now shows in its pane, follow-ups no longer cut off text, and a message can go to several sessions.

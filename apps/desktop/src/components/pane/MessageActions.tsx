@@ -155,6 +155,11 @@ export function workingLabel(items: TranscriptItem[]) {
     const it = items[i];
     if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return "message.running";
   }
+  // The main agent is idle while its subagents work: say so instead of "thinking"
+  for (let i = items.length - 1; i >= 0 && items[i].kind !== "user" && items[i].kind !== "session_received"; i--) {
+    const it = items[i];
+    if (it.kind === "subagent" && (it.state === "running" || it.state === "waiting" || it.state === "requires_action")) return "message.waitingSubagents";
+  }
   const last = items[lastConversationItemIndex(items)];
   if (!last || last.kind === "user") return "message.thinking";
   if (last.kind === "thought") return "message.thinking";

@@ -20,3 +20,13 @@ describe("groupTools", () => {
     expect(blocks.map((b) => (b.kind === "tools" ? b.tools.length : 0))).toEqual([2, 0, 1]);
   });
 });
+
+describe("groupTools background tasks", () => {
+  const task = (id: string) => ({ kind: "background_result", taskId: id }) as unknown as TranscriptItem;
+  it("folds a finished background task into the run of calls it follows", () => {
+    const blocks = groupTools([tool("1"), task("a"), tool("2"), agent("done"), task("b")]);
+    expect(blocks.map((b) => b.kind)).toEqual(["tools", "agent", "background_result"]);
+    const group = blocks[0];
+    expect(group.kind === "tools" && [group.tools.length, group.tasks.length]).toEqual([2, 1]);
+  });
+});

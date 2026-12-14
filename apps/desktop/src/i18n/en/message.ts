@@ -16,4 +16,5 @@ export const message: Record<keyof typeof source, string> = {
   thinking: "Thinking",
   writing: "Writing",
   planning: "Planning",
+  waitingSubagents: "Waiting for subagents",
 };

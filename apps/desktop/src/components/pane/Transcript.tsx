@@ -32,7 +32,7 @@ import { sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
 import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { findMatches, MIN_QUERY } from "@/state/find";
-import { INTERRUPTED, lastConversationItemIndex, type ToolCall, type TranscriptItem } from "@/state/transcript";
+import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type ToolCall, type TranscriptItem } from "@/state/transcript";
 import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
@@ -438,7 +438,13 @@ function ToBottomButton({ unseen, label, title, onClick }: { unseen: boolean; la
  * summary sits where those calls happened in the conversation.
  */
 const NO_COMMANDS: SlashCommand[] = [];
-export type ToolGroup = { kind: "tools"; itemIndex: number; tools: { tool: ToolCall; itemIndex: number }[] };
+export type ToolGroup = {
+  kind: "tools";
+  itemIndex: number;
+  tools: { tool: ToolCall; itemIndex: number }[];
+  /** Background tasks that finished while this run of calls was the latest thing in the turn */
+  tasks: { task: BackgroundTaskResult; itemIndex: number }[];
+};
 type NonToolBlock = Exclude<TranscriptItem, ToolCall> & { itemIndex: number };
 const blockCache = new WeakMap<TranscriptItem, NonToolBlock>();
 
@@ -449,10 +455,12 @@ export function groupTools(items: TranscriptItem[]): ((TranscriptItem & { itemIn
     const item = items[itemIndex];
     if (item.kind === "tool") {
       if (!group) {
-        group = { kind: "tools", itemIndex, tools: [] };
+        group = { kind: "tools", itemIndex, tools: [], tasks: [] };
         grouped.push(group);
       }
       group.tools.push({ tool: item, itemIndex });
+    } else if (item.kind === "background_result" && group) {
+      group.tasks.push({ task: item, itemIndex });
     } else {
       group = undefined;
       let cached = blockCache.get(item);
@@ -473,7 +481,10 @@ function sameBlock(a: Block, b: Block): boolean {
   if (a === b) return true;
   if (a.kind !== b.kind || a.itemIndex !== b.itemIndex) return false;
   if (a.kind === "tools" && b.kind === "tools") {
-    if (a.tools.length !== b.tools.length) return false;
+    if (a.tools.length !== b.tools.length || a.tasks.length !== b.tasks.length) return false;
+    for (let k = 0; k < a.tasks.length; k++) {
+      if (a.tasks[k].task !== b.tasks[k].task || a.tasks[k].itemIndex !== b.tasks[k].itemIndex) return false;
+    }
     for (let k = 0; k < a.tools.length; k++) {
       if (a.tools[k].tool !== b.tools[k].tool || a.tools[k].itemIndex !== b.tools[k].itemIndex) return false;
     }
@@ -829,6 +840,7 @@ const Segment = memo(
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     <ToolCalls
                       tools={b.tools}
+                      tasks={b.tasks}
                       permissionTool={typeof permissionTool === "string" ? permissionTool : undefined}
                       find={finding ? { query: find.query, activeItem: current?.itemIndex ?? null, activeOccurrence: current?.occurrence ?? null } : undefined}
                     />
@@ -1181,7 +1193,8 @@ export function Transcript({
             const isLast = s === segments.length - 1;
             const first = segment[0].itemIndex;
             const last = segment[segment.length - 1];
-            const lastIndex = last.kind === "tools" ? last.tools[last.tools.length - 1].itemIndex : last.itemIndex;
+            const lastIndex =
+              last.kind === "tools" ? Math.max(last.tools[last.tools.length - 1].itemIndex, last.tasks[last.tasks.length - 1]?.itemIndex ?? 0) : last.itemIndex;
             const inside = (index: number | null | undefined) => (index != null && index >= first && index <= lastIndex ? index : null);
             return (
               <Segment

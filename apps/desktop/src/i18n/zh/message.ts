@@ -16,4 +16,5 @@ export const message: Record<keyof typeof source, string> = {
   thinking: "思考中",
   writing: "输出中",
   planning: "规划中",
+  waitingSubagents: "正在等待子代理",
 };
