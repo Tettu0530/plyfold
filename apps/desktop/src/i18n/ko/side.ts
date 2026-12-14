@@ -2,6 +2,7 @@ import type { side as source } from "../ja/side";
 
 export const side: Record<keyof typeof source, string> = {
   open: "사이드 채팅",
+  ask: "사이드 채팅에서 질문",
   title: "사이드 채팅",
   forkedNow: "방금 분기됨",
   forkedAgo: "{n}분 전에 분기됨",

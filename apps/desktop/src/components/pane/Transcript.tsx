@@ -38,7 +38,7 @@ import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
-import { ActionRow, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
+import { ActionRow, AskSideButton, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
 import { BackgroundTaskCall, QuestionCall, SubagentCall, SubagentEventCard, SubagentHandbackCall, ToolCalls } from "./ToolCall";
 import { isListed, useStore } from "@/state/store";
 import { commandAt } from "./Slash";
@@ -703,6 +703,11 @@ const Segment = memo(
     onSendBack,
   }: SegmentProps) {
     const tr = useT();
+    // Only a main session has a side chat to ask in (not a side chat, a review, or a subagent)
+    const canAsk = useStore((s) => {
+      const record = sessionId ? s.sessions[sessionId]?.record : undefined;
+      return !!record && !record.side_of && !record.review;
+    });
     const lazy = useContext(LazyContext);
     const ref = useRef<HTMLDivElement>(null);
     const key = blocks[0].itemIndex;
@@ -810,6 +815,9 @@ const Segment = memo(
                 const actions = (
                   <ActionRow align="start">
                     <CopyButton text={b.text} />
+                    {canAsk && sessionId && (
+                      <AskSideButton text={b.text} label={tr("side.ask")} onAsk={(text) => void useStore.getState().askSideChat(sessionId, text)} />
+                    )}
                     {onQuote && <QuoteButton text={b.text} label={onQuote.label} onQuote={onQuote.run} />}
                     {onSendBack && <SendBackButton text={b.text} label={onSendBack.label} onSend={onSendBack.run} />}
                   </ActionRow>

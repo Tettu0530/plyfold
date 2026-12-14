@@ -1,7 +1,7 @@
 // Message actions in the transcript (copy, edit and send, send again) and the generating indicator
 //
 // ACP has no way to rewind the agent's history. Edit and send-again go out as new turns (earlier exchanges stay)
-import { ArrowLeftToLine, Check, Copy, Pencil, RotateCcw, SendHorizontal } from "lucide-react";
+import { ArrowLeftToLine, Check, Copy, MessageCircleQuestionMark, Pencil, RotateCcw, SendHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -41,6 +41,15 @@ export function QuoteButton({ text, label, onQuote }: { text: string; label: str
   return (
     <button type="button" aria-label={label} title={label} onClick={() => onQuote(text)} className={ICON_BUTTON}>
       <ArrowLeftToLine className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
+/** Ask about this answer in the side chat, which is a fork of the session and already has it in context */
+export function AskSideButton({ text, label, onAsk }: { text: string; label: string; onAsk: (text: string) => void }) {
+  return (
+    <button type="button" aria-label={label} title={label} onClick={() => onAsk(text)} className={ICON_BUTTON}>
+      <MessageCircleQuestionMark className="size-3.5" aria-hidden />
     </button>
   );
 }

@@ -2,6 +2,7 @@ import type { side as source } from "../ja/side";
 
 export const side: Record<keyof typeof source, string> = {
   open: "Discussion annexe",
+  ask: "Poser la question dans le chat latéral",
   title: "Discussion annexe",
   forkedNow: "Forkée à l'instant",
   forkedAgo: "Forkée il y a {n} min",
