@@ -545,6 +545,9 @@ impl Store {
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // A checkpoint empties the WAL but leaves the file at its largest size; cut it back to this afterwards
+        // (one long-running app had a 544 MB WAL file)
+        conn.pragma_update(None, "journal_size_limit", 33_554_432)?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.pragma_update(None, "cache_size", -16000)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
