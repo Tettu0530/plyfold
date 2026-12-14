@@ -4,6 +4,7 @@ import type { transcript as source } from "../ja/transcript";
 export const transcript: Record<keyof typeof source, string> = {
   sessionMessageReceived: "Получена сообщение",
   sessionReplyReceived: "Полученное ответное сообщение",
+  sessionMessageSent: "Сообщение отправлено",
   openMentionedSession: "Открыть {title}",
   expandPrompt: "Показать полный текст команды",
   foldPrompt: "Сжимать запрос",

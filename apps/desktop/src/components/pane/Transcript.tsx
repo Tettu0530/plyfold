@@ -18,6 +18,7 @@ import {
   ListChecks,
   Mail,
   Reply,
+  SendHorizontal,
   TriangleAlert,
   X,
   Quote,
@@ -392,27 +393,76 @@ function SessionMention({ peer }: { peer: SessionPeer }) {
   );
 }
 
-function SessionReceived({ item, query, active }: { item: Extract<TranscriptItem, { kind: "session_received" }>; query: string; active: number | null }) {
-  const tr = useT();
-  const Icon = item.reply ? Reply : Mail;
+/** A message to or from another session, folded like a tool call: who and when on the header, the text on opening */
+function SessionMessage({
+  icon: Icon,
+  label,
+  peer,
+  at,
+  text,
+  kind,
+  query,
+  active,
+  sent = false,
+}: {
+  icon: typeof Mail;
+  label: string;
+  peer: SessionPeer;
+  at: number | null;
+  text: string;
+  kind: string;
+  query: string;
+  active: number | null;
+  sent?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  // The match being looked at may be in the text, which is folded until then
+  const open = expanded || active !== null;
+  const preview = text.replace(/\s+/g, " ").trim();
   return (
-    <div data-session-event={item.reply ? "reply" : "request"} className="min-w-0 border-l border-border pl-3 text-xs">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-        <Icon className="size-3.5 shrink-0" aria-hidden />
-        <span>{tr(item.reply ? "transcript.sessionReplyReceived" : "transcript.sessionMessageReceived")}</span>
-        <SessionMention peer={item.sender} />
-        {item.at != null && (
-          <time dateTime={new Date(item.at).toISOString()} title={fullTime(item.at)} className="font-mono tabular">
-            {hhmm(item.at)}
+    <div data-session-event={kind} className={cn("min-w-0 text-xs", sent ? "w-full rounded-[10px] bg-muted" : "border-l border-border pl-3")}>
+      <div className={cn("flex min-w-0 items-center gap-x-2", sent && "px-3 py-1.5")}>
+        <button
+          type="button"
+          aria-expanded={open}
+          disabled={!text}
+          onClick={() => setExpanded(!open)}
+          className="flex min-w-0 grow items-center gap-x-2 text-left text-muted-foreground"
+        >
+          <Icon className="size-3.5 shrink-0" aria-hidden />
+          <span className="shrink-0">{label}</span>
+          {!open && preview && <span className="min-w-0 truncate">{preview}</span>}
+          {text && <ChevronRight className={cn("ml-auto size-3.5 shrink-0", open && "rotate-90")} aria-hidden />}
+        </button>
+        <SessionMention peer={peer} />
+        {at != null && (
+          <time dateTime={new Date(at).toISOString()} title={fullTime(at)} className="shrink-0 font-mono text-muted-foreground tabular">
+            {hhmm(at)}
           </time>
         )}
       </div>
-      {item.text && (
-        <p lang={contentLang(item.text)} className="mt-1 wrap-anywhere whitespace-pre-wrap">
-          {query ? <Marked text={item.text} query={query} active={active} /> : item.text}
+      {open && text && (
+        <p lang={contentLang(text)} className={cn("m-0 wrap-anywhere whitespace-pre-wrap select-text", sent ? "px-3 pb-2" : "mt-1")}>
+          {query ? <Marked text={text} query={query} active={active} /> : text}
         </p>
       )}
     </div>
+  );
+}
+
+function SessionReceived({ item, query, active }: { item: Extract<TranscriptItem, { kind: "session_received" }>; query: string; active: number | null }) {
+  const tr = useT();
+  return (
+    <SessionMessage
+      icon={item.reply ? Reply : Mail}
+      label={tr(item.reply ? "transcript.sessionReplyReceived" : "transcript.sessionMessageReceived")}
+      peer={item.sender}
+      at={item.at}
+      text={item.text}
+      kind={item.reply ? "reply" : "request"}
+      query={query}
+      active={active}
+    />
   );
 }
 
@@ -804,15 +854,29 @@ const Segment = memo(
                         {(b.text || b.recipient) && (
                           <div className="flex max-w-full min-w-0 items-end gap-2 self-end">
                             {b.at ? <SentAt at={b.at} /> : null}
-                            <UserPrompt
-                              text={b.text}
-                              recipient={b.recipient}
-                              commands={commands}
-                              query={finding ? find.query : ""}
-                              active={finding ? occurrenceIn(b.itemIndex) : null}
-                              expanded={promptExpanded}
-                              setExpanded={setPromptExpanded}
-                            />
+                            {b.recipient ? (
+                              <SessionMessage
+                                icon={SendHorizontal}
+                                label={tr("transcript.sessionMessageSent")}
+                                peer={b.recipient}
+                                at={null}
+                                text={b.text}
+                                kind="sent"
+                                query={finding ? find.query : ""}
+                                active={finding ? occurrenceIn(b.itemIndex) : null}
+                                sent
+                              />
+                            ) : (
+                              <UserPrompt
+                                text={b.text}
+                                recipient={b.recipient}
+                                commands={commands}
+                                query={finding ? find.query : ""}
+                                active={finding ? occurrenceIn(b.itemIndex) : null}
+                                expanded={promptExpanded}
+                                setExpanded={setPromptExpanded}
+                              />
+                            )}
                           </div>
                         )}
                         {onResend && <UserActions text={b.text} busy={busy} onEdit={() => setEditing(b.itemIndex)} onResend={() => resend(b.text)} />}

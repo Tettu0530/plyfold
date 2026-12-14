@@ -9,6 +9,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Describe what a run of tool calls did (files created or edited with the lines added, commands run, tools used, background tasks finished) instead of "N tool calls". Finished background tasks now sit inside the run they followed.
 - Add an "Ask in side chat" button next to Copy on each answer. It opens the side chat with that answer attached as a removable quote card above the input. The question goes out with the quote, and the transcript shows the quote as a card.
 - Use what the agent said a command is for (Claude's `description`) as the title of a tool call and in the run's summary; the command itself stays in the detail.
+- Fold messages sent to and received from other sessions like tool calls: the header shows who and when with a one-line preview, and opening it shows the whole text.
 - Group the background task list into running tasks and a collapsible list of finished ones.
 - While subagents are working, the main agent shows "Waiting for subagents" instead of "Thinking".
 
