@@ -3,12 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
 import { useT } from "@/i18n";
-import { api } from "@/lib/api";
 import { repoName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { MIN_QUERY, searchSessions, type SessionHit } from "@/state/find";
-import { useStore, isListedRecord, type SessionView } from "@/state/store";
-import { fromHistory, type TranscriptItem } from "@/state/transcript";
+import { restoreTranscript, useStore, isListedRecord, type SessionView } from "@/state/store";
+import type { TranscriptItem } from "@/state/transcript";
 import { ProviderLogo } from "./icons";
 import { Keys } from "./Keys";
 import { isImeKey } from "@/lib/keys";
@@ -37,9 +36,9 @@ function loadHistory(v: SessionView): Promise<TranscriptItem[]> {
     const first = historyCache.keys().next().value;
     if (first) historyCache.delete(first);
   }
-  const pending = api
-    .sessionHistory(v.record.id)
-    .then(({ events }) => fromHistory(events).items)
+  // The saved transcript when there is one; otherwise built from the log, and saved for the next search
+  const pending = restoreTranscript(v.record.id)
+    .then((restored) => restored.transcript.items)
     .catch((error) => {
       if (historyCache.get(key) === pending) historyCache.delete(key);
       throw error;
