@@ -8,7 +8,7 @@ import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
 import type { QuotaReport } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DEFAULT_QUOTA_SUMMARY_COUNT, fiveHourQuotaSummary, sortQuotaProfiles } from "@/state/quotaSummary";
+import { DEFAULT_QUOTA_SUMMARY_COUNT, DEFAULT_QUOTA_SUMMARY_WINDOW, quotaSummary, sortQuotaProfiles } from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "./icons";
 import { fetchQuota, QuotaWindows, supportsQuota } from "./QuotaSection";
@@ -67,6 +67,7 @@ export function UsageLimitsButton() {
   const t = useT();
   const profiles = useShownProfiles();
   const count = useStore((s) => s.settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT);
+  const mode = useStore((s) => s.settings.quota_summary_window ?? DEFAULT_QUOTA_SUMMARY_WINDOW);
   const orderedProfiles = useMemo(() => sortQuotaProfiles(profiles, agentName, profileTitle), [profiles]);
   const names = useMemo(() => orderedProfiles.map((p) => p.name), [orderedProfiles]);
   const { reports, loading, refresh } = useQuotas(names);
@@ -74,11 +75,16 @@ export function UsageLimitsButton() {
   if (!inTauri || orderedProfiles.length === 0) return null;
   const agents = [...new Set(orderedProfiles.map((p) => p.agent))];
   const active = selected && agents.includes(selected) ? selected : agents[0];
-  const balances = fiveHourQuotaSummary(orderedProfiles, reports, count).map((entry) => ({
+  const balances = quotaSummary(orderedProfiles, reports, count, mode).map((entry) => ({
     ...entry,
-    label: [profileTitle(entry.profile), entry.window, t("quota.fiveHours"), t("quota.remaining", { percent: entry.remaining })].filter(Boolean).join(" "),
+    windows: entry.windows.map((w) => ({
+      ...w,
+      label: [profileTitle(entry.profile), w.window, t(w.kind === "week" ? "quota.week" : "quota.fiveHours"), t("quota.remaining", { percent: w.remaining })]
+        .filter(Boolean)
+        .join(" "),
+    })),
   }));
-  const summaryLabel = [t("quota.title"), ...balances.map(({ label }) => label)].join("\n");
+  const summaryLabel = [t("quota.title"), ...balances.flatMap(({ windows }) => windows.map(({ label }) => label))].join("\n");
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -89,10 +95,16 @@ export function UsageLimitsButton() {
           className="flex h-7 shrink-0 items-center gap-2 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
         >
           {balances.length === 0 && <Gauge className="size-4" aria-hidden />}
-          {balances.map(({ profile, remaining, label }) => (
-            <span key={profile.name} title={label} aria-hidden className="flex items-center gap-1">
+          {balances.map(({ profile, windows }) => (
+            <span key={profile.name} aria-hidden className="flex items-center gap-1">
               <ProviderLogo agent={profile.agent} className="size-3" />
-              <span className={cn("font-mono tabular", remaining <= 0 ? "text-error" : remaining <= 20 && "text-permission")}>{remaining}%</span>
+              {windows.map(({ kind, remaining, label }) => (
+                <span key={kind} title={label} className="flex items-baseline gap-0.5">
+                  {/* Which window it is matters once the header can show either */}
+                  {mode !== "five_hour" && <span className="text-[10px]">{kind === "week" ? t("quota.weekShort") : "5h"}</span>}
+                  <span className={cn("font-mono tabular", remaining <= 0 ? "text-error" : remaining <= 20 && "text-permission")}>{remaining}%</span>
+                </span>
+              ))}
             </span>
           ))}
         </button>

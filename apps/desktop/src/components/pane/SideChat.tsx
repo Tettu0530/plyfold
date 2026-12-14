@@ -1,10 +1,11 @@
 // The side chat: a read-only fork of the session beside it, for questions that should not enter the main conversation.
 // It opens as a column at the pane's right edge
 
-import { MessageCircleQuestionMark, Trash2, X } from "lucide-react";
+import { MessageCircleQuestionMark, Quote, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
+import { quoteBlock } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { panelModeOf, useStore } from "@/state/store";
 import { Composer } from "./Composer";
@@ -71,6 +72,7 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
   const side = useStore((s) => s.sideChats[mainId]);
   const view = useStore((s) => (side?.id ? s.sessions[side.id] : undefined));
   const queue = useStore((s) => (side?.id ? s.queues[side.id] : undefined));
+  const quote = useStore((s) => (side?.id ? s.sideQuotes[side.id] : undefined));
   const approvalMode = useStore((s) => (side?.id ? (s.approvalModes[side.id] ?? "ask") : "ask"));
   const {
     openSideChat,
@@ -82,6 +84,7 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
     setCategory,
     setApprovalMode,
     insertIntoComposer,
+    setSideQuote,
     unqueue,
     sendQueuedNow,
   } = useStore.getState();
@@ -214,6 +217,21 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             ))}
             <QuestionForms session={r.id} forms={view.forms} />
           </div>
+          {quote && (
+            <div className="mx-3 mb-1 flex items-start gap-2 rounded-md border-l-2 bg-muted px-2.5 py-1.5">
+              <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <p className="m-0 line-clamp-3 min-w-0 grow text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-muted-foreground">{quote}</p>
+              <button
+                type="button"
+                aria-label={t("side.removeQuote")}
+                title={t("side.removeQuote")}
+                onClick={() => setSideQuote(r.id, null)}
+                className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3" aria-hidden />
+              </button>
+            </div>
+          )}
           <Composer
             scope={r.id}
             agent={r.agent}
@@ -222,7 +240,12 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             busy={view.transcript.inTurn}
             placeholder={view.permissions.length ? t("pane.placeholderPermission") : view.forms.length ? t("pane.placeholderQuestion") : t("side.placeholder")}
             // Mid-turn, a question waits in the queue like in the main pane
-            onSend={(text, attachments) => submitPrompt(r.id, text, attachments)}
+            onSend={(text, attachments) => {
+              // The quote goes with this question only
+              const q = useStore.getState().sideQuotes[r.id];
+              if (q) setSideQuote(r.id, null);
+              return submitPrompt(r.id, q ? quoteBlock(q) + text : text, attachments);
+            }}
             queue={queue ?? []}
             onUnqueue={(k) => unqueue(r.id, k)}
             onSendQueued={(key) => sendQueuedNow(r.id, key)}

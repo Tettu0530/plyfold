@@ -22,7 +22,13 @@ import { api, inTauri } from "@/lib/api";
 import { isMac, isWindows } from "@/lib/platform";
 import type { AppInfo, AppSettings, EditorChoice, SettingsView as Paths } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DEFAULT_QUOTA_SUMMARY_COUNT, QUOTA_SUMMARY_COUNTS } from "@/state/quotaSummary";
+import {
+  DEFAULT_QUOTA_SUMMARY_COUNT,
+  DEFAULT_QUOTA_SUMMARY_WINDOW,
+  QUOTA_SUMMARY_COUNTS,
+  QUOTA_SUMMARY_WINDOWS,
+  type QuotaSummaryWindow,
+} from "@/state/quotaSummary";
 import { useStore } from "@/state/store";
 import { Keys } from "./Keys";
 import { Segmented } from "./Segmented";
@@ -228,6 +234,14 @@ export function SettingsView() {
                     value={settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT}
                     onChange={(v) => change({ quota_summary_count: v })}
                     options={QUOTA_SUMMARY_COUNTS.map((v) => ({ value: v, label: <span className="px-1.5 font-mono tabular">{v}</span> }))}
+                  />
+                </Row>
+                <Row label={t("settings.quotaSummaryWindow")} detail={t("settings.quotaSummaryWindowDetail")}>
+                  <Segmented<QuotaSummaryWindow>
+                    label={t("settings.quotaSummaryWindow")}
+                    value={settings.quota_summary_window ?? DEFAULT_QUOTA_SUMMARY_WINDOW}
+                    onChange={(v) => change({ quota_summary_window: v })}
+                    options={QUOTA_SUMMARY_WINDOWS.map((v) => ({ value: v, label: <span className="px-2">{t(`settings.quotaWindow_${v}` as const)}</span> }))}
                   />
                 </Row>
                 <Row

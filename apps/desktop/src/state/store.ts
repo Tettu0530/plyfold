@@ -916,6 +916,11 @@ interface State extends PaneTabs {
   sideChats: Record<string, SideChat>;
   /** Open (or show again) the side chat of a session */
   openSideChat: (mainId: string) => Promise<void>;
+  /** Open the side chat and put a quote of an answer in its input, ready for a question about it */
+  askSideChat: (mainId: string, answer: string) => Promise<void>;
+  /** The answer the next side-chat question is about, by side chat session id */
+  sideQuotes: Record<string, string>;
+  setSideQuote: (sideId: string, text: string | null) => void;
   /** Hide the side chat while keeping its conversation */
   closeSideChat: (mainId: string) => Promise<void>;
   /** Clear the side conversation and fork again from the main conversation */
@@ -2129,6 +2134,22 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       } catch (e) {
         set((s) => (s.sideChats[mainId] === opening ? { sideChats: { ...s.sideChats, [mainId]: { ...opening, error: String(e) } } } : s));
       }
+    },
+
+    sideQuotes: {},
+    setSideQuote: (sideId, text) =>
+      set((s) => {
+        const rest = { ...s.sideQuotes };
+        if (text) rest[sideId] = text;
+        else delete rest[sideId];
+        return { sideQuotes: rest };
+      }),
+    askSideChat: async (mainId, answer) => {
+      await get().openSideChat(mainId);
+      const sideId = get().sideChats[mainId]?.id;
+      if (!sideId) return;
+      get().setSideQuote(sideId, answer.trim());
+      get().insertIntoComposer(sideId, "");
     },
 
     closeSideChat: async (mainId) => {

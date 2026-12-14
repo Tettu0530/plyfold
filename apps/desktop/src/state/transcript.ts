@@ -1528,8 +1528,9 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
       continue;
     }
     if (e.kind.startsWith("note")) {
-      // Skip boilerplate like the startup note
-      if (!e.payload.startsWith("起動:")) {
+      // Skip boilerplate like the startup note, and the "reopened with session/load" note older logs have (it said nothing a person needs)
+      const reopened = e.kind === "note_success" && e.payload.includes("session/load");
+      if (!e.payload.startsWith("起動:") && !reopened) {
         appendItem(t.items, noticeItem(e.payload, e.kind === "note" ? "info" : (e.kind.slice(5) as NoticeLevel)), true);
       }
       continue;

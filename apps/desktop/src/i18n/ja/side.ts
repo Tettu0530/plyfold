@@ -1,6 +1,8 @@
 // The side chat beside a session (components/pane/SideChat.tsx)
 export const side = {
   open: "サイドチャット",
+  ask: "サイドチャットで質問",
+  removeQuote: "引用を外す",
   title: "サイドチャット",
   forkedNow: "フォークしたばかり",
   forkedAgo: "{n} 分前にフォーク",

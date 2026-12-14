@@ -7,6 +7,7 @@ export const quota = {
   loading: "取得中",
   fiveHours: "5時間",
   week: "週",
+  weekShort: "週",
   month: "月",
   used: "{percent}% 使用",
   resetsIn: "あと {time} でリセット",

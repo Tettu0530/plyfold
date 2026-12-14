@@ -20,6 +20,7 @@ import {
   Reply,
   TriangleAlert,
   X,
+  Quote,
 } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -31,14 +32,17 @@ import { useReducedMotion } from "@/lib/reducedMotion";
 import { sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
 import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { agentName, StatusIcon, statusLabelKey } from "../icons";
 import { findMatches, MIN_QUERY } from "@/state/find";
-import { INTERRUPTED, lastConversationItemIndex, type ToolCall, type TranscriptItem } from "@/state/transcript";
+import { splitQuote } from "@/lib/quote";
+import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type ToolCall, type TranscriptItem } from "@/state/transcript";
 import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
-import { ActionRow, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
+import { ActionRow, AskSideButton, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
 import { BackgroundTaskCall, QuestionCall, SubagentCall, SubagentEventCard, SubagentHandbackCall, ToolCalls } from "./ToolCall";
 import { isListed, useStore } from "@/state/store";
 import { commandAt } from "./Slash";
@@ -294,6 +298,9 @@ function UserPrompt({
   const content = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const revealingMatch = active !== null;
+  // A side-chat question carries the answer it is about: shown as a card (not while finding, so matches line up with the text)
+  const split = query ? null : splitQuote(text);
+  const [quoteOpen, setQuoteOpen] = useState(false);
   const open = expanded || revealingMatch;
 
   useLayoutEffect(() => {
@@ -336,7 +343,18 @@ function UserPrompt({
               <SessionMention peer={recipient} />{" "}
             </>
           )}
-          {query ? <Marked text={text} query={query} active={active} /> : <CommandText text={text} commands={commands} />}
+          {split && (
+            <button
+              type="button"
+              aria-expanded={quoteOpen}
+              onClick={() => setQuoteOpen(!quoteOpen)}
+              className="mb-1.5 flex w-full items-start gap-2 rounded-md border-l-2 bg-background/60 px-2 py-1 text-left text-xs text-muted-foreground"
+            >
+              <Quote className="mt-0.5 size-3 shrink-0" aria-hidden />
+              <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{split.quote}</span>
+            </button>
+          )}
+          {query ? <Marked text={text} query={query} active={active} /> : <CommandText text={split ? split.rest : text} commands={commands} />}
         </div>
       </div>
     </div>
@@ -345,58 +363,123 @@ function UserPrompt({
 
 function SessionMention({ peer }: { peer: SessionPeer }) {
   const tr = useT();
-  const title = useStore((s) => {
+  const record = useStore((s) => {
     const view = s.sessions[peer.id];
-    return view && isListed(view) ? view.record.title : null;
+    return view && isListed(view) ? view.record : null;
   });
   const text = `@${sessionAddress(peer)}`;
   const className = cn(SESSION_MENTION, "min-w-0 wrap-anywhere");
-  if (title === null) {
+  if (record === null) {
     return (
       <span data-session-mention className={className}>
         {text}
       </span>
     );
   }
-  const label = tr("transcript.openMentionedSession", { title });
+  const label = tr("transcript.openMentionedSession", { title: record.title });
+  const folder = (record.worktree_path ?? record.repo_path)?.split(/[\\/]/).filter(Boolean).pop();
   return (
-    <button
-      type="button"
-      data-session-mention
-      title={label}
-      aria-label={label}
-      className={cn(
-        className,
-        "inline cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-session-mention
+          aria-label={label}
+          className={cn(
+            className,
+            "inline cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
+          )}
+          onClick={() => void useStore.getState().openInPane(peer.id).catch(console.error)}
+        >
+          {text}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="flex max-w-80 flex-col gap-0.5">
+        <span className="font-medium wrap-anywhere">{record.title}</span>
+        <span className="flex items-center gap-1.5">
+          <StatusIcon status={record.status} chat={record.chat} className="size-3" />
+          {tr(statusLabelKey(record.status, record.chat))}
+        </span>
+        <span className="opacity-80">
+          {agentName(record.agent)} · {record.profile}
+        </span>
+        {(record.branch || folder) && <span className="font-mono opacity-80 wrap-anywhere">{record.branch ?? folder}</span>}
+        <span className="opacity-80">{tr("transcript.mentionUpdated", { time: fullTime(record.updated_at) })}</span>
+        <span className="opacity-60">{label}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** A message to or from another session, folded like a tool call: who and when on the header, the text on opening */
+function SessionMessage({
+  icon: Icon,
+  label,
+  peer,
+  at,
+  text,
+  kind,
+  query,
+  active,
+}: {
+  icon: typeof Mail;
+  label: string;
+  peer: SessionPeer;
+  at: number | null;
+  text: string;
+  kind: string;
+  query: string;
+  active: number | null;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  // The match being looked at may be in the text, which is folded until then
+  const open = expanded || active !== null;
+  const preview = text.replace(/\s+/g, " ").trim();
+  // The same frame as a run of tool calls
+  return (
+    <div data-session-event={kind} className="w-full min-w-0 overflow-hidden rounded-[10px] border bg-card text-xs">
+      <div className="flex min-w-0 items-center gap-x-2 px-2.5 py-2 hover:bg-accent/50">
+        <button
+          type="button"
+          aria-expanded={open}
+          disabled={!text}
+          onClick={() => setExpanded(!open)}
+          className="flex min-w-0 grow items-center gap-x-2 text-left text-muted-foreground"
+        >
+          <ChevronRight className={cn("size-3.5 shrink-0", open && "rotate-90", !text && "invisible")} aria-hidden />
+          <Icon className="size-3.5 shrink-0" aria-hidden />
+          <span className="shrink-0">{label}</span>
+          {!open && preview && <span className="min-w-0 truncate">{preview}</span>}
+        </button>
+        <SessionMention peer={peer} />
+        {at != null && (
+          <time dateTime={new Date(at).toISOString()} title={fullTime(at)} className="shrink-0 font-mono text-muted-foreground tabular">
+            {hhmm(at)}
+          </time>
+        )}
+      </div>
+      {open && text && (
+        <p lang={contentLang(text)} className="m-0 border-t px-3 py-2 wrap-anywhere whitespace-pre-wrap select-text">
+          {query ? <Marked text={text} query={query} active={active} /> : text}
+        </p>
       )}
-      onClick={() => void useStore.getState().openInPane(peer.id).catch(console.error)}
-    >
-      {text}
-    </button>
+    </div>
   );
 }
 
 function SessionReceived({ item, query, active }: { item: Extract<TranscriptItem, { kind: "session_received" }>; query: string; active: number | null }) {
   const tr = useT();
-  const Icon = item.reply ? Reply : Mail;
   return (
-    <div data-session-event={item.reply ? "reply" : "request"} className="min-w-0 border-l border-border pl-3 text-xs">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-        <Icon className="size-3.5 shrink-0" aria-hidden />
-        <span>{tr(item.reply ? "transcript.sessionReplyReceived" : "transcript.sessionMessageReceived")}</span>
-        <SessionMention peer={item.sender} />
-        {item.at != null && (
-          <time dateTime={new Date(item.at).toISOString()} title={fullTime(item.at)} className="font-mono tabular">
-            {hhmm(item.at)}
-          </time>
-        )}
-      </div>
-      {item.text && (
-        <p lang={contentLang(item.text)} className="mt-1 wrap-anywhere whitespace-pre-wrap">
-          {query ? <Marked text={item.text} query={query} active={active} /> : item.text}
-        </p>
-      )}
-    </div>
+    <SessionMessage
+      icon={item.reply ? Reply : Mail}
+      label={tr(item.reply ? "transcript.sessionReplyReceived" : "transcript.sessionMessageReceived")}
+      peer={item.sender}
+      at={item.at}
+      text={item.text}
+      kind={item.reply ? "reply" : "request"}
+      query={query}
+      active={active}
+    />
   );
 }
 
@@ -438,7 +521,13 @@ function ToBottomButton({ unseen, label, title, onClick }: { unseen: boolean; la
  * summary sits where those calls happened in the conversation.
  */
 const NO_COMMANDS: SlashCommand[] = [];
-export type ToolGroup = { kind: "tools"; itemIndex: number; tools: { tool: ToolCall; itemIndex: number }[] };
+export type ToolGroup = {
+  kind: "tools";
+  itemIndex: number;
+  tools: { tool: ToolCall; itemIndex: number }[];
+  /** Background tasks that finished while this run of calls was the latest thing in the turn */
+  tasks: { task: BackgroundTaskResult; itemIndex: number }[];
+};
 type NonToolBlock = Exclude<TranscriptItem, ToolCall> & { itemIndex: number };
 const blockCache = new WeakMap<TranscriptItem, NonToolBlock>();
 
@@ -449,10 +538,12 @@ export function groupTools(items: TranscriptItem[]): ((TranscriptItem & { itemIn
     const item = items[itemIndex];
     if (item.kind === "tool") {
       if (!group) {
-        group = { kind: "tools", itemIndex, tools: [] };
+        group = { kind: "tools", itemIndex, tools: [], tasks: [] };
         grouped.push(group);
       }
       group.tools.push({ tool: item, itemIndex });
+    } else if (item.kind === "background_result" && group) {
+      group.tasks.push({ task: item, itemIndex });
     } else {
       group = undefined;
       let cached = blockCache.get(item);
@@ -473,7 +564,10 @@ function sameBlock(a: Block, b: Block): boolean {
   if (a === b) return true;
   if (a.kind !== b.kind || a.itemIndex !== b.itemIndex) return false;
   if (a.kind === "tools" && b.kind === "tools") {
-    if (a.tools.length !== b.tools.length) return false;
+    if (a.tools.length !== b.tools.length || a.tasks.length !== b.tasks.length) return false;
+    for (let k = 0; k < a.tasks.length; k++) {
+      if (a.tasks[k].task !== b.tasks[k].task || a.tasks[k].itemIndex !== b.tasks[k].itemIndex) return false;
+    }
     for (let k = 0; k < a.tools.length; k++) {
       if (a.tools[k].tool !== b.tools[k].tool || a.tools[k].itemIndex !== b.tools[k].itemIndex) return false;
     }
@@ -692,6 +786,11 @@ const Segment = memo(
     onSendBack,
   }: SegmentProps) {
     const tr = useT();
+    // Only a main session has a side chat to ask in (not a side chat, a review, or a subagent)
+    const canAsk = useStore((s) => {
+      const record = sessionId ? s.sessions[sessionId]?.record : undefined;
+      return !!record && !record.side_of && !record.review;
+    });
     const lazy = useContext(LazyContext);
     const ref = useRef<HTMLDivElement>(null);
     const key = blocks[0].itemIndex;
@@ -799,6 +898,9 @@ const Segment = memo(
                 const actions = (
                   <ActionRow align="start">
                     <CopyButton text={b.text} />
+                    {canAsk && sessionId && (
+                      <AskSideButton text={b.text} label={tr("side.ask")} onAsk={(text) => void useStore.getState().askSideChat(sessionId, text)} />
+                    )}
                     {onQuote && <QuoteButton text={b.text} label={onQuote.label} onQuote={onQuote.run} />}
                     {onSendBack && <SendBackButton text={b.text} label={onSendBack.label} onSend={onSendBack.run} />}
                   </ActionRow>
@@ -829,6 +931,7 @@ const Segment = memo(
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     <ToolCalls
                       tools={b.tools}
+                      tasks={b.tasks}
                       permissionTool={typeof permissionTool === "string" ? permissionTool : undefined}
                       find={finding ? { query: find.query, activeItem: current?.itemIndex ?? null, activeOccurrence: current?.occurrence ?? null } : undefined}
                     />
@@ -1094,7 +1197,6 @@ export function Transcript({
     });
   }, [segments]);
   const work = startup ? (startup === "reopening" ? "status.reopening" : "status.starting") : streaming ? workingLabel(items) : null;
-  const thinking = work === "message.thinking";
   // The callbacks come from the parent as new closures on every render; the segments see steady ones
   const handlers = useRef({ onResend, onQuote, onSendBack });
   handlers.current = { onResend, onQuote, onSendBack };
@@ -1181,7 +1283,8 @@ export function Transcript({
             const isLast = s === segments.length - 1;
             const first = segment[0].itemIndex;
             const last = segment[segment.length - 1];
-            const lastIndex = last.kind === "tools" ? last.tools[last.tools.length - 1].itemIndex : last.itemIndex;
+            const lastIndex =
+              last.kind === "tools" ? Math.max(last.tools[last.tools.length - 1].itemIndex, last.tasks[last.tasks.length - 1]?.itemIndex ?? 0) : last.itemIndex;
             const inside = (index: number | null | undefined) => (index != null && index >= first && index <= lastIndex ? index : null);
             return (
               <Segment
@@ -1215,9 +1318,8 @@ export function Transcript({
         {work && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Working label={tr(work)} />
-            {!startup && (info?.live || thinking) && (
+            {!startup && info?.live && (
               <TurnStatsRow
-                showMissingRate={thinking}
                 startedAt={info?.live?.started_at_ms}
                 stats={
                   info?.live
@@ -1225,7 +1327,8 @@ export function Transcript({
                         usage: null,
                         elapsed_ms: info.live.elapsed_ms,
                         ttft_ms: info.live.ttft_ms,
-                        tokens_per_sec: thinking ? null : info.live.est_tokens_per_sec,
+                        // The speed means something only while text is coming in
+                        tokens_per_sec: work === "message.writing" ? info.live.est_tokens_per_sec : null,
                         estimated: true,
                       }
                     : null

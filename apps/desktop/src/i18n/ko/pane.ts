@@ -34,6 +34,8 @@ export const pane: Record<keyof typeof source, string> = {
   terminalTab: "터미널 {n}",
   terminalExited: "셸 종료됨",
   shellsEmpty: "백그라운드 작업 없음",
+  shellsActive: "실행 중 {count}개",
+  shellsFinished: "종료됨 {count}개",
   files: "작업한 파일",
   filesEmpty: "파일 작업 없음",
   fileEdited: "편집됨",

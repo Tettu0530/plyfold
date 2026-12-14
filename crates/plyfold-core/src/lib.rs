@@ -1958,18 +1958,6 @@ impl Engine {
                                             )
                                         },
                                     );
-                                } else {
-                                    inner.notice_ok(
-                                        id,
-                                        plyfold_i18n::tr!(
-                                            "session/load で開き直しました（履歴はエージェントから再送されます）",
-                                            "Reopened with session/load (the agent resends the history)",
-                                            "已通过 session/load 重新打开（历史记录由代理重新发送）",
-                                            "Reabierto con session/load (el agente reenvía el historial)",
-                                            "Reaberto com session/load (o agente reenvia o histórico)",
-                                            "Rouvert avec session/load (l'agent renvoie l'historique)", "세션/로드 상태로 다시 열림 (에이전트가 이전 세션의 기록을 다시 전송함)", "Возобновлено с сеанс/загрузки (агент повторно отправляет историю действий)."
-                                        ),
-                                    );
                                 }
                                 return Ok(old.clone());
                             }

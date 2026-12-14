@@ -4,6 +4,19 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Describe what a run of tool calls did (files created or edited with the lines added, commands run, tools used, background tasks finished) instead of "N tool calls". Finished background tasks now sit inside the run they followed.
+- Add an "Ask in side chat" button next to Copy on each answer. It opens the side chat with that answer attached as a removable quote card above the input. The question goes out with the quote, and the transcript shows the quote as a card.
+- Use what the agent said a command is for (Claude's `description`) as the title of a tool call and in the run's summary; the command itself stays in the detail.
+- Fold messages received from other sessions into a framed box like tool calls: the header shows who sent it and when, with a one-line preview, and opening it shows the whole text.
+- Hovering a mentioned session in the transcript shows its title, state, agent and profile, branch or folder, and last update.
+- Hide the tokens-per-second figure while the agent is thinking or running a tool; it shows only while text is being written.
+- Stop adding a "Reopened with session/load" note each time a session reopens, and hide it in existing histories. It named a protocol call and told the person nothing to act on.
+- Choose which limit window the header shows: 5-hour, weekly, whichever has less left (the new default), or both. The new setting is `quota_summary_window`.
+- Group the background task list into running tasks and a collapsible list of finished ones.
+- While subagents are working, the main agent shows "Waiting for subagents" instead of "Thinking".
+
 ## [0.18.1] - 2026-12-13
 
 A message waiting for a busy session now shows in its pane, follow-ups no longer cut off text, and a message can go to several sessions.

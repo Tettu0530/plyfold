@@ -7,6 +7,7 @@ export const quota = {
   loading: "获取中",
   fiveHours: "5 小时",
   week: "每周",
+  weekShort: "周",
   month: "每月",
   used: "已用 {percent}%",
   resetsIn: "{time}后重置",

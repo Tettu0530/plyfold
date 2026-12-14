@@ -34,6 +34,8 @@ export const pane = {
   terminalTab: "ターミナル {n}",
   terminalExited: "シェルが終了しました",
   shellsEmpty: "バックグラウンドタスクはありません。",
+  shellsActive: "実行中 {count} 件",
+  shellsFinished: "完了・終了 {count} 件",
   files: "操作したファイル",
   filesTab: "操作したファイル（{title}）",
   filesEmpty: "ファイル操作はありません。",

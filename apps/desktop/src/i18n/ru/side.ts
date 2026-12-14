@@ -2,6 +2,8 @@ import type { side as source } from "../ja/side";
 
 export const side: Record<keyof typeof source, string> = {
   open: "Боковой чат",
+  ask: "Спросить в боковом чате",
+  removeQuote: "Убрать цитату",
   title: "Боковой чат",
   forkedNow: "Ответвлено только что",
   forkedAgo: "Ответвлено {n} мин назад",

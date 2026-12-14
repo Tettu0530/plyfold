@@ -14,4 +14,5 @@ export const message = {
   thinking: "思考中",
   writing: "生成中",
   planning: "計画中",
+  waitingSubagents: "サブエージェントの完了を待っています",
 } satisfies Record<string, string>;
