@@ -2,6 +2,7 @@
 export const transcript = {
   sessionMessageReceived: "メッセージ受信",
   sessionReplyReceived: "返信受信",
+  mentionUpdated: "最終更新 {time}",
   openMentionedSession: "{title} を開く",
   expandPrompt: "全文を表示",
   foldPrompt: "折りたたむ",

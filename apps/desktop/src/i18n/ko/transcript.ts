@@ -4,6 +4,7 @@ import type { transcript as source } from "../ja/transcript";
 export const transcript: Record<keyof typeof source, string> = {
   sessionMessageReceived: "메시지 수신됨",
   sessionReplyReceived: "받은 답변",
+  mentionUpdated: "업데이트 {time}",
   openMentionedSession: "{title}을 열기",
   expandPrompt: "완전한 명령어 표시",
   foldPrompt: "프롬프트 축소",

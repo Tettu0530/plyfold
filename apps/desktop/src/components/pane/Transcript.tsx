@@ -32,6 +32,8 @@ import { useReducedMotion } from "@/lib/reducedMotion";
 import { sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
 import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { agentName, StatusIcon, statusLabelKey } from "../icons";
 import { findMatches, MIN_QUERY } from "@/state/find";
 import { splitQuote } from "@/lib/quote";
 import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type ToolCall, type TranscriptItem } from "@/state/transcript";
@@ -361,34 +363,51 @@ function UserPrompt({
 
 function SessionMention({ peer }: { peer: SessionPeer }) {
   const tr = useT();
-  const title = useStore((s) => {
+  const record = useStore((s) => {
     const view = s.sessions[peer.id];
-    return view && isListed(view) ? view.record.title : null;
+    return view && isListed(view) ? view.record : null;
   });
   const text = `@${sessionAddress(peer)}`;
   const className = cn(SESSION_MENTION, "min-w-0 wrap-anywhere");
-  if (title === null) {
+  if (record === null) {
     return (
       <span data-session-mention className={className}>
         {text}
       </span>
     );
   }
-  const label = tr("transcript.openMentionedSession", { title });
+  const label = tr("transcript.openMentionedSession", { title: record.title });
+  const folder = (record.worktree_path ?? record.repo_path)?.split(/[\\/]/).filter(Boolean).pop();
   return (
-    <button
-      type="button"
-      data-session-mention
-      title={label}
-      aria-label={label}
-      className={cn(
-        className,
-        "inline cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
-      )}
-      onClick={() => void useStore.getState().openInPane(peer.id).catch(console.error)}
-    >
-      {text}
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-session-mention
+          aria-label={label}
+          className={cn(
+            className,
+            "inline cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
+          )}
+          onClick={() => void useStore.getState().openInPane(peer.id).catch(console.error)}
+        >
+          {text}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="flex max-w-80 flex-col gap-0.5">
+        <span className="font-medium wrap-anywhere">{record.title}</span>
+        <span className="flex items-center gap-1.5">
+          <StatusIcon status={record.status} chat={record.chat} className="size-3" />
+          {tr(statusLabelKey(record.status, record.chat))}
+        </span>
+        <span className="opacity-80">
+          {agentName(record.agent)} · {record.profile}
+        </span>
+        {(record.branch || folder) && <span className="font-mono opacity-80 wrap-anywhere">{record.branch ?? folder}</span>}
+        <span className="opacity-80">{tr("transcript.mentionUpdated", { time: fullTime(record.updated_at) })}</span>
+        <span className="opacity-60">{label}</span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
