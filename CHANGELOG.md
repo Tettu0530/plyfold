@@ -4,16 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
-### Fixed
-
-- Stop logging the same slash-command list again and again. Agents resend it (50 KB or more) every few turns, and across a long history it was a quarter of the database and of what the window loaded when a session opened. Only changed lists are logged, and a session's history now carries just the latest one. Existing logs are not rewritten.
-- Stop storing the history an agent resends each time a session reopens or forks. The transcript never used it, and every reopen added a whole copy of the conversation to the database (40% of it in one real database). Opening a session also skips the copies older logs already hold.
-- Keep the first and last 100,000 characters of a tool's output in the transcript, with a note of how much was left out. A single file read or test log could hold megabytes in every open session.
-- Cut the database's write-ahead log back to 32 MB after each checkpoint. It kept its largest size (544 MB in one long-running app).
-- Free what the ⌘K search read once the card closes, hold fewer attached-image previews, and clear a deleted session's waiting messages and quote.
-
 ### Changed
 
+- Save a session's transcript once it has been built from the log, and open the session from the saved copy while the log has not grown since. The window no longer receives and parses the whole raw log each time; a release that changes how transcripts are built rebuilds them once.
+- Keep images sent in earlier prompts out of the restored transcript: it refers to them by where they are in the log, and each is read when shown (or sent again). In one session the images were 44 MB of the 45 MB transcript.
+- Read a session's log page by page when building its transcript, letting go of what is not needed as it goes, instead of holding the whole log at once.
 - Describe what a run of tool calls did (files created or edited with the lines added, commands run, tools used, background tasks finished) instead of "N tool calls". Finished background tasks now sit inside the run they followed.
 - Add an "Ask in side chat" button next to Copy on each answer. It opens the side chat with that answer attached as a removable quote card above the input. The question goes out with the quote, and the transcript shows the quote as a card.
 - Use what the agent said a command is for (Claude's `description`) as the title of a tool call and in the run's summary; the command itself stays in the detail.
@@ -24,6 +19,14 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Choose which limit window the header shows: 5-hour, weekly, whichever has less left (the new default), or both. The new setting is `quota_summary_window`.
 - Group the background task list into running tasks and a collapsible list of finished ones.
 - While subagents are working, the main agent shows "Waiting for subagents" instead of "Thinking".
+
+### Fixed
+
+- Stop logging the same slash-command list again and again. Agents resend it (50 KB or more) every few turns, and across a long history it was a quarter of the database and of what the window loaded when a session opened. Only changed lists are logged, and a session's history now carries just the latest one. Existing logs are not rewritten.
+- Stop storing the history an agent resends each time a session reopens or forks. The transcript never used it, and every reopen added a whole copy of the conversation to the database (40% of it in one real database). Opening a session also skips the copies older logs already hold.
+- Keep the first and last 100,000 characters of a tool's output in the transcript, with a note of how much was left out. A single file read or test log could hold megabytes in every open session.
+- Cut the database's write-ahead log back to 32 MB after each checkpoint. It kept its largest size (544 MB in one long-running app).
+- Free what the ⌘K search read once the card closes, hold fewer attached-image previews, and clear a deleted session's waiting messages and quote.
 
 ## [0.18.1] - 2026-12-13
 

@@ -12,6 +12,7 @@ import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
+import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
 import { recipientsRange, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { SlashCommand } from "@/lib/types";
@@ -3032,6 +3033,26 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
 /** For a stopped session, load the conversation from the log, and fetch config options if missing */
 const sessionLoads = new Map<string, Promise<void>>();
 
+/**
+ * A session's transcript: the one saved when it was last built, while the log has not grown since; otherwise built
+ * from the log, and saved for next time when the session is not running (a running one would add to the log at once)
+ */
+async function restoreTranscript(id: string): Promise<Restored> {
+  try {
+    const saved = fromPages(await api.transcriptPages(id, TRANSCRIPT_FORMAT));
+    if (saved) return saved;
+  } catch {
+    // An unreadable save is built again from the log
+  }
+  const { events, upto } = await api.sessionHistory(id);
+  const restored = { ...fromHistoryWithSubagents(events), commands: commandsFromHistory(events) };
+  const status = useStore.getState().sessions[id]?.record.status;
+  if (upto > 0 && (status === "closed" || status === "error")) {
+    void api.saveTranscriptPages(id, TRANSCRIPT_FORMAT, upto, toPages(restored)).catch(() => {});
+  }
+  return restored;
+}
+
 export function loadSession(id: string): Promise<void> {
   const pending = sessionLoads.get(id);
   if (pending) return pending;
@@ -3045,11 +3066,10 @@ async function readSession(id: string) {
   if (!v) return;
   touchLoadedSession(id);
   if (!v.historyLoaded) {
-    const events = await api.sessionHistory(id);
-    const commands = commandsFromHistory(events);
+    const restored = await restoreTranscript(id);
+    const commands = restored.commands;
     useStore.setState((st) => {
       if (!st.sessions[id]) return st;
-      const restored = fromHistoryWithSubagents(events);
       let transcript = restored.transcript;
       // Live updates can arrive while the log is loading. Keep the latest state of those tasks.
       const live = st.sessions[id].transcript;

@@ -39,7 +39,7 @@ function loadHistory(v: SessionView): Promise<TranscriptItem[]> {
   }
   const pending = api
     .sessionHistory(v.record.id)
-    .then((events) => fromHistory(events).items)
+    .then(({ events }) => fromHistory(events).items)
     .catch((error) => {
       if (historyCache.get(key) === pending) historyCache.delete(key);
       throw error;

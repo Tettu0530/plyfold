@@ -10,6 +10,16 @@ export interface AttachmentPreview {
   src?: string;
   /** Path of a dropped file (used when resending) */
   path?: string;
+  /**
+   * An image sent earlier, by where it is in the log: block `index` of the prompt in event `event`. A restored
+   * transcript holds this instead of the image itself, which is read when shown (a screenshot is half a megabyte)
+   */
+  ref?: ImageRef;
+}
+
+export interface ImageRef {
+  event: number;
+  index: number;
 }
 
 export interface Attached {
@@ -49,13 +59,19 @@ export function fromPath(path: string): Attached {
 }
 
 /** Rebuild previews from sent session/prompt blocks (when rebuilding a conversation from the log) */
-export function previewsOfPrompt(blocks: unknown[]): AttachmentPreview[] {
+/** Previews of a prompt's attachments. With the log `event` the prompt came from, images are referred to, not copied */
+export function previewsOfPrompt(blocks: unknown[], event?: number): AttachmentPreview[] {
   const out: AttachmentPreview[] = [];
-  for (const b of blocks) {
+  for (const [index, b] of blocks.entries()) {
     const o = b as { type?: string; data?: string; mimeType?: string; uri?: string; name?: string };
     const path = o.uri?.startsWith("file://") ? decodeURIComponent(o.uri.slice("file://".length)) : undefined;
     if (o?.type === "image" && typeof o.data === "string") {
-      out.push({ kind: "image", name: path ? baseName(path) : "image", src: `data:${o.mimeType ?? "image/png"};base64,${o.data}` });
+      const name = path ? baseName(path) : "image";
+      out.push(
+        event !== undefined
+          ? { kind: "image", name, ref: { event, index } }
+          : { kind: "image", name, src: `data:${o.mimeType ?? "image/png"};base64,${o.data}` },
+      );
     } else if (o?.type === "resource_link" && typeof o.name === "string") {
       out.push({ kind: IMAGE_EXT.test(o.name) ? "image" : "file", name: o.name, ...(path ? { path } : {}) });
     }
@@ -63,14 +79,18 @@ export function previewsOfPrompt(blocks: unknown[]): AttachmentPreview[] {
   return out;
 }
 
-/** Turn previews of a sent message back into resendable attachments (images from the data: URL, files from the path; dropped if neither exists) */
-export function resendable(previews: AttachmentPreview[]): Attached[] {
+/**
+ * Turn previews of a sent message back into resendable attachments (images from the data: URL, or read from the log
+ * when referred to; files from the path; dropped if none of these exists)
+ */
+export async function resendable(previews: AttachmentPreview[], readRef: (ref: ImageRef) => Promise<string | null>): Promise<Attached[]> {
   const out: Attached[] = [];
   for (const p of previews) {
-    if (p.src?.startsWith("data:")) {
-      const comma = p.src.indexOf(",");
-      const mime = p.src.slice(5, p.src.indexOf(";"));
-      out.push({ key: `a${++seq}`, wire: { kind: "image", data: p.src.slice(comma + 1), mime, name: p.name }, preview: p });
+    const src = p.src ?? (p.ref ? await readRef(p.ref) : null);
+    if (src?.startsWith("data:")) {
+      const comma = src.indexOf(",");
+      const mime = src.slice(5, src.indexOf(";"));
+      out.push({ key: `a${++seq}`, wire: { kind: "image", data: src.slice(comma + 1), mime, name: p.name }, preview: { ...p, src } });
     } else if (p.path) {
       out.push({ key: `a${++seq}`, wire: { kind: "file", path: p.path }, preview: p });
     }

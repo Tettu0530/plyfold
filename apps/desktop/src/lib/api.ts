@@ -53,7 +53,11 @@ export const api = {
   addRegistryAgent: (id: string) => invoke<void>("add_registry_agent", { id }),
   removeRegistryAgent: (id: string) => invoke<void>("remove_registry_agent", { id }),
   listSessions: () => invoke<SessionRecord[]>("list_sessions"),
-  sessionHistory: (id: string) => invoke<EventRecord[]>("session_history", { id }),
+  /** The log as the transcript is built from it, and the latest event it covers */
+  sessionHistory: (id: string) => invoke<{ events: EventRecord[]; upto: number }>("session_history", { id }),
+  /** The transcript saved for a session (its pages), when the log has not grown since */
+  transcriptPages: (id: string, format: number) => invoke<unknown[] | null>("transcript_pages", { id, format }),
+  saveTranscriptPages: (id: string, format: number, upto: number, pages: string[]) => invoke<boolean>("save_transcript_pages", { id, format, upto, pages }),
   startSession: (args: { profile: string; repo: string; title: string; worktree: boolean }, created?: (record: SessionRecord) => void) =>
     invoke<SessionRecord>("start_session", { ...args, created: new Channel(created) }),
   startChat: (profile: string, title: string, created?: (record: SessionRecord) => void) =>
@@ -116,6 +120,8 @@ export const api = {
   openArtifactLibrary: () => invoke<string>("open_artifact_library"),
   appInfo: () => invoke<AppInfo>("app_info"),
   readImage: (path: string) => invoke<string>("read_image", { path }),
+  /** An image sent in a prompt, as a data: URL, by where it is in the log */
+  promptImage: (event: number, index: number) => invoke<string | null>("prompt_image", { event, index }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
   completeDirs: (input: string) => invoke<DirCandidate[]>("complete_dirs", { input }),
   profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),

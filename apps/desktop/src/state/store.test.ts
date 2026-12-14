@@ -5,7 +5,17 @@ import { fromPath } from "@/lib/attachments";
 import type { EngineEvent, SessionInfo, SessionRecord } from "@/lib/types";
 import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
-import { ARTIFACT_LIBRARY_PANE, defaultProfile, evictInactiveTranscripts, modeIds, reduceEvent, restoreLayout, useStore, type SessionView } from "./store";
+import {
+  ARTIFACT_LIBRARY_PANE,
+  defaultProfile,
+  evictInactiveTranscripts,
+  loadSession,
+  modeIds,
+  reduceEvent,
+  restoreLayout,
+  useStore,
+  type SessionView,
+} from "./store";
 
 const record: SessionRecord = {
   id: "s1",
@@ -1367,7 +1377,7 @@ describe("session side panels", () => {
     const original = useStore.getState();
     const sideRec = { ...record, id: "side-1", side_of: "s1", status: "idle" as const };
     const openSpy = vi.spyOn(api, "openSideChat").mockResolvedValue(sideRec);
-    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue([]);
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0 });
     const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     useStore.setState({
       layout: preset(1),
@@ -1405,7 +1415,7 @@ describe("session side panels", () => {
     const original = useStore.getState();
     const sideRec = { ...record, id: "side-legacy", side_of: "s1", status: "idle" as const };
     const openSpy = vi.spyOn(api, "openSideChat").mockResolvedValue(sideRec);
-    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue([]);
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0 });
     const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     useStore.setState({
       layout: preset(1),
@@ -1553,6 +1563,56 @@ describe("session side panels", () => {
     } finally {
       trashSpy.mockRestore();
       delSpy.mockRestore();
+      useStore.setState(original);
+    }
+  });
+});
+
+describe("saved transcripts", () => {
+  const closedView = (historyLoaded: boolean) => ({
+    ...reduceEvent({}, { type: "session_created", session: { ...record, id: "saved", status: "closed" } }).saved,
+    historyLoaded,
+  });
+
+  it("opens a session from its saved pages without reading the log", async () => {
+    const original = useStore.getState();
+    const pages = [
+      { transcript: { backgroundTasks: [], inTurn: false, toolsVersion: 0 }, subagents: [], commands: [] },
+      [{ kind: "agent", text: "saved answer" }],
+    ];
+    const pagesSpy = vi.spyOn(api, "transcriptPages").mockResolvedValue(pages);
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0 });
+    const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
+    useStore.setState({ sessions: { saved: closedView(false) } });
+    try {
+      await loadSession("saved");
+      expect(useStore.getState().sessions.saved.transcript.items).toEqual([{ kind: "agent", text: "saved answer" }]);
+      expect(historySpy).not.toHaveBeenCalled();
+    } finally {
+      pagesSpy.mockRestore();
+      historySpy.mockRestore();
+      infoSpy.mockRestore();
+      useStore.setState(original);
+    }
+  });
+
+  it("builds a closed session from its log and saves the result", async () => {
+    const original = useStore.getState();
+    const pagesSpy = vi.spyOn(api, "transcriptPages").mockResolvedValue(null);
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 42 });
+    const saveSpy = vi.spyOn(api, "saveTranscriptPages").mockResolvedValue(true);
+    const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
+    useStore.setState({ sessions: { saved: closedView(false) } });
+    try {
+      await loadSession("saved");
+      expect(historySpy).toHaveBeenCalledWith("saved");
+      expect(saveSpy).toHaveBeenCalledWith("saved", expect.any(Number), 42, expect.any(Array));
+      expect(useStore.getState().sessions.saved.historyLoaded).toBe(true);
+    } finally {
+      pagesSpy.mockRestore();
+      historySpy.mockRestore();
+      saveSpy.mockRestore();
+      infoSpy.mockRestore();
       useStore.setState(original);
     }
   });

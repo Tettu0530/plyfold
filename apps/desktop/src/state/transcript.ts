@@ -1283,10 +1283,11 @@ function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPre
   return { ...t, items: appendItem(t.items, promptItem(prompt, attachments, at), replay) };
 }
 
-function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean): Transcript {
+/** `event`: the log event the prompt is in, when rebuilding from the log (its images are then referred to, not copied) */
+function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean, event?: number): Transcript {
   const blocks = Array.isArray(prompt) ? (prompt as { type?: string; text?: string }[]) : [];
   const text = blocks.map((b) => (b.type === undefined || b.type === "text" ? (b.text ?? "") : "")).join("");
-  return addUserPrompt(t, text, previewsOfPrompt(blocks), at, replay);
+  return addUserPrompt(t, text, previewsOfPrompt(blocks, event), at, replay);
 }
 
 export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = [], at: number | null = Date.now()): Transcript {
@@ -1514,7 +1515,7 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
   // Between these notes the agent was resending history for session/load; the conversation is already here once
   let replaying = false;
   let loadId: unknown = null;
-  const steering = new Map<unknown, unknown>();
+  const steering = new Map<unknown, { prompt: unknown; event: number }>();
   const pendingForms = new Map<string, { itemId: string; antigravity: boolean }>();
   let formSeq = 0;
   let startedAt = 0;
@@ -1594,14 +1595,15 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
     if (outbound && msg.method === "_session/steering") {
       const sid = str(params?.sessionId);
       if (sid) parentAcpSid = sid;
-      steering.set(msg.id, params?.prompt);
+      steering.set(msg.id, { prompt: params?.prompt, event: e.id });
     } else if (inbound && !msg.method && steering.has(msg.id)) {
-      if ((msg.result as { outcome?: string } | undefined)?.outcome === "injected") t = addPromptBlocks(t, steering.get(msg.id), e.ts || null, true);
+      const sent = steering.get(msg.id);
+      if ((msg.result as { outcome?: string } | undefined)?.outcome === "injected" && sent) t = addPromptBlocks(t, sent.prompt, e.ts || null, true, sent.event);
       steering.delete(msg.id);
     } else if (outbound && msg.method === "session/prompt") {
       const sid = str(params?.sessionId);
       if (sid) parentAcpSid = sid;
-      t = addPromptBlocks({ ...t, inTurn: true }, params?.prompt, e.ts || null, true);
+      t = addPromptBlocks({ ...t, inTurn: true }, params?.prompt, e.ts || null, true, e.id);
       startedAt = e.ts;
       firstTextAt = 0;
       chars = 0;

@@ -40,6 +40,7 @@ import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type
 import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
+import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, AskSideButton, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
@@ -841,8 +842,8 @@ const Segment = memo(
           blocks.map((b, i) => {
             switch (b.kind) {
               case "user": {
-                const resend = (text: string) => {
-                  const attachments = resendable(b.attachments ?? []);
+                const resend = async (text: string) => {
+                  const attachments = await resendable(b.attachments ?? [], loadPromptImage);
                   if (b.recipient && sessionId) {
                     void useStore.getState().sendToSession(sessionId, b.recipient.id, text, attachments);
                   } else {
@@ -863,7 +864,7 @@ const Segment = memo(
                         onCancel={() => setEditing(null)}
                         onSend={(t) => {
                           setEditing(null);
-                          resend(t);
+                          void resend(t);
                         }}
                       />
                     ) : (
@@ -882,7 +883,7 @@ const Segment = memo(
                             />
                           </div>
                         )}
-                        {onResend && <UserActions text={b.text} busy={busy} onEdit={() => setEditing(b.itemIndex)} onResend={() => resend(b.text)} />}
+                        {onResend && <UserActions text={b.text} busy={busy} onEdit={() => setEditing(b.itemIndex)} onResend={() => void resend(b.text)} />}
                       </>
                     )}
                   </div>

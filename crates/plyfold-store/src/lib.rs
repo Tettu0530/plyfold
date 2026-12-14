@@ -481,6 +481,14 @@ CREATE TABLE IF NOT EXISTS candidate_review_revisions (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     revision TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS transcript_pages (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    page INTEGER NOT NULL,
+    format TEXT NOT NULL,
+    upto INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (session_id, page)
+);
 ";
 
 const EXTRA_INDEXES: &str = "
@@ -984,6 +992,86 @@ impl Store {
         Ok(rows)
     }
 
+    /// One event by its id
+    pub fn event(&self, id: i64) -> Result<Option<EventRecord>, StoreError> {
+        self.flush();
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE id = ?1")?;
+        let mut rows = stmt.query_map([id], |r| {
+            Ok(EventRecord { id: r.get(0)?, session_id: r.get(1)?, ts: r.get(2)?, kind: EventKind::parse(r.get_ref(3)?.as_str()?), payload: r.get(4)? })
+        })?;
+        Ok(rows.next().transpose()?)
+    }
+
+    /// The id of the session's latest event (0 when it has none)
+    pub fn last_event_id(&self, session_id: &str) -> Result<i64, StoreError> {
+        self.flush();
+        let conn = self.read_conn();
+        Ok(conn.prepare_cached("SELECT coalesce(max(id), 0) FROM events WHERE session_id = ?1")?.query_row([session_id], |r| r.get(0))?)
+    }
+
+    /// The session's log as the window rebuilds its transcript from it, read page by page so the updates it does
+    /// not need (history resent on reopen, superseded command lists) are let go of as they are read
+    pub fn history(&self, session_id: &str) -> Result<History, StoreError> {
+        let mut kept: Vec<Option<EventRecord>> = Vec::new();
+        let mut replaying = false;
+        let mut last_list: Option<usize> = None;
+        let mut after = None;
+        let mut upto = 0;
+        loop {
+            let page = self.events(session_id, after, 2000)?;
+            let Some(last) = page.last() else { break };
+            after = Some(last.id);
+            upto = last.id;
+            for ev in page {
+                if let Some(mark) = replay_mark(ev.kind, &ev.payload) {
+                    replaying = mark;
+                } else if replaying && is_resent_update(&ev) {
+                    continue;
+                } else if is_command_list(&ev) {
+                    if let Some(i) = last_list {
+                        kept[i] = None;
+                    }
+                    last_list = Some(kept.len());
+                }
+                kept.push(Some(ev));
+            }
+        }
+        Ok(History { events: coalesce_chunks(kept.into_iter().flatten().collect()), upto })
+    }
+
+    /// A saved transcript, when it was saved in this `format` and the log has not grown since. The pages in order:
+    /// the first holds everything but the items, the rest hold the items
+    pub fn transcript_pages(&self, session_id: &str, format: &str) -> Result<Option<Vec<String>>, StoreError> {
+        let last = self.last_event_id(session_id)?;
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT page, format, upto, body FROM transcript_pages WHERE session_id = ?1 ORDER BY page")?;
+        let rows = stmt
+            .query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let complete = !rows.is_empty() && rows.iter().enumerate().all(|(i, (page, f, upto, _))| *page == i as i64 && f == format && *upto == last);
+        Ok(complete.then(|| rows.into_iter().map(|(.., body)| body).collect()))
+    }
+
+    /// Save a transcript built from the log up to event `upto`, replacing any earlier one. Refused (Ok(false)) when
+    /// `upto` is not an event of this session's log
+    pub fn save_transcript_pages(&self, session_id: &str, format: &str, upto: i64, pages: &[String]) -> Result<bool, StoreError> {
+        if pages.is_empty() || upto > self.last_event_id(session_id)? {
+            return Ok(false);
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.prepare_cached("DELETE FROM transcript_pages WHERE session_id = ?1")?.execute([session_id])?;
+        {
+            let mut insert = tx.prepare_cached("INSERT INTO transcript_pages (session_id, page, format, upto, body) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            for (i, body) in pages.iter().enumerate() {
+                insert.execute(params![session_id, i as i64, format, upto, body])?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Up to `limit` most recent prompt events (`frame_out` / `fork_out`) for a session, oldest first.
     pub fn recent_prompt_events(&self, session_id: &str, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
         self.flush();
@@ -1432,6 +1520,15 @@ impl PendingChunkRun {
     }
 }
 
+/// A conversation update (not a request, a response or a command list) that, between the replay markers, the
+/// agent resent
+fn is_resent_update(ev: &EventRecord) -> bool {
+    ev.kind == EventKind::FrameIn
+        && ev.payload.contains("\"session/update\"")
+        && !ev.payload.contains("available_commands_update")
+        && serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v.get("id").is_none() && v["method"] == "session/update")
+}
+
 /// Drop the conversation updates an agent resent between the replay markers (a session/load or fork): the
 /// transcript skips them, and older logs hold a whole copy of the conversation for every reopen. The requests,
 /// responses, notes and states in between stay, since the transcript reads those
@@ -1444,11 +1541,7 @@ fn drop_resent_updates(events: Vec<EventRecord>) -> Vec<EventRecord> {
                 replaying = mark;
                 return true;
             }
-            !(replaying
-                && ev.kind == EventKind::FrameIn
-                && ev.payload.contains("\"session/update\"")
-                && !ev.payload.contains("available_commands_update")
-                && serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v.get("id").is_none() && v["method"] == "session/update"))
+            !(replaying && is_resent_update(ev))
         })
         .collect()
 }
@@ -1470,9 +1563,20 @@ fn drop_superseded_command_lists(events: Vec<EventRecord>) -> Vec<EventRecord> {
 }
 
 /// Coalesce consecutive streaming text/thought chunks (`agent_message_chunk` / `agent_thought_chunk`)
+/// A session's log as the window reads it, and the id of the latest event it covers (some of the latest may have
+/// been dropped as not needed)
+#[derive(Debug, Clone, Serialize)]
+pub struct History {
+    pub events: Vec<EventRecord>,
+    pub upto: i64,
+}
+
 /// so history replay sends far fewer IPC events and JSON-parse calls without altering transcript semantics.
 pub fn coalesce_history_events(events: Vec<EventRecord>) -> Vec<EventRecord> {
-    let events = drop_superseded_command_lists(drop_resent_updates(events));
+    coalesce_chunks(drop_superseded_command_lists(drop_resent_updates(events)))
+}
+
+fn coalesce_chunks(events: Vec<EventRecord>) -> Vec<EventRecord> {
     let mut out = Vec::with_capacity(events.len());
     let mut pending: Option<PendingChunkRun> = None;
 
@@ -1924,6 +2028,51 @@ mod tests {
         ]);
         let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
         assert_eq!(ids, vec![1, 2, 3, 5, 6, 7]);
+    }
+
+    #[test]
+    fn history_read_page_by_page_matches_the_whole_log_filtered() {
+        let store = Store::open_in_memory().unwrap();
+        let s = new(&store, "history");
+        let update = |text: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"a","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"{text}"}}}}}}}}"#
+            )
+        };
+        let list = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}"#;
+        // More than one page (2000 events), with a replay and command lists on both sides of the page boundary
+        for i in 0..2500 {
+            match i {
+                10 | 2400 => store.append_event(&s.id, EventKind::FrameIn, list).unwrap(),
+                1990 => store.append_event(&s.id, EventKind::Note, REPLAY_BEGIN).unwrap(),
+                2010 => store.append_event(&s.id, EventKind::Note, REPLAY_END).unwrap(),
+                _ => store.append_event(&s.id, EventKind::FrameIn, &update(&format!("t{i} "))).unwrap(),
+            };
+        }
+        let all = store.events(&s.id, None, 10_000).unwrap();
+        let history = store.history(&s.id).unwrap();
+        assert_eq!(history.upto, all.last().unwrap().id);
+        assert_eq!(history.events, coalesce_history_events(all));
+    }
+
+    #[test]
+    fn saved_transcript_is_used_only_while_the_log_has_not_grown() {
+        let store = Store::open_in_memory().unwrap();
+        let s = new(&store, "pages");
+        let first = store.append_event(&s.id, EventKind::Note, "hello").unwrap();
+        let pages = vec![r#"{"meta":1}"#.to_string(), r#"[{"kind":"agent","text":"hi"}]"#.to_string()];
+        assert!(!store.save_transcript_pages(&s.id, "v1", first + 100, &pages).unwrap(), "upto beyond the log is refused");
+        assert!(store.save_transcript_pages(&s.id, "v1", first, &pages).unwrap());
+        assert_eq!(store.transcript_pages(&s.id, "v1").unwrap(), Some(pages.clone()));
+        assert_eq!(store.transcript_pages(&s.id, "v2").unwrap(), None, "another format is not used");
+        store.append_event(&s.id, EventKind::Note, "more").unwrap();
+        assert_eq!(store.transcript_pages(&s.id, "v1").unwrap(), None, "the log grew");
+        // Saving again replaces every page, including ones the new save does not have
+        let last = store.last_event_id(&s.id).unwrap();
+        assert!(store.save_transcript_pages(&s.id, "v1", last, &pages[..1]).unwrap());
+        assert_eq!(store.transcript_pages(&s.id, "v1").unwrap(), Some(pages[..1].to_vec()));
+        store.delete_session(&s.id).unwrap();
+        assert_eq!(store.transcript_pages(&s.id, "v1").unwrap(), None);
     }
 
     #[test]

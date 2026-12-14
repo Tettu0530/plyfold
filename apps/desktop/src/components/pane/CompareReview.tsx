@@ -166,7 +166,7 @@ function ReviewResult({
     let current = true;
     void api.sessionHistory(id).then(
       (history) => {
-        if (current) setItems(fromHistory(history).items);
+        if (current) setItems(fromHistory(history.events).items);
       },
       (problem) => {
         if (current) setError(String(problem));
