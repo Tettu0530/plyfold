@@ -419,7 +419,7 @@ function SessionMessage({
   const preview = text.replace(/\s+/g, " ").trim();
   // The same frame as a run of tool calls
   return (
-    <div data-session-event={kind} className="min-w-0 overflow-hidden rounded-[10px] border bg-card text-xs">
+    <div data-session-event={kind} className="w-full min-w-0 overflow-hidden rounded-[10px] border bg-card text-xs">
       <div className="flex min-w-0 items-center gap-x-2 px-2.5 py-2 hover:bg-accent/50">
         <button
           type="button"
