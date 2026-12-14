@@ -18,7 +18,6 @@ import {
   ListChecks,
   Mail,
   Reply,
-  SendHorizontal,
   TriangleAlert,
   X,
   Quote,
@@ -853,28 +852,15 @@ const Segment = memo(
                         {(b.text || b.recipient) && (
                           <div className="flex max-w-full min-w-0 items-end gap-2 self-end">
                             {b.at ? <SentAt at={b.at} /> : null}
-                            {b.recipient ? (
-                              <SessionMessage
-                                icon={SendHorizontal}
-                                label={tr("transcript.sessionMessageSent")}
-                                peer={b.recipient}
-                                at={null}
-                                text={b.text}
-                                kind="sent"
-                                query={finding ? find.query : ""}
-                                active={finding ? occurrenceIn(b.itemIndex) : null}
-                              />
-                            ) : (
-                              <UserPrompt
-                                text={b.text}
-                                recipient={b.recipient}
-                                commands={commands}
-                                query={finding ? find.query : ""}
-                                active={finding ? occurrenceIn(b.itemIndex) : null}
-                                expanded={promptExpanded}
-                                setExpanded={setPromptExpanded}
-                              />
-                            )}
+                            <UserPrompt
+                              text={b.text}
+                              recipient={b.recipient}
+                              commands={commands}
+                              query={finding ? find.query : ""}
+                              active={finding ? occurrenceIn(b.itemIndex) : null}
+                              expanded={promptExpanded}
+                              setExpanded={setPromptExpanded}
+                            />
                           </div>
                         )}
                         {onResend && <UserActions text={b.text} busy={busy} onEdit={() => setEditing(b.itemIndex)} onResend={() => resend(b.text)} />}
