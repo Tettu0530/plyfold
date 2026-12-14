@@ -7,6 +7,7 @@ export const quota = {
   loading: "Loading",
   fiveHours: "5 hours",
   week: "Weekly",
+  weekShort: "wk",
   month: "Monthly",
   used: "{percent}% used",
   resetsIn: "Resets in {time}",

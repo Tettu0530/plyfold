@@ -9,6 +9,7 @@ export const quota: Record<keyof typeof source, string> = {
   loading: "불러오는 중",
   fiveHours: "5시간",
   week: "주간별",
+  weekShort: "주",
   month: "월간",
   used: "{percent}% 사용됨",
   resetsIn: "{time} 후 초기화",

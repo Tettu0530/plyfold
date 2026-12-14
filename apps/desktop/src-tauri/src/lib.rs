@@ -89,6 +89,8 @@ struct AppSettings {
     sidebar_group_order: Vec<String>,
     /// Maximum number of profiles whose 5-hour balance appears in the header
     quota_summary_count: u32,
+    /// Which limit window the header shows: "five_hour" / "week" / "lower" (whichever has less left) / "both"
+    quota_summary_window: String,
     /// How many queued tasks may run at once
     max_parallel: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
@@ -120,6 +122,7 @@ impl Default for AppSettings {
             sidebar_sort: "recent".into(),
             sidebar_group_order: Vec::new(),
             quota_summary_count: 2,
+            quota_summary_window: "lower".into(),
             max_parallel: 2,
             resume_after_limit: true,
             panel_mode: "hybrid".into(),
@@ -251,6 +254,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
         || !(1..=8).contains(&settings.quota_summary_count)
+        || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
         || !(1..=8).contains(&settings.max_parallel)
     {
         return Err(plyfold_i18n::tr!(

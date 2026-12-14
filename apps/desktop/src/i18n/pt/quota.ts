@@ -9,6 +9,7 @@ export const quota: Record<keyof typeof source, string> = {
   loading: "Carregando",
   fiveHours: "5 horas",
   week: "Semanal",
+  weekShort: "sem",
   month: "Mensal",
   used: "{percent}% usado",
   resetsIn: "Redefine em {time}",

@@ -268,6 +268,7 @@ export interface AppSettings {
   sidebar_group_order?: string[];
   /** Maximum number of 5-hour balances in the header */
   quota_summary_count?: number;
+  quota_summary_window?: "five_hour" | "week" | "lower" | "both";
   /** Add messages to a running turn when the agent supports it */
   steer_while_working?: boolean;
   /** How many queued tasks may run at once */

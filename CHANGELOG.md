@@ -13,6 +13,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Hovering a mentioned session in the transcript shows its title, state, agent and profile, branch or folder, and last update.
 - Hide the tokens-per-second figure while the agent is thinking or running a tool; it shows only while text is being written.
 - Stop adding a "Reopened with session/load" note each time a session reopens, and hide it in existing histories. It named a protocol call and told the person nothing to act on.
+- Choose which limit window the header shows: 5-hour, weekly, whichever has less left (the new default), or both. The new setting is `quota_summary_window`.
 - Group the background task list into running tasks and a collapsible list of finished ones.
 - While subagents are working, the main agent shows "Waiting for subagents" instead of "Thinking".
 
