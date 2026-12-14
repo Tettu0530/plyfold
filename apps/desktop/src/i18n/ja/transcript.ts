@@ -25,7 +25,7 @@ export const transcript = {
   sumReads: "{count} 件のファイルを読み取り",
   sumSearches: "{count} 件を検索",
   sumFetches: "{count} 件を取得",
-  sumUsed: "{name} を使用 {count} 回",
+  sumUsed: "{name} を {count} 回使用",
   sumTasksDone: "完了したバックグラウンドタスク {count} 件",
   sumTasksFailed: "失敗したバックグラウンドタスク {count} 件",
   toolGroup: "ツール呼び出し {count} 件",
