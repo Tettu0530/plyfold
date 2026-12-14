@@ -36,6 +36,8 @@ export const pane: Record<keyof typeof source, string> = {
   terminalTab: "终端 {n}",
   terminalExited: "Shell 已退出",
   shellsEmpty: "没有后台任务",
+  shellsActive: "运行中 {count} 项",
+  shellsFinished: "已结束 {count} 项",
   files: "涉及的文件",
   filesTab: "涉及的文件（{title}）",
   filesEmpty: "没有文件操作",

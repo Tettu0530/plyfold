@@ -198,14 +198,38 @@ export function PlanList({ plan }: { plan: ReturnType<typeof currentPlan> }) {
   );
 }
 
+/** Running and paused tasks first; finished ones fold away so they do not bury what is still going */
 export function BackgroundShellList({ rows, anchor, onClose }: { rows: { key: string; value: BackgroundRow }[]; anchor: string; onClose?: () => void }) {
   const t = useT();
+  const [finishedOpen, setFinishedOpen] = useState<boolean | null>(null);
   if (rows.length === 0) return <Empty>{t("pane.shellsEmpty")}</Empty>;
+  const active = rows.filter(({ value }) => value.state === "running" || value.state === "paused");
+  const finished = rows.filter(({ value }) => value.state !== "running" && value.state !== "paused");
+  // With nothing running there is nothing to bury, so the finished ones start open
+  const open = finishedOpen ?? active.length === 0;
+  const list = (items: typeof rows) => items.map(({ key, value }) => <ShellRow key={key} s={value} anchor={anchor} onClose={onClose} />);
   return (
     <>
-      {rows.map(({ key, value }) => (
-        <ShellRow key={key} s={value} anchor={anchor} onClose={onClose} />
-      ))}
+      {active.length > 0 && (
+        <div className="flex flex-col">
+          <p className="m-0 px-1.5 pt-1 pb-0.5 text-xs text-working">{t("pane.shellsActive", { count: active.length })}</p>
+          {list(active)}
+        </div>
+      )}
+      {finished.length > 0 && (
+        <div className="flex flex-col">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setFinishedOpen(!open)}
+            className="flex items-center gap-1 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-accent"
+          >
+            <ChevronDown className={cn("size-3.5", !open && "-rotate-90")} aria-hidden />
+            {t("pane.shellsFinished", { count: finished.length })}
+          </button>
+          {open && list(finished)}
+        </div>
+      )}
     </>
   );
 }

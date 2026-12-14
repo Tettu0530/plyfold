@@ -36,6 +36,8 @@ export const pane: Record<keyof typeof source, string> = {
   terminalTab: "Terminal {n}",
   terminalExited: "Shell exited",
   shellsEmpty: "No background tasks",
+  shellsActive: "Running ({count})",
+  shellsFinished: "Finished ({count})",
   files: "Files touched",
   filesTab: "Files touched ({title})",
   filesEmpty: "No file operations",
