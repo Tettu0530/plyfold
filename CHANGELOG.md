@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Update the built-in agent adapters: Claude Code to claude-agent-acp 0.117.1 (Claude Agent SDK 0.3.341), Codex to codex-acp 2.15.0, and Gemini CLI to 0.73.0.
+
 ## [0.18.2] - 2026-12-14
 
 Sessions open from a saved transcript instead of the whole raw log, the database stops storing duplicated history, and the transcript describes what tool runs did.

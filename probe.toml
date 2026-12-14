@@ -14,13 +14,13 @@
 
 [agents.claude]
 command = "npx"
-args = ["-y", "@agentclientprotocol/claude-agent-acp@0.107.0"]
+args = ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"]
 config_dir_env = "CLAUDE_CONFIG_DIR"
 key_envs = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
 
 [agents.codex]
 command = "npx"
-args = ["-y", "@agentclientprotocol/codex-acp@2.6.0"]
+args = ["-y", "@agentclientprotocol/codex-acp@2.15.0"]
 config_dir_env = "CODEX_HOME"
 key_envs = ["OPENAI_API_KEY", "CODEX_API_KEY"]
 
@@ -33,7 +33,7 @@ key_envs = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
 
 [agents.gemini]
 command = "npx"
-args = ["-y", "@google/gemini-cli@0.68.0", "--experimental-acp"]
+args = ["-y", "@google/gemini-cli@0.73.0", "--experimental-acp"]
 key_envs = ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
 
 # --- Example profiles (store the keys first) ---
