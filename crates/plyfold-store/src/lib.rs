@@ -1429,9 +1429,26 @@ impl PendingChunkRun {
     }
 }
 
+/// Whether the event is an agent's slash-command list (`available_commands_update`). Agents resend the whole list
+/// (often 50 KB or more) every few turns, and only the latest matters.
+fn is_command_list(ev: &EventRecord) -> bool {
+    if !matches!(ev.kind, EventKind::FrameIn | EventKind::ForkIn) || !ev.payload.contains("available_commands_update") {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v["params"]["update"]["sessionUpdate"] == "available_commands_update")
+}
+
+/// Keep only the last command list. A history of a few thousand turns carries a few hundred copies of it, a quarter
+/// of everything sent to the window when a session opens.
+fn drop_superseded_command_lists(events: Vec<EventRecord>) -> Vec<EventRecord> {
+    let Some(last) = events.iter().rposition(is_command_list) else { return events };
+    events.into_iter().enumerate().filter(|(i, ev)| *i == last || !is_command_list(ev)).map(|(_, ev)| ev).collect()
+}
+
 /// Coalesce consecutive streaming text/thought chunks (`agent_message_chunk` / `agent_thought_chunk`)
 /// so history replay sends far fewer IPC events and JSON-parse calls without altering transcript semantics.
 pub fn coalesce_history_events(events: Vec<EventRecord>) -> Vec<EventRecord> {
+    let events = drop_superseded_command_lists(events);
     let mut out = Vec::with_capacity(events.len());
     let mut pending: Option<PendingChunkRun> = None;
 
@@ -1860,6 +1877,27 @@ mod tests {
         let usage = store.usage_events(0).unwrap();
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].payload, r#"{"result":{"stopReason":"end_turn"}}"#);
+    }
+
+    #[test]
+    fn history_keeps_only_the_last_command_list() {
+        let ev = |id: i64, payload: &str| EventRecord { id, session_id: "s".into(), ts: id, kind: EventKind::FrameIn, payload: payload.into() };
+        let list = |names: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"a","update":{{"sessionUpdate":"available_commands_update","availableCommands":[{names}]}}}}}}"#
+            )
+        };
+        // User text that merely mentions the update name is not a command list
+        let mention = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"available_commands_update"}}}}"#;
+        let out = coalesce_history_events(vec![
+            ev(1, &list(r#"{"name":"old"}"#)),
+            ev(2, mention),
+            ev(3, &list(r#"{"name":"mid"}"#)),
+            ev(4, &list(r#"{"name":"new"}"#)),
+            ev(5, mention),
+        ]);
+        let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![2, 4, 5]);
     }
 
     #[test]

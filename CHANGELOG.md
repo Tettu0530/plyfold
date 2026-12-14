@@ -4,6 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop logging the same slash-command list again and again. Agents resend it (50 KB or more) every few turns, and across a long history it was a quarter of the database and of what the window loaded when a session opened. Only changed lists are logged, and a session's history now carries just the latest one. Existing logs are not rewritten.
+- Free what the ⌘K search read once the card closes, hold fewer attached-image previews, and clear a deleted session's waiting messages and quote.
+
 ### Changed
 
 - Describe what a run of tool calls did (files created or edited with the lines added, commands run, tools used, background tasks finished) instead of "N tool calls". Finished background tasks now sit inside the run they followed.

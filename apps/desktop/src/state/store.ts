@@ -2872,7 +2872,15 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         delete unread[id];
         const readAttention = { ...s.readAttention };
         delete readAttention[id];
+        const mail = { ...s.mail };
+        const sideQuotes = { ...s.sideQuotes };
+        for (const rid of removed) {
+          delete mail[rid];
+          delete sideQuotes[rid];
+        }
         const patch: Partial<State> = {
+          mail,
+          sideQuotes,
           sessions,
           subagents,
           subagentsByParent,

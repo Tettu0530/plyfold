@@ -826,6 +826,24 @@ pub struct Engine {
     inner: Arc<Inner>,
 }
 
+/// Whether this command-list frame has not been logged on this connection yet. Frames that merely mention the
+/// update name in other text are always logged.
+fn first_command_list(seen: &Mutex<HashSet<u64>>, line: &str) -> bool {
+    use std::hash::{Hash, Hasher};
+    let is_list = serde_json::from_str::<Value>(line).is_ok_and(|v| v["params"]["update"]["sessionUpdate"] == "available_commands_update");
+    if !is_list {
+        return true;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    line.hash(&mut hasher);
+    let mut seen = seen.lock().unwrap();
+    // A connection sees a handful of distinct lists (one per subagent at most); the cap only guards a runaway agent
+    if seen.len() >= 64 {
+        seen.clear();
+    }
+    seen.insert(hasher.finish())
+}
+
 impl Engine {
     pub fn open(opts: EngineOptions) -> Result<Self, CoreError> {
         let data_dir = opts.data_dir.clone().unwrap_or_else(|| opts.state_dir.clone());
@@ -1816,9 +1834,15 @@ impl Engine {
                 let weak = Arc::downgrade(&inner);
                 let id = id.to_string();
                 let profile = profile.to_string();
+                // Agents resend an unchanged slash-command list (50 KB or more) every few turns. One copy is enough
+                // in the log, and the history only reads the last
+                let seen_lists = Mutex::new(HashSet::<u64>::new());
                 Arc::new(move |dir, line: &str| {
                     let Some(inner) = weak.upgrade() else { return };
                     let kind = if dir == Direction::In { EventKind::FrameIn } else { EventKind::FrameOut };
+                    if dir == Direction::In && line.contains("available_commands_update") && !first_command_list(&seen_lists, line) {
+                        return;
+                    }
                     inner.store.enqueue_event_with_profile(&id, &profile, kind, line);
                 })
             };
@@ -4292,7 +4316,8 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 }
                 let is_config_update = update_kind == Some("config_option_update");
                 // History resent by session/load stays out of the live transcript (see Live::replaying)
-                if !live.replaying.load(Ordering::SeqCst) {
+                // (The window reads the slash commands from the session info, not from this update, so the list is not sent twice)
+                if !live.replaying.load(Ordering::SeqCst) && update_kind != Some("available_commands_update") {
                     let update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
                     inner.emit(EngineEvent::Update { session_id: id.to_string(), update });
                 }
