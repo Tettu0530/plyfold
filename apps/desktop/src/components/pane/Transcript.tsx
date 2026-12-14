@@ -1197,7 +1197,6 @@ export function Transcript({
     });
   }, [segments]);
   const work = startup ? (startup === "reopening" ? "status.reopening" : "status.starting") : streaming ? workingLabel(items) : null;
-  const thinking = work === "message.thinking";
   // The callbacks come from the parent as new closures on every render; the segments see steady ones
   const handlers = useRef({ onResend, onQuote, onSendBack });
   handlers.current = { onResend, onQuote, onSendBack };
@@ -1319,9 +1318,8 @@ export function Transcript({
         {work && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Working label={tr(work)} />
-            {!startup && (info?.live || thinking) && (
+            {!startup && info?.live && (
               <TurnStatsRow
-                showMissingRate={thinking}
                 startedAt={info?.live?.started_at_ms}
                 stats={
                   info?.live
@@ -1329,7 +1327,8 @@ export function Transcript({
                         usage: null,
                         elapsed_ms: info.live.elapsed_ms,
                         ttft_ms: info.live.ttft_ms,
-                        tokens_per_sec: thinking ? null : info.live.est_tokens_per_sec,
+                        // The speed means something only while text is coming in
+                        tokens_per_sec: work === "message.writing" ? info.live.est_tokens_per_sec : null,
                         estimated: true,
                       }
                     : null
