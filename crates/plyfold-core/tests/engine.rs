@@ -1578,3 +1578,24 @@ async fn delegate_hands_a_late_answer_back_as_a_message() {
     eng.close_session(&started.session).await.unwrap();
     eng.close_session(&parent.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_turn_the_agent_starts_on_its_own_shows_as_work_and_ends() {
+    let base = tmp("autonomous");
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    eng.prompt(&s.id, "start a background job autonomous").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
+    // The agent wakes up without a prompt: working, with the turn clock running, then a normal turn end
+    wait_for(&mut rx, |e| is_status(e, Status::Working)).await;
+    assert!(eng.session_info(&s.id).unwrap().live.is_some(), "the turn clock runs");
+    let ended = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    assert!(matches!(ended, EngineEvent::TurnEnded { stop_reason: Some(ref r), error: None, .. } if r == "end_turn"));
+    wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
+    // And the next prompt goes in as usual
+    eng.prompt(&s.id, "after").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    eng.close_session(&s.id).await.unwrap();
+}

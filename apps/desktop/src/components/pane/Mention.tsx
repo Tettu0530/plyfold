@@ -20,6 +20,13 @@ export function mentionAt(text: string, caret: number): { start: number; query: 
   return { start: caret - m[2].length - 1, query: m[2] };
 }
 
+/** The @token still being written at the caret: not one that names a path already picked (the caret back after a
+ * quoted path, for example), which is finished */
+export function activeMention(text: string, caret: number, picked?: readonly string[]): { start: number; query: string } | null {
+  const at = mentionAt(text, caret);
+  return at && picked?.includes(queryPath(at.query)) ? null : at;
+}
+
 // Quote paths with spaces or token delimiters. A doubled quote represents a literal quote.
 const mentionToken = (path: string) => (/[\s@"]/.test(path) ? `@"${path.replaceAll('"', '""')}"` : `@${path}`);
 
@@ -72,6 +79,8 @@ interface Options {
   /** Sessions that are already recipients: not offered again */
   exclude?: readonly string[];
   onPickSession?: (session: SessionRecord, address: string) => void;
+  /** Paths already picked (attached by their "@path"): a token naming one is finished, so nothing is offered for it */
+  picked?: readonly string[];
 }
 
 type MentionHit = { kind: "session"; session: SessionRecord; address: string } | { kind: "file"; file: FileHit };
@@ -123,7 +132,7 @@ export function placeRecipient(text: string, token: { start: number }, caret: nu
   return { text: head + inserted + rest, caret: Math.min(token.start + inserted.length, head.length + inserted.length + rest.length) };
 }
 
-export function useMention({ root, text, setText, textRef, onPick, sessions, recipientsEnd = 0, exclude, onPickSession }: Options) {
+export function useMention({ root, text, setText, textRef, onPick, sessions, recipientsEnd = 0, exclude, onPickSession, picked }: Options) {
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<FileSearchResult | null>(null);
   const [searchingKey, setSearchingKey] = useState<string | null>(null);
@@ -134,7 +143,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, rec
   // text or the caret changes: a click that moved the caret, or the next key typed, brings the list back
   const [hidden, setHidden] = useState(false);
   useEffect(() => setHidden(false), [text, caret]);
-  const token = useMemo(() => mentionAt(text, caret), [text, caret]);
+  const token = useMemo(() => activeMention(text, caret, picked), [text, caret, picked]);
   const tokenStart = token?.start ?? -1;
   const query = token?.query ?? "";
   const searchSessions = !!token && !!sessions?.length && !explicitPath(query);

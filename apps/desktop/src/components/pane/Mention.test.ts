@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hasMention, insertMention, mentionAt, placeRecipient, removeMention, resolveFileHits } from "./Mention";
+import { activeMention, hasMention, insertMention, mentionAt, placeRecipient, removeMention, resolveFileHits } from "./Mention";
 import { addressRange, recipientsRange } from "@/lib/sessionAddress";
 
 describe("mentions", () => {
@@ -48,6 +48,16 @@ describe("mentions", () => {
     expect(mentionAt("fix @comp now", 13)).toBeNull();
     // Japanese text before it still counts as a word boundary only with a space
     expect(mentionAt("これを @ma", 7)).toEqual({ start: 4, query: "ma" });
+    // A quoted path is looked up while it is typed
+    expect(mentionAt('see @"my do', 11)).toEqual({ start: 4, query: '"my do' });
+  });
+
+  it("offers nothing for a mention already picked, quoted or not", () => {
+    const text = 'see @"my doc.md"';
+    expect(activeMention(text, text.length, ["my doc.md"])).toBeNull();
+    expect(activeMention("see @src/a.ts", 13, ["src/a.ts"])).toBeNull();
+    // A path typed but not picked yet is still looked up (to attach it as typed)
+    expect(activeMention(text, text.length, [])).toEqual({ start: 4, query: '"my doc.md"' });
   });
 
   it("replaces the token with the path and moves the caret after it", () => {

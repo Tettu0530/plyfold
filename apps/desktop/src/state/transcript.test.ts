@@ -996,3 +996,31 @@ describe("waitingOnSubagents", () => {
     expect(waitingOnSubagents([user, sub("running"), user])).toBe(false);
   });
 });
+
+describe("autonomous turns", () => {
+  const spawned = { sessionUpdate: "async_task_spawned", asyncTaskId: "autonomous-turn-1", taskType: "turn", name: "Claude is working" };
+  const ended = { sessionUpdate: "async_task_state_update", asyncTaskId: "autonomous-turn-1", state: "completed" };
+  const text = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "woke up" } };
+
+  it("puts the transcript in a turn until the turn's task ends (live: the engine reports the end)", () => {
+    let t = applyUpdate(emptyTranscript(), spawned);
+    expect(t.inTurn).toBe(true);
+    expect(t.backgroundTasks).toEqual([]);
+    t = applyUpdate(applyUpdate(t, text), ended);
+    expect(t.autonomousTurn).toBeUndefined();
+    expect(endTurn(t, null, "end_turn", null).inTurn).toBe(false);
+  });
+
+  it("ends the turn from the log, which has no turn_ended", () => {
+    const frame = (id: number, update: object): EventRecord => ({
+      id,
+      session_id: "s",
+      ts: id,
+      kind: "frame_in",
+      payload: JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "a", update } }),
+    });
+    const t = fromHistory([frame(1, spawned), frame(2, text), frame(3, ended)]);
+    expect(t.inTurn).toBe(false);
+    expect(t.items.map((i) => i.kind)).toEqual(["agent", "stats"]);
+  });
+});

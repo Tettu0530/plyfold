@@ -168,6 +168,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   );
   // @-mentions search the repository the session will start in, and (for a conversation or coding session) the sessions
   // that can receive a message
+  const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
   const mention = useMention({
     root: draft?.repo ?? null,
     text,
@@ -181,6 +182,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
       att.addMention(h.abs, h.path);
     },
     onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
+    picked: pickedMentions,
   });
   useEffect(() => {
     att.syncMentions(range ? text.slice(range.end) : text);

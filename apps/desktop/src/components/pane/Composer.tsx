@@ -557,6 +557,7 @@ export function Composer({
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const steer = useStore((s) => s.settings.steer_while_working !== false) && !!info?.supports_steering;
   const textRef = useAutoGrow(text);
+  const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
   const mention = useMention({
     root,
     text: shellMode || sendingToSession ? "" : text,
@@ -570,6 +571,7 @@ export function Composer({
       att.addMention(h.abs, h.path);
     },
     onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
+    picked: pickedMentions,
   });
   // "/" at the start lists the agent's slash commands
   const cmds = useMemo(() => commands ?? info?.commands ?? EMPTY_COMMANDS, [commands, info?.commands]);

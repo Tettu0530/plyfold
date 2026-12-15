@@ -217,6 +217,20 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
         if text.contains("silent") {
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
+        // "autonomous": after this turn, start another one without a prompt, the way claude-agent-acp does when a
+        // background task wakes Claude Code (an async task of type "turn", then its end)
+        if text.contains("autonomous") {
+            let (st2, sid2) = (st.clone(), sid.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let task = "autonomous-turn-1";
+                st2.update(&sid2, json!({"sessionUpdate": "async_task_spawned", "asyncTaskId": task, "name": "Claude is working", "taskType": "turn", "description": "A background task finished", "showInTranscript": false}));
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                st2.update(&sid2, text_chunk("agent_message_chunk", "woke up on my own"));
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                st2.update(&sid2, json!({"sessionUpdate": "async_task_state_update", "asyncTaskId": task, "state": "completed"}));
+            });
+        }
         // "env NAME": answer with the value of an environment variable the agent was started with.
         // "limit": started with MOCK_LIMITED=1, pass on a rate limit error the way Claude Code does
         let reply = match text.strip_prefix("env ") {
