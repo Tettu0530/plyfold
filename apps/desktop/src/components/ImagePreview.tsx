@@ -78,7 +78,8 @@ export function usePreviewGroup(anchor: string, preview: Preview, el: () => HTML
 }
 
 function closeImagePreview() {
-  usePreview.setState({ current: null });
+  // Let go of the group too: its images are data URLs, megabytes each
+  usePreview.setState({ current: null, items: [], index: 0 });
 }
 
 // ---- thumbnails of images attached by path (dropped or picked) or sent earlier (read from the log): loaded once each

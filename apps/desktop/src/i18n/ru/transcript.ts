@@ -44,6 +44,7 @@ export const transcript: Record<keyof typeof source, string> = {
   noResult: "Ещё не было получено результата",
   tool: "Инструмент",
   newFile: "Новый файл",
+  diffTooLarge: "Это изменение слишком большое для показа здесь. Откройте его на панели Git.",
   openArtifact: "Открыть артефакт в панели",
   copyCode: "Копируем код:",
   image: "Изображение: {alt}",

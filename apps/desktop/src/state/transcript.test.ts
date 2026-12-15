@@ -6,6 +6,7 @@ import {
   applyUpdate,
   beginTurn,
   capOutput,
+  keptDiff,
   emptyTranscript,
   endTurn,
   fromHistory,
@@ -1022,5 +1023,14 @@ describe("autonomous turns", () => {
     const t = fromHistory([frame(1, spawned), frame(2, text), frame(3, ended)]);
     expect(t.inTurn).toBe(false);
     expect(t.items.map((i) => i.kind)).toEqual(["agent", "stats"]);
+  });
+});
+
+describe("keptDiff", () => {
+  it("keeps a small edit whole and only the counts of a large one", () => {
+    expect(keptDiff("a.ts", "x\n", "y\n")).toEqual({ path: "a.ts", oldText: "x\n", newText: "y\n" });
+    const big = "line\n".repeat(50_000);
+    const kept = keptDiff("big.txt", null, big);
+    expect(kept).toEqual({ path: "big.txt", oldText: null, newText: "", omitted: { added: 50_000, removed: 0, created: true } });
   });
 });
