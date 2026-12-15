@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { isDangerMode, modeLabel } from "./icons";
 
 describe("modeLabel", () => {
-  it("names Gemini CLI's and Antigravity's modes like the equivalent ones of the other agents", () => {
+  it("names Antigravity's modes like the equivalent ones of the other agents", () => {
     expect(modeLabel("yolo")).toBe(modeLabel("bypassPermissions"));
     expect(modeLabel("auto_edit")).toBe(modeLabel("acceptEdits"));
     expect(modeLabel("autoEdit")).toBe(modeLabel("acceptEdits"));

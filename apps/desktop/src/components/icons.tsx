@@ -1,7 +1,6 @@
 import claudeLogo from "@/assets/claude.svg";
 import codexLogo from "@/assets/codex.svg";
 import antigravityIcon from "@/assets/antigravity.svg?raw";
-import geminiLogo from "@/assets/gemini.svg";
 import opencodeLogo from "@/assets/opencode.svg";
 import {
   Check,
@@ -47,7 +46,6 @@ const BUNDLED_MASKS: Record<string, string> = { "antigravity-acp": antigravityIc
 const PROVIDER_LOGOS = new Map([
   ["claude", claudeLogo],
   ["codex", codexLogo],
-  ["gemini", geminiLogo],
   ["opencode", opencodeLogo],
 ]);
 
@@ -55,7 +53,6 @@ export const AGENT_NAMES: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
-  gemini: "Gemini CLI",
   "antigravity-acp": "Google Antigravity",
   // Look up in the current language at render time (resolving at load time would ignore language changes)
   get mock() {
@@ -192,7 +189,7 @@ const MODE_ICONS: Record<string, LucideIcon> = {
   bypassPermissions: ShieldOff,
   "workspace-write": PencilLine,
   "agent-full-access": ShieldOff,
-  // Gemini CLI and Antigravity
+  // Antigravity
   autoEdit: FilePen,
   auto_edit: FilePen,
   yolo: ShieldOff,
@@ -218,7 +215,7 @@ const MODE_LABELS: Record<string, MessageKey> = {
   "agent-full-access": "status.modeAgentFullAccess",
   // OpenCode
   build: "status.modeBuild",
-  // Gemini CLI and Antigravity: the same two as Claude Code's accept edits and bypass permissions
+  // Antigravity: the same two as Claude Code's accept edits and bypass permissions
   autoEdit: "status.modeAcceptEdits",
   auto_edit: "status.modeAcceptEdits",
   accept_edits: "status.modeAcceptEdits",

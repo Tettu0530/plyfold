@@ -375,7 +375,6 @@ pub fn builtin_agents() -> BTreeMap<String, AgentDef> {
         // A binary from the ACP Registry: the desktop app downloads it the first time it is needed and writes its path to
         // config.toml, which replaces this entry. Until then the name is looked up on PATH
         ("antigravity-acp".into(), AgentDef { name: Some("Google Antigravity".into()), ..a("agy_acp_server", &[], Some("GEMINI_HOME"), &["GEMINI_API_KEY"]) }),
-        ("gemini".into(), a("npx", &["-y", "@google/gemini-cli@0.73.0", "--experimental-acp"], None, &["GEMINI_API_KEY", "GOOGLE_API_KEY"])),
     ])
 }
 
@@ -1460,16 +1459,16 @@ env_keys = ["DATABASE_URL"]
     #[test]
     fn a_profile_can_replace_the_agents_command() {
         let cfg = Config::from_toml(
-            "[profiles.local]\nagent = \"gemini\"\ncommand = \"~/bin/gemini\"\n[profiles.other]\nagent = \"gemini\"\ncommand = \"gemini\"\nargs = [\"acp\"]\n",
+            "[profiles.local]\nagent = \"codex\"\ncommand = \"~/bin/codex-acp\"\n[profiles.other]\nagent = \"codex\"\ncommand = \"codex-acp\"\nargs = [\"acp\"]\n",
         )
         .unwrap();
         let s = crate::secrets::MemoryStore::default();
         let r = cfg.resolve("local", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap();
-        assert_eq!(r.spawn.command, dirs::home_dir().unwrap().join("bin/gemini").display().to_string());
-        assert_eq!(r.spawn.args, builtin_agents()["gemini"].args, "arguments stay the agent's own");
+        assert_eq!(r.spawn.command, dirs::home_dir().unwrap().join("bin/codex-acp").display().to_string());
+        assert_eq!(r.spawn.args, builtin_agents()["codex"].args, "arguments stay the agent's own");
         let r = cfg.resolve("other", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap();
-        assert_eq!((r.spawn.command.as_str(), r.spawn.args), ("gemini", vec!["acp".to_string()]));
-        assert_eq!(cfg.resolve("gemini", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap().spawn.command, "npx");
+        assert_eq!((r.spawn.command.as_str(), r.spawn.args), ("codex-acp", vec!["acp".to_string()]));
+        assert_eq!(cfg.resolve("codex", Path::new("/tmp/s"), Path::new("/tmp"), &s).unwrap().spawn.command, "npx");
     }
 
     #[test]
@@ -1477,7 +1476,7 @@ env_keys = ["DATABASE_URL"]
         let built_in = Config::from_toml("").unwrap();
         let a = &built_in.agents["antigravity-acp"];
         assert_eq!((a.command.as_str(), a.config_dir_env.as_deref(), a.registry_version.as_deref()), ("agy_acp_server", Some("GEMINI_HOME"), None));
-        assert!(built_in.agents.contains_key("gemini"), "Gemini CLI stays built in until Google ends it");
+        assert!(!built_in.agents.contains_key("gemini"), "Gemini CLI is not built in (Antigravity replaces it)");
         let downloaded = Config::from_toml("[agents.antigravity-acp]\ncommand = \"/x/agy\"\nregistry_version = \"1.5.2\"\n").unwrap();
         assert_eq!(downloaded.agents["antigravity-acp"].command, "/x/agy");
         assert_eq!(downloaded.agents["antigravity-acp"].config_dir_env.as_deref(), Some("GEMINI_HOME"));
