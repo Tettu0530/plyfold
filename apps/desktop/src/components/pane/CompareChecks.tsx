@@ -1,13 +1,14 @@
 // Verification commands in a comparison: pick or type commands, run them in every candidate's worktree, and show each
 // one's status, duration and output next to the usual numbers (a pass is evidence, not a verdict)
 import { useVisible } from "@/lib/visibility";
-import { Ban, Check, CircleAlert, Clock, ListChecks, Play, Square, X } from "lucide-react";
+import { Ban, Check, CircleAlert, Clock, Hourglass, ListChecks, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
-import { parseCommands } from "@/lib/checks";
+import { setCheckLimit } from "@/lib/checkSlots";
+import { parseCommands, ran, settled } from "@/lib/checks";
 import { seconds } from "@/lib/format";
 import type { CandidateEvidence, VerifyResult, RepoSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -25,16 +26,22 @@ export interface CompareChecks extends Verification {
   remove: (command: string) => void;
   run: () => void;
   stop: () => void;
+  /** Whether the next run goes one command at a time, for timings that compare */
+  serialNext: boolean;
+  setSerialNext: (serial: boolean) => void;
 }
 
 export function currentResults(evidence: CandidateEvidence | undefined): VerifyResult[] {
-  return evidence?.revision && evidence.checks?.revision === evidence.revision ? evidence.checks.results : [];
+  return evidence?.revision && evidence.checks?.revision === evidence.revision ? settled(evidence.checks.results) : [];
 }
 
 /** The repository's verification commands, which of them are picked, and the results of running them per session */
 export function useCompareChecks(group: string, repo: string | null, members: SessionView[], active: boolean): CompareChecks {
   const [settings, setSettings] = useState<RepoSettings | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [serialNext, setSerialNext] = useState(false);
+  const limit = useStore((s) => s.settings.max_parallel_checks ?? 2);
+  useEffect(() => setCheckLimit(limit), [limit]);
   const verification = useVerification(group);
   const [evidence, setEvidence] = useState<Record<string, CandidateEvidence>>({});
   const [refresh, setRefresh] = useState(0);
@@ -129,6 +136,7 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
       group,
       members.map((m) => m.record.id),
       commands.filter((c) => selected.has(c)),
+      serialNext,
     );
   const stop = () => stopVerification(group);
 
@@ -143,6 +151,8 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
     remove,
     run,
     stop,
+    serialNext,
+    setSerialNext,
   };
 }
 
@@ -231,6 +241,16 @@ export function ChecksBar({ checks, busy }: { checks: CompareChecks; busy: boole
           {t("compare.checksAdd")}
         </button>
       </form>
+      <label className="flex w-fit cursor-pointer items-center gap-2 text-xs" title={t("compare.checksSerialDetail")}>
+        <input
+          type="checkbox"
+          checked={checks.running ? checks.serial : checks.serialNext}
+          disabled={checks.running}
+          onChange={(e) => checks.setSerialNext(e.target.checked)}
+          className="size-3.5 shrink-0"
+        />
+        {t("compare.checksSerial")}
+      </label>
       <p className="m-0 text-xs leading-relaxed text-muted-foreground">{t("compare.checksHint")}</p>
     </div>
   );
@@ -242,12 +262,15 @@ const LABEL = {
   timeout: "compare.checkTimeout",
   interrupted: "compare.checkInterrupted",
   not_run: "compare.checkNotRun",
+  queued: "compare.checkQueued",
+  canceled: "compare.checkCanceled",
 } as const;
 
 function StatusMark({ status, className }: { status: VerifyResult["status"]; className?: string }) {
   if (status === "passed") return <Check className={cn("text-working", className)} aria-hidden />;
   if (status === "failed") return <CircleAlert className={cn("text-error", className)} aria-hidden />;
   if (status === "timeout") return <Clock className={cn("text-error", className)} aria-hidden />;
+  if (status === "queued") return <Hourglass className={cn("text-muted-foreground", className)} aria-hidden />;
   return <Ban className={cn("text-muted-foreground", className)} aria-hidden />;
 }
 
@@ -279,9 +302,9 @@ export function CheckResults({ results, current, historical = false }: { results
                 >
                   {t(LABEL[r.status])}
                 </span>
-                {r.status !== "not_run" && <span className="shrink-0 font-mono tabular text-muted-foreground">{seconds(r.duration_ms)}</span>}
+                {ran(r) && <span className="shrink-0 font-mono tabular text-muted-foreground">{seconds(r.duration_ms)}</span>}
               </summary>
-              {r.status !== "not_run" && (
+              {ran(r) && (
                 <div className="flex flex-col gap-1 px-1 pt-1 pb-1.5">
                   <span className="text-muted-foreground">
                     {r.exit_code !== null && t("compare.checkExit", { code: r.exit_code })} {r.truncated && t("compare.checkTruncated")}

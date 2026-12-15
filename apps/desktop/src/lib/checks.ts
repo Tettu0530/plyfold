@@ -16,6 +16,17 @@ export function tail(text: string, limit = KEEP_OUTPUT): { text: string; cut: bo
 /** A result for a command that never ran (its run was interrupted, or the session had nothing to run it in) */
 export const notRun = (command: string): VerifyResult => ({ command, status: "not_run", exit_code: null, duration_ms: 0, output: "", truncated: false });
 
+/** A result for a command waiting for its turn */
+export const queued = (command: string): VerifyResult => ({ ...notRun(command), status: "queued" });
+
+/** Results as they stand once no run is going: a command still waiting never started, so it was canceled */
+export function settled(results: VerifyResult[]): VerifyResult[] {
+  return results.some((r) => r.status === "queued") ? results.map((r) => (r.status === "queued" ? { ...r, status: "canceled" } : r)) : results;
+}
+
+/** Whether a command produced an outcome (it ran, even if it was stopped) */
+export const ran = (r: VerifyResult): boolean => r.status !== "not_run" && r.status !== "queued" && r.status !== "canceled";
+
 /** Whether every command that ran passed (nothing run is not a pass) */
 export function allPassed(results: VerifyResult[]): boolean {
   return results.length > 0 && results.every((r) => r.status === "passed");

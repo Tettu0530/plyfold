@@ -14,6 +14,7 @@ import { verdictChoice } from "@/lib/verdict";
 import { COMPARISON_HISTORY_PANE, compareGroupOf, isAsking, isListed, loadSession, useStore, type SessionView } from "@/state/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon, statusLabelKey } from "../icons";
+import { settled } from "@/lib/checks";
 import { CheckResults, ChecksBar, currentResults, useCompareChecks } from "./CompareChecks";
 import { ComparisonHistory, runName } from "./ComparisonHistory";
 import { CompareAction as Action } from "./CompareAction";
@@ -229,7 +230,7 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
           <Row
             key={v.record.id}
             active={active}
-            checks={checks.results[v.record.id] && checks.running ? checks.results[v.record.id] : (checks.evidence[v.record.id]?.checks?.results ?? [])}
+            checks={checks.results[v.record.id] && checks.running ? checks.results[v.record.id] : settled(checks.evidence[v.record.id]?.checks?.results ?? [])}
             evidence={checks.evidence[v.record.id]}
             verificationError={checks.errors[v.record.id]}
             verifying={checks.running}

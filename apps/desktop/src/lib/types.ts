@@ -277,6 +277,8 @@ export interface AppSettings {
   steer_while_working?: boolean;
   /** How many queued tasks may run at once */
   max_parallel?: number;
+  /** How many verification commands may run at once across comparisons */
+  max_parallel_checks?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */
   resume_after_limit?: boolean;
   /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */
@@ -586,7 +588,7 @@ export interface CandidateEvidence {
 
 export interface VerifyResult {
   command: string;
-  status: "passed" | "failed" | "timeout" | "interrupted" | "not_run";
+  status: "passed" | "failed" | "timeout" | "interrupted" | "not_run" | "queued" | "canceled";
   exit_code: number | null;
   duration_ms: number;
   /** The end of what it printed */

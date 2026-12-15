@@ -1152,7 +1152,7 @@ pub struct ComparisonRun {
 #[serde(default)]
 pub struct CheckRecord {
     pub command: String,
-    /// "passed", "failed", "timeout", "interrupted" or "not_run"
+    /// "passed", "failed", "timeout", "interrupted", "not_run", "queued" (waiting for a slot) or "canceled" (stopped before it started)
     pub status: String,
     pub exit_code: Option<i32>,
     pub duration_ms: i64,
