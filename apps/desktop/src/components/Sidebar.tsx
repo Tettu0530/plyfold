@@ -6,7 +6,19 @@ import { useShallow } from "zustand/react/shallow";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { COMPARISON_HISTORY_PANE, SIDEBAR_DEFAULT, SIDEBAR_MIN, useStore, openTabs, isAsking, isListedRecord, isTrashedRecord } from "@/state/store";
+import {
+  COMPARISON_HISTORY_PANE,
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MIN,
+  useStore,
+  openTabs,
+  isAsking,
+  isListedRecord,
+  isTrashedRecord,
+  isDelegatedUnder,
+  delegatedChildren,
+  isBusyStatus,
+} from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { SessionRecord } from "@/lib/types";
 import { Keys } from "./Keys";
@@ -52,7 +64,8 @@ export function Sidebar() {
   const sidebarSort = useStore((s) => s.settings.sidebar_sort ?? "recent");
   const groupOrder = useStore((s) => s.settings.sidebar_group_order);
   const { pinned, groups } = useMemo(() => {
-    const listed = Object.values(records).filter(isListedRecord);
+    // A delegated session is shown under the session that started it (its badge and side panel), not as a row
+    const listed = Object.values(records).filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records));
     return {
       pinned: pinnedOf(listed),
       groups: groupsOf(listed, sidebarSort, groupOrder),
@@ -305,6 +318,12 @@ function SubagentBadge({ parentId }: { parentId: string }) {
         const approval = sub.permissions.length > 0 || sub.info.state === "requires_action";
         if (approval) needsApproval = true;
         if (approval || sub.info.state === "running" || sub.info.state === "waiting") active++;
+      }
+      // Sessions this one's agent delegated to count like its subagents
+      for (const child of delegatedChildren(s.records, parentId)) {
+        count++;
+        if (child.status === "awaiting_permission") needsApproval = true;
+        if (isBusyStatus(child.status)) active++;
       }
       return { count, active, needsApproval };
     }),

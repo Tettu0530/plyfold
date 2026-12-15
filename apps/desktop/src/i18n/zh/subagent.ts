@@ -34,4 +34,7 @@ export const subagent: Record<keyof typeof source, string> = {
   empty: "等待子代理输出",
   missing: "找不到该子代理",
   count: "{count} 个子代理",
+  delegateStarting: "正在启动委托的会话",
+  delegateFailed: "无法委托",
+  openInTab: "在标签页中打开",
 };

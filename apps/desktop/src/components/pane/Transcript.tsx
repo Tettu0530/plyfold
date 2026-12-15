@@ -40,6 +40,7 @@ import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type
 import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
+import { DelegateCall, isDelegateCall } from "./DelegatedSession";
 import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
@@ -528,6 +529,8 @@ export type ToolGroup = {
   tools: { tool: ToolCall; itemIndex: number }[];
   /** Background tasks that finished while this run of calls was the latest thing in the turn */
   tasks: { task: BackgroundTaskResult; itemIndex: number }[];
+  /** A single delegate call (Plyfold's delegate tool), shown as the delegated session's card */
+  delegate?: boolean;
 };
 type NonToolBlock = Exclude<TranscriptItem, ToolCall> & { itemIndex: number };
 const blockCache = new WeakMap<TranscriptItem, NonToolBlock>();
@@ -537,7 +540,10 @@ export function groupTools(items: TranscriptItem[]): ((TranscriptItem & { itemIn
   let group: ToolGroup | undefined;
   for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
     const item = items[itemIndex];
-    if (item.kind === "tool") {
+    if (item.kind === "tool" && isDelegateCall(item)) {
+      group = undefined;
+      grouped.push({ kind: "tools", itemIndex, tools: [{ tool: item, itemIndex }], tasks: [], delegate: true });
+    } else if (item.kind === "tool") {
       if (!group) {
         group = { kind: "tools", itemIndex, tools: [], tasks: [] };
         grouped.push(group);
@@ -928,6 +934,7 @@ const Segment = memo(
               case "thought":
                 return <Thought key={b.itemIndex} text={b.text} />;
               case "tools":
+                if (b.delegate) return <DelegateCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;
                 return (
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     <ToolCalls

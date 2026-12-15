@@ -30,3 +30,21 @@ describe("groupTools background tasks", () => {
     expect(group.kind === "tools" && [group.tools.length, group.tasks.length]).toEqual([2, 1]);
   });
 });
+
+describe("groupTools delegate calls", () => {
+  const call = (id: string, toolName: string | null, title: string) => ({ kind: "tool", id, toolName, title }) as unknown as TranscriptItem;
+  it("gives a delegate call a block of its own, however the agent names the tool", () => {
+    const blocks = groupTools([
+      call("1", "Bash", "ls"),
+      call("2", "mcp__plyfold-mailbox__delegate", "delegate"),
+      call("3", null, "plyfold-mailbox.delegate"),
+      call("4", "mcp__plyfold-mailbox__list_profiles", "list_profiles"),
+    ]);
+    expect(blocks.map((b) => (b.kind === "tools" ? `${b.delegate ? "delegate" : "tools"}:${b.tools.length}` : b.kind))).toEqual([
+      "tools:1",
+      "delegate:1",
+      "delegate:1",
+      "tools:1",
+    ]);
+  });
+});

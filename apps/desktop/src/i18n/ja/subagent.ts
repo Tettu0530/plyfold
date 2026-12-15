@@ -32,4 +32,7 @@ export const subagent = {
   empty: "サブエージェントの出力を待っています",
   missing: "このサブエージェントは見つかりませんでした",
   count: "{count} 件のサブエージェント",
+  delegateStarting: "委任したセッションを起動しています",
+  delegateFailed: "委任できませんでした",
+  openInTab: "タブで開く",
 } satisfies Record<string, string>;

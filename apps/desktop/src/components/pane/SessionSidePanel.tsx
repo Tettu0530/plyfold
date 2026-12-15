@@ -8,13 +8,14 @@ import { useShallow } from "zustand/react/shallow";
 import { useT } from "@/i18n";
 import { canFork } from "@/lib/agents";
 import { cn } from "@/lib/utils";
-import { panelModeOf, subagentPaneOf, useIsGitFolder, useStore } from "@/state/store";
+import { delegatedChildren, delegatedPaneId, delegatedSessionOf, panelModeOf, subagentPaneOf, useIsGitFolder, useStore } from "@/state/store";
 import { ColumnResizer } from "./columnLayout";
 import { BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
 import { ReviewBody } from "./Review";
 import { SideChatBody } from "./SideChat";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { SubagentTranscriptView } from "./SubagentPane";
+import { DelegatedListRow, DelegatedSessionView } from "./DelegatedSession";
 import { isSubagentActive, SubagentStateBadge, SubagentStateIcon, subagentStateLabelKey } from "./subagentStatus";
 
 const LazySessionFilesPanel = lazy(() => import("./FilesPane").then((m) => ({ default: m.SessionFilesPanel })));
@@ -28,6 +29,8 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   const r = useStore((s) => s.records[mainId]);
   const hasSideChat = useStore((s) => !!s.sideChats[mainId]);
   const subagentIds = useStore((s) => s.subagentsByParent[mainId] ?? EMPTY_LIST);
+  // Sessions this one's agent delegated to share the subagent tab
+  const delegatedIds = useStore(useShallow((s) => delegatedChildren(s.records, mainId).map((r) => r.id)));
   const subagentSummary = useStore(
     useShallow((s) => {
       const list = s.subagentsByParent[mainId] ?? [];
@@ -46,6 +49,9 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
       return { count, needsApproval, running, firstId };
     }),
   );
+  const childCount = subagentSummary.count + delegatedIds.length;
+  // The only child, when there is just one: a subagent's id, or a delegated session's tab id
+  const onlyChild = childCount !== 1 ? null : (subagentSummary.firstId ?? delegatedPaneId(delegatedIds[0]));
   const alive = r?.status !== "closed" && r?.status !== "error";
   const { files, rows, plan, running: runningShells, done: donePlan } = useSessionToolsData(mainId, alive);
   const fileCount = files.length;
@@ -54,9 +60,12 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   const canSideChat = !!r?.acp_session_id && canFork(r.agent);
 
   const requestedSubId = panel?.tab === "subagent" ? panel.subagentId : null;
-  const requestedSubExists = useStore((s) => (requestedSubId ? !!s.subagents[subagentPaneOf(mainId, requestedSubId)] : false));
-  const activeSubId =
-    panel?.tab === "subagent" ? (requestedSubId && requestedSubExists ? requestedSubId : subagentSummary.count === 1 ? subagentSummary.firstId : null) : null;
+  const requestedSubExists = useStore((s) => {
+    if (!requestedSubId) return false;
+    const delegated = delegatedSessionOf(requestedSubId);
+    return delegated ? !!s.records[delegated] : !!s.subagents[subagentPaneOf(mainId, requestedSubId)];
+  });
+  const activeSubId = panel?.tab === "subagent" ? (requestedSubId && requestedSubExists ? requestedSubId : onlyChild) : null;
 
   const lastSubagentId = useRef<string | null>(null);
   useEffect(() => {
@@ -69,7 +78,7 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   if (panelMode === "legacy" || !panel || !r) return null;
 
   const isFullSubpanel = panelMode === "subpanel";
-  const showSubagentTab = subagentSummary.count > 0 || panel.tab === "subagent";
+  const showSubagentTab = childCount > 0 || panel.tab === "subagent";
   const showPlanTab = isFullSubpanel || panel.tab === "plan";
   const showShellsTab = isFullSubpanel || panel.tab === "shells";
   const showSideChatTab = canSideChat || hasSideChat || panel.tab === "sideChat";
@@ -77,15 +86,20 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
 
   const selectSubagentTab = () => {
     const prev = lastSubagentId.current;
-    const prevValid = prev && !!useStore.getState().subagents[subagentPaneOf(mainId, prev)];
-    const target = prevValid ? prev : subagentSummary.count === 1 ? subagentSummary.firstId : null;
+    const prevDelegated = delegatedSessionOf(prev);
+    const prevValid = prev && (prevDelegated ? !!useStore.getState().records[prevDelegated] : !!useStore.getState().subagents[subagentPaneOf(mainId, prev)]);
+    const target = prevValid ? prev : onlyChild;
     openSidePanel(mainId, { tab: "subagent", subagentId: target });
   };
 
   const canPopOut = !isFullSubpanel && (panel.tab === "files" || (panel.tab === "subagent" && activeSubId !== null));
   const handlePopOut = () => {
     if (panel.tab === "files") popOutFiles(mainId);
-    else if (panel.tab === "subagent" && activeSubId) popOutSubagent(mainId, activeSubId);
+    else if (panel.tab === "subagent" && activeSubId) {
+      const delegated = delegatedSessionOf(activeSubId);
+      if (delegated) void useStore.getState().openInPane(delegated);
+      else popOutSubagent(mainId, activeSubId);
+    }
   };
 
   const tabClass = (active: boolean) =>
@@ -219,7 +233,7 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
           </button>
         </div>
 
-        {panel.tab === "subagent" && <SubagentPanelTab mainId={mainId} activeSubId={activeSubId} subagentIds={subagentIds} />}
+        {panel.tab === "subagent" && <SubagentPanelTab mainId={mainId} activeSubId={activeSubId} subagentIds={subagentIds} delegatedIds={delegatedIds} />}
         {panel.tab === "files" && (
           <Suspense fallback={null}>
             <LazySessionFilesPanel sessionId={mainId} />
@@ -242,11 +256,24 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   );
 }
 
-function SubagentPanelTab({ mainId, activeSubId, subagentIds }: { mainId: string; activeSubId: string | null; subagentIds: string[] }) {
+function SubagentPanelTab({
+  mainId,
+  activeSubId,
+  subagentIds,
+  delegatedIds,
+}: {
+  mainId: string;
+  activeSubId: string | null;
+  subagentIds: string[];
+  delegatedIds: string[];
+}) {
   const t = useT();
+  const delegated = delegatedSessionOf(activeSubId);
   const activePaneId = activeSubId ? subagentPaneOf(mainId, activeSubId) : null;
   const activeSub = useStore((s) => (activePaneId ? s.subagents[activePaneId] : undefined));
   const { openSidePanel, cancelSubagent } = useStore.getState();
+
+  if (delegated) return <DelegatedSessionView mainId={mainId} sessionId={delegated} showBack={subagentIds.length + delegatedIds.length > 1} />;
 
   if (activeSub && activeSubId) {
     const { info } = activeSub;
@@ -258,7 +285,7 @@ function SubagentPanelTab({ mainId, activeSubId, subagentIds }: { mainId: string
       <div className="flex min-h-0 grow flex-col">
         <div className="flex shrink-0 flex-col gap-1 border-b px-2 py-1.5">
           <div className="flex min-w-0 items-center gap-1.5 text-xs">
-            {subagentIds.length > 1 && (
+            {subagentIds.length + delegatedIds.length > 1 && (
               <button
                 type="button"
                 aria-label={t("side.backToList")}
@@ -294,7 +321,7 @@ function SubagentPanelTab({ mainId, activeSubId, subagentIds }: { mainId: string
     );
   }
 
-  if (subagentIds.length === 0) {
+  if (subagentIds.length === 0 && delegatedIds.length === 0) {
     return <p className="p-4 text-xs text-muted-foreground">{t("subagent.missing")}</p>;
   }
 
@@ -302,6 +329,9 @@ function SubagentPanelTab({ mainId, activeSubId, subagentIds }: { mainId: string
     <div className="flex min-h-0 grow flex-col gap-0.5 overflow-y-auto p-1.5">
       {subagentIds.map((paneId) => (
         <SubagentPanelListRow key={paneId} mainId={mainId} paneId={paneId} />
+      ))}
+      {delegatedIds.map((id) => (
+        <DelegatedListRow key={id} mainId={mainId} sessionId={id} />
       ))}
     </div>
   );

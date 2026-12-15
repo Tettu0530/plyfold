@@ -34,4 +34,7 @@ export const subagent: Record<keyof typeof source, string> = {
   empty: "서브에이전트의 출력을 기다리는 중",
   missing: "이 서브에이전트를 찾을 수 없습니다",
   count: "서브에이전트 {count}개",
+  delegateStarting: "위임한 세션을 시작하는 중",
+  delegateFailed: "위임하지 못했습니다",
+  openInTab: "탭으로 열기",
 };

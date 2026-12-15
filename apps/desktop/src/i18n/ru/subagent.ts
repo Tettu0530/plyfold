@@ -34,4 +34,7 @@ export const subagent: Record<keyof typeof source, string> = {
   empty: "Ожидается вывод субагента",
   missing: "Этот субагент больше недоступен",
   count: "Субагентов: {count}",
+  delegateStarting: "Запуск делегированной сессии",
+  delegateFailed: "Не удалось делегировать",
+  openInTab: "Открыть во вкладке",
 };
