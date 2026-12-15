@@ -385,7 +385,7 @@ export function WorkflowCard({
         )}
       </div>
 
-      {pending && (
+      {pending && full && (
         <div className="flex flex-col gap-2 border-t px-2.5 py-2">
           <p className="m-0 text-muted-foreground">{t("subagent.wfAsk")}</p>
           <span className="font-mono text-muted-foreground tabular">{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
@@ -414,7 +414,7 @@ export function WorkflowCard({
           </div>
         </div>
       )}
-      {pending && (
+      {pending && full && (
         <Fold label={t("subagent.wfScript")} defaultOpen>
           <Code text={script || "—"} />
         </Fold>

@@ -20,6 +20,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- ⌘ and a number past the last tab selects the last tab.
 - The sending session's name in a received message's header stays on one line and is cut short, instead of wrapping one character per line beside a long preview.
 
 ## [0.19.0] - 2026-12-15

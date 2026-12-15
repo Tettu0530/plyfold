@@ -54,6 +54,7 @@ export const subagent: Record<keyof typeof source, string> = {
   wfStatusStopped: "Остановлено",
   wfStatusDenied: "Отклонено",
   wfAsk: "Plyfold выполняет скрипт, написанный агентом, и запускает сеансы параллельно. Скрипт не имеет доступа к файлам и сети.",
+  wfAskTitle: "Разрешить запуск Superweave «{title}»?",
   wfShowDetails: "Открыть на боковой панели",
   wfAll: "Все запуски Superweave",
   wfNone: "В этом сеансе нет запусков Superweave.",

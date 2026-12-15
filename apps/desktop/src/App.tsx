@@ -51,7 +51,9 @@ function useShortcuts() {
         if (active) s.closeTab(slot, active);
         return;
       }
-      const id = tabsAt(s, slot)[index - 1];
+      // Past the last tab, the last one (as in browsers)
+      const tabs = tabsAt(s, slot);
+      const id = tabs[Math.min(index, tabs.length) - 1];
       if (id !== undefined) {
         s.selectTab(id, slot);
         document.getElementById(tabDomId(id))?.focus({ preventScroll: true });

@@ -26,6 +26,7 @@ import { withChoices } from "@/state/infoCache";
 import { Keys } from "../Keys";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
+import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
 import { Transcript } from "./Transcript";
 import { PaneMenu } from "./PaneMenu";
@@ -235,6 +236,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
                 />
               );
             })}
+            {view.permissions.length === 0 && <WorkflowApproval sessionId={id} />}
             <QuestionForms session={id} forms={view.forms} />
           </div>
 

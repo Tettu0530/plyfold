@@ -54,6 +54,7 @@ export const subagent: Record<keyof typeof source, string> = {
   wfStatusStopped: "Detenido",
   wfStatusDenied: "Denegado",
   wfAsk: "Plyfold ejecuta el script que escribió el agente e inicia sesiones en paralelo. El script no puede tocar archivos ni la red.",
+  wfAskTitle: "¿Permitir la ejecución de Superweave «{title}»?",
   wfShowDetails: "Abrir en el panel lateral",
   wfAll: "Todas las ejecuciones de Superweave",
   wfNone: "Esta sesión no tiene ejecuciones de Superweave.",
