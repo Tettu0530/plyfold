@@ -1,8 +1,6 @@
 // A tool call in the transcript. Click the row to reveal the command and its result (progressive disclosure)
 import {
   Activity,
-  ArrowUpRight,
-  Bot,
   Check,
   ChevronRight,
   CircleX,
@@ -15,7 +13,6 @@ import {
   Radio,
   Search,
   SkipForward,
-  Square,
   SquareTerminal,
   Wrench,
   type LucideIcon,
@@ -45,7 +42,8 @@ import { Unified } from "../PatchLines";
 import { Spinner, taskOutcomePresentation } from "../icons";
 import { fetchedUrl, isWebSearch, parseSearchHits, type SearchHit } from "@/lib/web";
 import { Markdown, openLink } from "./Markdown";
-import { isSubagentActive, SubagentStateBadge } from "./subagentStatus";
+import { isSubagentActive } from "./subagentStatus";
+import { ChildCard } from "./ChildCard";
 import { useNow } from "./useNow";
 
 const TOOL_ICONS: Record<string, typeof FileText> = {
@@ -552,52 +550,26 @@ export const SubagentCall = memo(function SubagentCall({
   const waitingLine = waitingTask ? t("subagent.waitingDetail", { task: waitingTask.description || waitingTask.name || waitingTask.id }) : null;
   const subtitle = waitingLine ?? (description && description !== title ? description : null);
   const canOpen = !!sessionId;
+  // A subagent runs as its parent's agent: the chip shows that agent's logo with the model
+  const parentAgent = useStore((s) => (sessionId ? s.records[sessionId]?.agent : undefined));
+  const stopLabel = t("subagent.stopLabel", { title });
 
   return (
-    <div data-find-item={itemIndex} className={TOOL_FRAME}>
-      <div className="flex min-w-0 items-center">
-        <button
-          type="button"
-          disabled={!canOpen}
-          onClick={() => sessionId && useStore.getState().openSubagent(sessionId, item.subagentId)}
-          title={canOpen ? t("subagent.openPane", { title }) : title}
-          aria-label={canOpen ? t("subagent.openPane", { title }) : title}
-          className="flex min-w-0 grow items-center gap-2 px-2.5 py-2 text-left hover:bg-accent disabled:cursor-default disabled:hover:bg-transparent"
-        >
-          <Bot className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <div className="flex min-w-0 grow flex-col gap-0.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                {query ? <Marked text={title} query={query} active={active} /> : title}
-              </span>
-              {model && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{model}</span>}
-            </div>
-            {subtitle && (
-              <span className={cn("truncate text-xs", waitingLine ? "text-working" : "text-muted-foreground")}>
-                {query && !waitingLine ? <Marked text={subtitle} query={query} active={active} /> : subtitle}
-              </span>
-            )}
-          </div>
-          <span className="flex shrink-0 items-center gap-1.5">
-            <SubagentStateBadge state={state} stopReason={stopReason} hasPermission={hasPermission} handedBack={handedBack} />
-            {time && <span className="font-mono text-xs text-muted-foreground tabular">{time}</span>}
-            {canOpen && <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden />}
-          </span>
-        </button>
-        {canOpen && canCancel && running && (
-          <button
-            type="button"
-            aria-label={t("subagent.stopLabel", { title })}
-            title={t("subagent.stopLabel", { title })}
-            onClick={() => void useStore.getState().cancelSubagent(sessionId, item.subagentId)}
-            className="mr-1.5 flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-error hover:bg-accent"
-          >
-            <Square className="size-2.5 fill-current" aria-hidden />
-            {t("subagent.stop")}
-          </button>
-        )}
-      </div>
-    </div>
+    <ChildCard
+      itemIndex={itemIndex}
+      title={title}
+      titleNode={query ? <Marked text={title} query={query} active={active} /> : undefined}
+      chip={{ agent: parentAgent, text: model ?? null }}
+      subtitle={subtitle}
+      subtitleNode={query && !waitingLine && subtitle ? <Marked text={subtitle} query={query} active={active} /> : undefined}
+      subtitleActive={!!waitingLine}
+      state={{ state, stopReason, hasPermission, handedBack }}
+      time={time}
+      openLabel={t("subagent.openPane", { title })}
+      onOpen={canOpen ? () => sessionId && useStore.getState().openSubagent(sessionId, item.subagentId) : undefined}
+      stopLabel={stopLabel}
+      onStop={canOpen && canCancel && running ? () => void useStore.getState().cancelSubagent(sessionId, item.subagentId) : undefined}
+    />
   );
 });
 

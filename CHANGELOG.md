@@ -7,12 +7,14 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Delegation: an agent can hand a task to another profile, including another agent (Claude Code to Codex, for example), with the new `delegate` and `list_profiles` tools of the plyfold-mailbox MCP server. The task runs as an ordinary Plyfold session in its own worktree, remembered as the asking session's child. The tool waits up to 40 seconds by default and returns the session's final answer, branch and change counts; a longer task sends its answer to the asking session as a message when it ends. A delegated session cannot delegate further, and one session can have eight working at once.
+- A delegated session shows under the session that started it, with the same card, list row and side-panel header as a subagent (the chip shows its profile and model; a finished turn reads Done). It is counted on that session's sidebar row instead of taking a row of its own, and its side panel has a composer for follow-ups.
 
 ### Changed
 
-### Changed
-
-- Update the built-in agent adapters: Claude Code to claude-agent-acp 0.117.1 (Claude Agent SDK 0.3.341), Codex to codex-acp 2.15.0, and Gemini CLI to 0.73.0.
+- Update the built-in agent adapters: Claude Code to claude-agent-acp 0.117.1 (Claude Agent SDK 0.3.341), and Codex to codex-acp 2.15.0.
+- Side chats and reviewers on Claude Code no longer run in plan mode. They run in Claude Code's default mode, and the session is opened without the edit tools (Edit, Write, MultiEdit, NotebookEdit), so the agent answers questions instead of planning or asking to leave plan mode. Commands still need permission, and Plyfold still declines workspace edits in a side chat. Codex keeps its read-only sandbox.
+- A run of tool calls that is still running shows its summary with the same shimmer as the working indicator; it turns gray when the run is done.
+- A session that is only waiting for its subagents shows that as rest, not work. The sidebar and the tab show a still clock and "Waiting for subagents" instead of the spinner, and the transcript's indicator stops shimmering. The turn stays open, so Stop and queued messages work as before. It shows as working again once the main agent runs a tool or writes.
 
 ### Removed
 

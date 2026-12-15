@@ -1,21 +1,23 @@
 // Unified right-hand companion subpanel inside a session pane:
 // consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
 
-import { ArrowLeft, ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, ScanSearch, Square, SquareTerminal, X } from "lucide-react";
+import { ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, ScanSearch, SquareTerminal, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
 import { canFork } from "@/lib/agents";
 import { cn } from "@/lib/utils";
-import { panelModeOf, subagentPaneOf, useIsGitFolder, useStore } from "@/state/store";
+import { CHILD_LIST, delegatedChildren, delegatedPaneId, delegatedSessionOf, panelModeOf, subagentPaneOf, useIsGitFolder, useStore } from "@/state/store";
 import { ColumnResizer } from "./columnLayout";
 import { BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
 import { ReviewBody } from "./Review";
 import { SideChatBody } from "./SideChat";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { SubagentTranscriptView } from "./SubagentPane";
-import { isSubagentActive, SubagentStateBadge, SubagentStateIcon, subagentStateLabelKey } from "./subagentStatus";
+import { DelegatedListRow, DelegatedSessionView } from "./DelegatedSession";
+import { ChildHeader, ChildRow } from "./ChildCard";
+import { isSubagentActive } from "./subagentStatus";
 
 const LazySessionFilesPanel = lazy(() => import("./FilesPane").then((m) => ({ default: m.SessionFilesPanel })));
 
@@ -28,6 +30,8 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   const r = useStore((s) => s.records[mainId]);
   const hasSideChat = useStore((s) => !!s.sideChats[mainId]);
   const subagentIds = useStore((s) => s.subagentsByParent[mainId] ?? EMPTY_LIST);
+  // Sessions this one's agent delegated to share the subagent tab
+  const delegatedIds = useStore(useShallow((s) => delegatedChildren(s.records, mainId).map((r) => r.id)));
   const subagentSummary = useStore(
     useShallow((s) => {
       const list = s.subagentsByParent[mainId] ?? [];
@@ -46,6 +50,9 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
       return { count, needsApproval, running, firstId };
     }),
   );
+  const childCount = subagentSummary.count + delegatedIds.length;
+  // The only child, when there is just one: a subagent's id, or a delegated session's tab id
+  const onlyChild = childCount !== 1 ? null : (subagentSummary.firstId ?? delegatedPaneId(delegatedIds[0]));
   const alive = r?.status !== "closed" && r?.status !== "error";
   const { files, rows, plan, running: runningShells, done: donePlan } = useSessionToolsData(mainId, alive);
   const fileCount = files.length;
@@ -54,9 +61,13 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   const canSideChat = !!r?.acp_session_id && canFork(r.agent);
 
   const requestedSubId = panel?.tab === "subagent" ? panel.subagentId : null;
-  const requestedSubExists = useStore((s) => (requestedSubId ? !!s.subagents[subagentPaneOf(mainId, requestedSubId)] : false));
+  const requestedSubExists = useStore((s) => {
+    if (!requestedSubId) return false;
+    const delegated = delegatedSessionOf(requestedSubId);
+    return delegated ? !!s.records[delegated] : !!s.subagents[subagentPaneOf(mainId, requestedSubId)];
+  });
   const activeSubId =
-    panel?.tab === "subagent" ? (requestedSubId && requestedSubExists ? requestedSubId : subagentSummary.count === 1 ? subagentSummary.firstId : null) : null;
+    panel?.tab === "subagent" ? (requestedSubId === CHILD_LIST ? null : requestedSubId && requestedSubExists ? requestedSubId : onlyChild) : null;
 
   const lastSubagentId = useRef<string | null>(null);
   useEffect(() => {
@@ -69,7 +80,7 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   if (panelMode === "legacy" || !panel || !r) return null;
 
   const isFullSubpanel = panelMode === "subpanel";
-  const showSubagentTab = subagentSummary.count > 0 || panel.tab === "subagent";
+  const showSubagentTab = childCount > 0 || panel.tab === "subagent";
   const showPlanTab = isFullSubpanel || panel.tab === "plan";
   const showShellsTab = isFullSubpanel || panel.tab === "shells";
   const showSideChatTab = canSideChat || hasSideChat || panel.tab === "sideChat";
@@ -77,15 +88,20 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
 
   const selectSubagentTab = () => {
     const prev = lastSubagentId.current;
-    const prevValid = prev && !!useStore.getState().subagents[subagentPaneOf(mainId, prev)];
-    const target = prevValid ? prev : subagentSummary.count === 1 ? subagentSummary.firstId : null;
+    const prevDelegated = delegatedSessionOf(prev);
+    const prevValid = prev && (prevDelegated ? !!useStore.getState().records[prevDelegated] : !!useStore.getState().subagents[subagentPaneOf(mainId, prev)]);
+    const target = prevValid ? prev : onlyChild;
     openSidePanel(mainId, { tab: "subagent", subagentId: target });
   };
 
   const canPopOut = !isFullSubpanel && (panel.tab === "files" || (panel.tab === "subagent" && activeSubId !== null));
   const handlePopOut = () => {
     if (panel.tab === "files") popOutFiles(mainId);
-    else if (panel.tab === "subagent" && activeSubId) popOutSubagent(mainId, activeSubId);
+    else if (panel.tab === "subagent" && activeSubId) {
+      const delegated = delegatedSessionOf(activeSubId);
+      if (delegated) void useStore.getState().openInPane(delegated);
+      else popOutSubagent(mainId, activeSubId);
+    }
   };
 
   const tabClass = (active: boolean) =>
@@ -219,7 +235,7 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
           </button>
         </div>
 
-        {panel.tab === "subagent" && <SubagentPanelTab mainId={mainId} activeSubId={activeSubId} subagentIds={subagentIds} />}
+        {panel.tab === "subagent" && <SubagentPanelTab mainId={mainId} activeSubId={activeSubId} subagentIds={subagentIds} delegatedIds={delegatedIds} />}
         {panel.tab === "files" && (
           <Suspense fallback={null}>
             <LazySessionFilesPanel sessionId={mainId} />
@@ -242,11 +258,25 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   );
 }
 
-function SubagentPanelTab({ mainId, activeSubId, subagentIds }: { mainId: string; activeSubId: string | null; subagentIds: string[] }) {
+function SubagentPanelTab({
+  mainId,
+  activeSubId,
+  subagentIds,
+  delegatedIds,
+}: {
+  mainId: string;
+  activeSubId: string | null;
+  subagentIds: string[];
+  delegatedIds: string[];
+}) {
   const t = useT();
+  const delegated = delegatedSessionOf(activeSubId);
   const activePaneId = activeSubId ? subagentPaneOf(mainId, activeSubId) : null;
   const activeSub = useStore((s) => (activePaneId ? s.subagents[activePaneId] : undefined));
+  const parentAgent = useStore((s) => s.records[mainId]?.agent);
   const { openSidePanel, cancelSubagent } = useStore.getState();
+
+  if (delegated) return <DelegatedSessionView mainId={mainId} sessionId={delegated} />;
 
   if (activeSub && activeSubId) {
     const { info } = activeSub;
@@ -256,45 +286,21 @@ function SubagentPanelTab({ mainId, activeSubId, subagentIds }: { mainId: string
     const showDescription = !!info.description && info.description !== info.title;
     return (
       <div className="flex min-h-0 grow flex-col">
-        <div className="flex shrink-0 flex-col gap-1 border-b px-2 py-1.5">
-          <div className="flex min-w-0 items-center gap-1.5 text-xs">
-            {subagentIds.length > 1 && (
-              <button
-                type="button"
-                aria-label={t("side.backToList")}
-                title={t("side.backToList")}
-                onClick={() => openSidePanel(mainId, { tab: "subagent", subagentId: null })}
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <ArrowLeft className="size-3.5" aria-hidden />
-              </button>
-            )}
-            <span className="min-w-0 truncate font-medium text-foreground" title={title}>
-              {title}
-            </span>
-            {info.model && <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">{info.model}</span>}
-            <span className="grow" />
-            <SubagentStateBadge state={info.state} stopReason={info.stop_reason} hasPermission={hasPermission} handedBack={info.handed_back} />
-            {info.can_cancel && active && (
-              <button
-                type="button"
-                aria-label={t("subagent.stopLabel", { title })}
-                title={t("subagent.stopLabel", { title })}
-                onClick={() => void cancelSubagent(mainId, activeSubId)}
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-error hover:bg-accent"
-              >
-                <Square className="size-2.5 fill-current" aria-hidden />
-              </button>
-            )}
-          </div>
-          {showDescription && <p className="m-0 line-clamp-2 px-1 text-xs text-muted-foreground">{info.description}</p>}
-        </div>
+        <ChildHeader
+          title={title}
+          chip={{ agent: parentAgent, text: info.model }}
+          subtitle={showDescription ? info.description : null}
+          state={{ state: info.state, stopReason: info.stop_reason, hasPermission, handedBack: !!info.handed_back }}
+          onBack={() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST })}
+          stopLabel={t("subagent.stopLabel", { title })}
+          onStop={info.can_cancel && active ? () => void cancelSubagent(mainId, activeSubId) : undefined}
+        />
         <SubagentTranscriptView parentId={mainId} subagentId={activeSubId} compact />
       </div>
     );
   }
 
-  if (subagentIds.length === 0) {
+  if (subagentIds.length === 0 && delegatedIds.length === 0) {
     return <p className="p-4 text-xs text-muted-foreground">{t("subagent.missing")}</p>;
   }
 
@@ -302,6 +308,9 @@ function SubagentPanelTab({ mainId, activeSubId, subagentIds }: { mainId: string
     <div className="flex min-h-0 grow flex-col gap-0.5 overflow-y-auto p-1.5">
       {subagentIds.map((paneId) => (
         <SubagentPanelListRow key={paneId} mainId={mainId} paneId={paneId} />
+      ))}
+      {delegatedIds.map((id) => (
+        <DelegatedListRow key={id} mainId={mainId} sessionId={id} />
       ))}
     </div>
   );
@@ -311,34 +320,18 @@ function SubagentPanelListRow({ mainId, paneId }: { mainId: string; paneId: stri
   const t = useT();
   const info = useStore((s) => s.subagents[paneId]?.info);
   const hasPermission = useStore((s) => (s.subagents[paneId]?.permissions.length ?? 0) > 0);
+  const parentAgent = useStore((s) => s.records[mainId]?.agent);
   if (!info) return null;
   const title = info.title || t("subagent.defaultTitle");
   const active = isSubagentActive(info.state);
   return (
-    <div className="flex min-w-0 items-center gap-1 rounded-md hover:bg-accent">
-      <button
-        type="button"
-        onClick={() => useStore.getState().openSidePanel(mainId, { tab: "subagent", subagentId: info.id })}
-        className="flex min-w-0 grow items-center gap-2 px-2 py-1.5 text-left text-xs"
-      >
-        <SubagentStateIcon state={info.state} stopReason={info.stop_reason} hasPermission={hasPermission} handedBack={info.handed_back} className="size-3.5" />
-        <span className="min-w-0 grow truncate text-foreground">{title}</span>
-        {info.model && <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">{info.model}</span>}
-        <span className="shrink-0 text-[11px] text-muted-foreground">
-          {t(subagentStateLabelKey(info.state, info.stop_reason, hasPermission, info.handed_back))}
-        </span>
-      </button>
-      {info.can_cancel && active && (
-        <button
-          type="button"
-          aria-label={t("subagent.stopLabel", { title })}
-          title={t("subagent.stopLabel", { title })}
-          onClick={() => void useStore.getState().cancelSubagent(mainId, info.id)}
-          className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-error hover:bg-background/60"
-        >
-          <Square className="size-2.5 fill-current" aria-hidden />
-        </button>
-      )}
-    </div>
+    <ChildRow
+      title={title}
+      chip={{ agent: parentAgent, text: info.model }}
+      state={{ state: info.state, stopReason: info.stop_reason, hasPermission, handedBack: !!info.handed_back }}
+      onOpen={() => useStore.getState().openSidePanel(mainId, { tab: "subagent", subagentId: info.id })}
+      stopLabel={t("subagent.stopLabel", { title })}
+      onStop={info.can_cancel && active ? () => void useStore.getState().cancelSubagent(mainId, info.id) : undefined}
+    />
   );
 }
