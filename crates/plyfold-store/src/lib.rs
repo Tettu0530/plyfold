@@ -212,12 +212,65 @@ pub struct WorkflowRecord {
     pub phase: Option<String>,
     /// `plyfold.log` lines, the latest kept
     pub log: Vec<String>,
-    /// Sessions it started, in order
-    pub sessions: Vec<String>,
+    /// The sessions it started, in order, with what each was asked
+    pub agents: Vec<WorkflowAgent>,
     pub result: Option<serde_json::Value>,
     pub error: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
+}
+
+/// One `plyfold.agent` call of a workflow
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct WorkflowAgent {
+    /// The session it started; `pending:<token>` while it waits for a free place
+    pub session: String,
+    /// The workflow's phase when it was called
+    #[serde(default)]
+    pub phase: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    /// What the program asked it (the first prompt)
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub profile: String,
+    /// Model and effort the program asked for, if any
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// When its session started, and when its latest turn ended
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    #[serde(default)]
+    pub finished_at: Option<i64>,
+}
+
+impl WorkflowAgent {
+    pub fn queued(&self) -> bool {
+        self.session.starts_with("pending:")
+    }
+}
+
+/// What a session did with its tools: calls by kind, and the files it read and changed
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ToolActivity {
+    pub tools: std::collections::BTreeMap<String, u32>,
+    pub read: u32,
+    pub written: u32,
+}
+
+/// Agents as saved; rows from before agents carried details saved bare session ids
+fn parse_agents(text: &str) -> Vec<WorkflowAgent> {
+    let Ok(values) = serde_json::from_str::<Vec<serde_json::Value>>(text) else { return Vec::new() };
+    values
+        .into_iter()
+        .filter_map(|v| match v {
+            serde_json::Value::String(session) => Some(WorkflowAgent { session, ..Default::default() }),
+            v => serde_json::from_value(v).ok(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -595,7 +648,7 @@ fn workflow_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRecord> {
         status: WorkflowStatus::parse(&json(7)?),
         phase: r.get(8)?,
         log: serde_json::from_str(&json(9)?).unwrap_or_default(),
-        sessions: serde_json::from_str(&json(10)?).unwrap_or_default(),
+        agents: parse_agents(&json(10)?),
         result: r.get::<_, Option<String>>(11)?.and_then(|s| serde_json::from_str(&s).ok()),
         error: r.get(12)?,
         created_at: r.get(13)?,
@@ -1215,7 +1268,7 @@ impl Store {
             w.status.as_str(),
             w.phase,
             serde_json::to_string(&w.log).unwrap_or_default(),
-            serde_json::to_string(&w.sessions).unwrap_or_default(),
+            serde_json::to_string(&w.agents).unwrap_or_default(),
             w.result.as_ref().map(|r| r.to_string()),
             w.error,
             w.created_at,
@@ -1234,7 +1287,7 @@ impl Store {
                 w.status.as_str(),
                 w.phase,
                 serde_json::to_string(&w.log).unwrap_or_default(),
-                serde_json::to_string(&w.sessions).unwrap_or_default(),
+                serde_json::to_string(&w.agents).unwrap_or_default(),
                 w.result.as_ref().map(|r| r.to_string()),
                 w.error,
                 w.finished_at
@@ -1251,6 +1304,52 @@ impl Store {
             .query_row([id], workflow_row)
             .optional()?
             .ok_or_else(|| StoreError::NotFound(id.to_string()))
+    }
+
+    /// What a session did with its tools, from the tool calls its agent reported
+    pub fn tool_activity(&self, session_id: &str) -> Result<ToolActivity, StoreError> {
+        use std::collections::{BTreeMap, BTreeSet, HashMap};
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT payload FROM events WHERE session_id = ?1 AND kind = 'frame_in' AND payload LIKE '%\"sessionUpdate\":\"tool_call%' ORDER BY id",
+        )?;
+        // Each call's kind (a later update may name it) and the files it touched
+        let mut kinds: HashMap<String, String> = HashMap::new();
+        let mut order: Vec<String> = Vec::new();
+        let mut paths: HashMap<String, BTreeSet<String>> = HashMap::new();
+        let rows = stmt.query_map([session_id], |r| r.get::<_, String>(0))?;
+        for payload in rows {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload?) else { continue };
+            let update = &value["params"]["update"];
+            let Some(id) = update["toolCallId"].as_str() else { continue };
+            if !kinds.contains_key(id) {
+                if update["sessionUpdate"] != "tool_call" {
+                    continue;
+                }
+                order.push(id.to_string());
+                kinds.insert(id.to_string(), "other".into());
+            }
+            if let Some(kind) = update["kind"].as_str() {
+                kinds.insert(id.to_string(), kind.to_string());
+            }
+            if let Some(locations) = update["locations"].as_array() {
+                let set = paths.entry(id.to_string()).or_default();
+                set.extend(locations.iter().filter_map(|l| l["path"].as_str().map(str::to_string)));
+            }
+        }
+        let mut tools: BTreeMap<String, u32> = BTreeMap::new();
+        let (mut read, mut written) = (BTreeSet::new(), BTreeSet::new());
+        for id in &order {
+            let kind = kinds[id].as_str();
+            *tools.entry(kind.to_string()).or_default() += 1;
+            let touched = paths.get(id).into_iter().flatten().cloned();
+            match kind {
+                "read" => read.extend(touched),
+                "edit" | "delete" | "move" => written.extend(touched),
+                _ => {}
+            }
+        }
+        Ok(ToolActivity { tools, read: read.len() as u32, written: written.len() as u32 })
     }
 
     /// Workflows a session asked for, oldest first
@@ -1847,7 +1946,7 @@ mod tests {
             status: WorkflowStatus::Pending,
             phase: None,
             log: vec![],
-            sessions: vec![],
+            agents: vec![],
             result: None,
             error: None,
             created_at: 1,
@@ -1858,7 +1957,7 @@ mod tests {
         w.status = WorkflowStatus::Running;
         w.phase = Some("Tests".into());
         w.log.push("started".into());
-        w.sessions.push("s9".into());
+        w.agents.push(WorkflowAgent { session: "s9".into(), ..Default::default() });
         store.update_workflow(&w).unwrap();
         assert_eq!(store.workflows_of(&rec.id).unwrap(), vec![w.clone()]);
         let failed = store.fail_unfinished_workflows("closed").unwrap();
@@ -1866,6 +1965,31 @@ mod tests {
         let after = store.get_workflow("w1").unwrap();
         assert_eq!((after.status, after.error.as_deref()), (WorkflowStatus::Failed, Some("closed")));
         assert!(store.fail_unfinished_workflows("closed").unwrap().is_empty());
+    }
+
+    #[test]
+    fn tool_activity_counts_calls_by_kind_and_the_files_they_touched() {
+        let store = Store::open_in_memory().unwrap();
+        let rec = new(&store, "t");
+        let update =
+            |u: serde_json::Value| serde_json::json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "a", "update": u}}).to_string();
+        for u in [
+            serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "1", "kind": "read", "title": "Read", "locations": [{"path": "/r/a.js"}]}),
+            serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "2", "title": "Read"}),
+            serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "2", "kind": "read", "locations": [{"path": "/r/a.js"}, {"path": "/r/b.js"}]}),
+            serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "3", "kind": "edit", "locations": [{"path": "/r/a.js"}]}),
+            serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "4", "kind": "execute"}),
+            serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "4", "status": "completed"}),
+            serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "unknown", "kind": "edit"}),
+            serde_json::json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "tool_call"}}),
+        ] {
+            store.append_event(&rec.id, EventKind::FrameIn, &update(u)).unwrap();
+        }
+        store.flush();
+        let activity = store.tool_activity(&rec.id).unwrap();
+        let tools: Vec<(&str, u32)> = activity.tools.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        assert_eq!(tools, vec![("edit", 1), ("execute", 1), ("read", 2)]);
+        assert_eq!((activity.read, activity.written), (2, 1));
     }
 
     #[test]

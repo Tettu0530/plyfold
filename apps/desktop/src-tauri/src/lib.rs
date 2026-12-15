@@ -777,6 +777,11 @@ fn workflow_script(state: State<'_, AppState>, id: String) -> CmdResult<String> 
 }
 
 #[tauri::command]
+fn workflow_activity(state: State<'_, AppState>, id: String) -> CmdResult<std::collections::HashMap<String, plyfold_store::ToolActivity>> {
+    state.engine.workflow_activity(&id).map_err(err)
+}
+
+#[tauri::command]
 async fn approve_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.engine.approve_workflow(&id).map_err(err)
 }
@@ -1897,6 +1902,7 @@ pub fn run() {
             cancel_subagent,
             workflows,
             workflow_script,
+            workflow_activity,
             approve_workflow,
             deny_workflow,
             stop_workflow,

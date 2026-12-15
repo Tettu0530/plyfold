@@ -46,7 +46,7 @@ import { isSubagentActive } from "./subagentStatus";
 import { ChildCard } from "./ChildCard";
 import { useNow } from "./useNow";
 
-const TOOL_ICONS: Record<string, typeof FileText> = {
+export const TOOL_ICONS: Record<string, typeof FileText> = {
   read: FileText,
   search: Search,
   edit: Pencil,

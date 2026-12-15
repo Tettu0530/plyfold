@@ -1605,7 +1605,7 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     assert_eq!(w.status, WorkflowStatus::Pending);
     // Nothing runs before the person allows it
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(eng.store().get_workflow(&w.id).unwrap().sessions.is_empty());
+    assert!(eng.store().get_workflow(&w.id).unwrap().agents.is_empty());
     eng.approve_workflow(&w.id).unwrap();
     assert!(eng.approve_workflow(&w.id).is_err(), "only once");
 
@@ -1626,8 +1626,15 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     assert_eq!(result["answers"], serde_json::json!(["echo: check a.rs", "echo: check b.rs", "echo: check c.rs"]));
     assert_eq!(done.phase.as_deref(), Some("Fan out"));
     assert_eq!(done.log, vec!["done 3".to_string()]);
-    assert_eq!(done.sessions.len(), 3);
-    for id in &done.sessions {
+    assert_eq!(done.agents.len(), 3);
+    for agent in &done.agents {
+        assert_eq!(agent.phase.as_deref(), Some("Fan out"));
+        assert!(agent.prompt.starts_with("check "));
+        assert!(agent.started_at.is_some() && agent.finished_at >= agent.started_at);
+    }
+    let activity = eng.workflow_activity(&done.id).unwrap();
+    assert_eq!(activity.len(), 3);
+    for id in done.agents.iter().map(|a| &a.session) {
         let child = eng.store().get_session(id).unwrap();
         assert_eq!(child.delegate_of.as_deref(), Some(parent.id.as_str()));
         assert_eq!(child.profile, "mock-keyed");
@@ -1650,7 +1657,7 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     .expect("the result was not handed back");
     let prompts: String = eng.store().events(&parent.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
     assert!(prompts.contains("Superweave: fan out") && prompts.contains("echo: check b.rs"));
-    for id in &done.sessions {
+    for id in done.agents.iter().map(|a| &a.session) {
         eng.close_session(id).await.unwrap();
     }
     eng.close_session(&parent.id).await.unwrap();
@@ -1676,7 +1683,7 @@ async fn a_denied_or_stopped_workflow_reports_so() {
     let mut rx = eng.subscribe();
     eng.approve_workflow(&w.id).unwrap();
     tokio::time::timeout(Duration::from_secs(30), async {
-        while eng.store().get_workflow(&w.id).unwrap().sessions.iter().all(|s| s.starts_with("pending:")) {
+        while eng.store().get_workflow(&w.id).unwrap().agents.iter().all(|a| a.queued()) {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
@@ -1696,7 +1703,7 @@ async fn a_denied_or_stopped_workflow_reports_so() {
     .await
     .expect("the workflow did not stop");
     assert_eq!(stopped.status, WorkflowStatus::Stopped);
-    for id in &stopped.sessions {
+    for id in stopped.agents.iter().map(|a| &a.session) {
         let _ = eng.close_session(id).await;
     }
     eng.close_session(&parent.id).await.unwrap();

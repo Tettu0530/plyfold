@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { WorkflowRecord } from "@/lib/types";
+import type { WorkflowAgent, WorkflowRecord } from "@/lib/types";
 import { mergeWorkflow } from "@/state/store";
-import { isWorkflowCall, requestedWorkflow } from "./WorkflowCard";
+import { isWorkflowCall, phaseGroups, requestedWorkflow } from "./WorkflowCard";
 
 const record = (script: string, status: WorkflowRecord["status"]): WorkflowRecord => ({
   id: "w1",
@@ -15,7 +15,7 @@ const record = (script: string, status: WorkflowRecord["status"]): WorkflowRecor
   status,
   phase: null,
   log: [],
-  sessions: [],
+  agents: [],
   result: null,
   error: null,
   created_at: 1,
@@ -40,5 +40,27 @@ describe("workflow calls", () => {
     expect(merged.script).toBe("return 1;");
     expect(merged.status).toBe("running");
     expect(mergeWorkflow(undefined, record("", "running")).script).toBe("");
+  });
+
+  it("groups agents by the phase they were called in, the current phase even before its first agent", () => {
+    const agent = (session: string, phase: string | null): WorkflowAgent => ({
+      session,
+      phase,
+      title: session,
+      prompt: "",
+      profile: "p",
+      model: null,
+      effort: null,
+      started_at: null,
+      finished_at: null,
+    });
+    const agents = [agent("a", "Explore"), agent("b", "Explore"), agent("c", "Build")];
+    const groups = phaseGroups({ agents, phase: "Review", status: "running" });
+    expect(groups.map((g) => [g.name, g.agents.map((a) => a.session)])).toEqual([
+      ["Explore", ["a", "b"]],
+      ["Build", ["c"]],
+      ["Review", []],
+    ]);
+    expect(phaseGroups({ agents, phase: "Review", status: "done" })).toHaveLength(2);
   });
 });

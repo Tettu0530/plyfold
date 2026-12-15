@@ -8,7 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use plyfold_store::{SessionStatus, WorkflowRecord, WorkflowStatus, now_ms};
+use plyfold_store::{SessionStatus, ToolActivity, WorkflowAgent, WorkflowRecord, WorkflowStatus, now_ms};
 use plyfold_workflow::{Host, Limits, Outcome, Progress, StopHandle};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +26,16 @@ const MAX_LOG: usize = 200;
 /// What the result may take up in the asking agent's context
 const MAX_RESULT: usize = 12_000;
 const MAX_PROMPT: usize = 60_000;
+/// What a workflow keeps of each prompt for its card
+const PROMPT_SHOWN: usize = 2_000;
+
+fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let cut = (0..=max).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    format!("{}…", &text[..cut])
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct WorkflowRequest {
@@ -110,7 +120,7 @@ impl Engine {
             status: WorkflowStatus::Pending,
             phase: None,
             log: Vec::new(),
-            sessions: Vec::new(),
+            agents: Vec::new(),
             result: None,
             error: None,
             created_at: now_ms(),
@@ -182,7 +192,7 @@ impl Engine {
             return self.deny_workflow(id).await;
         };
         running.stop.stop();
-        let sessions = running.record.lock().unwrap().sessions.clone();
+        let sessions: Vec<String> = running.record.lock().unwrap().agents.iter().map(|a| a.session.clone()).collect();
         for session in sessions {
             if let Ok(rec) = self.store().get_session(&session)
                 && matches!(rec.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission)
@@ -242,9 +252,9 @@ impl Engine {
     async fn hand_back_workflow(&self, record: &WorkflowRecord) {
         let Ok(to) = self.store().get_session(&record.session_id) else { return };
         let sessions: Vec<Value> = record
-            .sessions
+            .agents
             .iter()
-            .filter_map(|id| self.store().get_session(id).ok())
+            .filter_map(|a| self.store().get_session(&a.session).ok())
             .map(|s| json!({"session": s.id, "title": s.title, "profile": s.profile, "branch": s.branch}))
             .collect();
         let mut text = serde_json::to_string_pretty(&json!({
@@ -278,7 +288,7 @@ impl Engine {
         }
         let (parent, default_profile) = {
             let w = running.record.lock().unwrap();
-            if w.sessions.len() >= MAX_SESSIONS {
+            if w.agents.len() >= MAX_SESSIONS {
                 return Err(format!("A workflow can start at most {MAX_SESSIONS} sessions."));
             }
             (w.session_id.clone(), w.profile.clone())
@@ -290,20 +300,37 @@ impl Engine {
 
         // Queued beyond the concurrency; the place counts against the session limit from the call
         let placeholder = format!("pending:{}", crate::mailbox::token().unwrap_or_default());
+        let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
         {
             let mut w = running.record.lock().unwrap();
-            if w.sessions.len() >= MAX_SESSIONS {
+            if w.agents.len() >= MAX_SESSIONS {
                 return Err(format!("A workflow can start at most {MAX_SESSIONS} sessions."));
             }
-            w.sessions.push(placeholder.clone());
+            let phase = w.phase.clone();
+            w.agents.push(WorkflowAgent {
+                session: placeholder.clone(),
+                phase,
+                title: title.clone(),
+                // The card shows the start; the whole prompt is in the session
+                prompt: clip(&req.prompt, PROMPT_SHOWN),
+                profile: profile.clone(),
+                model: req.model.clone(),
+                effort: req.effort.clone(),
+                started_at: None,
+                finished_at: None,
+            });
         }
+        self.change_workflow(running, |_| {});
         let unplace = |id: Option<&str>| {
             let mut w = running.record.lock().unwrap();
-            if let Some(i) = w.sessions.iter().position(|s| *s == placeholder) {
+            if let Some(i) = w.agents.iter().position(|a| a.session == placeholder) {
                 match id {
-                    Some(id) => w.sessions[i] = id.to_string(),
+                    Some(id) => {
+                        w.agents[i].session = id.to_string();
+                        w.agents[i].started_at = Some(now_ms());
+                    }
                     None => {
-                        w.sessions.remove(i);
+                        w.agents.remove(i);
                     }
                 }
             }
@@ -317,7 +344,6 @@ impl Engine {
             return Err("The workflow was stopped.".into());
         }
 
-        let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
         let worktree = plyfold_worktree::head(std::path::Path::new(&repo)).is_some();
         let store = self.store();
         let started = self
@@ -343,11 +369,11 @@ impl Engine {
                 notes.push(format!("{value}: {e}"));
             }
         }
-        self.run_child_turn(&child.id, &req.prompt, notes).await
+        self.run_child_turn(running, &child.id, &req.prompt, notes).await
     }
 
     async fn workflow_reply(&self, running: &Running, session: String, prompt: String) -> Result<Value, String> {
-        if !running.record.lock().unwrap().sessions.contains(&session) {
+        if !running.record.lock().unwrap().agents.iter().any(|a| a.session == session) {
             return Err("plyfold.reply only takes a session this workflow started.".into());
         }
         if prompt.trim().is_empty() || prompt.len() > MAX_PROMPT {
@@ -360,18 +386,39 @@ impl Engine {
         if !self.is_running(&session) {
             self.reopen_session(&session).await.map_err(|e| e.to_string())?;
         }
-        self.run_child_turn(&session, &prompt, Vec::new()).await
+        self.run_child_turn(running, &session, &prompt, Vec::new()).await
     }
 
     /// Send `prompt` and wait for the turn to end: what `plyfold.agent` and `plyfold.reply` resolve to
-    async fn run_child_turn(&self, id: &str, prompt: &str, notes: Vec<String>) -> Result<Value, String> {
+    async fn run_child_turn(&self, running: &Running, id: &str, prompt: &str, notes: Vec<String>) -> Result<Value, String> {
+        self.mark_agent(running, id, None);
         // Listen before sending, so a quick turn cannot end unseen
         let mut events = self.subscribe();
-        if let Err(e) = self.prompt(id, prompt).await {
-            return Ok(self.child_value(id, TurnEnd::Ended { stop_reason: None, error: Some(e.to_string()) }, notes));
-        }
-        let end = turn_end(&mut events, id).await;
+        let end = match self.prompt(id, prompt).await {
+            Ok(()) => turn_end(&mut events, id).await,
+            Err(e) => TurnEnd::Ended { stop_reason: None, error: Some(e.to_string()) },
+        };
+        self.mark_agent(running, id, Some(now_ms()));
         Ok(self.child_value(id, end, notes))
+    }
+
+    /// When a session's latest turn ended; None while one is under way
+    fn mark_agent(&self, running: &Running, id: &str, finished_at: Option<i64>) {
+        self.change_workflow(running, |w| {
+            for agent in w.agents.iter_mut().filter(|a| a.session == id) {
+                agent.finished_at = finished_at;
+            }
+        });
+    }
+
+    /// What each session of a workflow did with its tools, by session
+    pub fn workflow_activity(&self, id: &str) -> Result<HashMap<String, ToolActivity>, CoreError> {
+        let record = self.workflow(id)?;
+        let mut out = HashMap::new();
+        for agent in record.agents.iter().filter(|a| !a.queued()) {
+            out.insert(agent.session.clone(), self.store().tool_activity(&agent.session)?);
+        }
+        Ok(out)
     }
 
     fn child_value(&self, id: &str, end: TurnEnd, notes: Vec<String>) -> Value {

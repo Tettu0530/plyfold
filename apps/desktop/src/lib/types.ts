@@ -212,6 +212,31 @@ export type EngineEvent =
 export type WorkflowStatus = "pending" | "running" | "done" | "failed" | "stopped" | "denied";
 
 /** A Superweave run: a program an agent wrote, the sessions it started and what it returned */
+/** One plyfold.agent call of a workflow */
+export interface WorkflowAgent {
+  /** The session it started; "pending:…" while it waits for a free place */
+  session: string;
+  /** The workflow's phase when it was called */
+  phase: string | null;
+  title: string;
+  /** The start of what it was asked */
+  prompt: string;
+  profile: string;
+  /** Model and effort the program asked for */
+  model: string | null;
+  effort: string | null;
+  started_at: number | null;
+  /** When its latest turn ended; null while one is under way */
+  finished_at: number | null;
+}
+
+/** What a session did with its tools: calls by kind (read, edit, execute, …), and files read and changed */
+export interface ToolActivity {
+  tools: Record<string, number>;
+  read: number;
+  written: number;
+}
+
 export interface WorkflowRecord {
   id: string;
   session_id: string;
@@ -224,8 +249,8 @@ export interface WorkflowRecord {
   status: WorkflowStatus;
   phase: string | null;
   log: string[];
-  /** Sessions it started, in order; "pending:…" for a call waiting its turn */
-  sessions: string[];
+  /** The sessions it started, in order, with what each was asked */
+  agents: WorkflowAgent[];
   result: unknown;
   error: string | null;
   created_at: number;

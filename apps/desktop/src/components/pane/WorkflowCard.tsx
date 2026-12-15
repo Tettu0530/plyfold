@@ -1,16 +1,19 @@
 // Superweave in the asking session's transcript: the run_workflow call becomes a card that asks the person to allow
 // the script, then shows its phase, the sessions it started (each opens in the side panel), its log and its result
 import { useEffect, useState } from "react";
-import { ChevronRight, Circle, CircleCheck, CircleX, Network, ShieldQuestion, Square } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Circle, CircleCheck, CircleX, Clock, FilePen, FileText, Network, ShieldQuestion, Square, Wrench } from "lucide-react";
 
-import { useT } from "@/i18n";
+import { useT, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
-import type { WorkflowRecord, WorkflowStatus } from "@/lib/types";
+import { seconds } from "@/lib/format";
+import type { ToolActivity, WorkflowAgent, WorkflowRecord, WorkflowStatus } from "@/lib/types";
+import { useVisible } from "@/lib/visibility";
 import { cn } from "@/lib/utils";
-import { useStore } from "@/state/store";
+import { delegatedPaneId, isBusyStatus, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
-import { Spinner } from "../icons";
-import { DelegatedListRow } from "./DelegatedSession";
+import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
+import { TOOL_ICONS } from "./ToolCall";
+import { useNow } from "./useNow";
 
 /** Plyfold's run_workflow tool, however the agent names its MCP tools */
 export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
@@ -92,6 +95,217 @@ function Code({ text }: { text: string }) {
   return <pre className="m-0 max-h-72 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap text-foreground">{text}</pre>;
 }
 
+const agentDone = (a: WorkflowAgent) => !a.session.startsWith("pending:") && a.finished_at !== null;
+
+interface Group {
+  name: string | null;
+  agents: WorkflowAgent[];
+}
+
+/** The agents by the phase they were called in, phases in the order they began; the current phase even before its first agent */
+export function phaseGroups(workflow: Pick<WorkflowRecord, "agents" | "phase" | "status">): Group[] {
+  const groups: Group[] = [];
+  for (const agent of workflow.agents) {
+    const last = groups.at(-1);
+    if (last && last.name === agent.phase) last.agents.push(agent);
+    else groups.push({ name: agent.phase, agents: [agent] });
+  }
+  if (workflow.status === "running" && workflow.phase && groups.at(-1)?.name !== workflow.phase) groups.push({ name: workflow.phase, agents: [] });
+  return groups;
+}
+
+/** Tool use of the workflow's sessions: read now, again every few seconds while it runs and can be seen */
+function useActivity(id: string, running: boolean, agents: number): Record<string, ToolActivity> {
+  const [activity, setActivity] = useState<Record<string, ToolActivity>>({});
+  const visible = useVisible();
+  useEffect(() => {
+    if (agents === 0 || !visible) return;
+    let live = true;
+    const load = () =>
+      api
+        .workflowActivity(id)
+        .then((a) => live && setActivity(a))
+        .catch(() => {});
+    void load();
+    const timer = running ? setInterval(load, 3000) : undefined;
+    return () => {
+      live = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [id, running, agents, visible]);
+  return activity;
+}
+
+function PhaseGroup({
+  group,
+  parentId,
+  activity,
+  now,
+  current,
+}: {
+  group: Group;
+  parentId: string;
+  activity: Record<string, ToolActivity>;
+  now: number;
+  current: boolean;
+}) {
+  const t = useT();
+  const starts = group.agents.map((a) => a.started_at).filter((v): v is number => v !== null);
+  const done = group.agents.filter(agentDone).length;
+  const finished = group.agents.length > 0 && done === group.agents.length;
+  const start = starts.length ? Math.min(...starts) : null;
+  const end = finished ? Math.max(...group.agents.map((a) => a.finished_at ?? 0)) : now;
+  return (
+    <div className="border-t">
+      {(group.name || current) && (
+        <div className="flex min-w-0 items-center gap-2 px-2.5 pt-2 pb-1 text-muted-foreground">
+          <span className="min-w-0 grow truncate font-medium text-foreground">{group.name ?? t("subagent.wfNoPhase")}</span>
+          {group.agents.length > 0 && <span className="shrink-0 font-mono tabular">{t("subagent.wfAgentsDone", { done, count: group.agents.length })}</span>}
+          {start !== null && <span className="shrink-0 font-mono tabular">{seconds(end - start)}</span>}
+        </div>
+      )}
+      {group.agents.length > 0 && (
+        <ul className="m-0 flex list-none flex-col p-0 px-1 pb-1">
+          {group.agents.map((agent) => (
+            <AgentRow key={agent.session} agent={agent} parentId={parentId} activity={activity[agent.session]} now={now} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const KIND_KEY: Record<string, MessageKey> = {
+  read: "subagent.wfKindRead",
+  edit: "subagent.wfKindEdit",
+  delete: "subagent.wfKindDelete",
+  move: "subagent.wfKindMove",
+  search: "subagent.wfKindSearch",
+  execute: "subagent.wfKindExecute",
+  fetch: "subagent.wfKindFetch",
+  think: "subagent.wfKindThink",
+};
+
+/** Profile, model and effort of an agent's session: what it runs as now, else what the program asked for */
+function useAgentLine(agent: WorkflowAgent) {
+  const id = agent.session;
+  const record = useStore((s) => s.records[id]);
+  const profileLabel = useStore((s) => s.profiles.find((p) => p.name === agent.profile)?.label || null);
+  const current = (category: "model" | "thought_level") => (s: ReturnType<typeof useStore.getState>) => {
+    const option = s.sessions[id]?.info?.config.find((o) => o.category === category);
+    return option?.choices.find((c) => c.value === option.current)?.name ?? option?.current ?? null;
+  };
+  const model = useStore(current("model"));
+  const effort = useStore(current("thought_level"));
+  const agentKind = record?.agent ?? agent.profile;
+  const profile = agent.profile === agentKind ? agentName(agentKind) : profileLabel || agent.profile;
+  return { agent: agentKind, profile, model: model ?? agent.model, effort: effort ?? agent.effort, record };
+}
+
+function AgentRow({ agent, parentId, activity, now }: { agent: WorkflowAgent; parentId: string; activity?: ToolActivity; now: number }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const line = useAgentLine(agent);
+  const queued = agent.session.startsWith("pending:");
+  const record = line.record;
+  const busy = !queued && !!record && isBusyStatus(record.status);
+  const elapsed = agent.started_at !== null ? (agent.finished_at ?? (busy ? now : (record?.updated_at ?? now))) - agent.started_at : null;
+  const toolCount = activity ? Object.values(activity.tools).reduce((a, b) => a + b, 0) : 0;
+  const openSession = () => useStore.getState().openSidePanel(parentId, { tab: "subagent", subagentId: delegatedPaneId(agent.session) });
+  return (
+    <li className="rounded-md">
+      <div className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={t("subagent.wfDetails", { title: agent.title })}
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-w-0 grow items-center gap-2 text-left"
+        >
+          <ChevronRight
+            className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-90")}
+            aria-hidden
+          />
+          {queued ? (
+            <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("subagent.wfWaiting")} />
+          ) : record && (busy || record.status === "error") ? (
+            <StatusIcon status={record.status} className="size-3.5 shrink-0" />
+          ) : (
+            <CircleCheck className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("subagent.wfStatusDone")} />
+          )}
+          <span className="min-w-0 grow truncate text-foreground">{agent.title || agent.prompt}</span>
+          <span className="flex shrink-0 items-center gap-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <ProviderLogo agent={line.agent} className="size-3" />
+            <span className="max-w-28 truncate">{line.profile}</span>
+            {line.model && <span className="max-w-28 truncate font-mono">{line.model}</span>}
+            {line.effort && <span className="font-mono">{line.effort}</span>}
+          </span>
+          {toolCount > 0 && (
+            <span className="flex shrink-0 items-center gap-0.5 font-mono text-muted-foreground tabular" title={t("subagent.wfToolUses", { count: toolCount })}>
+              <Wrench className="size-3" aria-hidden />
+              {toolCount}
+            </span>
+          )}
+          <span className="w-12 shrink-0 text-right font-mono text-muted-foreground tabular">
+            {queued ? t("subagent.wfWaiting") : elapsed !== null ? seconds(Math.max(0, elapsed)) : "—"}
+          </span>
+        </button>
+        {!queued && (
+          <button
+            type="button"
+            onClick={openSession}
+            aria-label={t("subagent.wfOpen", { title: agent.title })}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <ArrowUpRight className="size-3.5" aria-hidden />
+          </button>
+        )}
+      </div>
+      {open && <AgentDetails agent={agent} activity={activity} />}
+    </li>
+  );
+}
+
+function AgentDetails({ agent, activity }: { agent: WorkflowAgent; activity?: ToolActivity }) {
+  const t = useT();
+  const kinds = Object.entries(activity?.tools ?? {}).sort((a, b) => b[1] - a[1]);
+  return (
+    <div className="flex flex-col gap-2 py-1 pr-2 pb-2 pl-8">
+      <div className="flex flex-col gap-1">
+        <span className="text-muted-foreground">{t("subagent.wfPrompt")}</span>
+        <p className="m-0 max-h-40 overflow-auto rounded-md bg-muted p-2 wrap-anywhere whitespace-pre-wrap text-foreground">{agent.prompt || "—"}</p>
+      </div>
+      {activity && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          {kinds.length === 0 && <span>{t("subagent.wfNoTools")}</span>}
+          {kinds.map(([kind, count]) => {
+            const Icon = TOOL_ICONS[kind] ?? Wrench;
+            return (
+              <span key={kind} className="flex items-center gap-1">
+                <Icon className="size-3" aria-hidden />
+                {t(KIND_KEY[kind] ?? "subagent.wfKindOther")}
+                <span className="font-mono text-foreground tabular">{count}</span>
+              </span>
+            );
+          })}
+          {activity.read > 0 && (
+            <span className="flex items-center gap-1">
+              <FileText className="size-3" aria-hidden />
+              {t("subagent.wfFilesRead", { count: activity.read })}
+            </span>
+          )}
+          {activity.written > 0 && (
+            <span className="flex items-center gap-1">
+              <FilePen className="size-3" aria-hidden />
+              {t("subagent.wfFilesWritten", { count: activity.written })}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function WorkflowCard({ workflow, parentId }: { workflow: WorkflowRecord; parentId: string }) {
   const t = useT();
   const [script, setScript] = useState(workflow.script);
@@ -108,16 +322,23 @@ export function WorkflowCard({ workflow, parentId }: { workflow: WorkflowRecord;
       .catch((e: unknown) => setError(String(e)))
       .finally(() => setBusy(false));
   };
-  const started = workflow.sessions.filter((s) => !s.startsWith("pending:"));
-  const queued = workflow.sessions.length - started.length;
   const pending = workflow.status === "pending";
   const running = workflow.status === "running";
+  const activity = useActivity(workflow.id, running, workflow.agents.length);
+  const firstStart = Math.min(...workflow.agents.map((a) => a.started_at ?? Infinity));
+  const since = Number.isFinite(firstStart) ? firstStart : null;
+  const now = useNow(running && since !== null, since);
+  const done = workflow.agents.filter((a) => agentDone(a)).length;
 
   return (
     <div className="overflow-hidden rounded-[10px] border bg-card text-xs">
       <div className="flex min-w-0 items-center gap-2 px-2.5 py-2">
         <Network className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 grow truncate font-medium text-foreground">{workflow.title}</span>
+        {workflow.agents.length > 0 && (
+          <span className="shrink-0 font-mono text-muted-foreground tabular">{t("subagent.wfAgentsDone", { done, count: workflow.agents.length })}</span>
+        )}
+        {since !== null && <span className="shrink-0 font-mono text-muted-foreground tabular">{seconds((workflow.finished_at ?? now) - since)}</span>}
         <StatusMark status={workflow.status} />
         {running && (
           <button
@@ -162,16 +383,17 @@ export function WorkflowCard({ workflow, parentId }: { workflow: WorkflowRecord;
         </Fold>
       )}
 
-      {workflow.phase && !pending && <p className="m-0 truncate border-t px-2.5 py-1.5 text-muted-foreground">{workflow.phase}</p>}
-
-      {started.length > 0 && (
-        <div className="flex flex-col gap-0.5 border-t px-1 py-1">
-          {started.map((id) => (
-            <DelegatedListRow key={id} mainId={parentId} sessionId={id} />
-          ))}
-          {queued > 0 && <span className="px-2 py-1 text-muted-foreground tabular">{t("subagent.wfQueued", { count: queued })}</span>}
-        </div>
-      )}
+      {!pending &&
+        phaseGroups(workflow).map((group, i) => (
+          <PhaseGroup
+            key={`${i}-${group.name ?? ""}`}
+            group={group}
+            parentId={parentId}
+            activity={activity}
+            now={now}
+            current={running && group.name === workflow.phase}
+          />
+        ))}
 
       {workflow.log.length > 0 && (
         <Fold label={t("subagent.wfLog")}>
