@@ -197,6 +197,8 @@ export type EngineEvent =
   | { type: "mail_waiting"; session_id: string; mail: PendingMail }
   | { type: "mail_resolved"; session_id: string; mail_id: string }
   | { type: "info"; session_id: string; info: SessionInfo }
+  /** The running turn's clock, every 0.5 s while text streams (the rest of the info comes with "info", when it changes) */
+  | { type: "live_turn"; session_id: string; live: LiveTurn }
   | { type: "renamed"; session_id: string; title: string }
   /** Where the session works changed (its worktree folder was removed, so it continues in the repository) */
   | { type: "workspace_changed"; session: SessionRecord }

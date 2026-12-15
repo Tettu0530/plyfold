@@ -110,24 +110,15 @@ export function ProviderLogo({ agent, className }: { agent: string; className?: 
 }
 
 /**
- * The working spinner: twelve short bars around a circle that fade one after another. Takes the same props as a
- * lucide icon (size and color from className, currentColor), so it fits where those go
+ * The working spinner: twelve short bars around a circle, fading from the leading one. The bars keep fixed opacities and
+ * the whole icon turns a bar at a time (one composited transform, ten steps a second), instead of twelve fading
+ * animations that each repaint. Takes the same props as a lucide icon (size and color from className, currentColor)
  */
 export const Spinner = forwardRef<SVGSVGElement, LucideProps>(function Spinner({ className, strokeWidth: _w, ...rest }, ref) {
   return (
-    <svg ref={ref} viewBox="0 0 24 24" fill="currentColor" className={cn("size-3.5", className)} {...rest}>
+    <svg ref={ref} viewBox="0 0 24 24" fill="currentColor" className={cn("spinner size-3.5", className)} {...rest}>
       {Array.from({ length: 12 }, (_, i) => (
-        <rect
-          key={i}
-          x="11"
-          y="1.5"
-          width="2"
-          height="6"
-          rx="1"
-          transform={`rotate(${i * 30} 12 12)`}
-          className="spinner-bar"
-          style={{ animationDelay: `${(i - 12) * 0.1}s` }}
-        />
+        <rect key={i} x="11" y="1.5" width="2" height="6" rx="1" transform={`rotate(${i * 30} 12 12)`} opacity={0.15 + (0.85 * i) / 11} />
       ))}
     </svg>
   );

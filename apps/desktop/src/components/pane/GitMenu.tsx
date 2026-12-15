@@ -1,4 +1,5 @@
 import { Check, CircleDot, ExternalLink, GitMerge, GitPullRequest, X } from "lucide-react";
+import { useVisible } from "@/lib/visibility";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
@@ -29,17 +30,19 @@ export function useGitInfo(id: string, busy: boolean, original = false, live = f
     }
   }, [id, original]);
 
+  // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
+  const visible = useVisible();
   useEffect(() => {
     if (!id || (busy && !live)) return;
     void refresh();
     if (live) window.addEventListener("focus", refresh);
-    const timer = live && busy ? window.setInterval(refresh, 5000) : undefined;
+    const timer = visible && live && busy ? window.setInterval(refresh, 5000) : undefined;
     return () => {
       invalidate();
       window.removeEventListener("focus", refresh);
       window.clearInterval(timer);
     };
-  }, [id, busy, live, refresh, invalidate, diffVersion]);
+  }, [id, busy, live, refresh, invalidate, diffVersion, visible]);
   return { info, error, refresh };
 }
 

@@ -158,7 +158,7 @@ export function usedNoTokens(stats: TurnStats | null): boolean {
 
 /** The time taken so far, counted from the start of the turn and updated every tenth of a second */
 function LiveElapsed({ startedAt, elapsedMs, title }: { startedAt: number; elapsedMs: number; title: string }) {
-  const now = useNow(true);
+  const now = useNow(true, startedAt);
   return (
     <Stat icon={Clock} title={title}>
       {seconds(Math.max(elapsedMs, now - startedAt))}

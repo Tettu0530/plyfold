@@ -9,6 +9,7 @@ import {
   ARTIFACT_LIBRARY_PANE,
   defaultProfile,
   evictInactiveTranscripts,
+  keepUnchanged,
   loadSession,
   modeIds,
   reduceEvent,
@@ -1615,5 +1616,27 @@ describe("saved transcripts", () => {
       infoSpy.mockRestore();
       useStore.setState(original);
     }
+  });
+});
+
+describe("live turn and info events", () => {
+  const base = (commands: { name: string; description: string; hint: string | null }[]) => ({ ...info(1), commands });
+
+  it("keeps the arrays the transcript compares when an info event repeats them", () => {
+    const prev = base([{ name: "review", description: "", hint: null }]);
+    const next = keepUnchanged(prev, { ...base([{ name: "review", description: "", hint: null }]), context_used: 50 });
+    expect(next.commands).toBe(prev.commands);
+    expect(next.config).toBe(prev.config);
+    expect(next.context_used).toBe(50);
+    const changed = keepUnchanged(prev, base([{ name: "other", description: "", hint: null }]));
+    expect(changed.commands).not.toBe(prev.commands);
+  });
+
+  it("changes only the clock on a live_turn event", () => {
+    const view = { ...reduceEvent({}, { type: "session_created", session: { ...record, id: "lt" } }).lt, info: base([]) };
+    const live = { started_at_ms: 1, elapsed_ms: 500, ttft_ms: 100, streamed_chars: 40, est_tokens_per_sec: 20 };
+    const out = reduceEvent({ lt: view }, { type: "live_turn", session_id: "lt", live }).lt;
+    expect(out.info?.live).toEqual(live);
+    expect(out.info?.commands).toBe(view.info.commands);
   });
 });
