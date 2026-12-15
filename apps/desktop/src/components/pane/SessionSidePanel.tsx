@@ -8,7 +8,17 @@ import { useShallow } from "zustand/react/shallow";
 import { useT } from "@/i18n";
 import { canFork } from "@/lib/agents";
 import { cn } from "@/lib/utils";
-import { CHILD_LIST, delegatedChildren, delegatedPaneId, delegatedSessionOf, panelModeOf, subagentPaneOf, useIsGitFolder, useStore } from "@/state/store";
+import {
+  CHILD_LIST,
+  delegatedChildren,
+  delegatedPaneId,
+  delegatedSessionOf,
+  panelModeOf,
+  subagentPaneOf,
+  useIsGitFolder,
+  useStore,
+  workflowIdsOf,
+} from "@/state/store";
 import { ColumnResizer } from "./columnLayout";
 import { BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
 import { ReviewBody } from "./Review";
@@ -33,20 +43,15 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   const subagentIds = useStore((s) => s.subagentsByParent[mainId] ?? EMPTY_LIST);
   // Sessions this one's agent delegated to share the subagent tab
   // Sessions a workflow started are listed under the workflow instead
-  const workflowIds = useStore(
-    useShallow((s) =>
-      Object.values(s.workflows)
-        .filter((w) => w.session_id === mainId)
-        .map((w) => w.id),
-    ),
-  );
+  const workflowIds = useStore((s) => workflowIdsOf(s, mainId));
   const workflowSummary = useStore(
     useShallow((s) => {
       let running = false;
       let pending = false;
       const sessions = new Set<string>();
-      for (const w of Object.values(s.workflows)) {
-        if (w.session_id !== mainId) continue;
+      for (const id of workflowIdsOf(s, mainId)) {
+        const w = s.workflows[id];
+        if (!w) continue;
         if (w.status === "running") running = true;
         if (w.status === "pending") pending = true;
         for (const a of w.agents) sessions.add(a.session);

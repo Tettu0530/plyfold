@@ -465,7 +465,7 @@ const RUN_WORKFLOW_DESCRIPTION: &str = "Run a Superweave workflow: a JavaScript 
 - await plyfold.reply(session, prompt) sends a follow-up to a session the workflow started.\n\
 - plyfold.phase(text) and plyfold.log(...values) show progress on the workflow card.\n\
 - inputs is the inputs argument. The return value (JSON) is the workflow's result.\n\
-Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow; 5 seconds of computing between awaits; 4 hours in all. The person must allow the workflow first: this tool waits until they allow or decline it (or, if they take long, returns while it still waits). Once it runs, the result arrives later in this session as a message, so end the turn instead of waiting.";
+Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow; 5 seconds of computing between awaits; 4 hours in all. The person must allow the workflow first: this tool waits until they allow or decline it (or, if they take long, returns while it still waits); one request per session may wait at a time. Once it runs, the result arrives later in this session as a message, so end the turn instead of waiting.";
 
 /// The desktop executable uses this mode as the agent's stdio MCP child process.
 pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {

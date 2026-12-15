@@ -52,6 +52,8 @@ export const subagent = {
   wfStatusStopped: "停止",
   wfStatusDenied: "拒否",
   wfAsk: "エージェントが書いたスクリプトを Plyfold で実行し、セッションを並列に起動します。スクリプトはファイルやネットワークに触れられません。",
+  wfInputs: "入力",
+  wfDefaultProfile: "既定のプロファイル {profile}",
   wfFinished: "Superweave の結果",
   wfAskTitle: "Superweave「{title}」の実行を許可しますか",
   wfShowDetails: "サイドパネルで開く",

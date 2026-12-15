@@ -35,11 +35,11 @@ describe("workflow calls", () => {
     expect(requestedWorkflow("")).toBeNull();
   });
 
-  it("keeps the script it already has when an update leaves it out", () => {
-    const merged = mergeWorkflow(record("return 1;", "pending"), record("", "running"));
-    expect(merged.script).toBe("return 1;");
-    expect(merged.status).toBe("running");
-    expect(mergeWorkflow(undefined, record("", "running")).script).toBe("");
+  it("keeps the script only while the workflow waits to be allowed", () => {
+    expect(mergeWorkflow(record("return 1;", "pending"), record("", "pending")).script).toBe("return 1;");
+    const running = mergeWorkflow(record("return 1;", "pending"), record("", "running"));
+    expect(running.script).toBe("");
+    expect(running.status).toBe("running");
   });
 
   it("groups agents by the phase they were called in, the current phase even before its first agent", () => {
@@ -67,8 +67,12 @@ describe("workflow calls", () => {
   it("finds the workflow a call still waits on: the session's newest one waiting to be allowed", () => {
     const w = (id: string, session_id: string, status: WorkflowRecord["status"], created_at: number) => ({ ...record("", status), id, session_id, created_at });
     const list = [w("a", "s1", "pending", 1), w("b", "s1", "pending", 3), w("c", "s1", "running", 5), w("d", "s2", "pending", 9)];
-    expect(newestPending(list, "s1")).toBe("b");
-    expect(newestPending(list, "s3")).toBeNull();
+    const state = {
+      workflows: Object.fromEntries(list.map((x) => [x.id, x])),
+      workflowsBySession: { s1: ["a", "b", "c"], s2: ["d"] },
+    };
+    expect(newestPending(state, "s1")).toBe("b");
+    expect(newestPending(state, "s3")).toBeNull();
   });
 
   it("reads a finished workflow's message, and tells it from a session's", () => {
@@ -77,5 +81,6 @@ describe("workflow calls", () => {
     expect(workflowOutcome(text + "\n\n[cut: the full result is in the workflow card]").id).toBeNull();
     expect(isWorkflowSender({ id: "wabc", title: "Superweave: fan out" })).toBe(true);
     expect(isWorkflowSender({ id: "s1", title: "Fix the tests" })).toBe(false);
+    expect(isWorkflowSender({ id: "s1a2b", title: "Superweave: fake" })).toBe(false);
   });
 });

@@ -13,9 +13,15 @@ import { newestPending, openWorkflowPanel } from "./WorkflowCard";
 
 export function WorkflowApproval({ sessionId }: { sessionId: string }) {
   const t = useT();
-  const id = useStore((s) => newestPending(Object.values(s.workflows), sessionId));
+  const id = useStore((s) => newestPending(s, sessionId));
   const workflow = useStore((s) => (id ? s.workflows[id] : undefined));
   const [showScript, setShowScript] = useState(false);
+  const [showInputs, setShowInputs] = useState(false);
+  // The profile plyfold.agent uses when a call names none: the request's, else this session's
+  const defaultProfile = useStore((s) => {
+    const name = (id && s.workflows[id]?.profile) || s.records[sessionId]?.profile || null;
+    return name ? s.profiles.find((p) => p.name === name)?.label || name : null;
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const focusAllow = useCallback((button: HTMLButtonElement | null) => button?.focus({ preventScroll: true }), []);
@@ -38,7 +44,10 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
             <span className="min-w-0 font-medium wrap-anywhere">{t("subagent.wfAskTitle", { title: workflow.title })}</span>
           </div>
           <p className="m-0 text-xs text-muted-foreground">{t("subagent.wfAsk")}</p>
-          <span className="font-mono text-xs text-muted-foreground tabular">{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
+          <span className="flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground tabular">
+            <span>{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
+            {defaultProfile && <span>{t("subagent.wfDefaultProfile", { profile: defaultProfile })}</span>}
+          </span>
           <button
             type="button"
             aria-expanded={showScript}
@@ -48,6 +57,24 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
             <ChevronRight className={cn("size-3.5 transition-transform motion-reduce:transition-none", showScript && "rotate-90")} aria-hidden />
             {t("subagent.wfScript")}
           </button>
+          {workflow.inputs != null && (
+            <>
+              <button
+                type="button"
+                aria-expanded={showInputs}
+                onClick={() => setShowInputs((v) => !v)}
+                className="flex w-fit items-center gap-1 rounded-md px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <ChevronRight className={cn("size-3.5 transition-transform motion-reduce:transition-none", showInputs && "rotate-90")} aria-hidden />
+                {t("subagent.wfInputs")}
+              </button>
+              {showInputs && (
+                <pre className="m-0 max-h-48 shrink-0 overflow-auto rounded-lg bg-background px-2.5 py-1.5 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+                  {JSON.stringify(workflow.inputs, null, 2)}
+                </pre>
+              )}
+            </>
+          )}
           {showScript && (
             <pre className="m-0 shrink-0 rounded-lg bg-background px-2.5 py-1.5 font-mono text-xs leading-relaxed whitespace-pre-wrap">
               {workflow.script || "—"}

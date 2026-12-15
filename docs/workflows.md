@@ -67,6 +67,16 @@ return { summary: "...", sessions: [r.session] };
 | Script run time | 4 hours | runtime |
 | Script memory | 64 MB | runtime |
 | CPU between awaits | 5 seconds, then the script is stopped | runtime interrupt handler |
+| `phase` and `log` calls | 10,000 per run; later ones are dropped | runtime |
+| `inputs` | 100 KB as JSON | engine |
+| Result kept | 256 KB (the asking agent gets the first 12 KB) | engine |
+| Requests waiting to be allowed | 1 per session | engine |
+
+The `run_workflow` call waits until the person allows or declines the workflow: up to 10 minutes for Claude Code and
+50 seconds for other agents (Codex gives up on a tool after a minute); past that it answers that the workflow still
+waits. When a workflow ends or is stopped, nothing more starts and its sessions still working are stopped. A session's
+agent stops once its turn is over; `plyfold.reply` starts it again. A repository needs a commit, since each session
+works in a worktree of its own.
 
 The spending limits and per-profile budgets that already exist apply to each session as usual. A session that hits a
 usage limit fails its `agent()` call. It does not fall back to another profile on its own unless the profile names
@@ -97,9 +107,11 @@ Delegation (`delegate`, `list_profiles`) is already in: a session started this w
 
 1. Done: runtime and engine. `plyfold-workflow` with `agent`, `reply`, `phase`, `log` and the return value, the queue
    and limits, the `run_workflow` MCP tool, result delivery, and tests with the mock agent.
-2. Done: the window. The workflow card in the parent's transcript asks the person to allow the script (Allow and Deny
-   on the card itself, so an agent's own auto-approval cannot run it), then shows the phase, the sessions (each opens
-   in the side panel), the log, the result and Stop. Sessions a workflow starts are children of the parent
+2. Done: the window. Plyfold asks the person to allow the script above the composer, like a tool permission (the
+   script, `inputs` and the default profile on request; Allow and Deny are Plyfold's own, so an agent's
+   auto-approval cannot run it). The Superweave tab of the side panel shows the phases, each session (state, profile,
+   model, effort, time, tool use, and on expanding, its prompt and the files it read and changed), the log, the
+   result and Stop; the transcript keeps a short card and the outcome as a fold. Sessions a workflow starts are children of the parent
    (`delegate_of`), so the sidebar groups them like delegated sessions.
 3. Next: `workspace: "shared"` and `"none"`, "allow from this session", comparison and merge integration, and
    per-workflow budgets.

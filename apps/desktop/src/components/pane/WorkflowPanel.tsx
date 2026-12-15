@@ -1,17 +1,17 @@
 // Superweave in the session's side panel: the workflows this session asked for, one of them in full (phases, agents,
 // log, result), or one of its sessions
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { ArrowLeft, ChevronRight, Network } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
-import { useStore } from "@/state/store";
+import { useStore, workflowIdsOf } from "@/state/store";
 import { DelegatedSessionView } from "./DelegatedSession";
 import { WorkflowCard } from "./WorkflowCard";
 
 export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: string; workflowId: string | null; sessionId: string | null }) {
   const t = useT();
-  const workflows = useStore(useShallow((s) => Object.values(s.workflows).filter((w) => w.session_id === mainId)));
+  const workflows = useStore(useShallow((s) => workflowIdsOf(s, mainId).flatMap((id) => (s.workflows[id] ? [s.workflows[id]] : []))));
   const { openSidePanel, loadWorkflows } = useStore.getState();
   useEffect(() => {
     void loadWorkflows(mainId);
@@ -20,6 +20,13 @@ export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: st
   const sorted = [...workflows].sort((a, b) => b.created_at - a.created_at);
   const current = sorted.find((w) => w.id === workflowId) ?? (sorted.length === 1 ? sorted[0] : undefined);
   const show = (id: string | null, session: string | null = null) => openSidePanel(mainId, { tab: "workflow", workflowId: id, sessionId: session });
+
+  const currentId = current?.id ?? null;
+  // Stable, so the agent rows (memoized) do not redraw for it
+  const openAgent = useCallback(
+    (session: string) => useStore.getState().openSidePanel(mainId, { tab: "workflow", workflowId: currentId, sessionId: session }),
+    [mainId, currentId],
+  );
 
   if (current && sessionId) {
     return <DelegatedSessionView mainId={mainId} sessionId={sessionId} onBack={() => show(current.id)} />;
@@ -37,7 +44,7 @@ export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: st
             {t("subagent.wfAll")}
           </button>
         )}
-        <WorkflowCard workflow={current} parentId={mainId} full onOpenAgent={(session) => show(current.id, session)} />
+        <WorkflowCard workflow={current} parentId={mainId} full onOpenAgent={openAgent} />
       </div>
     );
   }

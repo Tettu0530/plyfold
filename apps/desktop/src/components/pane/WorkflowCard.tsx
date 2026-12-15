@@ -1,6 +1,6 @@
 // Superweave: in the asking session's transcript the run_workflow call becomes a card that asks the person to allow the
 // script and then points to the side panel, where the workflow shows its phases, sessions, log and result
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -23,7 +23,7 @@ import { seconds } from "@/lib/format";
 import type { ToolActivity, WorkflowAgent, WorkflowRecord, WorkflowStatus } from "@/lib/types";
 import { useVisible } from "@/lib/visibility";
 import { cn } from "@/lib/utils";
-import { isBusyStatus, useStore } from "@/state/store";
+import { isBusyStatus, useStore, workflowIdsOf } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCall";
@@ -155,17 +155,24 @@ function useActivity(id: string, running: boolean, agents: number): Record<strin
   return activity;
 }
 
-function PhaseGroup({
+/**
+ * Time from `start` to `end`, or to now while `end` is null. Its own clock, so only this text redraws as it ticks:
+ * tenths for its first minute, then seconds
+ */
+function Elapsed({ start, end, className }: { start: number; end: number | null; className?: string }) {
+  const now = useNow(end === null, start);
+  return <span className={className}>{seconds(Math.max(0, (end ?? now) - start))}</span>;
+}
+
+const PhaseGroup = memo(function PhaseGroup({
   group,
   onOpen,
   activity,
-  now,
   current,
 }: {
   group: Group;
   onOpen: (session: string) => void;
   activity: Record<string, ToolActivity>;
-  now: number;
   current: boolean;
 }) {
   const t = useT();
@@ -173,27 +180,26 @@ function PhaseGroup({
   const done = group.agents.filter(agentDone).length;
   const finished = group.agents.length > 0 && done === group.agents.length;
   const start = starts.length ? Math.min(...starts) : null;
-  const groupNow = useNow(!finished && start !== null, start);
-  const end = finished ? Math.max(...group.agents.map((a) => a.finished_at ?? 0)) : Math.max(groupNow, now);
+  const end = finished ? Math.max(...group.agents.map((a) => a.finished_at ?? 0)) : null;
   return (
     <div className="border-t">
       {(group.name || current) && (
         <div className="flex min-w-0 items-center gap-2 px-2.5 pt-2 pb-1 text-muted-foreground">
           <span className="min-w-0 grow truncate font-medium text-foreground">{group.name ?? t("subagent.wfNoPhase")}</span>
           {group.agents.length > 0 && <span className="shrink-0 font-mono tabular">{t("subagent.wfAgentsDone", { done, count: group.agents.length })}</span>}
-          {start !== null && <span className="shrink-0 font-mono tabular">{seconds(end - start)}</span>}
+          {start !== null && <Elapsed start={start} end={end} className="shrink-0 font-mono tabular" />}
         </div>
       )}
       {group.agents.length > 0 && (
         <ul className="m-0 flex list-none flex-col p-0 px-1 pb-1">
           {group.agents.map((agent) => (
-            <AgentRow key={agent.session} agent={agent} onOpen={onOpen} activity={activity[agent.session]} now={now} />
+            <AgentRow key={agent.session} agent={agent} onOpen={onOpen} activity={activity[agent.session]} />
           ))}
         </ul>
       )}
     </div>
   );
-}
+});
 
 const KIND_KEY: Record<string, MessageKey> = {
   read: "subagent.wfKindRead",
@@ -222,17 +228,15 @@ function useAgentLine(agent: WorkflowAgent) {
   return { agent: agentKind, profile, model: model ?? agent.model, effort: effort ?? agent.effort, record };
 }
 
-function AgentRow({ agent, onOpen, activity, now }: { agent: WorkflowAgent; onOpen: (session: string) => void; activity?: ToolActivity; now: number }) {
+const AgentRow = memo(function AgentRow({ agent, onOpen, activity }: { agent: WorkflowAgent; onOpen: (session: string) => void; activity?: ToolActivity }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const line = useAgentLine(agent);
   const queued = agent.session.startsWith("pending:");
   const record = line.record;
   const busy = !queued && !!record && isBusyStatus(record.status);
-  // Its own clock: tenths for its first minute, whatever the workflow's age
-  const ticking = busy && agent.started_at !== null && agent.finished_at === null;
-  const own = useNow(ticking, agent.started_at);
-  const elapsed = agent.started_at !== null ? (agent.finished_at ?? (busy ? Math.max(own, now) : (record?.updated_at ?? now))) - agent.started_at : null;
+  // Running until its turn ends; a session that stopped otherwise ends at its last activity
+  const end = agent.finished_at ?? (busy ? null : (record?.updated_at ?? null));
   const toolCount = activity ? Object.values(activity.tools).reduce((a, b) => a + b, 0) : 0;
   return (
     <li className="rounded-md">
@@ -269,7 +273,7 @@ function AgentRow({ agent, onOpen, activity, now }: { agent: WorkflowAgent; onOp
             </span>
           )}
           <span className="w-12 shrink-0 text-right font-mono text-muted-foreground tabular">
-            {queued ? t("subagent.wfWaiting") : elapsed !== null ? seconds(Math.max(0, elapsed)) : "—"}
+            {queued ? t("subagent.wfWaiting") : agent.started_at !== null ? <Elapsed start={agent.started_at} end={end} /> : "—"}
           </span>
         </button>
         {!queued && (
@@ -286,7 +290,7 @@ function AgentRow({ agent, onOpen, activity, now }: { agent: WorkflowAgent; onOp
       {open && <AgentDetails agent={agent} activity={activity} />}
     </li>
   );
-}
+});
 
 function AgentDetails({ agent, activity }: { agent: WorkflowAgent; activity?: ToolActivity }) {
   const t = useT();
@@ -363,7 +367,6 @@ export function WorkflowCard({
   const activity = useActivity(workflow.id, running, full ? workflow.agents.length : 0);
   const firstStart = Math.min(...workflow.agents.map((a) => a.started_at ?? Infinity));
   const since = Number.isFinite(firstStart) ? firstStart : null;
-  const now = useNow(running && since !== null, since);
   const done = workflow.agents.filter((a) => agentDone(a)).length;
 
   return (
@@ -374,7 +377,9 @@ export function WorkflowCard({
         {workflow.agents.length > 0 && (
           <span className="shrink-0 font-mono text-muted-foreground tabular">{t("subagent.wfAgentsDone", { done, count: workflow.agents.length })}</span>
         )}
-        {since !== null && <span className="shrink-0 font-mono text-muted-foreground tabular">{seconds((workflow.finished_at ?? now) - since)}</span>}
+        {since !== null && (
+          <Elapsed start={since} end={running ? null : (workflow.finished_at ?? since)} className="shrink-0 font-mono text-muted-foreground tabular" />
+        )}
         <StatusMark status={workflow.status} />
         {running && (
           <button
@@ -423,6 +428,11 @@ export function WorkflowCard({
           <Code text={script || "—"} />
         </Fold>
       )}
+      {pending && full && workflow.inputs != null && (
+        <Fold label={t("subagent.wfInputs")}>
+          <Code text={JSON.stringify(workflow.inputs, null, 2)} />
+        </Fold>
+      )}
 
       {!pending && !full && (
         <div className="flex min-w-0 items-center gap-2 border-t px-2.5 py-1.5">
@@ -446,7 +456,6 @@ export function WorkflowCard({
             group={group}
             onOpen={onOpenAgent ?? (() => {})}
             activity={activity}
-            now={now}
             current={running && group.name === workflow.phase}
           />
         ))}
@@ -470,10 +479,11 @@ export function WorkflowCard({
 const isCallOpen = (tool: ToolCall) => tool.status === "pending" || tool.status === "in_progress";
 
 /** The id of a session's newest workflow that waits to be allowed */
-export function newestPending(workflows: WorkflowRecord[], sessionId: string): string | null {
+export function newestPending(s: Pick<ReturnType<typeof useStore.getState>, "workflows" | "workflowsBySession">, sessionId: string): string | null {
   let newest: WorkflowRecord | null = null;
-  for (const w of workflows) {
-    if (w.session_id === sessionId && w.status === "pending" && (!newest || w.created_at > newest.created_at)) newest = w;
+  for (const id of workflowIdsOf(s, sessionId)) {
+    const w = s.workflows[id];
+    if (w?.status === "pending" && (!newest || w.created_at > newest.created_at)) newest = w;
   }
   return newest?.id ?? null;
 }
@@ -484,7 +494,7 @@ export function WorkflowCall({ tool, parentId }: { tool: ToolCall; parentId?: st
   const answered = requestedWorkflow(tool.result);
   // The call waits for the person to allow the workflow, so until it answers, the workflow is this session's newest
   // one still waiting
-  const waiting = useStore((s) => (answered || !parentId || !isCallOpen(tool) ? null : newestPending(Object.values(s.workflows), parentId)));
+  const waiting = useStore((s) => (answered || !parentId || !isCallOpen(tool) ? null : newestPending(s, parentId)));
   const id = answered ?? waiting;
   const workflow = useStore((s) => (id ? s.workflows[id] : undefined));
   useEffect(() => {
@@ -521,8 +531,11 @@ export function workflowOutcome(text: string): { id: string | null; status: Work
   }
 }
 
-/** A message from a workflow (rather than a session): Superweave hands its outcome back this way */
-export const isWorkflowSender = (peer: { id: string; title: string }) => peer.title.startsWith("Superweave: ");
+/**
+ * A message from a workflow (rather than a session): Superweave hands its outcome back this way, from the workflow's id
+ * ("w…"; sessions are "s…"), so a session titled like one is not taken for it
+ */
+export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && peer.title.startsWith("Superweave: ");
 
 /** A finished workflow's outcome in the transcript: what it returned, folded, and a way to its side panel */
 export function WorkflowDone({ sessionId, peer, text, at }: { sessionId?: string; peer: { id: string; title: string }; text: string; at: number | null }) {
