@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml/badge.svg)](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml)
 
-Plyfold は複数のコーディングエージェントを並べて動かし、その結果を比べるためのデスクトップアプリです。既存のエージェントの CLI（Claude Code、Codex、OpenCode、Antigravity、Gemini CLI）を [Agent Client Protocol](https://agentclientprotocol.com)（ACP）で動かします。macOS で動き、Windows と Linux はプレビュー版です。
+Plyfold は複数のコーディングエージェントを並べて動かし、その結果を比べるためのデスクトップアプリです。既存のエージェントの CLI（Claude Code、Codex、OpenCode、Antigravity）を [Agent Client Protocol](https://agentclientprotocol.com)（ACP）で動かします。macOS で動き、Windows と Linux はプレビュー版です。
 
 Plyfold は独自のエージェントのループを持ちません。モデルの呼び出し、ツールの実行、ファイルの編集はエージェントの CLI が行います。Plyfold は CLI を起動し、その動きを表示し、権限の確認に答え、git まわりを受け持ちます。
 
@@ -85,7 +85,6 @@ Plyfold は独自のエージェントのループを持ちません。モデル
 | Codex | `npx`（ACP アダプター） |
 | OpenCode | `opencode acp`（先に `opencode` を入れておく） |
 | Antigravity | 初回に ACP Registry からダウンロード。一度 `agy` でログインしておく |
-| Gemini CLI | `npx` |
 
 ほかのエージェントは [ACP Registry](https://agentclientprotocol.com/registry)（プロファイル → エージェントを追加）か `config.toml` で追加できます。固定しているバージョン、環境変数、エージェントごとの注意は [docs/agents.md](docs/agents.md)（英語）にあります。
 
@@ -109,7 +108,7 @@ irm https://raw.githubusercontent.com/Tettu0530/plyfold/main/install.ps1 | iex
 
 **ビルドにはまだ署名がありません。** スクリプトで取得したファイルには「インターネットからダウンロードした」という印が付かないので、OS に止められません。自分でダウンロードした場合は初回に警告が出ます。開き方はリリースノートに書いてあります。
 
-使いたいエージェントの CLI と、そのログインか API キーも必要です。Claude Code、Codex、Gemini CLI は `npx`（[Node.js](https://nodejs.org) に同梱）があれば動きます。Git のペインからプルリクエストを作るには、[GitHub CLI](https://cli.github.com) を入れてログインしてください。
+使いたいエージェントの CLI と、そのログインか API キーも必要です。Claude Code と Codex は `npx`（[Node.js](https://nodejs.org) に同梱）があれば動きます。Git のペインからプルリクエストを作るには、[GitHub CLI](https://cli.github.com) を入れてログインしてください。
 
 ## 設定とデータの場所
 

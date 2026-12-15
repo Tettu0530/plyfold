@@ -18,8 +18,7 @@ const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/late
 /// Icons are fetched only from the registry's own CDN
 const ICON_PREFIX: &str = "https://cdn.agentclientprotocol.com/";
 /// Registry entries that are Plyfold's built-in agents (already set up, with their own sign-in and key handling)
-const BUILT_IN: [(&str, &str); 5] =
-    [("claude-acp", "claude"), ("codex-acp", "codex"), ("gemini", "gemini"), ("opencode", "opencode"), ("antigravity-acp", "antigravity-acp")];
+const BUILT_IN: [(&str, &str); 4] = [("claude-acp", "claude"), ("codex-acp", "codex"), ("opencode", "opencode"), ("antigravity-acp", "antigravity-acp")];
 /// Built-in agents that are binaries: downloaded from the registry the first time a session needs them
 pub const DOWNLOADED_ON_USE: [&str; 1] = ["antigravity-acp"];
 
@@ -609,7 +608,7 @@ mod tests {
         let config = dir.join("config.toml");
         let listed = list(&dir, &BTreeMap::new()).unwrap();
         assert!(listed.len() > 10);
-        assert!(listed.iter().any(|a| a.id == "gemini" && a.built_in == Some("gemini") && !a.addable));
+        assert!(listed.iter().any(|a| a.id == "gemini" && a.built_in.is_none() && a.addable), "Gemini CLI can be added, but is not built in");
         add(&dir, &config, "qwen-code").unwrap();
         let cfg = plyfold_profile::Config::load(&config).unwrap();
         let q = &cfg.agents["qwen-code"];

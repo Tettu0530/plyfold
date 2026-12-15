@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml/badge.svg)](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml)
 
-Plyfold 是一款桌面应用，用于并排运行多个编程智能体并比较它们的结果。它通过 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）驱动现有的智能体 CLI（Claude Code、Codex、OpenCode、Antigravity 和 Gemini CLI）。支持 macOS，Windows 和 Linux 版本目前为预览版。
+Plyfold 是一款桌面应用，用于并排运行多个编程智能体并比较它们的结果。它通过 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）驱动现有的智能体 CLI（Claude Code、Codex、OpenCode 和 Antigravity）。支持 macOS，Windows 和 Linux 版本目前为预览版。
 
 Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编辑都由智能体 CLI 完成。Plyfold 负责启动 CLI、展示它的操作、回应权限请求，并处理 git 相关的工作。
 
@@ -85,7 +85,6 @@ Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编
 | Codex | `npx`（ACP 适配器） |
 | OpenCode | `opencode acp`（需先安装 `opencode`） |
 | Antigravity | 首次使用时从 ACP Registry 下载。需先用 `agy` 登录一次 |
-| Gemini CLI | `npx` |
 
 其他智能体可以通过 [ACP Registry](https://agentclientprotocol.com/registry)（配置文件 → 添加智能体）或 `config.toml` 添加。固定的版本、环境变量和各智能体的注意事项见 [docs/agents.md](docs/agents.md)（英文）。
 
@@ -109,7 +108,7 @@ irm https://raw.githubusercontent.com/Tettu0530/plyfold/main/install.ps1 | iex
 
 **构建尚未签名。** 通过脚本获取的文件不会被标记为"从互联网下载"，因此系统不会阻止它。如果你自己下载，首次打开时系统会发出警告，打开方法见发布说明。
 
-你还需要安装想使用的智能体 CLI，并准备好其登录或 API 密钥。Claude Code、Codex 和 Gemini CLI 只需要 `npx`（随 [Node.js](https://nodejs.org) 附带）。如需从 Git 窗格创建拉取请求，请安装 [GitHub CLI](https://cli.github.com) 并登录。
+你还需要安装想使用的智能体 CLI，并准备好其登录或 API 密钥。Claude Code 和 Codex 只需要 `npx`（随 [Node.js](https://nodejs.org) 附带）。如需从 Git 窗格创建拉取请求，请安装 [GitHub CLI](https://cli.github.com) 并登录。
 
 ## 设置与数据的位置
 

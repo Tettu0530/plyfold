@@ -6,11 +6,18 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
-- A session that is only waiting for its subagents shows that as rest, not work. The sidebar and the tab show a still clock and "Waiting for subagents" instead of the spinner, and the transcript's indicator stops shimmering. The turn stays open, so Stop and queued messages work as before. It shows as working again once the main agent runs a tool or writes.
-
 ### Changed
 
 - Update the built-in agent adapters: Claude Code to claude-agent-acp 0.117.1 (Claude Agent SDK 0.3.341), Codex to codex-acp 2.15.0, and Gemini CLI to 0.73.0.
+
+### Removed
+
+- Gemini CLI is no longer built in. Google is moving its users to Antigravity, which stays built in for Gemini models. Gemini CLI can still be added from the ACP Registry (Profiles → Add agents). Profiles and sessions that use the `gemini` agent start again once it is added.
+
+### Fixed
+
+- Read a profile's models, efforts and modes from its agent again the first time the new session screen shows it in a run of the app. The pickers showed what the profile's last session reported, so a model added by a CLI or provider update did not appear until a session of that profile started.
+- Keep the same gap between the model picker's search line and its first model as between its last item and the menu's edge.
 
 ## [0.18.2] - 2026-12-14
 

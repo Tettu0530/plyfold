@@ -99,6 +99,11 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
     let info = eng.session_info(&side.id).unwrap();
     assert_eq!(info.option(Category::Mode).and_then(|o| o.current.as_deref()), Some("plan"), "a read-only mode is chosen");
     assert!(matches!(eng.set_by_category(&side.id, Category::Mode, "auto").await, Err(CoreError::ModeLocked)), "side chat mode stays locked");
+    // Agents that take a list of tools to leave out (Claude Code) are asked to leave out the edit tools
+    let fork = eng.store().events(&side.id, None, 10_000).unwrap().into_iter().find(|e| e.payload.contains("\"session/fork\"")).expect("fork request");
+    let fork: serde_json::Value = serde_json::from_str(&fork.payload).unwrap();
+    let left_out = &fork["params"]["_meta"]["claudeCode"]["options"]["disallowedTools"];
+    assert!(["Edit", "Write", "MultiEdit", "NotebookEdit"].iter().all(|t| left_out.as_array().unwrap().iter().any(|v| v == t)));
     assert!(matches!(eng.open_side_chat(&side.id).await, Err(CoreError::NoConversation(_))), "no side chat of a side chat");
 
     // Workspace edits are always declined without asking; the main conversation does not see the side question

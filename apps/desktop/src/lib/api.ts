@@ -163,6 +163,8 @@ export const api = {
   setProfileKey: (name: string, value: string) => invoke<void>("set_profile_key", { name, value }),
   deleteProfile: (name: string) => invoke<void>("delete_profile", { name }),
   checkProfile: (name: string) => invoke<CheckResult>("check_profile", { name }),
+  /** What a profile's agent offers now (models, efforts, modes, commands), read without a visible session */
+  profileOptions: (name: string) => invoke<SessionInfo>("profile_options", { name }),
 };
 
 /** What a browser pane's webview reports (see browser.rs) */

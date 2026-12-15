@@ -180,10 +180,16 @@ impl AcpClient {
     }
 
     pub async fn new_session(&self, cwd: &Path, mcp_servers: Vec<McpServer>) -> Result<NewSessionResponse, AcpError> {
+        self.new_session_with(cwd, mcp_servers, None).await
+    }
+
+    /// session/new with `meta` as the request's `_meta` (options for the agent's own extensions)
+    pub async fn new_session_with(&self, cwd: &Path, mcp_servers: Vec<McpServer>, meta: Option<&Value>) -> Result<NewSessionResponse, AcpError> {
         let mut req = NewSessionRequest::new(cwd);
         if !mcp_servers.is_empty() {
             req = req.mcp_servers(mcp_servers);
         }
+        let req = with_meta(serde_json::to_value(&req).expect("serialize"), meta);
         match self.conn.request("session/new", &req, Some(SESSION_TIMEOUT)).await {
             Err(e) => {
                 self.recover_auth(e).await?;
@@ -196,12 +202,14 @@ impl AcpClient {
     /// Forks an existing session into a new one with the same conversation context.
     /// Returns (response JSON, barrier). The agent does not resend the history.
     /// `mcp_servers` replaces the forked session's list, the same way session/new does.
-    pub async fn fork_session(&self, session_id: &str, cwd: &Path, mcp_servers: Vec<McpServer>) -> Result<(Value, u64), AcpError> {
+    /// `meta`: the request's `_meta`, as in new_session_with
+    pub async fn fork_session(&self, session_id: &str, cwd: &Path, mcp_servers: Vec<McpServer>, meta: Option<&Value>) -> Result<(Value, u64), AcpError> {
         let mut req = ForkSessionRequest::new(session_id.to_string(), cwd);
         if !mcp_servers.is_empty() {
             req = req.mcp_servers(mcp_servers);
         }
-        let (v, barrier) = self.conn.request_with_barrier("session/fork", serde_json::to_value(&req).expect("serialize"), Some(SESSION_TIMEOUT)).await?;
+        let params = with_meta(serde_json::to_value(&req).expect("serialize"), meta);
+        let (v, barrier) = self.conn.request_with_barrier("session/fork", params, Some(SESSION_TIMEOUT)).await?;
         let _ = ForkSessionResponse::deserialize(&v).map_err(|source| AcpError::Decode { method: "session/fork".into(), source })?;
         Ok((v, barrier))
     }
@@ -229,12 +237,13 @@ impl AcpClient {
 
     /// Reopens an existing session. The history is replayed as session/update notifications.
     /// Returns (response JSON, barrier). The response may contain configOptions and modes
-    pub async fn load_session(&self, session_id: &str, cwd: &Path, mcp_servers: Vec<McpServer>) -> Result<(Value, u64), AcpError> {
+    /// `meta`: the request's `_meta`, as in new_session_with
+    pub async fn load_session(&self, session_id: &str, cwd: &Path, mcp_servers: Vec<McpServer>, meta: Option<&Value>) -> Result<(Value, u64), AcpError> {
         let mut req = LoadSessionRequest::new(SessionId::new(session_id), cwd);
         if !mcp_servers.is_empty() {
             req = req.mcp_servers(mcp_servers);
         }
-        let req = serde_json::to_value(req).expect("serialize");
+        let req = with_meta(serde_json::to_value(req).expect("serialize"), meta);
         match self.conn.request_with_barrier("session/load", req.clone(), Some(SESSION_TIMEOUT)).await {
             Err(e) => {
                 self.recover_auth(e).await?;
@@ -353,4 +362,15 @@ async fn translate(mut raw: mpsc::UnboundedReceiver<Incoming>, tx: mpsc::Unbound
             break;
         }
     }
+}
+
+/// A request with `meta` merged into its `_meta`
+fn with_meta(mut req: Value, meta: Option<&Value>) -> Value {
+    if let (Some(Value::Object(extra)), Some(obj)) = (meta, req.as_object_mut()) {
+        let target = obj.entry("_meta").or_insert_with(|| Value::Object(Default::default()));
+        if let Value::Object(target) = target {
+            target.extend(extra.clone());
+        }
+    }
+    req
 }

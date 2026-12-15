@@ -85,7 +85,8 @@ export function ModelMenu({
       <DropdownMenu.Portal>
         <DropdownMenu.Content side="top" align="start" sideOffset={6} className={cn(CONTENT, MAX_HEIGHT)}>
           {searchable && (
-            <div className="flex shrink-0 items-center gap-2 border-b px-2">
+            // The first item keeps the same gap below the search line as the last one keeps above the menu's edge
+            <div className="mb-(--nested-padding) flex shrink-0 items-center gap-2 border-b px-2">
               <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <input
                 // Radix moves focus to the menu itself once it opens, so take it back a frame later
