@@ -20,6 +20,7 @@ import type {
   AgentForm,
   AppSettings,
   ApprovalMode,
+  WorkflowRecord,
   Category,
   ComparisonSummary,
   SessionStatus,
@@ -1005,6 +1006,9 @@ interface State extends PaneTabs {
   /** Per-session approval mode for everyday chats and side chats (default "ask") */
   approvalModes: Record<string, ApprovalMode>;
   setApprovalMode: (id: string, mode: ApprovalMode) => Promise<void>;
+  /** Superweave workflows by id (loaded per session, then kept current by events) */
+  workflows: Record<string, WorkflowRecord>;
+  loadWorkflows: (sessionId: string) => Promise<void>;
   reopen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Stop the agent (the log and worktree remain) */
@@ -1209,6 +1213,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
     if (sessions[e.session.id]?.sendingFirstPrompt) return sessions;
     return { ...sessions, [e.session.id]: { ...newView(e.session), historyLoaded: true } };
   }
+  if (e.type === "workflow") return sessions;
   const id = e.session_id;
   const v = sessions[id];
   if (!v) return sessions;
@@ -1335,6 +1340,11 @@ function maybeUpdateInfoCache(infoCache: InfoCache, profile: string, info: Sessi
   return next;
 }
 
+/** A workflow update keeps the script it already has (updates leave it out once it runs) */
+export function mergeWorkflow(prev: WorkflowRecord | undefined, next: WorkflowRecord): WorkflowRecord {
+  return prev?.script && !next.script ? { ...next, script: prev.script } : next;
+}
+
 export const useStore = create<State>((rawSet, get, storeApi) => {
   const set: typeof rawSet = (partial, replace) => {
     const patch = (state: State) => {
@@ -1458,6 +1468,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     resumes: {},
     mail: {},
     approvalModes: {},
+    workflows: {},
     diffVersion: 0,
     bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
     comparisonHistoryVersion: 0,
@@ -1549,6 +1560,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             else delete mail[e.session_id];
             return { mail };
           });
+          return;
+        }
+        if (e.type === "workflow") {
+          set((s) => ({ workflows: { ...s.workflows, [e.workflow.id]: mergeWorkflow(s.workflows[e.workflow.id], e.workflow) } }));
           return;
         }
         if (e.type === "approval_mode") {
@@ -2728,6 +2743,15 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       if (category === "thought_level" && v) rememberEffort(v.record, value, true);
     },
 
+    loadWorkflows: async (sessionId) => {
+      const list = await api.workflows(sessionId).catch(() => []);
+      if (!list.length) return;
+      set((s) => {
+        const workflows = { ...s.workflows };
+        for (const w of list) workflows[w.id] = mergeWorkflow(workflows[w.id], w);
+        return { workflows };
+      });
+    },
     setApprovalMode: async (id, mode) => {
       set((s) => ({ approvalModes: { ...s.approvalModes, [id]: mode } }));
       try {

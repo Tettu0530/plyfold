@@ -187,7 +187,7 @@ impl Engine {
         }
     }
 
-    fn delegate_result(&self, child: &str, end: TurnEnd, notes: Vec<String>) -> DelegateResult {
+    pub(crate) fn delegate_result(&self, child: &str, end: TurnEnd, notes: Vec<String>) -> DelegateResult {
         let rec = self.store().get_session(child).ok();
         let changes = self.diff_stats(child, false).ok().map(|d| Changes { files: d.files, added: d.added, removed: d.removed });
         let (status, error) = match end {
@@ -217,7 +217,7 @@ impl Engine {
     }
 }
 
-enum TurnEnd {
+pub(crate) enum TurnEnd {
     Ended {
         stop_reason: Option<String>,
         error: Option<String>,
@@ -226,7 +226,7 @@ enum TurnEnd {
     Gone,
 }
 
-async fn turn_end(events: &mut tokio::sync::broadcast::Receiver<EngineEvent>, id: &str) -> TurnEnd {
+pub(crate) async fn turn_end(events: &mut tokio::sync::broadcast::Receiver<EngineEvent>, id: &str) -> TurnEnd {
     loop {
         match events.recv().await {
             Ok(EngineEvent::TurnEnded { session_id, stop_reason, error, .. }) if session_id == id => return TurnEnd::Ended { stop_reason, error },
@@ -238,7 +238,7 @@ async fn turn_end(events: &mut tokio::sync::broadcast::Receiver<EngineEvent>, id
 }
 
 /// A title from the start of the prompt
-fn title_of(prompt: &str) -> String {
+pub(crate) fn title_of(prompt: &str) -> String {
     let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
     let mut title: String = line.chars().take(48).collect();
     if line.chars().count() > 48 {

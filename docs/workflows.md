@@ -1,6 +1,6 @@
-# Superweave (design draft)
+# Superweave
 
-Status: draft, not implemented. Superweave is the name shown to people; the code keeps the generic name `workflow`
+Status: phases 1 and 2 are in (0.20.0); see [Phases](#phases). Superweave is the name shown to people; the code keeps the generic name `workflow`
 (`run_workflow`, `plyfold-workflow`) so the name can change without renaming code.
 
 Superweave lets an agent take on work too large for one conversation. The agent writes a short JavaScript program.
@@ -35,12 +35,14 @@ combines what they report. Some agents have a similar feature of their own; Plyf
 const r = await plyfold.agent({
   prompt: "Add tests for src/parse.ts",
   profile: "codex-work",      // default: the parent's profile
-  workspace: "worktree",      // "worktree" (own branch, default), "shared" (the parent's folder, read-only), "none"
+  workspace: "worktree",      // only "worktree" (own branch) for now; "shared" and "none" are planned
   title: "parse tests",
   model: "gpt-6.3-astra",     // optional, as the model picker names it
   effort: "high",             // optional
 });
-// r = { session, status: "done" | "failed" | "stopped", text, branch, files: [{ path, added, removed }] }
+// r = { session, title, profile, status: "done" | "failed" | "stopped", text, branch, changes: { files, added, removed }, error }
+// A session that fails resolves with status "failed"; agent() throws only for an invalid call (an unknown profile,
+// more than 50 sessions, a stopped workflow)
 
 // Send a follow-up to a session the workflow started, and wait for that turn
 const again = await plyfold.reply(r.session, "Also cover the error paths");
@@ -60,9 +62,9 @@ return { summary: "...", sessions: [r.session] };
 
 | Limit | Default | Where |
 | --- | --- | --- |
-| Sessions running at once | Settings → Parallel tasks (`max_parallel`) | engine queue |
-| Sessions per workflow | 50 | setting, shown on the approval card |
-| Script run time | 4 hours | setting |
+| Sessions running at once | `concurrency` argument, default 4, at most 8 | engine queue |
+| Sessions per workflow | 50 | engine |
+| Script run time | 4 hours | runtime |
 | Script memory | 64 MB | runtime |
 | CPU between awaits | 5 seconds, then the script is stopped | runtime interrupt handler |
 
@@ -93,10 +95,14 @@ a fallback.
 Delegation (`delegate`, `list_profiles`) is already in: a session started this way is the building block
 `plyfold.agent()` reuses.
 
-1. Runtime and engine: `plyfold-workflow` with `agent`, `phase`, `log` and the return value, the queue and limits,
-   the MCP tools, approval as a plain permission card, result delivery, and tests with the mock agent.
-2. Window: the workflow card, Stop, and sidebar grouping.
-3. `reply`, comparison and merge integration, and per-workflow budgets.
+1. Done: runtime and engine. `plyfold-workflow` with `agent`, `reply`, `phase`, `log` and the return value, the queue
+   and limits, the `run_workflow` MCP tool, result delivery, and tests with the mock agent.
+2. Done: the window. The workflow card in the parent's transcript asks the person to allow the script (Allow and Deny
+   on the card itself, so an agent's own auto-approval cannot run it), then shows the phase, the sessions (each opens
+   in the side panel), the log, the result and Stop. Sessions a workflow starts are children of the parent
+   (`delegate_of`), so the sidebar groups them like delegated sessions.
+3. Next: `workspace: "shared"` and `"none"`, "allow from this session", comparison and merge integration, and
+   per-workflow budgets.
 
 ## Open questions
 

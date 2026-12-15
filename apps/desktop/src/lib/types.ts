@@ -205,7 +205,32 @@ export type EngineEvent =
   /** A prompt stopped by a usage limit goes out again at `at` (ms); null when that is no longer planned */
   | { type: "resume_scheduled"; session_id: string; at: number | null }
   /** Approval mode for a conversation or side chat changed */
-  | { type: "approval_mode"; session_id: string; mode: ApprovalMode };
+  | { type: "approval_mode"; session_id: string; mode: ApprovalMode }
+  /** A Superweave workflow was requested or changed (the script only while it waits to be allowed) */
+  | { type: "workflow"; workflow: WorkflowRecord };
+
+export type WorkflowStatus = "pending" | "running" | "done" | "failed" | "stopped" | "denied";
+
+/** A Superweave run: a program an agent wrote, the sessions it started and what it returned */
+export interface WorkflowRecord {
+  id: string;
+  session_id: string;
+  title: string;
+  /** Empty except while it waits to be allowed */
+  script: string;
+  inputs: unknown;
+  profile: string | null;
+  concurrency: number;
+  status: WorkflowStatus;
+  phase: string | null;
+  log: string[];
+  /** Sessions it started, in order; "pending:…" for a call waiting its turn */
+  sessions: string[];
+  result: unknown;
+  error: string | null;
+  created_at: number;
+  finished_at: number | null;
+}
 
 /** Approval policy for everyday conversations and side chats */
 export type ApprovalMode = "auto" | "ask";

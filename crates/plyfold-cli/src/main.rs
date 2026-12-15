@@ -362,6 +362,7 @@ fn prompt_mark(working: bool) {
 fn belongs(e: &EngineEvent, sid: &str) -> bool {
     let id = match e {
         EngineEvent::SessionCreated { session } | EngineEvent::WorkspaceChanged { session } => &session.id,
+        EngineEvent::Workflow { workflow } => &workflow.session_id,
         EngineEvent::Status { session_id, .. }
         | EngineEvent::Update { session_id, .. }
         | EngineEvent::SubagentUpdated { session_id, .. }
