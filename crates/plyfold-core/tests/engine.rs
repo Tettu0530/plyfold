@@ -1503,3 +1503,66 @@ async fn subagent_air_waiting_generation_and_handback() {
 
     eng.close_session(&s.id).await.unwrap();
 }
+
+fn delegate_request(profile: &str, prompt: &str, wait: Option<u64>) -> plyfold_core::delegate::DelegateRequest {
+    serde_json::from_value(serde_json::json!({ "profile": profile, "prompt": prompt, "wait_seconds": wait })).unwrap()
+}
+
+#[tokio::test]
+async fn delegate_starts_another_profile_in_its_own_worktree_and_returns_its_answer() {
+    use plyfold_core::delegate::DelegateStatus;
+    let root = tmp("delegate");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+
+    let done = eng.delegate(&parent.id, delegate_request("mock-keyed", "summarize the parser", None)).await.unwrap();
+    assert_eq!(done.status, DelegateStatus::Done);
+    assert_eq!(done.answer.as_deref(), Some("echo: summarize the parser"));
+    assert_eq!(done.profile, "mock-keyed");
+    assert!(done.branch.is_some(), "a worktree of its own");
+    let child = eng.store().get_session(&done.session).unwrap();
+    assert_eq!(child.delegate_of.as_deref(), Some(parent.id.as_str()));
+    assert_ne!(child.worktree_path, None);
+
+    // No delegating from a delegated session, and only known profiles
+    assert!(eng.delegate(&child.id, delegate_request("mock", "again", None)).await.is_err());
+    assert!(eng.delegate(&parent.id, delegate_request("nope", "x", None)).await.is_err());
+    eng.close_session(&child.id).await.unwrap();
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn delegate_hands_a_late_answer_back_as_a_message() {
+    use plyfold_core::delegate::DelegateStatus;
+    let root = tmp("delegate-late");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+
+    // "silent" keeps the mock quiet for a few seconds, longer than the zero-second wait
+    let started = eng.delegate(&parent.id, delegate_request("mock", "silent then answer", Some(0))).await.unwrap();
+    assert_eq!(started.status, DelegateStatus::Running);
+    // The answer arrives in the parent as a reply from the child, which starts a turn there
+    let parent_id = parent.id.clone();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Ok(EngineEvent::TurnEnded { session_id, .. }) = rx.recv().await
+                && session_id == parent_id
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the answer was not handed back");
+    let prompts: String = eng.store().events(&parent.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
+    assert!(prompts.contains("Plyfold reply from session") && prompts.contains(&started.session));
+    eng.close_session(&started.session).await.unwrap();
+    eng.close_session(&parent.id).await.unwrap();
+}

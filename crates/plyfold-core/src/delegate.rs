@@ -1,0 +1,277 @@
+//! Delegation: an agent asks Plyfold, through the `delegate` tool of the plyfold-mailbox MCP server, to start a
+//! session with another profile (possibly another agent: Claude Code handing work to Codex, for example). The new
+//! session is an ordinary Plyfold session in its own worktree, remembered as the child of the one that asked
+//! (`delegate_of`). The tool waits a little for its turn to end; a longer task answers later, as a message to the
+//! session that asked.
+use std::time::Duration;
+
+use plyfold_store::{EventKind, SessionStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::{Category, CoreError, Engine, EngineEvent, StartSession};
+
+/// Children of one session working at once
+pub const MAX_ACTIVE: usize = 8;
+/// How long the tool call takes at most by default, starting the agent included, under the tool timeouts agents use
+/// (Codex: 60 seconds)
+pub const DEFAULT_WAIT: Duration = Duration::from_secs(40);
+pub const MAX_WAIT: Duration = Duration::from_secs(55);
+/// What a child's answer may take up in the asking agent's context
+const MAX_ANSWER: usize = 12_000;
+const MAX_PROMPT: usize = 60_000;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DelegateRequest {
+    /// A profile name, or an agent name for its default profile
+    pub profile: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// A model value as the profile's model option lists it
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub wait_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DelegateStatus {
+    /// The turn ended normally
+    Done,
+    Failed,
+    /// Cancelled by the person
+    Stopped,
+    /// Still working when the tool stopped waiting; the answer comes as a message later
+    Running,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DelegateResult {
+    pub session: String,
+    pub title: String,
+    pub profile: String,
+    pub status: DelegateStatus,
+    /// The child's final answer (the text after its last tool call), cut to MAX_ANSWER
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Changes>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Problems that did not stop the task (a model or effort the profile does not offer)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Changes {
+    pub files: usize,
+    pub added: u64,
+    pub removed: u64,
+}
+
+/// A profile a delegating agent can choose
+#[derive(Debug, Clone, Serialize)]
+pub struct DelegateProfile {
+    pub name: String,
+    pub agent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+fn refused(reason: &str) -> CoreError {
+    CoreError::SessionMessage(reason.to_string())
+}
+
+impl Engine {
+    /// Profiles a delegating agent can name: every configured profile, and each agent's default profile
+    pub fn delegate_profiles(&self) -> Vec<DelegateProfile> {
+        let config = self.inner.config.read().unwrap();
+        let mut out: Vec<DelegateProfile> = config
+            .agents
+            .keys()
+            .filter(|agent| agent.as_str() != "mock" || config.profiles.values().any(|p| &p.agent == *agent))
+            .map(|agent| DelegateProfile { name: agent.clone(), agent: agent.clone(), label: None })
+            .collect();
+        out.extend(config.profiles.iter().map(|(name, p)| DelegateProfile { name: name.clone(), agent: p.agent.clone(), label: p.label.clone() }));
+        out
+    }
+
+    /// Start `req` as a child of `parent` and wait a little for its answer (see the module notes)
+    pub async fn delegate(&self, parent: &str, req: DelegateRequest) -> Result<DelegateResult, CoreError> {
+        let started = std::time::Instant::now();
+        let store = self.store();
+        let asking = store.get_session(parent)?;
+        if asking.side_of.is_some() || asking.trashed_at.is_some() || asking.chat {
+            return Err(refused("Only a coding session can delegate."));
+        }
+        if asking.delegate_of.is_some() {
+            return Err(refused("A delegated session cannot delegate further."));
+        }
+        let repo = asking.repo_path.clone().ok_or_else(|| refused("Delegating needs a repository."))?;
+        if req.prompt.trim().is_empty() || req.prompt.len() > MAX_PROMPT {
+            return Err(refused("The prompt is empty or too long."));
+        }
+        {
+            let config = self.inner.config.read().unwrap();
+            if !config.profiles.contains_key(&req.profile) && !config.agents.contains_key(&req.profile) {
+                return Err(refused(&format!("There is no profile named {}. Call list_profiles for the names.", req.profile)));
+            }
+        }
+        let active = store
+            .list_sessions()?
+            .into_iter()
+            .filter(|r| {
+                r.delegate_of.as_deref() == Some(parent)
+                    && matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission)
+            })
+            .count();
+        if active >= MAX_ACTIVE {
+            return Err(refused(&format!("{MAX_ACTIVE} delegated sessions are already working. Wait for one to finish.")));
+        }
+
+        let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
+        let worktree = plyfold_worktree::head(std::path::Path::new(&repo)).is_some();
+        let child = self
+            .start_session_with_created(StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree }, |rec| {
+                // Before the workspace event, so the window learns the parent with the rest of the record
+                let _ = store.set_delegate_of(&rec.id, parent);
+            })
+            .await?;
+
+        let mut notes = Vec::new();
+        for (category, value) in [(Category::Model, &req.model), (Category::ThoughtLevel, &req.effort)] {
+            if let Some(value) = value
+                && let Err(e) = self.set_by_category(&child.id, category, value).await
+            {
+                notes.push(format!("{value}: {e}"));
+            }
+        }
+
+        // Listen before sending, so a quick turn cannot end unseen
+        let mut events = self.subscribe();
+        self.prompt(&child.id, &req.prompt).await?;
+        // Starting the agent counts against the wait: the caller's tool timeout runs from its call
+        let wait = req.wait_seconds.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT).saturating_sub(started.elapsed());
+        match tokio::time::timeout(wait, turn_end(&mut events, &child.id)).await {
+            Ok(end) => Ok(self.delegate_result(&child.id, end, notes)),
+            Err(_) => {
+                // Hand the answer over when it comes, as a message to the session that asked
+                let engine = self.clone();
+                let (child_id, parent_id) = (child.id.clone(), parent.to_string());
+                tokio::spawn(async move {
+                    let end = turn_end(&mut events, &child_id).await;
+                    let result = engine.delegate_result(&child_id, end, Vec::new());
+                    engine.hand_back(&child_id, &parent_id, &result).await;
+                });
+                let rec = store.get_session(&child.id)?;
+                Ok(DelegateResult {
+                    session: rec.id,
+                    title: rec.title,
+                    profile: rec.profile,
+                    status: DelegateStatus::Running,
+                    answer: None,
+                    branch: rec.branch,
+                    changes: None,
+                    error: None,
+                    notes,
+                })
+            }
+        }
+    }
+
+    fn delegate_result(&self, child: &str, end: TurnEnd, notes: Vec<String>) -> DelegateResult {
+        let rec = self.store().get_session(child).ok();
+        let changes = self.diff_stats(child, false).ok().map(|d| Changes { files: d.files, added: d.added, removed: d.removed });
+        let (status, error) = match end {
+            TurnEnd::Ended { error: Some(e), .. } => (DelegateStatus::Failed, Some(e)),
+            TurnEnd::Ended { stop_reason, .. } if stop_reason.as_deref() == Some("cancelled") => (DelegateStatus::Stopped, None),
+            TurnEnd::Ended { .. } => (DelegateStatus::Done, None),
+            TurnEnd::Gone => (DelegateStatus::Failed, Some("The session stopped before its turn ended.".to_string())),
+        };
+        DelegateResult {
+            session: child.to_string(),
+            title: rec.as_ref().map(|r| r.title.clone()).unwrap_or_default(),
+            profile: rec.as_ref().map(|r| r.profile.clone()).unwrap_or_default(),
+            status,
+            answer: final_answer(self, child),
+            branch: rec.and_then(|r| r.branch),
+            changes: changes.filter(|c| c.files > 0),
+            error,
+            notes,
+        }
+    }
+
+    /// The answer of a child that took longer than the tool waited, as a message to the session that asked
+    async fn hand_back(&self, child: &str, parent: &str, result: &DelegateResult) {
+        let (Ok(from), Ok(to)) = (self.store().get_session(child), self.store().get_session(parent)) else { return };
+        let text = serde_json::to_string_pretty(result).unwrap_or_default();
+        self.deliver_delegate_result(from, to, text).await;
+    }
+}
+
+enum TurnEnd {
+    Ended {
+        stop_reason: Option<String>,
+        error: Option<String>,
+    },
+    /// The session closed or failed without a turn end
+    Gone,
+}
+
+async fn turn_end(events: &mut tokio::sync::broadcast::Receiver<EngineEvent>, id: &str) -> TurnEnd {
+    loop {
+        match events.recv().await {
+            Ok(EngineEvent::TurnEnded { session_id, stop_reason, error, .. }) if session_id == id => return TurnEnd::Ended { stop_reason, error },
+            Ok(EngineEvent::Status { session_id, status: SessionStatus::Closed | SessionStatus::Error }) if session_id == id => return TurnEnd::Gone,
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => return TurnEnd::Gone,
+        }
+    }
+}
+
+/// A title from the start of the prompt
+fn title_of(prompt: &str) -> String {
+    let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let mut title: String = line.chars().take(48).collect();
+    if line.chars().count() > 48 {
+        title.push('…');
+    }
+    title
+}
+
+/// The text the child wrote after its last tool call in its last turn: what it answers with
+fn final_answer(engine: &Engine, child: &str) -> Option<String> {
+    let events = engine.store().events(child, None, 100_000).ok()?;
+    let start = events.iter().rposition(|e| e.kind == EventKind::FrameOut && e.payload.contains("\"session/prompt\""))?;
+    let mut answer = String::new();
+    for e in &events[start..] {
+        if e.kind != EventKind::FrameIn || !e.payload.contains("\"session/update\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&e.payload) else { continue };
+        let update = &v["params"]["update"];
+        match update["sessionUpdate"].as_str() {
+            Some("tool_call") => answer.clear(),
+            Some("agent_message_chunk") => answer.push_str(update["content"]["text"].as_str().unwrap_or("")),
+            _ => {}
+        }
+    }
+    let answer = answer.trim();
+    if answer.is_empty() {
+        return None;
+    }
+    Some(if answer.len() > MAX_ANSWER {
+        let cut = (0..=MAX_ANSWER).rev().find(|i| answer.is_char_boundary(*i)).unwrap_or(0);
+        format!("{}\n\n[cut: the full answer is in the session]", &answer[..cut])
+    } else {
+        answer.to_string()
+    })
+}

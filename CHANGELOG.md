@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Delegation: an agent can hand a task to another profile, including another agent (Claude Code to Codex, for example), with the new `delegate` and `list_profiles` tools of the plyfold-mailbox MCP server. The task runs as an ordinary Plyfold session in its own worktree, remembered as the asking session's child. The tool waits up to 40 seconds by default and returns the session's final answer, branch and change counts; a longer task sends its answer to the asking session as a message when it ends. A delegated session cannot delegate further, and one session can have eight working at once.
+
 ### Changed
 
 - Update the built-in agent adapters: Claude Code to claude-agent-acp 0.117.1 (Claude Agent SDK 0.3.341), Codex to codex-acp 2.15.0, and Gemini CLI to 0.73.0.

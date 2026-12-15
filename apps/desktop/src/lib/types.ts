@@ -38,6 +38,8 @@ export interface SessionRecord {
   model?: string | null;
   /** Last configured thought_level / effort value for this session (restored when reopening) */
   effort?: string | null;
+  /** The session whose agent started this one through Plyfold's delegate tool */
+  delegate_of?: string | null;
 }
 
 export type Category = "model" | "thought_level" | "mode" | "other";

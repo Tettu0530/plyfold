@@ -24,6 +24,8 @@ const MAX_GRANTS: usize = 128;
 const LIFETIME: Duration = Duration::from_secs(3600);
 const DELIVERY_WAIT: Duration = Duration::from_secs(300);
 const SOCKET_WAIT: Duration = Duration::from_secs(3);
+/// A delegate call starts an agent and waits for part of its turn (see delegate::MAX_WAIT)
+const DELEGATE_WAIT: Duration = Duration::from_secs(120);
 
 pub struct Mailbox {
     executable: PathBuf,
@@ -193,7 +195,7 @@ impl Engine {
                 let (Some(inner), Ok(connection)) = (engine.upgrade(), connections.clone().try_acquire_owned()) else { continue };
                 tokio::spawn(async move {
                     let _connection = connection;
-                    let _ = tokio::time::timeout(SOCKET_WAIT, serve(Engine { inner }, socket)).await;
+                    let _ = tokio::time::timeout(DELEGATE_WAIT, serve(Engine { inner }, socket)).await;
                 });
             }
         });
@@ -354,6 +356,11 @@ impl Engine {
         }
     }
 
+    /// A delegated session's answer, to the session that delegated it (as a reply: information, not a request)
+    pub(crate) async fn deliver_delegate_result(&self, from: SessionRecord, to: SessionRecord, text: String) {
+        self.deliver_session_message(Delivery { from, to, text, reply: None }).await;
+    }
+
     async fn try_deliver(&self, id: &str, body: &str) -> Result<(), CoreError> {
         let record = self.store().get_session(id)?;
         if !available(&record) {
@@ -372,8 +379,15 @@ impl Engine {
 
 async fn serve(engine: Engine, mut socket: tokio::net::TcpStream) -> io::Result<()> {
     let mut frame = String::new();
-    tokio::io::BufReader::new(&mut socket).take(MAX_FRAME as u64).read_line(&mut frame).await?;
-    let send = serde_json::from_str(&frame)?;
+    tokio::time::timeout(SOCKET_WAIT, tokio::io::BufReader::new(&mut socket).take(MAX_FRAME as u64).read_line(&mut frame))
+        .await
+        .map_err(io::Error::other)??;
+    let request: Value = serde_json::from_str(&frame)?;
+    if let Some(op) = request["op"].as_str() {
+        let answer = serve_op(&engine, op, &request).await.unwrap_or_else(|error| json!({"error":error.to_string()}));
+        return socket.write_all(format!("{answer}\n").as_bytes()).await;
+    }
+    let send = serde_json::from_value(request)?;
     let result = engine.inner.mailbox.read().unwrap().as_ref().ok_or_else(unavailable).and_then(|mailbox| mailbox.accept(&engine, send));
     let answer = match result {
         Ok(delivery) => {
@@ -386,9 +400,31 @@ async fn serve(engine: Engine, mut socket: tokio::net::TcpStream) -> io::Result<
     socket.write_all(format!("{answer}\n").as_bytes()).await
 }
 
-fn relay(port: u16, message: &Send) -> io::Result<Value> {
+/// The calls besides send_message: `profiles` and `delegate`, from a session's own MCP server (checked by its token)
+async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, CoreError> {
+    let session = request["session"].as_str().unwrap_or_default();
+    let known = {
+        let mailbox = engine.inner.mailbox.read().unwrap();
+        let mailbox = mailbox.as_ref().ok_or_else(unavailable)?;
+        mailbox.clients.lock().unwrap().get(session).map(String::as_str) == request["token"].as_str()
+    };
+    if !known || !engine.is_running(session) {
+        return Err(unavailable());
+    }
+    match op {
+        "profiles" => Ok(json!({"profiles": engine.delegate_profiles()})),
+        "delegate" => {
+            let req: crate::delegate::DelegateRequest =
+                serde_json::from_value(request["request"].clone()).map_err(|e| CoreError::SessionMessage(format!("Invalid delegate arguments: {e}")))?;
+            Ok(serde_json::to_value(engine.delegate(session, req).await?).unwrap_or_default())
+        }
+        _ => Err(unavailable()),
+    }
+}
+
+fn relay(port: u16, message: &impl Serialize, wait: Duration) -> io::Result<Value> {
     let mut stream = TcpStream::connect_timeout(&address(port).into(), SOCKET_WAIT)?;
-    stream.set_read_timeout(Some(SOCKET_WAIT))?;
+    stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(SOCKET_WAIT))?;
     serde_json::to_writer(&mut stream, message)?;
     stream.write_all(b"\n")?;
@@ -419,12 +455,37 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                     "properties":{"grant":{"type":"string"},"text":{"type":"string","maxLength":MAX_MESSAGE}},
                     "required":["grant","text"]
                 }
+            },{
+                "name":"list_profiles",
+                "description":"List the Plyfold profiles that delegate can start: each is an agent (Claude Code, Codex, OpenCode, ...) with its own login or key.",
+                "inputSchema":{"type":"object","properties":{}}
+            },{
+                "name":"delegate",
+                "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation.",
+                "inputSchema":{
+                    "type":"object",
+                    "properties":{
+                        "profile":{"type":"string","description":"A name from list_profiles"},
+                        "prompt":{"type":"string"},
+                        "title":{"type":"string","description":"A short title for the session"},
+                        "model":{"type":"string","description":"Optional: a model the profile offers"},
+                        "effort":{"type":"string","description":"Optional: a reasoning effort the profile offers"},
+                        "wait_seconds":{"type":"integer","minimum":0,"maximum":55}
+                    },
+                    "required":["profile","prompt"]
+                }
             }]}),
+            Some("tools/call") if params["name"] == "list_profiles" || params["name"] == "delegate" => {
+                let op = if params["name"] == "delegate" { "delegate" } else { "profiles" };
+                let frame = json!({"op":op,"session":session,"token":token,"request":params["arguments"]});
+                let answer = relay(port, &frame, DELEGATE_WAIT).unwrap_or_else(|_| json!({"error":"Plyfold did not answer the request."}));
+                json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
+            }
             Some("tools/call") if params["name"] == "send_message" => {
                 let args = &params["arguments"];
                 let answer = match (args["grant"].as_str(), args["text"].as_str()) {
                     (Some(grant), Some(text)) if grant.len() <= 32 && text.len() <= MAX_MESSAGE => {
-                        relay(port, &Send { session: session.clone(), token: token.clone(), grant: grant.into(), text: text.into() })
+                        relay(port, &Send { session: session.clone(), token: token.clone(), grant: grant.into(), text: text.into() }, SOCKET_WAIT)
                             .unwrap_or_else(|_| json!({"error":"The Plyfold mailbox could not confirm delivery."}))
                     }
                     _ => json!({"error":"A grant and a nonempty, bounded message are required."}),

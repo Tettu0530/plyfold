@@ -149,6 +149,9 @@ pub struct SessionRecord {
     /// Last configured thought_level / effort value for this session (restored when reopening)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The session whose agent started this one through Plyfold's delegate tool
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -165,6 +168,7 @@ pub struct NewSession {
     pub review: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub delegate_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -500,9 +504,9 @@ CREATE INDEX IF NOT EXISTS comparisons_by_recorded ON comparisons(recorded_at DE
 CREATE INDEX IF NOT EXISTS comparisons_by_repo ON comparisons(repo_path, recorded_at DESC, run_group);
 ";
 
-const INSERT_SESSION_SQL: &str = "INSERT INTO sessions (id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)";
-const SELECT_SESSION_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort FROM sessions WHERE id = ?1";
-const LIST_SESSIONS_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort FROM sessions ORDER BY updated_at DESC, id DESC";
+const INSERT_SESSION_SQL: &str = "INSERT INTO sessions (id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)";
+const SELECT_SESSION_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of FROM sessions WHERE id = ?1";
+const LIST_SESSIONS_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of FROM sessions ORDER BY updated_at DESC, id DESC";
 
 fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {
@@ -529,6 +533,7 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         sort_rank: r.get(20)?,
         model: r.get(21)?,
         effort: r.get(22)?,
+        delegate_of: r.get(23)?,
     })
 }
 
@@ -601,6 +606,7 @@ impl Store {
             ("pinned_at", "ALTER TABLE sessions ADD COLUMN pinned_at INTEGER; ALTER TABLE sessions ADD COLUMN sort_rank REAL"),
             ("model", "ALTER TABLE sessions ADD COLUMN model TEXT"),
             ("effort", "ALTER TABLE sessions ADD COLUMN effort TEXT"),
+            ("delegate_of", "ALTER TABLE sessions ADD COLUMN delegate_of TEXT"),
         ] {
             if !session_cols.contains(col) {
                 conn.execute_batch(ddl)?;
@@ -660,6 +666,7 @@ impl Store {
             sort_rank: None,
             model: s.model,
             effort: s.effort,
+            delegate_of: s.delegate_of,
         };
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(INSERT_SESSION_SQL)?;
@@ -686,7 +693,8 @@ impl Store {
             rec.pinned_at,
             rec.sort_rank,
             rec.model,
-            rec.effort
+            rec.effort,
+            rec.delegate_of
         ])?;
         Ok(rec)
     }
@@ -842,6 +850,16 @@ impl Store {
     }
 
     /// A title from the agent. Applied unless the user has renamed the session (sort order is unchanged). Returns true if applied
+    /// Remember that the session `parent`'s agent started this one (see plyfold-core's delegate)
+    pub fn set_delegate_of(&self, id: &str, parent: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.prepare_cached("UPDATE sessions SET delegate_of = ?1 WHERE id = ?2")?.execute(params![parent, id])?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id.into()));
+        }
+        Ok(())
+    }
+
     pub fn set_title_from_agent(&self, id: &str, title: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let n = conn.prepare_cached("UPDATE sessions SET title = ?1 WHERE id = ?2 AND title_locked = 0 AND title <> ?1")?.execute(params![title, id])?;
