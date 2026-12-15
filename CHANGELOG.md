@@ -20,6 +20,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- Auto mode in a conversation or side chat no longer asks before web fetches and searches from Claude Code. Its permission requests leave out the kind of tool, so Plyfold now takes the kind and the tool name from the tool call's own announcement.
 - Read a profile's models, efforts and modes from its agent again the first time the new session screen shows it in a run of the app. The pickers showed what the profile's last session reported, so a model added by a CLI or provider update did not appear until a session of that profile started.
 - Keep the same gap between the model picker's search line and its first model as between its last item and the menu's edge.
 

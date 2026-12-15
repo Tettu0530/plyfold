@@ -116,6 +116,9 @@ async fn a_conversation_auto_allows_safe_ops_and_confirms_commands_and_external_
         ("permission read", "read the notes"),
         ("permission skill", "loaded the skill"),
         ("permission artifact", "created artifact"),
+        // The request leaves out the kind and the tool name (Claude Code does): taken from the tool call's announcement
+        ("permission fetch bare-request", "fetched the page"),
+        ("permission skill bare-request", "loaded the skill"),
     ] {
         let before = eng.store().events(&c.id, None, 100_000).unwrap().len();
         eng.prompt(&c.id, prompt).await.unwrap();
