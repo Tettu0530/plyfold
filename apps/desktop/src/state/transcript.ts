@@ -1,6 +1,7 @@
 // Builds a session's conversation from engine events (or the saved log). Pure functions only
 
 import { t as translate } from "@/i18n";
+import { lineDiff } from "@/lib/lineDiff";
 import { previewsOfPrompt, type AttachmentPreview } from "@/lib/attachments";
 import { mailboxPrompt, type SessionPeer } from "@/lib/sessionAddress";
 import type {
@@ -22,6 +23,21 @@ export interface DiffPreview {
   path: string;
   oldText: string | null;
   newText: string;
+  /**
+   * The texts were too large to keep (see DIFF_KEEP): only the counts of lines added and removed are left. oldText is
+   * then null and newText empty
+   */
+  omitted?: { added: number; removed: number; created: boolean };
+}
+
+/** The most of a file's old and new text an edit keeps in the transcript; a bigger edit keeps only its counts */
+export const DIFF_KEEP = 200_000;
+
+/** An edit as the transcript keeps it: whole while small, its line counts only when large */
+export function keptDiff(path: string, oldText: string | null, newText: string): DiffPreview {
+  if ((oldText?.length ?? 0) + newText.length <= DIFF_KEEP) return { path, oldText, newText };
+  const { added, removed } = lineDiff(oldText, newText, 0);
+  return { path, oldText: null, newText: "", omitted: { added, removed, created: oldText === null } };
 }
 
 export type QuestionStatus = "pending" | "answered" | "declined" | "cancelled" | "withdrawn";
@@ -276,7 +292,7 @@ function diffsOf(update: AcpUpdate): DiffPreview[] {
       (c): c is { type: string; path: string; oldText?: string | null; newText: string } =>
         typeof c === "object" && c !== null && (c as { type?: string }).type === "diff",
     )
-    .map((c) => ({ path: c.path, oldText: c.oldText ?? null, newText: c.newText }));
+    .map((c) => keptDiff(c.path, c.oldText ?? null, c.newText));
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
@@ -829,7 +845,7 @@ function mergeTool(prev: ToolCall | null, update: AcpUpdate, now: number | null)
  * How much of a tool's output the transcript keeps. A file read or a test log can be megabytes, the view shows a
  * few screens of it, and every open session holds its whole transcript
  */
-export const OUTPUT_KEEP = 200_000;
+export const OUTPUT_KEEP = 64_000;
 
 /** The start and the end of a long output (where a file begins and where a failure is printed), with the middle left out */
 export function capOutput(text: string, keep = OUTPUT_KEEP): string {

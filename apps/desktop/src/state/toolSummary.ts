@@ -56,8 +56,8 @@ export function summarizeTools(tools: ToolCall[], tasks: BackgroundTaskResult[] 
   for (const tool of tools) {
     if (tool.diffs.length > 0) {
       for (const diff of tool.diffs) {
-        touch(diff.oldText === null ? out.created : out.edited, diff.path);
-        const stat = lineDiff(diff.oldText, diff.newText, 0);
+        touch((diff.omitted ? diff.omitted.created : diff.oldText === null) ? out.created : out.edited, diff.path);
+        const stat = diff.omitted ?? lineDiff(diff.oldText, diff.newText, 0);
         out.added += stat.added;
         out.removed += stat.removed;
       }

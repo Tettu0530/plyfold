@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Hold less in the window's memory. An edit whose old and new text pass 200,000 characters keeps only its line counts (the full change is in the Git pane). A tool's output keeps its first and last 32,000 characters instead of 100,000. Transcripts of 4 closed sessions stay loaded instead of 16. Closing the large image preview lets go of its images.
+
 ## [0.19.0] - 2026-12-15
 
 An agent can hand a task to another profile, even another agent, and the delegated session shows under it like a subagent. Side chats stop talking about plan mode, sessions waiting for subagents look at rest, and Gemini CLI moves from built in to the ACP Registry.

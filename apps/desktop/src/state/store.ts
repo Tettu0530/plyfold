@@ -3016,7 +3016,7 @@ async function runTask(queued: QueuedTask) {
 }
 
 /** Maximum number of closed, inactive sessions whose transcripts remain cached in memory */
-export const MAX_LOADED_INACTIVE = 16;
+export const MAX_LOADED_INACTIVE = 4;
 
 /** Tracks recently loaded/accessed session ids from oldest to newest for transcript LRU eviction */
 const loadedSessionOrder = new Set<string>();

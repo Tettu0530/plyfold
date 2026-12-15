@@ -793,7 +793,7 @@ export const DiffBlock = memo(function DiffBlock({ d }: { d: DiffPreview }) {
   const t = useT();
   const [open, setOpen] = useState(true);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const diff = useMemo(() => lineDiff(d.oldText, d.newText), [d.oldText, d.newText]);
+  const diff = useMemo(() => (d.omitted ? { lines: [], ...d.omitted } : lineDiff(d.oldText, d.newText)), [d.oldText, d.newText, d.omitted]);
   return (
     <figure className="m-0 overflow-hidden rounded-[10px] border bg-card">
       <button
@@ -808,13 +808,14 @@ export const DiffBlock = memo(function DiffBlock({ d }: { d: DiffPreview }) {
         <span className="min-w-0 grow truncate font-mono text-xs" title={d.path}>
           {shortPath(d.path)}
         </span>
-        {d.oldText == null && <span className="text-xs text-muted-foreground">{t("transcript.newFile")}</span>}
+        {(d.omitted ? d.omitted.created : d.oldText == null) && <span className="text-xs text-muted-foreground">{t("transcript.newFile")}</span>}
         <span className="font-mono text-xs tabular">
           <span className="text-working">+{diff.added}</span> <span className="text-error">−{diff.removed}</span>
         </span>
       </button>
 
-      {open && (
+      {open && d.omitted && <p className="m-0 border-t px-3 py-2 text-xs text-muted-foreground">{t("transcript.diffTooLarge")}</p>}
+      {open && !d.omitted && (
         <div key="lines" className="overflow-hidden border-t">
           <div ref={setScrollEl} className="max-h-72 overflow-auto py-1 font-mono text-xs leading-5 select-text">
             <Unified lines={diff.lines} scrollEl={scrollEl} fallbackHeight={288} />
