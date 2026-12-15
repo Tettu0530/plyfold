@@ -522,7 +522,11 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
         "other" => "Load skill: notes",
         _ => "Write mock-output.txt",
     };
-    st.update(sid, json!({"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": title, "kind": acp_kind, "status": "pending"}));
+    let mut announced = json!({"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": title, "kind": acp_kind, "status": "pending"});
+    if kind == "other" {
+        announced["_meta"] = json!({"claudeCode": {"toolName": "Skill"}});
+    }
+    st.update(sid, announced);
     let target = if text.contains("outside") {
         cwd.parent().unwrap_or(&cwd).join("outside.txt")
     } else {
@@ -548,6 +552,12 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
     }
     if text.contains("alternate-command-field") {
         call["rawInput"] = json!({"commandLine": "pwd"});
+    }
+    // Like Claude Code: the request names neither the kind nor the tool, only the call it belongs to
+    if text.contains("bare-request") {
+        let call = call.as_object_mut().unwrap();
+        call.remove("kind");
+        call.remove("name");
     }
     let options = if text.contains("always-only") {
         json!([{"optionId": "always", "name": "Always allow", "kind": "allow_always"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}])

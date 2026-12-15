@@ -631,6 +631,9 @@ struct Live {
     pending_restore: Mutex<(Option<String>, Option<String>)>,
     /// The start of this turn's answer, to tell a rate or usage limit reported as a message (see hit_limit)
     turn_text: Mutex<String>,
+    /// The kind and tool name each tool call was announced with, by toolCallId. Some agents (Claude Code) leave
+    /// both out of the permission request that follows, and the approval policies need them
+    tool_calls: Mutex<HashMap<String, Announced>>,
     /// Permission policy for this session kind
     policy: Policy,
 }
@@ -1933,6 +1936,7 @@ impl Engine {
                 ready: AtomicBool::new(false),
                 pending_restore: Mutex::new((None, None)),
                 turn_text: Mutex::new(String::new()),
+                tool_calls: Mutex::new(HashMap::new()),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
             });
             // Start receiving first so the history resent by session/load is captured
@@ -3825,6 +3829,56 @@ fn tool_name(v: &Value) -> Option<&str> {
     call["name"].as_str().or_else(|| call["_meta"]["claudeCode"]["toolName"].as_str())
 }
 
+/// What a tool call was announced as
+#[derive(Clone, Default)]
+struct Announced {
+    kind: Option<String>,
+    name: Option<String>,
+}
+
+/// Keep what a tool call was announced as (kind, tool name), for its permission request
+fn remember_tool_call(live: &Live, update: &Value) {
+    if !matches!(update["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) {
+        return;
+    }
+    let Some(id) = update["toolCallId"].as_str() else { return };
+    let kind = update["kind"].as_str().map(str::to_owned);
+    let name = update["_meta"]["claudeCode"]["toolName"].as_str().or_else(|| update["name"].as_str()).map(str::to_owned);
+    if kind.is_none() && name.is_none() {
+        return;
+    }
+    let mut calls = live.tool_calls.lock().unwrap();
+    // A long session announces thousands; the requests that need them come right after their own
+    if calls.len() >= 512 && !calls.contains_key(id) {
+        calls.clear();
+    }
+    let entry = calls.entry(id.to_owned()).or_default();
+    if kind.is_some() {
+        entry.kind = kind;
+    }
+    if name.is_some() {
+        entry.name = name;
+    }
+}
+
+/// Fill a permission request's tool kind and name from its tool call's announcement when the request leaves them out
+fn complete_tool_call(live: &Live, v: &mut Value) {
+    let Some(id) = v["toolCall"]["toolCallId"].as_str().map(str::to_owned) else { return };
+    let Some(Announced { kind, name }) = live.tool_calls.lock().unwrap().get(&id).cloned() else { return };
+    let call = &mut v["toolCall"];
+    if call["kind"].is_null()
+        && let Some(kind) = kind
+    {
+        call["kind"] = Value::String(kind);
+    }
+    if call["name"].is_null()
+        && call["_meta"]["claudeCode"]["toolName"].is_null()
+        && let Some(name) = name
+    {
+        call["name"] = Value::String(name);
+    }
+}
+
 /// Interpret command-shaped requests as execution before considering the adapter's kind label.
 fn effective_kind(v: &Value) -> Option<&str> {
     let raw = &v["toolCall"]["rawInput"];
@@ -4283,6 +4337,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
         match msg {
             AgentMessage::Update { session_id, typed, mut raw } => {
                 live.touch();
+                remember_tool_call(live, &raw["update"]);
                 if live.stalled.swap(false, Ordering::SeqCst) && live.in_turn.load(Ordering::SeqCst) {
                     inner.set_status(id, SessionStatus::Working);
                 }
@@ -4413,7 +4468,8 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 let parent_sid = live.sid();
                 let subagent_id = (!request.session_id.0.is_empty() && !parent_sid.is_empty() && request.session_id.0.as_ref() != parent_sid)
                     .then(|| canonical_subagent_id(request.session_id.0.as_ref()).to_string());
-                let v = serde_json::to_value(&*request).unwrap_or(Value::Null);
+                let mut v = serde_json::to_value(&*request).unwrap_or(Value::Null);
+                complete_tool_call(live, &mut v);
                 let reject_option = || {
                     v["options"]
                         .as_array()
