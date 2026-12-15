@@ -51,8 +51,17 @@ export function verifyComparison(group: string, sessions: string[], commands: st
             if (!(await slot.ready) || batch.interrupted) break;
             // If the app exits while the command is active, the persisted result is interrupted.
             results[index] = { ...notRun(command), status: "interrupted" };
-            await api.saveCandidateChecks(id, { revision, results });
-            if (batch.interrupted) break;
+            try {
+              await api.saveCandidateChecks(id, { revision, results });
+            } catch (problem) {
+              results[index] = queued(command);
+              throw problem;
+            }
+            // Stopped before the command started: it never ran, so it is canceled (below), not interrupted
+            if (batch.interrupted) {
+              results[index] = queued(command);
+              break;
+            }
             update((s) => ({ ...s, current: { ...s.current, [id]: command } }));
             const job = runCheck(id, command);
             batch.commands.add(job);
@@ -91,6 +100,7 @@ export function stopVerification(group: string): void {
   const batch = activeBatches.get(group);
   if (!batch) return;
   batch.interrupted = true;
-  for (const slot of batch.slots) slot.release();
+  // Slots still waited for are given up now; a running command keeps its slot until its process has ended
+  for (const slot of batch.slots) if (slot.waiting()) slot.release();
   for (const job of batch.commands) job.stop();
 }

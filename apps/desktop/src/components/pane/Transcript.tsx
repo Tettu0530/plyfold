@@ -363,14 +363,15 @@ function UserPrompt({
   );
 }
 
-function SessionMention({ peer }: { peer: SessionPeer }) {
+/** `compact` keeps it on one line, cut short, for a header row that has other things beside it */
+function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?: boolean }) {
   const tr = useT();
   const record = useStore((s) => {
     const view = s.sessions[peer.id];
     return view && isListed(view) ? view.record : null;
   });
   const text = `@${sessionAddress(peer)}`;
-  const className = cn(SESSION_MENTION, "min-w-0 wrap-anywhere");
+  const className = cn(SESSION_MENTION, compact ? "block max-w-[40%] shrink-0 truncate whitespace-nowrap" : "min-w-0 wrap-anywhere");
   if (record === null) {
     return (
       <span data-session-mention className={className}>
@@ -389,7 +390,8 @@ function SessionMention({ peer }: { peer: SessionPeer }) {
           aria-label={label}
           className={cn(
             className,
-            "inline cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
+            !compact && "inline",
+            "cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
           )}
           onClick={() => void useStore.getState().openInPane(peer.id).catch(console.error)}
         >
@@ -453,7 +455,7 @@ function SessionMessage({
           <span className="shrink-0">{label}</span>
           {!open && preview && <span className="min-w-0 truncate">{preview}</span>}
         </button>
-        <SessionMention peer={peer} />
+        <SessionMention peer={peer} compact />
         {at != null && (
           <time dateTime={new Date(at).toISOString()} title={fullTime(at)} className="shrink-0 font-mono text-muted-foreground tabular">
             {hhmm(at)}

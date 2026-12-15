@@ -13,7 +13,7 @@ import { notify } from "@/lib/notify";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
-import { recipientsRange, type SessionRecipient } from "@/lib/sessionAddress";
+import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { SlashCommand } from "@/lib/types";
 import type {
@@ -2446,10 +2446,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const d = drafts[id];
       if (!d?.profile || d.busy) return;
       // A first message to other sessions: "@a @b text". The addresses are not part of what is sent
-      const range = recipients.length ? recipientsRange(prompt, recipients) : null;
-      const body = range ? prompt.slice(range.end).trim() : prompt;
+      const range = recipients.length ? recipientMentions(prompt, recipients) : null;
+      const body = range ? prompt.slice(range.leadEnd).trim() : prompt;
       if (recipients.length) {
-        if (!range || recipients.some((r) => !sessions[r.id] || !isListed(sessions[r.id]))) {
+        if (!range?.all || recipients.some((r) => !sessions[r.id] || !isListed(sessions[r.id]))) {
           get().updateDraft(id, { error: t("composer.sessionRecipientUnavailable") });
           return;
         }

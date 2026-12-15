@@ -17,7 +17,7 @@ import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useStore, type Queued } from "@/state/store";
-import { mailboxPrompt, recipientsRange, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
+import { mailboxPrompt, recipientMentions, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
 
@@ -528,15 +528,15 @@ export function Composer({
 }) {
   const t = useT();
   const [text, setText] = useState("");
-  // The sessions a message is addressed to: "@a @b message", with their addresses at the start of the text
+  // The sessions a message is addressed to: each one picked with @ and still mentioned somewhere in the text
   const [recipients, setRecipients] = useState<SessionRecipient[]>([]);
   const [recipientError, setRecipientError] = useState<string | null>(null);
   const [sendingToSession, setSendingToSession] = useState(false);
-  const range = recipients.length ? recipientsRange(text, recipients) : null;
+  const range = recipients.length ? recipientMentions(text, recipients) : null;
   const updateText = (value: string) => {
     setText(value);
     if (recipients.length) {
-      const still = recipientsRange(value, recipients)?.tokens ?? [];
+      const still = recipientMentions(value, recipients)?.tokens ?? [];
       const kept = recipients.filter((r) => still.some((t) => t.address === r.address));
       if (kept.length !== recipients.length) setRecipients(kept);
     }
@@ -550,8 +550,8 @@ export function Composer({
     scope,
     onMentionRemoved: (path) =>
       setText((cur) => {
-        const address = recipients.length ? recipientsRange(cur, recipients) : null;
-        return address ? cur.slice(0, address.end) + removeMention(cur.slice(address.end), path) : removeMention(cur, path);
+        const lead = recipients.length ? (recipientMentions(cur, recipients)?.leadEnd ?? 0) : 0;
+        return cur.slice(0, lead) + removeMention(cur.slice(lead), path);
       }),
   });
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
@@ -564,12 +564,8 @@ export function Composer({
     setText: updateText,
     textRef,
     sessions: sessionRecipients,
-    recipientsEnd: range?.end ?? text.length - text.trimStart().length,
     exclude: recipients.map((r) => r.id),
-    onPick: (h, leading) => {
-      if (leading) setRecipients([]);
-      att.addMention(h.abs, h.path);
-    },
+    onPick: (h) => att.addMention(h.abs, h.path),
     onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
     picked: pickedMentions,
   });
@@ -587,9 +583,9 @@ export function Composer({
   const head = command ? command.name.length + 1 : shellMode ? (/^\s*\S*/.exec(text)?.[0].length ?? 0) : 0;
   const ghost = shellMode ? null : ghostHint(text, slash.caret, cmds);
   useEffect(() => {
-    att.syncMentions(range ? text.slice(range.end) : text);
+    att.syncMentions(range ? text.slice(range.leadEnd) : text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, range?.end]);
+  }, [text, range?.leadEnd]);
   // Text sent here from elsewhere (an answer from the side chat), or just a request for focus (empty text)
   const insert = useStore((s) => (s.composerInsert?.scope === scope ? s.composerInsert : null));
   useEffect(() => {
@@ -598,7 +594,7 @@ export function Composer({
     textRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
-  const body = (range ? text.slice(range.end) : text).trim();
+  const body = (range ? text.slice(range.leadEnd) : text).trim();
   const canSend = !disabled && !sendingToSession && (shellMode ? !!body : !!body || att.items.length > 0);
   // Mid-turn with empty text, the send button becomes stop
   const stopMode = !shellMode && busy && !text.trim() && att.items.length === 0 && !!onStop;
@@ -610,7 +606,7 @@ export function Composer({
       setShell(false);
       return;
     }
-    if (recipients.length && range && onSendToSession) {
+    if (recipients.length && range?.all && onSendToSession) {
       setSendingToSession(true);
       try {
         // One message to each, one after another: the agent sends each in a turn of its own
