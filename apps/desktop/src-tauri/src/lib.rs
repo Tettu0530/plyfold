@@ -810,12 +810,13 @@ static DIFF_STATS: LazyLock<single_flight::SingleFlight<plyfold_worktree::DiffSt
 static DIFF_SNAPSHOTS: LazyLock<single_flight::SingleFlight<(String, Diff)>> = LazyLock::new(single_flight::SingleFlight::new);
 
 #[tauri::command]
-async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>) -> CmdResult<Diff> {
+async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>, generation: Option<String>) -> CmdResult<Diff> {
+    let generation = generation.unwrap_or_default();
     let key = match &scope {
-        Some(DiffScope::Branch { target }) => format!("{id}\0branch\0{target}"),
-        Some(DiffScope::Working) => format!("{id}\0working"),
-        Some(DiffScope::Session) => format!("{id}\0session"),
-        None => format!("{id}\0all"),
+        Some(DiffScope::Branch { target }) => format!("{id}\0branch\0{target}\0{generation}"),
+        Some(DiffScope::Working) => format!("{id}\0working\0{generation}"),
+        Some(DiffScope::Session) => format!("{id}\0session\0{generation}"),
+        None => format!("{id}\0all\0{generation}"),
     };
     DIFFS
         .run(key, || {
@@ -830,13 +831,14 @@ async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<Diff
 }
 
 #[tauri::command]
-async fn session_diff_stats(state: State<'_, AppState>, id: String, working_only: bool) -> CmdResult<plyfold_worktree::DiffStats> {
-    DIFF_STATS.run(format!("{id}\0{working_only}"), || blocking(&state, move |e| e.diff_stats(&id, working_only))).await
+async fn session_diff_stats(state: State<'_, AppState>, id: String, working_only: bool, generation: Option<String>) -> CmdResult<plyfold_worktree::DiffStats> {
+    let generation = generation.unwrap_or_default();
+    DIFF_STATS.run(format!("{id}\0{working_only}\0{generation}"), || blocking(&state, move |e| e.diff_stats(&id, working_only))).await
 }
 
 #[tauri::command]
-async fn candidate_diff_snapshot(state: State<'_, AppState>, id: String) -> CmdResult<(String, Diff)> {
-    DIFF_SNAPSHOTS.run(id.clone(), || blocking(&state, move |e| e.candidate_diff_snapshot(&id))).await
+async fn candidate_diff_snapshot(state: State<'_, AppState>, id: String, generation: Option<String>) -> CmdResult<(String, Diff)> {
+    DIFF_SNAPSHOTS.run(format!("{id}\0{}", generation.unwrap_or_default()), || blocking(&state, move |e| e.candidate_diff_snapshot(&id))).await
 }
 
 #[tauri::command]

@@ -59,7 +59,7 @@ function useDiff(id: string, status: string, active: boolean): DiffSum | null {
       if (pending) return;
       pending = true;
       try {
-        const stats = await api.sessionDiffStats(id);
+        const stats = await api.sessionDiffStats(id, false, `${version}:${status}`);
         if (alive) setSum(stats);
       } catch {
         if (alive) setSum(null);
@@ -124,7 +124,7 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
         const m = savedViews[member.record.id] ?? member;
         const sum = totals(m);
         const [diff, evidence] = await Promise.all([
-          api.sessionDiffStats(m.record.id).catch(() => null),
+          api.sessionDiffStats(m.record.id, false, `${useStore.getState().diffVersion}:${m.record.status}`).catch(() => null),
           api.candidateEvidence(m.record.id).catch(() => undefined),
         ]);
         const results = currentResults(evidence);

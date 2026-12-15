@@ -1,6 +1,8 @@
 // Identical reads that arrive while one is already running share its result instead of starting their own. The
 // window often asks for the same diff from several places at once (the Git pane, the comparison, a focus refresh),
-// and each would otherwise run its own git processes over the same worktree.
+// and each would otherwise run its own git processes over the same worktree. The window puts what it knows has
+// changed (a commit it made, the session's status) in the key, so a read after such a change never joins one that
+// started before it.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -26,27 +28,28 @@ impl<T: Clone> SingleFlight<T> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, String>>,
     {
-        let (slot, leader) = {
+        let slot = {
             let mut running = self.running.lock().unwrap();
-            match running.get(&key) {
-                Some(slot) => (slot.clone(), false),
-                None => {
-                    let slot: Slot<T> = Arc::new(OnceCell::new());
-                    running.insert(key.clone(), slot.clone());
-                    (slot, true)
+            running.entry(key.clone()).or_insert_with(|| Arc::new(OnceCell::new())).clone()
+        };
+        // Whoever gets here drops the entry when done, finished or cancelled, if it is still this run's: a run left
+        // behind would hand its result to every later request
+        struct Leave<'a, T> {
+            running: &'a Mutex<HashMap<String, Slot<T>>>,
+            key: String,
+            slot: Slot<T>,
+        }
+        impl<T> Drop for Leave<'_, T> {
+            fn drop(&mut self) {
+                let mut running = self.running.lock().unwrap();
+                if running.get(&self.key).is_some_and(|current| Arc::ptr_eq(current, &self.slot)) {
+                    running.remove(&self.key);
                 }
             }
-        };
-        if !leader {
-            // The leader may be dropped (its window request cancelled) before it finishes: then this one does the work
-            return slot.get_or_init(work).await.clone();
         }
-        let result = slot.get_or_init(work).await.clone();
-        let mut running = self.running.lock().unwrap();
-        if running.get(&key).is_some_and(|current| Arc::ptr_eq(current, &slot)) {
-            running.remove(&key);
-        }
-        result
+        let _leave = Leave { running: &self.running, key, slot: slot.clone() };
+        // A request whose first runner was dropped before finishing does the work itself
+        slot.get_or_init(work).await.clone()
     }
 }
 
@@ -74,5 +77,17 @@ mod tests {
         assert_eq!(runs.load(Ordering::SeqCst), 2);
         let again = flight.run("diff:s1".into(), || work(runs.clone())).await;
         assert_eq!(again, Ok(3));
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_run_leaves_nothing_behind() {
+        let flight = SingleFlight::<usize>::new();
+        let slow = flight.run("k".into(), || async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            Ok(1)
+        });
+        assert!(tokio::time::timeout(Duration::from_millis(10), slow).await.is_err());
+        assert_eq!(flight.run("k".into(), || async { Ok(2) }).await, Ok(2));
+        assert_eq!(flight.run("k".into(), || async { Ok(3) }).await, Ok(3));
     }
 }
