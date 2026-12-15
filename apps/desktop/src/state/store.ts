@@ -90,6 +90,8 @@ export const isListedRecord = (r: SessionRecord) => !r.side_of && !r.trashed_at;
 export const isDelegatedUnder = (r: SessionRecord, records: Record<string, SessionRecord>) => !!r.delegate_of && !!records[r.delegate_of];
 /** In the side panel's subagent tab, a delegated session is named by this prefix and its session id */
 export const DELEGATED = "session:";
+/** The subagent tab's list itself, chosen with the back button (null opens the only child directly when there is one) */
+export const CHILD_LIST = "";
 export const delegatedPaneId = (sessionId: string) => `${DELEGATED}${sessionId}`;
 export const delegatedSessionOf = (subagentId: string | null) => (subagentId?.startsWith(DELEGATED) ? subagentId.slice(DELEGATED.length) : null);
 const NO_CHILDREN: SessionRecord[] = [];

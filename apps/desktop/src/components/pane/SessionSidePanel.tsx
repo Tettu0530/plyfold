@@ -8,7 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useT } from "@/i18n";
 import { canFork } from "@/lib/agents";
 import { cn } from "@/lib/utils";
-import { delegatedChildren, delegatedPaneId, delegatedSessionOf, panelModeOf, subagentPaneOf, useIsGitFolder, useStore } from "@/state/store";
+import { CHILD_LIST, delegatedChildren, delegatedPaneId, delegatedSessionOf, panelModeOf, subagentPaneOf, useIsGitFolder, useStore } from "@/state/store";
 import { ColumnResizer } from "./columnLayout";
 import { BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
 import { ReviewBody } from "./Review";
@@ -65,7 +65,8 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
     const delegated = delegatedSessionOf(requestedSubId);
     return delegated ? !!s.records[delegated] : !!s.subagents[subagentPaneOf(mainId, requestedSubId)];
   });
-  const activeSubId = panel?.tab === "subagent" ? (requestedSubId && requestedSubExists ? requestedSubId : onlyChild) : null;
+  const activeSubId =
+    panel?.tab === "subagent" ? (requestedSubId === CHILD_LIST ? null : requestedSubId && requestedSubExists ? requestedSubId : onlyChild) : null;
 
   const lastSubagentId = useRef<string | null>(null);
   useEffect(() => {
@@ -273,7 +274,7 @@ function SubagentPanelTab({
   const activeSub = useStore((s) => (activePaneId ? s.subagents[activePaneId] : undefined));
   const { openSidePanel, cancelSubagent } = useStore.getState();
 
-  if (delegated) return <DelegatedSessionView mainId={mainId} sessionId={delegated} showBack={subagentIds.length + delegatedIds.length > 1} />;
+  if (delegated) return <DelegatedSessionView mainId={mainId} sessionId={delegated} />;
 
   if (activeSub && activeSubId) {
     const { info } = activeSub;
@@ -285,17 +286,17 @@ function SubagentPanelTab({
       <div className="flex min-h-0 grow flex-col">
         <div className="flex shrink-0 flex-col gap-1 border-b px-2 py-1.5">
           <div className="flex min-w-0 items-center gap-1.5 text-xs">
-            {subagentIds.length + delegatedIds.length > 1 && (
+            {
               <button
                 type="button"
                 aria-label={t("side.backToList")}
                 title={t("side.backToList")}
-                onClick={() => openSidePanel(mainId, { tab: "subagent", subagentId: null })}
+                onClick={() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST })}
                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <ArrowLeft className="size-3.5" aria-hidden />
               </button>
-            )}
+            }
             <span className="min-w-0 truncate font-medium text-foreground" title={title}>
               {title}
             </span>

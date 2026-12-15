@@ -6,7 +6,7 @@ import { useEffect } from "react";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { delegatedPaneId, isBusyStatus, loadSession, useStore } from "@/state/store";
+import { CHILD_LIST, delegatedPaneId, isBusyStatus, loadSession, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
 import { agentName, ProviderLogo, Spinner, StatusIcon, statusLabelKey } from "../icons";
 import { Composer } from "./Composer";
@@ -54,7 +54,7 @@ export function DelegatedListRow({ mainId, sessionId }: { mainId: string; sessio
   );
 }
 
-export function DelegatedSessionView({ mainId, sessionId, showBack }: { mainId: string; sessionId: string; showBack: boolean }) {
+export function DelegatedSessionView({ mainId, sessionId }: { mainId: string; sessionId: string }) {
   const t = useT();
   const record = useStore((s) => s.records[sessionId]);
   const view = useStore((s) => s.sessions[sessionId]);
@@ -73,17 +73,17 @@ export function DelegatedSessionView({ mainId, sessionId, showBack }: { mainId: 
     <div className="flex min-h-0 grow flex-col">
       <div className="flex shrink-0 flex-col gap-1 border-b px-2 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5 text-xs">
-          {showBack && (
+          {
             <button
               type="button"
               aria-label={t("side.backToList")}
               title={t("side.backToList")}
-              onClick={() => openSidePanel(mainId, { tab: "subagent", subagentId: null })}
+              onClick={() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST })}
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" aria-hidden />
             </button>
-          )}
+          }
           <span className="min-w-0 truncate font-medium text-foreground" title={record.title}>
             {record.title}
           </span>
