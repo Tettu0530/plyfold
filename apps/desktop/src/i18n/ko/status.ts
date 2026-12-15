@@ -5,6 +5,7 @@ export const status: Record<keyof typeof source, string> = {
   starting: "시작 중",
   reopening: "다시 여는 중",
   working: "작업 중",
+  waitingSubagents: "서브에이전트 대기 중",
   answering: "응답 중",
   awaitingPermission: "권한 확인 대기 중",
   stalled: "응답 없음",

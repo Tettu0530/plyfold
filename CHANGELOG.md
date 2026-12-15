@@ -6,6 +6,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+### Changed
+
+- Update the built-in agent adapters: Claude Code to claude-agent-acp 0.117.1 (Claude Agent SDK 0.3.341), Codex to codex-acp 2.15.0, and Gemini CLI to 0.73.0.
+
 ### Removed
 
 - Gemini CLI is no longer built in. Google is moving its users to Antigravity, which stays built in for Gemini models. Gemini CLI can still be added from the ACP Registry (Profiles → Add agents). Profiles and sessions that use the `gemini` agent start again once it is added.

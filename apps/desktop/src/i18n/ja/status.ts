@@ -3,6 +3,7 @@ export const status = {
   starting: "起動中",
   reopening: "再開中",
   working: "実行中",
+  waitingSubagents: "サブエージェント待ち",
   answering: "回答中",
   awaitingPermission: "確認待ち",
   awaitingAnswer: "回答待ち",
