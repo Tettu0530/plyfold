@@ -814,24 +814,23 @@ static DIFF_STATS: LazyLock<single_flight::SingleFlight<plyfold_worktree::DiffSt
 static DIFF_SNAPSHOTS: LazyLock<single_flight::SingleFlight<(String, Diff)>> = LazyLock::new(single_flight::SingleFlight::new);
 
 #[tauri::command]
-async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>, generation: Option<String>) -> CmdResult<Diff> {
+async fn session_diff(
+    state: State<'_, AppState>,
+    id: String,
+    scope: Option<DiffScope>,
+    options: Option<plyfold_worktree::DiffOptions>,
+    generation: Option<String>,
+) -> CmdResult<Diff> {
+    let options = options.unwrap_or_default();
     let generation = generation.unwrap_or_default();
-    let key = match &scope {
-        Some(DiffScope::Branch { target }) => format!("{id}\0branch\0{target}\0{generation}"),
-        Some(DiffScope::Working) => format!("{id}\0working\0{generation}"),
-        Some(DiffScope::Session) => format!("{id}\0session\0{generation}"),
-        None => format!("{id}\0all\0{generation}"),
+    let view = match scope {
+        Some(DiffScope::Branch { target }) => plyfold_core::DiffView::Branch(target),
+        Some(DiffScope::Working) => plyfold_core::DiffView::Working,
+        Some(DiffScope::Session) => plyfold_core::DiffView::Session,
+        None => plyfold_core::DiffView::All,
     };
-    DIFFS
-        .run(key, || {
-            blocking(&state, move |e| match scope {
-                Some(DiffScope::Branch { target }) => e.branch_diff(&id, &target),
-                Some(DiffScope::Working) => e.working_diff(&id),
-                Some(DiffScope::Session) => e.candidate_diff(&id),
-                None => e.diff(&id),
-            })
-        })
-        .await
+    let key = format!("{id}\0{view:?}\0{}\0{generation}", options.ignore_whitespace);
+    DIFFS.run(key, || blocking(&state, move |e| e.view_diff(&id, view, options))).await
 }
 
 #[tauri::command]
@@ -1352,8 +1351,8 @@ async fn worktree_status(state: State<'_, AppState>, id: String) -> CmdResult<pl
 }
 
 #[tauri::command]
-async fn commit_session(state: State<'_, AppState>, id: String, message: String) -> CmdResult<String> {
-    blocking(&state, move |e| e.commit(&id, &message)).await
+async fn commit_session(state: State<'_, AppState>, id: String, message: String, paths: Option<Vec<String>>) -> CmdResult<String> {
+    blocking(&state, move |e| e.commit_paths(&id, &message, paths.as_deref())).await
 }
 
 #[derive(Serialize)]

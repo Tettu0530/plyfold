@@ -1,4 +1,4 @@
-import { ArrowLeft, MessageSquare } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, MessageSquare, Pilcrow, Search, X } from "lucide-react";
 import { useVisible } from "@/lib/visibility";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { useVirtualRange } from "@/lib/virtual";
 import { useT, type MessageKey } from "@/i18n";
 import { diffSessionOf, isSessionDiff, useIsGitFolder, useStore } from "@/state/store";
-import { Num, ROW, Unified, type RenderDiffNumber } from "../PatchLines";
+import { FOUND, Num, ROW, rowTops, Unified, type RenderDiffNumber } from "../PatchLines";
 import { Segmented } from "../Segmented";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
 import { DiffComments } from "./DiffComments";
@@ -26,6 +26,30 @@ const BADGE: Record<FilePatch["status"], { letter: string; className: string; la
 };
 
 type FileRow = { stat: FileStat; patch: FilePatch | undefined };
+
+/** Where to bring a file's diff into view: a found line, or its first or last change */
+type Target = { seq: number } & ({ line: PatchLine } | { hunk: "first" | "last" });
+
+/** A line that matches the search, in file order */
+type Match = { file: number; line: PatchLine };
+
+/** Lines whose text holds the query (any case), and files whose path does, across the whole diff */
+export function searchDiff(files: FileRow[], query: string): { matches: Match[]; files: Set<number> } {
+  const needle = query.trim().toLowerCase();
+  const matches: Match[] = [];
+  const hit = new Set<number>();
+  if (!needle) return { matches, files: hit };
+  files.forEach((f, i) => {
+    if (f.stat.path.toLowerCase().includes(needle)) hit.add(i);
+    for (const line of f.patch?.lines ?? []) {
+      if ((line.kind === "add" || line.kind === "del" || line.kind === "ctx") && line.text.toLowerCase().includes(needle)) {
+        matches.push({ file: i, line });
+        hit.add(i);
+      }
+    }
+  });
+  return { matches, files: hit };
+}
 
 export function DiffPane({ index, id }: { index: number; id: string }) {
   return <DiffPaneContent key={id} index={index} id={id} />;
@@ -55,6 +79,16 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   const [branchInfo, setBranchInfo] = useState<{ base: string | null; branches: GitHistory["branches"] }>();
   const [branchError, setBranchError] = useState<string | null>(null);
   const [chosenTarget, setChosenTarget] = useState("");
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+  const [query, setQuery] = useState("");
+  const [matchIndex, setMatchIndex] = useState(-1);
+  const [target, setTargetState] = useState<Target | null>(null);
+  const seq = useRef(0);
+  const aim = (next: { line: PatchLine } | { hunk: "first" | "last" }) => setTargetState({ ...next, seq: ++seq.current });
+  const [hunkStep, setHunkStep] = useState<{ dir: 1 | -1; seq: number } | null>(null);
+  // Which target and step were acted on: kept here, since the file view is remounted when the diff reloads, and a
+  // remounted one must not act on them again
+  const done = useRef({ target: 0, step: 0 });
   const status = record?.status;
   const busy = status === "working" || status === "awaiting_permission" || status === "starting" || status === "stalled";
   const [columnWidth, setColumnWidth] = useColumnWidth();
@@ -62,12 +96,14 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   const canRead = !!record?.repo_path && !record.chat && !record.side_of && isGit;
   const canReview = sessionDiff && !!record?.run_group && !record.trashed_at;
   const targets = branchInfo?.branches.map((b) => ({ ...b, ref: `refs/${b.remote ? "remotes" : "heads"}/${b.name}` })) ?? [];
-  const target =
+  const branchTarget =
     targets.find((b) => b.ref === chosenTarget) ??
     targets.find((b) => b.name === branchInfo?.base) ??
     targets.find((b) => !b.remote && (b.name === "main" || b.name === "master"));
-  const targetRef = target?.ref;
-  const diffKey = `${tab}:${targetRef ?? ""}`;
+  const targetRef = branchTarget?.ref;
+  // Comments need the exact snapshot they were written on, so whitespace is only ignored without them
+  const readWhitespace = ignoreWhitespace && !(canReview && commentsOpen);
+  const diffKey = `${tab}:${targetRef ?? ""}:${readWhitespace}`;
   const data = loaded?.key === diffKey ? loaded.data : null;
   const revision = loaded?.key === diffKey ? loaded.revision : undefined;
   const error = tab === "branch" && branchError ? branchError : loaded?.key === diffKey ? loaded.error : null;
@@ -117,7 +153,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
             snapshotError = String(problem);
           }
         }
-        return { data: await api.sessionDiff(sid, scope, generation), snapshotError };
+        return { data: await api.sessionDiff(sid, scope, generation, readWhitespace ? { ignore_whitespace: true } : undefined), snapshotError };
       };
       void read().then(
         (result) => {
@@ -148,7 +184,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
       window.removeEventListener("focus", reload);
       if (timer) clearInterval(timer);
     };
-  }, [sid, status, busy, diffVersion, tab, targetRef, diffKey, sessionDiff, canRead, canReview, commentsOpen, visible]);
+  }, [sid, status, busy, diffVersion, tab, targetRef, diffKey, sessionDiff, canRead, canReview, commentsOpen, visible, readWhitespace]);
 
   const { files, total } = useMemo(() => {
     const byPath = new Map<string, FilePatch>();
@@ -164,6 +200,17 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     });
     return { files, total };
   }, [data]);
+  const found = useMemo(() => searchDiff(files, query), [files, query]);
+  const searching = query.trim() !== "";
+  // A reload (every few seconds while the agent works) can change the matches: start over rather than point elsewhere
+  const matchCount = found.matches.length;
+  useEffect(() => setMatchIndex(-1), [matchCount, data]);
+  const match = searching && matchIndex >= 0 ? found.matches[matchIndex] : undefined;
+  // While searching, the file shown is one of those listed
+  useEffect(() => {
+    if (!searching || found.files.size === 0 || found.files.has(Math.min(sel, files.length - 1))) return;
+    setSel(Math.min(...found.files));
+  }, [searching, found, sel, files.length]);
 
   // A conversation and a side chat have no repository, so there is no Git view for them. A pane opened before this
   // was checked (an older layout saved with one, say) says so rather than reading a folder that is not a repository
@@ -213,12 +260,26 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
         }
       : undefined;
   const emptyLabel =
-    tab === "branch" && branchInfo && !target
+    tab === "branch" && branchInfo && !branchTarget
       ? t(targets.length ? "diff.chooseComparisonBranch" : "diff.noComparisonBranches")
       : data && files.length === 0
         ? t(tab === "changes" && !sessionDiff ? "diff.noWorkingChanges" : "diff.noChanges")
         : null;
   const empty = emptyLabel ? <p className="p-4 text-xs text-muted-foreground">{emptyLabel}</p> : null;
+
+  // Moving between changes: within a file, then on into the next or previous file that has some
+  const step = (dir: 1 | -1) => setHunkStep({ dir, seq: ++seq.current });
+  const edge = (dir: 1 | -1) => {
+    const at = Math.min(sel, files.length - 1);
+    for (let i = at + dir; i >= 0 && i < files.length; i += dir) {
+      if (searching && !found.files.has(i)) continue;
+      if (files[i].patch?.lines.some((l) => l.kind === "hunk")) {
+        setSel(i);
+        aim({ hunk: dir === 1 ? "first" : "last" });
+        return;
+      }
+    }
+  };
 
   const list = (
     <div className="flex min-h-0 grow flex-col overflow-y-auto">
@@ -233,8 +294,65 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
           </span>
         )}
       </div>
+      {data && files.length > 0 && (
+        <div className="flex shrink-0 items-center gap-1.5 px-2 pb-1.5">
+          <label className="flex h-7 min-w-0 grow items-center gap-1.5 rounded-lg border border-input px-2 focus-within:ring-1 focus-within:ring-ring">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <input
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setMatchIndex(-1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && query) {
+                  e.stopPropagation();
+                  setQuery("");
+                  setMatchIndex(-1);
+                } else if (e.key === "Enter" && found.matches.length > 0) {
+                  e.preventDefault();
+                  const step = e.shiftKey ? -1 : 1;
+                  const next = (matchIndex + step + found.matches.length) % found.matches.length;
+                  const m = found.matches[next];
+                  setMatchIndex(next);
+                  setSel(m.file);
+                  if (narrow) setReading(true);
+                  aim({ line: m.line });
+                }
+              }}
+              placeholder={t("diff.searchPlaceholder")}
+              aria-label={t("diff.searchPlaceholder")}
+              spellCheck={false}
+              className="h-full min-w-0 grow bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+            />
+            {searching && (
+              <>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular" aria-live="polite">
+                  {found.matches.length === 0
+                    ? found.files.size === 0
+                      ? t("diff.searchNone")
+                      : t("diff.searchFiles", { count: found.files.size })
+                    : t("diff.searchCount", { current: Math.max(matchIndex, 0) + (matchIndex >= 0 ? 1 : 0), total: found.matches.length })}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t("diff.searchClear")}
+                  onClick={() => {
+                    setQuery("");
+                    setMatchIndex(-1);
+                  }}
+                  className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3" aria-hidden />
+                </button>
+              </>
+            )}
+          </label>
+        </div>
+      )}
       <FileList
         files={files}
+        shown={searching ? found.files : null}
         sel={narrow ? -1 : sel}
         onPick={(i) => {
           setSel(i);
@@ -251,6 +369,14 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
       ref={pane}
       aria-label={t("diff.diffPaneLabel", { title: r.title })}
       onMouseDown={() => focusPane(index)}
+      onKeyDown={(e) => {
+        const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
+        if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key === "n" || e.key === "p") {
+          e.preventDefault();
+          step(e.key === "n" ? 1 : -1);
+        }
+      }}
       className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
     >
       <PaneActions slot={index} id={id}>
@@ -301,13 +427,28 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
             </select>
           </label>
         )}
+        <button
+          type="button"
+          aria-pressed={readWhitespace}
+          disabled={canReview && commentsOpen}
+          title={canReview && commentsOpen ? t("diff.ignoreWhitespaceComments") : undefined}
+          onClick={() => setIgnoreWhitespace(!ignoreWhitespace)}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
+            !canReview && "ml-auto",
+            readWhitespace ? "bg-accent text-foreground" : "text-muted-foreground",
+          )}
+        >
+          <Pilcrow className="size-4" aria-hidden />
+          {t("diff.ignoreWhitespace")}
+        </button>
         {canReview && (
           <button
             type="button"
             aria-expanded={commentsOpen}
             onClick={() => setCommentsOpen(!commentsOpen)}
             className={cn(
-              "ml-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent hover:text-foreground",
+              "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-accent hover:text-foreground",
               commentsOpen ? "bg-accent text-foreground" : "text-muted-foreground",
             )}
           >
@@ -317,16 +458,27 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
         )}
       </div>
 
-      {!sessionDiff && (tab === "changes" || target) && (
+      {!sessionDiff && (tab === "changes" || branchTarget) && (
         <p className="shrink-0 truncate border-b px-4 py-2 text-xs text-muted-foreground" title={r.worktree_path ?? r.repo_path ?? undefined}>
-          {tab === "branch" && target ? t("diff.branchRange", { base: target.name }) : tab === "changes" ? t("diff.workingRange") : null}
+          {tab === "branch" && branchTarget ? t("diff.branchRange", { base: branchTarget.name }) : tab === "changes" ? t("diff.workingRange") : null}
         </p>
       )}
 
       {narrow ? (
         // One column: the list, or the picked file's diff in its place
         reading && current ? (
-          <FileDiff file={current} mode="unified" onBack={() => setReading(false)} renderNumber={renderNumber} />
+          <FileDiff
+            file={current}
+            mode="unified"
+            onBack={() => setReading(false)}
+            renderNumber={renderNumber}
+            target={target}
+            found={match?.line}
+            hunkStep={hunkStep}
+            done={done}
+            onStep={step}
+            onEdge={edge}
+          />
         ) : (
           list
         )
@@ -341,7 +493,20 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
           <div className="flex min-w-0 grow flex-col">
             {error && <p className="p-4 text-xs whitespace-pre-wrap text-error">{t("diff.loadFailed", { error })}</p>}
             {empty}
-            {current && <FileDiff file={current} mode={mode} onMode={setMode} renderNumber={renderNumber} />}
+            {current && (
+              <FileDiff
+                file={current}
+                mode={mode}
+                onMode={setMode}
+                renderNumber={renderNumber}
+                target={target}
+                found={match?.line}
+                hunkStep={hunkStep}
+                done={done}
+                onStep={step}
+                onEdge={edge}
+              />
+            )}
           </div>
         </div>
       )}
@@ -363,11 +528,12 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   );
 }
 
-function FileList({ files, sel, onPick }: { files: FileRow[]; sel: number; onPick: (i: number) => void }) {
+function FileList({ files, shown, sel, onPick }: { files: FileRow[]; shown: Set<number> | null; sel: number; onPick: (i: number) => void }) {
   const t = useT();
   return (
     <div role="listbox" aria-label={t("diff.filesLabel")} className="flex flex-col gap-0.5 px-2 pb-2">
       {files.map((f, i) => {
+        if (shown && !shown.has(i)) return null;
         const b = BADGE[f.patch?.status ?? (f.stat.untracked ? "added" : "modified")];
         return (
           <button
@@ -408,18 +574,64 @@ function FileDiff({
   onMode,
   onBack,
   renderNumber,
+  target,
+  found,
+  hunkStep,
+  done,
+  onStep,
+  onEdge,
 }: {
   file: FileRow;
   mode: View;
   onMode?: (v: View) => void;
   onBack?: () => void;
   renderNumber?: RenderDiffNumber;
+  target: Target | null;
+  found?: PatchLine;
+  hunkStep: { dir: 1 | -1; seq: number } | null;
+  done: React.RefObject<{ target: number; step: number }>;
+  onStep: (dir: 1 | -1) => void;
+  onEdge: (dir: 1 | -1) => void;
 }) {
   const t = useT();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const lines = file.patch?.lines;
+  // Rows as laid out in this view, and where each starts
+  const rows = useMemo(
+    () =>
+      !lines
+        ? []
+        : mode === "unified"
+          ? lines.map((l) => ({ kinds: l.kind, has: [l] }))
+          : toSplit(lines).map((r) => ({ kinds: r.kind === "hunk" ? ("hunk" as const) : ("ctx" as const), has: [r.left, r.right] })),
+    [lines, mode],
+  );
+  const tops = useMemo(() => rowTops(rows.map((r) => r.kinds)), [rows]);
+  const hunks = useMemo(() => rows.flatMap((r, i) => (r.kinds === "hunk" ? [tops[i]] : [])), [rows, tops]);
   useEffect(() => {
     if (scrollEl) scrollEl.scrollTop = 0;
   }, [scrollEl, file.stat.path]);
+  // A search result or a change reached from another file
+  useEffect(() => {
+    if (!scrollEl || !target || done.current.target >= target.seq) return;
+    done.current.target = target.seq;
+    if ("line" in target) {
+      const i = rows.findIndex((r) => r.has.includes(target.line));
+      if (i >= 0) scrollEl.scrollTop = Math.max(0, tops[i] - scrollEl.clientHeight / 3);
+    } else {
+      scrollEl.scrollTop = target.hunk === "first" ? 0 : (hunks.at(-1) ?? 0);
+    }
+  }, [scrollEl, target, rows, tops, hunks, done]);
+  // The next or previous change below or above what is in view; past the last or first, the next file's
+  useEffect(() => {
+    if (!scrollEl || !hunkStep || done.current.step >= hunkStep.seq) return;
+    done.current.step = hunkStep.seq;
+    const at = scrollEl.scrollTop;
+    const next = hunkStep.dir === 1 ? hunks.find((top) => top > at + 2) : hunks.findLast((top) => top < at - 2);
+    const bottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
+    if (next !== undefined && !(hunkStep.dir === 1 && bottom)) scrollEl.scrollTop = next;
+    else onEdge(hunkStep.dir);
+  }, [scrollEl, hunkStep, hunks, onEdge, done]);
   return (
     <div className="flex min-h-0 min-w-0 grow flex-col">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-2">
@@ -440,6 +652,28 @@ function FileDiff({
           <span className="text-working">+{file.stat.added}</span> <span className="text-error">−{file.stat.removed}</span>
         </span>
         <span className="grow" />
+        {hunks.length > 0 && (
+          <span className="flex shrink-0 items-center">
+            <button
+              type="button"
+              aria-label={t("diff.prevChange")}
+              title={t("diff.prevChange")}
+              onClick={() => onStep(-1)}
+              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <ChevronUp className="size-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label={t("diff.nextChange")}
+              title={t("diff.nextChange")}
+              onClick={() => onStep(1)}
+              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <ChevronDown className="size-3.5" aria-hidden />
+            </button>
+          </span>
+        )}
         {onMode && (
           <Segmented<View>
             label={t("diff.viewLabel")}
@@ -458,9 +692,9 @@ function FileDiff({
         ) : !file.patch ? (
           <p className="px-4 py-2 text-muted-foreground">{t("diff.noPatchLines")}</p>
         ) : mode === "unified" ? (
-          <Unified lines={file.patch.lines} scrollEl={scrollEl} renderNumber={renderNumber} />
+          <Unified lines={file.patch.lines} scrollEl={scrollEl} renderNumber={renderNumber} found={found} />
         ) : (
-          <Split lines={file.patch.lines} scrollEl={scrollEl} renderNumber={renderNumber} />
+          <Split lines={file.patch.lines} scrollEl={scrollEl} renderNumber={renderNumber} found={found} />
         )}
       </div>
     </div>
@@ -481,7 +715,17 @@ const SPLIT_LINE_HEIGHT = 20;
 const SPLIT_HUNK_HEIGHT = 28;
 const SPLIT_VIRTUAL_THRESHOLD = 80;
 
-function Split({ lines, scrollEl, renderNumber }: { lines: PatchLine[]; scrollEl: HTMLElement | null; renderNumber?: RenderDiffNumber }) {
+function Split({
+  lines,
+  scrollEl,
+  renderNumber,
+  found,
+}: {
+  lines: PatchLine[];
+  scrollEl: HTMLElement | null;
+  renderNumber?: RenderDiffNumber;
+  found?: PatchLine;
+}) {
   const rows = useMemo(() => toSplit(lines), [lines]);
   const itemHeights = useMemo(
     () => (rows.length > SPLIT_VIRTUAL_THRESHOLD ? rows.map((r, i) => (r.kind === "hunk" && i > 0 ? SPLIT_HUNK_HEIGHT : SPLIT_LINE_HEIGHT)) : undefined),
@@ -497,7 +741,7 @@ function Split({ lines, scrollEl, renderNumber }: { lines: PatchLine[]; scrollEl
   });
   const visible = start === 0 && end === rows.length ? rows : rows.slice(start, end);
   const cell = (l: PatchLine | null, side: "old" | "new") => (
-    <div className={cn("flex min-w-0 pr-3 pl-1", l ? ROW[l.kind] : "bg-card/40")}>
+    <div className={cn("flex min-w-0 pr-3 pl-1", l ? ROW[l.kind] : "bg-card/40", l && l === found && FOUND)}>
       {l?.[side] != null && renderNumber ? renderNumber(side, l[side]) : <Num n={l?.[side] ?? null} />}
       <span className="min-w-0 overflow-hidden whitespace-pre">{l?.text ?? ""}</span>
     </div>

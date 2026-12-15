@@ -7,6 +7,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Cap how many verification commands run at once across all comparisons (Settings → "Simultaneous checks", 2 by default). Commands wait for a free slot and show as queued meanwhile; stopping a run marks the commands that never started as canceled, apart from the one interrupted. A new "Run one at a time" option runs each command alone, with no other checks beside it, so durations can be compared. (#115)
+- Find your way around a diff. A search box above the changed files finds text in the changes and file names across the whole diff (Enter and Shift+Enter step through the matches), N and P (or the arrows above a file) jump to the next and previous change and on into the next file, and "Ignore whitespace" hides changes that are only spacing. (#109)
+- Choose what a commit holds. The Git pane's commit form lists the changed files, all ticked; untick some and only the rest are committed, the others stay as they are. (#109)
 
 ### Changed
 

@@ -139,14 +139,19 @@ export const api = {
   sessionInfo: (id: string) => invoke<SessionInfo | null>("session_info", { id }),
   // `generation` names what the window knows has changed (a commit it made, the session's status): reads with the
   // same one may share a git run that is already going, a read with a new one never joins an older run
-  sessionDiff: (id: string, scope?: { kind: "working" | "session" } | { kind: "branch"; target: string }, generation?: string) =>
-    invoke<Diff>("session_diff", { id, scope, generation }),
+  sessionDiff: (
+    id: string,
+    scope?: { kind: "working" | "session" } | { kind: "branch"; target: string },
+    generation?: string,
+    options?: { ignore_whitespace?: boolean },
+  ) => invoke<Diff>("session_diff", { id, scope, generation, options }),
   sessionDiffStats: (id: string, workingOnly = false, generation?: string) =>
     invoke<{ files: number; added: number; removed: number }>("session_diff_stats", { id, workingOnly, generation }),
   candidateDiffSnapshot: (id: string, generation?: string) => invoke<[string, Diff]>("candidate_diff_snapshot", { id, generation }),
   diffBranches: (id: string) => invoke<[string | null, GitHistory["branches"]]>("diff_branches", { id }),
   worktreeStatus: (id: string) => invoke<WtStatus>("worktree_status", { id }),
-  commitSession: (id: string, message: string) => invoke<string>("commit_session", { id, message }),
+  /** With `paths`, only those files (relative to the checkout) go into the commit */
+  commitSession: (id: string, message: string, paths?: string[]) => invoke<string>("commit_session", { id, message, paths }),
   mergeSession: (id: string, comparison?: ComparisonRecord) =>
     invoke<{ target: string; cleaned: boolean; history_error: string | null; cleanup_error: string | null }>("merge_session", { id, comparison }),
   getSettings: () => invoke<SettingsView>("get_settings"),
