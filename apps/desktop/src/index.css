@@ -193,6 +193,7 @@
    It signals work in progress, so it is exempt from the no-decorative-loops rule (same as a spinner).
    Uses a GPU-composited translate3d overlay tinted with --background so text dims to --muted-foreground outside the band without background bleed. */
 @layer components {
+  /* --shimmer-surface: the color behind the text, when it is not the page background (a card) */
   .shimmer {
     position: relative;
     display: inline-block;
@@ -207,11 +208,11 @@
     pointer-events: none;
     background-image: linear-gradient(
       90deg,
-      color-mix(in srgb, var(--background) 37%, transparent) 0%,
-      color-mix(in srgb, var(--background) 37%, transparent) 40%,
+      color-mix(in srgb, var(--shimmer-surface, var(--background)) 37%, transparent) 0%,
+      color-mix(in srgb, var(--shimmer-surface, var(--background)) 37%, transparent) 40%,
       transparent 50%,
-      color-mix(in srgb, var(--background) 37%, transparent) 60%,
-      color-mix(in srgb, var(--background) 37%, transparent) 100%
+      color-mix(in srgb, var(--shimmer-surface, var(--background)) 37%, transparent) 60%,
+      color-mix(in srgb, var(--shimmer-surface, var(--background)) 37%, transparent) 100%
     );
     transform: translate3d(-60%, 0, 0);
     animation: shimmer 2.2s linear infinite;

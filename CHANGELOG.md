@@ -9,6 +9,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Removed
 
 - Gemini CLI is no longer built in. Google is moving its users to Antigravity, which stays built in for Gemini models. Gemini CLI can still be added from the ACP Registry (Profiles → Add agents). Profiles and sessions that use the `gemini` agent start again once it is added.
+
 ### Fixed
 
 - Read a profile's models, efforts and modes from its agent again the first time the new session screen shows it in a run of the app. The pickers showed what the profile's last session reported, so a model added by a CLI or provider update did not appear until a session of that profile started.
