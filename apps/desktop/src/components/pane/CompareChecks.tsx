@@ -1,5 +1,6 @@
 // Verification commands in a comparison: pick or type commands, run them in every candidate's worktree, and show each
 // one's status, duration and output next to the usual numbers (a pass is evidence, not a verdict)
+import { useVisible } from "@/lib/visibility";
 import { Ban, Check, CircleAlert, Clock, ListChecks, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -39,6 +40,11 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
   const [refresh, setRefresh] = useState(0);
   const diffVersion = useStore((s) => s.diffVersion);
   const candidateStates = JSON.stringify(members.map(({ record }) => [record.id, record.status]));
+  // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
+  const visible = useVisible();
+  const working = (JSON.parse(candidateStates) as [string, string][]).some(
+    ([, status]) => status === "starting" || status === "working" || status === "awaiting_permission",
+  );
   useEffect(() => {
     if (!inTauri || !active) return;
     const candidates = JSON.parse(candidateStates) as [string, string][];
@@ -60,13 +66,14 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
     };
     void reload();
     window.addEventListener("focus", reload);
-    const timer = setInterval(reload, 15_000);
+    // Evidence only changes while a candidate works; idle candidates are read once (and on focus)
+    const timer = visible && working ? setInterval(reload, 15_000) : undefined;
     return () => {
       alive = false;
       window.removeEventListener("focus", reload);
       clearInterval(timer);
     };
-  }, [active, candidateStates, diffVersion, refresh, verification.running]);
+  }, [visible, working, active, candidateStates, diffVersion, refresh, verification.running]);
 
   useEffect(() => {
     if (!inTauri || !repo) return;

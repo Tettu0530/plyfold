@@ -1,6 +1,7 @@
 import { PanelLeft } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { canFork } from "@/lib/agents";
+import { useDocumentVisible } from "@/lib/visibility";
 import { lazy, Suspense, useEffect } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -33,6 +34,12 @@ const SettingsView = lazy(() => import("./components/SettingsView").then((m) => 
 const SearchCard = lazy(() => import("./components/SearchCard").then((m) => ({ default: m.SearchCard })));
 
 function useShortcuts() {
+  // A hidden window (minimized, or behind a full-screen app) pauses every CSS animation (see index.css)
+  const windowVisible = useDocumentVisible();
+  useEffect(() => {
+    if (windowVisible) delete document.documentElement.dataset.windowHidden;
+    else document.documentElement.dataset.windowHidden = "";
+  }, [windowVisible]);
   useEffect(() => {
     const nativeTabShortcuts = isMac && inTauri;
     const tabShortcut = (index: number | null) => {
@@ -212,7 +219,12 @@ export default function App() {
         <div className="relative flex min-h-0 grow">
           {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
               While closed it is inert, so focus and screen readers skip it */}
-          <div style={{ width: sidebarOpen ? sidebarWidth : 0 }} inert={!sidebarOpen} className="flex shrink-0 overflow-hidden">
+          <div
+            style={{ width: sidebarOpen ? sidebarWidth : 0 }}
+            inert={!sidebarOpen}
+            data-sidebar-closed={sidebarOpen ? undefined : ""}
+            className="flex shrink-0 overflow-hidden"
+          >
             <Sidebar />
           </div>
           <PaneGrid />
