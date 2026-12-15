@@ -1,4 +1,5 @@
 import { Fragment, lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { PaneVisibleContext } from "@/lib/visibility";
 import { createPortal } from "react-dom";
 
 import { useT } from "@/i18n";
@@ -40,30 +41,32 @@ function TabContent({ index, id, layout, active }: { index: number; id: string; 
   useLayoutEffect(() => () => container.remove(), [container]);
 
   return createPortal(
-    <PaneMenu slot={index}>
-      <div className="flex min-h-0 min-w-0 grow">
-        <div
-          className="flex min-h-0 min-w-0 grow [&>section]:min-w-0 [&>section]:grow"
-          onContextMenu={(event) => {
-            const target = event.target;
-            if (
-              target instanceof Element &&
-              (!event.currentTarget.contains(target) || target.closest("input, textarea, [contenteditable]:not([contenteditable=false])"))
-            ) {
-              event.stopPropagation();
-            }
-          }}
-        >
-          {isTerminal(id) ? (
-            <Suspense fallback={null}>
-              <TerminalPane index={index} id={id} />
-            </Suspense>
-          ) : (
-            <StablePane index={index} id={id} active={active} />
-          )}
+    <PaneVisibleContext.Provider value={active}>
+      <PaneMenu slot={index}>
+        <div className="flex min-h-0 min-w-0 grow">
+          <div
+            className="flex min-h-0 min-w-0 grow [&>section]:min-w-0 [&>section]:grow"
+            onContextMenu={(event) => {
+              const target = event.target;
+              if (
+                target instanceof Element &&
+                (!event.currentTarget.contains(target) || target.closest("input, textarea, [contenteditable]:not([contenteditable=false])"))
+              ) {
+                event.stopPropagation();
+              }
+            }}
+          >
+            {isTerminal(id) ? (
+              <Suspense fallback={null}>
+                <TerminalPane index={index} id={id} />
+              </Suspense>
+            ) : (
+              <StablePane index={index} id={id} active={active} />
+            )}
+          </div>
         </div>
-      </div>
-    </PaneMenu>,
+      </PaneMenu>
+    </PaneVisibleContext.Provider>,
     container,
   );
 }

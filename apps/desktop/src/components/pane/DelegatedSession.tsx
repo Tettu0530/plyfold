@@ -154,7 +154,7 @@ export function DelegateCall({ tool, parentId }: { tool: ToolCall; parentId?: st
   const failed = tool.status === "failed" || (!child && tool.status === "completed");
   const childState = record ? sessionAsChild(record.status) : null;
   const running = childState?.state === "running" || childState?.state === "requires_action";
-  const now = useNow(running);
+  const now = useNow(running, record?.created_at ?? null);
   const time = record ? seconds(Math.max(0, (running ? now : record.updated_at) - record.created_at)) : null;
   if (!record || !line || !childState) {
     return (

@@ -88,7 +88,7 @@ const shortPath = (p: string) => p.split("/").slice(-3).join("/");
 function Status({ t }: { t: ToolCall }) {
   const tr = useT();
   const running = t.status === "pending" || t.status === "in_progress";
-  const now = useNow(running && t.startedAt != null);
+  const now = useNow(running && t.startedAt != null, t.startedAt);
   // Count elapsed time while running; show the duration once done
   const elapsed = t.startedAt != null ? (running ? now : (t.endedAt ?? t.startedAt)) - t.startedAt : null;
   const time = elapsed != null && (running || elapsed >= 100) ? <span className="font-mono tabular">{seconds(Math.max(0, elapsed))}</span> : null;
@@ -542,7 +542,7 @@ export const SubagentCall = memo(function SubagentCall({
   const handedBack = live?.info.handed_back || item.handedBack || false;
   const hasPermission = (live?.permissions.length ?? 0) > 0;
   const running = isSubagentActive(state);
-  const now = useNow(running && item.startedAt != null);
+  const now = useNow(running && item.startedAt != null, item.startedAt);
   const elapsed = item.startedAt != null ? (running ? now : (item.endedAt ?? item.startedAt)) - item.startedAt : null;
   const time = elapsed != null && (running || elapsed >= 100) ? seconds(Math.max(0, elapsed)) : null;
   const model = live?.info.model;
@@ -596,7 +596,7 @@ export const SubagentHandbackCall = memo(function SubagentHandbackCall({
   }, [current]);
 
   const sending = item.status === "sending";
-  const now = useNow(sending && item.startedAt != null);
+  const now = useNow(sending && item.startedAt != null, item.startedAt);
   const elapsed = item.startedAt != null ? (sending ? now : (item.endedAt ?? item.startedAt)) - item.startedAt : null;
   const time = elapsed != null && (sending || elapsed >= 100) ? seconds(Math.max(0, elapsed)) : null;
 

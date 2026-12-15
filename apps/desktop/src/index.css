@@ -234,18 +234,24 @@
       animation: none;
     }
   }
-  /* The working spinner: twelve bars around a circle, each fading in turn (it only changes opacity, so it stays on with
-     Reduce motion, like the system's activity indicator) */
-  .spinner-bar {
-    animation: spinner-fade 1.2s linear infinite;
+  /* The working spinner turns a bar at a time (see Spinner in icons.tsx). It stays on with Reduce motion, like the
+     system's activity indicator */
+  .spinner {
+    animation: spinner-turn 1.2s steps(12) infinite;
   }
-  @keyframes spinner-fade {
+  @keyframes spinner-turn {
     from {
-      opacity: 1;
+      transform: rotate(0deg);
     }
     to {
-      opacity: 0.15;
+      transform: rotate(360deg);
     }
+  }
+  /* Nothing moves where it cannot be seen: a tab behind the selected one, the closed sidebar, a hidden window */
+  [role="tabpanel"].invisible *,
+  [data-sidebar-closed] *,
+  html[data-window-hidden] * {
+    animation-play-state: paused !important;
   }
 }
 
