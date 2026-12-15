@@ -17,7 +17,7 @@ You can override these definitions or add other ACP agents in `config.toml` unde
 
 ## Antigravity
 
-Google is moving Gemini CLI users to Antigravity CLI, and since 2026-06-18 Gemini CLI no longer serves free, Google AI Pro and Ultra sign-ins. Plyfold no longer ships or offers Gemini CLI; use Antigravity for Gemini models.
+Google is moving Gemini CLI users to Antigravity CLI, and since 2026-06-18 Gemini CLI no longer serves free, Google AI Pro and Ultra sign-ins. Gemini CLI is no longer built in; Antigravity is. Gemini CLI can still be added from the ACP Registry (Profiles → Add agents).
 
 Antigravity is built in as `antigravity-acp`. Plyfold downloads it from the ACP Registry (checked against the registry's SHA-256) when you first start a session with it, so that start needs the network. Sign in once in a terminal with `agy`; Plyfold then reuses that login and signs in with `oauth-personal` when the agent asks. It has no fork, so no side chat.
 

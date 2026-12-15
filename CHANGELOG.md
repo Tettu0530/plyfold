@@ -6,7 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Removed
 
-- Gemini CLI is no longer built in or offered from the ACP Registry list. Google is moving its users to Antigravity, which Plyfold keeps built in for Gemini models. Profiles and sessions that use the `gemini` agent no longer start unless `config.toml` defines that agent under `[agents.gemini]`.
+- Gemini CLI is no longer built in. Google is moving its users to Antigravity, which stays built in for Gemini models. Gemini CLI can still be added from the ACP Registry (Profiles → Add agents). Profiles and sessions that use the `gemini` agent start again once it is added.
 
 ### Fixed
 
