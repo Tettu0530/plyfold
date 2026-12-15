@@ -86,6 +86,9 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   const seq = useRef(0);
   const aim = (next: { line: PatchLine } | { hunk: "first" | "last" }) => setTargetState({ ...next, seq: ++seq.current });
   const [hunkStep, setHunkStep] = useState<{ dir: 1 | -1; seq: number } | null>(null);
+  // Which target and step were acted on: kept here, since the file view is remounted when the diff reloads, and a
+  // remounted one must not act on them again
+  const done = useRef({ target: 0, step: 0 });
   const status = record?.status;
   const busy = status === "working" || status === "awaiting_permission" || status === "starting" || status === "stalled";
   const [columnWidth, setColumnWidth] = useColumnWidth();
@@ -198,7 +201,15 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   }, [data]);
   const found = useMemo(() => searchDiff(files, query), [files, query]);
   const searching = query.trim() !== "";
+  // A reload (every few seconds while the agent works) can change the matches: start over rather than point elsewhere
+  const matchCount = found.matches.length;
+  useEffect(() => setMatchIndex(-1), [matchCount, data]);
   const match = searching && matchIndex >= 0 ? found.matches[matchIndex] : undefined;
+  // While searching, the file shown is one of those listed
+  useEffect(() => {
+    if (!searching || found.files.size === 0 || found.files.has(Math.min(sel, files.length - 1))) return;
+    setSel(Math.min(...found.files));
+  }, [searching, found, sel, files.length]);
 
   // A conversation and a side chat have no repository, so there is no Git view for them. A pane opened before this
   // was checked (an older layout saved with one, say) says so rather than reading a folder that is not a repository
@@ -260,6 +271,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   const edge = (dir: 1 | -1) => {
     const at = Math.min(sel, files.length - 1);
     for (let i = at + dir; i >= 0 && i < files.length; i += dir) {
+      if (searching && !found.files.has(i)) continue;
       if (files[i].patch?.lines.some((l) => l.kind === "hunk")) {
         setSel(i);
         aim({ hunk: dir === 1 ? "first" : "last" });
@@ -462,6 +474,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
             target={target}
             found={match?.line}
             hunkStep={hunkStep}
+            done={done}
             onStep={step}
             onEdge={edge}
           />
@@ -488,6 +501,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
                 target={target}
                 found={match?.line}
                 hunkStep={hunkStep}
+                done={done}
                 onStep={step}
                 onEdge={edge}
               />
@@ -562,6 +576,7 @@ function FileDiff({
   target,
   found,
   hunkStep,
+  done,
   onStep,
   onEdge,
 }: {
@@ -573,6 +588,7 @@ function FileDiff({
   target: Target | null;
   found?: PatchLine;
   hunkStep: { dir: 1 | -1; seq: number } | null;
+  done: React.RefObject<{ target: number; step: number }>;
   onStep: (dir: 1 | -1) => void;
   onEdge: (dir: 1 | -1) => void;
 }) {
@@ -595,28 +611,26 @@ function FileDiff({
     if (scrollEl) scrollEl.scrollTop = 0;
   }, [scrollEl, file.stat.path]);
   // A search result or a change reached from another file
-  const handled = useRef(0);
   useEffect(() => {
-    if (!scrollEl || !target || handled.current === target.seq) return;
-    handled.current = target.seq;
+    if (!scrollEl || !target || done.current.target >= target.seq) return;
+    done.current.target = target.seq;
     if ("line" in target) {
       const i = rows.findIndex((r) => r.has.includes(target.line));
       if (i >= 0) scrollEl.scrollTop = Math.max(0, tops[i] - scrollEl.clientHeight / 3);
     } else {
       scrollEl.scrollTop = target.hunk === "first" ? 0 : (hunks.at(-1) ?? 0);
     }
-  }, [scrollEl, target, rows, tops, hunks]);
+  }, [scrollEl, target, rows, tops, hunks, done]);
   // The next or previous change below or above what is in view; past the last or first, the next file's
-  const stepped = useRef(0);
   useEffect(() => {
-    if (!scrollEl || !hunkStep || stepped.current === hunkStep.seq) return;
-    stepped.current = hunkStep.seq;
+    if (!scrollEl || !hunkStep || done.current.step >= hunkStep.seq) return;
+    done.current.step = hunkStep.seq;
     const at = scrollEl.scrollTop;
     const next = hunkStep.dir === 1 ? hunks.find((top) => top > at + 2) : hunks.findLast((top) => top < at - 2);
     const bottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
     if (next !== undefined && !(hunkStep.dir === 1 && bottom)) scrollEl.scrollTop = next;
     else onEdge(hunkStep.dir);
-  }, [scrollEl, hunkStep, hunks, onEdge]);
+  }, [scrollEl, hunkStep, hunks, onEdge, done]);
   return (
     <div className="flex min-h-0 min-w-0 grow flex-col">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-2">

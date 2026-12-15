@@ -474,10 +474,6 @@ fn diff_from(dir: &Path, base: &str, head: Option<&str>, include_patch: bool, op
         let (a, r, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
         // Renames and copies report an empty path followed by two NUL-terminated names.
         let path = if path.is_empty() { entries.nth(1).unwrap_or("") } else { path };
-        // With whitespace ignored, a file whose only changes were whitespace has nothing left to show
-        if options.ignore_whitespace && a == "0" && r == "0" {
-            continue;
-        }
         out.files.push(FileStat { path: path.to_string(), added: a.parse().unwrap_or(0), removed: r.parse().unwrap_or(0), untracked: false, binary: a == "-" });
     }
     out.patch = patch;

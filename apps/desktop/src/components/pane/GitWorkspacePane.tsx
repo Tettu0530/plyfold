@@ -134,15 +134,28 @@ function CheckoutOverview({
   const [message, setMessage] = useState(r.title);
   // The files the commit will hold: every changed file until some are unticked
   const [changed, setChanged] = useState<FileStat[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
   const [left, setLeft] = useState<Set<string>>(new Set());
+  // Opening the form starts with every file ticked; a reload while it is open (after a failed commit, say) keeps
+  // what was unticked
+  useEffect(() => {
+    if (confirm === "commit") setLeft(new Set());
+  }, [confirm]);
   useEffect(() => {
     if (confirm !== "commit") return;
     let alive = true;
-    setChanged(null);
-    setLeft(new Set());
     void api.sessionDiff(r.id, { kind: "working" }).then(
-      (d) => alive && setChanged(d.files),
-      () => alive && setChanged([]),
+      (d) => {
+        if (!alive) return;
+        setChanged(d.files);
+        setListError(null);
+      },
+      (problem) => {
+        if (!alive) return;
+        // Without the list the commit holds every change, as before
+        setChanged(null);
+        setListError(String(problem));
+      },
     );
     return () => {
       alive = false;
@@ -382,6 +395,7 @@ function CheckoutOverview({
                       onChange={(e) => setMessage(e.target.value)}
                       autoFocus
                     />
+                    {listError && <p className="text-xs text-error">{t("pane.gitCommitListFailed", { error: listError })}</p>}
                     {changed && changed.length > 0 && (
                       <fieldset className="flex max-h-48 flex-col gap-0.5 overflow-y-auto rounded-lg border p-1.5">
                         <legend className="sr-only">{t("pane.gitCommitFiles")}</legend>

@@ -111,6 +111,7 @@ export const pane: Record<keyof typeof source, string> = {
   gitCommitAll: "提交 {branch} 上的所有更改",
   gitCommitPicked: "在 {branch} 上提交所选的 {count}/{total} 个文件",
   gitCommitFiles: "要提交的文件",
+  gitCommitListFailed: "无法列出更改的文件，提交将包含所有更改：{error}",
   gitStatusFailed: "无法读取 Git 状态：{error}",
   gitRefresh: "刷新",
   gitAheadCount: "未推送的提交：{count}",

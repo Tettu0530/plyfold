@@ -111,6 +111,7 @@ export const pane: Record<keyof typeof source, string> = {
   gitCommitAll: "Hacer commit de todos los cambios en {branch}",
   gitCommitPicked: "Hacer commit de {count} de {total} archivos en {branch}",
   gitCommitFiles: "Archivos para el commit",
+  gitCommitListFailed: "No se pudieron listar los archivos cambiados; el commit incluirá todos los cambios: {error}",
   gitStatusFailed: "No se pudo leer el estado de Git: {error}",
   gitRefresh: "Actualizar",
   gitAheadCount: "Commits sin enviar: {count}",

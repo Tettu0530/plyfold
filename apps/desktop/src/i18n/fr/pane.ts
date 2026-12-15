@@ -112,6 +112,7 @@ export const pane: Record<keyof typeof source, string> = {
   gitCommitAll: "Valider toutes les modifications sur {branch}",
   gitCommitPicked: "Valider {count} fichiers sur {total} sur {branch}",
   gitCommitFiles: "Fichiers à valider",
+  gitCommitListFailed: "Impossible de lister les fichiers modifiés ; le commit contiendra toutes les modifications : {error}",
   gitStatusFailed: "Impossible de lire l’état de Git : {error}",
   gitRefresh: "Actualiser",
   gitAheadCount: "Commits non poussés : {count}",

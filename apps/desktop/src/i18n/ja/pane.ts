@@ -109,6 +109,7 @@ export const pane = {
   gitCommitAll: "{branch} のすべての変更をコミット",
   gitCommitPicked: "{branch} に、選んだ {count} / {total} 件のファイルをコミット",
   gitCommitFiles: "コミットするファイル",
+  gitCommitListFailed: "変更したファイルの一覧を読めませんでした。コミットには、すべての変更が入ります: {error}",
   gitStatusFailed: "Git の状態を取得できませんでした: {error}",
   gitRefresh: "更新",
   gitAheadCount: "未 push のコミット {count} 件",

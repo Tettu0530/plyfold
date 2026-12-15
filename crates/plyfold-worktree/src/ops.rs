@@ -84,13 +84,36 @@ pub fn commit_paths(dir: &std::path::Path, message: &str, paths: Option<&[String
                     "Выберите файлы для коммита"
                 )));
             }
+            // A rename is listed under its new name: picking it takes the old name's deletion along
+            let mut picked: Vec<String> = paths.to_vec();
+            if let Ok(staged) = git(dir, &["diff", "--cached", "-M", "--name-status", "-z"]) {
+                let mut fields = staged.split_terminator('\0');
+                while let Some(status) = fields.next() {
+                    if status.starts_with('R') || status.starts_with('C') {
+                        let (Some(old), Some(new)) = (fields.next(), fields.next()) else { break };
+                        if status.starts_with('R') && picked.iter().any(|p| p == new) && !picked.iter().any(|p| p == old) {
+                            picked.push(old.to_string());
+                        }
+                    } else {
+                        fields.next();
+                    }
+                }
+            }
+            // What was staged, to put back if staging the picked files fails
+            let before = git(dir, &["write-tree"]).ok().map(|t| t.trim().to_string());
             // Unstage everything (a repository with no commits yet has nothing to reset to), then stage the picked files
             let _ = git(dir, &["reset", "-q"]);
-            for chunk in paths.chunks(200) {
+            let staged = picked.chunks(200).try_for_each(|chunk| {
                 let specs: Vec<String> = chunk.iter().map(|p| format!(":(literal){p}")).collect();
                 let mut args = vec!["add", "-A", "--"];
                 args.extend(specs.iter().map(String::as_str));
-                git(dir, &args)?;
+                git(dir, &args).map(|_| ())
+            });
+            if let Err(problem) = staged {
+                if let Some(tree) = before {
+                    let _ = git(dir, &["read-tree", &tree]);
+                }
+                return Err(problem);
             }
         }
     }
@@ -381,6 +404,16 @@ mod tests {
         let committed = git(&dir, &["show", "--name-only", "--format=", "HEAD"]).unwrap();
         assert_eq!(committed.lines().collect::<Vec<_>>(), ["a.txt", "new file.txt"]);
         assert!(git(&dir, &["status", "--porcelain"]).unwrap().contains("other.txt"));
+        // A staged rename picked by its new name moves the file, and a failed pick leaves the staging as it was
+        g(&["mv", "a.txt", "moved.txt"]);
+        std::fs::write(dir.join("kept.txt"), "k\n").unwrap();
+        g(&["add", "kept.txt"]);
+        assert!(commit_paths(&dir, "x", Some(&["moved.txt".into(), "gone.txt".into()])).is_err());
+        let staged = git(&dir, &["diff", "--cached", "--name-only"]).unwrap();
+        assert!(staged.contains("kept.txt") && staged.contains("moved.txt"), "{staged}");
+        commit_paths(&dir, "move", Some(&["moved.txt".into()])).unwrap();
+        let moved = git(&dir, &["show", "--name-status", "--format=", "-M", "HEAD"]).unwrap();
+        assert!(moved.starts_with("R"), "{moved}");
         assert!(commit_paths(&dir, "x", Some(&["../escape".into()])).is_err());
         assert!(commit_paths(&dir, "x", Some(&[])).is_err());
         let _ = std::fs::remove_dir_all(&dir);
