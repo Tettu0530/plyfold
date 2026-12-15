@@ -169,10 +169,12 @@ impl SessionInfo {
         }
     }
 
-    /// Apply the info-related parts of a session/update. Returns true if anything changed
+    /// Apply the info-related parts of a session/update. Returns true if anything changed (an agent resends the same
+    /// options and commands often, and each change goes to the window in full)
     pub(crate) fn apply_update(&mut self, u: &Value) -> bool {
         match u["sessionUpdate"].as_str() {
             Some("usage_update") => {
+                let before = (self.context_used, self.context_size, self.cost.clone(), self.reported_model.clone());
                 // Some agents report 0 at the start of each message, before the count is in: the context never really
                 // empties (the system prompt alone takes some), so a 0 keeps the last real figure
                 self.context_used = u["used"].as_u64().filter(|&n| n > 0 || self.context_used.is_none()).or(self.context_used);
@@ -183,23 +185,27 @@ impl SessionInfo {
                 if let Some(m) = u["_meta"]["_claude/model"].as_str() {
                     self.reported_model = Some(m.into());
                 }
-                true
+                before != (self.context_used, self.context_size, self.cost.clone(), self.reported_model.clone())
             }
             Some("config_option_update") => {
+                let before = (self.config.clone(), self.modes.clone(), self.current_mode.clone());
                 self.set_config(&u["configOptions"]);
-                true
+                before != (self.config.clone(), self.modes.clone(), self.current_mode.clone())
             }
             Some("available_commands_update") => {
-                self.commands = parse_commands(&u["availableCommands"]);
-                true
+                let commands = parse_commands(&u["availableCommands"]);
+                let changed = commands != self.commands;
+                self.commands = commands;
+                changed
             }
             Some("current_mode_update") => {
                 let id = u["currentModeId"].as_str().map(str::to_string);
+                let changed = self.current_mode != id;
                 self.current_mode = id.clone();
                 if let Some(o) = self.config.iter_mut().find(|o| o.category == Category::Mode) {
                     o.current = id;
                 }
-                true
+                changed
             }
             _ => false,
         }
@@ -384,6 +390,8 @@ mod tests {
             {"name": "", "description": "broken"}
         ]});
         assert!(info.apply_update(&u));
+        // The same list again is not a change, so the full info is not sent to the window again
+        assert!(!info.apply_update(&u));
         assert_eq!(info.commands.len(), 2);
         assert_eq!(info.commands[0].hint.as_deref(), Some("instructions"));
         assert_eq!(info.commands[1].name, "review");

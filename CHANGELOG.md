@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Send the running turn's clock to the window on its own (a few numbers every half second) instead of the whole session info with every slash command. The full info now goes only when something in it changes, and the window keeps the same commands, options and modes when they come again unchanged, so a streaming answer no longer re-renders the whole transcript twice a second.
+
 ## [0.19.0] - 2026-12-15
 
 An agent can hand a task to another profile, even another agent, and the delegated session shows under it like a subagent. Side chats stop talking about plan mode, sessions waiting for subagents look at rest, and Gemini CLI moves from built in to the ACP Registry.
