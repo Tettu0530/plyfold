@@ -1,5 +1,6 @@
 // The sessions started together from one prompt, side by side in numbers: how each did (state, time, tokens, cost,
 // diff), and a way to take the one you want into the repository and put the rest in the trash
+import { useVisible } from "@/lib/visibility";
 import { Check, ExternalLink, GitBranch, GitMerge, Scale, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -48,6 +49,8 @@ type DiffSum = { files: number; added: number; removed: number };
 function useDiff(id: string, status: string, active: boolean): DiffSum | null {
   const [sum, setSum] = useState<DiffSum | null>(null);
   const version = useStore((s) => s.diffVersion);
+  // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
+  const visible = useVisible();
   useEffect(() => {
     if (!inTauri || !active) return;
     let alive = true;
@@ -65,12 +68,12 @@ function useDiff(id: string, status: string, active: boolean): DiffSum | null {
       }
     };
     void load();
-    const timer = BUSY.has(status) ? setInterval(load, 5000) : undefined;
+    const timer = visible && BUSY.has(status) ? setInterval(load, 5000) : undefined;
     return () => {
       alive = false;
       if (timer) clearInterval(timer);
     };
-  }, [id, status, version, active]);
+  }, [visible, id, status, version, active]);
   return sum;
 }
 

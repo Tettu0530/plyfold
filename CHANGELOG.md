@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Use less CPU and GPU while little is happening. The working spinner turns as one shape a step at a time, instead of twelve bars each fading with its own animation. Animations stop in tabs behind the selected one, in the closed sidebar, and while the window is hidden. Elapsed times share one clock that re-renders a time only when its display changes (every second past a minute) and stops when it cannot be seen. Polling of diffs, Git status, comparison evidence and side-chat age pauses for tabs that are not shown and for a hidden window, and comparison evidence is polled only while a candidate works.
 - Send the running turn's clock to the window on its own (a few numbers every half second) instead of the whole session info with every slash command. The full info now goes only when something in it changes, and the window keeps the same commands, options and modes when they come again unchanged, so a streaming answer no longer re-renders the whole transcript twice a second.
 
 ## [0.19.0] - 2026-12-15

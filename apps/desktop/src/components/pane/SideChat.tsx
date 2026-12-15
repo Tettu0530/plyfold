@@ -1,6 +1,7 @@
 // The side chat: a read-only fork of the session beside it, for questions that should not enter the main conversation.
 // It opens as a column at the pane's right edge
 
+import { useVisible } from "@/lib/visibility";
 import { MessageCircleQuestionMark, Quote, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -19,10 +20,13 @@ import { Spinner } from "../icons";
 /** "Forked n min ago", refreshed every half minute */
 function useAge(since: number) {
   const [now, setNow] = useState(() => Date.now());
+  const visible = useVisible();
   useEffect(() => {
+    if (!visible) return;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
-  }, []);
+  }, [visible]);
   return Math.max(0, Math.floor((now - since) / 60_000));
 }
 

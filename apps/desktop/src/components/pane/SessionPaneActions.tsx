@@ -1,4 +1,5 @@
 import { ArrowUp, Bot, Columns3, Diff, Ellipsis, GitBranch, PanelRight, PanelRightClose, Square } from "lucide-react";
+import { useVisible } from "@/lib/visibility";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -36,6 +37,8 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   const busy = status === "working" || status === "awaiting_permission" || status === "stalled";
   const git = useGitInfo(inRepo ? id : "", busy);
 
+  // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
+  const visible = useVisible();
   useEffect(() => {
     if (!inRepo) return;
     let alive = true;
@@ -46,13 +49,13 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
         .catch(() => alive && setDiffStat(null));
     void refresh();
     window.addEventListener("focus", refresh);
-    const timer = busy ? setInterval(refresh, 15_000) : undefined;
+    const timer = visible && busy ? setInterval(refresh, 15_000) : undefined;
     return () => {
       alive = false;
       window.removeEventListener("focus", refresh);
       if (timer) clearInterval(timer);
     };
-  }, [id, status, inRepo, busy, diffVersion]);
+  }, [visible, id, status, inRepo, busy, diffVersion]);
 
   if (!r) return null;
   const isFullSubpanel = panelMode === "subpanel";

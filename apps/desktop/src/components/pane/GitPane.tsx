@@ -1,4 +1,5 @@
 import { ArrowLeft, MessageSquare } from "lucide-react";
+import { useVisible } from "@/lib/visibility";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "@/lib/api";
@@ -96,6 +97,8 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
 
   // On open, after worktree actions and status changes, when the window comes back, and every few seconds while the
   // agent works (it edits files mid-turn)
+  // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
+  const visible = useVisible();
   useEffect(() => {
     if (!canRead || (tab === "branch" && !targetRef)) return;
     let alive = true;
@@ -138,13 +141,13 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     };
     reload();
     window.addEventListener("focus", reload);
-    const timer = busy || (canReview && commentsOpen) ? setInterval(reload, busy ? 5000 : 15000) : undefined;
+    const timer = visible && (busy || (canReview && commentsOpen)) ? setInterval(reload, busy ? 5000 : 15000) : undefined;
     return () => {
       alive = false;
       window.removeEventListener("focus", reload);
       if (timer) clearInterval(timer);
     };
-  }, [sid, status, busy, diffVersion, tab, targetRef, diffKey, sessionDiff, canRead, canReview, commentsOpen]);
+  }, [sid, status, busy, diffVersion, tab, targetRef, diffKey, sessionDiff, canRead, canReview, commentsOpen, visible]);
 
   const { files, total } = useMemo(() => {
     const byPath = new Map<string, FilePatch>();
