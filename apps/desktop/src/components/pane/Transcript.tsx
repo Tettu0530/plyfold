@@ -41,7 +41,7 @@ import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
 import { DelegateCall, isDelegateCall } from "./DelegatedSession";
-import { WorkflowCall, isWorkflowCall } from "./WorkflowCard";
+import { WorkflowCall, WorkflowDone, isWorkflowCall, isWorkflowSender } from "./WorkflowCard";
 import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
@@ -472,8 +472,19 @@ function SessionMessage({
   );
 }
 
-function SessionReceived({ item, query, active }: { item: Extract<TranscriptItem, { kind: "session_received" }>; query: string; active: number | null }) {
+function SessionReceived({
+  item,
+  query,
+  active,
+  sessionId,
+}: {
+  item: Extract<TranscriptItem, { kind: "session_received" }>;
+  query: string;
+  active: number | null;
+  sessionId?: string;
+}) {
   const tr = useT();
+  if (item.reply && isWorkflowSender(item.sender) && !query) return <WorkflowDone sessionId={sessionId} peer={item.sender} text={item.text} at={item.at} />;
   return (
     <SessionMessage
       icon={item.reply ? Reply : Mail}
@@ -906,7 +917,7 @@ const Segment = memo(
               case "session_received":
                 return (
                   <div key={b.itemIndex} data-find-item={b.itemIndex}>
-                    <SessionReceived item={b} query={finding ? query : ""} active={occurrenceIn(b.itemIndex)} />
+                    <SessionReceived item={b} query={finding ? query : ""} active={occurrenceIn(b.itemIndex)} sessionId={sessionId} />
                   </div>
                 );
               case "agent": {

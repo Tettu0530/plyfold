@@ -54,6 +54,7 @@ export const subagent: Record<keyof typeof source, string> = {
   wfStatusStopped: "중지됨",
   wfStatusDenied: "거부됨",
   wfAsk: "Plyfold가 에이전트가 작성한 스크립트를 실행해 세션을 병렬로 시작합니다. 스크립트는 파일이나 네트워크에 접근할 수 없습니다.",
+  wfFinished: "Superweave 결과",
   wfAskTitle: 'Superweave "{title}" 실행을 허용할까요?',
   wfShowDetails: "사이드 패널에서 열기",
   wfAll: "모든 Superweave",

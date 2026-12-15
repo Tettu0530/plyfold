@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkflowAgent, WorkflowRecord } from "@/lib/types";
 import { mergeWorkflow } from "@/state/store";
-import { isWorkflowCall, newestPending, phaseGroups, requestedWorkflow } from "./WorkflowCard";
+import { isWorkflowCall, isWorkflowSender, newestPending, phaseGroups, requestedWorkflow, workflowOutcome } from "./WorkflowCard";
 
 const record = (script: string, status: WorkflowRecord["status"]): WorkflowRecord => ({
   id: "w1",
@@ -69,5 +69,13 @@ describe("workflow calls", () => {
     const list = [w("a", "s1", "pending", 1), w("b", "s1", "pending", 3), w("c", "s1", "running", 5), w("d", "s2", "pending", 9)];
     expect(newestPending(list, "s1")).toBe("b");
     expect(newestPending(list, "s3")).toBeNull();
+  });
+
+  it("reads a finished workflow's message, and tells it from a session's", () => {
+    const text = JSON.stringify({ workflow: "wabc", title: "t", status: "failed", result: null, error: "boom", sessions: [] }, null, 2);
+    expect(workflowOutcome(text)).toEqual({ id: "wabc", status: "failed", result: null, error: "boom" });
+    expect(workflowOutcome(text + "\n\n[cut: the full result is in the workflow card]").id).toBeNull();
+    expect(isWorkflowSender({ id: "wabc", title: "Superweave: fan out" })).toBe(true);
+    expect(isWorkflowSender({ id: "s1", title: "Fix the tests" })).toBe(false);
   });
 });

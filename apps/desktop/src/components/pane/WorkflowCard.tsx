@@ -173,7 +173,8 @@ function PhaseGroup({
   const done = group.agents.filter(agentDone).length;
   const finished = group.agents.length > 0 && done === group.agents.length;
   const start = starts.length ? Math.min(...starts) : null;
-  const end = finished ? Math.max(...group.agents.map((a) => a.finished_at ?? 0)) : now;
+  const groupNow = useNow(!finished && start !== null, start);
+  const end = finished ? Math.max(...group.agents.map((a) => a.finished_at ?? 0)) : Math.max(groupNow, now);
   return (
     <div className="border-t">
       {(group.name || current) && (
@@ -228,7 +229,10 @@ function AgentRow({ agent, onOpen, activity, now }: { agent: WorkflowAgent; onOp
   const queued = agent.session.startsWith("pending:");
   const record = line.record;
   const busy = !queued && !!record && isBusyStatus(record.status);
-  const elapsed = agent.started_at !== null ? (agent.finished_at ?? (busy ? now : (record?.updated_at ?? now))) - agent.started_at : null;
+  // Its own clock: tenths for its first minute, whatever the workflow's age
+  const ticking = busy && agent.started_at !== null && agent.finished_at === null;
+  const own = useNow(ticking, agent.started_at);
+  const elapsed = agent.started_at !== null ? (agent.finished_at ?? (busy ? Math.max(own, now) : (record?.updated_at ?? now))) - agent.started_at : null;
   const toolCount = activity ? Object.values(activity.tools).reduce((a, b) => a + b, 0) : 0;
   return (
     <li className="rounded-md">
@@ -499,4 +503,87 @@ export function WorkflowCall({ tool, parentId }: { tool: ToolCall; parentId?: st
     );
   }
   return <WorkflowCard workflow={workflow} parentId={parentId} />;
+}
+
+/** The message a finished workflow hands back: `{ workflow, title, status, result, error, sessions }`, maybe cut short */
+export function workflowOutcome(text: string): { id: string | null; status: WorkflowStatus | null; result: unknown; error: string | null } {
+  try {
+    const value = JSON.parse(text) as { workflow?: unknown; status?: unknown; result?: unknown; error?: unknown };
+    const status = typeof value.status === "string" && value.status in STATUS_KEY ? (value.status as WorkflowStatus) : null;
+    return {
+      id: typeof value.workflow === "string" ? value.workflow : null,
+      status,
+      result: value.result ?? null,
+      error: typeof value.error === "string" ? value.error : null,
+    };
+  } catch {
+    return { id: null, status: null, result: null, error: null };
+  }
+}
+
+/** A message from a workflow (rather than a session): Superweave hands its outcome back this way */
+export const isWorkflowSender = (peer: { id: string; title: string }) => peer.title.startsWith("Superweave: ");
+
+/** A finished workflow's outcome in the transcript: what it returned, folded, and a way to its side panel */
+export function WorkflowDone({ sessionId, peer, text, at }: { sessionId?: string; peer: { id: string; title: string }; text: string; at: number | null }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const outcome = workflowOutcome(text);
+  const id = outcome.id ?? peer.id;
+  const workflow = useStore((s) => s.workflows[id]);
+  useEffect(() => {
+    if (!workflow && sessionId) void useStore.getState().loadWorkflows(sessionId);
+  }, [workflow, sessionId]);
+  const status = workflow?.status ?? outcome.status ?? "done";
+  const title = workflow?.title ?? peer.title.replace(/^Superweave: /, "");
+  const starts = (workflow?.agents ?? []).map((a) => a.started_at).filter((v): v is number => v !== null);
+  const took = workflow?.finished_at && starts.length ? workflow.finished_at - Math.min(...starts) : null;
+  const result = outcome.result ?? workflow?.result ?? null;
+  const error = outcome.error ?? workflow?.error ?? null;
+  return (
+    <div data-session-event="workflow" className="w-full min-w-0 overflow-hidden rounded-[10px] border bg-card text-xs">
+      <div className="flex min-w-0 items-center gap-x-2 px-2.5 py-2 hover:bg-accent/50">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-w-0 grow items-center gap-x-2 text-left text-muted-foreground"
+        >
+          <ChevronRight className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} aria-hidden />
+          <Network className="size-3.5 shrink-0" aria-hidden />
+          <span className="shrink-0">{t("subagent.wfFinished")}</span>
+          <span className="min-w-0 truncate text-foreground">{title}</span>
+        </button>
+        {workflow && workflow.agents.length > 0 && (
+          <span className="shrink-0 font-mono text-muted-foreground tabular">
+            {t("subagent.wfAgentsDone", { done: workflow.agents.filter(agentDone).length, count: workflow.agents.length })}
+          </span>
+        )}
+        {took !== null && <span className="shrink-0 font-mono text-muted-foreground tabular">{seconds(took)}</span>}
+        <StatusMark status={status} />
+        {at != null && (
+          <time dateTime={new Date(at).toISOString()} className="shrink-0 font-mono text-muted-foreground tabular">
+            {new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </time>
+        )}
+      </div>
+      {open && (
+        <div className="flex flex-col gap-2 border-t px-2.5 py-2">
+          {error && <p className="m-0 wrap-anywhere whitespace-pre-wrap text-error">{error}</p>}
+          {result != null && <Code text={typeof result === "string" ? result : JSON.stringify(result, null, 2)} />}
+          {result == null && !error && <Code text={text} />}
+          {sessionId && (
+            <button
+              type="button"
+              onClick={() => openWorkflowPanel(sessionId, id)}
+              className="flex h-6 w-fit items-center gap-1 rounded-md px-2 text-xs text-foreground hover:bg-accent"
+            >
+              <PanelRight className="size-3.5" aria-hidden />
+              {t("subagent.wfShowDetails")}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

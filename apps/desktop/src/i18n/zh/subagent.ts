@@ -54,6 +54,7 @@ export const subagent: Record<keyof typeof source, string> = {
   wfStatusStopped: "已停止",
   wfStatusDenied: "已拒绝",
   wfAsk: "Plyfold 运行智能体编写的脚本，并行启动会话。脚本无法访问文件或网络。",
+  wfFinished: "Superweave 结果",
   wfAskTitle: "允许运行 Superweave「{title}」吗？",
   wfShowDetails: "在侧边栏打开",
   wfAll: "全部 Superweave",
