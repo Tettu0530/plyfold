@@ -1674,7 +1674,16 @@ async fn a_denied_or_stopped_workflow_reports_so() {
     let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
 
     let denied = eng.request_workflow(&parent.id, workflow_request("return 1;")).await.unwrap();
+    // A call waiting for the person: nothing yet within the wait, then their answer as soon as it comes
+    assert_eq!(eng.await_workflow_decision(&denied.id, Duration::from_millis(100)).await.unwrap(), WorkflowStatus::Pending);
+    let deciding = {
+        let eng = eng.clone();
+        let id = denied.id.clone();
+        tokio::spawn(async move { eng.await_workflow_decision(&id, Duration::from_secs(30)).await.unwrap() })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
     eng.deny_workflow(&denied.id).await.unwrap();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), deciding).await.unwrap().unwrap(), WorkflowStatus::Denied);
     assert_eq!(eng.store().get_workflow(&denied.id).unwrap().status, WorkflowStatus::Denied);
     assert!(eng.approve_workflow(&denied.id).is_err());
 

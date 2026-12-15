@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use plyfold_store::{SessionStatus, ToolActivity, WorkflowAgent, WorkflowRecord, WorkflowStatus, now_ms};
 use plyfold_workflow::{Host, Limits, Outcome, Progress, StopHandle};
@@ -26,6 +27,9 @@ const MAX_LOG: usize = 200;
 /// What the result may take up in the asking agent's context
 const MAX_RESULT: usize = 12_000;
 const MAX_PROMPT: usize = 60_000;
+/// How long run_workflow waits for the person to allow the workflow, by what the asking agent tolerates
+pub const APPROVAL_WAIT_LONG: Duration = Duration::from_secs(600);
+pub const APPROVAL_WAIT_SHORT: Duration = Duration::from_secs(50);
 /// What a workflow keeps of each prompt for its card
 const PROMPT_SHOWN: usize = 2_000;
 
@@ -137,6 +141,44 @@ impl Engine {
     }
 
     /// The full record, script included
+    /// How long a run_workflow call may wait for the person to allow it: as long as the asking agent waits for a tool
+    /// (Claude Code waits long; Codex gives up after a minute, and others are assumed to be as strict)
+    pub fn approval_wait(&self, parent: &str) -> Duration {
+        match self.store().get_session(parent) {
+            Ok(rec) if rec.agent.contains("claude") => APPROVAL_WAIT_LONG,
+            _ => APPROVAL_WAIT_SHORT,
+        }
+    }
+
+    /// Wait until the person allows or declines the workflow, or `wait` passes; its status then
+    pub async fn await_workflow_decision(&self, id: &str, wait: Duration) -> Result<WorkflowStatus, CoreError> {
+        // Listen before looking, so a decision between the two is not missed
+        let mut events = self.subscribe();
+        let status = self.workflow(id)?.status;
+        if status != WorkflowStatus::Pending {
+            return Ok(status);
+        }
+        let decided = tokio::time::timeout(wait, async {
+            loop {
+                match events.recv().await {
+                    Ok(EngineEvent::Workflow { workflow }) if workflow.id == id && workflow.status != WorkflowStatus::Pending => {
+                        return Some(workflow.status);
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let status = self.workflow(id).map(|w| w.status).unwrap_or(WorkflowStatus::Pending);
+                        if status != WorkflowStatus::Pending {
+                            return Some(status);
+                        }
+                    }
+                    Err(_) => return None,
+                }
+            }
+        })
+        .await;
+        Ok(decided.ok().flatten().unwrap_or(WorkflowStatus::Pending))
+    }
+
     pub fn workflow(&self, id: &str) -> Result<WorkflowRecord, CoreError> {
         Ok(self.store().get_workflow(id)?)
     }

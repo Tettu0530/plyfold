@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkflowAgent, WorkflowRecord } from "@/lib/types";
 import { mergeWorkflow } from "@/state/store";
-import { isWorkflowCall, phaseGroups, requestedWorkflow } from "./WorkflowCard";
+import { isWorkflowCall, newestPending, phaseGroups, requestedWorkflow } from "./WorkflowCard";
 
 const record = (script: string, status: WorkflowRecord["status"]): WorkflowRecord => ({
   id: "w1",
@@ -62,5 +62,12 @@ describe("workflow calls", () => {
       ["Review", []],
     ]);
     expect(phaseGroups({ agents, phase: "Review", status: "done" })).toHaveLength(2);
+  });
+
+  it("finds the workflow a call still waits on: the session's newest one waiting to be allowed", () => {
+    const w = (id: string, session_id: string, status: WorkflowRecord["status"], created_at: number) => ({ ...record("", status), id, session_id, created_at });
+    const list = [w("a", "s1", "pending", 1), w("b", "s1", "pending", 3), w("c", "s1", "running", 5), w("d", "s2", "pending", 9)];
+    expect(newestPending(list, "s1")).toBe("b");
+    expect(newestPending(list, "s3")).toBeNull();
   });
 });

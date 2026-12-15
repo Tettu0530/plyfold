@@ -463,10 +463,25 @@ export function WorkflowCard({
   );
 }
 
+const isCallOpen = (tool: ToolCall) => tool.status === "pending" || tool.status === "in_progress";
+
+/** The id of a session's newest workflow that waits to be allowed */
+export function newestPending(workflows: WorkflowRecord[], sessionId: string): string | null {
+  let newest: WorkflowRecord | null = null;
+  for (const w of workflows) {
+    if (w.session_id === sessionId && w.status === "pending" && (!newest || w.created_at > newest.created_at)) newest = w;
+  }
+  return newest?.id ?? null;
+}
+
 /** A run_workflow call in the transcript: the workflow's card once Plyfold has answered */
 export function WorkflowCall({ tool, parentId }: { tool: ToolCall; parentId?: string }) {
   const t = useT();
-  const id = requestedWorkflow(tool.result);
+  const answered = requestedWorkflow(tool.result);
+  // The call waits for the person to allow the workflow, so until it answers, the workflow is this session's newest
+  // one still waiting
+  const waiting = useStore((s) => (answered || !parentId || !isCallOpen(tool) ? null : newestPending(Object.values(s.workflows), parentId)));
+  const id = answered ?? waiting;
   const workflow = useStore((s) => (id ? s.workflows[id] : undefined));
   useEffect(() => {
     if (id && !workflow && parentId) void useStore.getState().loadWorkflows(parentId);

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use plyfold_acp::schema::McpServerStdio;
-use plyfold_store::{SessionRecord, SessionStatus};
+use plyfold_store::{SessionRecord, SessionStatus, WorkflowStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
@@ -26,6 +26,8 @@ const DELIVERY_WAIT: Duration = Duration::from_secs(300);
 const SOCKET_WAIT: Duration = Duration::from_secs(3);
 /// A delegate call starts an agent and waits for part of its turn (see delegate::MAX_WAIT)
 const DELEGATE_WAIT: Duration = Duration::from_secs(120);
+/// A run_workflow call waits for the person to allow the workflow (see workflow::APPROVAL_WAIT_LONG)
+const WORKFLOW_WAIT: Duration = Duration::from_secs(660);
 
 pub struct Mailbox {
     executable: PathBuf,
@@ -195,7 +197,7 @@ impl Engine {
                 let (Some(inner), Ok(connection)) = (engine.upgrade(), connections.clone().try_acquire_owned()) else { continue };
                 tokio::spawn(async move {
                     let _connection = connection;
-                    let _ = tokio::time::timeout(DELEGATE_WAIT, serve(Engine { inner }, socket)).await;
+                    let _ = tokio::time::timeout(WORKFLOW_WAIT, serve(Engine { inner }, socket)).await;
                 });
             }
         });
@@ -422,11 +424,25 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
             let req: crate::workflow::WorkflowRequest =
                 serde_json::from_value(request["request"].clone()).map_err(|e| CoreError::SessionMessage(format!("Invalid run_workflow arguments: {e}")))?;
             let w = engine.request_workflow(session, req).await?;
-            Ok(json!({
-                "workflow": w.id,
-                "status": "awaiting_approval",
-                "note": "The person is asked to allow the workflow in Plyfold. Its result arrives later in this session as a message; do not wait or poll for it. End this turn unless there is other work."
-            }))
+            // Like a question to the person: the call returns once they allow or decline it, within what the agent waits
+            let status = engine.await_workflow_decision(&w.id, engine.approval_wait(session)).await?;
+            Ok(match status {
+                WorkflowStatus::Pending => json!({
+                    "workflow": w.id,
+                    "status": "awaiting_approval",
+                    "note": "The person has not answered yet; the workflow card is still waiting in Plyfold. If they allow it, its result arrives later in this session as a message; do not wait or poll for it. End this turn unless there is other work."
+                }),
+                WorkflowStatus::Denied | WorkflowStatus::Stopped => json!({
+                    "workflow": w.id,
+                    "status": "declined",
+                    "note": "The person declined the workflow. Do not run it again unless they ask; continue another way or ask them."
+                }),
+                status => json!({
+                    "workflow": w.id,
+                    "status": status,
+                    "note": "The person allowed the workflow and it is running. Its result arrives later in this session as a message; do not wait or poll for it. End this turn unless there is other work."
+                }),
+            })
         }
         _ => Err(unavailable()),
     }
@@ -448,7 +464,7 @@ const RUN_WORKFLOW_DESCRIPTION: &str = "Run a Superweave workflow: a JavaScript 
 - await plyfold.reply(session, prompt) sends a follow-up to a session the workflow started.\n\
 - plyfold.phase(text) and plyfold.log(...values) show progress on the workflow card.\n\
 - inputs is the inputs argument. The return value (JSON) is the workflow's result.\n\
-Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow; 5 seconds of computing between awaits; 4 hours in all. The person must allow the workflow first. This tool returns at once; the result arrives later in this session as a message, so end the turn instead of waiting.";
+Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow; 5 seconds of computing between awaits; 4 hours in all. The person must allow the workflow first: this tool waits until they allow or decline it (or, if they take long, returns while it still waits). Once it runs, the result arrives later in this session as a message, so end the turn instead of waiting.";
 
 /// The desktop executable uses this mode as the agent's stdio MCP child process.
 pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
@@ -513,7 +529,8 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                     _ => "profiles",
                 };
                 let frame = json!({"op":op,"session":session,"token":token,"request":params["arguments"]});
-                let answer = relay(port, &frame, DELEGATE_WAIT).unwrap_or_else(|_| json!({"error":"Plyfold did not answer the request."}));
+                let wait = if op == "workflow" { WORKFLOW_WAIT } else { DELEGATE_WAIT };
+                let answer = relay(port, &frame, wait).unwrap_or_else(|_| json!({"error":"Plyfold did not answer the request."}));
                 json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
             }
             Some("tools/call") if params["name"] == "send_message" => {
