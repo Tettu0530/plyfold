@@ -83,7 +83,11 @@ impl Engine {
                 "session_status": member.status,
                 "diff": coverage,
                 "patch": patch,
-                "checks": results.iter().map(|result| json!({ "command": result.command, "status": result.status })).collect::<Vec<_>>(),
+                // A command still waiting when the app last stopped never ran: it was canceled
+                "checks": results
+                    .iter()
+                    .map(|result| json!({ "command": result.command, "status": if result.status == "queued" { "canceled" } else { result.status.as_str() } }))
+                    .collect::<Vec<_>>(),
             }));
             candidates.push(SummaryCandidate {
                 session_id: member.id.clone(),

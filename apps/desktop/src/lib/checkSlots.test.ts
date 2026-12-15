@@ -37,6 +37,21 @@ describe("check slots", () => {
     expect(held).toEqual(["serial", "after"]);
   });
 
+  it("keeps a serial run alone when the limit is raised while it runs", async () => {
+    setCheckLimit(2);
+    const serial = acquireCheckSlot(true);
+    expect(await serial.ready).toBe(true);
+    const other = acquireCheckSlot();
+    let held = false;
+    void other.ready.then((ok) => (held = ok));
+    setCheckLimit(4);
+    await flush();
+    expect(held).toBe(false);
+    serial.release();
+    await flush();
+    expect(held).toBe(true);
+  });
+
   it("lets a waiting request be cancelled", async () => {
     setCheckLimit(1);
     const first = acquireCheckSlot();
