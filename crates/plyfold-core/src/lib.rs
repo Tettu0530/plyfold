@@ -633,7 +633,7 @@ struct Live {
     turn_text: Mutex<String>,
     /// The kind and tool name each tool call was announced with, by toolCallId. Some agents (Claude Code) leave
     /// both out of the permission request that follows, and the approval policies need them
-    tool_calls: Mutex<HashMap<String, (Option<String>, Option<String>)>>,
+    tool_calls: Mutex<HashMap<String, Announced>>,
     /// Permission policy for this session kind
     policy: Policy,
 }
@@ -3829,6 +3829,13 @@ fn tool_name(v: &Value) -> Option<&str> {
     call["name"].as_str().or_else(|| call["_meta"]["claudeCode"]["toolName"].as_str())
 }
 
+/// What a tool call was announced as
+#[derive(Clone, Default)]
+struct Announced {
+    kind: Option<String>,
+    name: Option<String>,
+}
+
 /// Keep what a tool call was announced as (kind, tool name), for its permission request
 fn remember_tool_call(live: &Live, update: &Value) {
     if !matches!(update["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) {
@@ -3847,17 +3854,17 @@ fn remember_tool_call(live: &Live, update: &Value) {
     }
     let entry = calls.entry(id.to_owned()).or_default();
     if kind.is_some() {
-        entry.0 = kind;
+        entry.kind = kind;
     }
     if name.is_some() {
-        entry.1 = name;
+        entry.name = name;
     }
 }
 
 /// Fill a permission request's tool kind and name from its tool call's announcement when the request leaves them out
 fn complete_tool_call(live: &Live, v: &mut Value) {
     let Some(id) = v["toolCall"]["toolCallId"].as_str().map(str::to_owned) else { return };
-    let Some((kind, name)) = live.tool_calls.lock().unwrap().get(&id).cloned() else { return };
+    let Some(Announced { kind, name }) = live.tool_calls.lock().unwrap().get(&id).cloned() else { return };
     let call = &mut v["toolCall"];
     if call["kind"].is_null()
         && let Some(kind) = kind
