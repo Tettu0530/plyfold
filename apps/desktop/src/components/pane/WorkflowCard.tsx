@@ -1,7 +1,21 @@
-// Superweave in the asking session's transcript: the run_workflow call becomes a card that asks the person to allow
-// the script, then shows its phase, the sessions it started (each opens in the side panel), its log and its result
+// Superweave: in the asking session's transcript the run_workflow call becomes a card that asks the person to allow the
+// script and then points to the side panel, where the workflow shows its phases, sessions, log and result
 import { useEffect, useState } from "react";
-import { ArrowUpRight, ChevronRight, Circle, CircleCheck, CircleX, Clock, FilePen, FileText, Network, ShieldQuestion, Square, Wrench } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Circle,
+  CircleCheck,
+  CircleX,
+  Clock,
+  FilePen,
+  FileText,
+  Network,
+  PanelRight,
+  ShieldQuestion,
+  Square,
+  Wrench,
+} from "lucide-react";
 
 import { useT, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
@@ -9,7 +23,7 @@ import { seconds } from "@/lib/format";
 import type { ToolActivity, WorkflowAgent, WorkflowRecord, WorkflowStatus } from "@/lib/types";
 import { useVisible } from "@/lib/visibility";
 import { cn } from "@/lib/utils";
-import { delegatedPaneId, isBusyStatus, useStore } from "@/state/store";
+import { isBusyStatus, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCall";
@@ -86,13 +100,18 @@ function Fold({ label, children, defaultOpen = false }: { label: string; childre
         <ChevronRight className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} aria-hidden />
         {label}
       </button>
-      {open && <div className="px-2.5 pb-2">{children}</div>}
+      {open && <div className="px-2.5 pt-1 pb-2">{children}</div>}
     </div>
   );
 }
 
 function Code({ text }: { text: string }) {
   return <pre className="m-0 max-h-72 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap text-foreground">{text}</pre>;
+}
+
+/** Show a workflow in the session's side panel */
+export function openWorkflowPanel(sessionId: string, workflowId: string) {
+  useStore.getState().openSidePanel(sessionId, { tab: "workflow", workflowId, sessionId: null });
 }
 
 const agentDone = (a: WorkflowAgent) => !a.session.startsWith("pending:") && a.finished_at !== null;
@@ -138,13 +157,13 @@ function useActivity(id: string, running: boolean, agents: number): Record<strin
 
 function PhaseGroup({
   group,
-  parentId,
+  onOpen,
   activity,
   now,
   current,
 }: {
   group: Group;
-  parentId: string;
+  onOpen: (session: string) => void;
   activity: Record<string, ToolActivity>;
   now: number;
   current: boolean;
@@ -167,7 +186,7 @@ function PhaseGroup({
       {group.agents.length > 0 && (
         <ul className="m-0 flex list-none flex-col p-0 px-1 pb-1">
           {group.agents.map((agent) => (
-            <AgentRow key={agent.session} agent={agent} parentId={parentId} activity={activity[agent.session]} now={now} />
+            <AgentRow key={agent.session} agent={agent} onOpen={onOpen} activity={activity[agent.session]} now={now} />
           ))}
         </ul>
       )}
@@ -202,7 +221,7 @@ function useAgentLine(agent: WorkflowAgent) {
   return { agent: agentKind, profile, model: model ?? agent.model, effort: effort ?? agent.effort, record };
 }
 
-function AgentRow({ agent, parentId, activity, now }: { agent: WorkflowAgent; parentId: string; activity?: ToolActivity; now: number }) {
+function AgentRow({ agent, onOpen, activity, now }: { agent: WorkflowAgent; onOpen: (session: string) => void; activity?: ToolActivity; now: number }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const line = useAgentLine(agent);
@@ -211,7 +230,6 @@ function AgentRow({ agent, parentId, activity, now }: { agent: WorkflowAgent; pa
   const busy = !queued && !!record && isBusyStatus(record.status);
   const elapsed = agent.started_at !== null ? (agent.finished_at ?? (busy ? now : (record?.updated_at ?? now))) - agent.started_at : null;
   const toolCount = activity ? Object.values(activity.tools).reduce((a, b) => a + b, 0) : 0;
-  const openSession = () => useStore.getState().openSidePanel(parentId, { tab: "subagent", subagentId: delegatedPaneId(agent.session) });
   return (
     <li className="rounded-md">
       <div className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent">
@@ -253,7 +271,7 @@ function AgentRow({ agent, parentId, activity, now }: { agent: WorkflowAgent; pa
         {!queued && (
           <button
             type="button"
-            onClick={openSession}
+            onClick={() => onOpen(agent.session)}
             aria-label={t("subagent.wfOpen", { title: agent.title })}
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -306,7 +324,21 @@ function AgentDetails({ agent, activity }: { agent: WorkflowAgent; activity?: To
   );
 }
 
-export function WorkflowCard({ workflow, parentId }: { workflow: WorkflowRecord; parentId: string }) {
+/**
+ * A workflow: in the transcript its header, the request to allow it, and a way to the side panel; in the side panel
+ * (`full`) its phases, agents, log and result as well
+ */
+export function WorkflowCard({
+  workflow,
+  parentId,
+  full = false,
+  onOpenAgent,
+}: {
+  workflow: WorkflowRecord;
+  parentId: string;
+  full?: boolean;
+  onOpenAgent?: (session: string) => void;
+}) {
   const t = useT();
   const [script, setScript] = useState(workflow.script);
   const [busy, setBusy] = useState(false);
@@ -324,7 +356,7 @@ export function WorkflowCard({ workflow, parentId }: { workflow: WorkflowRecord;
   };
   const pending = workflow.status === "pending";
   const running = workflow.status === "running";
-  const activity = useActivity(workflow.id, running, workflow.agents.length);
+  const activity = useActivity(workflow.id, running, full ? workflow.agents.length : 0);
   const firstStart = Math.min(...workflow.agents.map((a) => a.started_at ?? Infinity));
   const since = Number.isFinite(firstStart) ? firstStart : null;
   const now = useNow(running && since !== null, since);
@@ -361,7 +393,12 @@ export function WorkflowCard({ workflow, parentId }: { workflow: WorkflowRecord;
             <button
               type="button"
               disabled={busy}
-              onClick={() => act(() => api.approveWorkflow(workflow.id))}
+              onClick={() =>
+                act(async () => {
+                  await api.approveWorkflow(workflow.id);
+                  openWorkflowPanel(parentId, workflow.id);
+                })
+              }
               className="h-7 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
               {t("subagent.wfAllow")}
@@ -383,25 +420,40 @@ export function WorkflowCard({ workflow, parentId }: { workflow: WorkflowRecord;
         </Fold>
       )}
 
+      {!pending && !full && (
+        <div className="flex min-w-0 items-center gap-2 border-t px-2.5 py-1.5">
+          <span className="min-w-0 grow truncate text-muted-foreground">{workflow.phase ?? ""}</span>
+          <button
+            type="button"
+            onClick={() => openWorkflowPanel(parentId, workflow.id)}
+            className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-foreground hover:bg-accent"
+          >
+            <PanelRight className="size-3.5" aria-hidden />
+            {t("subagent.wfShowDetails")}
+          </button>
+        </div>
+      )}
+
       {!pending &&
+        full &&
         phaseGroups(workflow).map((group, i) => (
           <PhaseGroup
             key={`${i}-${group.name ?? ""}`}
             group={group}
-            parentId={parentId}
+            onOpen={onOpenAgent ?? (() => {})}
             activity={activity}
             now={now}
             current={running && group.name === workflow.phase}
           />
         ))}
 
-      {workflow.log.length > 0 && (
+      {full && workflow.log.length > 0 && (
         <Fold label={t("subagent.wfLog")}>
           <Code text={workflow.log.join("\n")} />
         </Fold>
       )}
       {workflow.error && <p className="m-0 border-t px-2.5 py-2 wrap-anywhere whitespace-pre-wrap text-error">{workflow.error}</p>}
-      {workflow.status === "done" && workflow.result != null && (
+      {full && workflow.status === "done" && workflow.result != null && (
         <Fold label={t("subagent.wfResult")}>
           <Code text={JSON.stringify(workflow.result, null, 2)} />
         </Fold>

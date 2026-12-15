@@ -807,7 +807,14 @@ function readLayout(): unknown {
 }
 
 export type SessionSidePanel =
-  { tab: "subagent"; subagentId: string | null } | { tab: "files" } | { tab: "plan" } | { tab: "shells" } | { tab: "sideChat" } | { tab: "review" };
+  | { tab: "subagent"; subagentId: string | null }
+  | { tab: "files" }
+  | { tab: "plan" }
+  | { tab: "shells" }
+  | { tab: "sideChat" }
+  | { tab: "review" }
+  /** Superweave: a workflow (null: the list), and one of its sessions opened from it */
+  | { tab: "workflow"; workflowId: string | null; sessionId: string | null };
 
 export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpanel" | "hybrid" | "legacy" {
   return settings.panel_mode === "subpanel" || settings.panel_mode === "legacy" ? settings.panel_mode : "hybrid";

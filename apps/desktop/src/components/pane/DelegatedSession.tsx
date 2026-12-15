@@ -51,7 +51,7 @@ export function DelegatedListRow({ mainId, sessionId }: { mainId: string; sessio
   );
 }
 
-export function DelegatedSessionView({ mainId, sessionId }: { mainId: string; sessionId: string }) {
+export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: string; sessionId: string; onBack?: () => void }) {
   const t = useT();
   const record = useStore((s) => s.records[sessionId]);
   const view = useStore((s) => s.sessions[sessionId]);
@@ -73,7 +73,7 @@ export function DelegatedSessionView({ mainId, sessionId }: { mainId: string; se
         chip={{ agent: line.agent, text: line.text }}
         subtitle={record.branch}
         state={sessionAsChild(record.status)}
-        onBack={() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST })}
+        onBack={onBack ?? (() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST }))}
         stopLabel={stopLabel}
         onStop={busy ? () => void cancel(sessionId) : undefined}
       />

@@ -1,7 +1,7 @@
 // Unified right-hand companion subpanel inside a session pane:
 // consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
 
-import { ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, ScanSearch, SquareTerminal, X } from "lucide-react";
+import { ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, SquareTerminal, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -18,6 +18,7 @@ import { SubagentTranscriptView } from "./SubagentPane";
 import { DelegatedListRow, DelegatedSessionView } from "./DelegatedSession";
 import { ChildHeader, ChildRow } from "./ChildCard";
 import { isSubagentActive } from "./subagentStatus";
+import { WorkflowPanelTab } from "./WorkflowPanel";
 
 const LazySessionFilesPanel = lazy(() => import("./FilesPane").then((m) => ({ default: m.SessionFilesPanel })));
 
@@ -31,7 +32,36 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   const hasSideChat = useStore((s) => !!s.sideChats[mainId]);
   const subagentIds = useStore((s) => s.subagentsByParent[mainId] ?? EMPTY_LIST);
   // Sessions this one's agent delegated to share the subagent tab
-  const delegatedIds = useStore(useShallow((s) => delegatedChildren(s.records, mainId).map((r) => r.id)));
+  // Sessions a workflow started are listed under the workflow instead
+  const workflowIds = useStore(
+    useShallow((s) =>
+      Object.values(s.workflows)
+        .filter((w) => w.session_id === mainId)
+        .map((w) => w.id),
+    ),
+  );
+  const workflowSummary = useStore(
+    useShallow((s) => {
+      let running = false;
+      let pending = false;
+      const sessions = new Set<string>();
+      for (const w of Object.values(s.workflows)) {
+        if (w.session_id !== mainId) continue;
+        if (w.status === "running") running = true;
+        if (w.status === "pending") pending = true;
+        for (const a of w.agents) sessions.add(a.session);
+      }
+      return { running, pending, sessions: [...sessions].sort().join("\n") };
+    }),
+  );
+  const delegatedIds = useStore(
+    useShallow((s) => {
+      const inWorkflow = new Set(workflowSummary.sessions.split("\n"));
+      return delegatedChildren(s.records, mainId)
+        .map((r) => r.id)
+        .filter((id) => !inWorkflow.has(id));
+    }),
+  );
   const subagentSummary = useStore(
     useShallow((s) => {
       const list = s.subagentsByParent[mainId] ?? [];
@@ -85,6 +115,7 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   const showShellsTab = isFullSubpanel || panel.tab === "shells";
   const showSideChatTab = canSideChat || hasSideChat || panel.tab === "sideChat";
   const showReviewTab = inRepo || !!r.reviewer || panel.tab === "review";
+  const showWorkflowTab = workflowIds.length > 0 || panel.tab === "workflow";
 
   const selectSubagentTab = () => {
     const prev = lastSubagentId.current;
@@ -132,6 +163,24 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
                 />
                 {panel.tab === "subagent" && <span className="max-w-28 truncate font-medium">{t("subagent.listTitle")}</span>}
                 {subagentSummary.count > 0 && <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{subagentSummary.count}</span>}
+              </button>
+            )}
+            {showWorkflowTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={panel.tab === "workflow"}
+                aria-label="Superweave"
+                title="Superweave"
+                onClick={() => openSidePanel(mainId, { tab: "workflow", workflowId: workflowIds.length === 1 ? workflowIds[0] : null, sessionId: null })}
+                className={tabClass(panel.tab === "workflow")}
+              >
+                <Network
+                  className={cn("size-3.5 shrink-0", workflowSummary.pending ? "text-permission" : workflowSummary.running && "text-working")}
+                  aria-hidden
+                />
+                {panel.tab === "workflow" && <span className="max-w-28 truncate font-medium">Superweave</span>}
+                {workflowIds.length > 1 && <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{workflowIds.length}</span>}
               </button>
             )}
             <button
@@ -236,6 +285,7 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
         </div>
 
         {panel.tab === "subagent" && <SubagentPanelTab mainId={mainId} activeSubId={activeSubId} subagentIds={subagentIds} delegatedIds={delegatedIds} />}
+        {panel.tab === "workflow" && <WorkflowPanelTab mainId={mainId} workflowId={panel.workflowId} sessionId={panel.sessionId} />}
         {panel.tab === "files" && (
           <Suspense fallback={null}>
             <LazySessionFilesPanel sessionId={mainId} />

@@ -1,0 +1,65 @@
+// Superweave in the session's side panel: the workflows this session asked for, one of them in full (phases, agents,
+// log, result), or one of its sessions
+import { useEffect } from "react";
+import { ArrowLeft, ChevronRight, Network } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
+
+import { useT } from "@/i18n";
+import { useStore } from "@/state/store";
+import { DelegatedSessionView } from "./DelegatedSession";
+import { WorkflowCard } from "./WorkflowCard";
+
+export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: string; workflowId: string | null; sessionId: string | null }) {
+  const t = useT();
+  const workflows = useStore(useShallow((s) => Object.values(s.workflows).filter((w) => w.session_id === mainId)));
+  const { openSidePanel, loadWorkflows } = useStore.getState();
+  useEffect(() => {
+    void loadWorkflows(mainId);
+  }, [mainId, loadWorkflows]);
+
+  const sorted = [...workflows].sort((a, b) => b.created_at - a.created_at);
+  const current = sorted.find((w) => w.id === workflowId) ?? (sorted.length === 1 ? sorted[0] : undefined);
+  const show = (id: string | null, session: string | null = null) => openSidePanel(mainId, { tab: "workflow", workflowId: id, sessionId: session });
+
+  if (current && sessionId) {
+    return <DelegatedSessionView mainId={mainId} sessionId={sessionId} onBack={() => show(current.id)} />;
+  }
+  if (current) {
+    return (
+      <div className="flex min-h-0 grow flex-col overflow-y-auto p-1.5">
+        {sorted.length > 1 && (
+          <button
+            type="button"
+            onClick={() => show(null)}
+            className="mb-1.5 flex h-6 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5" aria-hidden />
+            {t("subagent.wfAll")}
+          </button>
+        )}
+        <WorkflowCard workflow={current} parentId={mainId} full onOpenAgent={(session) => show(current.id, session)} />
+      </div>
+    );
+  }
+  if (sorted.length === 0) return <p className="p-4 text-xs text-muted-foreground">{t("subagent.wfNone")}</p>;
+  return (
+    <ul className="m-0 flex min-h-0 grow list-none flex-col gap-0.5 overflow-y-auto p-1.5">
+      {sorted.map((w) => (
+        <li key={w.id}>
+          <button
+            type="button"
+            onClick={() => show(w.id)}
+            className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
+          >
+            <Network className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 grow truncate text-foreground">{w.title}</span>
+            <span className="shrink-0 font-mono text-muted-foreground tabular">
+              {t("subagent.wfAgentsDone", { done: w.agents.filter((a) => a.finished_at !== null).length, count: w.agents.length })}
+            </span>
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
