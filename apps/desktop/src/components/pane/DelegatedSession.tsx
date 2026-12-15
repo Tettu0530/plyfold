@@ -1,7 +1,6 @@
 // A session another session's agent started with the delegate tool, shown in the starting session's side panel the way
 // a subagent is: its transcript, its state and a Stop control. Unlike a subagent it is a full Plyfold session, so it
 // has a composer for follow-ups too, and can be opened in a tab of its own
-import { ArrowLeft, Square, SquareArrowOutUpRight } from "lucide-react";
 import { useEffect } from "react";
 
 import { useT } from "@/i18n";
@@ -9,9 +8,8 @@ import { cn } from "@/lib/utils";
 import { CHILD_LIST, delegatedPaneId, isBusyStatus, loadSession, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
 import { seconds } from "@/lib/format";
-import { agentName, ProviderLogo, Spinner } from "../icons";
-import { ChildCard, ChildRow, sessionAsChild } from "./ChildCard";
-import { SubagentStateBadge } from "./subagentStatus";
+import { agentName, Spinner } from "../icons";
+import { ChildCard, ChildHeader, ChildRow, sessionAsChild } from "./ChildCard";
 import { useNow } from "./useNow";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
@@ -19,11 +17,6 @@ import { QuestionForms } from "./QuestionForms";
 import { Transcript } from "./Transcript";
 
 const EMPTY: never[] = [];
-
-const childBadge = (status: Parameters<typeof sessionAsChild>[0]) => {
-  const c = sessionAsChild(status);
-  return { state: c.state, stopReason: c.stopReason, hasPermission: c.hasPermission, handedBack: c.handedBack };
-};
 
 /** "Codex 仕事用 · gpt-6.3-astra": which profile the session runs under, and its model when it reports one */
 export function useProfileLine(sessionId: string): { agent: string; text: string } | null {
@@ -64,7 +57,7 @@ export function DelegatedSessionView({ mainId, sessionId }: { mainId: string; se
   const view = useStore((s) => s.sessions[sessionId]);
   const queue = useStore((s) => s.queues[sessionId]);
   const line = useProfileLine(sessionId);
-  const { openSidePanel, openInPane, submitPrompt, cancel, respondPermission, setCategory, unqueue, sendQueuedNow } = useStore.getState();
+  const { openSidePanel, submitPrompt, cancel, respondPermission, setCategory, unqueue, sendQueuedNow } = useStore.getState();
 
   useEffect(() => {
     void loadSession(sessionId);
@@ -75,51 +68,15 @@ export function DelegatedSessionView({ mainId, sessionId }: { mainId: string; se
   const stopLabel = t("subagent.stopLabel", { title: record.title });
   return (
     <div className="flex min-h-0 grow flex-col">
-      <div className="flex shrink-0 flex-col gap-1 border-b px-2 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5 text-xs">
-          {
-            <button
-              type="button"
-              aria-label={t("side.backToList")}
-              title={t("side.backToList")}
-              onClick={() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST })}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <ArrowLeft className="size-3.5" aria-hidden />
-            </button>
-          }
-          <span className="min-w-0 truncate font-medium text-foreground" title={record.title}>
-            {record.title}
-          </span>
-          <span className="grow" />
-          <SubagentStateBadge {...childBadge(record.status)} />
-          {busy && (
-            <button
-              type="button"
-              aria-label={stopLabel}
-              title={stopLabel}
-              onClick={() => void cancel(sessionId)}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-error hover:bg-accent"
-            >
-              <Square className="size-2.5 fill-current" aria-hidden />
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={t("subagent.openInTab")}
-            title={t("subagent.openInTab")}
-            onClick={() => void openInPane(sessionId)}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <SquareArrowOutUpRight className="size-3.5" aria-hidden />
-          </button>
-        </div>
-        <div className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-          <ProviderLogo agent={line.agent} className="size-3" />
-          <span className="truncate">{line.text}</span>
-          {record.branch && <span className="truncate font-mono text-[11px]">{record.branch}</span>}
-        </div>
-      </div>
+      <ChildHeader
+        title={record.title}
+        chip={{ agent: line.agent, text: line.text }}
+        subtitle={record.branch}
+        state={sessionAsChild(record.status)}
+        onBack={() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST })}
+        stopLabel={stopLabel}
+        onStop={busy ? () => void cancel(sessionId) : undefined}
+      />
       <Transcript
         items={view.transcript.items}
         info={view.info}

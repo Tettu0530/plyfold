@@ -1,7 +1,7 @@
 // What a session's children look like, whether a subagent of its own agent or a session it delegated to another
 // profile: the card in its transcript and the row in the side panel's list. One look for both, so the only visible
 // difference is the profile in the chip
-import { ArrowUpRight, Bot, Square } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, Square } from "lucide-react";
 
 import { useT } from "@/i18n";
 import type { SessionStatus, SubagentState } from "@/lib/types";
@@ -164,6 +164,60 @@ export function ChildRow({
           <Square className="size-2.5 fill-current" aria-hidden />
         </button>
       )}
+    </div>
+  );
+}
+
+/** The top of a child opened in the side panel: back to the list, its title, chip and state, and Stop while it runs */
+export function ChildHeader({
+  title,
+  chip,
+  subtitle,
+  state,
+  onBack,
+  stopLabel,
+  onStop,
+}: {
+  title: string;
+  chip: { agent?: string | null; text: string | null };
+  subtitle?: string | null;
+  state: ChildState;
+  onBack: () => void;
+  stopLabel: string;
+  onStop?: () => void;
+}) {
+  const t = useT();
+  return (
+    <div className="flex shrink-0 flex-col gap-1 border-b px-2 py-1.5">
+      <div className="flex min-w-0 items-center gap-1.5 text-xs">
+        <button
+          type="button"
+          aria-label={t("side.backToList")}
+          title={t("side.backToList")}
+          onClick={onBack}
+          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden />
+        </button>
+        <span className="min-w-0 truncate font-medium text-foreground" title={title}>
+          {title}
+        </span>
+        <ChildChip agent={chip.agent} text={chip.text} />
+        <span className="grow" />
+        <SubagentStateBadge state={state.state} stopReason={state.stopReason} hasPermission={state.hasPermission} handedBack={state.handedBack} />
+        {onStop && (
+          <button
+            type="button"
+            aria-label={stopLabel}
+            title={stopLabel}
+            onClick={onStop}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-error hover:bg-accent"
+          >
+            <Square className="size-2.5 fill-current" aria-hidden />
+          </button>
+        )}
+      </div>
+      {subtitle && <p className="m-0 line-clamp-2 px-1 text-xs text-muted-foreground">{subtitle}</p>}
     </div>
   );
 }

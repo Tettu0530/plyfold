@@ -36,5 +36,4 @@ export const subagent: Record<keyof typeof source, string> = {
   count: "서브에이전트 {count}개",
   delegateStarting: "위임한 세션을 시작하는 중",
   delegateFailed: "위임하지 못했습니다",
-  openInTab: "탭으로 열기",
 };

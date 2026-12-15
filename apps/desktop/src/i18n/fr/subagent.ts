@@ -36,5 +36,4 @@ export const subagent: Record<keyof typeof source, string> = {
   count: "{count} sous-agents",
   delegateStarting: "Démarrage de la session déléguée",
   delegateFailed: "Impossible de déléguer",
-  openInTab: "Ouvrir dans un onglet",
 };

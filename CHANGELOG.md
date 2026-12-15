@@ -7,7 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Delegation: an agent can hand a task to another profile, including another agent (Claude Code to Codex, for example), with the new `delegate` and `list_profiles` tools of the plyfold-mailbox MCP server. The task runs as an ordinary Plyfold session in its own worktree, remembered as the asking session's child. The tool waits up to 40 seconds by default and returns the session's final answer, branch and change counts; a longer task sends its answer to the asking session as a message when it ends. A delegated session cannot delegate further, and one session can have eight working at once.
-- A delegated session shows under the session that started it, like a subagent: a card in that session's transcript (title, profile and model, state), a count on its sidebar row, and the side panel's subagent tab, where it can be read, stopped, given follow-ups, or opened in a tab. It no longer takes a sidebar row of its own while that session is there.
+- A delegated session shows under the session that started it, with the same card, list row and side-panel header as a subagent (the chip shows its profile and model; a finished turn reads Done): a card in that session's transcript (title, profile and model, state), a count on its sidebar row, and the side panel's subagent tab, where it can be read, stopped, or given follow-ups. It no longer takes a sidebar row of its own while that session is there.
 
 ### Changed
 
