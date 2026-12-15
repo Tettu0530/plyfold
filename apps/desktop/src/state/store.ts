@@ -60,6 +60,7 @@ import {
   type Transcript,
   type TranscriptItem,
   updateShell,
+  waitingOnSubagents,
 } from "./transcript";
 
 interface BackgroundNotice {
@@ -89,6 +90,9 @@ export const isListed = (v: SessionView) => isListedRecord(v.record);
 export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
 /** Waiting on a user question form (rather than a tool permission prompt) */
 export const isAsking = (v?: Pick<SessionView, "forms" | "permissions"> | null) => !!v && v.forms.length > 0 && v.permissions.length === 0;
+/** Working, but only waiting for its subagents (see waitingOnSubagents) */
+export const isResting = (v?: Pick<SessionView, "record" | "transcript"> | null) =>
+  !!v && v.record.status === "working" && waitingOnSubagents(v.transcript.items);
 
 /** The find bar of one session. `active` indexes findMatches; `token` changes when the view should scroll to it */
 export interface ConversationFind {

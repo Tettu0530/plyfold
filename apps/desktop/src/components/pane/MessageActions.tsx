@@ -1,11 +1,11 @@
 // Message actions in the transcript (copy, edit and send, send again) and the generating indicator
 //
 // ACP has no way to rewind the agent's history. Edit and send-again go out as new turns (earlier exchanges stay)
-import { ArrowLeftToLine, Check, Copy, MessageCircleQuestionMark, Pencil, RotateCcw, SendHorizontal } from "lucide-react";
+import { ArrowLeftToLine, Check, Clock, Copy, MessageCircleQuestionMark, Pencil, RotateCcw, SendHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import { lastConversationItemIndex, type TranscriptItem } from "@/state/transcript";
+import { lastConversationItemIndex, type TranscriptItem, waitingOnSubagents } from "@/state/transcript";
 import { Keys } from "../Keys";
 import { isSendKey, sendKeys } from "@/lib/keys";
 import { useStore } from "@/state/store";
@@ -165,10 +165,7 @@ export function workingLabel(items: TranscriptItem[]) {
     if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return "message.running";
   }
   // The main agent is idle while its subagents work: say so instead of "thinking"
-  for (let i = items.length - 1; i >= 0 && items[i].kind !== "user" && items[i].kind !== "session_received"; i--) {
-    const it = items[i];
-    if (it.kind === "subagent" && (it.state === "running" || it.state === "waiting" || it.state === "requires_action")) return "message.waitingSubagents";
-  }
+  if (waitingOnSubagents(items)) return "message.waitingSubagents";
   const last = items[lastConversationItemIndex(items)];
   if (!last || last.kind === "user") return "message.thinking";
   if (last.kind === "thought") return "message.thinking";
@@ -178,7 +175,16 @@ export function workingLabel(items: TranscriptItem[]) {
   return "message.thinking";
 }
 
-export function Working({ label }: { label: string }) {
+/** `resting`: the turn is open but nothing in it is moving (waiting for subagents): no shimmer, a clock instead */
+export function Working({ label, resting = false }: { label: string; resting?: boolean }) {
+  if (resting) {
+    return (
+      <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Clock className="size-3.5 shrink-0" aria-hidden />
+        {label}
+      </span>
+    );
+  }
   return (
     <span role="status" className="shimmer text-xs">
       {label}

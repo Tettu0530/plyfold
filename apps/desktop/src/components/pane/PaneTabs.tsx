@@ -16,6 +16,7 @@ import {
   filesSessionOf,
   isArtifact,
   isAsking,
+  isResting,
   isCompare,
   isDraft,
   isDiff,
@@ -60,6 +61,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
     return session === HOME_TERMINAL ? "~" : s.sessions[session]?.record.title;
   });
   const asking = useStore((s) => isAsking(s.sessions[id]));
+  const resting = useStore((s) => isResting(s.sessions[id]));
   const attention = useStore((s): "permission" | "question" | null => {
     if (isSubagent(id)) {
       const sub = s.subagents[id];
@@ -135,7 +137,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
     : null;
   const detail =
     record && profile
-      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(record.status, record.chat, asking))}`
+      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(record.status, record.chat, asking, resting))}`
       : isSubagent(id)
         ? subagentParent && subagentStateText
           ? t("subagent.tabDetail", { parent: subagentParent, state: subagentStateText })
@@ -234,7 +236,9 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
                     className="size-3"
                   />
                 )}
-              {record && record.status !== "idle" && record.status !== "closed" && <StatusIcon status={record.status} chat={record.chat} asking={asking} />}
+              {record && record.status !== "idle" && record.status !== "closed" && (
+                <StatusIcon status={record.status} chat={record.chat} asking={asking} resting={resting} />
+              )}
               <span className="truncate">{title}</span>
               {(attention || unread) && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", attention ? "bg-permission" : "bg-foreground")} />}
             </button>

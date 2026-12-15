@@ -5,6 +5,7 @@ export const status: Record<keyof typeof source, string> = {
   starting: "Démarrage",
   reopening: "Réouverture",
   working: "En cours",
+  waitingSubagents: "Attend les sous-agents",
   answering: "Réponse en cours",
   awaitingPermission: "En attente d'autorisation",
   awaitingAnswer: "En attente de réponse",
