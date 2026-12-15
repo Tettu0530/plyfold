@@ -18,8 +18,9 @@ const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/late
 /// Icons are fetched only from the registry's own CDN
 const ICON_PREFIX: &str = "https://cdn.agentclientprotocol.com/";
 /// Registry entries that are Plyfold's built-in agents (already set up, with their own sign-in and key handling)
-const BUILT_IN: [(&str, &str); 5] =
-    [("claude-acp", "claude"), ("codex-acp", "codex"), ("gemini", "gemini"), ("opencode", "opencode"), ("antigravity-acp", "antigravity-acp")];
+const BUILT_IN: [(&str, &str); 4] = [("claude-acp", "claude"), ("codex-acp", "codex"), ("opencode", "opencode"), ("antigravity-acp", "antigravity-acp")];
+/// Registry agents Plyfold does not offer at all (Gemini CLI: superseded by Antigravity)
+const NOT_OFFERED: [&str; 1] = ["gemini"];
 /// Built-in agents that are binaries: downloaded from the registry the first time a session needs them
 pub const DOWNLOADED_ON_USE: [&str; 1] = ["antigravity-acp"];
 
@@ -168,6 +169,7 @@ pub fn list(state_dir: &Path, agents: &BTreeMap<String, AgentDef>) -> Result<Vec
     let mut out: Vec<Listed> = reg
         .agents
         .into_iter()
+        .filter(|e| !NOT_OFFERED.contains(&e.id.as_str()))
         .map(|e| {
             let (kind, unavailable) = kind(&e);
             let built_in = BUILT_IN.iter().find(|(id, _)| *id == e.id).map(|(_, b)| *b);
@@ -454,7 +456,7 @@ pub fn icon_path(state_dir: &Path, id: &str) -> PathBuf {
 /// Add (or update to the registry's version) an agent to config.toml, and keep its icon
 pub fn add(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), String> {
     let reg = load(state_dir)?;
-    let e = reg.agents.iter().find(|e| e.id == id).ok_or_else(|| {
+    let e = reg.agents.iter().find(|e| e.id == id && !NOT_OFFERED.contains(&id)).ok_or_else(|| {
         plyfold_i18n::tr!(
             "ACP Registry に {id} がありません",
             "{id} is not in the ACP Registry",
@@ -609,7 +611,7 @@ mod tests {
         let config = dir.join("config.toml");
         let listed = list(&dir, &BTreeMap::new()).unwrap();
         assert!(listed.len() > 10);
-        assert!(listed.iter().any(|a| a.id == "gemini" && a.built_in == Some("gemini") && !a.addable));
+        assert!(!listed.iter().any(|a| a.id == "gemini"), "Gemini CLI is not offered");
         add(&dir, &config, "qwen-code").unwrap();
         let cfg = plyfold_profile::Config::load(&config).unwrap();
         let q = &cfg.agents["qwen-code"];

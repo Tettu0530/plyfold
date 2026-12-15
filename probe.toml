@@ -31,12 +31,6 @@ args = ["acp"]
 config_dir_env = "XDG_DATA_HOME"
 key_envs = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
 
-[agents.gemini]
-command = "npx"
-args = ["-y", "@google/gemini-cli@0.68.0", "--experimental-acp"]
-key_envs = ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
-
-# --- Example profiles (store the keys first) ---
 
 [profiles.claude-key-a]
 agent = "claude"

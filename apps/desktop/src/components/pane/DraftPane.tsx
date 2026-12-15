@@ -597,7 +597,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   );
 }
 
-/** Conversations this CLI already has in the chosen repository. Gemini does not advertise session/list. */
+/** Conversations this CLI already has in the chosen repository (when the agent advertises session/list) */
 function CliSessions({
   draftId,
   profile,

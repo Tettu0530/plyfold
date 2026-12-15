@@ -37,7 +37,6 @@ const AUTH_ORDER: AuthKind[] = ["api", "login", "custom"];
 const KEY_VAR: Record<string, Partial<Record<AuthKind, string>>> = {
   claude: { api: "ANTHROPIC_API_KEY", custom: "ANTHROPIC_AUTH_TOKEN" },
   codex: { api: "OPENAI_API_KEY", custom: "PLYFOLD_PROVIDER_KEY" },
-  gemini: { api: "GEMINI_API_KEY", custom: "GEMINI_API_KEY" },
   "antigravity-acp": { api: "GEMINI_API_KEY", custom: "GEMINI_API_KEY" },
   opencode: { api: "OPENAI_API_KEY", custom: "OPENCODE_PROVIDER_KEY" },
 };

@@ -145,9 +145,6 @@ fn spec(agent: &str) -> Option<AuthSpec> {
             Some(AuthSpec { api_key: "ANTHROPIC_API_KEY", custom_key: "ANTHROPIC_AUTH_TOKEN", custom_base: Some("ANTHROPIC_BASE_URL"), writes_config: false })
         }
         "codex" => Some(AuthSpec { api_key: "OPENAI_API_KEY", custom_key: CODEX_PROVIDER_KEY, custom_base: None, writes_config: true }),
-        "gemini" => {
-            Some(AuthSpec { api_key: "GEMINI_API_KEY", custom_key: "GEMINI_API_KEY", custom_base: Some("GOOGLE_GEMINI_BASE_URL"), writes_config: false })
-        }
         "opencode" => Some(AuthSpec { api_key: "OPENAI_API_KEY", custom_key: OPENCODE_PROVIDER_KEY, custom_base: None, writes_config: true }),
         // Antigravity (from the ACP Registry): a Gemini API key, and a gateway through the same base URL variable
         "antigravity-acp" => {
@@ -307,7 +304,6 @@ pub fn describe(name: &str, def: &ProfileDef) -> ProfileForm {
         fallback: def.fallback.clone(),
         model: match def.agent.as_str() {
             "claude" => def.env.get(CLAUDE_MODEL_VARS[0]).cloned(),
-            "gemini" => def.env.get(GEMINI_MODEL_VAR).cloned(),
             "codex" => codex_model(&def.files),
             "opencode" => opencode_parts(&def.files).1,
             _ => None,
@@ -495,9 +491,6 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
                 for v in CLAUDE_MODEL_VARS {
                     def.env.insert(v.into(), m.into());
                 }
-            }
-            "gemini" => {
-                def.env.insert(GEMINI_MODEL_VAR.into(), m.into());
             }
             // Already written with the provider; otherwise a config.toml of its own (so a directory of its own)
             "codex" if !def.files.contains_key("config.toml") => {
@@ -1215,7 +1208,7 @@ mod tests {
 
     #[test]
     fn round_trips_each_auth() {
-        for agent in ["claude", "codex", "gemini", "opencode", "antigravity-acp"] {
+        for agent in ["claude", "codex", "opencode", "antigravity-acp"] {
             for (auth, url) in [(AuthKind::Login, None), (AuthKind::Api, None), (AuthKind::Custom, Some("https://gw.example.com/v1"))] {
                 let f = form(agent, auth, url);
                 let def = to_def(&f, None).unwrap();
