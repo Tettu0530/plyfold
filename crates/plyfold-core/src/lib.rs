@@ -947,10 +947,29 @@ impl Engine {
         &self.inner.store
     }
 
+    /// The mode a side chat or reviewer runs in. For Claude Code, its default (it asks before acting, and Plyfold
+    /// declines workspace edits) with the edit tools removed (see SIDE_SESSION_META), not plan mode, which is for
+    /// planning and keeps the agent talking about plans. Otherwise the agent's read-only mode, if it has one
+    fn side_mode(&self, id: &str) -> Option<String> {
+        let info = self.session_info(id)?;
+        let claude = self.inner.live(id).is_ok_and(|live| live.client.init.agent_info.as_ref().is_some_and(|a| is_claude_adapter(&a.name)));
+        let has = |mode: &str| match info.option(Category::Mode) {
+            Some(o) => o.choices.iter().any(|c| c.value == mode),
+            None => info.modes.iter().any(|c| c.value == mode),
+        };
+        if claude && has("default") { Some("default".to_string()) } else { read_only_mode(&info) }
+    }
+
     /// Connection test (not recorded)
     pub async fn check_profile(&self, profile: &str) -> check::CheckResult {
         let config = self.inner.config.read().unwrap().clone();
         check::check_profile(&config, profile, &self.inner.state_dir, self.inner.secrets.as_ref()).await
+    }
+
+    /// What a profile's agent offers now (see check::profile_options)
+    pub async fn profile_options(&self, profile: &str) -> Result<SessionInfo, CoreError> {
+        let config = self.inner.config.read().unwrap().clone();
+        check::profile_options(&config, profile, &self.inner.state_dir, self.inner.secrets.as_ref()).await.map_err(CoreError::Provision)
     }
 
     /// The subscription's limit windows for a profile, read from its CLI
@@ -1308,7 +1327,7 @@ impl Engine {
         };
         self.launch(id, &rec.profile, Path::new(&cwd), resume).await?;
         if rec.side_of.is_some()
-            && let Some(mode) = self.session_info(id).and_then(|info| read_only_mode(&info))
+            && let Some(mode) = self.side_mode(id)
         {
             let _ = self.set_category(id, Category::Mode, &mode).await;
         }
@@ -1648,7 +1667,7 @@ impl Engine {
             return Err(e);
         }
         // Ask the agent itself not to edit too, where it has such a mode (Claude Code: plan, Codex: read-only, OpenCode: plan)
-        if let Some(mode) = self.session_info(&rec.id).and_then(|info| read_only_mode(&info)) {
+        if let Some(mode) = self.side_mode(&rec.id) {
             let _ = self.set_category(&rec.id, Category::Mode, &mode).await;
         }
         Ok(inner.store.get_session(&rec.id)?)
@@ -1940,6 +1959,9 @@ impl Engine {
                 inner.notice(id, message);
             }
 
+            // A side chat or reviewer does not edit the workspace: the agents that take a list of tools to leave out
+            // (Claude Code) get one without the edit tools
+            let side_meta = inner.store.get_session(id).ok().filter(|r| r.side_of.is_some()).map(|_| side_session_meta());
             let opened: Result<String, CoreError> = async {
                 if let Resume::Fork(old) = &resume {
                     if !live.client.supports_fork() {
@@ -1950,7 +1972,7 @@ impl Engine {
                     let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
                     live.replaying.store(true, Ordering::SeqCst);
                     let quiet = UnloggedReplay::start(&inner, id);
-                    let forked = live.client.fork_session(old, cwd, mcp_servers.clone()).await;
+                    let forked = live.client.fork_session(old, cwd, mcp_servers.clone(), side_meta.as_ref()).await;
                     if let Ok((_, barrier)) = &forked {
                         live.wait_processed(*barrier).await;
                     }
@@ -1985,7 +2007,7 @@ impl Engine {
                         live.replaying.store(true, Ordering::SeqCst);
                         // An adopted CLI conversation has no copy of its own yet: keep_resent_history copies it from here
                         let quiet = (!*adopted).then(|| UnloggedReplay::start(&inner, id));
-                        let loaded = live.client.load_session(old, cwd, mcp_servers.clone()).await;
+                        let loaded = live.client.load_session(old, cwd, mcp_servers.clone(), side_meta.as_ref()).await;
                         if let Ok((_, barrier)) = &loaded {
                             live.wait_processed(*barrier).await;
                         }
@@ -2061,7 +2083,7 @@ impl Engine {
                 }
                 {
                     {
-                        let r = live.client.new_session(cwd, mcp_servers).await?;
+                        let r = live.client.new_session_with(cwd, mcp_servers, side_meta.as_ref()).await?;
                         let sid = r.session_id.0.to_string();
                         live.info.lock().unwrap().apply_session_response(&serde_json::to_value(&r).unwrap_or_default());
                         if let Some(msg) = fallback {
@@ -2572,7 +2594,7 @@ impl Engine {
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         self.launch(&rec.id, profile, Path::new(&repo), Resume::New).await?;
         // The verdict only reads: ask the agent for its read-only mode where it has one
-        if let Some(mode) = self.session_info(&rec.id).and_then(|info| read_only_mode(&info)) {
+        if let Some(mode) = self.side_mode(&rec.id) {
             let _ = self.set_category(&rec.id, Category::Mode, &mode).await;
         }
         self.prompt(&rec.id, &prompt).await?;
@@ -2602,7 +2624,7 @@ impl Engine {
             return Err(e);
         }
         // Ask the agent itself not to edit too, where it has such a mode; the policy declines edits either way
-        if let Some(mode) = self.session_info(&r.id).and_then(|info| read_only_mode(&info)) {
+        if let Some(mode) = self.side_mode(&r.id) {
             let _ = self.set_category(&r.id, Category::Mode, &mode).await;
         }
         Ok(r.id)
@@ -3970,6 +3992,16 @@ fn mode_allows(mode: &str) -> Option<fn(Option<&str>) -> bool> {
         "acceptEdits" | "autoEdit" | "auto_edit" => Some(|kind| matches!(kind, Some("edit" | "delete" | "move"))),
         _ => None,
     }
+}
+
+/// `_meta` for a side chat's or reviewer's session: Claude Code's adapter passes `claudeCode.options` to the
+/// Claude Agent SDK, where `disallowedTools` takes the tools out of the model's reach. Other agents ignore it
+fn side_session_meta() -> Value {
+    serde_json::json!({ "claudeCode": { "options": { "disallowedTools": ["Edit", "Write", "MultiEdit", "NotebookEdit"] } } })
+}
+
+fn is_claude_adapter(name: &str) -> bool {
+    matches!(name, "@agentclientprotocol/claude-agent-acp" | "claude-agent-acp")
 }
 
 /// The initial mode for an everyday conversation: prefer `default` (asks before acting so Plyfold's approval

@@ -15,6 +15,8 @@ import {
   recordFormRequested,
   recordFormResolved,
   updateShell,
+  waitingOnSubagents,
+  type TranscriptItem,
 } from "./transcript";
 
 const chunk = (sessionUpdate: string, text: string) => ({ sessionUpdate, content: { type: "text", text } });
@@ -961,5 +963,36 @@ describe("capOutput", () => {
 
   it("leaves a short output alone", () => {
     expect(capOutput("short", 100)).toBe("short");
+  });
+});
+
+describe("waitingOnSubagents", () => {
+  const sub = (state: string) =>
+    ({
+      kind: "subagent",
+      subagentId: "a",
+      title: null,
+      description: null,
+      state,
+      stopReason: null,
+      canCancel: false,
+      prompt: null,
+      reply: null,
+      startedAt: null,
+      endedAt: null,
+    }) as TranscriptItem;
+  const tool = (status: string) => ({ kind: "tool", status }) as unknown as TranscriptItem;
+  const user: TranscriptItem = { kind: "user", text: "go" };
+
+  it("is true while a subagent works and the main agent does nothing", () => {
+    expect(waitingOnSubagents([user, { kind: "agent", text: "starting two" }, sub("running"), sub("idle")])).toBe(true);
+  });
+
+  it("is false once the main agent runs a tool or writes again, or no subagent is active", () => {
+    expect(waitingOnSubagents([user, sub("running"), tool("in_progress")])).toBe(false);
+    expect(waitingOnSubagents([user, sub("running"), { kind: "agent", text: "meanwhile" }])).toBe(false);
+    expect(waitingOnSubagents([user, sub("idle")])).toBe(false);
+    // Only the current turn counts
+    expect(waitingOnSubagents([user, sub("running"), user])).toBe(false);
   });
 });

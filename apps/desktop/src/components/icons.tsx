@@ -1,11 +1,11 @@
 import claudeLogo from "@/assets/claude.svg";
 import codexLogo from "@/assets/codex.svg";
 import antigravityIcon from "@/assets/antigravity.svg?raw";
-import geminiLogo from "@/assets/gemini.svg";
 import opencodeLogo from "@/assets/opencode.svg";
 import {
   Check,
   Circle,
+  Clock,
   CircleQuestionMark,
   CircleX,
   FilePen,
@@ -47,7 +47,6 @@ const BUNDLED_MASKS: Record<string, string> = { "antigravity-acp": antigravityIc
 const PROVIDER_LOGOS = new Map([
   ["claude", claudeLogo],
   ["codex", codexLogo],
-  ["gemini", geminiLogo],
   ["opencode", opencodeLogo],
 ]);
 
@@ -55,7 +54,6 @@ export const AGENT_NAMES: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
-  gemini: "Gemini CLI",
   "antigravity-acp": "Google Antigravity",
   // Look up in the current language at render time (resolving at load time would ignore language changes)
   get mock() {
@@ -164,20 +162,38 @@ export const STATUS: Record<SessionStatus, StatusMeta> = {
   closed: statusMeta("status.closed", { Icon: PowerOff, color: "text-muted-foreground" }),
 };
 
-/** A conversation is answering rather than working, and a form prompt is waiting for an answer rather than a permission */
-export function statusLabelKey(status: SessionStatus, chat?: boolean, asking?: boolean): MessageKey {
+/**
+ * A conversation is answering rather than working, and a form prompt is waiting for an answer rather than a permission.
+ * `resting`: working, but only waiting for its subagents
+ */
+export function statusLabelKey(status: SessionStatus, chat?: boolean, asking?: boolean, resting?: boolean): MessageKey {
   if (status === "awaiting_permission" && asking) return "status.awaitingAnswer";
+  if (status === "working" && resting) return "status.waitingSubagents";
   return chat && status === "working" ? "status.answering" : STATUS[status].labelKey;
 }
 
-export function StatusIcon({ status, chat, asking, className }: { status: SessionStatus; chat?: boolean; asking?: boolean; className?: string }) {
+export function StatusIcon({
+  status,
+  chat,
+  asking,
+  resting,
+  className,
+}: {
+  status: SessionStatus;
+  chat?: boolean;
+  asking?: boolean;
+  /** Working, but only waiting for its subagents: a still clock instead of the spinner */
+  resting?: boolean;
+  className?: string;
+}) {
   const t = useT();
-  const m = STATUS[status];
+  const restingNow = status === "working" && !!resting;
+  const m = restingNow ? { ...STATUS.working, Icon: Clock, color: "text-muted-foreground", spin: false } : STATUS[status];
   const Icon = status === "awaiting_permission" && asking ? CircleQuestionMark : m.Icon;
   return (
     <Icon
       role="img"
-      aria-label={t(statusLabelKey(status, chat, asking))}
+      aria-label={t(statusLabelKey(status, chat, asking, resting))}
       strokeWidth={2.25}
       className={cn("size-3.5 shrink-0", m.color, m.spin && "animate-spin [animation-duration:1.1s]", className)}
     />
@@ -192,7 +208,7 @@ const MODE_ICONS: Record<string, LucideIcon> = {
   bypassPermissions: ShieldOff,
   "workspace-write": PencilLine,
   "agent-full-access": ShieldOff,
-  // Gemini CLI and Antigravity
+  // Antigravity
   autoEdit: FilePen,
   auto_edit: FilePen,
   yolo: ShieldOff,
@@ -218,7 +234,7 @@ const MODE_LABELS: Record<string, MessageKey> = {
   "agent-full-access": "status.modeAgentFullAccess",
   // OpenCode
   build: "status.modeBuild",
-  // Gemini CLI and Antigravity: the same two as Claude Code's accept edits and bypass permissions
+  // Antigravity: the same two as Claude Code's accept edits and bypass permissions
   autoEdit: "status.modeAcceptEdits",
   auto_edit: "status.modeAcceptEdits",
   accept_edits: "status.modeAcceptEdits",

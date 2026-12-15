@@ -60,6 +60,7 @@ import {
   type Transcript,
   type TranscriptItem,
   updateShell,
+  waitingOnSubagents,
 } from "./transcript";
 
 interface BackgroundNotice {
@@ -121,6 +122,9 @@ export const isListed = (v: SessionView) => isListedRecord(v.record);
 export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
 /** Waiting on a user question form (rather than a tool permission prompt) */
 export const isAsking = (v?: Pick<SessionView, "forms" | "permissions"> | null) => !!v && v.forms.length > 0 && v.permissions.length === 0;
+/** Working, but only waiting for its subagents (see waitingOnSubagents) */
+export const isResting = (v?: Pick<SessionView, "record" | "transcript"> | null) =>
+  !!v && v.record.status === "working" && waitingOnSubagents(v.transcript.items);
 
 /** The find bar of one session. `active` indexes findMatches; `token` changes when the view should scroll to it */
 export interface ConversationFind {
@@ -949,6 +953,11 @@ interface State extends PaneTabs {
   sideChats: Record<string, SideChat>;
   /** Open (or show again) the side chat of a session */
   openSideChat: (mainId: string) => Promise<void>;
+  /**
+   * Read what a profile's agent offers now, once per run of the app, when no session of it has reported yet. The
+   * remembered options are what pickers show before a session starts; a CLI or provider update can add a model
+   */
+  refreshProfileOptions: (profile: string) => void;
   /** Open the side chat and put a quote of an answer in its input, ready for a question about it */
   askSideChat: (mainId: string, answer: string) => Promise<void>;
   /** The answer the next side-chat question is about, by side chat session id */
@@ -1293,8 +1302,12 @@ function syncRecords(
   return records;
 }
 
+/** Profiles whose remembered options came from the agent during this run of the app */
+const freshOptions = new Set<string>();
+
 function maybeUpdateInfoCache(infoCache: InfoCache, profile: string, info: SessionInfo): InfoCache | null {
   if (info.config.length === 0) return null;
+  freshOptions.add(profile);
   const snap = snapshot(info);
   if (sameSnapshot(infoCache[profile], snap)) return null;
   const next = { ...infoCache, [profile]: snap };
@@ -2177,6 +2190,20 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         else delete rest[sideId];
         return { sideQuotes: rest };
       }),
+    refreshProfileOptions: (profile) => {
+      if (!inTauri || freshOptions.has(profile)) return;
+      freshOptions.add(profile);
+      void api.profileOptions(profile).then(
+        (info) =>
+          set((s) => {
+            const infoCache = maybeUpdateInfoCache(s.infoCache, profile, info);
+            return infoCache ? { infoCache } : s;
+          }),
+        // Not reachable (signed out, no key, offline): not tried again this run, so a broken profile does not start
+        // its agent every time the new session screen shows it
+        () => {},
+      );
+    },
     askSideChat: async (mainId, answer) => {
       await get().openSideChat(mainId);
       const sideId = get().sideChats[mainId]?.id;

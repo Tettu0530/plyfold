@@ -5,6 +5,7 @@ export const status: Record<keyof typeof source, string> = {
   starting: "启动中",
   reopening: "正在重新打开",
   working: "运行中",
+  waitingSubagents: "等待子代理",
   answering: "回答中",
   awaitingPermission: "等待授权",
   awaitingAnswer: "等待回答",

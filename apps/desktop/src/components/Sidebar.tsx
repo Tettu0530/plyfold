@@ -13,6 +13,7 @@ import {
   useStore,
   openTabs,
   isAsking,
+  isResting,
   isListedRecord,
   isTrashedRecord,
   isDelegatedUnder,
@@ -217,7 +218,8 @@ type RowProps = {
 function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focusedTab, open, unread, repoNames, renameSession, openInPane }: RowProps) {
   const t = useT();
   const asking = useStore((s) => isAsking(s.sessions[r.id]));
-  const st = STATUS[r.status];
+  const resting = useStore((s) => isResting(s.sessions[r.id]));
+  const st = resting && r.status === "working" ? { ...STATUS.working, color: "text-muted-foreground" } : STATUS[r.status];
   const quiet = r.status === "idle" || r.status === "closed" || r.status === "starting";
   const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
   const repo = r.chat ? null : repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null);
@@ -282,9 +284,9 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
               />
             )}
             <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
-              <StatusIcon status={r.status} chat={r.chat} asking={asking} className="size-3" />
+              <StatusIcon status={r.status} chat={r.chat} asking={asking} resting={resting} className="size-3" />
               {/* The word only while something is going on; a quiet session shows just its icon (compact never shows it) */}
-              {!compact && !quiet && t(statusLabelKey(r.status, r.chat, asking))}
+              {!compact && !quiet && t(statusLabelKey(r.status, r.chat, asking, resting))}
             </span>
           </span>
           {!compact && (

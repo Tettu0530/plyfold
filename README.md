@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml/badge.svg)](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml)
 
-Plyfold is a desktop app for running coding agents side by side and comparing what they produce. It drives existing agent CLIs (Claude Code, Codex, OpenCode, Antigravity and Gemini CLI) over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). It runs on macOS, and in preview on Windows and Linux.
+Plyfold is a desktop app for running coding agents side by side and comparing what they produce. It drives existing agent CLIs (Claude Code, Codex, OpenCode and Antigravity) over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). It runs on macOS, and in preview on Windows and Linux.
 
 Plyfold does not implement its own agent loop. The agent CLI does the model calls, tool use and file edits. Plyfold launches it, shows what it does, answers its permission requests and handles the git side.
 
@@ -83,7 +83,6 @@ The app also has ⌘K search, notifications for finished turns and permission re
 | Codex | `npx` (ACP adapter) |
 | OpenCode | `opencode acp` (install `opencode` first) |
 | Antigravity | Downloaded from the ACP Registry on first use. Sign in once with `agy` |
-| Gemini CLI | `npx` |
 
 More agents can be added from the [ACP Registry](https://agentclientprotocol.com/registry) (Profiles → Add agents) or in `config.toml`. Pinned versions, environment variables and notes for each agent are in [docs/agents.md](docs/agents.md).
 
@@ -107,7 +106,7 @@ You can also download the files from the [releases](https://github.com/Tettu0530
 
 **The builds are not signed yet.** A file fetched with the scripts is not flagged as downloaded from the internet, so the system does not stop it. If you download a file yourself, the system warns you the first time; the release notes say how to open it anyway.
 
-You also need the agent CLIs you want to use, with their logins or API keys. `npx` (bundled with [Node.js](https://nodejs.org)) is enough for Claude Code, Codex and Gemini CLI. For pull requests from the Git pane, install the [GitHub CLI](https://cli.github.com) and log in.
+You also need the agent CLIs you want to use, with their logins or API keys. `npx` (bundled with [Node.js](https://nodejs.org)) is enough for Claude Code and Codex. For pull requests from the Git pane, install the [GitHub CLI](https://cli.github.com) and log in.
 
 ## Where settings and data live
 

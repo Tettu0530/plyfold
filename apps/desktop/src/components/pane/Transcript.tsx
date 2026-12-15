@@ -1325,7 +1325,7 @@ export function Transcript({
         </LazyContext.Provider>
         {work && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Working label={tr(work)} />
+            <Working label={tr(work)} resting={work === "message.waitingSubagents"} />
             {!startup && info?.live && (
               <TurnStatsRow
                 startedAt={info?.live?.started_at_ms}

@@ -240,6 +240,22 @@ function appendText(items: TranscriptItem[], kind: "user" | "agent" | "thought",
   return appendItem(items, { kind, text: t }, replay);
 }
 
+/**
+ * The main agent of this turn is only waiting for its subagents: one of them is still active, the main agent runs no
+ * tool of its own, and it has not written anything since. The turn is still open, but nothing is happening in it
+ */
+export function waitingOnSubagents(items: TranscriptItem[]): boolean {
+  let active = false;
+  for (let i = items.length - 1; i >= 0 && items[i].kind !== "user" && items[i].kind !== "session_received"; i--) {
+    const it = items[i];
+    if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return false;
+    // Text after the last subagent card: the main agent is at work again
+    if (!active && (it.kind === "agent" || it.kind === "thought")) return false;
+    if (it.kind === "subagent" && (it.state === "running" || it.state === "waiting" || it.state === "requires_action")) active = true;
+  }
+  return active;
+}
+
 /** Background results can arrive between chunks of a single answer. Keep that answer together. */
 export function lastConversationItemIndex(items: TranscriptItem[]): number {
   let index = items.length - 1;

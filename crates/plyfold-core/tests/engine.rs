@@ -1060,6 +1060,18 @@ async fn check_profile_reports_reply_and_model() {
 }
 
 #[tokio::test]
+async fn profile_options_reads_what_the_agent_offers_without_a_session() {
+    let state = tmp("options");
+    let engine = engine(&state, 30_000);
+    let info = engine.profile_options("mock").await.unwrap();
+    let model = info.config.iter().find(|o| o.category == plyfold_core::Category::Model).expect("model option");
+    assert!(model.choices.iter().any(|c| c.value == "mock-large"));
+    // Nothing the user sees: no session is recorded
+    assert!(engine.store().list_sessions().unwrap().is_empty());
+    assert!(engine.profile_options("nope").await.is_err());
+}
+
+#[tokio::test]
 async fn reopen_falls_back_to_new_session_when_agent_lost_the_transcript() {
     let base = tmp("reopen-lost");
     let state = base.join("state");
