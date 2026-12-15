@@ -110,6 +110,8 @@ export const pane: Record<keyof typeof source, string> = {
   gitCreatePr: "Créer une PR",
   gitDiscard: "Abandonner les modifications",
   gitCommitAll: "Valider toutes les modifications sur {branch}",
+  gitCommitPicked: "Valider {count} fichiers sur {total} sur {branch}",
+  gitCommitFiles: "Fichiers à valider",
   gitStatusFailed: "Impossible de lire l’état de Git : {error}",
   gitRefresh: "Actualiser",
   gitAheadCount: "Commits non poussés : {count}",

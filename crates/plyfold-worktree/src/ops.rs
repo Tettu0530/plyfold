@@ -44,6 +44,12 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<String, WorktreeError> {
 
 /// Commits tracked and untracked changes in a checkout that has been checked. Returns the short hash
 pub fn commit_all(dir: &std::path::Path, message: &str) -> Result<String, WorktreeError> {
+    commit_paths(dir, message, None)
+}
+
+/// Commits the changes to `paths` only (relative to the checkout), or every change with None. What was staged before
+/// is replaced by exactly these files, so the commit holds what was picked and nothing else
+pub fn commit_paths(dir: &std::path::Path, message: &str, paths: Option<&[String]>) -> Result<String, WorktreeError> {
     let message = message.trim();
     if message.is_empty() {
         return Err(fail(plyfold_i18n::tr!(
@@ -57,7 +63,37 @@ pub fn commit_all(dir: &std::path::Path, message: &str) -> Result<String, Worktr
             "Сообщение коммита пустое"
         )));
     }
-    git(dir, &["add", "-A"])?;
+    match paths {
+        None => {
+            git(dir, &["add", "-A"])?;
+        }
+        Some(paths) => {
+            let bad = |p: &String| {
+                let path = std::path::Path::new(p);
+                p.is_empty() || path.is_absolute() || path.components().any(|c| !matches!(c, std::path::Component::Normal(_)))
+            };
+            if paths.is_empty() || paths.iter().any(bad) {
+                return Err(fail(plyfold_i18n::tr!(
+                    "コミットするファイルを選んでください",
+                    "Choose the files to commit",
+                    "请选择要提交的文件",
+                    "Elige los archivos para el commit",
+                    "Escolha os arquivos para o commit",
+                    "Choisissez les fichiers à committer",
+                    "커밋할 파일을 선택하세요",
+                    "Выберите файлы для коммита"
+                )));
+            }
+            // Unstage everything (a repository with no commits yet has nothing to reset to), then stage the picked files
+            let _ = git(dir, &["reset", "-q"]);
+            for chunk in paths.chunks(200) {
+                let specs: Vec<String> = chunk.iter().map(|p| format!(":(literal){p}")).collect();
+                let mut args = vec!["add", "-A", "--"];
+                args.extend(specs.iter().map(String::as_str));
+                git(dir, &args)?;
+            }
+        }
+    }
     if git(dir, &["diff", "--cached", "--quiet"]).is_ok() {
         return Err(fail(plyfold_i18n::tr!(
             "コミットする変更がありません",
@@ -318,6 +354,38 @@ pub fn discard(wt: &Worktree) -> Result<(), WorktreeError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn commits_only_the_picked_files() {
+        let dir = std::env::temp_dir().join(format!("plyfold-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(&dir)
+                .status()
+                .unwrap();
+            assert!(ok.success(), "git {args:?}");
+        };
+        g(&["init", "-q", "-b", "main"]);
+        g(&["config", "user.name", "t"]);
+        g(&["config", "user.email", "t@example.invalid"]);
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        g(&["add", "-A"]);
+        g(&["commit", "-qm", "init"]);
+        std::fs::write(dir.join("a.txt"), "a2\n").unwrap();
+        std::fs::write(dir.join("new file.txt"), "n\n").unwrap();
+        std::fs::write(dir.join("other.txt"), "o\n").unwrap();
+        commit_paths(&dir, "pick", Some(&["a.txt".into(), "new file.txt".into()])).unwrap();
+        let committed = git(&dir, &["show", "--name-only", "--format=", "HEAD"]).unwrap();
+        assert_eq!(committed.lines().collect::<Vec<_>>(), ["a.txt", "new file.txt"]);
+        assert!(git(&dir, &["status", "--porcelain"]).unwrap().contains("other.txt"));
+        assert!(commit_paths(&dir, "x", Some(&["../escape".into()])).is_err());
+        assert!(commit_paths(&dir, "x", Some(&[])).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use std::path::{Path, PathBuf};
     use std::process::Command;
 

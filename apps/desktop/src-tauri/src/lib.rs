@@ -805,14 +805,14 @@ enum DiffScope {
 }
 
 #[tauri::command]
-async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>) -> CmdResult<Diff> {
-    blocking(&state, move |e| match scope {
-        Some(DiffScope::Branch { target }) => e.branch_diff(&id, &target),
-        Some(DiffScope::Working) => e.working_diff(&id),
-        Some(DiffScope::Session) => e.candidate_diff(&id),
-        None => e.diff(&id),
-    })
-    .await
+async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>, options: Option<plyfold_worktree::DiffOptions>) -> CmdResult<Diff> {
+    let view = match scope {
+        Some(DiffScope::Branch { target }) => plyfold_core::DiffView::Branch(target),
+        Some(DiffScope::Working) => plyfold_core::DiffView::Working,
+        Some(DiffScope::Session) => plyfold_core::DiffView::Session,
+        None => plyfold_core::DiffView::All,
+    };
+    blocking(&state, move |e| e.view_diff(&id, view, options.unwrap_or_default())).await
 }
 
 #[tauri::command]
@@ -1332,8 +1332,8 @@ async fn worktree_status(state: State<'_, AppState>, id: String) -> CmdResult<pl
 }
 
 #[tauri::command]
-async fn commit_session(state: State<'_, AppState>, id: String, message: String) -> CmdResult<String> {
-    blocking(&state, move |e| e.commit(&id, &message)).await
+async fn commit_session(state: State<'_, AppState>, id: String, message: String, paths: Option<Vec<String>>) -> CmdResult<String> {
+    blocking(&state, move |e| e.commit_paths(&id, &message, paths.as_deref())).await
 }
 
 #[derive(Serialize)]

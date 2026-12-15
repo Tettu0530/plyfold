@@ -4,6 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Find your way around a diff. A search box above the changed files finds text in the changes and file names across the whole diff (Enter and Shift+Enter step through the matches), N and P (or the arrows above a file) jump to the next and previous change and on into the next file, and "Ignore whitespace" hides changes that are only spacing. (#109)
+- Choose what a commit holds. The Git pane's commit form lists the changed files, all ticked; untick some and only the rest are committed, the others stay as they are. (#109)
+
 ### Changed
 
 - Use less CPU and GPU while little is happening. The working spinner turns as one shape a step at a time, instead of twelve bars each fading with its own animation. Animations stop in tabs behind the selected one, in the closed sidebar, and while the window is hidden. Elapsed times share one clock that re-renders a time only when its display changes (every second past a minute) and stops when it cannot be seen. Polling of diffs, Git status, comparison evidence and side-chat age pauses for tabs that are not shown and for a hidden window, and comparison evidence is polled only while a candidate works.

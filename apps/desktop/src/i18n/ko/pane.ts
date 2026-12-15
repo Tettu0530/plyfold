@@ -105,6 +105,8 @@ export const pane: Record<keyof typeof source, string> = {
   gitCreatePr: "PR 만들기",
   gitDiscard: "변경 사항 버리기",
   gitCommitAll: "{branch}의 모든 변경 사항 커밋",
+  gitCommitPicked: "{branch}에 선택한 파일 {count}/{total}개 커밋",
+  gitCommitFiles: "커밋할 파일",
   gitStatusFailed: "Git 상태를 읽을 수 없습니다: {error}",
   gitRefresh: "새로고침",
   gitAheadCount: "push하지 않은 커밋 {count}개",

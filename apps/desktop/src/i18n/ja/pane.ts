@@ -107,6 +107,8 @@ export const pane = {
   gitCreatePr: "PR を作成",
   gitDiscard: "変更を破棄",
   gitCommitAll: "{branch} のすべての変更をコミット",
+  gitCommitPicked: "{branch} に、選んだ {count} / {total} 件のファイルをコミット",
+  gitCommitFiles: "コミットするファイル",
   gitStatusFailed: "Git の状態を取得できませんでした: {error}",
   gitRefresh: "更新",
   gitAheadCount: "未 push のコミット {count} 件",

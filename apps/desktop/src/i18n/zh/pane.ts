@@ -109,6 +109,8 @@ export const pane: Record<keyof typeof source, string> = {
   gitCreatePr: "创建 PR",
   gitDiscard: "丢弃更改",
   gitCommitAll: "提交 {branch} 上的所有更改",
+  gitCommitPicked: "在 {branch} 上提交所选的 {count}/{total} 个文件",
+  gitCommitFiles: "要提交的文件",
   gitStatusFailed: "无法读取 Git 状态：{error}",
   gitRefresh: "刷新",
   gitAheadCount: "未推送的提交：{count}",

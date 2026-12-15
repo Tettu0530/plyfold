@@ -42,6 +42,19 @@ use info::TurnClock;
 pub use info::{Category, Choice, ConfigOption, Cost, LiveTurn, SessionInfo, TokenUsage, TurnStats};
 pub use usage::ProfileUsage;
 
+/// Which changes a diff covers
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffView {
+    /// Everything since the session's base, committed or not
+    All,
+    /// Staged and unstaged changes since HEAD
+    Working,
+    /// The candidate's changes on its own branch
+    Session,
+    /// Commits on HEAD since it left this branch (a full ref)
+    Branch(String),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
@@ -3525,6 +3538,26 @@ impl Engine {
         Ok(plyfold_worktree::candidate_review_diff(&wt)?)
     }
 
+    /// A diff as the Git pane shows it: which changes, and how they are read
+    pub fn view_diff(&self, id: &str, scope: DiffView, options: plyfold_worktree::DiffOptions) -> Result<Diff, CoreError> {
+        match scope {
+            DiffView::All => Ok(plyfold_worktree::diff_with(&self.diff_worktree(id)?, options)?),
+            DiffView::Working => {
+                let (_, dir) = self.git_workspace(id)?;
+                Ok(plyfold_worktree::working_diff_with(&dir, options)?)
+            }
+            DiffView::Session => {
+                let record = self.reconcile_workspace(id)?;
+                let wt = worktree_of(&record).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+                Ok(plyfold_worktree::candidate_diff_with(&wt, options)?)
+            }
+            DiffView::Branch(target) => {
+                let (_, dir) = self.git_workspace(id)?;
+                Ok(plyfold_worktree::branch_diff_with(&dir, &target, options)?)
+            }
+        }
+    }
+
     pub fn branch_diff(&self, id: &str, target: &str) -> Result<Diff, CoreError> {
         let (_, dir) = self.git_workspace(id)?;
         Ok(plyfold_worktree::branch_diff(&dir, target)?)
@@ -3645,15 +3678,20 @@ impl Engine {
 
     /// Commit every change in the working tree (not allowed mid-turn)
     pub fn commit(&self, id: &str, message: &str) -> Result<String, CoreError> {
+        self.commit_paths(id, message, None)
+    }
+
+    /// Commit the changes to the given files only (relative to the checkout), or all of them with None
+    pub fn commit_paths(&self, id: &str, message: &str, paths: Option<&[String]>) -> Result<String, CoreError> {
         let rec = self.inner.store.get_session(id)?;
         let hash = if rec.worktree_path.is_some() {
             let wt = self.idle_worktree(id)?;
             plyfold_worktree::verify(&wt)?;
-            self.with_idle_git_workspace(id, &wt.path, || plyfold_worktree::ops::commit(&wt, message))?
+            self.with_idle_git_workspace(id, &wt.path, || plyfold_worktree::ops::commit_paths(&wt.path, message, paths))?
         } else {
             // A session working in the repository itself commits there once nothing is running in it
             let (_, dir) = self.git_workspace(id)?;
-            self.with_idle_git_workspace(id, &dir, || plyfold_worktree::ops::commit_all(&dir, message))?
+            self.with_idle_git_workspace(id, &dir, || plyfold_worktree::ops::commit_paths(&dir, message, paths))?
         };
         self.inner.notice_at(
             NoticeLevel::Commit,

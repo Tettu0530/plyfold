@@ -263,16 +263,28 @@ pub fn on_session_branch(wt: &Worktree) -> bool {
     git(&wt.path, &["symbolic-ref", "--quiet", "--short", "HEAD"]).is_ok_and(|branch| branch.trim() == wt.branch)
 }
 
+/// How a diff is read for display
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct DiffOptions {
+    /// Ignore changes in whitespace (`git diff -w`). Untracked files are shown whole either way
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+}
+
 /// Diff from the base commit to the current working tree (committed, uncommitted and untracked)
 pub fn diff(wt: &Worktree) -> Result<Diff, WorktreeError> {
-    diff_worktree(wt, true)
+    diff_worktree(wt, true, DiffOptions::default())
+}
+
+pub fn diff_with(wt: &Worktree, options: DiffOptions) -> Result<Diff, WorktreeError> {
+    diff_worktree(wt, true, options)
 }
 
 pub fn diff_stats(wt: &Worktree) -> Result<DiffStats, WorktreeError> {
-    Ok(DiffStats::from_files(&diff_worktree(wt, false)?.files))
+    Ok(DiffStats::from_files(&diff_worktree(wt, false, DiffOptions::default())?.files))
 }
 
-fn diff_worktree(wt: &Worktree, include_patch: bool) -> Result<Diff, WorktreeError> {
+fn diff_worktree(wt: &Worktree, include_patch: bool, options: DiffOptions) -> Result<Diff, WorktreeError> {
     verify(wt)?;
     let dir = &wt.path;
     let comparison = if !wt.branch.is_empty() && !on_session_branch(wt) {
@@ -280,31 +292,39 @@ fn diff_worktree(wt: &Worktree, include_patch: bool) -> Result<Diff, WorktreeErr
     } else {
         wt.base.clone()
     };
-    diff_from(dir, &comparison, None, include_patch)
+    diff_from(dir, &comparison, None, include_patch, options)
 }
 
 /// Staged and unstaged changes since HEAD, including untracked files.
 pub fn working_diff(dir: &Path) -> Result<Diff, WorktreeError> {
-    diff_from_working_tree(dir, true)
+    diff_from_working_tree(dir, true, DiffOptions::default())
+}
+
+pub fn working_diff_with(dir: &Path, options: DiffOptions) -> Result<Diff, WorktreeError> {
+    diff_from_working_tree(dir, true, options)
 }
 
 pub fn working_diff_stats(dir: &Path) -> Result<DiffStats, WorktreeError> {
-    Ok(DiffStats::from_files(&diff_from_working_tree(dir, false)?.files))
+    Ok(DiffStats::from_files(&diff_from_working_tree(dir, false, DiffOptions::default())?.files))
 }
 
-fn diff_from_working_tree(dir: &Path, include_patch: bool) -> Result<Diff, WorktreeError> {
+fn diff_from_working_tree(dir: &Path, include_patch: bool, options: DiffOptions) -> Result<Diff, WorktreeError> {
     let base = match head(dir) {
         Some(head) => head,
         None => git(dir, &["hash-object", "-t", "tree", "--stdin"])?.trim().to_owned(),
     };
-    diff_from(dir, &base, None, include_patch)
+    diff_from(dir, &base, None, include_patch, options)
 }
 
 /// Candidate evidence is valid only with the session branch checked out.
 pub fn candidate_diff(wt: &Worktree) -> Result<Diff, WorktreeError> {
+    candidate_diff_with(wt, DiffOptions::default())
+}
+
+pub fn candidate_diff_with(wt: &Worktree, options: DiffOptions) -> Result<Diff, WorktreeError> {
     verify(wt)?;
     ops::require_session_branch(wt)?;
-    diff_from(&wt.path, &wt.base, None, true)
+    diff_from(&wt.path, &wt.base, None, true, options)
 }
 
 /// A review and future checks can refer to the same immutable content, even after the worktree changes.
@@ -314,12 +334,16 @@ pub fn candidate_revision(wt: &Worktree) -> Result<String, WorktreeError> {
 
 pub fn candidate_review_diff(wt: &Worktree) -> Result<(String, Diff), WorktreeError> {
     let tree = combine::snapshot(wt)?;
-    let diff = diff_from(&wt.path, &wt.base, Some(&tree), true)?;
+    let diff = diff_from(&wt.path, &wt.base, Some(&tree), true, DiffOptions::default())?;
     Ok((format!("{}:{tree}", wt.base), diff))
 }
 
 /// Committed changes on HEAD since it diverged from the selected local or remote branch.
 pub fn branch_diff(dir: &Path, target: &str) -> Result<Diff, WorktreeError> {
+    branch_diff_with(dir, target, DiffOptions::default())
+}
+
+pub fn branch_diff_with(dir: &Path, target: &str, options: DiffOptions) -> Result<Diff, WorktreeError> {
     if !(target.starts_with("refs/heads/") || target.starts_with("refs/remotes/")) {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
             "比較するブランチを選択してください",
@@ -335,7 +359,7 @@ pub fn branch_diff(dir: &Path, target: &str) -> Result<Diff, WorktreeError> {
     let reference = git(dir, &["show-ref", "--verify", "--hash", "--", target])?;
     let head = git(dir, &["rev-parse", "--verify", "HEAD"])?;
     let base = git(dir, &["merge-base", reference.trim(), head.trim()])?;
-    diff_from(dir, base.trim(), Some(head.trim()), true)
+    diff_from(dir, base.trim(), Some(head.trim()), true, options)
 }
 
 /// Matches git's 8000-byte NUL probe for binary detection.
@@ -415,9 +439,13 @@ fn read_untracked_file(dir: &Path, rel: &str, patch_out: &mut String) -> Result<
     Ok(FileStat { path: rel.to_string(), added: line_count, removed: 0, untracked: true, binary: false })
 }
 
-fn diff_from(dir: &Path, base: &str, head: Option<&str>, include_patch: bool) -> Result<Diff, WorktreeError> {
+fn diff_from(dir: &Path, base: &str, head: Option<&str>, include_patch: bool, options: DiffOptions) -> Result<Diff, WorktreeError> {
     let mut out = Diff::default();
-    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", base];
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv"];
+    if options.ignore_whitespace {
+        args.push("-w");
+    }
+    args.push(base);
     args.extend(head);
     args.push("--");
     let mut stat_args = args.clone();
@@ -446,6 +474,10 @@ fn diff_from(dir: &Path, base: &str, head: Option<&str>, include_patch: bool) ->
         let (a, r, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
         // Renames and copies report an empty path followed by two NUL-terminated names.
         let path = if path.is_empty() { entries.nth(1).unwrap_or("") } else { path };
+        // With whitespace ignored, a file whose only changes were whitespace has nothing left to show
+        if options.ignore_whitespace && a == "0" && r == "0" {
+            continue;
+        }
         out.files.push(FileStat { path: path.to_string(), added: a.parse().unwrap_or(0), removed: r.parse().unwrap_or(0), untracked: false, binary: a == "-" });
     }
     out.patch = patch;
@@ -767,6 +799,21 @@ mod tests {
         assert!(is_registered(&repo, &wt.path));
         git(&repo, &["worktree", "prune"]).unwrap();
         assert!(!is_registered(&repo, &wt.path));
+    }
+
+    #[test]
+    fn whitespace_changes_can_be_ignored() {
+        let base = tmp("ws");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        let wt = Worktrees::new(base.join("wts")).create(&repo, "s-ws", None).unwrap();
+        let original = std::fs::read_to_string(wt.path.join("a.txt")).unwrap();
+        std::fs::write(wt.path.join("a.txt"), original.replace('\n', "  \n")).unwrap();
+        assert_eq!(diff(&wt).unwrap().files.len(), 1);
+        let ignored = diff_with(&wt, DiffOptions { ignore_whitespace: true }).unwrap();
+        assert!(ignored.files.is_empty(), "{ignored:?}");
+        assert!(!ignored.patch.contains("@@"));
     }
 
     #[test]
