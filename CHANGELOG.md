@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- A run of tool calls that is still running shows its summary with the same shimmer as the working indicator; it turns gray when the run is done.
+
 ## [0.18.2] - 2026-12-14
 
 Sessions open from a saved transcript instead of the whole raw log, the database stops storing duplicated history, and the transcript describes what tool runs did.
