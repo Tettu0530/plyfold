@@ -6,11 +6,11 @@ Plyfold starts each agent as an ACP server over stdio. This page lists the built
 
 | Agent | Command Plyfold runs | Config directory variable | Key variables not inherited by non-default profiles |
 |---|---|---|---|
-| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.107.0` | `CLAUDE_CONFIG_DIR` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` |
-| Codex | `npx -y @agentclientprotocol/codex-acp@2.6.0` | `CODEX_HOME` | `OPENAI_API_KEY`, `CODEX_API_KEY` |
+| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.117.1` | `CLAUDE_CONFIG_DIR` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` |
+| Codex | `npx -y @agentclientprotocol/codex-acp@2.15.0` | `CODEX_HOME` | `OPENAI_API_KEY`, `CODEX_API_KEY` |
 | OpenCode | `opencode acp` | `XDG_DATA_HOME` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` |
 | Antigravity | `agy_acp_server`, downloaded from the ACP Registry the first time a session needs it | `GEMINI_HOME` | `GEMINI_API_KEY` |
-| Gemini CLI | `npx -y @google/gemini-cli@0.68.0 --experimental-acp` | none | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| Gemini CLI | `npx -y @google/gemini-cli@0.73.0 --experimental-acp` | none | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
 
 The adapter versions are pinned. OpenCode must already be installed and on your `PATH`. The others are fetched by `npx` on first use. Gemini CLI has no config directory variable, so its profiles cannot use a separate config directory.
 
