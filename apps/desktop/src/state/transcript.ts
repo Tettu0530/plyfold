@@ -193,6 +193,11 @@ export interface Transcript {
   inTurn: boolean;
   /** Incremented only when tool calls, plans, or background tasks change (unchanged on text/thought chunks) */
   toolsVersion: number;
+  /**
+   * The async task standing for a turn the agent started on its own (claude-agent-acp's autonomous turns, woken by a
+   * background task or an event). The turn is on until that task ends
+   */
+  autonomousTurn?: string;
 }
 
 export const emptyTranscript = (): Transcript => ({ items: [], backgroundTasks: [], inTurn: false, toolsVersion: 0 });
@@ -1210,6 +1215,18 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
     case "async_task_spawned":
     case "async_task_progress":
     case "async_task_state_update": {
+      const taskId = str(update.asyncTaskId);
+      if (kind === "async_task_spawned" && update.taskType === "turn" && taskId) {
+        // A turn without a prompt: on like a prompted one (a prompted turn already is)
+        return t.inTurn ? t : { ...t, inTurn: true, autonomousTurn: taskId };
+      }
+      if (kind === "async_task_state_update" && taskId && taskId === t.autonomousTurn && isBackgroundTaskOutcome(update.state)) {
+        const rest = { ...t, autonomousTurn: undefined };
+        // Live, the engine reports the turn's end (turn_ended); a log has no such event, so its end is here
+        if (!replay) return rest;
+        const error = update.state === "failed" ? (str(update.summary) ?? "failed") : null;
+        return finishTurn(rest, null, update.state === "stopped" ? "cancelled" : "end_turn", error, now, true);
+      }
       const backgroundTasks = updateBackgroundTask(t.backgroundTasks, update);
       if (backgroundTasks === t.backgroundTasks) return t;
       const task = kind === "async_task_state_update" ? backgroundTasks.find((task) => task.id === update.asyncTaskId) : undefined;
