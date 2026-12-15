@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Tell the agent in a side chat that its read-only mode (plan for Claude Code) only keeps the workspace as it is. It is not a request to plan, so the agent answers questions instead of writing plans or asking to leave plan mode. The note goes into the side chat's system prompt when it is opened or reopened, not into the transcript.
+
 ## [0.18.2] - 2026-12-14
 
 Sessions open from a saved transcript instead of the whole raw log, the database stops storing duplicated history, and the transcript describes what tool runs did.

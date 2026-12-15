@@ -196,12 +196,18 @@ impl AcpClient {
     /// Forks an existing session into a new one with the same conversation context.
     /// Returns (response JSON, barrier). The agent does not resend the history.
     /// `mcp_servers` replaces the forked session's list, the same way session/new does.
-    pub async fn fork_session(&self, session_id: &str, cwd: &Path, mcp_servers: Vec<McpServer>) -> Result<(Value, u64), AcpError> {
+    /// `instructions`: text added to the fork's system prompt, for agents that take one there (Claude Code reads
+    /// `_meta.systemPrompt.append`; others ignore the field)
+    pub async fn fork_session(&self, session_id: &str, cwd: &Path, mcp_servers: Vec<McpServer>, instructions: Option<&str>) -> Result<(Value, u64), AcpError> {
         let mut req = ForkSessionRequest::new(session_id.to_string(), cwd);
         if !mcp_servers.is_empty() {
             req = req.mcp_servers(mcp_servers);
         }
-        let (v, barrier) = self.conn.request_with_barrier("session/fork", serde_json::to_value(&req).expect("serialize"), Some(SESSION_TIMEOUT)).await?;
+        let mut params = serde_json::to_value(&req).expect("serialize");
+        if let Some(text) = instructions {
+            params["_meta"]["systemPrompt"] = serde_json::json!({ "append": text });
+        }
+        let (v, barrier) = self.conn.request_with_barrier("session/fork", params, Some(SESSION_TIMEOUT)).await?;
         let _ = ForkSessionResponse::deserialize(&v).map_err(|source| AcpError::Decode { method: "session/fork".into(), source })?;
         Ok((v, barrier))
     }
@@ -229,12 +235,16 @@ impl AcpClient {
 
     /// Reopens an existing session. The history is replayed as session/update notifications.
     /// Returns (response JSON, barrier). The response may contain configOptions and modes
-    pub async fn load_session(&self, session_id: &str, cwd: &Path, mcp_servers: Vec<McpServer>) -> Result<(Value, u64), AcpError> {
+    /// `instructions`: text added to the session's system prompt, as in fork_session
+    pub async fn load_session(&self, session_id: &str, cwd: &Path, mcp_servers: Vec<McpServer>, instructions: Option<&str>) -> Result<(Value, u64), AcpError> {
         let mut req = LoadSessionRequest::new(SessionId::new(session_id), cwd);
         if !mcp_servers.is_empty() {
             req = req.mcp_servers(mcp_servers);
         }
-        let req = serde_json::to_value(req).expect("serialize");
+        let mut req = serde_json::to_value(req).expect("serialize");
+        if let Some(text) = instructions {
+            req["_meta"]["systemPrompt"] = serde_json::json!({ "append": text });
+        }
         match self.conn.request_with_barrier("session/load", req.clone(), Some(SESSION_TIMEOUT)).await {
             Err(e) => {
                 self.recover_auth(e).await?;

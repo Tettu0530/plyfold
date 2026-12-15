@@ -1948,7 +1948,10 @@ impl Engine {
                     let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
                     live.replaying.store(true, Ordering::SeqCst);
                     let quiet = UnloggedReplay::start(&inner, id);
-                    let forked = live.client.fork_session(old, cwd, mcp_servers.clone()).await;
+                    // A side chat runs in a read-only mode (plan for Claude Code) only to keep the workspace as it is.
+                    // Without being told, the agent takes that as a request to plan and answers with plans
+                    let side_chat = inner.store.get_session(id).is_ok_and(|r| r.side_of.is_some() && !r.review);
+                    let forked = live.client.fork_session(old, cwd, mcp_servers.clone(), side_chat.then_some(SIDE_CHAT_INSTRUCTIONS)).await;
                     if let Ok((_, barrier)) = &forked {
                         live.wait_processed(*barrier).await;
                     }
@@ -1983,7 +1986,9 @@ impl Engine {
                         live.replaying.store(true, Ordering::SeqCst);
                         // An adopted CLI conversation has no copy of its own yet: keep_resent_history copies it from here
                         let quiet = (!*adopted).then(|| UnloggedReplay::start(&inner, id));
-                        let loaded = live.client.load_session(old, cwd, mcp_servers.clone()).await;
+                        // A side chat reopened after a restart is told again what its read-only mode is for (see the fork above)
+                        let side_chat = inner.store.get_session(id).is_ok_and(|r| r.side_of.is_some() && !r.review);
+                        let loaded = live.client.load_session(old, cwd, mcp_servers.clone(), side_chat.then_some(SIDE_CHAT_INSTRUCTIONS)).await;
                         if let Ok((_, barrier)) = &loaded {
                             live.wait_processed(*barrier).await;
                         }
@@ -3969,6 +3974,13 @@ fn mode_allows(mode: &str) -> Option<fn(Option<&str>) -> bool> {
         _ => None,
     }
 }
+
+/// Added to a side chat's system prompt (see the fork in launch)
+const SIDE_CHAT_INSTRUCTIONS: &str = "This session is a side chat: a copy of the conversation above, opened so the user can ask questions \
+without changing the main session or its files. Its permission mode may be plan or read-only only to keep the workspace \
+files as they are; it is not a request to plan. Answer the user's questions directly. Do not write implementation \
+plans, do not call ExitPlanMode or ask to leave plan mode, and do not edit files. Reading files and running commands \
+that only inspect are fine when they help answer.";
 
 /// The initial mode for an everyday conversation: prefer `default` (asks before acting so Plyfold's approval
 /// policy applies, while still allowing lightweight code/file work when confirmed), else plan/read-only.
