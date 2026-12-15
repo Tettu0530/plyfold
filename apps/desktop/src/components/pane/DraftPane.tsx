@@ -201,6 +201,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     setRepoOpen(o);
   };
   const cached = useStore((s) => (draft?.profile ? s.infoCache[draft.profile] : undefined));
+  // The remembered models may be older than the CLI: read them again from the agent (once per profile and run)
+  const draftProfile = draft?.profile;
+  useEffect(() => {
+    if (draftProfile) useStore.getState().refreshProfileOptions(draftProfile);
+  }, [draftProfile]);
   const savedEffort = useStore((s) => (draft?.profile ? s.effort.profiles[draft.profile] : undefined));
   const infoCache = useStore((s) => s.infoCache);
   const savedEfforts = useStore((s) => s.effort.profiles);

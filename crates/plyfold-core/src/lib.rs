@@ -952,6 +952,12 @@ impl Engine {
         check::check_profile(&config, profile, &self.inner.state_dir, self.inner.secrets.as_ref()).await
     }
 
+    /// What a profile's agent offers now (see check::profile_options)
+    pub async fn profile_options(&self, profile: &str) -> Result<SessionInfo, CoreError> {
+        let config = self.inner.config.read().unwrap().clone();
+        check::profile_options(&config, profile, &self.inner.state_dir, self.inner.secrets.as_ref()).await.map_err(CoreError::Provision)
+    }
+
     /// The subscription's limit windows for a profile, read from its CLI
     pub async fn profile_quota(&self, profile: &str) -> quota::QuotaReport {
         let (agent, home, custom_auth) = {

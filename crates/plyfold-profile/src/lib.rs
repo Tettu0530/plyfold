@@ -362,12 +362,12 @@ pub fn builtin_agents() -> BTreeMap<String, AgentDef> {
             "claude".into(),
             a(
                 "npx",
-                &["-y", "@agentclientprotocol/claude-agent-acp@0.107.0"],
+                &["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"],
                 Some("CLAUDE_CONFIG_DIR"),
                 &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"],
             ),
         ),
-        ("codex".into(), a("npx", &["-y", "@agentclientprotocol/codex-acp@2.6.0"], Some("CODEX_HOME"), &["OPENAI_API_KEY", "CODEX_API_KEY"])),
+        ("codex".into(), a("npx", &["-y", "@agentclientprotocol/codex-acp@2.15.0"], Some("CODEX_HOME"), &["OPENAI_API_KEY", "CODEX_API_KEY"])),
         // opencode.json lives at $XDG_CONFIG_HOME/opencode/opencode.json, so the profile directory is the XDG root.
         // XDG_DATA_HOME only moves the data (sessions, log): a profile that sets it still reads the usual
         // ~/.config/opencode and picks up the provider configured there
