@@ -39,7 +39,7 @@ export function PermissionCard({
   const focusAllow = useCallback((button: HTMLButtonElement | null) => button?.focus({ preventScroll: true }), []);
 
   return (
-    <div className="mx-auto w-full max-w-lg" role="alertdialog" aria-label={t("permission.label")}>
+    <div className="w-full" role="alertdialog" aria-label={t("permission.label")}>
       <div className="flex flex-col gap-2.5 nested-surface-3 border border-permission/35 bg-card/80 shadow-[0_8px_24px_rgba(0,0,0,.45),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-xl backdrop-saturate-150">
         <div
           role="region"
