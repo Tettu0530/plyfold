@@ -9,6 +9,7 @@ import type { ComparisonHistoryPage, ComparisonOutcome, ComparisonRecord } from 
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { agentName, Spinner } from "../icons";
+import { settled } from "@/lib/checks";
 import { CheckResults } from "./CompareChecks";
 
 const PAGE_SIZE = 25;
@@ -234,7 +235,7 @@ function HistoryEntry({ record, onDelete }: { record: ComparisonRecord; onDelete
                 </span>
               )}
               {run.checks?.length ? (
-                <CheckResults results={run.checks} />
+                <CheckResults results={settled(run.checks)} />
               ) : (
                 <span className="px-1.5 text-muted-foreground">{t("compare.summaryNoChecks")}</span>
               )}

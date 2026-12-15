@@ -10,13 +10,14 @@ mod platform;
 mod registry;
 mod shell;
 mod shell_path;
+mod single_flight;
 mod tasks;
 mod terminal;
 
 pub use shell_path::adopt_login_path;
 
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
 use plyfold_core::{ApprovalMode, Category, CliSession, Engine, EngineOptions, SessionInfo, StartSession};
@@ -93,6 +94,8 @@ struct AppSettings {
     quota_summary_window: String,
     /// How many queued tasks may run at once
     max_parallel: u32,
+    /// How many verification commands may run at once across comparisons
+    max_parallel_checks: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
     resume_after_limit: bool,
     /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
@@ -124,6 +127,7 @@ impl Default for AppSettings {
             quota_summary_count: 2,
             quota_summary_window: "lower".into(),
             max_parallel: 2,
+            max_parallel_checks: 2,
             resume_after_limit: true,
             panel_mode: "hybrid".into(),
         }
@@ -256,6 +260,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
         || !(1..=8).contains(&settings.quota_summary_count)
         || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
         || !(1..=8).contains(&settings.max_parallel)
+        || !(1..=8).contains(&settings.max_parallel_checks)
     {
         return Err(plyfold_i18n::tr!(
             "設定の値が正しくありません",
@@ -804,25 +809,39 @@ enum DiffScope {
     Branch { target: String },
 }
 
+static DIFFS: LazyLock<single_flight::SingleFlight<Diff>> = LazyLock::new(single_flight::SingleFlight::new);
+static DIFF_STATS: LazyLock<single_flight::SingleFlight<plyfold_worktree::DiffStats>> = LazyLock::new(single_flight::SingleFlight::new);
+static DIFF_SNAPSHOTS: LazyLock<single_flight::SingleFlight<(String, Diff)>> = LazyLock::new(single_flight::SingleFlight::new);
+
 #[tauri::command]
-async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>, options: Option<plyfold_worktree::DiffOptions>) -> CmdResult<Diff> {
+async fn session_diff(
+    state: State<'_, AppState>,
+    id: String,
+    scope: Option<DiffScope>,
+    options: Option<plyfold_worktree::DiffOptions>,
+    generation: Option<String>,
+) -> CmdResult<Diff> {
+    let options = options.unwrap_or_default();
+    let generation = generation.unwrap_or_default();
     let view = match scope {
         Some(DiffScope::Branch { target }) => plyfold_core::DiffView::Branch(target),
         Some(DiffScope::Working) => plyfold_core::DiffView::Working,
         Some(DiffScope::Session) => plyfold_core::DiffView::Session,
         None => plyfold_core::DiffView::All,
     };
-    blocking(&state, move |e| e.view_diff(&id, view, options.unwrap_or_default())).await
+    let key = format!("{id}\0{view:?}\0{}\0{generation}", options.ignore_whitespace);
+    DIFFS.run(key, || blocking(&state, move |e| e.view_diff(&id, view, options))).await
 }
 
 #[tauri::command]
-async fn session_diff_stats(state: State<'_, AppState>, id: String, working_only: bool) -> CmdResult<plyfold_worktree::DiffStats> {
-    blocking(&state, move |e| e.diff_stats(&id, working_only)).await
+async fn session_diff_stats(state: State<'_, AppState>, id: String, working_only: bool, generation: Option<String>) -> CmdResult<plyfold_worktree::DiffStats> {
+    let generation = generation.unwrap_or_default();
+    DIFF_STATS.run(format!("{id}\0{working_only}\0{generation}"), || blocking(&state, move |e| e.diff_stats(&id, working_only))).await
 }
 
 #[tauri::command]
-async fn candidate_diff_snapshot(state: State<'_, AppState>, id: String) -> CmdResult<(String, Diff)> {
-    blocking(&state, move |e| e.candidate_diff_snapshot(&id)).await
+async fn candidate_diff_snapshot(state: State<'_, AppState>, id: String, generation: Option<String>) -> CmdResult<(String, Diff)> {
+    DIFF_SNAPSHOTS.run(format!("{id}\0{}", generation.unwrap_or_default()), || blocking(&state, move |e| e.candidate_diff_snapshot(&id))).await
 }
 
 #[tauri::command]

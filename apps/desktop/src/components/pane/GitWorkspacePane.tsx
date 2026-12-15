@@ -144,7 +144,7 @@ function CheckoutOverview({
   useEffect(() => {
     if (confirm !== "commit") return;
     let alive = true;
-    void api.sessionDiff(r.id, { kind: "working" }).then(
+    void api.sessionDiff(r.id, { kind: "working" }, `commit:${diffVersion}`).then(
       (d) => {
         if (!alive) return;
         setChanged(d.files);

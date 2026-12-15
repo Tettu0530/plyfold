@@ -169,6 +169,8 @@ export const settings = {
   repoNameDetail: "サイドバーのグループに表示する名前です。空にするとフォルダ名に戻ります",
   maxParallel: "同時実行数",
   maxParallelDetail: "キューに入れたプロンプトは、実行中のセッション数がこの値を下回ると順に開始します",
+  maxParallelChecks: "検証の同時実行数",
+  maxParallelChecksDetail: "比較の検証コマンドを、すべての比較を合わせて同時にいくつまで走らせるか",
   sectionMcp: "MCP",
   sharedMcpHint:
     "ここで設定した MCP サーバーは、すべてのプロファイルのセッションに渡されます。プロファイルに同名のサーバーがある場合は、そちらを使用します。新規に開始するセッションと、再度開くセッションから反映されます",

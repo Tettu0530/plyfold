@@ -178,6 +178,8 @@ export const settings: Record<keyof typeof source, string> = {
   repoNameDetail: "Nom de son groupe dans la barre latérale. Laissez vide pour utiliser le nom du dossier.",
   maxParallel: "Exécutions simultanées",
   maxParallelDetail: "Les prompts en file d'attente démarrent dans l'ordre tant que moins de sessions que ce nombre sont actives.",
+  maxParallelChecks: "Vérifications simultanées",
+  maxParallelChecksDetail: "Nombre de commandes de vérification pouvant s’exécuter en même temps, toutes comparaisons confondues",
   sectionMcp: "MCP",
   sharedMcpHint:
     "Les serveurs MCP configurés ici sont transmis aux sessions de chaque profil. Un serveur propre au profil portant le même nom est utilisé à la place. S'applique aux sessions démarrées ou rouvertes par la suite.",

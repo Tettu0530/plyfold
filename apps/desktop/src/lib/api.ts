@@ -137,10 +137,17 @@ export const api = {
   getApprovalMode: (id: string) => invoke<ApprovalMode>("get_approval_mode", { id }),
   setApprovalMode: (id: string, mode: ApprovalMode) => invoke<void>("set_approval_mode", { id, mode }),
   sessionInfo: (id: string) => invoke<SessionInfo | null>("session_info", { id }),
-  sessionDiff: (id: string, scope?: { kind: "working" | "session" } | { kind: "branch"; target: string }, options?: { ignore_whitespace?: boolean }) =>
-    invoke<Diff>("session_diff", { id, scope, options }),
-  sessionDiffStats: (id: string, workingOnly = false) => invoke<{ files: number; added: number; removed: number }>("session_diff_stats", { id, workingOnly }),
-  candidateDiffSnapshot: (id: string) => invoke<[string, Diff]>("candidate_diff_snapshot", { id }),
+  // `generation` names what the window knows has changed (a commit it made, the session's status): reads with the
+  // same one may share a git run that is already going, a read with a new one never joins an older run
+  sessionDiff: (
+    id: string,
+    scope?: { kind: "working" | "session" } | { kind: "branch"; target: string },
+    generation?: string,
+    options?: { ignore_whitespace?: boolean },
+  ) => invoke<Diff>("session_diff", { id, scope, generation, options }),
+  sessionDiffStats: (id: string, workingOnly = false, generation?: string) =>
+    invoke<{ files: number; added: number; removed: number }>("session_diff_stats", { id, workingOnly, generation }),
+  candidateDiffSnapshot: (id: string, generation?: string) => invoke<[string, Diff]>("candidate_diff_snapshot", { id, generation }),
   diffBranches: (id: string) => invoke<[string | null, GitHistory["branches"]]>("diff_branches", { id }),
   worktreeStatus: (id: string) => invoke<WtStatus>("worktree_status", { id }),
   /** With `paths`, only those files (relative to the checkout) go into the commit */

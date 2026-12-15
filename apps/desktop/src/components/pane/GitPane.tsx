@@ -141,18 +141,19 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     let request = 0;
     const reload = () => {
       const current = ++request;
+      const generation = `${diffVersion}:${status ?? ""}`;
       const scope = tab === "branch" && targetRef ? ({ kind: "branch", target: targetRef } as const) : ({ kind: sessionDiff ? "session" : "working" } as const);
       const read = async () => {
         let snapshotError: string | undefined;
         if (canReview && commentsOpen) {
           try {
-            const [revision, data] = await api.candidateDiffSnapshot(sid);
+            const [revision, data] = await api.candidateDiffSnapshot(sid, generation);
             return { revision, data };
           } catch (problem) {
             snapshotError = String(problem);
           }
         }
-        return { data: await api.sessionDiff(sid, scope, readWhitespace ? { ignore_whitespace: true } : undefined), snapshotError };
+        return { data: await api.sessionDiff(sid, scope, generation, readWhitespace ? { ignore_whitespace: true } : undefined), snapshotError };
       };
       void read().then(
         (result) => {

@@ -6,11 +6,13 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Cap how many verification commands run at once across all comparisons (Settings → "Simultaneous checks", 2 by default). Commands wait for a free slot and show as queued meanwhile; stopping a run marks the commands that never started as canceled, apart from the one interrupted. A new "Run one at a time" option runs each command alone, with no other checks beside it, so durations can be compared. (#115)
 - Find your way around a diff. A search box above the changed files finds text in the changes and file names across the whole diff (Enter and Shift+Enter step through the matches), N and P (or the arrows above a file) jump to the next and previous change and on into the next file, and "Ignore whitespace" hides changes that are only spacing. (#109)
 - Choose what a commit holds. The Git pane's commit form lists the changed files, all ticked; untick some and only the rest are committed, the others stay as they are. (#109)
 
 ### Changed
 
+- Run git once for identical diff requests that arrive together. The Git pane, the comparison and a focus refresh often ask for the same diff, numbers or review snapshot at the same moment; requests in flight for the same session and scope now share one result, and the next request after it finishes reads afresh. (#113)
 - Use less CPU and GPU while little is happening. The working spinner turns as one shape a step at a time, instead of twelve bars each fading with its own animation. Animations stop in tabs behind the selected one, in the closed sidebar, and while the window is hidden. Elapsed times share one clock that re-renders a time only when its display changes (every second past a minute) and stops when it cannot be seen. Polling of diffs, Git status, comparison evidence and side-chat age pauses for tabs that are not shown and for a hidden window, and comparison evidence is polled only while a candidate works.
 - Send the running turn's clock to the window on its own (a few numbers every half second) instead of the whole session info with every slash command. The full info now goes only when something in it changes, and the window keeps the same commands, options and modes when they come again unchanged, so a streaming answer no longer re-renders the whole transcript twice a second.
 - Hold less in the window's memory. An edit whose old and new text pass 200,000 characters keeps only its line counts (the full change is in the Git pane). A tool's output keeps its first and last 32,000 characters instead of 100,000. Transcripts of 4 closed sessions stay loaded instead of 16. Closing the large image preview lets go of its images.
