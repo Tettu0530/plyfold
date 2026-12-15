@@ -74,8 +74,6 @@ interface Options {
   /** Element the list rises from (the composer box) */
   onPick: (hit: FileHit, leading: boolean) => void;
   sessions?: readonly SessionRecord[];
-  /** Where the addresses already at the start of the text end (a session picked next goes in after them) */
-  recipientsEnd?: number;
   /** Sessions that are already recipients: not offered again */
   exclude?: readonly string[];
   onPickSession?: (session: SessionRecord, address: string) => void;
@@ -113,26 +111,16 @@ export function resolveFileHits(result: FileSearchResult | null, root: string | 
   return { hits: [], fresh: false };
 }
 
-/**
- * Put `@address` at the start of the text, after the addresses already there, and take the `@query` being typed out of
- * where it was. A session can be chosen from an `@` anywhere in the message; its address always leads.
- */
-export function placeRecipient(text: string, token: { start: number }, caret: number, recipientsEnd: number, address: string): { text: string; caret: number } {
-  const before = text.slice(0, token.start);
-  let after = text.slice(caret);
-  // The space that followed the typed token would double the one before it
-  if (before === "" || /\s$/.test(before)) after = after.replace(/^[ \t]/, "");
-  const base = before + after;
-  const at = token.start < recipientsEnd ? token.start : Math.min(recipientsEnd, base.length);
-  const head = base.slice(0, at);
-  const rest = base.slice(at);
-  const lead = head === "" || /\s$/.test(head) ? "" : " ";
+/** Put `@address` where the `@query` being typed is: a session mentioned anywhere in the message is one it goes to */
+export function placeRecipient(text: string, token: { start: number }, caret: number, address: string): { text: string; caret: number } {
+  const head = text.slice(0, token.start);
+  const rest = text.slice(caret);
   const tail = /^\s/.test(rest) ? "" : " ";
-  const inserted = `${lead}@${address}${tail}`;
-  return { text: head + inserted + rest, caret: Math.min(token.start + inserted.length, head.length + inserted.length + rest.length) };
+  const inserted = `@${address}${tail}`;
+  return { text: head + inserted + rest, caret: head.length + inserted.length };
 }
 
-export function useMention({ root, text, setText, textRef, onPick, sessions, recipientsEnd = 0, exclude, onPickSession, picked }: Options) {
+export function useMention({ root, text, setText, textRef, onPick, sessions, exclude, onPickSession, picked }: Options) {
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<FileSearchResult | null>(null);
   const [searchingKey, setSearchingKey] = useState<string | null>(null);
@@ -204,7 +192,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, rec
     const prefix = mentionToken(path);
     const next =
       hit.kind === "session"
-        ? placeRecipient(text, token, caret, recipientsEnd, address)
+        ? placeRecipient(text, token, caret, address)
         : directory
           ? { text: text.slice(0, token.start) + prefix + text.slice(caret), caret: token.start + prefix.length - (prefix.startsWith('@"') ? 1 : 0) }
           : insertMention(text, token.start, caret, path);

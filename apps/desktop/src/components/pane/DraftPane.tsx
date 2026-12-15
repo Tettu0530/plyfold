@@ -21,7 +21,7 @@ import type { Category, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { api } from "@/lib/api";
 import type { CliSession } from "@/lib/types";
 import { isImeKey, isSendKey } from "@/lib/keys";
-import { recipientsRange, type SessionRecipient } from "@/lib/sessionAddress";
+import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT, type MessageKey } from "@/i18n";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
@@ -126,11 +126,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const [text, setText] = useState(draft?.retryInput?.text ?? "");
   // The session a first message is addressed to ("@name" at the start of the text); the rest of the text is what is sent
   const [recipients, setRecipients] = useState<SessionRecipient[]>(draft?.retryInput?.recipients ?? []);
-  const range = recipients.length ? recipientsRange(text, recipients) : null;
+  const range = recipients.length ? recipientMentions(text, recipients) : null;
   const updateText = (value: string) => {
     setText(value);
     if (recipients.length) {
-      const still = recipientsRange(value, recipients)?.tokens ?? [];
+      const still = recipientMentions(value, recipients)?.tokens ?? [];
       const kept = recipients.filter((r) => still.some((t) => t.address === r.address));
       if (kept.length !== recipients.length) setRecipients(kept);
     }
@@ -141,8 +141,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     initialItems: draft?.retryInput?.attachments,
     onMentionRemoved: (path) =>
       setText((cur) => {
-        const address = recipients.length ? recipientsRange(cur, recipients) : null;
-        return address ? cur.slice(0, address.end) + removeMention(cur.slice(address.end), path) : removeMention(cur, path);
+        const lead = recipients.length ? (recipientMentions(cur, recipients)?.leadEnd ?? 0) : 0;
+        return cur.slice(0, lead) + removeMention(cur.slice(lead), path);
       }),
   });
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
@@ -175,19 +175,15 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     setText: updateText,
     textRef,
     sessions: startKind === "conversation" || startKind === "coding" ? sessionChoices : undefined,
-    recipientsEnd: range?.end ?? text.length - text.trimStart().length,
     exclude: recipients.map((r) => r.id),
-    onPick: (h, leading) => {
-      if (leading) setRecipients([]);
-      att.addMention(h.abs, h.path);
-    },
+    onPick: (h) => att.addMention(h.abs, h.path),
     onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
     picked: pickedMentions,
   });
   useEffect(() => {
-    att.syncMentions(range ? text.slice(range.end) : text);
+    att.syncMentions(range ? text.slice(range.leadEnd) : text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, range?.end]);
+  }, [text, range?.leadEnd]);
   const [repoOpen, setRepoOpen] = useState(false);
   const [continueOpen, setContinueOpen] = useState(false);
   const isGit = useIsGitFolder(draft?.repo);
@@ -273,7 +269,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     !draft.busy &&
     (activePicks ? activePicks.length >= 2 : !!draft.profile) &&
     (!continueMode || canList(current?.agent)) &&
-    (!range || !!text.slice(range.end).trim() || att.items.length > 0);
+    (!range || !!text.slice(range.leadEnd).trim() || att.items.length > 0);
   const focusRow = (name: string) => requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-profile="${CSS.escape(name)}"]`)?.focus());
   // Move the choice up or down the list (when comparing, only the focus moves: a click adds or removes)
   const step = (delta: 1 | -1) => {
@@ -388,7 +384,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     const next = value as typeof startKind;
                     // A message to another session has no parallel or continue form
                     if (range && (next === "parallel" || next === "continue")) {
-                      setText(text.slice(range.end).trimStart());
+                      setText(text.slice(range.leadEnd).trimStart());
                       setRecipients([]);
                     }
                     setStartKind(next);

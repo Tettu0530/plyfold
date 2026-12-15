@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { activeMention, hasMention, insertMention, mentionAt, placeRecipient, removeMention, resolveFileHits } from "./Mention";
-import { addressRange, recipientsRange } from "@/lib/sessionAddress";
+import { addressRange, recipientMentions, recipientsRange } from "@/lib/sessionAddress";
 
 describe("mentions", () => {
   it("only treats the full leading session address as a recipient", () => {
@@ -28,15 +28,26 @@ describe("mentions", () => {
     expect(recipientsRange("Check @docs", recipients)).toBeNull();
   });
 
-  it("puts a picked session's address at the front, after the ones already there", () => {
-    // Typed in the middle of the message: the @query moves to the front
-    expect(placeRecipient("Please ask @re", { start: 11 }, 14, 0, "reviewer")).toEqual({ text: "@reviewer Please ask ", caret: 21 });
-    // Typed next to the addresses already there
-    expect(placeRecipient("@docs @re", { start: 6 }, 9, 5, "reviewer")).toEqual({ text: "@docs @reviewer ", caret: 16 });
-    // With the message already after it
-    expect(placeRecipient("@docs @re Look", { start: 6 }, 9, 5, "reviewer")).toEqual({ text: "@docs @reviewer Look", caret: 16 });
-    // First of all, with text after the caret
-    expect(placeRecipient("@re check", { start: 0 }, 3, 0, "reviewer")).toEqual({ text: "@reviewer check", caret: 10 });
+  it("puts a picked session's address where it was typed", () => {
+    expect(placeRecipient("Please ask @re", { start: 11 }, 14, "reviewer")).toEqual({ text: "Please ask @reviewer ", caret: 21 });
+    expect(placeRecipient("@docs @re Look", { start: 6 }, 9, "reviewer")).toEqual({ text: "@docs @reviewer Look", caret: 15 });
+    expect(placeRecipient("@re check", { start: 0 }, 3, "reviewer")).toEqual({ text: "@reviewer check", caret: 9 });
+  });
+
+  it("finds recipients mentioned anywhere, and where the leading ones end", () => {
+    const recipients = [
+      { id: "a", address: "docs" },
+      { id: "b", address: "reviewer" },
+    ];
+    const both = recipientMentions("@docs please ask @reviewer, then report", recipients);
+    expect(both?.tokens.map((t) => t.address)).toEqual(["docs", "reviewer"]);
+    expect(both?.leadEnd).toBe(5);
+    expect(both?.all).toBe(true);
+    const middle = recipientMentions("Ask @reviewer about it", recipients);
+    expect(middle?.leadEnd).toBe(0);
+    expect(middle?.all).toBe(false);
+    // Not inside another word or a longer address
+    expect(recipientMentions("mail x@docs or @docs-old", recipients)).toBeNull();
   });
 
   it("finds the @query right before the caret", () => {
