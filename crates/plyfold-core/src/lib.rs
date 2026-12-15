@@ -26,6 +26,7 @@ pub mod artifact_workspaces;
 pub mod attach;
 pub mod check;
 pub mod compare_summary;
+pub mod delegate;
 pub use artifact_workspaces::{Migrated, migrate_legacy_artifact_workspaces};
 pub use attach::Attachment;
 pub use elicitation::{FormAnswer, FormOutcome};
@@ -1658,6 +1659,7 @@ impl Engine {
             review: false,
             model: src.model.clone(),
             effort: src.effort.clone(),
+            delegate_of: None,
         })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         if let Err(e) = self.launch(&rec.id, &src.profile, Path::new(&cwd), Resume::Fork(acp)).await {
