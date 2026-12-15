@@ -6,8 +6,9 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use plyfold_store::{SessionStatus, ToolActivity, WorkflowAgent, WorkflowRecord, WorkflowStatus, now_ms};
 use plyfold_workflow::{Host, Limits, Outcome, Progress, StopHandle};
@@ -32,6 +33,12 @@ pub const APPROVAL_WAIT_LONG: Duration = Duration::from_secs(600);
 pub const APPROVAL_WAIT_SHORT: Duration = Duration::from_secs(50);
 /// What a workflow keeps of each prompt for its card
 const PROMPT_SHOWN: usize = 2_000;
+const MAX_INPUTS: usize = 100_000;
+const MAX_TITLE: usize = 80;
+/// The largest result kept (the asking agent gets MAX_RESULT of it)
+const MAX_STORED_RESULT: usize = 256 * 1024;
+/// Progress (phase, log) is saved and sent at most this often; other changes at once
+const PROGRESS_SAVE: Duration = Duration::from_millis(250);
 
 fn clip(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -76,6 +83,9 @@ pub(crate) struct Running {
     stop: StopHandle,
     record: Mutex<WorkflowRecord>,
     slots: Arc<Semaphore>,
+    /// When the record was last saved and sent, and whether a later save is already planned
+    saved_at: Mutex<Instant>,
+    save_planned: AtomicBool,
 }
 
 pub(crate) type Registry = Mutex<HashMap<String, Arc<Running>>>;
@@ -84,11 +94,12 @@ fn refused(reason: &str) -> CoreError {
     CoreError::SessionMessage(reason.to_string())
 }
 
-/// A record as the window gets it: the script only while it waits to be allowed (it can be long)
+/// A record as the window gets it: the script and inputs only while it waits to be allowed (they can be long)
 fn shown(w: &WorkflowRecord) -> WorkflowRecord {
     let mut w = w.clone();
     if w.status != WorkflowStatus::Pending {
         w.script.clear();
+        w.inputs = Value::Null;
     }
     w
 }
@@ -113,10 +124,17 @@ impl Engine {
         if let Some(profile) = &req.profile {
             self.workflow_profile_exists(profile)?;
         }
+        if req.inputs.as_ref().is_some_and(|i| i.to_string().len() > MAX_INPUTS) {
+            return Err(refused(&format!("inputs is longer than {MAX_INPUTS} bytes as JSON.")));
+        }
+        // One request at a time: each waits for the person and holds a mailbox connection meanwhile
+        if store.workflows_of(parent)?.iter().any(|w| w.status == WorkflowStatus::Pending) {
+            return Err(refused("A workflow of this session is already waiting to be allowed; wait for the person's answer."));
+        }
         let record = WorkflowRecord {
             id: format!("w{}", crate::mailbox::token().unwrap_or_default()),
             session_id: parent.to_string(),
-            title: req.title.filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(80).collect()).unwrap_or_else(|| "Superweave".into()),
+            title: req.title.filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| "Superweave".into()),
             script: req.script,
             inputs: req.inputs.unwrap_or(Value::Null),
             profile: req.profile,
@@ -186,12 +204,18 @@ impl Engine {
     /// The person allowed it: run the program
     pub fn approve_workflow(&self, id: &str) -> Result<(), CoreError> {
         let mut record = self.store().get_workflow(id)?;
-        if record.status != WorkflowStatus::Pending {
+        // Only one answer counts, whichever button it came from
+        if record.status != WorkflowStatus::Pending || !self.store().transition_workflow(id, WorkflowStatus::Pending, WorkflowStatus::Running)? {
             return Err(refused("This workflow is not waiting to be allowed."));
         }
         record.status = WorkflowStatus::Running;
-        let running =
-            Arc::new(Running { stop: StopHandle::default(), slots: Arc::new(Semaphore::new(record.concurrency as usize)), record: Mutex::new(record.clone()) });
+        let running = Arc::new(Running {
+            stop: StopHandle::default(),
+            slots: Arc::new(Semaphore::new(record.concurrency as usize)),
+            record: Mutex::new(record.clone()),
+            saved_at: Mutex::new(Instant::now()),
+            save_planned: AtomicBool::new(false),
+        });
         self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
         self.save_workflow(&record);
 
@@ -216,7 +240,7 @@ impl Engine {
     /// The person declined it
     pub async fn deny_workflow(&self, id: &str) -> Result<(), CoreError> {
         let mut record = self.store().get_workflow(id)?;
-        if record.status != WorkflowStatus::Pending {
+        if record.status != WorkflowStatus::Pending || !self.store().transition_workflow(id, WorkflowStatus::Pending, WorkflowStatus::Denied)? {
             return Err(refused("This workflow is not waiting to be allowed."));
         }
         record.status = WorkflowStatus::Denied;
@@ -233,8 +257,16 @@ impl Engine {
             // Not running: a pending one is declined
             return self.deny_workflow(id).await;
         };
+        self.wind_down(&running).await;
+        Ok(())
+    }
+
+    /// Nothing more starts, and the sessions still working stop: when the program ends or is stopped. Calls waiting for
+    /// a place give up, and sessions still starting see the stop before their prompt goes out
+    async fn wind_down(&self, running: &Running) {
         running.stop.stop();
-        let sessions: Vec<String> = running.record.lock().unwrap().agents.iter().map(|a| a.session.clone()).collect();
+        running.slots.close();
+        let sessions: Vec<String> = running.record.lock().unwrap().agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect();
         for session in sessions {
             if let Ok(rec) = self.store().get_session(&session)
                 && matches!(rec.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission)
@@ -242,7 +274,6 @@ impl Engine {
                 let _ = self.cancel(&session).await;
             }
         }
-        Ok(())
     }
 
     fn workflow_profile_exists(&self, profile: &str) -> Result<(), CoreError> {
@@ -267,15 +298,39 @@ impl Engine {
             change(&mut record);
             record.clone()
         };
+        *running.saved_at.lock().unwrap() = Instant::now();
         self.save_workflow(&record);
     }
 
+    /// A change that may come often (progress): saved and sent at most every PROGRESS_SAVE, the latest state winning
+    fn change_workflow_soon(&self, running: &Arc<Running>, change: impl FnOnce(&mut WorkflowRecord)) {
+        change(&mut running.record.lock().unwrap());
+        let since = running.saved_at.lock().unwrap().elapsed();
+        if since >= PROGRESS_SAVE {
+            self.change_workflow(running, |_| {});
+        } else if !running.save_planned.swap(true, Ordering::SeqCst) {
+            let (engine, running) = (self.clone(), running.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(PROGRESS_SAVE - since).await;
+                running.save_planned.store(false, Ordering::SeqCst);
+                engine.change_workflow(&running, |_| {});
+            });
+        }
+    }
+
     async fn finish_workflow(&self, running: &Running, outcome: Outcome) {
+        // Sessions the program started but did not wait for stop with it
+        self.wind_down(running).await;
         self.change_workflow(running, |w| {
             match outcome {
                 Outcome::Done(value) => {
                     w.status = WorkflowStatus::Done;
-                    w.result = Some(value);
+                    let text = value.to_string();
+                    w.result = Some(if text.len() > MAX_STORED_RESULT {
+                        Value::String(format!("{}\n\n[cut: the result was {} bytes]", clip(&text, MAX_STORED_RESULT), text.len()))
+                    } else {
+                        value
+                    });
                 }
                 Outcome::Failed(error) => {
                     w.status = WorkflowStatus::Failed;
@@ -342,7 +397,7 @@ impl Engine {
 
         // Queued beyond the concurrency; the place counts against the session limit from the call
         let placeholder = format!("pending:{}", crate::mailbox::token().unwrap_or_default());
-        let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
+        let title = req.title.clone().filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| title_of(&req.prompt));
         {
             let mut w = running.record.lock().unwrap();
             if w.agents.len() >= MAX_SESSIONS {
@@ -386,7 +441,12 @@ impl Engine {
             return Err("The workflow was stopped.".into());
         }
 
-        let worktree = plyfold_worktree::head(std::path::Path::new(&repo)).is_some();
+        // Each session works in a worktree of its own; without a commit there is none to make
+        if plyfold_worktree::head(std::path::Path::new(&repo)).is_none() {
+            unplace(None);
+            return Err("The repository has no commit yet, so sessions cannot get worktrees of their own.".into());
+        }
+        let worktree = true;
         let store = self.store();
         let started = self
             .start_session_with_created(StartSession { profile: profile.clone(), title, repo: repo.into(), worktree }, |rec| {
@@ -402,6 +462,11 @@ impl Engine {
         };
         unplace(Some(&child.id));
         self.change_workflow(running, |_| {});
+        // Stopped while it started: it gets no prompt
+        if running.stop.stopped() {
+            let _ = self.close_session(&child.id).await;
+            return Err("The workflow was stopped.".into());
+        }
 
         let mut notes = Vec::new();
         for (category, value) in [(Category::Model, &req.model), (Category::ThoughtLevel, &req.effort)] {
@@ -433,24 +498,33 @@ impl Engine {
 
     /// Send `prompt` and wait for the turn to end: what `plyfold.agent` and `plyfold.reply` resolve to
     async fn run_child_turn(&self, running: &Running, id: &str, prompt: &str, notes: Vec<String>) -> Result<Value, String> {
+        if running.stop.stopped() {
+            return Err("The workflow was stopped.".into());
+        }
         self.mark_agent(running, id, None);
         // Listen before sending, so a quick turn cannot end unseen
         let mut events = self.subscribe();
         let end = match self.prompt(id, prompt).await {
-            Ok(()) => turn_end(&mut events, id).await,
+            Ok(()) => turn_end(self, &mut events, id).await,
             Err(e) => TurnEnd::Ended { stop_reason: None, error: Some(e.to_string()) },
         };
         self.mark_agent(running, id, Some(now_ms()));
-        Ok(self.child_value(id, end, notes))
+        let value = self.child_value(id, end, notes);
+        // Its agent stops between turns (plyfold.reply starts it again), so finished sessions hold no processes
+        let _ = self.close_session(id).await;
+        Ok(value)
     }
 
     /// When a session's latest turn ended; None while one is under way
     fn mark_agent(&self, running: &Running, id: &str, finished_at: Option<i64>) {
-        self.change_workflow(running, |w| {
-            for agent in w.agents.iter_mut().filter(|a| a.session == id) {
-                agent.finished_at = finished_at;
-            }
-        });
+        let changed = running.record.lock().unwrap().agents.iter().any(|a| a.session == id && a.finished_at != finished_at);
+        if changed {
+            self.change_workflow(running, |w| {
+                for agent in w.agents.iter_mut().filter(|a| a.session == id) {
+                    agent.finished_at = finished_at;
+                }
+            });
+        }
     }
 
     /// What each session of a workflow did with its tools, by session
@@ -458,7 +532,12 @@ impl Engine {
         let record = self.workflow(id)?;
         let mut out = HashMap::new();
         for agent in record.agents.iter().filter(|a| !a.queued()) {
-            out.insert(agent.session.clone(), self.store().tool_activity(&agent.session)?);
+            // Read on from the last count, so a poll reads only what is new
+            let mut tally = self.inner.tool_tallies.lock().unwrap().remove(&agent.session).unwrap_or_default();
+            let read = self.store().tally_tools(&agent.session, &mut tally);
+            out.insert(agent.session.clone(), tally.activity());
+            self.inner.tool_tallies.lock().unwrap().insert(agent.session.clone(), tally);
+            read?;
         }
         Ok(out)
     }
@@ -478,8 +557,8 @@ impl Engine {
         })
     }
 
-    fn workflow_progress(&self, running: &Running, progress: Progress) {
-        self.change_workflow(running, |w| match progress {
+    fn workflow_progress(&self, running: &Arc<Running>, progress: Progress) {
+        self.change_workflow_soon(running, |w| match progress {
             Progress::Phase(phase) => w.phase = Some(phase),
             Progress::Log(line) => {
                 w.log.push(line);
@@ -515,6 +594,8 @@ impl Host for EngineHost {
     }
 
     fn progress(&self, progress: Progress) {
+        // A later save it plans runs on the engine's runtime, not the program's thread
+        let _runtime = self.handle.enter();
         self.engine.workflow_progress(&self.running, progress);
     }
 }

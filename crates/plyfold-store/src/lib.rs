@@ -261,6 +261,52 @@ pub struct ToolActivity {
     pub written: u32,
 }
 
+/// Tool calls counted so far for one session, read on from `last_id`
+#[derive(Debug, Default)]
+pub struct ToolTally {
+    last_id: i64,
+    /// Each call's kind (a later update may name it) and the files it touched, in the order the calls began
+    calls: std::collections::HashMap<String, (String, std::collections::BTreeSet<String>)>,
+    order: Vec<String>,
+}
+
+impl ToolTally {
+    fn add(&mut self, payload: &str) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else { return };
+        let update = &value["params"]["update"];
+        let Some(id) = update["toolCallId"].as_str() else { return };
+        if !self.calls.contains_key(id) {
+            if update["sessionUpdate"] != "tool_call" {
+                return;
+            }
+            self.order.push(id.to_string());
+            self.calls.insert(id.to_string(), ("other".into(), Default::default()));
+        }
+        let call = self.calls.get_mut(id).expect("inserted above");
+        if let Some(kind) = update["kind"].as_str() {
+            call.0 = kind.to_string();
+        }
+        if let Some(locations) = update["locations"].as_array() {
+            call.1.extend(locations.iter().filter_map(|l| l["path"].as_str().map(str::to_string)));
+        }
+    }
+
+    pub fn activity(&self) -> ToolActivity {
+        let mut tools = std::collections::BTreeMap::new();
+        let (mut read, mut written) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        for id in &self.order {
+            let (kind, paths) = &self.calls[id];
+            *tools.entry(kind.clone()).or_default() += 1;
+            match kind.as_str() {
+                "read" => read.extend(paths.iter()),
+                "edit" | "delete" | "move" => written.extend(paths.iter()),
+                _ => {}
+            }
+        }
+        ToolActivity { tools, read: read.len() as u32, written: written.len() as u32 }
+    }
+}
+
 /// Agents as saved; rows from before agents carried details saved bare session ids
 fn parse_agents(text: &str) -> Vec<WorkflowAgent> {
     let Ok(values) = serde_json::from_str::<Vec<serde_json::Value>>(text) else { return Vec::new() };
@@ -1308,48 +1354,31 @@ impl Store {
 
     /// What a session did with its tools, from the tool calls its agent reported
     pub fn tool_activity(&self, session_id: &str) -> Result<ToolActivity, StoreError> {
-        use std::collections::{BTreeMap, BTreeSet, HashMap};
+        let mut tally = ToolTally::default();
+        self.tally_tools(session_id, &mut tally)?;
+        Ok(tally.activity())
+    }
+
+    /// Add the tool calls a session reported since the tally last looked
+    pub fn tally_tools(&self, session_id: &str, tally: &mut ToolTally) -> Result<(), StoreError> {
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached(
-            "SELECT payload FROM events WHERE session_id = ?1 AND kind = 'frame_in' AND payload LIKE '%\"sessionUpdate\":\"tool_call%' ORDER BY id",
+            "SELECT id, payload FROM events WHERE session_id = ?1 AND id > ?2 AND kind = 'frame_in' AND payload LIKE '%\"sessionUpdate\":\"tool_call%' ORDER BY id",
         )?;
-        // Each call's kind (a later update may name it) and the files it touched
-        let mut kinds: HashMap<String, String> = HashMap::new();
-        let mut order: Vec<String> = Vec::new();
-        let mut paths: HashMap<String, BTreeSet<String>> = HashMap::new();
-        let rows = stmt.query_map([session_id], |r| r.get::<_, String>(0))?;
-        for payload in rows {
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload?) else { continue };
-            let update = &value["params"]["update"];
-            let Some(id) = update["toolCallId"].as_str() else { continue };
-            if !kinds.contains_key(id) {
-                if update["sessionUpdate"] != "tool_call" {
-                    continue;
-                }
-                order.push(id.to_string());
-                kinds.insert(id.to_string(), "other".into());
-            }
-            if let Some(kind) = update["kind"].as_str() {
-                kinds.insert(id.to_string(), kind.to_string());
-            }
-            if let Some(locations) = update["locations"].as_array() {
-                let set = paths.entry(id.to_string()).or_default();
-                set.extend(locations.iter().filter_map(|l| l["path"].as_str().map(str::to_string)));
-            }
+        let rows = stmt.query_map(params![session_id, tally.last_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, payload) = row?;
+            tally.last_id = id;
+            tally.add(&payload);
         }
-        let mut tools: BTreeMap<String, u32> = BTreeMap::new();
-        let (mut read, mut written) = (BTreeSet::new(), BTreeSet::new());
-        for id in &order {
-            let kind = kinds[id].as_str();
-            *tools.entry(kind.to_string()).or_default() += 1;
-            let touched = paths.get(id).into_iter().flatten().cloned();
-            match kind {
-                "read" => read.extend(touched),
-                "edit" | "delete" | "move" => written.extend(touched),
-                _ => {}
-            }
-        }
-        Ok(ToolActivity { tools, read: read.len() as u32, written: written.len() as u32 })
+        Ok(())
+    }
+
+    /// Move a workflow from one status to another; false when it was no longer in `from` (someone else moved it)
+    pub fn transition_workflow(&self, id: &str, from: WorkflowStatus, to: WorkflowStatus) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.prepare_cached("UPDATE workflows SET status = ?3 WHERE id = ?1 AND status = ?2")?.execute(params![id, from.as_str(), to.as_str()])?;
+        Ok(n == 1)
     }
 
     /// Workflows a session asked for, oldest first
@@ -1965,6 +1994,13 @@ mod tests {
         let after = store.get_workflow("w1").unwrap();
         assert_eq!((after.status, after.error.as_deref()), (WorkflowStatus::Failed, Some("closed")));
         assert!(store.fail_unfinished_workflows("closed").unwrap().is_empty());
+        // Only one of two moves from the same status wins
+        let mut p = w.clone();
+        p.id = "w2".into();
+        p.status = WorkflowStatus::Pending;
+        store.insert_workflow(&p).unwrap();
+        assert!(store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Running).unwrap());
+        assert!(!store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Denied).unwrap());
     }
 
     #[test]
@@ -1987,6 +2023,15 @@ mod tests {
         }
         store.flush();
         let activity = store.tool_activity(&rec.id).unwrap();
+        // Read on from where it stopped: a later call adds to the counts
+        let mut tally = ToolTally::default();
+        store.tally_tools(&rec.id, &mut tally).unwrap();
+        store
+            .append_event(&rec.id, EventKind::FrameIn, &update(serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "5", "kind": "execute"})))
+            .unwrap();
+        store.flush();
+        store.tally_tools(&rec.id, &mut tally).unwrap();
+        assert_eq!(tally.activity().tools["execute"], 2);
         let tools: Vec<(&str, u32)> = activity.tools.iter().map(|(k, v)| (k.as_str(), *v)).collect();
         assert_eq!(tools, vec![("edit", 1), ("execute", 1), ("read", 2)]);
         assert_eq!((activity.read, activity.written), (2, 1));

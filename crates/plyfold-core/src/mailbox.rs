@@ -408,7 +408,8 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
     let known = {
         let mailbox = engine.inner.mailbox.read().unwrap();
         let mailbox = mailbox.as_ref().ok_or_else(unavailable)?;
-        mailbox.clients.lock().unwrap().get(session).map(String::as_str) == request["token"].as_str()
+        // Both must be there: a session without a mailbox (a reviewer) has no token to match
+        matches!((mailbox.clients.lock().unwrap().get(session), request["token"].as_str()), (Some(known), Some(sent)) if known == sent)
     };
     if !known || !engine.is_running(session) {
         return Err(unavailable());

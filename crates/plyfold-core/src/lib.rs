@@ -759,6 +759,8 @@ struct Inner {
     approval_modes: Mutex<HashMap<String, ApprovalMode>>,
     /// Superweave workflows allowed and still running
     workflows: workflow::Registry,
+    /// Tool calls counted so far, by session (Superweave's activity)
+    tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
 }
 
 struct StartingTurn<'a> {
@@ -960,6 +962,7 @@ impl Engine {
                 resume_seq: AtomicU64::new(0),
                 approval_modes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
+                tool_tallies: Mutex::new(HashMap::new()),
             }),
         })
     }

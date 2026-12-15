@@ -52,14 +52,26 @@ impl Default for Limits {
 
 /// Stops a running program from outside (the Stop button). Sessions it started are the host's to stop
 #[derive(Clone, Default)]
-pub struct StopHandle(Arc<AtomicBool>);
+pub struct StopHandle(Arc<(AtomicBool, tokio::sync::Notify)>);
 
 impl StopHandle {
     pub fn stop(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.0.store(true, Ordering::SeqCst);
+        self.0.1.notify_waiters();
     }
     pub fn stopped(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.0.load(Ordering::SeqCst)
+    }
+    /// Resolves once `stop` is called
+    pub async fn wait(&self) {
+        let notified = self.0.1.notified();
+        tokio::pin!(notified);
+        // Registered before the check, so a stop between the two still wakes it
+        notified.as_mut().enable();
+        if self.stopped() {
+            return;
+        }
+        notified.await;
     }
 }
 
@@ -74,6 +86,8 @@ pub enum Outcome {
 
 /// The longest source accepted
 pub const MAX_SCRIPT: usize = 100_000;
+/// plyfold.phase and plyfold.log calls passed to the host in one run
+const MAX_PROGRESS: usize = 10_000;
 
 const PRELUDE: &str = r#"
 const plyfold = Object.freeze({
@@ -99,14 +113,9 @@ pub async fn run(script: &str, inputs: Value, host: Arc<dyn Host>, limits: Limit
         return Outcome::Failed(format!("The script is longer than {MAX_SCRIPT} bytes."));
     }
     // Stopping ends the program even while it waits on sessions (the interrupt handler only runs while it computes)
-    let watch = async {
-        while !stop.stopped() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
     let outcome = tokio::select! {
         outcome = tokio::time::timeout(limits.run_time, execute(script, inputs, host, &limits, stop.clone())) => outcome,
-        () = watch => return Outcome::Stopped,
+        () = stop.wait() => return Outcome::Stopped,
     };
     match outcome {
         _ if stop.stopped() => Outcome::Stopped,
@@ -178,9 +187,15 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
                     )?,
                 )?;
                 let progress_host = host.clone();
+                // Past the cap, progress is dropped here, so a loop of plyfold.log calls is plain computing again and
+                // meets the CPU limit
+                let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
                 globals.set(
                     "__plyfold_progress",
                     Function::new(ctx.clone(), move |kind: String, text: String| {
+                        if calls.fetch_add(1, Ordering::Relaxed) >= MAX_PROGRESS {
+                            return;
+                        }
                         let text: String = text.chars().take(2000).collect();
                         progress_host.progress(if kind == "phase" { Progress::Phase(text) } else { Progress::Log(text) });
                     })?,
@@ -321,6 +336,16 @@ mod tests {
         )
         .await;
         assert_eq!(outcome, Outcome::Done(json!(["undefined", "undefined", "undefined", "undefined", "undefined", "undefined"])));
+    }
+
+    #[tokio::test]
+    async fn a_loop_of_log_calls_meets_the_cpu_limit() {
+        let (_, host) = host();
+        let limits = Limits { cpu_slice: Duration::from_millis(300), ..Limits::default() };
+        let outcome = tokio::time::timeout(Duration::from_secs(20), run(r#"while (true) plyfold.log("x");"#, Value::Null, host, limits, StopHandle::default()))
+            .await
+            .expect("the loop was not stopped");
+        assert!(matches!(&outcome, Outcome::Failed(_)), "{outcome:?}");
     }
 
     #[tokio::test]

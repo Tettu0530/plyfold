@@ -1634,6 +1634,10 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     }
     let activity = eng.workflow_activity(&done.id).unwrap();
     assert_eq!(activity.len(), 3);
+    // A session's agent stops once its turn is over
+    for agent in &done.agents {
+        assert_eq!(eng.store().get_session(&agent.session).unwrap().status, plyfold_store::SessionStatus::Closed);
+    }
     for id in done.agents.iter().map(|a| &a.session) {
         let child = eng.store().get_session(id).unwrap();
         assert_eq!(child.delegate_of.as_deref(), Some(parent.id.as_str()));
@@ -1674,6 +1678,8 @@ async fn a_denied_or_stopped_workflow_reports_so() {
     let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
 
     let denied = eng.request_workflow(&parent.id, workflow_request("return 1;")).await.unwrap();
+    // One waiting request per session
+    assert!(eng.request_workflow(&parent.id, workflow_request("return 2;")).await.is_err());
     // A call waiting for the person: nothing yet within the wait, then their answer as soon as it comes
     assert_eq!(eng.await_workflow_decision(&denied.id, Duration::from_millis(100)).await.unwrap(), WorkflowStatus::Pending);
     let deciding = {
@@ -1737,4 +1743,49 @@ async fn a_turn_the_agent_starts_on_its_own_shows_as_work_and_ends() {
     eng.prompt(&s.id, "after").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn sessions_a_finished_workflow_did_not_wait_for_are_stopped() {
+    use plyfold_store::WorkflowStatus;
+    let root = tmp("workflow-unawaited");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    // Two places: the first two start, the third waits for one and must give up when the program ends
+    let mut req = workflow_request(
+        r#"for (let i = 0; i < 3; i++) plyfold.agent({ prompt: "silent then answer" }).catch(() => {}); await new Promise((r) => r()); return "early";"#,
+    );
+    req.concurrency = Some(2);
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    eng.approve_workflow(&w.id).unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let w = eng.store().get_workflow(&w.id).unwrap();
+            if w.status.finished() {
+                break w;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    assert_eq!(done.status, WorkflowStatus::Done);
+    // Nothing keeps working after it, and nothing more starts
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let after = eng.store().get_workflow(&w.id).unwrap();
+    for agent in after.agents.iter().filter(|a| !a.queued()) {
+        let status = eng.store().get_session(&agent.session).unwrap().status;
+        assert!(
+            !matches!(
+                status,
+                plyfold_store::SessionStatus::Starting | plyfold_store::SessionStatus::Working | plyfold_store::SessionStatus::AwaitingPermission
+            ),
+            "{status:?}"
+        );
+    }
+    assert!(after.agents.len() <= 2, "{} sessions", after.agents.len());
+    eng.close_session(&parent.id).await.unwrap();
 }

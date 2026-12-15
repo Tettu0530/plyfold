@@ -776,9 +776,11 @@ fn workflow_script(state: State<'_, AppState>, id: String) -> CmdResult<String> 
     state.engine.workflow(&id).map(|w| w.script).map_err(err)
 }
 
+/// Reads session events: off the main thread
 #[tauri::command]
-fn workflow_activity(state: State<'_, AppState>, id: String) -> CmdResult<std::collections::HashMap<String, plyfold_store::ToolActivity>> {
-    state.engine.workflow_activity(&id).map_err(err)
+async fn workflow_activity(state: State<'_, AppState>, id: String) -> CmdResult<std::collections::HashMap<String, plyfold_store::ToolActivity>> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.workflow_activity(&id).map_err(err)).await.map_err(err)?
 }
 
 #[tauri::command]
