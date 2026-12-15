@@ -6,7 +6,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
-- Side chats and reviewers on Claude Code no longer run in plan mode. They run in Claude Code's default mode, and the session is opened without the edit tools (Edit, Write, MultiEdit, NotebookEdit), so the agent answers questions instead of planning or asking to leave plan mode. Commands still need permission, and Plyfold still declines workspace edits in a side chat. Codex keeps its read-only sandbox.
+### Fixed
+
+- Read a profile's models, efforts and modes from its agent again the first time the new session screen shows it in a run of the app. The pickers showed what the profile's last session reported, so a model added by a CLI or provider update did not appear until a session of that profile started.
 
 ## [0.18.2] - 2026-12-14
 
