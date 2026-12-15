@@ -134,6 +134,64 @@ async fn run(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn Sec
     result
 }
 
+/// What a profile's agent offers now (models, efforts, modes, slash commands), read by opening a session and
+/// closing it again without sending anything. The window keeps these per profile to show before a session starts;
+/// this refreshes them when the CLI or the provider has added a model since
+pub async fn profile_options(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn SecretStore) -> Result<SessionInfo, String> {
+    match tokio::time::timeout(TIMEOUT, read_options(config, profile, state_dir, secrets)).await {
+        Ok(result) => result,
+        Err(_) => Err(plyfold_i18n::tr!(
+            "{} 秒たってもエージェントが応答しません",
+            "The agent did not answer within {} seconds",
+            "{} 秒后代理仍未响应",
+            "El agente no respondió en {} segundos",
+            "O agente não respondeu em {} segundos",
+            "L'agent n'a pas répondu en {} secondes",
+            "에이전트가 {0}초 이내에 응답하지 않았습니다",
+            "Агент не ответил в течение {0} секунд",
+            TIMEOUT.as_secs()
+        )),
+    }
+}
+
+async fn read_options(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn SecretStore) -> Result<SessionInfo, String> {
+    let cwd = state_dir.join("check");
+    std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
+    let resolved = config.resolve(profile, state_dir, &cwd, secrets).map_err(|e| e.to_string())?;
+    let (client, mut rx) = AcpClient::connect(&resolved.spawn, None).await.map_err(|e| e.to_string())?;
+    let result = async {
+        let (mcp, _) = plyfold_profile::prepare_mcp(&resolved.mcp, client.supports_mcp_http(), client.supports_mcp_sse());
+        let r = client.new_session(&cwd, mcp).await.map_err(|e| e.to_string())?;
+        let mut info = SessionInfo::default();
+        info.apply_session_response(&serde_json::to_value(&r).unwrap_or_default());
+        // Slash commands and later option changes come as updates just after the session opens
+        let settle = tokio::time::sleep(Duration::from_millis(1500));
+        tokio::pin!(settle);
+        loop {
+            tokio::select! {
+                _ = &mut settle => break,
+                msg = rx.recv() => match msg {
+                    Some(AgentMessage::Update { raw, .. }) => {
+                        info.apply_update(&raw["update"]);
+                    }
+                    Some(AgentMessage::PermissionRequest { request_id, .. }) => {
+                        let _ = client.respond_permission(request_id, None).await;
+                    }
+                    Some(AgentMessage::OtherRequest { request_id, .. }) => {
+                        let _ = client.respond_unsupported(request_id).await;
+                    }
+                    Some(AgentMessage::OtherNotification { .. }) => {}
+                    Some(AgentMessage::Closed) | None => break,
+                },
+            }
+        }
+        Ok(info)
+    }
+    .await;
+    client.shutdown().await;
+    result
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }

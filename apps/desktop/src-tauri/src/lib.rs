@@ -1518,6 +1518,12 @@ fn rename_session(state: State<'_, AppState>, id: String, title: String) -> CmdR
     Ok(())
 }
 
+/// What a profile's agent offers now (models, efforts, modes, commands), without starting a session the user sees
+#[tauri::command]
+async fn profile_options(state: State<'_, AppState>, name: String) -> CmdResult<SessionInfo> {
+    state.engine.profile_options(&name).await.map_err(err)
+}
+
 #[tauri::command]
 async fn check_profile(state: State<'_, AppState>, name: String) -> CmdResult<plyfold_core::check::CheckResult> {
     Ok(state.engine.check_profile(&name).await)
@@ -1859,6 +1865,7 @@ pub fn run() {
             set_profile_key,
             delete_profile,
             check_profile,
+            profile_options,
             rename_session,
             worktree_status,
             commit_session,

@@ -6,19 +6,18 @@ Plyfold starts each agent as an ACP server over stdio. This page lists the built
 
 | Agent | Command Plyfold runs | Config directory variable | Key variables not inherited by non-default profiles |
 |---|---|---|---|
-| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.107.0` | `CLAUDE_CONFIG_DIR` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` |
-| Codex | `npx -y @agentclientprotocol/codex-acp@2.6.0` | `CODEX_HOME` | `OPENAI_API_KEY`, `CODEX_API_KEY` |
+| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.117.1` | `CLAUDE_CONFIG_DIR` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` |
+| Codex | `npx -y @agentclientprotocol/codex-acp@2.15.0` | `CODEX_HOME` | `OPENAI_API_KEY`, `CODEX_API_KEY` |
 | OpenCode | `opencode acp` | `XDG_DATA_HOME` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` |
 | Antigravity | `agy_acp_server`, downloaded from the ACP Registry the first time a session needs it | `GEMINI_HOME` | `GEMINI_API_KEY` |
-| Gemini CLI | `npx -y @google/gemini-cli@0.68.0 --experimental-acp` | none | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
 
-The adapter versions are pinned. OpenCode must already be installed and on your `PATH`. The others are fetched by `npx` on first use. Gemini CLI has no config directory variable, so its profiles cannot use a separate config directory.
+The adapter versions are pinned. OpenCode must already be installed and on your `PATH`. The others are fetched by `npx` on first use.
 
 You can override these definitions or add other ACP agents in `config.toml` under `[agents.<name>]`. Profiles → Add agents also adds agents from the [ACP Registry](https://agentclientprotocol.com/registry): ones started through npx or uvx are pinned to the registry's version, and ones that ship as binaries are downloaded and checked against the registry's SHA-256. There is also a `mock` agent (`plyfold-mock-agent`) for development, which uses no tokens.
 
-## Antigravity and Gemini CLI
+## Antigravity
 
-Google is moving Gemini CLI users to Antigravity CLI, and since 2026-06-18 Gemini CLI no longer serves free, Google AI Pro and Ultra sign-ins (API keys and Gemini Code Assist Standard/Enterprise are unaffected).
+Google is moving Gemini CLI users to Antigravity CLI, and since 2026-06-18 Gemini CLI no longer serves free, Google AI Pro and Ultra sign-ins. Gemini CLI is no longer built in; Antigravity is. Gemini CLI can still be added from the ACP Registry (Profiles → Add agents).
 
 Antigravity is built in as `antigravity-acp`. Plyfold downloads it from the ACP Registry (checked against the registry's SHA-256) when you first start a session with it, so that start needs the network. Sign in once in a terminal with `agy`; Plyfold then reuses that login and signs in with `oauth-personal` when the agent asks. It has no fork, so no side chat.
 

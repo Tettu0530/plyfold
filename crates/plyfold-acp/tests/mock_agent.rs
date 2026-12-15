@@ -111,7 +111,7 @@ async fn load_session_replays_history_in_new_process() {
         sid
     };
     let (client, mut rx) = AcpClient::connect(&spec(&dir), None).await.unwrap();
-    client.load_session(&sid, &dir, vec![]).await.unwrap();
+    client.load_session(&sid, &dir, vec![], None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     let msgs = drain(&mut rx);
     assert_eq!(agent_text(&msgs), "echo: first");
@@ -131,7 +131,7 @@ async fn fork_session_copies_history_into_a_new_process() {
         sid
     };
     let (client, mut rx) = AcpClient::connect(&spec(&other), None).await.unwrap();
-    let (resp, _) = client.fork_session(&sid, &other, vec![]).await.unwrap();
+    let (resp, _) = client.fork_session(&sid, &other, vec![], None).await.unwrap();
     let new_id = resp["sessionId"].as_str().unwrap().to_string();
     assert_ne!(new_id, sid);
     // Fork does not resend the conversation
@@ -142,7 +142,7 @@ async fn fork_session_copies_history_into_a_new_process() {
     client.prompt(&new_id, "next").await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(agent_text(&drain(&mut rx)), "echo: next");
-    let missing = client.fork_session("no-such-session", &other, vec![]).await;
+    let missing = client.fork_session("no-such-session", &other, vec![], None).await;
     assert!(matches!(missing, Err(plyfold_acp::AcpError::Rpc { code: -32002, .. })));
     client.shutdown().await;
 }
@@ -162,7 +162,7 @@ async fn list_sessions_then_load_into_another_directory() {
     let listed = client.list_sessions(&dir).await.unwrap();
     assert!(listed.iter().any(|s| s.session_id.0.as_ref() == sid && s.title.as_deref() == Some("remember this")));
     assert!(client.list_sessions(&other).await.unwrap().is_empty());
-    client.load_session(&sid, &other, vec![]).await.unwrap();
+    client.load_session(&sid, &other, vec![], None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(agent_text(&drain(&mut rx)), "echo: remember this");
     assert!(other.join(".plyfold-mock").join(format!("{sid}.jsonl")).is_file());
@@ -200,7 +200,7 @@ async fn a_session_refused_for_want_of_login_is_retried_after_signing_in() {
     other.env_set.push(("MOCK_AUTH".into(), "1".into()));
     let (client, _rx) = AcpClient::connect(&other, None).await.unwrap();
     // load goes the same way
-    let err = client.load_session("nope", &dir, vec![]).await.unwrap_err();
+    let err = client.load_session("nope", &dir, vec![], None).await.unwrap_err();
     assert_eq!(err.rpc_code(), Some(-32002), "after signing in the request itself was answered: {err}");
 }
 
