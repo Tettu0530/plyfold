@@ -309,6 +309,14 @@ export function SettingsView() {
                     options={[1, 2, 3, 4].map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
                   />
                 </Row>
+                <Row label={t("settings.maxParallelChecks")} detail={t("settings.maxParallelChecksDetail")}>
+                  <Segmented<number>
+                    label={t("settings.maxParallelChecks")}
+                    value={settings.max_parallel_checks ?? 2}
+                    onChange={(v) => change({ max_parallel_checks: v })}
+                    options={[1, 2, 3, 4].map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
+                  />
+                </Row>
                 <Row label={t("settings.resumeAfterLimit")} htmlFor="st-resume" detail={t("settings.resumeAfterLimitDetail")}>
                   <Switch id="st-resume" checked={settings.resume_after_limit ?? true} onCheckedChange={(v) => change({ resume_after_limit: v })} />
                 </Row>

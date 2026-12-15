@@ -93,6 +93,8 @@ struct AppSettings {
     quota_summary_window: String,
     /// How many queued tasks may run at once
     max_parallel: u32,
+    /// How many verification commands may run at once across comparisons
+    max_parallel_checks: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
     resume_after_limit: bool,
     /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
@@ -124,6 +126,7 @@ impl Default for AppSettings {
             quota_summary_count: 2,
             quota_summary_window: "lower".into(),
             max_parallel: 2,
+            max_parallel_checks: 2,
             resume_after_limit: true,
             panel_mode: "hybrid".into(),
         }
@@ -256,6 +259,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
         || !(1..=8).contains(&settings.quota_summary_count)
         || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
         || !(1..=8).contains(&settings.max_parallel)
+        || !(1..=8).contains(&settings.max_parallel_checks)
     {
         return Err(plyfold_i18n::tr!(
             "設定の値が正しくありません",

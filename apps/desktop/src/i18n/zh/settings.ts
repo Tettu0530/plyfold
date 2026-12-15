@@ -168,6 +168,8 @@ export const settings: Record<keyof typeof source, string> = {
   repoNameDetail: "侧边栏中分组显示的名称。留空则使用文件夹名称",
   maxParallel: "同时运行数",
   maxParallelDetail: "队列中的指令会在工作中的会话少于此数量时依次开始",
+  maxParallelChecks: "同时运行的检查数",
+  maxParallelChecksDetail: "所有比较中，验证命令最多可同时运行的数量",
   sectionMcp: "MCP",
   sharedMcpHint: "在此设置的 MCP 服务器会传给所有配置文件的会话。若配置文件中有同名服务器，则使用配置文件中的那个。对之后新开始或重新打开的会话生效",
   sharedMcpSave: "保存",

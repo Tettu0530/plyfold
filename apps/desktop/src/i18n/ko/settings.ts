@@ -156,6 +156,8 @@ export const settings: Record<keyof typeof source, string> = {
   repoNameDetail: "사이드바에 표시할 그룹 이름입니다. 비워 두면 폴더 이름을 사용합니다.",
   maxParallel: "동시 실행 수",
   maxParallelDetail: "실행 중인 세션 수가 이 값보다 적으면 대기열의 프롬프트를 순서대로 실행합니다",
+  maxParallelChecks: "동시 검사 수",
+  maxParallelChecksDetail: "모든 비교를 합쳐 검증 명령을 동시에 몇 개까지 실행할지",
   sectionMcp: "MCP",
   sharedMcpHint:
     "여기 설정된 MCP 서버들은 모든 프로필의 세션에 전달됩니다. 프로필 자체의 동일한 이름을 가진 서버가 사용됩니다. 이제부터 시작되거나 다시 열리는 세션에도 적용됩니다.",

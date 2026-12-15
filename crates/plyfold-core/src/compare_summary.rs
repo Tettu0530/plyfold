@@ -91,7 +91,7 @@ impl Engine {
                 branch: member.branch.clone(),
                 diff: coverage,
                 failed,
-                has_checks: results.iter().any(|result| result.status != "not_run"),
+                has_checks: results.iter().any(|result| !matches!(result.status.as_str(), "not_run" | "queued" | "canceled")),
             });
         }
 
