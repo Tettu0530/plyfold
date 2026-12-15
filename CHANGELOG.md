@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-15
+
+An agent can hand a task to another profile, even another agent, and the delegated session shows under it like a subagent. Side chats stop talking about plan mode, sessions waiting for subagents look at rest, and Gemini CLI moves from built in to the ACP Registry.
+
 ### Added
 
 - Delegation: an agent can hand a task to another profile, including another agent (Claude Code to Codex, for example), with the new `delegate` and `list_profiles` tools of the plyfold-mailbox MCP server. The task runs as an ordinary Plyfold session in its own worktree, remembered as the asking session's child. The tool waits up to 40 seconds by default and returns the session's final answer, branch and change counts; a longer task sends its answer to the asking session as a message when it ends. A delegated session cannot delegate further, and one session can have eight working at once.
@@ -690,6 +694,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.19.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.19.0
 [0.18.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.2
 [0.18.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.1
 [0.18.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.0
