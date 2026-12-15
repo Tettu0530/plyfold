@@ -1,6 +1,6 @@
-// What an agent's CLI cannot do over ACP, known by the agent's id (Gemini CLI is no longer built in, but can be added
-// from the ACP Registry under the same id) (the engine learns it from the agent at connect time
-// and refuses with an error; this only keeps the buttons that would lead there out of sight)
+// What an agent's CLI cannot do over ACP, known by the agent's id (the engine learns it from the agent at connect time
+// and refuses with an error; this only keeps the buttons that would lead there out of sight). Gemini CLI is no longer
+// built in, but can be added from the ACP Registry under the same id
 
 /** Agents that do not advertise `session/fork`: no side chat, and no continuing a conversation as a copy */
 const NO_FORK = new Set(["gemini", "antigravity-acp"]);
