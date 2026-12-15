@@ -160,14 +160,14 @@ impl Engine {
         self.prompt(&child.id, &req.prompt).await?;
         // Starting the agent counts against the wait: the caller's tool timeout runs from its call
         let wait = req.wait_seconds.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT).saturating_sub(started.elapsed());
-        match tokio::time::timeout(wait, turn_end(&mut events, &child.id)).await {
+        match tokio::time::timeout(wait, turn_end(self, &mut events, &child.id)).await {
             Ok(end) => Ok(self.delegate_result(&child.id, end, notes)),
             Err(_) => {
                 // Hand the answer over when it comes, as a message to the session that asked
                 let engine = self.clone();
                 let (child_id, parent_id) = (child.id.clone(), parent.to_string());
                 tokio::spawn(async move {
-                    let end = turn_end(&mut events, &child_id).await;
+                    let end = turn_end(&engine, &mut events, &child_id).await;
                     let result = engine.delegate_result(&child_id, end, Vec::new());
                     engine.hand_back(&child_id, &parent_id, &result).await;
                 });
@@ -187,7 +187,7 @@ impl Engine {
         }
     }
 
-    fn delegate_result(&self, child: &str, end: TurnEnd, notes: Vec<String>) -> DelegateResult {
+    pub(crate) fn delegate_result(&self, child: &str, end: TurnEnd, notes: Vec<String>) -> DelegateResult {
         let rec = self.store().get_session(child).ok();
         let changes = self.diff_stats(child, false).ok().map(|d| Changes { files: d.files, added: d.added, removed: d.removed });
         let (status, error) = match end {
@@ -217,7 +217,7 @@ impl Engine {
     }
 }
 
-enum TurnEnd {
+pub(crate) enum TurnEnd {
     Ended {
         stop_reason: Option<String>,
         error: Option<String>,
@@ -226,19 +226,25 @@ enum TurnEnd {
     Gone,
 }
 
-async fn turn_end(events: &mut tokio::sync::broadcast::Receiver<EngineEvent>, id: &str) -> TurnEnd {
+pub(crate) async fn turn_end(engine: &Engine, events: &mut tokio::sync::broadcast::Receiver<EngineEvent>, id: &str) -> TurnEnd {
     loop {
         match events.recv().await {
             Ok(EngineEvent::TurnEnded { session_id, stop_reason, error, .. }) if session_id == id => return TurnEnd::Ended { stop_reason, error },
             Ok(EngineEvent::Status { session_id, status: SessionStatus::Closed | SessionStatus::Error }) if session_id == id => return TurnEnd::Gone,
-            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Ok(_) => {}
+            // Events were missed, maybe the turn's end among them: the session's status tells
+            Err(RecvError::Lagged(_)) => match engine.store().get_session(id).map(|r| r.status) {
+                Ok(SessionStatus::Idle) => return TurnEnd::Ended { stop_reason: None, error: None },
+                Ok(SessionStatus::Closed | SessionStatus::Error) | Err(_) => return TurnEnd::Gone,
+                Ok(_) => {}
+            },
             Err(RecvError::Closed) => return TurnEnd::Gone,
         }
     }
 }
 
 /// A title from the start of the prompt
-fn title_of(prompt: &str) -> String {
+pub(crate) fn title_of(prompt: &str) -> String {
     let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
     let mut title: String = line.chars().take(48).collect();
     if line.chars().count() > 48 {

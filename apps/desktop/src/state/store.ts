@@ -20,6 +20,7 @@ import type {
   AgentForm,
   AppSettings,
   ApprovalMode,
+  WorkflowRecord,
   Category,
   ComparisonSummary,
   SessionStatus,
@@ -806,7 +807,14 @@ function readLayout(): unknown {
 }
 
 export type SessionSidePanel =
-  { tab: "subagent"; subagentId: string | null } | { tab: "files" } | { tab: "plan" } | { tab: "shells" } | { tab: "sideChat" } | { tab: "review" };
+  | { tab: "subagent"; subagentId: string | null }
+  | { tab: "files" }
+  | { tab: "plan" }
+  | { tab: "shells" }
+  | { tab: "sideChat" }
+  | { tab: "review" }
+  /** Superweave: a workflow (null: the list), and one of its sessions opened from it */
+  | { tab: "workflow"; workflowId: string | null; sessionId: string | null };
 
 export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpanel" | "hybrid" | "legacy" {
   return settings.panel_mode === "subpanel" || settings.panel_mode === "legacy" ? settings.panel_mode : "hybrid";
@@ -1005,6 +1013,11 @@ interface State extends PaneTabs {
   /** Per-session approval mode for everyday chats and side chats (default "ask") */
   approvalModes: Record<string, ApprovalMode>;
   setApprovalMode: (id: string, mode: ApprovalMode) => Promise<void>;
+  /** Superweave workflows by id (loaded per session, then kept current by events) */
+  workflows: Record<string, WorkflowRecord>;
+  /** Workflow ids by the session that asked, so per-session lookups do not scan every workflow */
+  workflowsBySession: Record<string, string[]>;
+  loadWorkflows: (sessionId: string) => Promise<void>;
   reopen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Stop the agent (the log and worktree remain) */
@@ -1209,6 +1222,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
     if (sessions[e.session.id]?.sendingFirstPrompt) return sessions;
     return { ...sessions, [e.session.id]: { ...newView(e.session), historyLoaded: true } };
   }
+  if (e.type === "workflow") return sessions;
   const id = e.session_id;
   const v = sessions[id];
   if (!v) return sessions;
@@ -1335,6 +1349,27 @@ function maybeUpdateInfoCache(infoCache: InfoCache, profile: string, info: Sessi
   return next;
 }
 
+/** A waiting workflow keeps the script it already has; once it runs, the script is not kept (it can be long) */
+export function mergeWorkflow(prev: WorkflowRecord | undefined, next: WorkflowRecord): WorkflowRecord {
+  return next.status === "pending" && prev?.script && !next.script ? { ...next, script: prev.script } : next;
+}
+
+/** The index of workflows by asking session, with `ids` added (oldest first, as they come) */
+function indexWorkflows(index: Record<string, string[]>, records: WorkflowRecord[]): Record<string, string[]> {
+  let next = index;
+  for (const w of records) {
+    const ids = next[w.session_id] ?? [];
+    if (ids.includes(w.id)) continue;
+    if (next === index) next = { ...index };
+    next[w.session_id] = [...ids, w.id];
+  }
+  return next;
+}
+
+const NO_WORKFLOWS: string[] = [];
+/** The ids of the workflows a session asked for (a stable empty list when none) */
+export const workflowIdsOf = (s: Pick<State, "workflowsBySession">, sessionId: string) => s.workflowsBySession[sessionId] ?? NO_WORKFLOWS;
+
 export const useStore = create<State>((rawSet, get, storeApi) => {
   const set: typeof rawSet = (partial, replace) => {
     const patch = (state: State) => {
@@ -1458,6 +1493,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     resumes: {},
     mail: {},
     approvalModes: {},
+    workflows: {},
+    workflowsBySession: {},
     diffVersion: 0,
     bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
     comparisonHistoryVersion: 0,
@@ -1549,6 +1586,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             else delete mail[e.session_id];
             return { mail };
           });
+          return;
+        }
+        if (e.type === "workflow") {
+          set((s) => ({
+            workflows: { ...s.workflows, [e.workflow.id]: mergeWorkflow(s.workflows[e.workflow.id], e.workflow) },
+            workflowsBySession: indexWorkflows(s.workflowsBySession, [e.workflow]),
+          }));
           return;
         }
         if (e.type === "approval_mode") {
@@ -2728,6 +2772,15 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       if (category === "thought_level" && v) rememberEffort(v.record, value, true);
     },
 
+    loadWorkflows: async (sessionId) => {
+      const list = await api.workflows(sessionId).catch(() => []);
+      if (!list.length) return;
+      set((s) => {
+        const workflows = { ...s.workflows };
+        for (const w of list) workflows[w.id] = mergeWorkflow(workflows[w.id], w);
+        return { workflows, workflowsBySession: indexWorkflows(s.workflowsBySession, list) };
+      });
+    },
     setApprovalMode: async (id, mode) => {
       set((s) => ({ approvalModes: { ...s.approvalModes, [id]: mode } }));
       try {
@@ -2958,7 +3011,16 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           delete mail[rid];
           delete sideQuotes[rid];
         }
+        // Its workflows go with it
+        const workflows = { ...s.workflows };
+        const workflowsBySession = { ...s.workflowsBySession };
+        for (const rid of removed) {
+          for (const wid of workflowsBySession[rid] ?? []) delete workflows[wid];
+          delete workflowsBySession[rid];
+        }
         const patch: Partial<State> = {
+          workflows,
+          workflowsBySession,
           mail,
           sideQuotes,
           sessions,

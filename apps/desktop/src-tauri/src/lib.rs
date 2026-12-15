@@ -767,6 +767,38 @@ async fn cancel(state: State<'_, AppState>, id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
+fn workflows(state: State<'_, AppState>, session: String) -> CmdResult<Vec<plyfold_store::WorkflowRecord>> {
+    state.engine.workflows(&session).map_err(err)
+}
+
+#[tauri::command]
+fn workflow_script(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    state.engine.workflow(&id).map(|w| w.script).map_err(err)
+}
+
+/// Reads session events: off the main thread
+#[tauri::command]
+async fn workflow_activity(state: State<'_, AppState>, id: String) -> CmdResult<std::collections::HashMap<String, plyfold_store::ToolActivity>> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.workflow_activity(&id).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn approve_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.approve_workflow(&id).map_err(err)
+}
+
+#[tauri::command]
+async fn deny_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.deny_workflow(&id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn stop_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.stop_workflow(&id).await.map_err(err)
+}
+
+#[tauri::command]
 async fn cancel_subagent(state: State<'_, AppState>, id: String, subagent_id: String) -> CmdResult<()> {
     state.engine.cancel_subagent(&id, &subagent_id).await.map_err(err)
 }
@@ -1583,6 +1615,7 @@ fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
     use plyfold_core::EngineEvent as E;
     match event {
         E::SessionCreated { session } | E::WorkspaceChanged { session } => &session.id,
+        E::Workflow { workflow } => &workflow.session_id,
         E::Status { session_id, .. }
         | E::Update { session_id, .. }
         | E::SubagentUpdated { session_id, .. }
@@ -1869,6 +1902,12 @@ pub fn run() {
             drop_mail,
             cancel,
             cancel_subagent,
+            workflows,
+            workflow_script,
+            workflow_activity,
+            approve_workflow,
+            deny_workflow,
+            stop_workflow,
             answer_form,
             respond_permission,
             set_by_category,

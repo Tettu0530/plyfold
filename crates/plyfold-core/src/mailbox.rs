@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use plyfold_acp::schema::McpServerStdio;
-use plyfold_store::{SessionRecord, SessionStatus};
+use plyfold_store::{SessionRecord, SessionStatus, WorkflowStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
@@ -18,7 +18,7 @@ use tokio::sync::Semaphore;
 use crate::{CoreError, Engine, EngineEvent, Policy};
 
 const SERVER: &str = "plyfold-mailbox";
-const MAX_FRAME: usize = 128 * 1024;
+const MAX_FRAME: usize = 256 * 1024;
 const MAX_MESSAGE: usize = 12_000;
 const MAX_GRANTS: usize = 128;
 const LIFETIME: Duration = Duration::from_secs(3600);
@@ -26,6 +26,8 @@ const DELIVERY_WAIT: Duration = Duration::from_secs(300);
 const SOCKET_WAIT: Duration = Duration::from_secs(3);
 /// A delegate call starts an agent and waits for part of its turn (see delegate::MAX_WAIT)
 const DELEGATE_WAIT: Duration = Duration::from_secs(120);
+/// A run_workflow call waits for the person to allow the workflow (see workflow::APPROVAL_WAIT_LONG)
+const WORKFLOW_WAIT: Duration = Duration::from_secs(660);
 
 pub struct Mailbox {
     executable: PathBuf,
@@ -96,7 +98,7 @@ pub(crate) struct Waiting {
     choice: Choice,
 }
 
-fn token() -> io::Result<String> {
+pub(crate) fn token() -> io::Result<String> {
     let mut bytes = [0; 24];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -195,7 +197,7 @@ impl Engine {
                 let (Some(inner), Ok(connection)) = (engine.upgrade(), connections.clone().try_acquire_owned()) else { continue };
                 tokio::spawn(async move {
                     let _connection = connection;
-                    let _ = tokio::time::timeout(DELEGATE_WAIT, serve(Engine { inner }, socket)).await;
+                    let _ = tokio::time::timeout(WORKFLOW_WAIT, serve(Engine { inner }, socket)).await;
                 });
             }
         });
@@ -406,7 +408,8 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
     let known = {
         let mailbox = engine.inner.mailbox.read().unwrap();
         let mailbox = mailbox.as_ref().ok_or_else(unavailable)?;
-        mailbox.clients.lock().unwrap().get(session).map(String::as_str) == request["token"].as_str()
+        // Both must be there: a session without a mailbox (a reviewer) has no token to match
+        matches!((mailbox.clients.lock().unwrap().get(session), request["token"].as_str()), (Some(known), Some(sent)) if known == sent)
     };
     if !known || !engine.is_running(session) {
         return Err(unavailable());
@@ -417,6 +420,30 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
             let req: crate::delegate::DelegateRequest =
                 serde_json::from_value(request["request"].clone()).map_err(|e| CoreError::SessionMessage(format!("Invalid delegate arguments: {e}")))?;
             Ok(serde_json::to_value(engine.delegate(session, req).await?).unwrap_or_default())
+        }
+        "workflow" => {
+            let req: crate::workflow::WorkflowRequest =
+                serde_json::from_value(request["request"].clone()).map_err(|e| CoreError::SessionMessage(format!("Invalid run_workflow arguments: {e}")))?;
+            let w = engine.request_workflow(session, req).await?;
+            // Like a question to the person: the call returns once they allow or decline it, within what the agent waits
+            let status = engine.await_workflow_decision(&w.id, engine.approval_wait(session)).await?;
+            Ok(match status {
+                WorkflowStatus::Pending => json!({
+                    "workflow": w.id,
+                    "status": "awaiting_approval",
+                    "note": "The person has not answered yet; the workflow card is still waiting in Plyfold. If they allow it, its result arrives later in this session as a message; do not wait or poll for it. End this turn unless there is other work."
+                }),
+                WorkflowStatus::Denied | WorkflowStatus::Stopped => json!({
+                    "workflow": w.id,
+                    "status": "declined",
+                    "note": "The person declined the workflow. Do not run it again unless they ask; continue another way or ask them."
+                }),
+                status => json!({
+                    "workflow": w.id,
+                    "status": status,
+                    "note": "The person allowed the workflow and it is running. Its result arrives later in this session as a message; do not wait or poll for it. End this turn unless there is other work."
+                }),
+            })
         }
         _ => Err(unavailable()),
     }
@@ -432,6 +459,13 @@ fn relay(port: u16, message: &impl Serialize, wait: Duration) -> io::Result<Valu
     BufReader::new(stream).read_line(&mut frame)?;
     Ok(serde_json::from_str(&frame)?)
 }
+
+const RUN_WORKFLOW_DESCRIPTION: &str = "Run a Superweave workflow: a JavaScript program that starts many Plyfold sessions in parallel and combines their answers, for work too large for one conversation. The script is the body of an async function. It has no file system, network, timers or require; its only API is:\n\
+- await plyfold.agent({ prompt, profile?, title?, model?, effort? }) starts a session in its own git worktree of this repository (from the current commit; it does not see uncommitted changes or this conversation, so write prompts that stand alone) and resolves when its turn ends to { session, title, profile, status: \"done\" | \"failed\" | \"stopped\", text, branch, changes, error }. It throws only for invalid calls.\n\
+- await plyfold.reply(session, prompt) sends a follow-up to a session the workflow started.\n\
+- plyfold.phase(text) and plyfold.log(...values) show progress on the workflow card.\n\
+- inputs is the inputs argument. The return value (JSON) is the workflow's result.\n\
+Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow; 5 seconds of computing between awaits; 4 hours in all. The person must allow the workflow first: this tool waits until they allow or decline it (or, if they take long, returns while it still waits); one request per session may wait at a time. Once it runs, the result arrives later in this session as a message, so end the turn instead of waiting.";
 
 /// The desktop executable uses this mode as the agent's stdio MCP child process.
 pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
@@ -474,11 +508,30 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                     },
                     "required":["profile","prompt"]
                 }
+            },{
+                "name":"run_workflow",
+                "description":RUN_WORKFLOW_DESCRIPTION,
+                "inputSchema":{
+                    "type":"object",
+                    "properties":{
+                        "script":{"type":"string","description":"The body of an async JavaScript function (top-level await and return work)"},
+                        "title":{"type":"string","description":"A short title shown on the workflow card"},
+                        "inputs":{"description":"Optional JSON value the script reads as `inputs`"},
+                        "profile":{"type":"string","description":"Optional: the profile plyfold.agent uses when a call names none (default: this session's)"},
+                        "concurrency":{"type":"integer","minimum":1,"maximum":8,"description":"Sessions working at once (default 4)"}
+                    },
+                    "required":["script"]
+                }
             }]}),
-            Some("tools/call") if params["name"] == "list_profiles" || params["name"] == "delegate" => {
-                let op = if params["name"] == "delegate" { "delegate" } else { "profiles" };
+            Some("tools/call") if params["name"] == "list_profiles" || params["name"] == "delegate" || params["name"] == "run_workflow" => {
+                let op = match params["name"].as_str() {
+                    Some("delegate") => "delegate",
+                    Some("run_workflow") => "workflow",
+                    _ => "profiles",
+                };
                 let frame = json!({"op":op,"session":session,"token":token,"request":params["arguments"]});
-                let answer = relay(port, &frame, DELEGATE_WAIT).unwrap_or_else(|_| json!({"error":"Plyfold did not answer the request."}));
+                let wait = if op == "workflow" { WORKFLOW_WAIT } else { DELEGATE_WAIT };
+                let answer = relay(port, &frame, wait).unwrap_or_else(|_| json!({"error":"Plyfold did not answer the request."}));
                 json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
             }
             Some("tools/call") if params["name"] == "send_message" => {

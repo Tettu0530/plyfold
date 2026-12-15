@@ -38,6 +38,7 @@ pub mod mailbox;
 pub mod quota;
 pub mod repos;
 pub mod usage;
+pub mod workflow;
 use info::TurnClock;
 pub use info::{Category, Choice, ConfigOption, Cost, LiveTurn, SessionInfo, TokenUsage, TurnStats};
 pub use usage::ProfileUsage;
@@ -534,6 +535,10 @@ pub enum EngineEvent {
     WorkspaceChanged {
         session: SessionRecord,
     },
+    /// A Superweave workflow was requested or changed (the script only while it waits to be allowed)
+    Workflow {
+        workflow: plyfold_store::WorkflowRecord,
+    },
     /// Conversation / side-chat approval mode changed (Auto vs Ask)
     ApprovalMode {
         session_id: String,
@@ -752,6 +757,10 @@ struct Inner {
     resume_seq: AtomicU64,
     /// Per session: Auto (default) vs Ask approval policy for everyday chats and side chats
     approval_modes: Mutex<HashMap<String, ApprovalMode>>,
+    /// Superweave workflows allowed and still running
+    workflows: workflow::Registry,
+    /// Tool calls counted so far, by session (Superweave's activity)
+    tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
 }
 
 struct StartingTurn<'a> {
@@ -903,6 +912,8 @@ impl Engine {
     pub fn open(opts: EngineOptions) -> Result<Self, CoreError> {
         let data_dir = opts.data_dir.clone().unwrap_or_else(|| opts.state_dir.clone());
         let store = Store::open(&data_dir.join("plyfold.db"))?;
+        // A workflow's program does not outlive the app
+        store.fail_unfinished_workflows("Plyfold closed before the workflow finished.")?;
         // Sessions that were running in the previous launch no longer have a process, so mark them Closed
         for s in store.list_sessions()? {
             // Automatic reviewers are recreated as needed. Candidate review chats retain their evidence.
@@ -950,6 +961,8 @@ impl Engine {
                 resumes: Mutex::new(HashMap::new()),
                 resume_seq: AtomicU64::new(0),
                 approval_modes: Mutex::new(HashMap::new()),
+                workflows: Mutex::new(HashMap::new()),
+                tool_tallies: Mutex::new(HashMap::new()),
             }),
         })
     }

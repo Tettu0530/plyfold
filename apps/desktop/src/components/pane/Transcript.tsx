@@ -41,6 +41,7 @@ import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
 import { DelegateCall, isDelegateCall } from "./DelegatedSession";
+import { WorkflowCall, WorkflowDone, isWorkflowCall, isWorkflowSender } from "./WorkflowCard";
 import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
@@ -471,8 +472,19 @@ function SessionMessage({
   );
 }
 
-function SessionReceived({ item, query, active }: { item: Extract<TranscriptItem, { kind: "session_received" }>; query: string; active: number | null }) {
+function SessionReceived({
+  item,
+  query,
+  active,
+  sessionId,
+}: {
+  item: Extract<TranscriptItem, { kind: "session_received" }>;
+  query: string;
+  active: number | null;
+  sessionId?: string;
+}) {
   const tr = useT();
+  if (item.reply && isWorkflowSender(item.sender) && !query) return <WorkflowDone sessionId={sessionId} peer={item.sender} text={item.text} at={item.at} />;
   return (
     <SessionMessage
       icon={item.reply ? Reply : Mail}
@@ -533,6 +545,8 @@ export type ToolGroup = {
   tasks: { task: BackgroundTaskResult; itemIndex: number }[];
   /** A single delegate call (Plyfold's delegate tool), shown as the delegated session's card */
   delegate?: boolean;
+  /** A single run_workflow call, shown as the workflow's card */
+  workflow?: boolean;
 };
 type NonToolBlock = Exclude<TranscriptItem, ToolCall> & { itemIndex: number };
 const blockCache = new WeakMap<TranscriptItem, NonToolBlock>();
@@ -545,6 +559,9 @@ export function groupTools(items: TranscriptItem[]): ((TranscriptItem & { itemIn
     if (item.kind === "tool" && isDelegateCall(item)) {
       group = undefined;
       grouped.push({ kind: "tools", itemIndex, tools: [{ tool: item, itemIndex }], tasks: [], delegate: true });
+    } else if (item.kind === "tool" && isWorkflowCall(item)) {
+      group = undefined;
+      grouped.push({ kind: "tools", itemIndex, tools: [{ tool: item, itemIndex }], tasks: [], workflow: true });
     } else if (item.kind === "tool") {
       if (!group) {
         group = { kind: "tools", itemIndex, tools: [], tasks: [] };
@@ -900,7 +917,7 @@ const Segment = memo(
               case "session_received":
                 return (
                   <div key={b.itemIndex} data-find-item={b.itemIndex}>
-                    <SessionReceived item={b} query={finding ? query : ""} active={occurrenceIn(b.itemIndex)} />
+                    <SessionReceived item={b} query={finding ? query : ""} active={occurrenceIn(b.itemIndex)} sessionId={sessionId} />
                   </div>
                 );
               case "agent": {
@@ -937,6 +954,7 @@ const Segment = memo(
                 return <Thought key={b.itemIndex} text={b.text} />;
               case "tools":
                 if (b.delegate) return <DelegateCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;
+                if (b.workflow) return <WorkflowCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;
                 return (
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     <ToolCalls
