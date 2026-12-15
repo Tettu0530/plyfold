@@ -10,13 +10,14 @@ mod platform;
 mod registry;
 mod shell;
 mod shell_path;
+mod single_flight;
 mod tasks;
 mod terminal;
 
 pub use shell_path::adopt_login_path;
 
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
 use plyfold_core::{ApprovalMode, Category, CliSession, Engine, EngineOptions, SessionInfo, StartSession};
@@ -804,25 +805,38 @@ enum DiffScope {
     Branch { target: String },
 }
 
+static DIFFS: LazyLock<single_flight::SingleFlight<Diff>> = LazyLock::new(single_flight::SingleFlight::new);
+static DIFF_STATS: LazyLock<single_flight::SingleFlight<plyfold_worktree::DiffStats>> = LazyLock::new(single_flight::SingleFlight::new);
+static DIFF_SNAPSHOTS: LazyLock<single_flight::SingleFlight<(String, Diff)>> = LazyLock::new(single_flight::SingleFlight::new);
+
 #[tauri::command]
 async fn session_diff(state: State<'_, AppState>, id: String, scope: Option<DiffScope>) -> CmdResult<Diff> {
-    blocking(&state, move |e| match scope {
-        Some(DiffScope::Branch { target }) => e.branch_diff(&id, &target),
-        Some(DiffScope::Working) => e.working_diff(&id),
-        Some(DiffScope::Session) => e.candidate_diff(&id),
-        None => e.diff(&id),
-    })
-    .await
+    let key = match &scope {
+        Some(DiffScope::Branch { target }) => format!("{id}\0branch\0{target}"),
+        Some(DiffScope::Working) => format!("{id}\0working"),
+        Some(DiffScope::Session) => format!("{id}\0session"),
+        None => format!("{id}\0all"),
+    };
+    DIFFS
+        .run(key, || {
+            blocking(&state, move |e| match scope {
+                Some(DiffScope::Branch { target }) => e.branch_diff(&id, &target),
+                Some(DiffScope::Working) => e.working_diff(&id),
+                Some(DiffScope::Session) => e.candidate_diff(&id),
+                None => e.diff(&id),
+            })
+        })
+        .await
 }
 
 #[tauri::command]
 async fn session_diff_stats(state: State<'_, AppState>, id: String, working_only: bool) -> CmdResult<plyfold_worktree::DiffStats> {
-    blocking(&state, move |e| e.diff_stats(&id, working_only)).await
+    DIFF_STATS.run(format!("{id}\0{working_only}"), || blocking(&state, move |e| e.diff_stats(&id, working_only))).await
 }
 
 #[tauri::command]
 async fn candidate_diff_snapshot(state: State<'_, AppState>, id: String) -> CmdResult<(String, Diff)> {
-    blocking(&state, move |e| e.candidate_diff_snapshot(&id)).await
+    DIFF_SNAPSHOTS.run(id.clone(), || blocking(&state, move |e| e.candidate_diff_snapshot(&id))).await
 }
 
 #[tauri::command]
