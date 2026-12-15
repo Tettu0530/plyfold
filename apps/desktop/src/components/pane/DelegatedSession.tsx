@@ -1,20 +1,29 @@
 // A session another session's agent started with the delegate tool, shown in the starting session's side panel the way
 // a subagent is: its transcript, its state and a Stop control. Unlike a subagent it is a full Plyfold session, so it
 // has a composer for follow-ups too, and can be opened in a tab of its own
-import { ArrowLeft, ChevronRight, Square, SquareArrowOutUpRight } from "lucide-react";
+import { ArrowLeft, Square, SquareArrowOutUpRight } from "lucide-react";
 import { useEffect } from "react";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { CHILD_LIST, delegatedPaneId, isBusyStatus, loadSession, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
-import { agentName, ProviderLogo, Spinner, StatusIcon, statusLabelKey } from "../icons";
+import { seconds } from "@/lib/format";
+import { agentName, ProviderLogo, Spinner } from "../icons";
+import { ChildCard, ChildRow, sessionAsChild } from "./ChildCard";
+import { SubagentStateBadge } from "./subagentStatus";
+import { useNow } from "./useNow";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionForms } from "./QuestionForms";
 import { Transcript } from "./Transcript";
 
 const EMPTY: never[] = [];
+
+const childBadge = (status: Parameters<typeof sessionAsChild>[0]) => {
+  const c = sessionAsChild(status);
+  return { state: c.state, stopReason: c.stopReason, hasPermission: c.hasPermission, handedBack: c.handedBack };
+};
 
 /** "Codex 仕事用 · gpt-6.3-astra": which profile the session runs under, and its model when it reports one */
 export function useProfileLine(sessionId: string): { agent: string; text: string } | null {
@@ -38,19 +47,14 @@ export function DelegatedListRow({ mainId, sessionId }: { mainId: string; sessio
   const line = useProfileLine(sessionId);
   if (!record || !line) return null;
   return (
-    <button
-      type="button"
-      onClick={() => useStore.getState().openSidePanel(mainId, { tab: "subagent", subagentId: `session:${sessionId}` })}
-      className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
-    >
-      <StatusIcon status={record.status} chat={record.chat} className="size-3.5" />
-      <span className="min-w-0 grow truncate text-foreground">{record.title}</span>
-      <span className="flex min-w-0 shrink items-center gap-1 text-[11px] text-muted-foreground">
-        <ProviderLogo agent={line.agent} className="size-3" />
-        <span className="truncate">{line.text}</span>
-      </span>
-      <span className="shrink-0 text-[11px] text-muted-foreground">{t(statusLabelKey(record.status, record.chat))}</span>
-    </button>
+    <ChildRow
+      title={record.title}
+      chip={{ agent: line.agent, text: line.text }}
+      state={sessionAsChild(record.status)}
+      onOpen={() => useStore.getState().openSidePanel(mainId, { tab: "subagent", subagentId: delegatedPaneId(sessionId) })}
+      stopLabel={t("subagent.stopLabel", { title: record.title })}
+      onStop={isBusyStatus(record.status) ? () => void useStore.getState().cancel(sessionId) : undefined}
+    />
   );
 }
 
@@ -88,7 +92,7 @@ export function DelegatedSessionView({ mainId, sessionId }: { mainId: string; se
             {record.title}
           </span>
           <span className="grow" />
-          <StatusIcon status={record.status} chat={record.chat} className="size-3.5" />
+          <SubagentStateBadge {...childBadge(record.status)} />
           {busy && (
             <button
               type="button"
@@ -191,34 +195,32 @@ export function DelegateCall({ tool, parentId }: { tool: ToolCall; parentId?: st
   const record = useStore((s) => (child ? s.records[child] : undefined));
   const line = useProfileLine(child ?? "");
   const failed = tool.status === "failed" || (!child && tool.status === "completed");
-  const open = () => {
-    if (child && parentId) useStore.getState().openSidePanel(parentId, { tab: "subagent", subagentId: delegatedPaneId(child) });
-  };
+  const childState = record ? sessionAsChild(record.status) : null;
+  const running = childState?.state === "running" || childState?.state === "requires_action";
+  const now = useNow(running);
+  const time = record ? seconds(Math.max(0, (running ? now : record.updated_at) - record.created_at)) : null;
+  if (!record || !line || !childState) {
+    return (
+      <div className="overflow-hidden rounded-[10px] border bg-card text-xs">
+        <p className="m-0 flex items-center gap-2 px-2.5 py-2 text-muted-foreground">
+          {!failed && <Spinner className="size-3.5 shrink-0 text-working" aria-hidden />}
+          {failed ? t("subagent.delegateFailed") : t("subagent.delegateStarting")}
+        </p>
+        {failed && tool.result && <p className="m-0 border-t px-3 py-2 wrap-anywhere whitespace-pre-wrap text-error">{tool.result.slice(0, 500)}</p>}
+      </div>
+    );
+  }
   return (
-    <div className="overflow-hidden rounded-[10px] border bg-card text-xs">
-      <button
-        type="button"
-        disabled={!record || !parentId}
-        onClick={open}
-        className="flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-left enabled:hover:bg-accent/50"
-      >
-        {record ? (
-          <StatusIcon status={record.status} chat={record.chat} className="size-3.5" />
-        ) : failed ? null : (
-          <Spinner className="size-3.5 shrink-0 text-working" aria-hidden />
-        )}
-        <span className="min-w-0 truncate text-foreground">{record?.title ?? (failed ? t("subagent.delegateFailed") : t("subagent.delegateStarting"))}</span>
-        {line && (
-          <span className="flex min-w-0 shrink items-center gap-1 text-muted-foreground">
-            <ProviderLogo agent={line.agent} className="size-3" />
-            <span className="truncate">{line.text}</span>
-          </span>
-        )}
-        <span className="grow" />
-        {record && <span className="shrink-0 text-muted-foreground">{t(statusLabelKey(record.status, record.chat))}</span>}
-        {record && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
-      </button>
-      {failed && tool.result && <p className="m-0 border-t px-3 py-2 wrap-anywhere whitespace-pre-wrap text-error">{tool.result.slice(0, 500)}</p>}
-    </div>
+    <ChildCard
+      title={record.title}
+      chip={{ agent: line.agent, text: line.text }}
+      subtitle={record.branch}
+      state={childState}
+      time={time}
+      openLabel={t("subagent.openPane", { title: record.title })}
+      onOpen={parentId ? () => useStore.getState().openSidePanel(parentId, { tab: "subagent", subagentId: delegatedPaneId(record.id) }) : undefined}
+      stopLabel={t("subagent.stopLabel", { title: record.title })}
+      onStop={running ? () => void useStore.getState().cancel(record.id) : undefined}
+    />
   );
 }

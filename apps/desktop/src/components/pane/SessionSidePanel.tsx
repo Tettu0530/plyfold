@@ -16,7 +16,8 @@ import { SideChatBody } from "./SideChat";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { SubagentTranscriptView } from "./SubagentPane";
 import { DelegatedListRow, DelegatedSessionView } from "./DelegatedSession";
-import { isSubagentActive, SubagentStateBadge, SubagentStateIcon, subagentStateLabelKey } from "./subagentStatus";
+import { ChildRow } from "./ChildCard";
+import { isSubagentActive, SubagentStateBadge } from "./subagentStatus";
 
 const LazySessionFilesPanel = lazy(() => import("./FilesPane").then((m) => ({ default: m.SessionFilesPanel })));
 
@@ -342,34 +343,18 @@ function SubagentPanelListRow({ mainId, paneId }: { mainId: string; paneId: stri
   const t = useT();
   const info = useStore((s) => s.subagents[paneId]?.info);
   const hasPermission = useStore((s) => (s.subagents[paneId]?.permissions.length ?? 0) > 0);
+  const parentAgent = useStore((s) => s.records[mainId]?.agent);
   if (!info) return null;
   const title = info.title || t("subagent.defaultTitle");
   const active = isSubagentActive(info.state);
   return (
-    <div className="flex min-w-0 items-center gap-1 rounded-md hover:bg-accent">
-      <button
-        type="button"
-        onClick={() => useStore.getState().openSidePanel(mainId, { tab: "subagent", subagentId: info.id })}
-        className="flex min-w-0 grow items-center gap-2 px-2 py-1.5 text-left text-xs"
-      >
-        <SubagentStateIcon state={info.state} stopReason={info.stop_reason} hasPermission={hasPermission} handedBack={info.handed_back} className="size-3.5" />
-        <span className="min-w-0 grow truncate text-foreground">{title}</span>
-        {info.model && <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">{info.model}</span>}
-        <span className="shrink-0 text-[11px] text-muted-foreground">
-          {t(subagentStateLabelKey(info.state, info.stop_reason, hasPermission, info.handed_back))}
-        </span>
-      </button>
-      {info.can_cancel && active && (
-        <button
-          type="button"
-          aria-label={t("subagent.stopLabel", { title })}
-          title={t("subagent.stopLabel", { title })}
-          onClick={() => void useStore.getState().cancelSubagent(mainId, info.id)}
-          className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-error hover:bg-background/60"
-        >
-          <Square className="size-2.5 fill-current" aria-hidden />
-        </button>
-      )}
-    </div>
+    <ChildRow
+      title={title}
+      chip={{ agent: parentAgent, text: info.model }}
+      state={{ state: info.state, stopReason: info.stop_reason, hasPermission, handedBack: !!info.handed_back }}
+      onOpen={() => useStore.getState().openSidePanel(mainId, { tab: "subagent", subagentId: info.id })}
+      stopLabel={t("subagent.stopLabel", { title })}
+      onStop={info.can_cancel && active ? () => void useStore.getState().cancelSubagent(mainId, info.id) : undefined}
+    />
   );
 }
