@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-15
+
 ### Added
 - Superweave: an agent can hand Plyfold a JavaScript program (the `run_workflow` tool) that starts many sessions in parallel, with any profile, and combines their answers. The program runs in an isolated QuickJS runtime with no file or network access. It runs only after you allow it on its card in the transcript, which then shows its progress, the sessions it started, its log and its result, and can stop it. The result comes back to the asking session as a message.
 - Cap how many verification commands run at once across all comparisons (Settings → "Simultaneous checks", 2 by default). Commands wait for a free slot and show as queued meanwhile; stopping a run marks the commands that never started as canceled, apart from the one interrupted. A new "Run one at a time" option runs each command alone, with no other checks beside it, so durations can be compared. (#115)
@@ -716,6 +718,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.20.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.20.0
 [0.19.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.19.0
 [0.18.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.2
 [0.18.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.1
