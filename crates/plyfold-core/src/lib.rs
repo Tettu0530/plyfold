@@ -631,6 +631,9 @@ struct Live {
     pending_restore: Mutex<(Option<String>, Option<String>)>,
     /// The start of this turn's answer, to tell a rate or usage limit reported as a message (see hit_limit)
     turn_text: Mutex<String>,
+    /// A turn the agent started on its own (Claude Code, woken by a background task or an event), by the async task
+    /// that stands for it. While it runs the session works like in a prompted turn
+    autonomous_turn: Mutex<Option<String>>,
     /// The kind and tool name each tool call was announced with, by toolCallId. Some agents (Claude Code) leave
     /// both out of the permission request that follows, and the approval policies need them
     tool_calls: Mutex<HashMap<String, Announced>>,
@@ -1936,6 +1939,7 @@ impl Engine {
                 ready: AtomicBool::new(false),
                 pending_restore: Mutex::new((None, None)),
                 turn_text: Mutex::new(String::new()),
+                autonomous_turn: Mutex::new(None),
                 tool_calls: Mutex::new(HashMap::new()),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
             });
@@ -4363,6 +4367,9 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 }
                 let update = &raw["update"];
                 let update_kind = update["sessionUpdate"].as_str();
+                if !live.replaying.load(Ordering::SeqCst) {
+                    autonomous_turn(inner, id, live, update);
+                }
                 let subagent_snapshot = if let Some(SessionUpdate::SubagentUpdate(sub)) = typed.as_deref() {
                     let raw_child_id = sub.session_id.0.as_ref();
                     let canonical_id = canonical_subagent_id(raw_child_id).to_string();
@@ -5090,6 +5097,53 @@ fn copy_conversation(from: &Path, to: &Path, acp_session_id: &str) -> std::io::R
         std::fs::copy(src, &dest)?;
     }
     Ok(found.len())
+}
+
+/// A turn the agent starts without a prompt arrives as an async task of type "turn" (claude-agent-acp's autonomous
+/// turns), and its end as that task's terminal state. Treat it as a turn: working with the turn clock running, then a
+/// turn end, so the window shows what is going on and queued messages wait for it
+fn autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live, update: &Value) {
+    let task = update["asyncTaskId"].as_str().unwrap_or_default();
+    match update["sessionUpdate"].as_str() {
+        Some("async_task_spawned") if update["taskType"] == "turn" && !task.is_empty() => {
+            // A prompted turn already shows as one
+            if live.in_turn.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            *live.autonomous_turn.lock().unwrap() = Some(task.to_string());
+            let clock = TurnClock::new();
+            live.info.lock().unwrap().live = Some(clock.live());
+            *live.clock.lock().unwrap() = Some(clock);
+            live.turn_text.lock().unwrap().clear();
+            inner.set_status(id, SessionStatus::Working);
+            emit_info(inner, id, live);
+        }
+        Some("async_task_state_update") if !task.is_empty() => {
+            let state = update["state"].as_str();
+            if !matches!(state, Some("completed" | "failed" | "stopped")) {
+                return;
+            }
+            {
+                let mut current = live.autonomous_turn.lock().unwrap();
+                if current.as_deref() != Some(task) {
+                    return;
+                }
+                *current = None;
+            }
+            live.in_turn.store(false, Ordering::SeqCst);
+            finish_turn(inner, id, live, &Value::Null);
+            let (stop_reason, error) = match state {
+                Some("failed") => (None, Some(update["summary"].as_str().unwrap_or("The turn failed").to_string())),
+                Some("stopped") => (Some("cancelled".to_string()), None),
+                _ => (Some("end_turn".to_string()), None),
+            };
+            inner.emit(EngineEvent::TurnEnded { session_id: id.to_string(), stop_reason, error, limited: false });
+            if !live.closing.load(Ordering::SeqCst) {
+                inner.set_status(id, SessionStatus::Idle);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn finish_turn(inner: &Inner, id: &str, live: &Live, usage: &Value) {
