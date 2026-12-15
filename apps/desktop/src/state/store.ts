@@ -1185,6 +1185,21 @@ async function applyChoices(id: string, choices: Partial<Record<Category, string
 const RUNNING: SessionStatus[] = ["idle", "working", "awaiting_permission", "stalled"];
 
 /** Apply an engine event to the state (pure) */
+/**
+ * New info, reusing the old one's commands, config and modes where they did not change: the transcript and the
+ * composer compare those by reference, so a fresh array of the same commands would re-render every turn
+ */
+export function keepUnchanged(prev: SessionInfo | null | undefined, next: SessionInfo): SessionInfo {
+  if (!prev) return next;
+  const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+  return {
+    ...next,
+    commands: same(prev.commands, next.commands) ? prev.commands : next.commands,
+    config: same(prev.config, next.config) ? prev.config : next.config,
+    modes: same(prev.modes, next.modes) ? prev.modes : next.modes,
+  };
+}
+
 export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEvent): Record<string, SessionView> {
   if (e.type === "workspace_changed") {
     const v = sessions[e.session.id];
@@ -1264,8 +1279,13 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       if (e.message.startsWith("起動:")) return sessions;
       next.transcript = addNotice(v.transcript, e.message, e.level);
       break;
+    case "live_turn":
+      // Only the clock: the rest of the info, and the arrays the transcript compares by reference, stay as they are
+      if (!v.info) return sessions;
+      next.info = { ...v.info, live: e.live };
+      break;
     case "info": {
-      next.info = e.info;
+      next.info = keepUnchanged(v.info, e.info);
       const model = e.info.config.find((o) => o.category === "model")?.current;
       const effort = e.info.config.find((o) => o.category === "thought_level")?.current;
       if ((model && model !== v.record.model) || (effort && effort !== v.record.effort)) {

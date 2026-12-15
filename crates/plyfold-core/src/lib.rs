@@ -494,7 +494,13 @@ pub enum EngineEvent {
         /// `info`, `success`, `warning` or `error`
         level: NoticeLevel,
     },
-    /// Config options and usage (sent in full on every change; every 0.5 s while streaming)
+    /// The running turn's clock (time taken, first-text time, estimated speed), every 0.5 s while text streams. Small
+    /// on purpose: the full info (Info) goes out only when something in it changes
+    LiveTurn {
+        session_id: String,
+        live: info::LiveTurn,
+    },
+    /// Config options and usage (sent in full when they change)
     Info {
         session_id: String,
         info: Box<SessionInfo>,
@@ -4460,8 +4466,10 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         apply_pending_restore(inner, id, live).await;
                         sync_session_config(&inner.store, id, live);
                     }
-                    if changed || live_due {
+                    if changed {
                         emit_info(inner, id, live);
+                    } else if live_due && let Some(turn) = live.info.lock().unwrap().live.clone() {
+                        inner.emit(EngineEvent::LiveTurn { session_id: id.to_string(), live: turn });
                     }
                 }
             }
