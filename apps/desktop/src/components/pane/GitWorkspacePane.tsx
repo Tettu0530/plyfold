@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
-import type { GitInfo, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
+import type { FileStat, GitInfo, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { gitSessionOf, useIsGitFolder, useStore } from "@/state/store";
 import { Spinner } from "../icons";
@@ -132,6 +132,36 @@ function CheckoutOverview({
   const [prResult, setPrResult] = useState<{ branch: string; pr: PullRequest | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [message, setMessage] = useState(r.title);
+  // The files the commit will hold: every changed file until some are unticked
+  const [changed, setChanged] = useState<FileStat[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [left, setLeft] = useState<Set<string>>(new Set());
+  // Opening the form starts with every file ticked; a reload while it is open (after a failed commit, say) keeps
+  // what was unticked
+  useEffect(() => {
+    if (confirm === "commit") setLeft(new Set());
+  }, [confirm]);
+  useEffect(() => {
+    if (confirm !== "commit") return;
+    let alive = true;
+    void api.sessionDiff(r.id, { kind: "working" }, `commit:${diffVersion}`).then(
+      (d) => {
+        if (!alive) return;
+        setChanged(d.files);
+        setListError(null);
+      },
+      (problem) => {
+        if (!alive) return;
+        // Without the list the commit holds every change, as before
+        setChanged(null);
+        setListError(String(problem));
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [confirm, r.id, diffVersion]);
+  const picked = changed?.filter((f) => !left.has(f.path)).map((f) => f.path) ?? [];
   const [running, setRunning] = useState<Action | null>(null);
   const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
   const operation = useRef(false);
@@ -231,7 +261,9 @@ function CheckoutOverview({
       let text: string | undefined;
       switch (action) {
         case "commit":
-          text = t("diff.committed", { hash: await api.commitSession(r.id, message) });
+          text = t("diff.committed", {
+            hash: await api.commitSession(r.id, message, changed && left.size > 0 ? picked : undefined),
+          });
           break;
         case "push":
           text = t("pane.gitPushed", { upstream: await api.gitPush(r.id) });
@@ -352,7 +384,9 @@ function CheckoutOverview({
                 {confirm === "commit" ? (
                   <>
                     <label className="text-xs text-muted-foreground" htmlFor={`git-message-${r.id}`}>
-                      {t("pane.gitCommitAll", { branch: branch ?? "" })}
+                      {left.size === 0
+                        ? t("pane.gitCommitAll", { branch: branch ?? "" })
+                        : t("pane.gitCommitPicked", { branch: branch ?? "", count: picked.length, total: changed?.length ?? 0 })}
                     </label>
                     <Input
                       id={`git-message-${r.id}`}
@@ -361,6 +395,52 @@ function CheckoutOverview({
                       onChange={(e) => setMessage(e.target.value)}
                       autoFocus
                     />
+                    {listError && <p className="text-xs text-error">{t("pane.gitCommitListFailed", { error: listError })}</p>}
+                    {changed && changed.length > 0 && (
+                      <fieldset className="flex max-h-48 flex-col gap-0.5 overflow-y-auto rounded-lg border p-1.5">
+                        <legend className="sr-only">{t("pane.gitCommitFiles")}</legend>
+                        <label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent">
+                          <input
+                            type="checkbox"
+                            className="size-3.5 shrink-0"
+                            checked={left.size === 0}
+                            ref={(el) => {
+                              if (el) el.indeterminate = left.size > 0 && left.size < changed.length;
+                            }}
+                            onChange={() => setLeft(left.size === 0 ? new Set(changed.map((f) => f.path)) : new Set())}
+                          />
+                          {t("pane.gitCommitFiles")}
+                        </label>
+                        {changed.map((f) => (
+                          <label key={f.path} className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-xs hover:bg-accent">
+                            <input
+                              type="checkbox"
+                              className="size-3.5 shrink-0"
+                              checked={!left.has(f.path)}
+                              onChange={() =>
+                                setLeft((prev) => {
+                                  const next = new Set(prev);
+                                  if (!next.delete(f.path)) next.add(f.path);
+                                  return next;
+                                })
+                              }
+                            />
+                            <span className="min-w-0 grow truncate font-mono" title={f.path}>
+                              {f.path}
+                            </span>
+                            <span className="shrink-0 font-mono tabular">
+                              {f.binary ? (
+                                <span className="text-muted-foreground">bin</span>
+                              ) : (
+                                <>
+                                  <span className="text-working">+{f.added}</span> <span className="text-error">−{f.removed}</span>
+                                </>
+                              )}
+                            </span>
+                          </label>
+                        ))}
+                      </fieldset>
+                    )}
                   </>
                 ) : (
                   <p className="text-xs text-muted-foreground">{t(confirm === "pr" ? "diff.pushAndCreatePr" : "diff.discardWithCommits")}</p>
@@ -372,7 +452,15 @@ function CheckoutOverview({
                   <button
                     type="submit"
                     className={PRIMARY}
-                    disabled={!!running || busy || (confirm === "commit" ? !canCommit || !message.trim() : confirm === "pr" ? !canCreatePr : !canDiscard)}
+                    disabled={
+                      !!running ||
+                      busy ||
+                      (confirm === "commit"
+                        ? !canCommit || !message.trim() || (changed !== null && picked.length === 0)
+                        : confirm === "pr"
+                          ? !canCreatePr
+                          : !canDiscard)
+                    }
                   >
                     {running && <Spinner className="size-3.5" aria-hidden />}
                     {t(confirm === "commit" ? "diff.commit" : confirm === "pr" ? "pane.gitCreatePr" : "pane.gitDiscard")}

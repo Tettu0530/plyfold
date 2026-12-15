@@ -13,8 +13,22 @@ export const ROW: Record<PatchLine["kind"], string> = {
   note: "text-muted-foreground",
 };
 
-const LINE_HEIGHT = 20;
-const HUNK_HEIGHT = 28;
+export const LINE_HEIGHT = 20;
+export const HUNK_HEIGHT = 28;
+
+/** Where each row starts, in pixels, as Unified and the split view lay them out (a hunk after the first has a gap above) */
+export function rowTops(kinds: PatchLine["kind"][]): number[] {
+  const tops: number[] = [];
+  let y = 0;
+  kinds.forEach((kind, i) => {
+    tops.push(y);
+    y += kind === "hunk" && i > 0 ? HUNK_HEIGHT : LINE_HEIGHT;
+  });
+  return tops;
+}
+
+/** The outline that marks the line a search landed on */
+export const FOUND = "outline outline-1 -outline-offset-1 outline-primary";
 const VIRTUAL_THRESHOLD = 80;
 
 export function Num({ n }: { n: number | null }) {
@@ -28,11 +42,14 @@ export const Unified = memo(function Unified({
   scrollEl,
   fallbackHeight,
   renderNumber,
+  found,
 }: {
   lines: PatchLine[];
   renderNumber?: RenderDiffNumber;
   scrollEl?: HTMLElement | null;
   fallbackHeight?: number;
+  /** A line to mark (a search result) */
+  found?: PatchLine | null;
 }) {
   const canVirtualize = scrollEl !== undefined;
   const itemHeights = useMemo(
@@ -55,7 +72,7 @@ export const Unified = memo(function Unified({
       {visible.map((l, offset) => {
         const i = start + offset;
         return (
-          <div key={i} className={cn("flex pr-4 pl-1", ROW[l.kind], i === 0 && "mt-0")}>
+          <div key={i} className={cn("flex pr-4 pl-1", ROW[l.kind], i === 0 && "mt-0", l === found && FOUND)}>
             {l.old !== null && renderNumber ? renderNumber("old", l.old) : <Num n={l.old} />}
             {l.new !== null && renderNumber ? renderNumber("new", l.new) : <Num n={l.new} />}
             <span className="w-4 shrink-0 text-muted-foreground select-none">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}</span>
