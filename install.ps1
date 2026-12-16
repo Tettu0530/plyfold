@@ -3,9 +3,12 @@
 #
 # A file fetched by PowerShell is not marked as downloaded from the internet, so SmartScreen does not stop the
 # unsigned installer. It installs for the current user (no administrator rights) and adds a Start menu entry.
-# The file is checked against the release's SHA256SUMS.txt (from 0.3.0 on).
+# The file is checked against the release's SHA256SUMS.txt (from 0.3.0 on). If it cannot be fetched,
+# the install stops.
 #
 # Set $env:PLYFOLD_VERSION (e.g. 0.3.0) to install that version instead of the newest release.
+# Set $env:PLYFOLD_SKIP_CHECKSUM to 1 to install when SHA256SUMS.txt cannot be fetched.
+# Releases before 0.3.0 have none. A checksum that does not match still stops the install.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bar makes Invoke-WebRequest far slower
 
@@ -38,13 +41,21 @@ try {
         throw "$tag has no Windows installer ($base/$name)"
     }
 
-    # Releases from 0.3.0 on list their checksums (saved to a file: the server sends it as binary data)
+    # Releases from 0.3.0 on list their checksums (saved to a file: the server sends it as binary data).
+    # Without that file the install stops.
     $sums = Join-Path $dir 'SHA256SUMS.txt'
     $hasSums = $true
     try { Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile $sums -UseBasicParsing } catch { $hasSums = $false }
-    if ($hasSums) {
+    if (-not $hasSums) {
+        if ($env:PLYFOLD_SKIP_CHECKSUM -eq '1') {
+            Write-Warning "Cannot fetch SHA256SUMS.txt for ${tag}; continuing because PLYFOLD_SKIP_CHECKSUM=1"
+        } else {
+            throw "Cannot fetch SHA256SUMS.txt for $tag. Set PLYFOLD_SKIP_CHECKSUM=1 to install anyway (releases before 0.3.0 have no checksums)"
+        }
+    } else {
         $line = Get-Content $sums | Where-Object { $_ -match " $([regex]::Escape($name))\s*$" } | Select-Object -First 1
-        $want = if ($line) { ($line -split '\s+')[0].ToLower() } else { '' }
+        if (-not $line) { throw "No checksum listed for $name" }
+        $want = ($line -split '\s+')[0].ToLower()
         $got = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
         if ($want -ne $got) { throw "Checksum mismatch for $name" }
     }

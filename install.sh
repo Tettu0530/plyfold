@@ -3,13 +3,16 @@
 #   curl -fsSL https://raw.githubusercontent.com/Tettu0530/plyfold/main/install.sh | sh
 #
 # A file fetched by curl is not marked as downloaded from the internet, so macOS does not stop the unsigned app.
-# The file is checked against the release's SHA256SUMS.txt (from 0.3.0 on).
+# The file is checked against the release's SHA256SUMS.txt (from 0.3.0 on). If it cannot be fetched,
+# the install stops.
 #
 # Environment:
 #   PLYFOLD_VERSION      a version to install (e.g. 0.3.0) instead of the newest release
 #   PLYFOLD_INSTALL_DIR  macOS: where Plyfold.app goes (default /Applications, or ~/Applications if that is not writable)
 #                        Linux: where the AppImage goes (default ~/.local/share/plyfold)
 #   PLYFOLD_LINUX_FORMAT Linux: "deb" or "appimage" (default: deb when apt is available, otherwise appimage)
+#   PLYFOLD_SKIP_CHECKSUM set to 1 to install when SHA256SUMS.txt cannot be fetched.
+#                         Releases before 0.3.0 have none; a mismatched checksum still stops the install
 set -eu
 
 REPO="Tettu0530/plyfold"
@@ -51,7 +54,7 @@ fetch() {
 	file="$TMP/$1"
 	say "Downloading $1"
 	curl -fL --progress-bar "$BASE/$1" -o "$file" || fail "download failed: $BASE/$1"
-	# Releases from 0.3.0 on list their checksums
+	# Releases from 0.3.0 on list their checksums. Without that file the install stops.
 	if curl -fsSL "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt" 2>/dev/null; then
 		want=$(grep " $1\$" "$TMP/SHA256SUMS.txt" | cut -d ' ' -f 1)
 		if command -v sha256sum >/dev/null 2>&1; then
@@ -59,7 +62,12 @@ fetch() {
 		else
 			got=$(shasum -a 256 "$file" | cut -d ' ' -f 1)
 		fi
-		[ -n "$want" ] && [ "$want" = "$got" ] || fail "checksum mismatch for $1"
+		[ -n "$want" ] || fail "no checksum listed for $1"
+		[ "$want" = "$got" ] || fail "checksum mismatch for $1"
+	elif [ "${PLYFOLD_SKIP_CHECKSUM:-}" = "1" ]; then
+		printf 'plyfold: warning: cannot fetch SHA256SUMS.txt for %s; continuing because PLYFOLD_SKIP_CHECKSUM=1\n' "$TAG" >&2
+	else
+		fail "cannot fetch SHA256SUMS.txt for $TAG. Set PLYFOLD_SKIP_CHECKSUM=1 to install anyway (releases before 0.3.0 have no checksums)"
 	fi
 	DOWNLOADED=$file
 }
