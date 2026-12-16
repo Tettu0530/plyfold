@@ -86,7 +86,8 @@ fn bin_entry<'a>(manifest: &'a Value, name: &str) -> Option<&'a str> {
     }
 }
 
-#[cfg(test)]
+// Used only on Unix (Windows always goes through npx), where the paths below are written with `/`
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
