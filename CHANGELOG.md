@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-16
+
 ### Added
 
 - Suspend idle sessions to free memory (Settings → Sessions, 15 minutes by default; off, 5, 15, 30 or 60). A session that has done nothing for that long has its agent stopped and looks idle as before; the next message reopens it with its conversation (session/load). Sessions in a turn, waiting on a question, running background tasks or subagents, with delegated sessions or a Superweave still working, and agents that cannot reload a conversation are left alone.
@@ -738,6 +740,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.20.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.20.1
 [0.20.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.20.0
 [0.19.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.19.0
 [0.18.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.18.2
