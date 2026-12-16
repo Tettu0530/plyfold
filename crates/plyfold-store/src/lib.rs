@@ -26,11 +26,24 @@ fn replay_mark(kind: EventKind, payload: &str) -> Option<bool> {
     }
 }
 
+const PROMPT_METHOD: &str = r#""method":"session/prompt""#;
+
+/// `usage_kind` of a prompt copied into a fork. Not counted as usage
+const FORK_PROMPT: &str = "fork_prompt";
+
+/// Payload given to usage readers in place of a prompt: they only count prompts, and a prompt can hold
+/// megabytes of images
+const PROMPT_STUB: &str = r#"{"method":"session/prompt"}"#;
+
 /// Tag the small subset of events needed by usage/budget queries so they can be fetched via a partial index
 /// without scanning streaming text chunks with `LIKE '%...%'`.
 pub(crate) fn usage_kind(kind: EventKind, payload: &str) -> Option<&'static str> {
     match kind {
-        EventKind::FrameOut if payload.contains("\"session/prompt\"") => Some("prompt"),
+        // The method itself, not the words in a message: frames are written compact, and quotes inside a string are
+        // escaped, so only a real `method` field matches
+        EventKind::FrameOut if payload.contains(PROMPT_METHOD) => Some("prompt"),
+        // Copied prompts of a fork: not usage, tagged only so prompt lookups use the index
+        EventKind::ForkOut if payload.contains(PROMPT_METHOD) => Some(FORK_PROMPT),
         EventKind::FrameIn if payload.contains("\"usage_update\"") => Some("usage"),
         EventKind::FrameIn if payload.contains("\"stopReason\"") => Some("stop"),
         EventKind::Note if payload == REPLAY_BEGIN || payload == REPLAY_END => Some("replay"),
@@ -827,13 +840,31 @@ impl Store {
             conn.execute_batch("ALTER TABLE events ADD COLUMN usage_kind TEXT")?;
             conn.execute(
                 "UPDATE events SET usage_kind = CASE
-                   WHEN kind = 'frame_out' AND instr(payload, '\"session/prompt\"') > 0 THEN 'prompt'
+                   WHEN kind = 'frame_out' AND instr(payload, '\"method\":\"session/prompt\"') > 0 THEN 'prompt'
+                   WHEN kind = 'fork_out' AND instr(payload, '\"method\":\"session/prompt\"') > 0 THEN 'fork_prompt'
                    WHEN kind = 'frame_in' AND instr(payload, '\"usage_update\"') > 0 THEN 'usage'
                    WHEN kind = 'frame_in' AND instr(payload, '\"stopReason\"') > 0 THEN 'stop'
                    WHEN (kind = 'note' AND payload IN (?1, ?2)) OR (kind = 'status' AND payload = 'starting') THEN 'replay'
                    ELSE NULL
                  END",
                 params![REPLAY_BEGIN, REPLAY_END],
+            )?;
+        }
+        // Version 1: prompts copied into forks are tagged too. Tag the ones written before
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version < 1 {
+            conn.execute_batch(
+                "UPDATE events SET usage_kind = 'fork_prompt'
+                 WHERE kind = 'fork_out' AND usage_kind IS NULL AND instr(payload, '\"method\":\"session/prompt\"') > 0;
+                 PRAGMA user_version = 1;",
+            )?;
+        }
+        // Version 2: a prompt is a frame whose method is session/prompt, not any frame that mentions it
+        if version < 2 {
+            conn.execute_batch(
+                "UPDATE events SET usage_kind = NULL
+                 WHERE usage_kind IN ('prompt', 'fork_prompt') AND instr(payload, '\"method\":\"session/prompt\"') = 0;
+                 PRAGMA user_version = 2;",
             )?;
         }
         let comparison_cols = cols_of("comparisons")?;
@@ -1195,8 +1226,9 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let n = conn
             .prepare_cached(
-                "INSERT INTO events (session_id, ts, kind, payload)
-                 SELECT ?1, ts, CASE kind WHEN 'frame_in' THEN 'fork_in' ELSE 'fork_out' END, payload
+                "INSERT INTO events (session_id, ts, kind, payload, usage_kind)
+                 SELECT ?1, ts, CASE kind WHEN 'frame_in' THEN 'fork_in' ELSE 'fork_out' END, payload,
+                        CASE usage_kind WHEN 'prompt' THEN 'fork_prompt' END
                  FROM events WHERE session_id = ?2 AND kind IN ('frame_in', 'frame_out')
                  ORDER BY id",
             )?
@@ -1207,6 +1239,11 @@ impl Store {
     /// Events after `after`, oldest first (from the start if `after` is None)
     pub fn events(&self, session_id: &str, after: Option<i64>, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
         self.flush();
+        self.events_flushed(session_id, after, limit)
+    }
+
+    /// `events` without waiting for queued events; the caller has flushed
+    fn events_flushed(&self, session_id: &str, after: Option<i64>, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3")?;
         let rows = stmt
@@ -1233,7 +1270,7 @@ impl Store {
         self.flush();
         let conn = self.read_conn();
         Ok(conn
-            .prepare_cached("SELECT max(id) FROM events WHERE session_id = ?1 AND kind = 'frame_out' AND payload LIKE '%\"session/prompt\"%'")?
+            .prepare_cached("SELECT max(id) FROM events WHERE session_id = ?1 AND usage_kind = 'prompt' AND kind = 'frame_out'")?
             .query_row([session_id], |r| r.get(0))?)
     }
 
@@ -1252,8 +1289,9 @@ impl Store {
         let mut last_list: Option<usize> = None;
         let mut after = None;
         let mut upto = 0;
+        self.flush();
         loop {
-            let page = self.events(session_id, after, 2000)?;
+            let page = self.events_flushed(session_id, after, 2000)?;
             let Some(last) = page.last() else { break };
             after = Some(last.id);
             upto = last.id;
@@ -1422,7 +1460,7 @@ impl Store {
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached(
             "SELECT id, session_id, ts, kind, payload FROM events
-             WHERE session_id = ?1 AND kind IN ('frame_out', 'fork_out') AND instr(payload, '\"session/prompt\"') > 0
+             WHERE session_id = ?1 AND usage_kind IN ('prompt', 'fork_prompt') AND kind IN ('frame_out', 'fork_out')
              ORDER BY id DESC LIMIT ?2",
         )?;
         let mut rows = stmt
@@ -1443,6 +1481,7 @@ pub struct UsageEvent {
     pub agent: String,
     pub ts: i64,
     pub kind: EventKind,
+    /// The frame. A prompt's is only `{"method":"session/prompt"}`, not what was sent
     pub payload: String,
 }
 
@@ -1736,12 +1775,13 @@ impl Store {
                WHERE s.updated_at >= ?1
                   OR (SELECT recent.ts FROM events recent WHERE recent.session_id = s.id ORDER BY recent.id DESC LIMIT 1) >= ?1
              )
-             SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind, e.payload
+             SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind,
+                    CASE e.usage_kind WHEN 'prompt' THEN ?2 ELSE e.payload END
              FROM events e JOIN active_sessions s ON s.id = e.session_id
-             WHERE e.usage_kind IS NOT NULL
+             WHERE e.usage_kind IS NOT NULL AND e.usage_kind <> 'fork_prompt'
              ORDER BY e.id",
         )?;
-        let rows = stmt.query_map(params![since], |r| {
+        let rows = stmt.query_map(params![since, PROMPT_STUB], |r| {
             Ok(UsageEvent {
                 session_id: r.get(0)?,
                 profile: r.get(1)?,
@@ -2584,5 +2624,68 @@ mod tests {
         store.delete_session(&s.id).unwrap();
         drop(store);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn prompt_lookups_use_the_usage_index_and_find_fork_prompts() {
+        let mut store = Store::open_in_memory().unwrap();
+        let from = new(&store, "from");
+        let prompt = r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"hi"}]}}"#;
+        let first = store.append_event(&from.id, EventKind::FrameOut, prompt).unwrap();
+        store.append_event(&from.id, EventKind::FrameOut, r#"{"method":"session/cancel"}"#).unwrap();
+        // Mentions the prompt method without being a prompt
+        store.append_event(&from.id, EventKind::FrameOut, r#"{"method":"session/set_config_option","params":{"after":"session/prompt"}}"#).unwrap();
+        store.append_event(&from.id, EventKind::FrameIn, r#"{"result":{"stopReason":"end_turn"}}"#).unwrap();
+        let to = new(&store, "to");
+        assert_eq!(store.copy_transcript(&from.id, &to.id).unwrap(), 4);
+        let own = store.append_event(&to.id, EventKind::FrameOut, prompt).unwrap();
+        store.append_event(&to.id, EventKind::ForkOut, prompt).unwrap();
+        let expect = |store: &Store| {
+            assert_eq!(store.last_prompt_id(&from.id).unwrap(), Some(first));
+            assert_eq!(store.last_prompt_id(&to.id).unwrap(), Some(own));
+            let kinds: Vec<_> = store.recent_prompt_events(&to.id, 10).unwrap().into_iter().map(|e| e.kind).collect();
+            assert_eq!(kinds, [EventKind::ForkOut, EventKind::FrameOut, EventKind::ForkOut]);
+            assert_eq!(store.recent_prompt_events(&to.id, 1).unwrap()[0].kind, EventKind::ForkOut);
+            // Copied prompts are not usage
+            let usage = store.usage_events(0).unwrap();
+            assert_eq!(usage.iter().filter(|e| e.kind == EventKind::FrameOut).count(), 2);
+            assert!(usage.iter().all(|e| e.kind != EventKind::ForkOut));
+        };
+        expect(&store);
+
+        // A database from before fork prompts were tagged
+        store.batcher.take();
+        let legacy = std::sync::Arc::try_unwrap(store.conn).unwrap().into_inner().unwrap();
+        legacy.execute_batch("UPDATE events SET usage_kind = NULL WHERE kind = 'fork_out'; PRAGMA user_version = 0;").unwrap();
+        store = Store::init(legacy).unwrap();
+        expect(&store);
+
+        let conn = store.conn.lock().unwrap();
+        for sql in [
+            "SELECT max(id) FROM events WHERE session_id = ?1 AND usage_kind = 'prompt' AND kind = 'frame_out'",
+            "SELECT id, session_id, ts, kind, payload FROM events
+             WHERE session_id = ?1 AND usage_kind IN ('prompt', 'fork_prompt') AND kind IN ('frame_out', 'fork_out')
+             ORDER BY id DESC LIMIT ?2",
+        ] {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let binds: [&dyn rusqlite::ToSql; 2] = [&to.id, &10];
+            let binds = &binds[..stmt.parameter_count()];
+            let plan: Vec<String> = stmt.query_map(binds, |r| r.get(3)).unwrap().collect::<Result<_, _>>().unwrap();
+            assert!(plan.iter().any(|step| step.contains("events_usage_idx")), "{sql}: {plan:?}");
+        }
+    }
+
+    #[test]
+    fn usage_readers_get_prompts_without_their_content() {
+        let store = Store::open_in_memory().unwrap();
+        let s = new(&store, "t");
+        let image = "A".repeat(100_000);
+        let prompt = format!(r#"{{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{{"prompt":[{{"type":"image","data":"{image}"}}]}}}}"#);
+        store.append_event(&s.id, EventKind::FrameOut, &prompt).unwrap();
+        let result = r#"{"result":{"stopReason":"end_turn","usage":{"inputTokens":5}}}"#;
+        store.append_event(&s.id, EventKind::FrameIn, result).unwrap();
+        for events in [store.usage_events(0).unwrap(), store.daily_usage_events(0).unwrap()] {
+            assert_eq!(events.iter().map(|e| e.payload.as_str()).collect::<Vec<_>>(), [PROMPT_STUB, result]);
+        }
     }
 }

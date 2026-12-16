@@ -530,8 +530,15 @@ impl Engine {
         if running.stop.stopped() {
             return Err("The workflow was stopped.".into());
         }
-        if !self.is_running(&session) {
-            self.reopen_session(&session).await.map_err(|e| e.to_string())?;
+        // A session that cannot be reopened is a failed answer, not an invalid call: the script goes on
+        if !self.is_running(&session)
+            && let Err(e) = self.reopen_session(&session).await
+        {
+            return Ok(self.child_value(
+                &session,
+                TurnEnd::Ended { stop_reason: None, error: Some(format!("The session could not be reopened: {e}")) },
+                Vec::new(),
+            ));
         }
         self.run_child_turn(running, &session, &prompt, Vec::new()).await
     }
