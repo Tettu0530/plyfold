@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use plyfold_acp::schema::{SessionUpdate, StopReason};
+use plyfold_acp::schema::StopReason;
 use plyfold_acp::{AcpClient, AgentMessage, SpawnSpec};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -20,13 +20,10 @@ fn tempdir(name: &str) -> std::path::PathBuf {
 fn agent_text(msgs: &[AgentMessage]) -> String {
     msgs.iter()
         .filter_map(|m| match m {
-            AgentMessage::Update { typed: Some(u), .. } => match u.as_ref() {
-                SessionUpdate::AgentMessageChunk(c) => match &c.content {
-                    plyfold_acp::schema::ContentBlock::Text(t) => Some(t.text.clone()),
-                    _ => None,
-                },
-                _ => None,
-            },
+            AgentMessage::Update { typed, raw, .. } if raw["update"]["sessionUpdate"] == "agent_message_chunk" => {
+                assert!(typed.is_none());
+                raw["update"]["content"]["text"].as_str()
+            }
             _ => None,
         })
         .collect()
@@ -115,7 +112,7 @@ async fn load_session_replays_history_in_new_process() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let msgs = drain(&mut rx);
     assert_eq!(agent_text(&msgs), "echo: first");
-    assert!(msgs.iter().any(|m| matches!(m, AgentMessage::Update { typed: Some(u), .. } if matches!(u.as_ref(), SessionUpdate::UserMessageChunk(_)))));
+    assert!(msgs.iter().any(|m| matches!(m, AgentMessage::Update { typed: None, raw, .. } if raw["update"]["sessionUpdate"] == "user_message_chunk")));
     client.shutdown().await;
 }
 

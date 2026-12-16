@@ -859,6 +859,37 @@ async fn stall_detection_and_recovery() {
 }
 
 #[tokio::test]
+async fn stall_deadline_changes_during_a_turn_and_waits_for_permission() {
+    let base = tmp("stall-deadline");
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+
+    eng.prompt(&s.id, "hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["content"]["text"] == "working forever...")).await;
+    eng.set_stall_after(Duration::from_millis(75));
+    tokio::time::timeout(Duration::from_millis(750), wait_for(&mut rx, |e| is_status(e, Status::Stalled)))
+        .await
+        .expect("shortening the timeout should wake the watchdog");
+    eng.cancel(&s.id).await.unwrap();
+    wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
+
+    eng.set_stall_after(Duration::from_secs(60));
+    eng.prompt(&s.id, "permission").await.unwrap();
+    let EngineEvent::PermissionRequested { permission_id, .. } = wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await else {
+        unreachable!();
+    };
+    eng.set_stall_after(Duration::from_millis(75));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), wait_for(&mut rx, |e| is_status(e, Status::Stalled))).await.is_err(),
+        "waiting for permission must suspend stall detection"
+    );
+    eng.respond_permission(&s.id, &permission_id, Some("reject")).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn reopen_after_close_and_restart_uses_session_load() {
     let base = tmp("reopen");
     let state = base.join("state");
