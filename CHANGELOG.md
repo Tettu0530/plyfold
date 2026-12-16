@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- An agent that npx has already installed (an exact `npx -y package@version`) starts directly with node, so npx no longer stays alive beside every session (about 10 MB each). A version npx has not fetched yet still goes through npx.
 - Less work on each streaming update: the turn clock lives apart from the session info, so only the small parts that show it re-render; sidebar rows, comparison and recipient lists read only what they show; and the closed side panel does no work.
 - Tabs behind the selected one rest: a hidden session's transcript no longer re-renders while it streams and catches up when shown, Git, file and comparison views read and refresh only while visible (returning to the window no longer starts a git call per hidden tab), and at startup only the selected tab of each pane loads its history.
 - Long runs keep less in memory: deleting a session or emptying the trash clears everything kept for it (side chats, workflows, mail, subagents and more) in the window and in the engine, transcripts nobody is looking at are let go of after a turn ends (not while a background task still runs), and a cached file list is released once it expires.

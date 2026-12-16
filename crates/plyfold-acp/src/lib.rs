@@ -5,6 +5,7 @@
 //!   session/update always keeps the raw JSON as well ([`AgentMessage::Update`])
 
 pub mod client;
+pub mod npx;
 pub mod redact;
 pub mod transport;
 
