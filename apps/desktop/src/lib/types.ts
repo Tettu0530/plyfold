@@ -1,7 +1,12 @@
 // Types matching the serde shapes on the Rust side (plyfold-core / plyfold-store)
 import type { LangSetting } from "@/i18n";
 
-export type SessionStatus = "starting" | "idle" | "working" | "awaiting_permission" | "stalled" | "error" | "closed";
+export type SessionStatus = "starting" | "idle" | "working" | "awaiting_permission" | "stalled" | "error" | "closed" | "suspended";
+
+/** The agent is not running: stopped, failed, or suspended after sitting idle (a prompt reopens it) */
+export function isStopped(status: SessionStatus | undefined): boolean {
+  return status === "closed" || status === "error" || status === "suspended";
+}
 
 export interface SessionRecord {
   id: string;
@@ -331,6 +336,8 @@ export interface AppSettings {
   max_parallel?: number;
   /** How many verification commands may run at once across comparisons */
   max_parallel_checks?: number;
+  /** Minutes a session may sit idle before its agent is stopped (0: never) */
+  suspend_after_minutes?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */
   resume_after_limit?: boolean;
   /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */

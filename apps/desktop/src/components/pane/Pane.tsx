@@ -1,3 +1,4 @@
+import { isStopped } from "@/lib/types";
 import { X } from "lucide-react";
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef } from "react";
 
@@ -252,8 +253,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             agent={r.agent}
             info={(() => {
               // While not running, show the last known values (remembered for this profile) with the session's saved & pending choices applied on top
-              const base = r.status === "closed" || r.status === "error" || r.status === "starting" ? (view.info ?? cached ?? null) : view.info;
-              const useSaved = r.status === "closed" || r.status === "error" || (r.status === "starting" && !view.info);
+              const base = isStopped(r.status) || r.status === "starting" ? (view.info ?? cached ?? null) : view.info;
+              const useSaved = isStopped(r.status) || (r.status === "starting" && !view.info);
               const savedChoices: Partial<Record<Category, string>> = {};
               if (useSaved) {
                 if (r.model) savedChoices.model = r.model;
@@ -266,7 +267,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             disabled={!!startup || !!view.sendingFirstPrompt}
             busy={view.transcript.inTurn && !startup}
             placeholder={
-              r.status === "closed" || r.status === "error"
+              isStopped(r.status)
                 ? t("pane.placeholderRestart")
                 : view.permissions.length
                   ? t("pane.placeholderPermission")

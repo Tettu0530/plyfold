@@ -1,3 +1,4 @@
+import { isStopped } from "@/lib/types";
 import { ArrowRightLeft, GitFork, Pencil, Pin, PinOff, Repeat2, Square, Trash2 } from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import { useRef, useState } from "react";
@@ -43,7 +44,7 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
   const [error, setError] = useState<string | null>(null);
   // Set when Rename is picked: the menu must not give focus back to the row, or it takes it from the field
   const renamePicked = useRef(false);
-  const running = record.status !== "closed" && record.status !== "error";
+  const running = !isStopped(record.status);
   const inTurn = record.status === "starting" || record.status === "working" || record.status === "awaiting_permission" || record.status === "stalled";
   const run = (f: () => Promise<void>) => void f().catch((e) => setError(String(e)));
   const forkHint = !record.acp_session_id ? t("sessionMenu.forkNeedsConversation") : inTurn ? t("sessionMenu.forkBusy") : undefined;

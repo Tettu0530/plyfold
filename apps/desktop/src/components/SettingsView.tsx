@@ -51,6 +51,8 @@ const EDITORS: { value: EditorChoice; label: string | null }[] = [
   { value: "finder", label: null },
 ];
 const STALL = [60, 120, 300, 600];
+/** Minutes before an idle session is suspended (0: never) */
+const SUSPEND = [0, 5, 15, 30, 60];
 
 const SECTION_KEY = "plyfold.settingsSection";
 
@@ -332,6 +334,17 @@ export function SettingsView() {
                           {v < 60 ? t("settings.seconds", { count: v }) : t("settings.minutes", { count: v / 60 })}
                         </span>
                       ),
+                    }))}
+                  />
+                </Row>
+                <Row label={t("settings.suspendIdle")} detail={t("settings.suspendIdleDetail")}>
+                  <Segmented<number>
+                    label={t("settings.suspendIdle")}
+                    value={settings.suspend_after_minutes ?? 15}
+                    onChange={(v) => change({ suspend_after_minutes: v })}
+                    options={SUSPEND.map((v) => ({
+                      value: v,
+                      label: <span className="px-1.5 font-mono tabular">{v === 0 ? t("settings.suspendIdleOff") : t("settings.minutes", { count: v })}</span>,
                     }))}
                   />
                 </Row>

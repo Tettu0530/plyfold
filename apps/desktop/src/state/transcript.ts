@@ -1581,7 +1581,7 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
     // The agent stopped (or the app quit, and marked it closed on the next start) in the middle of a turn: that turn
     // will never get its answer, so close it as interrupted rather than leave it looking like it is still generating
     if (e.kind === "status") {
-      if (e.payload === "closed" || e.payload === "error") {
+      if (e.payload === "closed" || e.payload === "error" || e.payload === "suspended") {
         pendingForms.clear();
         if (t.inTurn) {
           t = finishTurn(t, null, INTERRUPTED, null, e.ts || null, true);

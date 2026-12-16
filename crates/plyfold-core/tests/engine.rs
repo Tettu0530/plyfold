@@ -1898,3 +1898,35 @@ async fn sessions_a_finished_workflow_did_not_wait_for_are_stopped() {
     assert!(after.agents.len() <= 2, "{} sessions", after.agents.len());
     eng.close_session(&parent.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn an_idle_session_is_suspended_and_wakes_on_the_next_prompt() {
+    let base = tmp("suspend");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let idle = eng.start_session(StartSession { profile: "mock".into(), title: "idle".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    eng.prompt(&idle.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &idle.id)).await;
+    let busy = eng.start_session(StartSession { profile: "mock".into(), title: "busy".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    eng.prompt(&busy.id, "hang").await.unwrap();
+
+    // Off by default
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(eng.suspend_idle_now().is_empty());
+
+    eng.set_suspend_after(Some(Duration::from_millis(1)));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // The session in a turn keeps its agent
+    assert_eq!(eng.suspend_idle_now(), vec![idle.id.clone()]);
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Suspended } if session_id == &idle.id)).await;
+    assert!(!eng.is_running(&idle.id));
+    assert!(eng.is_running(&busy.id));
+
+    // The next prompt reopens it and runs
+    eng.set_suspend_after(None);
+    eng.prompt(&idle.id, "hello again").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, error: None, .. } if session_id == &idle.id)).await;
+    assert!(eng.is_running(&idle.id));
+    eng.cancel(&busy.id).await.unwrap();
+}

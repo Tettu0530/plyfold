@@ -1,3 +1,4 @@
+import { isStopped } from "@/lib/types";
 import { ArrowUp, Bot, Columns3, Diff, Ellipsis, GitBranch, PanelRight, PanelRightClose, Square } from "lucide-react";
 import { useVisible } from "@/lib/visibility";
 import { useEffect, useState } from "react";
@@ -178,7 +179,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
             className="z-[57] flex max-h-(--radix-popover-content-available-height) w-max max-w-[calc(100vw-1rem)] flex-col gap-0.5 overflow-y-auto"
           >
             {compact && <div className="flex flex-wrap items-center gap-0.5">{tools}</div>}
-            {!isFullSubpanel && <PaneTools scope={id} alive={status !== "closed" && status !== "error"} onClose={() => setMoreOpen(false)} />}
+            {!isFullSubpanel && <PaneTools scope={id} alive={!isStopped(status)} onClose={() => setMoreOpen(false)} />}
             {showReviewInMenu && <ReviewButton mainId={id} showLabel />}
             {showSideChatInMenu && <SideChatButton mainId={id} showLabel />}
           </PopoverContent>

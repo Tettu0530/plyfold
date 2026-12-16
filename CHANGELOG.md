@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Suspend idle sessions to free memory (Settings → Sessions, 15 minutes by default; off, 5, 15, 30 or 60). A session that has done nothing for that long has its agent stopped and looks idle as before; the next message reopens it with its conversation (session/load). Sessions in a turn, waiting on a question, running background tasks or subagents, with delegated sessions or a Superweave still working, and agents that cannot reload a conversation are left alone.
+
 ### Changed
 
 - Less work on each streaming update: the turn clock lives apart from the session info, so only the small parts that show it re-render; sidebar rows, comparison and recipient lists read only what they show; and the closed side panel does no work.

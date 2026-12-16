@@ -378,7 +378,9 @@ impl Engine {
         if !available(&record) {
             return Err(unavailable());
         }
-        if !matches!(record.status, SessionStatus::Idle | SessionStatus::Closed | SessionStatus::Error) || self.inner.resumes.lock().unwrap().contains_key(id) {
+        if !matches!(record.status, SessionStatus::Idle | SessionStatus::Closed | SessionStatus::Error | SessionStatus::Suspended)
+            || self.inner.resumes.lock().unwrap().contains_key(id)
+        {
             return Err(CoreError::Busy(id.into()));
         }
         let starting = self.reserve_turn_start(id)?;
