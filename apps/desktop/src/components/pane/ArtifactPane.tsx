@@ -18,7 +18,6 @@ import {
   History,
   LayoutGrid,
   Link2,
-  LoaderCircle,
   Lock,
   MessageSquare,
   MessageSquareText,
@@ -40,6 +39,7 @@ import { isMac } from "@/lib/platform";
 import { artifactLibraryUrl, isArtifactId, openArtifactLink } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { useStore, type ArtifactPage } from "@/state/store";
+import { Spinner } from "../icons";
 import { MENU_ITEM } from "../SessionMenu";
 import { PaneActions } from "./PaneActions";
 
@@ -550,7 +550,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
                     title={shell?.typeTitle ? `${paneTitle} · ${shell.typeTitle}` : paneTitle}
                     className="flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 text-sm font-medium hover:bg-accent data-[state=open]:bg-accent"
                   >
-                    {!loaded && <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />}
+                    {!loaded && <Spinner className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
                     <span className="truncate">{paneTitle}</span>
                     <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                   </button>
@@ -703,7 +703,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
             {/* Inline status badges (working / saving / unsaved / read-only) */}
             {shell?.working && (
               <span role="status" className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
-                <LoaderCircle className="size-3 shrink-0 animate-spin text-working" aria-hidden />
+                <Spinner className="size-3 shrink-0 text-working" aria-hidden />
                 <span className="hidden truncate @[28rem]:inline">{t("pane.artifactWorking", { agent: shell.agentName })}</span>
               </span>
             )}
@@ -801,7 +801,7 @@ function SaveStatusBadge({ state, onRetry }: { state: ArtifactSaveState; onRetry
     case "reconnecting":
       return (
         <span role="status" className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
-          <LoaderCircle className="size-3 animate-spin" aria-hidden />
+          <Spinner className="size-3" aria-hidden />
           <span className="hidden @[32rem]:inline">{t(state === "saving" ? "pane.artifactSaving" : "pane.artifactReconnecting")}</span>
         </span>
       );

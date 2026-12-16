@@ -248,9 +248,9 @@
     }
   }
   /* Nothing moves where it cannot be seen: a tab behind the selected one, the closed sidebar, a hidden window */
-  [role="tabpanel"].invisible *,
-  [data-sidebar-closed] *,
-  html[data-window-hidden] * {
+  :is([role="tabpanel"].invisible, [data-sidebar-closed], html[data-window-hidden]) *,
+  :is([role="tabpanel"].invisible, [data-sidebar-closed], html[data-window-hidden]) *::before,
+  :is([role="tabpanel"].invisible, [data-sidebar-closed], html[data-window-hidden]) *::after {
     animation-play-state: paused !important;
   }
 }

@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- The shimmer on running tools and other pseudo-element animations stop in hidden tabs, the closed sidebar and a hidden window, and the remaining spinners use the shared one.
+
 ### Fixed
 
 - Closing a session on macOS and Linux now ends everything its agent started. Only the first process (often `npx`) was ended, so the agent's own server and MCP servers kept running, using memory and holding the session's lock; Codex then refused to reopen it ("in use by another Codex client"). In Superweave, a session that cannot be reopened now makes `plyfold.reply` resolve as failed instead of stopping the whole workflow.

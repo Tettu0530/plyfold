@@ -1,7 +1,7 @@
 // A pane that shows a web page: a dev server the agent started (http://localhost:5173 and the like), or any site.
 // In the app the page is a native webview over the pane (BrowserView), so no site is refused for being framed and
 // sign-ins persist. In a browser (development) it is a sandboxed iframe, and pages that forbid framing stay blank.
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, LoaderCircle, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
@@ -12,6 +12,7 @@ import { normalizeUrl } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { useFoundUrls, useSessionPorts } from "../BrowserButton";
+import { Spinner } from "../icons";
 import { startDrag } from "./dnd";
 import { BrowserView } from "./BrowserView";
 import { PaneMenu } from "./PaneMenu";
@@ -130,7 +131,7 @@ export function PreviewPane({ index, id, active }: { index: number; id: string; 
             </>
           )}
           {loading ? (
-            <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />
+            <Spinner className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           ) : (
             <Globe className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           )}
