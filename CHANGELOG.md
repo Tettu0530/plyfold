@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-16
+
 ### Added
 
 - Plugins: a folder with a `plugin.json` that adds slash commands to the composer. A command is a prompt template (`{{args}}`, `{{cwd}}`, `{{branch}}`, `{{profile}}`), sent as an ordinary message; nothing in a plugin runs. Plugins live in Plyfold's plugin folder or in a repository's `.plyfold/plugins`, and a repository's plugin is used only after you approve its exact content in Settings → Plugins. See docs/plugins.md and examples/plugins.
@@ -746,6 +748,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.21.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.21.0
 [0.20.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.20.1
 [0.20.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.20.0
 [0.19.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.19.0
