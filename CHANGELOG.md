@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- While subagents work and the main agent has gone quiet after writing, the session shows "Waiting for subagents" again, without the speed and time that only described the subagents.
+
 ## [0.20.0] - 2026-12-15
 
 ### Added

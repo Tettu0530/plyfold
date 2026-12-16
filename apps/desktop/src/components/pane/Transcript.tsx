@@ -1070,6 +1070,7 @@ export function Transcript({
   commands = NO_COMMANDS,
   base,
   sessionId,
+  quiet = false,
 }: {
   items: TranscriptItem[];
   info: SessionInfo | null;
@@ -1094,6 +1095,8 @@ export function Transcript({
   base?: string;
   /** When set, ⌘F for this session shows the find bar and scrolls to its match. The side chat leaves it unset */
   sessionId?: string;
+  /** The main agent's message has ended and nothing has come since (see SessionView.quiet) */
+  quiet?: boolean;
 }) {
   const tr = useT();
   const items = useMemo(() => (startingPrompt ? [...savedItems, startingPrompt] : savedItems), [savedItems, startingPrompt]);
@@ -1224,7 +1227,7 @@ export function Transcript({
       return show ? start : null;
     });
   }, [segments]);
-  const work = startup ? (startup === "reopening" ? "status.reopening" : "status.starting") : streaming ? workingLabel(items) : null;
+  const work = startup ? (startup === "reopening" ? "status.reopening" : "status.starting") : streaming ? workingLabel(items, quiet) : null;
   // The callbacks come from the parent as new closures on every render; the segments see steady ones
   const handlers = useRef({ onResend, onQuote, onSendBack });
   handlers.current = { onResend, onQuote, onSendBack };
@@ -1346,7 +1349,8 @@ export function Transcript({
         {work && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Working label={tr(work)} resting={work === "message.waitingSubagents"} />
-            {!startup && info?.live && (
+            {/* Resting: the main agent is not generating, so its speed and time would only describe the subagents */}
+            {!startup && work !== "message.waitingSubagents" && info?.live && (
               <TurnStatsRow
                 startedAt={info?.live?.started_at_ms}
                 stats={

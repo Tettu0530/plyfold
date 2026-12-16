@@ -993,6 +993,14 @@ describe("waitingOnSubagents", () => {
     expect(waitingOnSubagents([user, sub("running"), tool("in_progress")])).toBe(false);
     expect(waitingOnSubagents([user, sub("running"), { kind: "agent", text: "meanwhile" }])).toBe(false);
     expect(waitingOnSubagents([user, sub("idle")])).toBe(false);
+  });
+
+  it("counts text after a subagent card as waiting once the main agent has gone quiet", () => {
+    const items = [user, sub("running"), { kind: "agent", text: "waiting for the review" } as TranscriptItem];
+    expect(waitingOnSubagents(items, true)).toBe(true);
+    // Its own tool still means it works
+    expect(waitingOnSubagents([...items, tool("in_progress")], true)).toBe(false);
+    expect(waitingOnSubagents([user, sub("idle"), { kind: "agent", text: "done" }], true)).toBe(false);
     // Only the current turn counts
     expect(waitingOnSubagents([user, sub("running"), user])).toBe(false);
   });
