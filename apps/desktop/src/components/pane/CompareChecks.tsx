@@ -45,6 +45,7 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
   const verification = useVerification(group);
   const [evidence, setEvidence] = useState<Record<string, CandidateEvidence>>({});
   const [refresh, setRefresh] = useState(0);
+  const refreshEvidence = useCallback(() => setRefresh((value) => value + 1), []);
   const diffVersion = useStore((s) => s.diffVersion);
   const candidateStates = JSON.stringify(members.map(({ record }) => [record.id, record.status]));
   // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
@@ -145,7 +146,7 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
     selected,
     ...verification,
     evidence,
-    refreshEvidence: () => setRefresh((value) => value + 1),
+    refreshEvidence,
     toggle,
     add,
     remove,

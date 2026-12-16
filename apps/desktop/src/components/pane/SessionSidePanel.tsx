@@ -2,10 +2,11 @@
 // consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
 
 import { ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, SquareTerminal, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, memo, Suspense, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
+import type { SessionRecord } from "@/lib/types";
 import { canFork } from "@/lib/agents";
 import { cn } from "@/lib/utils";
 import {
@@ -18,6 +19,7 @@ import {
   useIsGitFolder,
   useStore,
   workflowIdsOf,
+  type SessionSidePanel as Panel,
 } from "@/state/store";
 import { ColumnResizer } from "./columnLayout";
 import { BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
@@ -34,11 +36,24 @@ const LazySessionFilesPanel = lazy(() => import("./FilesPane").then((m) => ({ de
 
 const EMPTY_LIST: string[] = [];
 
-export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React.RefObject<HTMLElement | null> }) {
-  const t = useT();
-  const panelMode = useStore((s) => panelModeOf(s.settings));
+type PanelProps = { mainId: string; pane: React.RefObject<HTMLElement | null> };
+
+export const SessionSidePanel = memo(function SessionSidePanel({ mainId, pane }: PanelProps) {
   const panel = useStore((s) => s.sidePanels[mainId]);
-  const r = useStore((s) => s.records[mainId]);
+  const record = useStore((s) => (s.sidePanels[mainId] ? s.records[mainId] : undefined));
+  const lastSubagentId = useRef<string | null>(null);
+  return panel && record ? <SidePanelContent mainId={mainId} pane={pane} panel={panel} record={record} lastSubagentId={lastSubagentId} /> : null;
+});
+
+function SidePanelContent({
+  mainId,
+  pane,
+  panel,
+  lastSubagentId,
+  record: r,
+}: PanelProps & { panel: Panel; lastSubagentId: React.RefObject<string | null>; record: SessionRecord }) {
+  const isFullSubpanel = useStore((s) => panelModeOf(s.settings) === "subpanel");
+  const t = useT();
   const hasSideChat = useStore((s) => !!s.sideChats[mainId]);
   const subagentIds = useStore((s) => s.subagentsByParent[mainId] ?? EMPTY_LIST);
   // Sessions this one's agent delegated to share the subagent tab
@@ -88,33 +103,29 @@ export function SessionSidePanel({ mainId, pane }: { mainId: string; pane: React
   const childCount = subagentSummary.count + delegatedIds.length;
   // The only child, when there is just one: a subagent's id, or a delegated session's tab id
   const onlyChild = childCount !== 1 ? null : (subagentSummary.firstId ?? delegatedPaneId(delegatedIds[0]));
-  const alive = r?.status !== "closed" && r?.status !== "error";
+  const alive = r.status !== "closed" && r.status !== "error";
   const { files, rows, plan, running: runningShells, done: donePlan } = useSessionToolsData(mainId, alive);
   const fileCount = files.length;
-  const inGit = useIsGitFolder(r?.repo_path);
-  const inRepo = !!r?.repo_path && !r.chat && inGit;
-  const canSideChat = !!r?.acp_session_id && canFork(r.agent);
+  const inGit = useIsGitFolder(r.repo_path);
+  const inRepo = !!r.repo_path && !r.chat && inGit;
+  const canSideChat = !!r.acp_session_id && canFork(r.agent);
 
-  const requestedSubId = panel?.tab === "subagent" ? panel.subagentId : null;
+  const requestedSubId = panel.tab === "subagent" ? panel.subagentId : null;
   const requestedSubExists = useStore((s) => {
     if (!requestedSubId) return false;
     const delegated = delegatedSessionOf(requestedSubId);
     return delegated ? !!s.records[delegated] : !!s.subagents[subagentPaneOf(mainId, requestedSubId)];
   });
   const activeSubId =
-    panel?.tab === "subagent" ? (requestedSubId === CHILD_LIST ? null : requestedSubId && requestedSubExists ? requestedSubId : onlyChild) : null;
+    panel.tab === "subagent" ? (requestedSubId === CHILD_LIST ? null : requestedSubId && requestedSubExists ? requestedSubId : onlyChild) : null;
 
-  const lastSubagentId = useRef<string | null>(null);
   useEffect(() => {
     if (activeSubId) lastSubagentId.current = activeSubId;
-  }, [activeSubId]);
+  }, [activeSubId, lastSubagentId]);
 
   const [width, setWidth, resetWidth] = useSideColumnWidth(pane, "plyfold.sidePanelWidth");
   const { openSidePanel, closeSidePanel, popOutFiles, popOutSubagent } = useStore.getState();
 
-  if (panelMode === "legacy" || !panel || !r) return null;
-
-  const isFullSubpanel = panelMode === "subpanel";
   const showSubagentTab = childCount > 0 || panel.tab === "subagent";
   const showPlanTab = isFullSubpanel || panel.tab === "plan";
   const showShellsTab = isFullSubpanel || panel.tab === "shells";

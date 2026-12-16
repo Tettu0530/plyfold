@@ -1,6 +1,6 @@
 // Remember, per profile, the last session's config options (model / effort / mode choices and values) and context size,
 // so a new session draft can show the same controls before the agent starts. A local convenience only, so it lives in localStorage
-import type { SessionInfo } from "@/lib/types";
+import type { SessionDetails, SessionInfo } from "@/lib/types";
 
 const KEY = "plyfold.infoCache.v1";
 
@@ -68,7 +68,7 @@ export function sameSnapshot(a: SessionInfo | undefined, b: SessionInfo): boolea
 }
 
 /** Overlay values chosen in the draft onto the remembered config options */
-export function withChoices(info: SessionInfo, choices: Partial<Record<string, string>>): SessionInfo {
+export function withChoices(info: SessionDetails, choices: Partial<Record<string, string>>): SessionDetails {
   return {
     ...info,
     config: info.config.map((o) => (choices[o.category] ? { ...o, current: choices[o.category]! } : o)),

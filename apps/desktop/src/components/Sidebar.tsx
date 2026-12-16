@@ -1,7 +1,6 @@
 import { Bot, ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
 import { Spinner } from "./icons";
-import { useId, useMemo, useRef, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
+import { memo, useId, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
@@ -74,7 +73,22 @@ export function Sidebar() {
   }, [records, sidebarSort, groupOrder]);
 
   const open = new Set(openTabs({ panes, paneTabs, layout }));
-  const rowProps = { compact, renaming, setRenaming, focusedTab, open, unread, repoNames, renameSession, openInPane };
+  const renderRow = (r: SessionRecord, showRepo?: boolean) => (
+    <SessionRow
+      key={r.id}
+      record={r}
+      updatedAge={age(r.updated_at)}
+      compact={compact}
+      renaming={renaming === r.id}
+      setRenaming={setRenaming}
+      focused={focusedTab === r.id}
+      open={open.has(r.id)}
+      unread={unread[r.id] ? (unread[r.id]?.error ? "error" : "turn") : null}
+      repoLabel={showRepo && !r.chat ? repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null) : undefined}
+      renameSession={renameSession}
+      openInPane={openInPane}
+    />
+  );
   const trashed = useMemo(
     () =>
       Object.values(records)
@@ -135,7 +149,7 @@ export function Sidebar() {
               </button>
               <span className="shrink-0 pr-2 pl-1 font-mono tabular">{pinned.length}</span>
             </div>
-            {!closed[PINNED_ZONE] && pinned.map((r) => <SessionRow key={r.id} record={r} showRepo {...rowProps} />)}
+            {!closed[PINNED_ZONE] && pinned.map((r) => renderRow(r, true))}
           </div>
         )}
         <TaskQueue />
@@ -156,7 +170,7 @@ export function Sidebar() {
                 }
                 onPointerDown={(e) => startDrag(e, () => ({ kind: "group", key: repo, title: label }))}
               />
-              {!isClosed && items.map((r) => <SessionRow key={r.id} record={r} {...rowProps} />)}
+              {!isClosed && items.map((r) => renderRow(r))}
             </div>
           );
         })}
@@ -197,15 +211,14 @@ export function Sidebar() {
 
 type RowProps = {
   record: SessionRecord;
-  /** Name the repository on the second line (in the pinned section, where sessions of several repositories mix) */
-  showRepo?: boolean;
+  updatedAge: string;
   compact: boolean;
-  renaming: string | null;
+  renaming: boolean;
   setRenaming: (id: string | null) => void;
-  focusedTab: string | null | undefined;
-  open: Set<string>;
-  unread: Record<string, { error?: boolean } | undefined>;
-  repoNames: Record<string, string>;
+  focused: boolean;
+  open: boolean;
+  unread: "error" | "turn" | null;
+  repoLabel?: string;
   renameSession: (id: string, title: string) => Promise<void>;
   openInPane: (id: string, slot?: number, key?: string) => Promise<void> | void;
 };
@@ -215,14 +228,25 @@ type RowProps = {
  * Second line: the profile (and the repository in the pinned section), and how long ago it was active.
  * Drag it onto a pane to open it there, or inside the sidebar to pin and place it
  */
-function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focusedTab, open, unread, repoNames, renameSession, openInPane }: RowProps) {
+const SessionRow = memo(function SessionRow({
+  record: r,
+  updatedAge,
+  compact,
+  renaming,
+  setRenaming,
+  focused,
+  open,
+  unread,
+  repoLabel,
+  renameSession,
+  openInPane,
+}: RowProps) {
   const t = useT();
   const asking = useStore((s) => isAsking(s.sessions[r.id]));
   const resting = useStore((s) => isResting(s.sessions[r.id]));
   const st = resting && r.status === "working" ? { ...STATUS.working, color: "text-muted-foreground" } : STATUS[r.status];
   const quiet = r.status === "idle" || r.status === "closed" || r.status === "starting";
   const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
-  const repo = r.chat ? null : repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null);
   return (
     <>
       <SessionMenu record={r} onRename={() => setRenaming(r.id)}>
@@ -231,10 +255,10 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
           data-reorder-row={r.id}
           draggable={false}
           onPointerDown={(e) => {
-            if (renaming !== r.id) startDrag(e, () => ({ kind: "session", id: r.id, title: r.title, agent: r.agent }));
+            if (!renaming) startDrag(e, () => ({ kind: "session", id: r.id, title: r.title, agent: r.agent }));
           }}
-          aria-current={focusedTab === r.id ? "true" : undefined}
-          title={compact ? t("sidebar.rowTitle", { title: r.title, profile, age: age(r.updated_at) }) : undefined}
+          aria-current={focused ? "true" : undefined}
+          title={compact ? t("sidebar.rowTitle", { title: r.title, profile, age: updatedAge }) : undefined}
           onClick={(e) => {
             e.preventDefault();
             void openInPane(r.id, undefined, `session:${r.id}`);
@@ -242,12 +266,12 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
           className={cn(
             "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",
             compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2",
-            focusedTab === r.id ? "bg-accent" : open.has(r.id) && "bg-accent/45",
+            focused ? "bg-accent" : open && "bg-accent/45",
           )}
         >
           <span className="flex min-w-0 items-center gap-2">
             <ProviderLogo agent={r.agent} className="text-muted-foreground" />
-            {renaming === r.id ? (
+            {renaming ? (
               <input
                 aria-label={t("sidebar.renameLabel")}
                 defaultValue={r.title}
@@ -276,11 +300,11 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
               <span className="min-w-0 grow truncate">{r.title}</span>
             )}
             <SubagentBadge parentId={r.id} />
-            {unread[r.id] && (
+            {unread && (
               <span
                 role="img"
                 aria-label={t("sidebar.unread")}
-                className={cn("size-1.5 shrink-0 rounded-full", unread[r.id]?.error ? "bg-error" : "bg-foreground")}
+                className={cn("size-1.5 shrink-0 rounded-full", unread === "error" ? "bg-error" : "bg-foreground")}
               />
             )}
             <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
@@ -291,15 +315,17 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
           </span>
           {!compact && (
             <span className="flex items-center gap-2 pl-[22px] text-xs text-muted-foreground">
-              <span className="min-w-0 grow truncate">{showRepo && repo ? `${profile} · ${repo}` : profile}</span>
-              <span className="font-mono tabular">{age(r.updated_at)}</span>
+              <span className="min-w-0 grow truncate">{repoLabel ? `${profile} · ${repoLabel}` : profile}</span>
+              <span className="font-mono tabular">{updatedAge}</span>
             </span>
           )}
         </a>
       </SessionMenu>
     </>
   );
-}
+});
+
+const EMPTY_SUBAGENT_SUMMARY = { count: 0, active: 0, needsApproval: false };
 
 /**
  * A subagent count on the parent's row: the number still working (or waiting for an answer), or all of them once they
@@ -308,12 +334,33 @@ function SessionRow({ record: r, showRepo, compact, renaming, setRenaming, focus
  */
 function SubagentBadge({ parentId }: { parentId: string }) {
   const t = useT();
-  const summary = useStore(
-    useShallow((s) => {
+  const delegated = useStore((s) => delegatedChildren(s.records, parentId));
+  const children = useMemo(() => {
+    let active = 0;
+    let needsApproval = false;
+    for (const child of delegated) {
+      if (child.status === "awaiting_permission") needsApproval = true;
+      if (isBusyStatus(child.status)) active++;
+    }
+    return { count: delegated.length, active, needsApproval };
+  }, [delegated]);
+  const selectSubagents = useMemo(() => {
+    type Store = ReturnType<typeof useStore.getState>;
+    let previousIds: string[] | undefined;
+    let previousSubagents: Store["subagents"] | undefined;
+    let summary = { count: 0, active: 0, needsApproval: false };
+    return (s: Store) => {
+      const ids = s.subagentsByParent[parentId];
+      if (!ids?.length) {
+        previousIds = undefined;
+        previousSubagents = undefined;
+        return EMPTY_SUBAGENT_SUMMARY;
+      }
+      if (ids === previousIds && s.subagents === previousSubagents) return summary;
       let count = 0;
       let active = 0;
       let needsApproval = false;
-      for (const paneId of s.subagentsByParent[parentId] ?? []) {
+      for (const paneId of ids) {
         const sub = s.subagents[paneId];
         if (!sub) continue;
         count++;
@@ -321,15 +368,20 @@ function SubagentBadge({ parentId }: { parentId: string }) {
         if (approval) needsApproval = true;
         if (approval || sub.info.state === "running" || sub.info.state === "waiting") active++;
       }
-      // Sessions this one's agent delegated to count like its subagents
-      for (const child of delegatedChildren(s.records, parentId)) {
-        count++;
-        if (child.status === "awaiting_permission") needsApproval = true;
-        if (isBusyStatus(child.status)) active++;
+      previousIds = ids;
+      previousSubagents = s.subagents;
+      if (count !== summary.count || active !== summary.active || needsApproval !== summary.needsApproval) {
+        summary = { count, active, needsApproval };
       }
-      return { count, active, needsApproval };
-    }),
-  );
+      return summary;
+    };
+  }, [parentId]);
+  const subagents = useStore(selectSubagents);
+  const summary = {
+    count: children.count + subagents.count,
+    active: children.active + subagents.active,
+    needsApproval: children.needsApproval || subagents.needsApproval,
+  };
   if (summary.count === 0) return null;
   const label = t("subagent.count", { count: summary.count });
   return (

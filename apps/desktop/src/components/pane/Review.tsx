@@ -2,7 +2,7 @@
 // Chosen per session from the header; the reviewer's answers open as a column at the pane's right edge, like the side chat
 
 import { ChevronDown, RefreshCw, ScanSearch, X } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { Select as SelectPrimitive } from "radix-ui";
 
@@ -83,7 +83,9 @@ export function ReviewColumn({ mainId, pane }: { mainId: string; pane: React.Ref
 export function ReviewBody({ mainId, embedded = false }: { mainId: string; embedded?: boolean }) {
   const t = useT();
   const reviewer = useStore((s) => s.sessions[mainId]?.record.reviewer ?? null);
-  const view = useStore((s) => Object.values(s.sessions).find((v) => v.record.review && !v.record.chat && v.record.side_of === mainId));
+  const records = useStore((s) => s.records);
+  const review = useMemo(() => Object.values(records).find((r) => r.review && !r.chat && r.side_of === mainId), [mainId, records]);
+  const view = useStore((s) => (review ? s.sessions[review.id] : undefined));
   const queue = useStore((s) => (view ? s.queues[view.record.id] : undefined));
   const profiles = useStore((s) => s.profiles);
   const profile = profiles.find((p) => p.name === reviewer);
@@ -199,6 +201,7 @@ export function ReviewBody({ mainId, embedded = false }: { mainId: string; embed
           <Transcript
             items={items}
             info={view.info}
+            liveSessionId={r.id}
             streaming={r.status === "working"}
             busy={view.transcript.inTurn}
             compact
