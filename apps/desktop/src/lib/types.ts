@@ -122,6 +122,8 @@ export interface PluginProvider {
   name: string;
   icon: string | null;
   endpoints: Record<string, string>;
+  models?: { url: string } | null;
+  usage?: { url: string } | null;
 }
 
 /** A plugin folder as Plyfold found it (see docs/plugins.md) */
@@ -137,6 +139,14 @@ export interface PluginInfo {
   hash: string;
   commands: { name: string; description: string; hint: string | null }[];
   providers: PluginProvider[];
+}
+
+/** A `.plyfold-plugin` unpacked and checked, waiting to be installed */
+export interface PackagePreview {
+  token: string;
+  plugin: PluginInfo;
+  /** The version already installed under the same id ("" when it has none); null when it is new */
+  installed: string | null;
 }
 
 export interface PermissionChoice {

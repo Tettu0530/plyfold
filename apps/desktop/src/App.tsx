@@ -9,6 +9,8 @@ import { ImagePreview } from "./components/ImagePreview";
 import { Notifications } from "./components/Notifications";
 import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
+import { PluginInstallDialog } from "./components/PluginInstallDialog";
+import { watchPackages } from "./state/pluginPackage";
 import { updatePromptIsOpen, useUpdate } from "./state/update";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { tabDomId } from "./components/pane/PaneTabs";
@@ -36,6 +38,7 @@ const SearchCard = lazy(() => import("./components/SearchCard").then((m) => ({ d
 function useShortcuts() {
   // A hidden window (minimized, or behind a full-screen app) pauses every CSS animation (see index.css)
   const windowVisible = useDocumentVisible();
+  useEffect(watchPackages, []);
   useEffect(() => {
     if (windowVisible) delete document.documentElement.dataset.windowHidden;
     else document.documentElement.dataset.windowHidden = "";
@@ -242,6 +245,7 @@ export default function App() {
       <ImagePreview />
       <DragLayer />
       <UpdateRestartDialog />
+      <PluginInstallDialog />
     </TooltipProvider>
   );
 }

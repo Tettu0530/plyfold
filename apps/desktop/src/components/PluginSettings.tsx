@@ -1,12 +1,14 @@
 // Settings → Plugins: the user's plugins and those of the repositories with sessions, with their state. A repository
 // plugin runs only after it is approved here, and any change to its files asks again (see docs/plugins.md)
 
-import { CircleX, FolderOpen, Puzzle, RefreshCw, Shield } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { CircleX, FolderOpen, PackagePlus, Puzzle, RefreshCw, Shield } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import type { PluginInfo } from "@/lib/types";
+import { openPackages } from "@/state/pluginPackage";
 import { usePluginsVersion } from "@/state/plugins";
 import { listedRecords, useStore } from "@/state/store";
 
@@ -15,6 +17,8 @@ export function PluginSettings() {
   const records = useStore((s) => s.records);
   const repoKey = useMemo(() => [...new Set(listedRecords(records).flatMap((r) => (r.repo_path ? [r.repo_path] : [])))].sort().join("\n"), [records]);
   const bump = usePluginsVersion((s) => s.bump);
+  // Installs elsewhere (a drop, a double-click) refresh the list too
+  const version = usePluginsVersion((s) => s.n);
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,10 +32,16 @@ export function PluginSettings() {
   }, [repoKey]);
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, version]);
+  const installFile = async () => {
+    const picked = await openDialog({ multiple: false, filters: [{ name: t("settings.pluginPackageFilter"), extensions: ["plyfold-plugin"] }] }).catch(
+      () => null,
+    );
+    if (typeof picked === "string") openPackages([picked]);
+  };
 
+  // Bumping makes this list and open composers read the plugins again
   const reload = async () => {
-    await load();
     bump();
   };
   const approve = async (p: PluginInfo) => {
@@ -48,6 +58,14 @@ export function PluginSettings() {
     <div className="flex flex-col gap-4">
       <div className="flex items-start gap-3">
         <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{t("settings.pluginsHint")}</p>
+        <button
+          type="button"
+          onClick={() => void installFile()}
+          className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs hover:bg-accent"
+        >
+          <PackagePlus className="size-3.5" aria-hidden />
+          {t("settings.pluginsInstallFile")}
+        </button>
         <button
           type="button"
           onClick={() => void reload()}

@@ -521,6 +521,42 @@ fn open_plugins_folder(state: State<'_, AppState>) -> CmdResult<()> {
     platform::open(&dir.display().to_string()).map_err(err)
 }
 
+/// `.plyfold-plugin` files the OS asked the app to open, until the window takes them
+static OPENED_PACKAGES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Remember packages handed to the app (a double-click, or the launch arguments) and tell the window
+fn opened_packages(app: &tauri::AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
+    let ext = plyfold_core::plugins::PACKAGE_EXT;
+    let found: Vec<String> = paths.into_iter().filter(|p| p.extension().is_some_and(|e| e == ext)).map(|p| p.display().to_string()).collect();
+    if found.is_empty() {
+        return;
+    }
+    OPENED_PACKAGES.lock().unwrap_or_else(|e| e.into_inner()).extend(found);
+    let _ = app.emit("plugin-package-opened", ());
+}
+
+/// Packages opened from the OS that the window has not shown yet
+#[tauri::command]
+fn take_opened_packages() -> Vec<String> {
+    std::mem::take(&mut *OPENED_PACKAGES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Unpack and check a `.plyfold-plugin` file, to show what it adds before installing it
+#[tauri::command]
+async fn preview_plugin_package(state: State<'_, AppState>, path: String) -> CmdResult<plyfold_core::plugins::PackagePreview> {
+    blocking(&state, move |e| e.preview_plugin_package(std::path::Path::new(&path))).await
+}
+
+#[tauri::command]
+async fn install_plugin_package(state: State<'_, AppState>, token: String, id: String) -> CmdResult<()> {
+    blocking(&state, move |e| e.install_plugin_package(&token, &id)).await
+}
+
+#[tauri::command]
+fn discard_plugin_package(state: State<'_, AppState>, token: String) {
+    state.engine.discard_plugin_package(&token);
+}
+
 #[tauri::command]
 fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
     state.engine.store().list_sessions().map_err(err)
@@ -1781,6 +1817,20 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu::with_tab_shortcuts).on_menu_event(menu::handle_tab_shortcut);
+    // Windows and Linux start a second process to open a file; hand its package to the running window instead. Not in
+    // debug builds or the test launcher, which run beside the installed app
+    #[cfg(not(target_os = "macos"))]
+    let builder = if cfg!(debug_assertions) || test_dir.is_some() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            opened_packages(app, argv.into_iter().skip(1).map(PathBuf::from));
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+    };
     builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1935,6 +1985,10 @@ pub fn run() {
             plugin_commands,
             expand_plugin_command,
             open_plugins_folder,
+            take_opened_packages,
+            preview_plugin_package,
+            install_plugin_package,
+            discard_plugin_package,
             list_providers,
             provider_models,
             list_sessions,
@@ -2045,6 +2099,14 @@ pub fn run() {
             reveal_path,
             set_ui_lang,
         ])
-        .run(context)
-        .expect("failed to start Plyfold");
+        .build(context)
+        .expect("failed to start Plyfold")
+        .run(|app, event| match event {
+            // Launched to open a package (Windows and Linux pass it as an argument)
+            tauri::RunEvent::Ready => opened_packages(app, std::env::args_os().skip(1).map(PathBuf::from)),
+            // A package double-clicked in Finder, whether or not the app was running
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => opened_packages(app, urls.into_iter().filter_map(|u| u.to_file_path().ok())),
+            _ => {}
+        });
 }
