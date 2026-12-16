@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Long answers are no longer lost. A Superweave script gets each session's whole answer (it was cut at 12 KB), and a workflow result or delegated answer too long for the asking agent arrives with a note; the new `read_result` tool reads the rest in pages. Workflow results are kept up to 1 MB.
+
 ## [0.20.0] - 2026-12-15
 
 ### Added

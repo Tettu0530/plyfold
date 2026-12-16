@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use plyfold_store::{EventKind, SessionStatus};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{Category, CoreError, Engine, EngineEvent, StartSession};
@@ -18,8 +18,10 @@ pub const MAX_ACTIVE: usize = 8;
 /// (Codex: 60 seconds)
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(40);
 pub const MAX_WAIT: Duration = Duration::from_secs(55);
-/// What a child's answer may take up in the asking agent's context
-const MAX_ANSWER: usize = 12_000;
+/// What a child's answer may take up in the asking agent's context; read_result gives the rest in pages this size
+pub const MAX_ANSWER: usize = 30_000;
+/// The longest answer kept whole (for a workflow's script and read_result)
+const MAX_FULL_ANSWER: usize = 1024 * 1024;
 const MAX_PROMPT: usize = 60_000;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -253,8 +255,35 @@ pub(crate) fn title_of(prompt: &str) -> String {
     title
 }
 
-/// The text the child wrote after its last tool call in its last turn: what it answers with
+/// The child's answer cut to fit the asking agent's context, with a note on how to read the rest
 fn final_answer(engine: &Engine, child: &str) -> Option<String> {
+    full_answer(engine, child).map(|answer| cut_for_context(&answer, child, MAX_ANSWER))
+}
+
+/// `text` if it fits in `max` bytes; else its start and a note that read_result gives the rest
+pub(crate) fn cut_for_context(text: &str, id: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let cut = (0..=max).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    format!("{}\n\n[cut at byte {cut} of {}: call read_result with id \"{id}\" and offset {cut} for the rest]", &text[..cut], text.len())
+}
+
+/// One page of `text` from byte `offset` (moved back to a character boundary), for read_result
+pub fn page(text: &str, offset: usize, size: usize) -> Value {
+    let offset = (0..=offset.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    let end = (offset + size).min(text.len());
+    let end = (offset..=end).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
+    json!({
+        "text": &text[offset..end],
+        "offset": offset,
+        "next_offset": (end < text.len()).then_some(end),
+        "total": text.len(),
+    })
+}
+
+/// The text the child wrote after its last tool call in its last turn: what it answers with
+pub(crate) fn full_answer(engine: &Engine, child: &str) -> Option<String> {
     let events = engine.store().events(child, None, 100_000).ok()?;
     let start = events.iter().rposition(|e| e.kind == EventKind::FrameOut && e.payload.contains("\"session/prompt\""))?;
     let mut answer = String::new();
@@ -274,9 +303,9 @@ fn final_answer(engine: &Engine, child: &str) -> Option<String> {
     if answer.is_empty() {
         return None;
     }
-    Some(if answer.len() > MAX_ANSWER {
-        let cut = (0..=MAX_ANSWER).rev().find(|i| answer.is_char_boundary(*i)).unwrap_or(0);
-        format!("{}\n\n[cut: the full answer is in the session]", &answer[..cut])
+    Some(if answer.len() > MAX_FULL_ANSWER {
+        let cut = (0..=MAX_FULL_ANSWER).rev().find(|i| answer.is_char_boundary(*i)).unwrap_or(0);
+        format!("{}\n\n[cut: the answer was {} bytes; the rest is only in the session]", &answer[..cut], answer.len())
     } else {
         answer.to_string()
     })

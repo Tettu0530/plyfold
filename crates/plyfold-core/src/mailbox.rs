@@ -416,6 +416,12 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
     }
     match op {
         "profiles" => Ok(json!({"profiles": engine.delegate_profiles()})),
+        "read" => {
+            let id = request["request"]["id"].as_str().unwrap_or_default();
+            let offset = request["request"]["offset"].as_u64().unwrap_or(0);
+            let text = engine.readable_result(session, id)?;
+            Ok(crate::delegate::page(&text, usize::try_from(offset).unwrap_or(usize::MAX), crate::delegate::MAX_ANSWER))
+        }
         "delegate" => {
             let req: crate::delegate::DelegateRequest =
                 serde_json::from_value(request["request"].clone()).map_err(|e| CoreError::SessionMessage(format!("Invalid delegate arguments: {e}")))?;
@@ -509,6 +515,17 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                     "required":["profile","prompt"]
                 }
             },{
+                "name":"read_result",
+                "description":"Read the rest of a long answer: a delegated session's answer or a Superweave workflow's result that arrived cut, with a note naming its id and the offset to read from. Returns { text, offset, next_offset, total }; call again with next_offset until it is null.",
+                "inputSchema":{
+                    "type":"object",
+                    "properties":{
+                        "id":{"type":"string","description":"The session or workflow id from the cut note"},
+                        "offset":{"type":"integer","minimum":0,"description":"Byte offset to read from (from the cut note or the last next_offset)"}
+                    },
+                    "required":["id"]
+                }
+            },{
                 "name":"run_workflow",
                 "description":RUN_WORKFLOW_DESCRIPTION,
                 "inputSchema":{
@@ -523,10 +540,13 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                     "required":["script"]
                 }
             }]}),
-            Some("tools/call") if params["name"] == "list_profiles" || params["name"] == "delegate" || params["name"] == "run_workflow" => {
+            Some("tools/call")
+                if params["name"] == "list_profiles" || params["name"] == "delegate" || params["name"] == "run_workflow" || params["name"] == "read_result" =>
+            {
                 let op = match params["name"].as_str() {
                     Some("delegate") => "delegate",
                     Some("run_workflow") => "workflow",
+                    Some("read_result") => "read",
                     _ => "profiles",
                 };
                 let frame = json!({"op":op,"session":session,"token":token,"request":params["arguments"]});
