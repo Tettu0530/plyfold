@@ -29,6 +29,8 @@ import type {
   ProfileSummary,
   ProfileUsage,
   QueuedTask,
+  LiveTurn,
+  SessionDetails,
   SessionInfo,
   SessionRecord,
   ShellEvent,
@@ -85,6 +87,16 @@ export interface SideChat {
 
 /** Sessions listed in the UI (side chats live only inside their pane) */
 export const isListedRecord = (r: SessionRecord) => !r.side_of && !r.trashed_at;
+const listedByRecords = new WeakMap<Record<string, SessionRecord>, SessionRecord[]>();
+export function listedRecords(records: Record<string, SessionRecord>): SessionRecord[] {
+  let listed = listedByRecords.get(records);
+  if (!listed) {
+    listed = Object.values(records).filter(isListedRecord);
+    listedByRecords.set(records, listed);
+  }
+  return listed;
+}
+
 /**
  * A session another session's agent started (the delegate tool). It shows under that session, like a subagent, while
  * that session is there; on its own once it is gone
@@ -123,9 +135,18 @@ export const isListed = (v: SessionView) => isListedRecord(v.record);
 export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
 /** Waiting on a user question form (rather than a tool permission prompt) */
 export const isAsking = (v?: Pick<SessionView, "forms" | "permissions"> | null) => !!v && v.forms.length > 0 && v.permissions.length === 0;
+const restingByItems = new WeakMap<TranscriptItem[], { quiet: boolean; resting: boolean }>();
 /** Working, but only waiting for its subagents (see waitingOnSubagents) */
-export const isResting = (v?: Pick<SessionView, "record" | "transcript" | "quiet"> | null) =>
-  !!v && v.record.status === "working" && waitingOnSubagents(v.transcript.items, !!v.quiet);
+export function isResting(v?: Pick<SessionView, "record" | "transcript" | "quiet"> | null): boolean {
+  if (v?.record.status !== "working") return false;
+  const items = v.transcript.items;
+  const quiet = !!v.quiet;
+  const cached = restingByItems.get(items);
+  if (cached?.quiet === quiet) return cached.resting;
+  const resting = waitingOnSubagents(items, quiet);
+  restingByItems.set(items, { quiet, resting });
+  return resting;
+}
 
 /** The find bar of one session. `active` indexes findMatches; `token` changes when the view should scroll to it */
 export interface ConversationFind {
@@ -137,7 +158,7 @@ export interface ConversationFind {
 
 export interface SessionView {
   record: SessionRecord;
-  info: SessionInfo | null;
+  info: SessionDetails | null;
   transcript: Transcript;
   permissions: PendingPermission[];
   forms: AgentForm[];
@@ -687,7 +708,10 @@ function flushStreamEvents() {
     const applied = applyStreamEvents(s.sessions, s.subagents, s.subagentsByParent, s.backgroundNotices, events);
     toolSessions = applied.toolSessions;
     const patch: Partial<State> = {};
-    if (applied.sessions !== s.sessions) patch.sessions = applied.sessions;
+    if (applied.sessions !== s.sessions) {
+      patch.sessions = applied.sessions;
+      patch.records = s.records;
+    }
     if (applied.subagents !== s.subagents) patch.subagents = applied.subagents;
     if (applied.subagentsByParent !== s.subagentsByParent) patch.subagentsByParent = applied.subagentsByParent;
     if (applied.backgroundNotices !== s.backgroundNotices) patch.backgroundNotices = applied.backgroundNotices;
@@ -827,6 +851,7 @@ export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpane
 
 interface State extends PaneTabs {
   sessions: Record<string, SessionView>;
+  liveTurns: Record<string, LiveTurn>;
   /** Session metadata decoupled from high-frequency transcript updates (only changes when a session record is added, removed, or edited). */
   records: Record<string, SessionRecord>;
   /** Child subagents keyed by pane id (`subagent:<parentId>:<subagentId>`). */
@@ -1207,7 +1232,7 @@ const RUNNING: SessionStatus[] = ["idle", "working", "awaiting_permission", "sta
  * New info, reusing the old one's commands, config and modes where they did not change: the transcript and the
  * composer compare those by reference, so a fresh array of the same commands would re-render every turn
  */
-export function keepUnchanged(prev: SessionInfo | null | undefined, next: SessionInfo): SessionInfo {
+export function keepUnchanged(prev: SessionDetails | null | undefined, { live: _live, ...next }: SessionInfo): SessionDetails {
   if (!prev) return next;
   const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
   return {
@@ -1229,7 +1254,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
     if (sessions[e.session.id]?.sendingFirstPrompt) return sessions;
     return { ...sessions, [e.session.id]: { ...newView(e.session), historyLoaded: true } };
   }
-  if (e.type === "workflow") return sessions;
+  if (e.type === "workflow" || e.type === "live_turn") return sessions;
   const id = e.session_id;
   const v = sessions[id];
   if (!v) return sessions;
@@ -1307,11 +1332,6 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       if (e.message.startsWith("起動:")) return sessions;
       next.transcript = addNotice(v.transcript, e.message, e.level);
       break;
-    case "live_turn":
-      // Only the clock: the rest of the info, and the arrays the transcript compares by reference, stay as they are
-      if (!v.info) return sessions;
-      next.info = { ...v.info, live: e.live };
-      break;
     case "info": {
       next.info = keepUnchanged(v.info, e.info);
       const model = e.info.config.find((o) => o.category === "model")?.current;
@@ -1348,6 +1368,14 @@ function syncRecords(
   const records: Record<string, SessionRecord> = {};
   for (const id in nextSessions) records[id] = nextSessions[id].record;
   return records;
+}
+
+function updateLiveTurn(turns: State["liveTurns"], id: string, live: LiveTurn | null): State["liveTurns"] {
+  if (live === (turns[id] ?? null)) return turns;
+  const next = { ...turns };
+  if (live) next[id] = live;
+  else delete next[id];
+  return next;
 }
 
 /** Profiles whose remembered options came from the agent during this run of the app */
@@ -1388,10 +1416,18 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
   const set: typeof rawSet = (partial, replace) => {
     const patch = (state: State) => {
       const resolved = typeof partial === "function" ? partial(state) : partial;
-      if (!resolved || resolved === state || !("sessions" in resolved) || !resolved.sessions) return resolved;
+      // Stream patches carry the existing records because chunks only affect the session view.
+      if (!resolved || resolved === state || !resolved.sessions || resolved.records) return resolved;
       const records = syncRecords(state.sessions, resolved.sessions, state.records);
       if (records === state.records) return resolved;
-      return { ...resolved, records };
+      const currentTurns = resolved.liveTurns ?? state.liveTurns;
+      let liveTurns = currentTurns;
+      for (const id in currentTurns) {
+        if (resolved.sessions[id]?.info) continue;
+        if (liveTurns === currentTurns) liveTurns = { ...currentTurns };
+        delete liveTurns[id];
+      }
+      return { ...resolved, records, liveTurns };
     };
     return replace ? rawSet(patch as (s: State) => State, true) : rawSet(patch);
   };
@@ -1399,6 +1435,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
   return {
     sessions: {},
     records: {},
+    liveTurns: {},
     subagents: {},
     subagentsByParent: {},
     sidePanels: {},
@@ -1639,9 +1676,15 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           if (subReduced.subagents !== s.subagents) patch.subagents = subReduced.subagents;
           if (subReduced.subagentsByParent !== s.subagentsByParent) patch.subagentsByParent = subReduced.subagentsByParent;
           if (backgroundNotices !== s.backgroundNotices) patch.backgroundNotices = backgroundNotices;
+          if (e.type === "live_turn") {
+            if (sessions[e.session_id]?.info) patch.liveTurns = updateLiveTurn(s.liveTurns, e.session_id, e.live);
+            if (patch.sessions) patch.records = s.records;
+            return Object.keys(patch).length ? patch : s;
+          }
           if (e.type === "info") {
             const view = sessions[e.session_id];
             if (view) {
+              patch.liveTurns = updateLiveTurn(s.liveTurns, e.session_id, e.info.live);
               const infoCache = maybeUpdateInfoCache(s.infoCache, view.record.profile, e.info);
               if (infoCache) patch.infoCache = infoCache;
             }
@@ -3297,9 +3340,10 @@ async function readSession(id: string) {
       useStore.setState((st) => {
         const cur = st.sessions[id];
         if (!cur) return st;
-        const sessions = { ...st.sessions, [id]: { ...cur, info } };
+        const sessions = { ...st.sessions, [id]: { ...cur, info: keepUnchanged(cur.info, info) } };
+        const liveTurns = updateLiveTurn(st.liveTurns, id, info.live);
         const infoCache = maybeUpdateInfoCache(st.infoCache, cur.record.profile, info);
-        return infoCache ? { sessions, infoCache } : { sessions };
+        return { sessions, liveTurns, ...(infoCache ? { infoCache } : {}) };
       });
     }
   }

@@ -2,12 +2,11 @@ import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlu
 import { PLAIN_TEXT } from "@/lib/fields";
 import { canList } from "@/lib/agents";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { money, repoName, tokens } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { COMPARE_MAX, isListed, modeIds, useIsGitFolder, useStore } from "@/state/store";
+import { COMPARE_MAX, listedRecords, modeIds, useIsGitFolder, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "../icons";
 import { CommandLayer, ControlRow } from "./Composer";
 import { Transcript } from "./Transcript";
@@ -159,13 +158,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   const [startKind, setStartKind] = useState<"conversation" | "coding" | "parallel" | "continue">(draft?.chat ? "conversation" : "coding");
-  const sessionChoices = useStore(
-    useShallow((s) =>
-      Object.values(s.sessions)
-        .filter(isListed)
-        .map((view) => view.record),
-    ),
-  );
+  const sessionChoices = useStore((s) => listedRecords(s.records));
   // @-mentions search the repository the session will start in, and (for a conversation or coding session) the sessions
   // that can receive a message
   const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);

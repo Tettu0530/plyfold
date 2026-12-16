@@ -1,14 +1,14 @@
 import { ArrowUp, GitBranch, Play, Square } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useState } from "react";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { parsePatch, type PatchLine } from "@/lib/patch";
-import type { CandidateEvidence } from "@/lib/types";
+import type { CandidateEvidence, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useVirtualRange } from "@/lib/virtual";
-import { restoreTranscript, loadSession, useStore, type SessionView } from "@/state/store";
+import { restoreTranscript, loadSession, useStore } from "@/state/store";
 import type { TranscriptItem } from "@/state/transcript";
 import { ProfileOption, Spinner } from "../icons";
 import { CompareAction as Action } from "./CompareAction";
@@ -18,34 +18,34 @@ import { Markdown } from "./Markdown";
 const BUSY = new Set(["starting", "working", "awaiting_permission", "stalled"]);
 const NO_FINDINGS = /^(?:no findings|指摘なし|没有发现问题)[.!。！]?$/i;
 
-export function CompareReview({
+export const CompareReview = memo(function CompareReview({
   candidate,
   blocked,
   evidence,
   onEvidenceChanged,
 }: {
-  candidate: SessionView;
+  candidate: SessionRecord;
   blocked: boolean;
   evidence?: CandidateEvidence;
   onEvidenceChanged: () => void;
 }) {
   const t = useT();
-  const id = candidate.record.id;
+  const id = candidate.id;
   const profiles = useStore((s) => s.profiles);
-  const sessions = useStore((s) => s.sessions);
+  const records = useStore((s) => s.records);
   const reviews = useMemo(
     () =>
-      Object.values(sessions)
-        .filter((view) => view.record.chat && view.record.review && view.record.side_of === id)
+      Object.values(records)
+        .filter((record) => record.chat && record.review && record.side_of === id)
         .reverse(),
-    [sessions, id],
+    [records, id],
   );
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState("");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
-  const profile = profiles.find((p) => p.name === choice) ?? profiles.find((p) => p.name !== candidate.record.profile) ?? profiles[0];
-  const running = reviews.some((review) => BUSY.has(review.record.status));
+  const profile = profiles.find((p) => p.name === choice) ?? profiles.find((p) => p.name !== candidate.profile) ?? profiles[0];
+  const running = reviews.some((review) => BUSY.has(review.status));
   if (!inTauri) return null;
 
   const start = async () => {
@@ -100,12 +100,12 @@ export function CompareReview({
           )}
           {reviews.map((review) => (
             <ReviewResult
-              key={review.record.id}
+              key={review.id}
               review={review}
               candidate={candidate}
               blocked={blocked}
               revision={evidence?.revision}
-              reviewedRevision={evidence?.reviews[review.record.id]}
+              reviewedRevision={evidence?.reviews[review.id]}
               onEvidenceChanged={onEvidenceChanged}
             />
           ))}
@@ -113,7 +113,7 @@ export function CompareReview({
       )}
     </details>
   );
-}
+});
 
 function reviewSnapshot(items: TranscriptItem[]) {
   const prompt = items.find((item) => item.kind === "user");
@@ -144,23 +144,24 @@ function ReviewResult({
   reviewedRevision,
   onEvidenceChanged,
 }: {
-  review: SessionView;
-  candidate: SessionView;
+  review: SessionRecord;
+  candidate: SessionRecord;
   blocked: boolean;
   revision?: string | null;
   reviewedRevision?: string;
   onEvidenceChanged: () => void;
 }) {
   const t = useT();
-  const id = review.record.id;
-  const candidateId = candidate.record.id;
-  const running = BUSY.has(review.record.status);
+  const id = review.id;
+  const candidateId = candidate.id;
+  const running = BUSY.has(review.status);
   const [items, setItems] = useState<TranscriptItem[]>();
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const revisionKey = `plyfold.compare.revision.${id}`;
   const [revision, setRevision] = useState(() => readRevision(revisionKey));
-  const candidateHistoryReady = candidate.historyLoaded;
+  const candidateView = useStore((s) => (revision ? s.sessions[candidateId] : undefined));
+  const candidateHistoryReady = candidateView?.historyLoaded;
   useEffect(() => {
     if (running) return;
     let current = true;
@@ -175,7 +176,7 @@ function ReviewResult({
     return () => {
       current = false;
     };
-  }, [id, running, review.record.status, review.record.updated_at]);
+  }, [id, running, review.status, review.updated_at]);
   useEffect(() => {
     if (!revision || candidateHistoryReady) return;
     void loadSession(candidateId).catch((problem) => setError(String(problem)));
@@ -187,13 +188,13 @@ function ReviewResult({
   const end = (items ?? []).findLast((item) => item.kind === "stats");
   const complete = end?.stopReason === "end_turn" && !end.error && !!answer;
   const diff = useMemo(() => reviewSnapshot(items ?? []), [items]);
-  const working = candidate.transcript.inTurn || BUSY.has(candidate.record.status);
-  const state = revision && candidateHistoryReady ? revisionStatus(candidate.transcript.items, revision, working) : "compare.revisionWorking";
+  const working = candidateView?.transcript.inTurn || BUSY.has(candidate.status);
+  const state = revision && candidateView?.historyLoaded ? revisionStatus(candidateView.transcript.items, revision, working) : "compare.revisionWorking";
   const currentReview = !!candidateRevision && candidateRevision === reviewedRevision;
   const canRevise = complete && currentReview && !NO_FINDINGS.test(answer) && (!revision || state === "compare.revisionFailed");
 
   const revise = async () => {
-    if (blocked || sending || !canRevise || !candidate.record.worktree_path) return;
+    if (blocked || sending || !canRevise || !candidate.worktree_path) return;
     setSending(true);
     setError("");
     try {
@@ -229,16 +230,16 @@ function ReviewResult({
     }
   };
   return (
-    <section aria-label={t("compare.reviewFor", { profile: runName(review.record) })} className="flex min-w-0 flex-col gap-2 border-t pt-2">
+    <section aria-label={t("compare.reviewFor", { profile: runName(review) })} className="flex min-w-0 flex-col gap-2 border-t pt-2">
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-medium">{runName(review.record)}</span>
+        <span className="font-medium">{runName(review)}</span>
         {running && (
           <>
             <span role="status" className="flex items-center gap-1 text-muted-foreground">
               <Spinner className="size-3.5" />
-              {t(review.record.status === "stalled" ? "compare.summaryStalled" : "compare.reviewWorking")}
+              {t(review.status === "stalled" ? "compare.summaryStalled" : "compare.reviewWorking")}
             </span>
-            {review.record.status !== "starting" && (
+            {review.status !== "starting" && (
               <Action icon={<Square className="size-3.5" aria-hidden />} onClick={() => void api.cancel(id).catch((problem) => setError(String(problem)))}>
                 {t("compare.checksStop")}
               </Action>
@@ -273,13 +274,13 @@ function ReviewResult({
           {canRevise && (
             <Action
               icon={sending ? <Spinner className="size-3.5" /> : <ArrowUp className="size-3.5" aria-hidden />}
-              disabled={blocked || sending || !candidate.record.worktree_path}
+              disabled={blocked || sending || !candidate.worktree_path}
               onClick={() => void revise()}
             >
               {t("compare.revisionSend")}
             </Action>
           )}
-          {revision > 0 && candidate.record.worktree_path && (
+          {revision > 0 && candidate.worktree_path && (
             <Action icon={<GitBranch className="size-3.5" aria-hidden />} onClick={() => useStore.getState().openDiff(candidateId, "session")}>
               {t("compare.revisionDiff")}
             </Action>

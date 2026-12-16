@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { money, tokens } from "@/lib/format";
-import type { ApprovalMode, Category, ConfigOption, SessionInfo, SessionRecord, SlashCommand } from "@/lib/types";
+import type { ApprovalMode, Category, ConfigOption, SessionDetails, SessionRecord, SlashCommand } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isDangerMode, ModeIcon, modeLabel } from "../icons";
 import { Keys } from "../Keys";
@@ -21,22 +21,22 @@ import { mailboxPrompt, recipientMentions, sessionAddress, type SessionRecipient
 import { useT } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
 
-function option(info: SessionInfo | null, c: Category): ConfigOption | undefined {
+function option(info: SessionDetails | null, c: Category): ConfigOption | undefined {
   return info?.config.find((o) => o.category === c);
 }
 
-function currentMode(info: SessionInfo | null): string | null {
+function currentMode(info: SessionDetails | null): string | null {
   return option(info, "mode")?.current ?? info?.current_mode ?? null;
 }
 
-function modeChoices(info: SessionInfo | null): string[] {
+function modeChoices(info: SessionDetails | null): string[] {
   const o = option(info, "mode");
   if (o) return o.choices.map((c) => c.value);
   return info?.modes.map((m) => m.value) ?? [];
 }
 
 /** Context usage. Click to show the breakdown */
-function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: SessionInfo; pct: number; onCompact?: () => void; compactDisabled?: boolean }) {
+function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: SessionDetails; pct: number; onCompact?: () => void; compactDisabled?: boolean }) {
   const t = useT();
   const total = info.total;
   const rows: [string, string][] = [
@@ -123,7 +123,7 @@ export const ControlRow = memo(function ControlRow({
   onApprovalMode,
 }: {
   agent: string;
-  info: SessionInfo | null;
+  info: SessionDetails | null;
   onSet: (c: Category, v: string) => void;
   /** Text shown while the config options are not known yet */
   empty?: string;
@@ -498,7 +498,7 @@ export function Composer({
 }: {
   scope: string;
   agent: string;
-  info: SessionInfo | null;
+  info: SessionDetails | null;
   disabled: boolean;
   /** Mid-turn (sending queues the message; with empty text the send button becomes stop) */
   busy?: boolean;

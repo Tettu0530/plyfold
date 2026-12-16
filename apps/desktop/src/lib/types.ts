@@ -100,6 +100,8 @@ export interface SessionInfo {
   commands?: SlashCommand[];
 }
 
+export type SessionDetails = Omit<SessionInfo, "live">;
+
 export interface SlashCommand {
   name: string;
   description: string;

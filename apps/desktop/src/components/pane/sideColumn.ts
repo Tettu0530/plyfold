@@ -17,7 +17,16 @@ function read(key: string): number | null {
 /** [width, set it (drag), back to the automatic width] */
 export function useSideColumnWidth(pane: React.RefObject<HTMLElement | null>, key: string): [number, (w: number) => void, () => void] {
   const [paneWidth, setPaneWidth] = useState(850);
-  const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pendingSave = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void }>(undefined);
+  useLayoutEffect(
+    () => () => {
+      const pending = pendingSave.current;
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      pending.save();
+    },
+    [key],
+  );
   const [stored, setStored] = useState<number | null>(() => read(key));
   useLayoutEffect(() => {
     const el = pane.current;
@@ -36,16 +45,20 @@ export function useSideColumnWidth(pane: React.RefObject<HTMLElement | null>, ke
     const next = Math.round(Math.min(Math.max(w, SIDE_MIN), max));
     setStored(next);
     // A drag reports many widths; write only the last one, once it settles
-    clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
+    clearTimeout(pendingSave.current?.timer);
+    const save = () => {
+      pendingSave.current = undefined;
       try {
         localStorage.setItem(key, String(next));
       } catch {
         // Not remembered, still applied
       }
-    }, 200);
+    };
+    pendingSave.current = { timer: setTimeout(save, 200), save };
   };
   const reset = () => {
+    clearTimeout(pendingSave.current?.timer);
+    pendingSave.current = undefined;
     setStored(null);
     try {
       localStorage.removeItem(key);

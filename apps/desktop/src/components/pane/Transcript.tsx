@@ -30,7 +30,7 @@ import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
 import { useReducedMotion } from "@/lib/reducedMotion";
 import { sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
-import type { SessionInfo, SlashCommand, TurnStats } from "@/lib/types";
+import type { SessionDetails, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentName, StatusIcon, statusLabelKey } from "../icons";
@@ -166,6 +166,23 @@ function LiveElapsed({ startedAt, elapsedMs, title }: { startedAt: number; elaps
     </Stat>
   );
 }
+
+const LiveTurnStats = memo(function LiveTurnStats({ sessionId, writing }: { sessionId: string; writing: boolean }) {
+  const live = useStore((s) => s.liveTurns[sessionId]);
+  if (!live) return null;
+  return (
+    <TurnStatsRow
+      startedAt={live.started_at_ms}
+      stats={{
+        usage: null,
+        elapsed_ms: live.elapsed_ms,
+        ttft_ms: live.ttft_ms,
+        tokens_per_sec: writing ? live.est_tokens_per_sec : null,
+        estimated: true,
+      }}
+    />
+  );
+});
 
 export function TurnStatsRow({
   stats,
@@ -1070,10 +1087,11 @@ export function Transcript({
   commands = NO_COMMANDS,
   base,
   sessionId,
+  liveSessionId = sessionId,
   quiet = false,
 }: {
   items: TranscriptItem[];
-  info: SessionInfo | null;
+  info: SessionDetails | null;
   streaming: boolean;
   /** The agent is starting (or a stopped session is reopening): shows "Starting" in place of the working line */
   startup?: "starting" | "reopening";
@@ -1095,6 +1113,8 @@ export function Transcript({
   base?: string;
   /** When set, ⌘F for this session shows the find bar and scrolls to its match. The side chat leaves it unset */
   sessionId?: string;
+  /** Session for the live timing row when find is unavailable */
+  liveSessionId?: string;
   /** The main agent's message has ended and nothing has come since (see SessionView.quiet) */
   quiet?: boolean;
 }) {
@@ -1350,22 +1370,8 @@ export function Transcript({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Working label={tr(work)} resting={work === "message.waitingSubagents"} />
             {/* Resting: the main agent is not generating, so its speed and time would only describe the subagents */}
-            {!startup && work !== "message.waitingSubagents" && info?.live && (
-              <TurnStatsRow
-                startedAt={info?.live?.started_at_ms}
-                stats={
-                  info?.live
-                    ? {
-                        usage: null,
-                        elapsed_ms: info.live.elapsed_ms,
-                        ttft_ms: info.live.ttft_ms,
-                        // The speed means something only while text is coming in
-                        tokens_per_sec: work === "message.writing" ? info.live.est_tokens_per_sec : null,
-                        estimated: true,
-                      }
-                    : null
-                }
-              />
+            {!startup && work !== "message.waitingSubagents" && info && liveSessionId && (
+              <LiveTurnStats sessionId={liveSessionId} writing={work === "message.writing"} />
             )}
           </div>
         )}

@@ -1,6 +1,5 @@
 import { X } from "lucide-react";
-import { lazy, Suspense, useRef } from "react";
-import { useShallow } from "zustand/react/shallow";
+import { lazy, Suspense, useMemo, useRef } from "react";
 
 import { useT } from "@/i18n";
 import type { Category } from "@/lib/types";
@@ -13,7 +12,8 @@ import {
   isFiles,
   isDiff,
   isGit,
-  isListed,
+  isListedRecord,
+  listedRecords,
   isPreview,
   isSubagent,
   panelModeOf,
@@ -174,15 +174,9 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const cached = useStore((s) => (view ? s.infoCache[view.record.profile] : undefined));
   const firstPermSubagentId = view?.permissions[0]?.subagentId ?? null;
   const firstPermSubagent = useStore((s) => (firstPermSubagentId ? s.subagents[subagentPaneOf(id, firstPermSubagentId)] : undefined));
-  const recipients = useStore(
-    useShallow((s) => {
-      const source = s.sessions[id];
-      if (!source || !isListed(source)) return [];
-      return Object.values(s.sessions)
-        .filter((peer) => peer.record.id !== id && isListed(peer))
-        .map((peer) => peer.record);
-    }),
-  );
+  const listed = useStore((s) => listedRecords(s.records));
+  const canSendToSession = !!view && isListedRecord(view.record);
+  const recipients = useMemo(() => (canSendToSession ? listed.filter((peer) => peer.id !== id) : []), [canSendToSession, id, listed]);
   const paneRef = useRef<HTMLElement>(null);
 
   if (!view) return null;

@@ -1649,12 +1649,4 @@ describe("live turn and info events", () => {
     const changed = keepUnchanged(prev, base([{ name: "other", description: "", hint: null }]));
     expect(changed.commands).not.toBe(prev.commands);
   });
-
-  it("changes only the clock on a live_turn event", () => {
-    const view = { ...reduceEvent({}, { type: "session_created", session: { ...record, id: "lt" } }).lt, info: base([]) };
-    const live = { started_at_ms: 1, elapsed_ms: 500, ttft_ms: 100, streamed_chars: 40, est_tokens_per_sec: 20 };
-    const out = reduceEvent({ lt: view }, { type: "live_turn", session_id: "lt", live }).lt;
-    expect(out.info?.live).toEqual(live);
-    expect(out.info?.commands).toBe(view.info.commands);
-  });
 });

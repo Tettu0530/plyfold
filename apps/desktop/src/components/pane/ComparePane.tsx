@@ -11,7 +11,7 @@ import { money, seconds, tokens } from "@/lib/format";
 import type { CandidateEvidence, VerifyResult, ComparisonRecord, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { verdictChoice } from "@/lib/verdict";
-import { COMPARISON_HISTORY_PANE, compareGroupOf, isAsking, isListed, loadSession, useStore, type SessionView } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, compareGroupOf, isAsking, listedRecords, loadSession, useStore, type SessionView } from "@/state/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon, statusLabelKey } from "../icons";
 import { settled } from "@/lib/checks";
@@ -84,13 +84,16 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
   const historyOnly = id === COMPARISON_HISTORY_PANE;
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane } = useStore.getState();
-  const members = useStore(
-    useShallow((s) =>
-      Object.values(s.sessions)
-        .filter((v) => isListed(v) && v.record.run_group === group)
-        .sort((a, b) => a.record.created_at - b.record.created_at),
-    ),
+  const listed = useStore((s) => listedRecords(s.records));
+  const memberIds = useMemo(
+    () =>
+      listed
+        .filter((record) => record.run_group === group)
+        .sort((a, b) => a.created_at - b.created_at)
+        .map((record) => record.id),
+    [group, listed],
   );
+  const members = useStore(useShallow((s) => memberIds.flatMap((id) => (s.sessions[id] ? [s.sessions[id]] : []))));
   // The verdict on this comparison, if one was asked for: which run it names to take
   const verdictId = useStore((s) => s.verdicts[group]);
   const verdictView = useStore((s) => (verdictId ? s.sessions[verdictId] : undefined));
@@ -513,7 +516,7 @@ function Row({
             </Action>
           ))}
       </div>
-      <CompareReview candidate={v} evidence={evidence} onEvidenceChanged={refreshEvidence} blocked={mergeBlocked || busy || !!merged || !r.worktree_path} />
+      <CompareReview candidate={r} evidence={evidence} onEvidenceChanged={refreshEvidence} blocked={mergeBlocked || busy || !!merged || !r.worktree_path} />
     </div>
   );
 }
