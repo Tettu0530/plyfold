@@ -680,17 +680,17 @@ mod tests {
             "schema": 1, "id": "openkodo", "name": "OpenKodo",
             "providers": [{
                 "id": "openkodo", "name": "OpenKodo", "icon": "icon.svg",
-                "key": { "prefix": "ok_live_", "url": "https://openkodo.ai/dashboard" },
-                "endpoints": { "anthropic": "https://api.openkodo.ai", "openai": "https://api.openkodo.ai/v1" },
-                "models": { "url": "https://api.openkodo.ai/v1/models", "list": "/data", "id": "/id", "efforts": "/reasoning_efforts" },
-                "usage": { "url": "https://api.openkodo.ai/api/plugin/usage", "plan": "/plan", "windows": [
+                "key": { "prefix": "ok_live_", "url": "https://openkodo.dev/dashboard" },
+                "endpoints": { "anthropic": "https://api.openkodo.dev", "openai": "https://api.openkodo.dev/v1" },
+                "models": { "url": "https://api.openkodo.dev/v1/models", "list": "/data", "id": "/id", "efforts": "/reasoning_efforts" },
+                "usage": { "url": "https://api.openkodo.dev/api/plugin/usage", "plan": "/plan", "windows": [
                     { "minutes": 300, "used_percent": "/window_5h_used_pct", "resets_at": "/resets_5h_at" }
                 ] }
             }]
         });
         let p = load(&plugin(&root, "openkodo", manifest, &[("icon.svg", "<svg/>")]), Scope::User, None, &Approvals::default());
         assert_eq!(p.state, PluginState::Loaded);
-        assert_eq!(p.providers[0].endpoints["anthropic"], "https://api.openkodo.ai");
+        assert_eq!(p.providers[0].endpoints["anthropic"], "https://api.openkodo.dev");
     }
 
     #[test]

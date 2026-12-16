@@ -1325,7 +1325,7 @@ mod tests {
 
     #[test]
     fn keeps_the_provider_only_for_a_custom_endpoint() {
-        let mut f = form("claude", AuthKind::Custom, Some("https://api.openkodo.ai"));
+        let mut f = form("claude", AuthKind::Custom, Some("https://api.openkodo.dev"));
         f.provider = Some("openkodo".into());
         let def = to_def(&f, None).unwrap();
         assert_eq!(def.provider.as_deref(), Some("openkodo"));
