@@ -1,3 +1,4 @@
+import { isStopped } from "@/lib/types";
 // A session another session's agent started with the delegate tool, shown in the starting session's side panel the way
 // a subagent is: its transcript, its state and a Stop control. Unlike a subagent it is a full Plyfold session, so it
 // has a composer for follow-ups too, and can be opened in a tab of its own
@@ -105,7 +106,7 @@ export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: st
         disabled={record.status === "starting"}
         busy={view.transcript.inTurn}
         placeholder={
-          record.status === "closed" || record.status === "error"
+          isStopped(record.status)
             ? t("pane.placeholderRestart")
             : view.permissions.length
               ? t("pane.placeholderPermission")

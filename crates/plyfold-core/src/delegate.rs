@@ -242,12 +242,14 @@ pub(crate) async fn turn_end(engine: &Engine, events: &mut tokio::sync::broadcas
     loop {
         match events.recv().await {
             Ok(EngineEvent::TurnEnded { session_id, stop_reason, error, .. }) if session_id == id => return TurnEnd::Ended { stop_reason, error },
-            Ok(EngineEvent::Status { session_id, status: SessionStatus::Closed | SessionStatus::Error }) if session_id == id => return TurnEnd::Gone,
+            Ok(EngineEvent::Status { session_id, status: SessionStatus::Closed | SessionStatus::Error | SessionStatus::Suspended }) if session_id == id => {
+                return TurnEnd::Gone;
+            }
             Ok(_) => {}
             // Events were missed, maybe the turn's end among them: the session's status tells
             Err(RecvError::Lagged(_)) => match engine.store().get_session(id).map(|r| r.status) {
                 Ok(SessionStatus::Idle) => return TurnEnd::Ended { stop_reason: None, error: None },
-                Ok(SessionStatus::Closed | SessionStatus::Error) | Err(_) => return TurnEnd::Gone,
+                Ok(SessionStatus::Closed | SessionStatus::Error | SessionStatus::Suspended) | Err(_) => return TurnEnd::Gone,
                 Ok(_) => {}
             },
             Err(RecvError::Closed) => return TurnEnd::Gone,

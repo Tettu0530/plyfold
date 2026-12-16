@@ -150,6 +150,8 @@ export const STATUS: Record<SessionStatus, StatusMeta> = {
   error: statusMeta("status.error", { Icon: CircleX, color: "text-error" }),
   idle: statusMeta("status.idle", { Icon: Circle, color: "text-muted-foreground" }),
   closed: statusMeta("status.closed", { Icon: PowerOff, color: "text-muted-foreground" }),
+  // Suspended to free memory: to the person it is simply idle
+  suspended: statusMeta("status.idle", { Icon: Circle, color: "text-muted-foreground" }),
 };
 
 /**

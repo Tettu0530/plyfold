@@ -83,6 +83,9 @@ pub enum SessionStatus {
     Error,
     /// The agent was stopped (the record remains)
     Closed,
+    /// Left idle long enough that Plyfold stopped its agent to free memory. Shown as idle; the next prompt
+    /// reopens it (session/load) first
+    Suspended,
 }
 
 impl SessionStatus {
@@ -95,6 +98,7 @@ impl SessionStatus {
             Self::Stalled => "stalled",
             Self::Error => "error",
             Self::Closed => "closed",
+            Self::Suspended => "suspended",
         }
     }
 
@@ -106,6 +110,7 @@ impl SessionStatus {
             "awaiting_permission" => Self::AwaitingPermission,
             "stalled" => Self::Stalled,
             "error" => Self::Error,
+            "suspended" => Self::Suspended,
             _ => Self::Closed,
         }
     }

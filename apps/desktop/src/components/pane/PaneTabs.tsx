@@ -236,7 +236,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
                     className="size-3"
                   />
                 )}
-              {record && record.status !== "idle" && record.status !== "closed" && (
+              {record && record.status !== "idle" && record.status !== "suspended" && record.status !== "closed" && (
                 <StatusIcon status={record.status} chat={record.chat} asking={asking} resting={resting} />
               )}
               <span className="truncate">{title}</span>

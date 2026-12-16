@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Suspend idle sessions to free memory (Settings → Sessions, 15 minutes by default; off, 5, 15, 30 or 60). A session that has done nothing for that long has its agent stopped and looks idle as before; the next message reopens it with its conversation (session/load). Sessions in a turn, waiting on a question, running background tasks or subagents, with delegated sessions or a Superweave still working, and agents that cannot reload a conversation are left alone.
+
 ### Changed
 
 - An agent that npx has already installed (an exact `npx -y package@version`) starts directly with node, so npx no longer stays alive beside every session (about 10 MB each). A version npx has not fetched yet still goes through npx.

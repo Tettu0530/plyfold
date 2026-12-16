@@ -98,6 +98,8 @@ struct AppSettings {
     max_parallel_checks: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
     resume_after_limit: bool,
+    /// Stop the agent of a session idle this many minutes to free memory (0: never); the next prompt reopens it
+    suspend_after_minutes: u32,
     /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
     panel_mode: String,
 }
@@ -129,9 +131,15 @@ impl Default for AppSettings {
             max_parallel: 2,
             max_parallel_checks: 2,
             resume_after_limit: true,
+            suspend_after_minutes: 15,
             panel_mode: "hybrid".into(),
         }
     }
+}
+
+/// How long a session may sit idle before its agent is stopped (None: never)
+fn suspend_after(settings: &AppSettings) -> Option<Duration> {
+    (settings.suspend_after_minutes > 0).then(|| Duration::from_secs(u64::from(settings.suspend_after_minutes) * 60))
 }
 
 fn load_settings(path: &std::path::Path) -> AppSettings {
@@ -261,6 +269,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
         || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
         || !(1..=8).contains(&settings.max_parallel)
         || !(1..=8).contains(&settings.max_parallel_checks)
+        || settings.suspend_after_minutes > 24 * 60
     {
         return Err(plyfold_i18n::tr!(
             "設定の値が正しくありません",
@@ -293,6 +302,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
     std::fs::rename(tmp, path).map_err(err)?;
     state.engine.set_stall_after(Duration::from_secs(settings.stall_seconds));
     state.engine.set_resume_after_limit(settings.resume_after_limit);
+    state.engine.set_suspend_after(suspend_after(&settings));
     *state.settings.write().unwrap() = settings;
     Ok(())
 }
@@ -1718,6 +1728,8 @@ pub fn run() {
                 shared: shared_config.clone(),
             }));
             engine.set_resume_after_limit(settings.resume_after_limit);
+            engine.set_suspend_after(suspend_after(&settings));
+            tauri::async_runtime::spawn(engine.clone().suspend_idle_sessions());
             engine.enable_forms();
             engine.enable_background_tasks();
             engine.enable_subagents();

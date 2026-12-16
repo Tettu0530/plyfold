@@ -535,6 +535,27 @@ describe("saved effort", () => {
     expect(updated.s1.record.effort).toBe("medium");
   });
 
+  it("reopens a suspended session before sending to it", async () => {
+    const suspended = { ...record, status: "suspended" as const };
+    useStore.setState({ sessions: reduceEvent({}, { type: "session_created", session: suspended }) });
+    const order: string[] = [];
+    const reopen = vi.spyOn(api, "reopenSession").mockImplementation(async () => {
+      order.push("reopen");
+    });
+    const sessionInfo = vi.spyOn(api, "sessionInfo").mockResolvedValue(info(0));
+    const prompt = vi.spyOn(api, "prompt").mockImplementation(async () => {
+      order.push("prompt");
+    });
+    try {
+      await useStore.getState().sendPrompt("s1", "hello");
+      expect(order).toEqual(["reopen", "prompt"]);
+    } finally {
+      reopen.mockRestore();
+      sessionInfo.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+
   it("persists model and effort while stopped and restores them on reopen", async () => {
     const saved = useStore.getState().effort;
     const closed = { ...record, status: "closed" as const, model: "sonnet", effort: "medium" };

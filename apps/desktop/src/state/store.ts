@@ -1,3 +1,4 @@
+import { isStopped } from "@/lib/types";
 // UI state. Engine events are received here and turned into a per-session view model
 
 import { useEffect } from "react";
@@ -527,7 +528,7 @@ function reduceSubagentEvent(
       return { subagents: changed ? next : subagents, subagentsByParent };
     }
     case "status": {
-      if (e.status !== "closed" && e.status !== "error") return { subagents, subagentsByParent };
+      if (!isStopped(e.status)) return { subagents, subagentsByParent };
       const ids = subagentsByParent[e.session_id];
       if (!ids?.length) return { subagents, subagentsByParent };
       let changed = false;
@@ -1283,7 +1284,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       next.record = { ...v.record, status: e.status, updated_at: Date.now() };
       // A turn starts or ends: whether its message has ended starts over
       if (inTurnStatus(e.status) !== inTurnStatus(v.record.status)) next.quiet = false;
-      if (e.status === "closed" || e.status === "error") {
+      if (isStopped(e.status)) {
         next.permissions = [];
         next.forms = [];
         next.transcript = interruptSubagentCalls(cancelPendingQuestions(v.transcript), Date.now());
@@ -1641,7 +1642,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       // (with two, every event arrives twice and message text gets doubled)
       const prev = engineListener.current;
       const next = onEngineEvent((e) => {
-        if (e.type === "turn_ended" || (e.type === "status" && (e.status === "closed" || e.status === "error"))) deferredSteering.delete(e.session_id);
+        if (e.type === "turn_ended" || (e.type === "status" && isStopped(e.status))) deferredSteering.delete(e.session_id);
         // When a turn ends, send queued instructions (not after a cancel or error; they stay queued)
         // (a stop chosen by "send now" is the exception: the message that asked for it goes out)
         if (e.type === "turn_ended" && !e.error && !e.limited && (e.stop_reason !== "cancelled" || get().queues[e.session_id]?.[0]?.now))
@@ -2759,7 +2760,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     sendPrompt: async (id, text, attachments = []) => {
       const status = get().sessions[id]?.record.status;
       // A stopped session shows the prompt and "Reopening" until it is running again
-      const reopening = status === "closed" || status === "error";
+      const reopening = isStopped(status);
       const previews = attachments.map((a) => a.preview);
       const at = Date.now();
       const showPrompt = () =>
@@ -3248,7 +3249,7 @@ export async function restoreTranscript(id: string): Promise<Restored> {
   const { events, upto } = await api.sessionHistory(id);
   const restored = { ...fromHistoryWithSubagents(events), commands: commandsFromHistory(events) };
   const status = useStore.getState().sessions[id]?.record.status;
-  if (upto > 0 && (status === "closed" || status === "error")) {
+  if (upto > 0 && isStopped(status)) {
     void api.saveTranscriptPages(id, TRANSCRIPT_FORMAT, upto, toPages(restored)).catch(() => {});
   }
   return restored;

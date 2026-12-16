@@ -547,6 +547,9 @@ pub enum EngineEvent {
 }
 
 /// How long a session stays in the trash before it is deleted at the next start
+/// How often idle sessions are checked for suspension
+const SUSPEND_SWEEP: Duration = Duration::from_secs(30);
+
 const TRASH_KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 pub struct EngineOptions {
@@ -659,6 +662,9 @@ struct Live {
     /// A turn the agent started on its own (Claude Code, woken by a background task or an event), by the async task
     /// that stands for it. While it runs the session works like in a prompted turn
     autonomous_turn: Mutex<Option<String>>,
+    /// Background tasks of the main agent (async tasks other than turns) that have not ended. Stopping the agent
+    /// would end them, so the session is not suspended while any run
+    tasks: Mutex<HashSet<String>>,
     /// The kind and tool name each tool call was announced with, by toolCallId. Some agents (Claude Code) leave
     /// both out of the permission request that follows, and the approval policies need them
     tool_calls: Mutex<HashMap<String, Announced>>,
@@ -744,6 +750,8 @@ struct Inner {
     checkouts: Mutex<HashSet<PathBuf>>,
     tx: broadcast::Sender<EngineEvent>,
     stall_after_ms: AtomicU64,
+    /// Stop the agent of a session left idle this long (0: never); its next prompt reopens it
+    suspend_after_ms: AtomicU64,
     perm_seq: AtomicU64,
     form_support: AtomicBool,
     background_task_support: AtomicBool,
@@ -947,6 +955,7 @@ impl Engine {
                 checkouts: Mutex::new(HashSet::new()),
                 tx: broadcast::channel(4096).0,
                 stall_after_ms: AtomicU64::new(opts.stall_after.as_millis() as u64),
+                suspend_after_ms: AtomicU64::new(0),
                 perm_seq: AtomicU64::new(0),
                 form_support: AtomicBool::new(false),
                 background_task_support: AtomicBool::new(false),
@@ -1970,6 +1979,7 @@ impl Engine {
                 pending_restore: Mutex::new((None, None)),
                 turn_text: Mutex::new(String::new()),
                 autonomous_turn: Mutex::new(None),
+                tasks: Mutex::new(HashSet::new()),
                 tool_calls: Mutex::new(HashMap::new()),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
                 mailbox_token: Mutex::new(None),
@@ -2209,6 +2219,7 @@ impl Engine {
         let starting = self.reserve_turn_start(id)?;
         // A new prompt replaces one waiting for a limit to lift
         self.drop_resume(id);
+        self.wake(id).await?;
         self.start_checked_turn(id, text, attachments, Vec::new(), starting, false).await
     }
 
@@ -3275,12 +3286,104 @@ impl Engine {
         self.drop_resume(id);
         let live = self.inner.live.lock().unwrap().remove(id);
         if let Some(live) = live {
-            live.closing.store(true, Ordering::SeqCst);
-            live.watchdog_changed.notify_one();
-            release_mailbox(&self.inner, id, &live);
-            live.client.shutdown().await;
+            stop_agent(&self.inner, id, &live).await;
         }
         self.inner.set_status(id, SessionStatus::Closed);
+        Ok(())
+    }
+
+    /// Suspend sessions left idle this long, freeing their agents (None: never). See suspend_idle_sessions
+    pub fn set_suspend_after(&self, after: Option<Duration>) {
+        self.inner.suspend_after_ms.store(after.map_or(0, |d| d.as_millis() as u64), Ordering::SeqCst);
+    }
+
+    /// Every half minute, stop the agent of each session idle for longer than set_suspend_after allows. The
+    /// session shows as idle (Suspended) and its next prompt reopens it with session/load. Runs until the runtime ends
+    pub async fn suspend_idle_sessions(self) {
+        loop {
+            tokio::time::sleep(SUSPEND_SWEEP).await;
+            self.suspend_idle_now();
+        }
+    }
+
+    /// One sweep of suspend_idle_sessions; returns the sessions it began to suspend
+    pub fn suspend_idle_now(&self) -> Vec<String> {
+        let after = Duration::from_millis(self.inner.suspend_after_ms.load(Ordering::SeqCst));
+        if after.is_zero() {
+            return Vec::new();
+        }
+        let live: Vec<(String, Arc<Live>)> = self.inner.live.lock().unwrap().iter().map(|(id, l)| (id.clone(), l.clone())).collect();
+        let mut out = Vec::new();
+        for (id, live) in live {
+            if self.suspendable(&id, &live, after) {
+                let engine = self.clone();
+                out.push(id.clone());
+                tokio::spawn(async move { engine.suspend(&id, &live).await });
+            }
+        }
+        out
+    }
+
+    /// Nothing would be lost by stopping the agent now: no turn, question or background work, and session/load
+    /// can bring the conversation back
+    fn suspendable(&self, id: &str, live: &Live, after: Duration) -> bool {
+        let inner = &self.inner;
+        if live.in_turn.load(Ordering::SeqCst) || live.closing.load(Ordering::SeqCst) || live.stalled.load(Ordering::SeqCst) {
+            return false;
+        }
+        if live.last_activity.lock().unwrap().elapsed() < after || !live.client.supports_load_session() {
+            return false;
+        }
+        if !live.permissions.lock().unwrap().is_empty() || !live.forms.lock().unwrap().is_empty() || !live.tasks.lock().unwrap().is_empty() {
+            return false;
+        }
+        let subagent_busy = |e: &SubagentEntry| {
+            !e.active_tasks.is_empty() || matches!(e.info.state, SubagentState::Running | SubagentState::Waiting | SubagentState::RequiresAction)
+        };
+        if live.subagents.lock().unwrap().values().any(subagent_busy) {
+            return false;
+        }
+        if inner.resumes.lock().unwrap().contains_key(id) || inner.starting_turns.lock().unwrap().contains(id) {
+            return false;
+        }
+        let Ok(rec) = inner.store.get_session(id) else { return false };
+        if rec.status != SessionStatus::Idle || rec.acp_session_id.is_none() {
+            return false;
+        }
+        // Sessions it delegated to and Superweave runs it started report back to it
+        let Ok(sessions) = inner.store.list_sessions() else { return false };
+        let child_busy = sessions.iter().any(|s| {
+            s.delegate_of.as_deref() == Some(id)
+                && !matches!(s.status, SessionStatus::Idle | SessionStatus::Closed | SessionStatus::Error | SessionStatus::Suspended)
+        });
+        let workflow_busy = inner
+            .store
+            .workflows_of(id)
+            .map(|w| w.iter().any(|w| matches!(w.status, plyfold_store::WorkflowStatus::Pending | plyfold_store::WorkflowStatus::Running)))
+            .unwrap_or(true);
+        !child_busy && !workflow_busy
+    }
+
+    /// Stop the agent of an idle session, leaving it Suspended. Nothing starts on it meanwhile
+    async fn suspend(&self, id: &str, live: &Arc<Live>) {
+        let Ok(_turn) = self.reserve_turn_start(id) else { return };
+        {
+            let mut map = self.inner.live.lock().unwrap();
+            // Still the same agent, and still not in a turn
+            if !map.get(id).is_some_and(|current| Arc::ptr_eq(current, live)) || live.in_turn.load(Ordering::SeqCst) {
+                return;
+            }
+            map.remove(id);
+        }
+        stop_agent(&self.inner, id, live).await;
+        self.inner.set_status(id, SessionStatus::Suspended);
+    }
+
+    /// Reopen a suspended session before something needs its agent
+    async fn wake(&self, id: &str) -> Result<(), CoreError> {
+        if !self.is_running(id) && self.inner.store.get_session(id)?.status == SessionStatus::Suspended {
+            self.reopen_session(id).await?;
+        }
         Ok(())
     }
 
@@ -4492,6 +4595,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 let update_kind = update["sessionUpdate"].as_str();
                 if !live.replaying.load(Ordering::SeqCst) {
                     autonomous_turn(inner, id, live, update);
+                    track_task(live, update);
                 }
                 let subagent_snapshot = if let Some(SessionUpdate::SubagentUpdate(sub)) = typed.as_deref() {
                     let raw_child_id = sub.session_id.0.as_ref();
@@ -5250,6 +5354,26 @@ fn copy_conversation(from: &Path, to: &Path, acp_session_id: &str) -> std::io::R
     Ok(found.len())
 }
 
+/// Keep the main agent's background tasks (async tasks other than turns) that are still running
+fn track_task(live: &Live, update: &Value) {
+    let Some(task) = update["asyncTaskId"].as_str().filter(|t| !t.is_empty()) else { return };
+    let running = match update["sessionUpdate"].as_str() {
+        Some("async_task_spawned") => update["taskType"] != "turn",
+        Some("async_task_state_update") => match update["state"].as_str() {
+            Some("completed" | "failed" | "stopped") => false,
+            Some("running" | "paused") => live.autonomous_turn.lock().unwrap().as_deref() != Some(task),
+            _ => return,
+        },
+        _ => return,
+    };
+    let mut tasks = live.tasks.lock().unwrap();
+    if running {
+        tasks.insert(task.to_string());
+    } else {
+        tasks.remove(task);
+    }
+}
+
 /// A turn the agent starts without a prompt arrives as an async task of type "turn" (claude-agent-acp's autonomous
 /// turns), and its end as that task's terminal state. Treat it as a turn: working with the turn clock running, then a
 /// turn end, so the window shows what is going on and queued messages wait for it
@@ -5301,6 +5425,14 @@ fn autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live, update: &Value) {
 
 /// The agent has stopped: its mailbox token is no use any more. Only this agent's token goes, so a newer agent of the
 /// same session (reopened meanwhile) keeps its own
+/// End a session's agent that has been taken out of the live map
+async fn stop_agent(inner: &Inner, id: &str, live: &Live) {
+    live.closing.store(true, Ordering::SeqCst);
+    live.watchdog_changed.notify_one();
+    release_mailbox(inner, id, live);
+    live.client.shutdown().await;
+}
+
 fn release_mailbox(inner: &Inner, id: &str, live: &Live) {
     let Some(token) = live.mailbox_token.lock().unwrap().take() else { return };
     if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {

@@ -245,7 +245,7 @@ const SessionRow = memo(function SessionRow({
   const asking = useStore((s) => isAsking(s.sessions[r.id]));
   const resting = useStore((s) => isResting(s.sessions[r.id]));
   const st = resting && r.status === "working" ? { ...STATUS.working, color: "text-muted-foreground" } : STATUS[r.status];
-  const quiet = r.status === "idle" || r.status === "closed" || r.status === "starting";
+  const quiet = r.status === "idle" || r.status === "suspended" || r.status === "closed" || r.status === "starting";
   const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
   return (
     <>

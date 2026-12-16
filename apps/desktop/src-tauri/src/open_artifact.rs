@@ -484,7 +484,8 @@ fn hello_params() -> Value {
 
 fn harness_status(status: Status) -> Option<&'static str> {
     match status {
-        Status::Idle => Some("idle"),
+        // A suspended session wakes when it is prompted
+        Status::Idle | Status::Suspended => Some("idle"),
         Status::Starting | Status::Working | Status::AwaitingPermission | Status::Stalled => Some("running"),
         Status::Closed | Status::Error => None,
     }

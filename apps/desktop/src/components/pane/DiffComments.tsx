@@ -80,7 +80,7 @@ export function DiffComments({
         !candidate?.record.worktree_path ||
         candidate.record.trashed_at ||
         candidate.transcript.inTurn ||
-        !["idle", "closed", "error"].includes(candidate.record.status)
+        !["idle", "suspended", "closed", "error"].includes(candidate.record.status)
       ) {
         setError(t("compare.reviewCandidateBusy"));
         return;

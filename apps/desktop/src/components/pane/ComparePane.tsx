@@ -423,7 +423,12 @@ function Row({
         <span className="min-w-0 truncate font-medium" title={title}>
           {t("compare.summaryCandidate", { number, profile })}
         </span>
-        <span className={cn("flex shrink-0 items-center gap-1 text-xs", r.status === "idle" || r.status === "closed" ? "text-muted-foreground" : st.color)}>
+        <span
+          className={cn(
+            "flex shrink-0 items-center gap-1 text-xs",
+            r.status === "idle" || r.status === "suspended" || r.status === "closed" ? "text-muted-foreground" : st.color,
+          )}
+        >
           <StatusIcon status={r.status} chat={r.chat} asking={asking} className="size-3" />
           {t(statusLabelKey(r.status, r.chat, asking))}
         </span>

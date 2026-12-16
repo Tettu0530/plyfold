@@ -1,3 +1,4 @@
+import { isStopped } from "@/lib/types";
 // Unified right-hand companion subpanel inside a session pane:
 // consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
 
@@ -103,7 +104,7 @@ function SidePanelContent({
   const childCount = subagentSummary.count + delegatedIds.length;
   // The only child, when there is just one: a subagent's id, or a delegated session's tab id
   const onlyChild = childCount !== 1 ? null : (subagentSummary.firstId ?? delegatedPaneId(delegatedIds[0]));
-  const alive = r.status !== "closed" && r.status !== "error";
+  const alive = !isStopped(r.status);
   const { files, rows, plan, running: runningShells, done: donePlan } = useSessionToolsData(mainId, alive);
   const fileCount = files.length;
   const inGit = useIsGitFolder(r.repo_path);
