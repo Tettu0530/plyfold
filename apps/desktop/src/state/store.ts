@@ -683,6 +683,7 @@ function flushStreamEvents() {
   const events = takePendingStreamEvents();
   if (!events.length) return;
   let toolSessions = new Set<string>();
+  let taskFinished = false;
   useStore.setState((s) => {
     const applied = applyStreamEvents(s.sessions, s.subagents, s.subagentsByParent, s.backgroundNotices, events);
     toolSessions = applied.toolSessions;
@@ -690,10 +691,27 @@ function flushStreamEvents() {
     if (applied.sessions !== s.sessions) patch.sessions = applied.sessions;
     if (applied.subagents !== s.subagents) patch.subagents = applied.subagents;
     if (applied.subagentsByParent !== s.subagentsByParent) patch.subagentsByParent = applied.subagentsByParent;
-    if (applied.backgroundNotices !== s.backgroundNotices) patch.backgroundNotices = applied.backgroundNotices;
+    if (applied.backgroundNotices !== s.backgroundNotices) {
+      patch.backgroundNotices = applied.backgroundNotices;
+      taskFinished = true;
+    }
     return Object.keys(patch).length ? patch : s;
   });
   for (const id of toolSessions) scheduleSteering(id);
+  // A background task that finished may have been all that kept a session busy
+  if (taskFinished) scheduleEviction();
+}
+
+let evictionScheduled = false;
+
+/** Run evictInactiveTranscripts once after the current burst of events (after the store has settled) */
+function scheduleEviction() {
+  if (evictionScheduled) return;
+  evictionScheduled = true;
+  setTimeout(() => {
+    evictionScheduled = false;
+    evictInactiveTranscripts();
+  }, 0);
 }
 
 function streamTargetSubagent(e: StreamEvent): string | null {
@@ -703,7 +721,8 @@ function streamTargetSubagent(e: StreamEvent): string | null {
 /** What the main agent sends while it works itself (text, thoughts, its own tools) */
 const MAIN_OUTPUT = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
 
-function scheduleStreamEvent(e: StreamEvent) {
+/** Queue a streamed update for the next flush (exported for tests; the engine listener is the caller) */
+export function scheduleStreamEvent(e: StreamEvent) {
   const update = e.update;
   const nextText = (update.content as { text?: string } | undefined)?.text;
   const subId = streamTargetSubagent(e);
@@ -1580,6 +1599,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           queueMicrotask(() => get().sendQueued(e.session_id));
         // A session that stops working may make room for a queued task
         if (e.type === "status") queueMicrotask(() => void get().pumpTasks());
+        // A finished turn can leave one more loaded transcript nobody is looking at. The turn ends before the
+        // session turns idle, so its status change is what makes it a candidate
+        if (e.type === "turn_ended" || (e.type === "status" && !BUSY.includes(e.status))) scheduleEviction();
         if (e.type === "resume_scheduled") {
           set((s) => {
             const resumes = { ...s.resumes };
@@ -1629,6 +1651,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             baseSessions = applied.sessions;
             baseSubagents = applied.subagents;
             baseSubagentsByParent = applied.subagentsByParent;
+            if (applied.backgroundNotices !== backgroundNotices) scheduleEviction();
             backgroundNotices = applied.backgroundNotices;
             if (applied.toolSessions.size) drainedToolSessions = applied.toolSessions;
           }
@@ -2927,142 +2950,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     emptyTrash: async (removeWorktree) => {
-      const gone = await api.emptyTrash(removeWorktree);
-      const goneSet = new Set(gone);
-      for (const id of gone) loadedSessionOrder.delete(id);
-      set((s) => {
-        const sessions = { ...s.sessions };
-        const unread = { ...s.unread };
-        const readAttention = { ...s.readAttention };
-        const approvalModes = { ...s.approvalModes };
-        const queues = { ...s.queues };
-        const resumes = { ...s.resumes };
-        const sidePanels = { ...s.sidePanels };
-        const subagents = { ...s.subagents };
-        const subagentsByParent = { ...s.subagentsByParent };
-        let effortSessions: Record<string, string> | null = null;
-        for (const id of gone) {
-          delete sessions[id];
-          delete unread[id];
-          delete readAttention[id];
-          delete approvalModes[id];
-          delete queues[id];
-          delete resumes[id];
-          delete sidePanels[id];
-          if (id in s.effort.sessions) {
-            if (!effortSessions) effortSessions = { ...s.effort.sessions };
-            delete effortSessions[id];
-          }
-          for (const paneId of subagentsByParent[id] ?? []) delete subagents[paneId];
-          delete subagentsByParent[id];
-        }
-        const patch: Partial<State> = {
-          sessions,
-          subagents,
-          subagentsByParent,
-          unread,
-          readAttention,
-          approvalModes,
-          queues,
-          resumes,
-          sidePanels,
-          backgroundNotices: s.backgroundNotices.filter((notice) => !goneSet.has(notice.sessionId)),
-        };
-        if (s.find && goneSet.has(s.find.sessionId)) patch.find = null;
-        if (effortSessions) {
-          const effort = { ...s.effort, sessions: effortSessions };
-          try {
-            localStorage.setItem(EFFORT_KEY, JSON.stringify(effort));
-          } catch {
-            // Keep updated effort in memory even if localStorage is unavailable.
-          }
-          patch.effort = effort;
-        }
-        return patch;
-      });
+      forgetSessions(await api.emptyTrash(removeWorktree));
     },
 
     removeSession: async (id, removeWorktree) => {
       await api.deleteSession(id, removeWorktree);
-      set((s) => {
-        const sessions = { ...s.sessions };
-        const approvalModes = { ...s.approvalModes };
-        const queues = { ...s.queues };
-        const resumes = { ...s.resumes };
-        const sidePanels = { ...s.sidePanels };
-        const subagents = { ...s.subagents };
-        const subagentsByParent = { ...s.subagentsByParent };
-        const removed = [id];
-        delete sessions[id];
-        delete approvalModes[id];
-        delete queues[id];
-        delete resumes[id];
-        delete sidePanels[id];
-        for (const paneId of subagentsByParent[id] ?? []) delete subagents[paneId];
-        delete subagentsByParent[id];
-        // The engine deletes its side chat with it
-        const sideChats = { ...s.sideChats };
-        const side = sideChats[id]?.id;
-        if (side) {
-          removed.push(side);
-          delete sessions[side];
-          delete approvalModes[side];
-          delete queues[side];
-          delete resumes[side];
-          delete sidePanels[side];
-          for (const paneId of subagentsByParent[side] ?? []) delete subagents[paneId];
-          delete subagentsByParent[side];
-        }
-        for (const rid of removed) loadedSessionOrder.delete(rid);
-        delete sideChats[id];
-        const unread = { ...s.unread };
-        delete unread[id];
-        const readAttention = { ...s.readAttention };
-        delete readAttention[id];
-        const mail = { ...s.mail };
-        const sideQuotes = { ...s.sideQuotes };
-        for (const rid of removed) {
-          delete mail[rid];
-          delete sideQuotes[rid];
-        }
-        // Its workflows go with it
-        const workflows = { ...s.workflows };
-        const workflowsBySession = { ...s.workflowsBySession };
-        for (const rid of removed) {
-          for (const wid of workflowsBySession[rid] ?? []) delete workflows[wid];
-          delete workflowsBySession[rid];
-        }
-        const patch: Partial<State> = {
-          workflows,
-          workflowsBySession,
-          mail,
-          sideQuotes,
-          sessions,
-          subagents,
-          subagentsByParent,
-          unread,
-          readAttention,
-          approvalModes,
-          queues,
-          resumes,
-          sidePanels,
-          backgroundNotices: s.backgroundNotices.filter((notice) => notice.sessionId !== id),
-          sideChats,
-        };
-        if (s.find && removed.includes(s.find.sessionId)) patch.find = null;
-        if (removed.some((rid) => rid in s.effort.sessions)) {
-          const effortSessions = { ...s.effort.sessions };
-          for (const rid of removed) delete effortSessions[rid];
-          const effort = { ...s.effort, sessions: effortSessions };
-          try {
-            localStorage.setItem(EFFORT_KEY, JSON.stringify(effort));
-          } catch {
-            // Keep updated effort in memory even if localStorage is unavailable.
-          }
-          patch.effort = effort;
-        }
-        return patch;
-      });
+      forgetSessions([id]);
       for (const pane of [
         id,
         gitPaneOf(id),
@@ -3111,6 +3004,101 @@ async function runTask(queued: QueuedTask) {
   }
 }
 
+/** Remove one key from each id in `ids`, copying the map only when something goes */
+function withoutKeys<T>(map: Record<string, T>, ids: ReadonlySet<string>): Record<string, T> {
+  let next = map;
+  for (const id of ids) {
+    if (!(id in next)) continue;
+    if (next === map) next = { ...map };
+    delete next[id];
+  }
+  return next;
+}
+
+/**
+ * What the store keeps for sessions that were deleted for good, taken out: their views and every per-session map.
+ * The side chats and reviewers the engine deleted with them go too. `removed` lists every id that went
+ */
+function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<State>; removed: string[] } {
+  const removed = new Set(ids);
+  for (const id of ids) {
+    const side = s.sideChats[id]?.id;
+    if (side) removed.add(side);
+  }
+  for (const view of Object.values(s.sessions)) {
+    if (view.record.side_of && removed.has(view.record.side_of)) removed.add(view.record.id);
+  }
+  let subagents = s.subagents;
+  for (const id of removed) {
+    for (const paneId of s.subagentsByParent[id] ?? []) {
+      if (subagents === s.subagents) subagents = { ...s.subagents };
+      delete subagents[paneId];
+    }
+  }
+  let workflows = s.workflows;
+  for (const id of removed) {
+    for (const wid of s.workflowsBySession[id] ?? []) {
+      if (workflows === s.workflows) workflows = { ...s.workflows };
+      delete workflows[wid];
+    }
+  }
+  let sideChats = withoutKeys(s.sideChats, removed);
+  for (const [mainId, side] of Object.entries(sideChats)) {
+    if (!side.id || !removed.has(side.id)) continue;
+    if (sideChats === s.sideChats) sideChats = { ...s.sideChats };
+    delete sideChats[mainId];
+  }
+  const patch: Partial<State> = {
+    sessions: withoutKeys(s.sessions, removed),
+    subagents,
+    subagentsByParent: withoutKeys(s.subagentsByParent, removed),
+    workflows,
+    workflowsBySession: withoutKeys(s.workflowsBySession, removed),
+    sideChats,
+    sideQuotes: withoutKeys(s.sideQuotes, removed),
+    sidePanels: withoutKeys(s.sidePanels, removed),
+    unread: withoutKeys(s.unread, removed),
+    readAttention: withoutKeys(s.readAttention, removed),
+    approvalModes: withoutKeys(s.approvalModes, removed),
+    queues: withoutKeys(s.queues, removed),
+    resumes: withoutKeys(s.resumes, removed),
+    mail: withoutKeys(s.mail, removed),
+  };
+  if (s.backgroundNotices.some((notice) => removed.has(notice.sessionId))) {
+    patch.backgroundNotices = s.backgroundNotices.filter((notice) => !removed.has(notice.sessionId));
+  }
+  if (s.find && removed.has(s.find.sessionId)) patch.find = null;
+  const effortSessions = withoutKeys(s.effort.sessions, removed);
+  if (effortSessions !== s.effort.sessions) patch.effort = { ...s.effort, sessions: effortSessions };
+  return { patch, removed: [...removed] };
+}
+
+/** Drop deleted sessions from the store and from the module's own per-session state */
+function forgetSessions(ids: readonly string[]) {
+  if (!ids.length) return;
+  let removed: string[] = [];
+  let effort: EffortPreferences | undefined;
+  useStore.setState((s) => {
+    const out = withoutSessions(s, ids);
+    removed = out.removed;
+    effort = out.patch.effort;
+    return out.patch;
+  });
+  for (const id of removed) {
+    loadedSessionOrder.delete(id);
+    steeringRequests.delete(id);
+    deferredSteering.delete(id);
+    openingSideChats.delete(id);
+  }
+  if (effort) {
+    try {
+      localStorage.setItem(EFFORT_KEY, JSON.stringify(effort));
+    } catch {
+      // Keep updated effort in memory even if localStorage is unavailable.
+    }
+  }
+}
+
 /** Maximum number of closed, inactive sessions whose transcripts remain cached in memory */
 export const MAX_LOADED_INACTIVE = 4;
 
@@ -3152,6 +3140,8 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
       const v = st.sessions[id];
       if (!v || !v.historyLoaded || keep.has(id)) return;
       if (BUSY.includes(v.record.status) || v.permissions.length > 0 || v.forms.length > 0 || v.sendingFirstPrompt || (st.queues[id]?.length ?? 0) > 0) return;
+      // A running background task still needs its card, so that its result is shown and noticed when it ends
+      if (v.transcript.backgroundTasks.some((task) => !isBackgroundTaskOutcome(task.state))) return;
       candidates.push(id);
     };
     // Any loaded session not tracked in loadedSessionOrder is considered oldest first

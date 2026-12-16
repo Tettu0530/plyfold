@@ -664,6 +664,8 @@ struct Live {
     tool_calls: Mutex<HashMap<String, Announced>>,
     /// Permission policy for this session kind
     policy: Policy,
+    /// The mailbox token handed to this agent; released when the agent stops
+    mailbox_token: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1715,7 +1717,7 @@ impl Engine {
         if let Some(acp) = &rec.acp_session_id {
             self.inner.store.dismiss_conversation(acp)?;
         }
-        self.inner.approval_modes.lock().unwrap().remove(id);
+        self.forget_session(id);
         if rec.chat && rec.review {
             let _ = std::fs::remove_dir_all(self.chat_dir(id));
         }
@@ -1970,6 +1972,7 @@ impl Engine {
                 autonomous_turn: Mutex::new(None),
                 tool_calls: Mutex::new(HashMap::new()),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
+                mailbox_token: Mutex::new(None),
             });
             // Start receiving first so the history resent by session/load is captured
             tokio::spawn(pump(inner.clone(), id.to_string(), live.clone(), rx));
@@ -1980,7 +1983,8 @@ impl Engine {
                 resolved.mcp.retain(|configured| configured.name().trim() != server.name);
             }
             let mailbox = inner.mailbox.read().unwrap().as_ref().and_then(|mailbox| mailbox.server(id, live.policy));
-            if let Some(server) = &mailbox {
+            if let Some((server, token)) = mailbox.as_ref().map(|(server, token)| (server, token.clone())) {
+                *live.mailbox_token.lock().unwrap() = Some(token);
                 resolved.mcp.retain(|configured| configured.name().trim() != server.name);
             }
             let (mut mcp_servers, skipped) = plyfold_profile::prepare_mcp(&resolved.mcp, live.client.supports_mcp_http(), live.client.supports_mcp_sse());
@@ -1988,7 +1992,7 @@ impl Engine {
                 server.args.push(id.to_string());
                 mcp_servers.push(McpServer::Stdio(server));
             }
-            if let Some(server) = mailbox {
+            if let Some((server, _)) = mailbox {
                 mcp_servers.push(McpServer::Stdio(server));
             }
             for message in skipped {
@@ -2142,6 +2146,7 @@ impl Engine {
                 }
                 Err(e) => {
                     live.closing.store(true, Ordering::SeqCst);
+                    release_mailbox(&inner, id, &live);
                     let tail = live.client.connection().stderr_tail();
                     live.client.shutdown().await;
                     if !tail.is_empty() {
@@ -3272,6 +3277,7 @@ impl Engine {
         if let Some(live) = live {
             live.closing.store(true, Ordering::SeqCst);
             live.watchdog_changed.notify_one();
+            release_mailbox(&self.inner, id, &live);
             live.client.shutdown().await;
         }
         self.inner.set_status(id, SessionStatus::Closed);
@@ -3364,9 +3370,20 @@ impl Engine {
         if rec.chat {
             let _ = std::fs::remove_dir_all(self.chat_dir(id));
         }
-        self.inner.approval_modes.lock().unwrap().remove(id);
+        self.forget_session(id);
         self.inner.store.delete_session(id)?;
         Ok(())
+    }
+
+    /// Drop what the engine keeps in memory for a session that is being deleted (its agent is already stopped)
+    fn forget_session(&self, id: &str) {
+        let inner = &self.inner;
+        inner.approval_modes.lock().unwrap().remove(id);
+        inner.reviews.lock().unwrap().remove(id);
+        inner.tool_tallies.lock().unwrap().remove(id);
+        if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
+            mailbox.forget(id, None);
+        }
     }
 
     /// Worktree diff (from the commit it was created at to the current working tree)
@@ -4763,8 +4780,15 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
             }
             AgentMessage::OtherNotification { .. } => {}
             AgentMessage::Closed => {
-                inner.live.lock().unwrap().remove(id);
+                // Only this connection's entry: an old agent exiting late must not unregister the one that replaced it
+                {
+                    let mut registered = inner.live.lock().unwrap();
+                    if registered.get(id).is_some_and(|current| Arc::ptr_eq(current, live)) {
+                        registered.remove(id);
+                    }
+                }
                 live.watchdog_changed.notify_one();
+                release_mailbox(inner, id, live);
                 if !live.closing.load(Ordering::SeqCst) {
                     let tail = live.client.connection().stderr_tail();
                     let mut msg = plyfold_i18n::tr!(
@@ -5275,6 +5299,15 @@ fn autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live, update: &Value) {
     }
 }
 
+/// The agent has stopped: its mailbox token is no use any more. Only this agent's token goes, so a newer agent of the
+/// same session (reopened meanwhile) keeps its own
+fn release_mailbox(inner: &Inner, id: &str, live: &Live) {
+    let Some(token) = live.mailbox_token.lock().unwrap().take() else { return };
+    if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
+        mailbox.forget(id, Some(&token));
+    }
+}
+
 fn finish_turn(inner: &Inner, id: &str, live: &Live, usage: &Value) {
     let Some(clock) = live.clock.lock().unwrap().take() else { return };
     live.info.lock().unwrap().finish_turn(clock.finish(usage));
@@ -5409,5 +5442,72 @@ mod policy_tests {
         assert_eq!(effective_kind(&shell), Some("execute"));
         let read = json!({"toolCall": {"kind": "read", "rawInput": {"file_path": "notes.txt"}}});
         assert_eq!(effective_kind(&read), Some("read"));
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    fn session(engine: &Engine, title: &str) -> SessionRecord {
+        engine
+            .inner
+            .store
+            .create_session(plyfold_store::NewSession {
+                title: title.into(),
+                profile: "mock".into(),
+                agent: "mock".into(),
+                repo_path: None,
+                worktree_path: None,
+                branch: None,
+                base_ref: None,
+                side_of: None,
+                chat: false,
+                review: false,
+                model: None,
+                effort: None,
+                delegate_of: None,
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn deleting_a_session_drops_what_the_engine_kept_for_it() {
+        let dir = std::env::temp_dir().join(format!("plyfold-cleanup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = Engine::open(EngineOptions {
+            state_dir: dir.clone(),
+            data_dir: None,
+            config: plyfold_profile::Config::from_toml("").unwrap(),
+            secrets: Arc::new(plyfold_profile::MemoryStore::default()),
+            stall_after: Duration::from_secs(60),
+        })
+        .unwrap();
+        engine.enable_session_mailbox(PathBuf::from("plyfold")).await.unwrap();
+        let (gone, kept) = (session(&engine, "gone"), session(&engine, "kept"));
+        for id in [&gone.id, &kept.id] {
+            let inner = &engine.inner;
+            inner.approval_modes.lock().unwrap().insert(id.clone(), ApprovalMode::Auto);
+            inner.reviews.lock().unwrap().insert(id.clone(), ReviewState::default());
+            inner.tool_tallies.lock().unwrap().insert(id.clone(), Default::default());
+            assert!(inner.mailbox.read().unwrap().as_ref().unwrap().server(id, Policy::Coding).is_some());
+        }
+
+        engine.delete_session(&gone.id, false).await.unwrap();
+
+        let inner = &engine.inner;
+        let mailbox = inner.mailbox.read().unwrap();
+        let mailbox = mailbox.as_ref().unwrap();
+        assert!(!inner.approval_modes.lock().unwrap().contains_key(&gone.id));
+        assert!(!inner.reviews.lock().unwrap().contains_key(&gone.id));
+        assert!(!inner.tool_tallies.lock().unwrap().contains_key(&gone.id));
+        assert!(!mailbox.knows(&gone.id));
+        // Other sessions keep theirs
+        assert!(inner.approval_modes.lock().unwrap().contains_key(&kept.id));
+        assert!(inner.reviews.lock().unwrap().contains_key(&kept.id));
+        assert!(inner.tool_tallies.lock().unwrap().contains_key(&kept.id));
+        assert!(mailbox.knows(&kept.id));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

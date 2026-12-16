@@ -355,6 +355,12 @@ impl Engine {
         });
         let record = running.record.lock().unwrap().clone();
         self.inner.workflows.lock().unwrap().remove(&record.id);
+        {
+            let mut tallies = self.inner.tool_tallies.lock().unwrap();
+            for agent in &record.agents {
+                tallies.remove(&agent.session);
+            }
+        }
         self.hand_back_workflow(&record).await;
     }
 
@@ -577,7 +583,12 @@ impl Engine {
             let mut tally = self.inner.tool_tallies.lock().unwrap().remove(&agent.session).unwrap_or_default();
             let read = self.store().tally_tools(&agent.session, &mut tally);
             out.insert(agent.session.clone(), tally.activity());
-            self.inner.tool_tallies.lock().unwrap().insert(agent.session.clone(), tally);
+            // Counts are kept between polls only while the workflow runs. Checked under the tallies lock: the finish
+            // leaves the running list first and clears the tallies after, so a poll cannot put one back afterwards
+            let mut tallies = self.inner.tool_tallies.lock().unwrap();
+            if self.inner.workflows.lock().unwrap().contains_key(id) {
+                tallies.insert(agent.session.clone(), tally);
+            }
             read?;
         }
         Ok(out)
