@@ -220,3 +220,37 @@ async fn the_method_follows_whether_the_profile_has_a_key() {
     let err = client.new_session(&dir, vec![]).await.unwrap_err();
     assert_eq!(err.rpc_code(), Some(-32000));
 }
+
+/// Closing an agent ends what it started too (npx runs node, which runs the agent's own server)
+#[cfg(unix)]
+#[tokio::test]
+async fn kill_ends_the_processes_the_agent_started() {
+    let dir = std::env::temp_dir().join(format!("plyfold-acp-group-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pidfile = dir.join("grandchild.pid");
+    let script = format!("sleep 60 & echo $! > '{}'; cat", pidfile.display());
+    let spec = SpawnSpec { command: "sh".into(), args: vec!["-c".into(), script], cwd: dir.clone(), ..Default::default() };
+    let (conn, _rx) = plyfold_acp::transport::Connection::spawn(&spec, None).await.unwrap();
+    let mut pid = String::new();
+    for _ in 0..50 {
+        pid = std::fs::read_to_string(&pidfile).unwrap_or_default().trim().to_string();
+        if !pid.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!pid.is_empty(), "the grandchild did not start");
+    let alive = |pid: &str| std::process::Command::new("kill").args(["-0", pid]).status().map(|s| s.success()).unwrap_or(false);
+    assert!(alive(&pid));
+    conn.kill().await;
+    // Its parent shell is gone; the sleep it started must be gone too
+    let mut gone = false;
+    for _ in 0..40 {
+        if !alive(&pid) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(gone, "the grandchild outlived the agent");
+}

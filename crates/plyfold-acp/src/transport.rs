@@ -119,6 +119,10 @@ impl Connection {
 
         let mut cmd = agent_command(&spec.command);
         cmd.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        // Its own process group, so that closing ends what it started too (npx runs node, which runs the agent's
+        // server and MCP servers); ending only the first process would leave the rest running and holding locks
+        #[cfg(unix)]
+        cmd.process_group(0);
         for var in &spec.env_remove {
             cmd.env_remove(var);
         }
@@ -311,9 +315,48 @@ impl Connection {
             use std::os::windows::process::CommandExt as _;
             let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).status();
         }
+        #[cfg(unix)]
+        let group = child.id();
+        #[cfg(unix)]
+        if let Some(pid) = group {
+            // Ask the whole group to end first, so agents can release their locks
+            signal_group("TERM", pid);
+            if tokio::time::timeout(Duration::from_secs(2), child.wait()).await.is_ok() {
+                // The leader is gone; make sure nothing it started stays behind
+                signal_group("KILL", pid);
+                return;
+            }
+        }
         let _ = child.start_kill();
         let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+        #[cfg(unix)]
+        if let Some(pid) = group {
+            signal_group("KILL", pid);
+        }
     }
+}
+
+impl Drop for Connection {
+    /// Dropped without kill (the app quitting, a failed start): end the agent's group all the same
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Ok(child) = self.child.try_lock()
+            && let Some(pid) = child.id()
+        {
+            signal_group("KILL", pid);
+        }
+    }
+}
+
+/// Send a signal to the process group the agent leads (see Connection::spawn)
+#[cfg(unix)]
+fn signal_group(signal: &str, pgid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args([&format!("-{signal}"), "--", &format!("-{pgid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 fn dispatch(msg: Value, pending: &Pending, tx: &mpsc::UnboundedSender<Incoming>, delivered: &AtomicU64) {
