@@ -151,7 +151,8 @@ impl FileIndex {
         list
     }
 
-    /// Drop a list once it has expired, instead of holding a large repository's paths until the next search
+    /// Drop a list once it has expired, instead of holding a large repository's paths until the next search. A root is
+    /// read again only once its list has expired, so at most one of these waits per cached root (MAX_CACHED_ROOTS)
     fn release_later(&self, root: PathBuf, at: Instant) {
         let cache = std::sync::Arc::downgrade(&self.cache);
         let spawned = std::thread::Builder::new().name("file-index-release".into()).spawn(move || {

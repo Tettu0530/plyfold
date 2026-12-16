@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Long runs keep less in memory: deleting a session or emptying the trash clears everything kept for it (side chats, workflows, mail, subagents and more) in the window and in the engine, transcripts nobody is looking at are let go of after a turn ends (not while a background task still runs), and a cached file list is released once it expires.
+
 ### Fixed
 
 - While subagents work and the main agent has gone quiet after writing, the session shows "Waiting for subagents" again, without the speed and time that only described the subagents.

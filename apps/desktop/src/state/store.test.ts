@@ -11,7 +11,6 @@ import {
   evictInactiveTranscripts,
   keepUnchanged,
   loadSession,
-  MAX_LOADED_INACTIVE,
   modeIds,
   reduceEvent,
   restoreLayout,
@@ -1661,25 +1660,22 @@ describe("session side panels", () => {
     }
   });
 
-  it("evicts idle transcripts once a background task finishes", () => {
+  it("evicts idle transcripts once a background task finishes, but not ones whose tasks still run", () => {
     vi.useFakeTimers();
     const original = useStore.getState();
-    const loaded = (id: string): SessionView => ({
+    const task = { id: "task", type: "shell", toolCallId: null, name: "", description: "", summary: "", state: "running" as const };
+    const loaded = (id: string, running: boolean): SessionView => ({
       ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],
       historyLoaded: true,
-      transcript: {
-        items: [{ kind: "agent", text: id }],
-        backgroundTasks: [{ id: "task", type: "shell", toolCallId: null, name: "", description: "", summary: "", state: "running" }],
-        inTurn: false,
-        toolsVersion: 0,
-      },
+      transcript: { items: [{ kind: "agent", text: id }], backgroundTasks: running ? [task] : [], inTurn: false, toolsVersion: 0 },
     });
-    const ids = ["a", "b", "c", "d", "e", "f"];
+    // a and b keep running tasks; g's task is the one that finishes
+    const ids = ["a", "b", "c", "d", "e", "f", "g"];
     useStore.setState({
       layout: preset(1),
       panes: [null],
       paneTabs: {},
-      sessions: Object.fromEntries(ids.map((id) => [id, loaded(id)])),
+      sessions: Object.fromEntries(ids.map((id) => [id, loaded(id, id === "a" || id === "b" || id === "g")])),
       sideChats: {},
       sidePanels: {},
       queues: {},
@@ -1689,13 +1685,16 @@ describe("session side panels", () => {
     try {
       scheduleStreamEvent({
         type: "update",
-        session_id: "f",
+        session_id: "g",
         update: { sessionUpdate: "async_task_state_update", asyncTaskId: "task", state: "completed" },
       } as EngineEvent & { type: "update" });
       vi.runAllTimers();
       const st = useStore.getState();
+      // The notice was raised from g's own card before anything was dropped
       expect(st.backgroundNotices).toHaveLength(1);
-      expect(ids.filter((id) => st.sessions[id].historyLoaded)).toHaveLength(MAX_LOADED_INACTIVE);
+      expect(st.backgroundNotices[0].sessionId).toBe("g");
+      // c..g are candidates (five, one over the limit): the oldest goes; sessions with running tasks stay
+      expect(ids.filter((id) => st.sessions[id].historyLoaded)).toEqual(["a", "b", "d", "e", "f", "g"]);
     } finally {
       vi.useRealTimers();
       useStore.setState(original);

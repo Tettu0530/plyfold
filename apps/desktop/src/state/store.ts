@@ -1599,8 +1599,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           queueMicrotask(() => get().sendQueued(e.session_id));
         // A session that stops working may make room for a queued task
         if (e.type === "status") queueMicrotask(() => void get().pumpTasks());
-        // A finished turn can leave one more loaded transcript nobody is looking at
-        if (e.type === "turn_ended") scheduleEviction();
+        // A finished turn can leave one more loaded transcript nobody is looking at. The turn ends before the
+        // session turns idle, so its status change is what makes it a candidate
+        if (e.type === "turn_ended" || (e.type === "status" && !BUSY.includes(e.status))) scheduleEviction();
         if (e.type === "resume_scheduled") {
           set((s) => {
             const resumes = { ...s.resumes };
@@ -3139,6 +3140,8 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
       const v = st.sessions[id];
       if (!v || !v.historyLoaded || keep.has(id)) return;
       if (BUSY.includes(v.record.status) || v.permissions.length > 0 || v.forms.length > 0 || v.sendingFirstPrompt || (st.queues[id]?.length ?? 0) > 0) return;
+      // A running background task still needs its card, so that its result is shown and noticed when it ends
+      if (v.transcript.backgroundTasks.some((task) => !isBackgroundTaskOutcome(task.state))) return;
       candidates.push(id);
     };
     // Any loaded session not tracked in loadedSessionOrder is considered oldest first
