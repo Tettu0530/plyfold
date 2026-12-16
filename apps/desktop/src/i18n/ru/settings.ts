@@ -165,6 +165,17 @@ export const settings: Record<keyof typeof source, string> = {
   maxParallelChecks: "Одновременные проверки",
   maxParallelChecksDetail: "Сколько команд проверки может выполняться одновременно во всех сравнениях",
   sectionMcp: "MCP",
+  sectionPlugins: "Плагины",
+  pluginsHint:
+    "Плагин — это папка, которая добавляет слэш-команды или поставщиков моделей. Плагины репозитория используются только после одобрения их содержимого",
+  pluginsReload: "Перечитать",
+  pluginsOpenFolder: "Открыть папку",
+  pluginsEmpty: "Плагинов нет",
+  pluginUser: "Пользователь",
+  pluginNeedsApproval: "Ждёт одобрения",
+  pluginInvalid: "Не загружается",
+  pluginShadowed: "Используется ваш",
+  pluginApprove: "Одобрить",
   sharedMcpHint:
     "Серверы типа MCP, установленные здесь, передаются в сеансы каждого профиля. Вместо этого используется собственный сервер профиля с тем же названием. Это относится к сеансам, которые начинаются или снова открываются с этого момента.",
   sharedMcpSave: "Сохранить",

@@ -3,6 +3,7 @@
 // caret after it, ready for the command's input. After a whole command, the values its argument can take (from the
 // hint's "[a|b]" alternatives, or the session's models for /model) are offered the same way; ⇥ takes one.
 //   ↑↓ to choose, ⏎ or ⇥ to pick, esc to close.
+import { Puzzle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -282,6 +283,15 @@ export function SlashMenu({ m, boxRef }: { m: SlashState; boxRef: React.RefObjec
                 <span className="shrink-0 font-mono text-xs text-command">/{c.name}</span>
                 {c.hint && <span className="shrink-0 font-mono text-xs text-muted-foreground">{c.hint}</span>}
                 <span className="min-w-0 truncate text-xs text-muted-foreground">{c.description}</span>
+                {c.plugin && (
+                  <span
+                    className="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+                    title={t("composer.slashPlugin", { plugin: c.plugin })}
+                  >
+                    <Puzzle className="size-3" aria-hidden />
+                    {c.plugin}
+                  </span>
+                )}
               </button>
             ))}
           {!m.argOf && m.hits.length === 0 && <p className="m-0 px-1.5 py-1 text-xs text-muted-foreground">{t("composer.slashEmpty")}</p>}

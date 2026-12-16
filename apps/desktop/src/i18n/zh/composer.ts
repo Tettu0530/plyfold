@@ -44,6 +44,7 @@ export const composer: Record<keyof typeof source, string> = {
   slashLabel: "命令",
   slashArgLabel: "{command} 的参数",
   slashEmpty: "没有匹配的命令",
+  slashPlugin: "来自插件 {plugin}",
   modelLabel: "模型",
   modelSearch: "搜索模型",
   modelEmpty: "没有匹配的模型",

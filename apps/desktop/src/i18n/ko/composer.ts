@@ -44,6 +44,7 @@ export const composer: Record<keyof typeof source, string> = {
   slashLabel: "명령어",
   slashArgLabel: "{command} 인수",
   slashEmpty: "일치하는 명령어 없음",
+  slashPlugin: "{plugin} 플러그인의 명령어",
   modelLabel: "모델",
   modelSearch: "모델 검색",
   modelEmpty: "일치하는 모델이 없습니다",

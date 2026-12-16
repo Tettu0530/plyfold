@@ -1930,3 +1930,26 @@ async fn an_idle_session_is_suspended_and_wakes_on_the_next_prompt() {
     assert!(eng.is_running(&idle.id));
     eng.cancel(&busy.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_plugin_command_expands_with_the_session_values() {
+    let base = tmp("plugin-cmd");
+    git_repo(&base);
+    let state = base.join("state");
+    let eng = engine(&state, 60_000);
+    let dir = state.join("plugins/notes");
+    std::fs::create_dir_all(dir.join("prompts")).unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        r#"{"schema":1,"id":"notes","name":"Notes","commands":[{"name":"notes","description":"Draft notes","prompt":"prompts/n.md"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("prompts/n.md"), "Notes for {{args}} on {{branch}} in {{cwd}} with {{profile}}").unwrap();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+
+    let commands = eng.plugin_commands(&s.id).unwrap();
+    assert_eq!(commands.iter().map(|(c, p)| (c.name.as_str(), p.as_str())).collect::<Vec<_>>(), vec![("notes", "Notes")]);
+    let text = eng.expand_plugin_command(&s.id, "notes", " v2 ").unwrap();
+    assert_eq!(text, format!("Notes for v2 on main in {} with mock", base.display()));
+    assert!(eng.expand_plugin_command(&s.id, "missing", "").is_err());
+}

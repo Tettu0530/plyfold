@@ -44,6 +44,7 @@ export const composer: Record<keyof typeof source, string> = {
   slashLabel: "Поручения",
   slashArgLabel: "Аргументы {command}",
   slashEmpty: "Не найдены соответствующие команды",
+  slashPlugin: "Из плагина {plugin}",
   modelLabel: "Модель",
   modelSearch: "Поиск моделей",
   modelEmpty: "Не найдено соответствующих моделей",

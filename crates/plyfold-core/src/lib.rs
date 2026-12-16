@@ -35,6 +35,7 @@ mod elicitation;
 pub mod info;
 mod limits;
 pub mod mailbox;
+pub mod plugins;
 pub mod quota;
 pub mod repos;
 pub mod usage;
@@ -135,6 +136,8 @@ pub enum CoreError {
         )
     )]
     NotRunning(String),
+    #[error("{0}")]
+    Plugin(String),
     #[error(
         "{}",
         plyfold_i18n::tr!(
@@ -1012,6 +1015,64 @@ impl Engine {
     pub async fn profile_options(&self, profile: &str) -> Result<SessionInfo, CoreError> {
         let config = self.inner.config.read().unwrap().clone();
         check::profile_options(&config, profile, &self.inner.state_dir, self.inner.secrets.as_ref()).await.map_err(CoreError::Provision)
+    }
+
+    fn plugin_approvals_path(&self) -> PathBuf {
+        self.inner.state_dir.join("plugin-approvals.json")
+    }
+
+    /// The user's plugins and those of these repositories, each with its state (see plugins::discover)
+    pub fn list_plugins(&self, repos: &[String]) -> Vec<plugins::PluginInfo> {
+        plugins::discover(&self.inner.state_dir, repos, &plugins::Approvals::load(&self.plugin_approvals_path()))
+    }
+
+    /// Trust a repository plugin with exactly this content. Any later change to its files asks again
+    pub fn approve_plugin(&self, repo: &str, id: &str, hash: &str) -> Result<(), CoreError> {
+        let path = self.plugin_approvals_path();
+        let mut approvals = plugins::Approvals::load(&path);
+        // Only the newest approval per plugin is kept
+        approvals.approved.retain(|(r, i, _)| !(r == repo && i == id));
+        approvals.approved.insert((repo.to_string(), id.to_string(), hash.to_string()));
+        approvals.save(&path)?;
+        Ok(())
+    }
+
+    /// Plugins a session can use: the user's, and its repository's once approved
+    fn session_plugins(&self, rec: &SessionRecord) -> Vec<plugins::PluginInfo> {
+        let repos: Vec<String> = rec.repo_path.iter().cloned().collect();
+        self.list_plugins(&repos)
+            .into_iter()
+            .filter(|p| p.state == plugins::PluginState::Loaded && (p.scope == plugins::Scope::User || p.repo == rec.repo_path))
+            .collect()
+    }
+
+    /// Slash commands the session's plugins add, with the plugin's name. The first plugin to declare a name keeps it
+    pub fn plugin_commands(&self, id: &str) -> Result<Vec<(plugins::PluginCommand, String)>, CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for p in self.session_plugins(&rec) {
+            for c in p.commands {
+                if seen.insert(c.name.clone()) {
+                    out.push((c, p.name.clone()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The prompt a plugin command sends, its template filled in from the session
+    pub fn expand_plugin_command(&self, id: &str, command: &str, args: &str) -> Result<String, CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        let plugin = self
+            .session_plugins(&rec)
+            .into_iter()
+            .find(|p| p.commands.iter().any(|c| c.name == command))
+            .ok_or_else(|| CoreError::Plugin(format!("/{command} is not a command of a loaded plugin")))?;
+        let template = plugins::command_template(&plugin, command).map_err(CoreError::Plugin)?;
+        let cwd = rec.worktree_path.clone().or(rec.repo_path.clone()).unwrap_or_else(|| self.chat_dir(id).display().to_string());
+        let branch = rec.branch.clone().or_else(|| plyfold_worktree::current_branch(Path::new(&cwd))).unwrap_or_default();
+        Ok(plugins::expand(&template, &plugins::TemplateValues { args: args.trim(), cwd: &cwd, branch: &branch, profile: &rec.profile }))
     }
 
     /// The subscription's limit windows for a profile, read from its CLI

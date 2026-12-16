@@ -45,6 +45,8 @@ import type {
   QueuedTask,
   McpServerForm,
   ShellEvent,
+  PluginInfo,
+  SlashCommand,
 } from "./types";
 
 // Thin wrappers around the Tauri commands (src-tauri/src/lib.rs). Argument names follow the Rust side's camelCase conversion
@@ -127,6 +129,11 @@ export const api = {
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
   completeDirs: (input: string) => invoke<DirCandidate[]>("complete_dirs", { input }),
   profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),
+  listPlugins: (repos: string[]) => invoke<PluginInfo[]>("list_plugins", { repos }),
+  approvePlugin: (repo: string, id: string, hash: string) => invoke<void>("approve_plugin", { repo, id, hash }),
+  pluginCommands: (id: string) => invoke<(SlashCommand & { plugin: string })[]>("plugin_commands", { id }),
+  expandPluginCommand: (id: string, name: string, args: string) => invoke<string>("expand_plugin_command", { id, name, args }),
+  openPluginsFolder: () => invoke<void>("open_plugins_folder"),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
   prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
   prepareSessionMessage: (from: string, to: string, text: string) => invoke<string>("prepare_session_message", { from, to, text }),

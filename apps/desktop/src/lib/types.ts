@@ -111,6 +111,32 @@ export interface SlashCommand {
   name: string;
   description: string;
   hint: string | null;
+  /** The plugin that adds it (absent for the agent's own commands) */
+  plugin?: string;
+}
+
+export type PluginState = { kind: "loaded" } | { kind: "shadowed" } | { kind: "needs_approval" } | { kind: "invalid"; reason: string };
+
+export interface PluginProvider {
+  id: string;
+  name: string;
+  icon: string | null;
+  endpoints: Record<string, string>;
+}
+
+/** A plugin folder as Plyfold found it (see docs/plugins.md) */
+export interface PluginInfo {
+  id: string;
+  name: string;
+  version: string | null;
+  description: string | null;
+  scope: "user" | "repo";
+  repo: string | null;
+  dir: string;
+  state: PluginState;
+  hash: string;
+  commands: { name: string; description: string; hint: string | null }[];
+  providers: PluginProvider[];
 }
 
 export interface PermissionChoice {

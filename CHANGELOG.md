@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Plugins: a folder with a `plugin.json` that adds slash commands to the composer. A command is a prompt template (`{{args}}`, `{{cwd}}`, `{{branch}}`, `{{profile}}`), sent as an ordinary message; nothing in a plugin runs. Plugins live in Plyfold's plugin folder or in a repository's `.plyfold/plugins`, and a repository's plugin is used only after you approve its exact content in Settings → Plugins. See docs/plugins.md and examples/plugins.
+
 ## [0.20.1] - 2026-12-16
 
 ### Added

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "release-notes",
+  "name": "Release notes",
+  "version": "0.1.0",
+  "description": "Draft release notes from the commits since a tag",
+  "permissions": [],
+  "commands": [
+    {
+      "name": "release-notes",
+      "description": "Draft release notes since a tag",
+      "hint": "[tag]",
+      "prompt": "prompts/release-notes.md"
+    }
+  ]
+}
