@@ -69,8 +69,8 @@ return { summary: "...", sessions: [r.session] };
 | CPU between awaits | 5 seconds, then the script is stopped | runtime interrupt handler |
 | `phase` and `log` calls | 10,000 per run; later ones are dropped | runtime |
 | `inputs` | 100 KB as JSON | engine |
-| Result kept | 1 MB (the asking agent gets the first 30 KB with a note; `read_result` gives the rest in 30 KB pages) | engine |
-| A session's answer | whole to the script (up to 1 MB); 30 KB in a `delegate` result, the rest through `read_result` | engine |
+| Result kept | 1 MB (the asking agent gets the first 20 KB with a note; `read_result` gives the rest in pages of 20 KB by default; the window shows up to 64 KB) | engine |
+| A session's answer | whole to the script (up to 1 MB); 20 KB in a `delegate` result, the rest through `read_result` once its turn has ended | engine |
 | Requests waiting to be allowed | 1 per session | engine |
 
 The `run_workflow` call waits until the person allows or declines the workflow: up to 10 minutes for Claude Code and

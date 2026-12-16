@@ -419,8 +419,11 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
         "read" => {
             let id = request["request"]["id"].as_str().unwrap_or_default();
             let offset = request["request"]["offset"].as_u64().unwrap_or(0);
+            let size = request["request"]["size"]
+                .as_u64()
+                .map_or(crate::delegate::MAX_ANSWER, |s| usize::try_from(s).unwrap_or(usize::MAX).clamp(crate::delegate::MIN_PAGE, crate::delegate::MAX_PAGE));
             let text = engine.readable_result(session, id)?;
-            Ok(crate::delegate::page(&text, usize::try_from(offset).unwrap_or(usize::MAX), crate::delegate::MAX_ANSWER))
+            Ok(crate::delegate::page(&text, usize::try_from(offset).unwrap_or(usize::MAX), size))
         }
         "delegate" => {
             let req: crate::delegate::DelegateRequest =
@@ -516,12 +519,13 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                 }
             },{
                 "name":"read_result",
-                "description":"Read the rest of a long answer: a delegated session's answer or a Superweave workflow's result that arrived cut, with a note naming its id and the offset to read from. Returns { text, offset, next_offset, total }; call again with next_offset until it is null.",
+                "description":"Read the rest of a long answer: a delegated session's answer (its latest finished turn) or a finished Superweave workflow's result that arrived cut, with a note naming its id and the offset to read from. Returns { text, offset, next_offset, total }; call again with next_offset until it is null.",
                 "inputSchema":{
                     "type":"object",
                     "properties":{
                         "id":{"type":"string","description":"The session or workflow id from the cut note"},
-                        "offset":{"type":"integer","minimum":0,"description":"Byte offset to read from (from the cut note or the last next_offset)"}
+                        "offset":{"type":"integer","minimum":0,"description":"Byte offset to read from (from the cut note or the last next_offset)"},
+                        "size":{"type":"integer","minimum":1000,"maximum":30000,"description":"Optional: bytes per page (default 20000); smaller if your tool output is limited"}
                     },
                     "required":["id"]
                 }

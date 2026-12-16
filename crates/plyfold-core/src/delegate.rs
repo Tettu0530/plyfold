@@ -18,8 +18,12 @@ pub const MAX_ACTIVE: usize = 8;
 /// (Codex: 60 seconds)
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(40);
 pub const MAX_WAIT: Duration = Duration::from_secs(55);
-/// What a child's answer may take up in the asking agent's context; read_result gives the rest in pages this size
-pub const MAX_ANSWER: usize = 30_000;
+/// What a child's answer may take up in the asking agent's context, and read_result's default page: well under the
+/// tool output limits agents set (Claude Code: 25,000 tokens)
+pub const MAX_ANSWER: usize = 20_000;
+/// read_result pages, in bytes
+pub const MIN_PAGE: usize = 1_000;
+pub const MAX_PAGE: usize = 30_000;
 /// The longest answer kept whole (for a workflow's script and read_result)
 const MAX_FULL_ANSWER: usize = 1024 * 1024;
 const MAX_PROMPT: usize = 60_000;
@@ -190,6 +194,12 @@ impl Engine {
     }
 
     pub(crate) fn delegate_result(&self, child: &str, end: TurnEnd, notes: Vec<String>) -> DelegateResult {
+        let answer = full_answer(self, child);
+        self.delegate_result_with(child, end, notes, answer.as_deref())
+    }
+
+    /// `answer`: the child's whole answer (see full_answer), read once by the caller
+    pub(crate) fn delegate_result_with(&self, child: &str, end: TurnEnd, notes: Vec<String>, answer: Option<&str>) -> DelegateResult {
         let rec = self.store().get_session(child).ok();
         let changes = self.diff_stats(child, false).ok().map(|d| Changes { files: d.files, added: d.added, removed: d.removed });
         let (status, error) = match end {
@@ -203,7 +213,7 @@ impl Engine {
             title: rec.as_ref().map(|r| r.title.clone()).unwrap_or_default(),
             profile: rec.as_ref().map(|r| r.profile.clone()).unwrap_or_default(),
             status,
-            answer: final_answer(self, child),
+            answer: answer.map(|a| cut_for_context(a, child, MAX_ANSWER)),
             branch: rec.and_then(|r| r.branch),
             changes: changes.filter(|c| c.files > 0),
             error,
@@ -255,11 +265,6 @@ pub(crate) fn title_of(prompt: &str) -> String {
     title
 }
 
-/// The child's answer cut to fit the asking agent's context, with a note on how to read the rest
-fn final_answer(engine: &Engine, child: &str) -> Option<String> {
-    full_answer(engine, child).map(|answer| cut_for_context(&answer, child, MAX_ANSWER))
-}
-
 /// `text` if it fits in `max` bytes; else its start and a note that read_result gives the rest
 pub(crate) fn cut_for_context(text: &str, id: &str, max: usize) -> String {
     if text.len() <= max {
@@ -271,8 +276,10 @@ pub(crate) fn cut_for_context(text: &str, id: &str, max: usize) -> String {
 
 /// One page of `text` from byte `offset` (moved back to a character boundary), for read_result
 pub fn page(text: &str, offset: usize, size: usize) -> Value {
+    // At least one whole character, so that a page always moves on
+    let size = size.max(4);
     let offset = (0..=offset.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
-    let end = (offset + size).min(text.len());
+    let end = offset.saturating_add(size).min(text.len());
     let end = (offset..=end).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
     json!({
         "text": &text[offset..end],
@@ -282,16 +289,22 @@ pub fn page(text: &str, offset: usize, size: usize) -> Value {
     })
 }
 
-/// The text the child wrote after its last tool call in its last turn: what it answers with
+/// The text the child wrote after its last tool call in its last turn: what it answers with. Only updates of the ACP
+/// session that prompt went to count (not a subagent's, which share the connection)
 pub(crate) fn full_answer(engine: &Engine, child: &str) -> Option<String> {
-    let events = engine.store().events(child, None, 100_000).ok()?;
-    let start = events.iter().rposition(|e| e.kind == EventKind::FrameOut && e.payload.contains("\"session/prompt\""))?;
+    let start = engine.store().last_prompt_id(child).ok()??;
+    let events = engine.store().events(child, Some(start - 1), 100_000).ok()?;
+    let prompt: Value = serde_json::from_str(&events.first()?.payload).ok()?;
+    let sid = prompt["params"]["sessionId"].as_str().unwrap_or_default().to_string();
     let mut answer = String::new();
-    for e in &events[start..] {
+    for e in &events[1..] {
         if e.kind != EventKind::FrameIn || !e.payload.contains("\"session/update\"") {
             continue;
         }
         let Ok(v) = serde_json::from_str::<Value>(&e.payload) else { continue };
+        if !sid.is_empty() && v["params"]["sessionId"].as_str() != Some(sid.as_str()) {
+            continue;
+        }
         let update = &v["params"]["update"];
         match update["sessionUpdate"].as_str() {
             Some("tool_call") => answer.clear(),
@@ -309,4 +322,25 @@ pub(crate) fn full_answer(engine: &Engine, child: &str) -> Option<String> {
     } else {
         answer.to_string()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cut_for_context, page};
+
+    #[test]
+    fn pages_move_on_and_meet_the_cut_note() {
+        let text = "あいうえお".repeat(10);
+        // A page smaller than a character still moves on; a mid-character offset goes back to the character's start
+        let p = page(&text, 0, 0);
+        assert_eq!(p["text"], "あ");
+        assert_eq!(p["next_offset"], 3);
+        assert_eq!(page(&text, 4, 6)["offset"], 3);
+        assert_eq!(page(&text, usize::MAX, usize::MAX)["text"], "");
+        assert_eq!(page("", 0, 10)["next_offset"], serde_json::Value::Null);
+        // The note's offset is where the next page starts
+        let cut = cut_for_context(&text, "s1", 10);
+        assert!(cut.starts_with("あいう\n\n[cut at byte 9 of 150"), "{cut}");
+        assert_eq!(page(&text, 9, 3)["text"], "え");
+    }
 }

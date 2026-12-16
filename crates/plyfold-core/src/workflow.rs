@@ -95,11 +95,24 @@ fn refused(reason: &str) -> CoreError {
 }
 
 /// A record as the window gets it: the script and inputs only while it waits to be allowed (they can be long)
+/// What the window shows of a result at most (the asking agent reads the whole of it with read_result)
+const RESULT_SHOWN: usize = 64 * 1024;
+
 fn shown(w: &WorkflowRecord) -> WorkflowRecord {
     let mut w = w.clone();
     if w.status != WorkflowStatus::Pending {
         w.script.clear();
         w.inputs = Value::Null;
+    }
+    if let Some(result) = &w.result {
+        let text = match result {
+            Value::String(s) => s.clone(),
+            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        };
+        if text.len() > RESULT_SHOWN {
+            w.result =
+                Some(Value::String(format!("{}\n\n[{} bytes in all; the asking session can read the whole result]", clip(&text, RESULT_SHOWN), text.len())));
+        }
     }
     w
 }
@@ -389,6 +402,10 @@ impl Engine {
         if child.delegate_of.as_deref() != Some(asker) {
             return Err(refused());
         }
+        // Mid-turn the answer is not finished, and reading it would mix two turns' pages
+        if matches!(child.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled) {
+            return Err(CoreError::SessionMessage(format!("Session \"{id}\" is still working; its answer arrives when its turn ends.")));
+        }
         crate::delegate::full_answer(self, id).ok_or_else(|| CoreError::SessionMessage(format!("Session \"{id}\" has no answer yet.")))
     }
 
@@ -560,14 +577,15 @@ impl Engine {
     }
 
     fn child_value(&self, id: &str, end: TurnEnd, notes: Vec<String>) -> Value {
-        let r = self.delegate_result(id, end, notes);
+        let answer = crate::delegate::full_answer(self, id);
+        let r = self.delegate_result_with(id, end, notes, answer.as_deref());
         json!({
             "session": r.session,
             "title": r.title,
             "profile": r.profile,
             "status": r.status,
             // The script gets the whole answer; only what reaches an agent's context is cut
-            "text": crate::delegate::full_answer(self, id).unwrap_or_default(),
+            "text": answer.unwrap_or_default(),
             "branch": r.branch,
             "changes": r.changes,
             "error": r.error,
