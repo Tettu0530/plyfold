@@ -1,10 +1,11 @@
 // Read-only pane peeking at a child subagent's live transcript, tool calls, state, Stop control, and permissions
 import { Activity, Bot, Clock, Square, SquareTerminal, Wrench } from "lucide-react";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { loadSession, subagentPaneOf, subagentTargetOf, useStore } from "@/state/store";
+import { PaneVisibleContext, useHeldSelector } from "@/lib/visibility";
+import { loadSession, subagentPaneOf, subagentTargetOf, useStore, type State } from "@/state/store";
 import { isBackgroundTaskOutcome } from "@/state/transcript";
 import { PermissionCard } from "./PermissionCard";
 import { isSubagentActive, SubagentStateBadge } from "./subagentStatus";
@@ -14,7 +15,8 @@ import { Transcript } from "./Transcript";
 export function SubagentTranscriptView({ parentId, subagentId, compact = false }: { parentId: string; subagentId: string; compact?: boolean }) {
   const t = useT();
   const paneId = subagentPaneOf(parentId, subagentId);
-  const sub = useStore((s) => s.subagents[paneId]);
+  // Held while the tab is hidden, so its transcript skips stream updates until shown
+  const sub = useStore(useHeldSelector((s: State) => s.subagents[paneId]));
   const parentRecord = useStore((s) => s.records[parentId]);
   const { cancelSubagent, cancel, respondPermission } = useStore.getState();
 
@@ -78,15 +80,16 @@ export function SubagentTranscriptView({ parentId, subagentId, compact = false }
 export function SubagentPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const target = subagentTargetOf(id);
-  const sub = useStore((s) => s.subagents[id]);
+  const sub = useStore(useHeldSelector((s: State) => s.subagents[id]));
+  const selected = useContext(PaneVisibleContext);
   const parentRecord = useStore((s) => (target ? s.records[target.parentId] : undefined));
   const parentLoaded = useStore((s) => (target ? (s.sessions[target.parentId]?.historyLoaded ?? true) : true));
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane, openInPane, cancelSubagent } = useStore.getState();
 
   useEffect(() => {
-    if (target && !parentLoaded) void loadSession(target.parentId);
-  }, [target, parentLoaded]);
+    if (selected && target && !parentLoaded) void loadSession(target.parentId);
+  }, [selected, target, parentLoaded]);
 
   const title = sub?.info.title || t("subagent.defaultTitle");
 

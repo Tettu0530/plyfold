@@ -1,6 +1,6 @@
 // Whether what a component shows can be seen: its pane's tab is the selected one, and the app window is not hidden.
 // Timers and polling that only refresh what is on screen stop when it cannot be seen
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useRef, useSyncExternalStore } from "react";
 
 /** Set by each tab's content: false while another tab of the pane is selected */
 export const PaneVisibleContext = createContext(true);
@@ -21,4 +21,19 @@ export function useVisible(): boolean {
   const inSelectedTab = useContext(PaneVisibleContext);
   const windowShown = useDocumentVisible();
   return inSelectedTab && windowShown;
+}
+
+/**
+ * Wraps a store selector so that, while this component cannot be seen, it returns what it last returned while it could.
+ * The store then sees no change and a hidden tab skips re-rendering on stream updates; it catches up when shown
+ */
+export function useHeldSelector<S, T>(selector: (state: S) => T): (state: S) => T {
+  const visible = useVisible();
+  const held = useRef<{ value: T } | null>(null);
+  return (state) => {
+    if (!visible && held.current) return held.current.value;
+    const value = selector(state);
+    held.current = { value };
+    return value;
+  };
 }

@@ -825,7 +825,7 @@ export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpane
   return settings.panel_mode === "subpanel" || settings.panel_mode === "legacy" ? settings.panel_mode : "hybrid";
 }
 
-interface State extends PaneTabs {
+export interface State extends PaneTabs {
   sessions: Record<string, SessionView>;
   /** Session metadata decoupled from high-frequency transcript updates (only changes when a session record is added, removed, or edited). */
   records: Record<string, SessionRecord>;
@@ -1712,7 +1712,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         },
         () => {},
       );
-      if (layout) for (const id of openTabs(layout)) void loadSession(id).catch(console.error);
+      // Only the selected tab of each pane; the others load when first selected (SessionPane, SubagentPane)
+      if (layout) for (const id of visibleSessions(layout)) if (id) void loadSession(id).catch(console.error);
     },
 
     splitFocused: (edge) => {

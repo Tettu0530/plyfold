@@ -40,7 +40,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
   const visible = useVisible();
   useEffect(() => {
-    if (!inRepo) return;
+    if (!inRepo || !visible) return;
     let alive = true;
     const refresh = () =>
       api
@@ -49,7 +49,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
         .catch(() => alive && setDiffStat(null));
     void refresh();
     window.addEventListener("focus", refresh);
-    const timer = visible && busy ? setInterval(refresh, 15_000) : undefined;
+    const timer = busy ? setInterval(refresh, 15_000) : undefined;
     return () => {
       alive = false;
       window.removeEventListener("focus", refresh);

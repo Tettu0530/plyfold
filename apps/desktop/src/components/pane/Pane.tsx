@@ -1,10 +1,11 @@
 import { X } from "lucide-react";
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense, useContext, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
 import type { Category } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { PaneVisibleContext, useHeldSelector } from "@/lib/visibility";
 import {
   isArtifact,
   isCompare,
@@ -16,6 +17,7 @@ import {
   isListed,
   isPreview,
   isSubagent,
+  loadSession,
   panelModeOf,
   subagentPaneOf,
   useStore,
@@ -37,7 +39,7 @@ import { ReviewColumn } from "./Review";
 import { SessionSidePanel } from "./SessionSidePanel";
 import { SideChatColumn } from "./SideChat";
 import type { SlashCommand } from "@/lib/types";
-import type { Queued } from "@/state/store";
+import type { Queued, State } from "@/state/store";
 
 const ArtifactPane = lazy(() => import("./ArtifactPane").then((m) => ({ default: m.ArtifactPane })));
 const ComparePane = lazy(() => import("./ComparePane").then((m) => ({ default: m.ComparePane })));
@@ -151,7 +153,14 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
 
 function SessionPane({ index, id }: { index: number; id: string }) {
   const t = useT();
-  const view = useStore((s) => (id ? s.sessions[id] : undefined));
+  // A tab behind another keeps what it last showed and skips stream updates until it is selected again
+  const view = useStore(useHeldSelector((s: State) => (id ? s.sessions[id] : undefined)));
+  const selected = useContext(PaneVisibleContext);
+  const historyLoaded = view?.historyLoaded;
+  // History is read when the tab is first selected, not for every tab restored behind another
+  useEffect(() => {
+    if (selected && historyLoaded === false) void loadSession(id).catch(console.error);
+  }, [selected, historyLoaded, id]);
   const focused = useStore((s) => s.focusedPane === index);
   const legacyPanels = useStore((s) => panelModeOf(s.settings) === "legacy");
   const {
@@ -175,13 +184,15 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const firstPermSubagentId = view?.permissions[0]?.subagentId ?? null;
   const firstPermSubagent = useStore((s) => (firstPermSubagentId ? s.subagents[subagentPaneOf(id, firstPermSubagentId)] : undefined));
   const recipients = useStore(
-    useShallow((s) => {
-      const source = s.sessions[id];
-      if (!source || !isListed(source)) return [];
-      return Object.values(s.sessions)
-        .filter((peer) => peer.record.id !== id && isListed(peer))
-        .map((peer) => peer.record);
-    }),
+    useHeldSelector(
+      useShallow((s: State) => {
+        const source = s.sessions[id];
+        if (!source || !isListed(source)) return [];
+        return Object.values(s.sessions)
+          .filter((peer) => peer.record.id !== id && isListed(peer))
+          .map((peer) => peer.record);
+      }),
+    ),
   );
   const paneRef = useRef<HTMLElement>(null);
 
