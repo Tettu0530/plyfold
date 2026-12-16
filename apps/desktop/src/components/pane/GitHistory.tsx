@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { commitGraph } from "@/lib/commitGraph";
 import type { GitCheckout, GitHistory } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useVisible } from "@/lib/visibility";
 import { useVirtualRange } from "@/lib/virtual";
 import { useStore } from "@/state/store";
 import { CommitGraphCell, graphWidth } from "./CommitGraphCell";
@@ -67,7 +68,10 @@ export function GitHistoryView({
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
 
+  // Read only while it can be seen (not behind another tab or in a hidden window); shown again, it reads afresh
+  const visible = useVisible();
   useEffect(() => {
+    if (!visible) return;
     let live = true;
     const load = () =>
       api.gitHistory(id).then(
@@ -87,7 +91,7 @@ export function GitHistoryView({
       live = false;
       window.removeEventListener("focus", onFocus);
     };
-  }, [id, version, runVersion, busy]);
+  }, [id, version, runVersion, busy, visible]);
 
   const refs = useMemo(() => {
     const byCommit = new Map<string, Ref[]>();

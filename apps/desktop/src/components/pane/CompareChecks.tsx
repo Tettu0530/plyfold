@@ -53,7 +53,7 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
     ([, status]) => status === "starting" || status === "working" || status === "awaiting_permission",
   );
   useEffect(() => {
-    if (!inTauri || !active) return;
+    if (!inTauri || !active || !visible) return;
     const candidates = JSON.parse(candidateStates) as [string, string][];
     if (!candidates.length) return;
     let alive = true;
@@ -74,7 +74,7 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
     void reload();
     window.addEventListener("focus", reload);
     // Evidence only changes while a candidate works; idle candidates are read once (and on focus)
-    const timer = visible && working ? setInterval(reload, 15_000) : undefined;
+    const timer = working ? setInterval(reload, 15_000) : undefined;
     return () => {
       alive = false;
       window.removeEventListener("focus", reload);

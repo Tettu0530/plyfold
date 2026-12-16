@@ -108,8 +108,10 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   const revision = loaded?.key === diffKey ? loaded.revision : undefined;
   const error = tab === "branch" && branchError ? branchError : loaded?.key === diffKey ? loaded.error : null;
 
+  // Reads and focus refreshes run only while this can be seen; a hidden one reads again when shown
+  const visible = useVisible();
   useEffect(() => {
-    if (tab !== "branch" || !canRead) return;
+    if (!visible || tab !== "branch" || !canRead) return;
     let alive = true;
     const refresh = () => {
       void api.diffBranches(sid).then(
@@ -129,14 +131,13 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
       alive = false;
       window.removeEventListener("focus", refresh);
     };
-  }, [canRead, diffVersion, sid, status, tab]);
+  }, [canRead, diffVersion, sid, status, tab, visible]);
 
   // On open, after worktree actions and status changes, when the window comes back, and every few seconds while the
   // agent works (it edits files mid-turn)
   // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
-  const visible = useVisible();
   useEffect(() => {
-    if (!canRead || (tab === "branch" && !targetRef)) return;
+    if (!visible || !canRead || (tab === "branch" && !targetRef)) return;
     let alive = true;
     let request = 0;
     const reload = () => {
@@ -178,7 +179,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     };
     reload();
     window.addEventListener("focus", reload);
-    const timer = visible && (busy || (canReview && commentsOpen)) ? setInterval(reload, busy ? 5000 : 15000) : undefined;
+    const timer = busy || (canReview && commentsOpen) ? setInterval(reload, busy ? 5000 : 15000) : undefined;
     return () => {
       alive = false;
       window.removeEventListener("focus", reload);

@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Tabs behind the selected one rest: a hidden session's transcript no longer re-renders while it streams and catches up when shown, Git, file and comparison views read and refresh only while visible (returning to the window no longer starts a git call per hidden tab), and at startup only the selected tab of each pane loads its history.
 - Long runs keep less in memory: deleting a session or emptying the trash clears everything kept for it (side chats, workflows, mail, subagents and more) in the window and in the engine, transcripts nobody is looking at are let go of after a turn ends (not while a background task still runs), and a cached file list is released once it expires.
 - Idle sessions no longer wake every second: the stall watchdog sleeps until a turn starts or its deadline comes. Session updates are parsed once instead of twice, and logging no longer takes a lock shared by all sessions.
 - Lighter SQLite work: prompt lookups use the usage index instead of scanning every frame, the daily usage check no longer reads prompt contents (which can hold megabytes of images) and runs off the async workers, and reopening a session flushes queued events once instead of once per page.

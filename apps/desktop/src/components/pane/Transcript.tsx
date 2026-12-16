@@ -1139,16 +1139,20 @@ export function Transcript({
   }, [find?.sessionId]);
   const currentRef = useRef(current);
   currentRef.current = current;
+  // Once per find step. A hit can also turn up later, when history still loading arrives: scroll to it then
+  const scrolledFor = useRef<number | null>(null);
+  const hasCurrent = !!current;
   useEffect(() => {
     const m = currentRef.current;
-    if (!m) return;
+    if (!m || find?.token == null || scrolledFor.current === find.token) return;
+    scrolledFor.current = find.token;
     const root = scroller.current;
     const item = root?.querySelector<HTMLElement>(`[data-find-item="${m.itemIndex}"]`);
     const hit = item?.querySelector<HTMLElement>(`[data-find-hit="${m.occurrence}"]`);
     (hit ?? item)?.scrollIntoView({ block: "center" });
     atBottom.current = false;
     setAwayFromBottom(true);
-  }, [find?.token]);
+  }, [find?.token, hasCurrent]);
 
   // Follow new output (a new item, or the last one growing while it streams). Not while a find result is being shown
   const last = items[items.length - 1];

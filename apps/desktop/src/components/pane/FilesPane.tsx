@@ -20,6 +20,7 @@ import { api, inTauri } from "@/lib/api";
 import type { TextFile } from "@/lib/types";
 import { fileNameOf, parentDirOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
+import { useVisible } from "@/lib/visibility";
 import { useVirtualRange } from "@/lib/virtual";
 import { touchedFiles, type TouchedFile } from "@/state/paneData";
 import { filePathOf, filesSessionOf, useStore } from "@/state/store";
@@ -48,10 +49,13 @@ export function splitDisplayPath(path: string, base: string | null): { name: str
 /** Identical file snapshot — returning the previous state avoids re-rendering and preserves scroll/selection */
 export const sameTextFile = (a: TextFile | null, b: TextFile) => a !== null && a.text === b.text && a.size === b.size && a.truncated === b.truncated;
 
-/** Increments when the file may have changed on disk (agent tool updates or returning to the window) */
+/** Increments when the file may have changed on disk (agent tool updates or returning to the window). Only while it
+ * can be seen: a view behind another tab or in a hidden window re-reads once when it is shown again */
 function useFileRefreshKey(version: string | number): number {
+  const visible = useVisible();
   const [key, setKey] = useState(0);
   const prevVersion = useRef(version);
+  const wasHidden = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const schedule = (delay: number) => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -61,26 +65,29 @@ function useFileRefreshKey(version: string | number): number {
     }, delay);
   };
   useEffect(() => {
-    if (prevVersion.current === version) return;
+    if (!visible || prevVersion.current === version) return;
     prevVersion.current = version;
     schedule(REFRESH_DEBOUNCE_MS);
-  }, [version]);
+  }, [version, visible]);
   useEffect(() => {
+    if (!visible) {
+      wasHidden.current = true;
+      return;
+    }
     const bump = () => schedule(FOCUS_DEBOUNCE_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") bump();
-    };
+    if (wasHidden.current) {
+      wasHidden.current = false;
+      bump();
+    }
     window.addEventListener("focus", bump);
-    document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.removeEventListener("focus", bump);
-      document.removeEventListener("visibilitychange", onVisible);
       if (timer.current !== null) {
         clearTimeout(timer.current);
         timer.current = null;
       }
     };
-  }, []);
+  }, [visible]);
   return key;
 }
 
@@ -567,9 +574,11 @@ function TextView({
   const [file, setFile] = useState<TextFile | null>(initialFile ?? null);
   const [error, setError] = useState<string | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  // Read only what can be seen: a file behind another tab is read when its tab is shown
+  const seen = useVisible();
 
   useEffect(() => {
-    if (initialFile !== undefined || !inTauri) return;
+    if (initialFile !== undefined || !inTauri || !seen) return;
     let alive = true;
     api.readTextFile(path).then(
       (next) => {
@@ -582,7 +591,7 @@ function TextView({
     return () => {
       alive = false;
     };
-  }, [path, initialFile, refreshKey, navSeq]);
+  }, [path, initialFile, refreshKey, navSeq, seen]);
 
   const lines = useMemo(() => (file?.text != null ? file.text.replace(/\r?\n$/, "").split(/\r?\n/) : []), [file]);
   const shown = useMemo(() => (lines.length > MAX_LINES ? lines.slice(0, MAX_LINES) : lines), [lines]);
