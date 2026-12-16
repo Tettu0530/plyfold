@@ -50,6 +50,9 @@ pub struct ProfileForm {
     /// Model name to send instead of the agent's own (a custom provider often has names of its own)
     #[serde(default)]
     pub model: Option<String>,
+    /// A plugin provider behind the custom provider's base URL
+    #[serde(default)]
+    pub provider: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +305,7 @@ pub fn describe(name: &str, def: &ProfileDef) -> ProfileForm {
         command: def.command.clone(),
         mcp: def.mcp.iter().map(McpForm::from).collect(),
         fallback: def.fallback.clone(),
+        provider: def.provider.clone().filter(|_| auth == AuthKind::Custom),
         model: match def.agent.as_str() {
             "claude" => def.env.get(CLAUDE_MODEL_VARS[0]).cloned(),
             "codex" => codex_model(&def.files),
@@ -391,6 +395,7 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
     def.command = form.command.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
     def.isolate = form.isolate && config_dir.is_none();
     def.fallback = form.fallback.clone().filter(|f| !f.trim().is_empty() && *f != form.name);
+    def.provider = form.provider.clone().filter(|p| form.auth == AuthKind::Custom && !p.trim().is_empty());
 
     let s = spec(&form.agent);
     if form.auth != AuthKind::Login && s.is_none() {
@@ -1178,6 +1183,7 @@ mod tests {
             command: None,
             mcp: Vec::new(),
             fallback: None,
+            provider: None,
             model: None,
         }
     }
@@ -1315,6 +1321,19 @@ mod tests {
         f.mcp.pop();
         f.mcp[1].url = "example.invalid".into();
         assert!(to_def(&f, None).is_err());
+    }
+
+    #[test]
+    fn keeps_the_provider_only_for_a_custom_endpoint() {
+        let mut f = form("claude", AuthKind::Custom, Some("https://api.openkodo.ai"));
+        f.provider = Some("openkodo".into());
+        let def = to_def(&f, None).unwrap();
+        assert_eq!(def.provider.as_deref(), Some("openkodo"));
+        assert_eq!(describe("p", &def).provider.as_deref(), Some("openkodo"));
+        // Switching to the agent's own login drops it
+        f.auth = AuthKind::Login;
+        f.base_url = None;
+        assert_eq!(to_def(&f, Some(&def)).unwrap().provider, None);
     }
 
     #[test]

@@ -113,6 +113,12 @@ export const profiles = {
   fallbackOff: "切り替えない",
   model: "モデル",
   modelPlaceholder: "既定",
+  provider: "プロバイダー",
+  providerManual: "手動",
+  providerGetKey: "キーを取得",
+  providerModels: "{provider} のモデル {count} 件",
+  providerModelsFailed: "モデル一覧を取得できません: {error}",
+  providerModelsNeedKey: "キーを入れるとモデル一覧を取得します",
   registryNoBuild: "このシステム向けのビルドは配布されていません",
   registryNoChecksum: "チェックサムが公開されておらず、ダウンロードしたものを検証できないため、追加しません",
 } satisfies Record<string, string>;

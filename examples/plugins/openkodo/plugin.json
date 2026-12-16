@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": "openkodo",
+  "name": "OpenKodo",
+  "version": "0.1.0",
+  "permissions": [],
+  "providers": [
+    {
+      "id": "openkodo",
+      "name": "OpenKodo",
+      "icon": "icon.svg",
+      "key": { "prefix": "ok_live_", "url": "https://openkodo.ai/dashboard" },
+      "endpoints": {
+        "anthropic": "https://api.openkodo.ai",
+        "openai": "https://api.openkodo.ai/v1"
+      },
+      "models": {
+        "url": "https://api.openkodo.ai/v1/models",
+        "list": "/data",
+        "id": "/id",
+        "efforts": "/reasoning_efforts"
+      },
+      "usage": {
+        "url": "https://api.openkodo.ai/api/plugin/usage",
+        "plan": "/plan",
+        "windows": [
+          { "minutes": 300, "used_percent": "/window_5h_used_pct", "resets_at": "/resets_5h_at" },
+          { "minutes": 10080, "used_percent": "/window_7d_used_pct", "resets_at": "/resets_7d_at" }
+        ]
+      }
+    }
+  ]
+}

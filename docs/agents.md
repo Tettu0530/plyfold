@@ -42,6 +42,7 @@ The header shows subscription usage limits for profiles with a session tab open,
 - Codex and Claude Code support separate config directories for usage checks.
 - Antigravity usage checks use the default `agy` sign-in.
 - OpenCode reads Go limits from the CLI's OpenCode Console sign-in and needs a CLI with the experimental usage limits API.
+- A profile that uses a plugin provider with `usage` shows that provider's windows, read with the profile's key. See [plugins](plugins.md#providers).
 
 ## MCP servers
 

@@ -46,6 +46,8 @@ import type {
   McpServerForm,
   ShellEvent,
   PluginInfo,
+  Provider,
+  ProviderModel,
   SlashCommand,
 } from "./types";
 
@@ -134,6 +136,8 @@ export const api = {
   pluginCommands: (id: string) => invoke<(SlashCommand & { plugin: string })[]>("plugin_commands", { id }),
   expandPluginCommand: (id: string, name: string, args: string) => invoke<string>("expand_plugin_command", { id, name, args }),
   openPluginsFolder: () => invoke<void>("open_plugins_folder"),
+  listProviders: () => invoke<Provider[]>("list_providers"),
+  providerModels: (provider: string, key: string | null, profile: string | null) => invoke<ProviderModel[]>("provider_models", { provider, key, profile }),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
   prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
   prepareSessionMessage: (from: string, to: string, text: string) => invoke<string>("prepare_session_message", { from, to, text }),

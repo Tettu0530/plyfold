@@ -493,6 +493,105 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), String>
     Ok(())
 }
 
+/// A model a provider lists
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProviderModel {
+    pub id: String,
+    pub name: Option<String>,
+    /// Effort levels it accepts, when the provider says
+    pub efforts: Vec<String>,
+}
+
+/// Largest response read from a provider
+const MAX_RESPONSE: usize = 1024 * 1024;
+
+/// GET a provider URL with the key as a bearer token. The system curl does the request (no TLS stack is bundled);
+/// the key goes in on stdin, never on the command line
+pub async fn fetch_json(url: &str, key: &str) -> Result<Value, String> {
+    use tokio::io::AsyncWriteExt;
+    check_url(url)?;
+    if key.contains(['\r', '\n']) {
+        return Err("the key contains a line break".into());
+    }
+    let mut child = plyfold_acp::agent_command("curl")
+        .args(["-sS", "-f", "--max-time", "15", "--proto", "=https", "--max-filesize", "1048576", "-H", "@-", "-H", "Accept: application/json", url])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("curl: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("curl: no stdin")?;
+    stdin.write_all(format!("Authorization: Bearer {key}\n").as_bytes()).await.map_err(|e| e.to_string())?;
+    drop(stdin);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait_with_output())
+        .await
+        .map_err(|_| "the provider did not answer".to_string())?
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(err.trim().trim_start_matches("curl: ").chars().take(300).collect());
+    }
+    if out.stdout.len() > MAX_RESPONSE {
+        return Err("the response is larger than 1 MB".into());
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("not JSON: {e}"))
+}
+
+/// The models in a provider's models response
+pub fn read_models(spec: &ModelsSpec, v: &Value) -> Vec<ProviderModel> {
+    let Some(list) = v.pointer(&spec.list).and_then(Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter_map(|m| {
+            let id = m.pointer(&spec.id)?.as_str()?.to_string();
+            let name = spec.name.as_deref().and_then(|p| m.pointer(p)).and_then(Value::as_str).map(str::to_string);
+            let efforts = spec
+                .efforts
+                .as_deref()
+                .and_then(|p| m.pointer(p))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            Some(ProviderModel { id, name, efforts })
+        })
+        .take(500)
+        .collect()
+}
+
+/// The windows in a provider's usage response
+pub fn read_usage(spec: &UsageSpec, v: &Value) -> crate::quota::QuotaReport {
+    let number = |x: &Value| x.as_f64().or_else(|| x.as_str().and_then(|s| s.trim().parse().ok()));
+    let windows: Vec<crate::quota::QuotaWindow> = spec
+        .windows
+        .iter()
+        .filter_map(|w| {
+            let used = number(v.pointer(&w.used_percent)?)?;
+            Some(crate::quota::QuotaWindow {
+                minutes: w.minutes,
+                used_percent: used.clamp(0.0, 100.0),
+                resets_at: w.resets_at.as_deref().and_then(|p| v.pointer(p)).and_then(epoch_ms),
+                name: w.name.clone(),
+            })
+        })
+        .collect();
+    let plan = spec.plan.as_deref().and_then(|p| v.pointer(p)).and_then(Value::as_str).map(str::to_string);
+    let status = if windows.is_empty() { crate::quota::QuotaStatus::Unavailable } else { crate::quota::QuotaStatus::Ready };
+    crate::quota::QuotaReport { status, plan, windows }
+}
+
+/// Epoch seconds, epoch milliseconds or an RFC 3339 time, as epoch milliseconds
+fn epoch_ms(v: &Value) -> Option<i64> {
+    if let Some(n) = v.as_f64() {
+        // Seconds until the year 33658; anything larger is already milliseconds
+        return Some(if n.abs() < 1e12 { (n * 1000.0) as i64 } else { n as i64 });
+    }
+    let s = v.as_str()?.trim();
+    if let Ok(n) = s.parse::<f64>() {
+        return epoch_ms(&Value::from(n));
+    }
+    s.parse::<jiff::Timestamp>().ok().map(|t| t.as_millisecond())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +691,53 @@ mod tests {
         let p = load(&plugin(&root, "openkodo", manifest, &[("icon.svg", "<svg/>")]), Scope::User, None, &Approvals::default());
         assert_eq!(p.state, PluginState::Loaded);
         assert_eq!(p.providers[0].endpoints["anthropic"], "https://api.openkodo.ai");
+    }
+
+    #[test]
+    fn the_example_plugins_load() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+        let found = scan(&dir, Scope::User, None, &Approvals::default());
+        assert!(found.len() >= 2);
+        for p in &found {
+            assert_eq!(p.state, PluginState::Loaded, "{}", p.id);
+        }
+    }
+
+    #[test]
+    fn reads_models_and_usage_by_pointer() {
+        let models = ModelsSpec {
+            url: "https://x.test/v1/models".into(),
+            list: "/data".into(),
+            id: "/id".into(),
+            name: None,
+            efforts: Some("/reasoning_efforts".into()),
+        };
+        let v = serde_json::json!({ "data": [
+            { "id": "deepseek-v4-pro-0813", "reasoning_efforts": ["none", "low", "high", "max"] },
+            { "id": "glm-5.3" },
+            { "name": "no id" }
+        ] });
+        let got = read_models(&models, &v);
+        assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["deepseek-v4-pro-0813", "glm-5.3"]);
+        assert_eq!(got[0].efforts, ["none", "low", "high", "max"]);
+
+        let usage = UsageSpec {
+            url: "https://x.test/usage".into(),
+            plan: Some("/plan".into()),
+            windows: vec![
+                UsageWindowSpec { minutes: Some(300), used_percent: "/w5".into(), resets_at: Some("/r5".into()), name: None },
+                UsageWindowSpec { minutes: Some(10080), used_percent: "/w7".into(), resets_at: Some("/r7".into()), name: None },
+                UsageWindowSpec { minutes: None, used_percent: "/missing".into(), resets_at: None, name: None },
+            ],
+        };
+        let v = serde_json::json!({ "plan": "Pro", "w5": 12.5, "r5": "2026-12-16T10:00:00Z", "w7": "140", "r7": 1_781_600_000 });
+        let r = read_usage(&usage, &v);
+        assert_eq!(r.status, crate::quota::QuotaStatus::Ready);
+        assert_eq!(r.plan.as_deref(), Some("Pro"));
+        assert_eq!(r.windows.len(), 2);
+        assert_eq!(r.windows[0].resets_at, Some(1_797_415_200_000));
+        // Clamped to 100, and seconds read as such
+        assert_eq!((r.windows[1].used_percent, r.windows[1].resets_at), (100.0, Some(1_781_600_000_000)));
+        assert_eq!(read_usage(&usage, &serde_json::json!({})).status, crate::quota::QuotaStatus::Unavailable);
     }
 }

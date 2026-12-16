@@ -514,6 +514,27 @@ export interface ProfileForm {
   fallback?: string | null;
   /** Model name to send instead of the agent's own (a custom provider often has names of its own) */
   model?: string | null;
+  /** The plugin provider behind the custom provider's base URL */
+  provider?: string | null;
+}
+
+/** A model provider a user plugin adds (see docs/plugins.md) */
+export interface Provider {
+  id: string;
+  name: string;
+  icon: string | null;
+  icon_svg: string | null;
+  key: { prefix: string | null; url: string | null } | null;
+  /** Base URL per API family: "anthropic" (Claude Code), "openai" (Codex, OpenCode) */
+  endpoints: Record<string, string>;
+  models: object | null;
+  usage: object | null;
+}
+
+export interface ProviderModel {
+  id: string;
+  name: string | null;
+  efforts: string[];
 }
 
 export interface ProfileDetail {
@@ -557,6 +578,8 @@ export interface ProfileSummary {
   /** Its icon (SVG text), kept when it was added */
   agent_icon?: string | null;
   daily_limit?: DailyLimit | null;
+  /** The plugin provider behind its custom endpoint */
+  provider?: string | null;
 }
 
 /** An agent in the ACP Registry (src-tauri/src/registry.rs) */

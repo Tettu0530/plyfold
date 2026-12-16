@@ -352,6 +352,8 @@ struct ProfileSummary {
     /// The agent's icon (SVG text), kept when it was added from the ACP Registry
     agent_icon: Option<String>,
     daily_limit: Option<DailyLimit>,
+    /// The plugin provider behind its custom endpoint
+    provider: Option<String>,
 }
 
 #[tauri::command]
@@ -385,6 +387,7 @@ fn list_profiles(state: State<'_, AppState>) -> Vec<ProfileSummary> {
                 agent_name,
                 agent_icon,
                 daily_limit: cfg.daily_limits.get(name).cloned(),
+                provider: p.provider.clone(),
             }
         })
         .collect();
@@ -402,6 +405,7 @@ fn list_profiles(state: State<'_, AppState>) -> Vec<ProfileSummary> {
             agent_name,
             agent_icon,
             daily_limit: cfg.daily_limits.get(agent).cloned(),
+            provider: None,
         });
     }
     out
@@ -473,6 +477,40 @@ async fn plugin_commands(state: State<'_, AppState>, id: String) -> CmdResult<Ve
 #[tauri::command]
 async fn expand_plugin_command(state: State<'_, AppState>, id: String, name: String, args: String) -> CmdResult<String> {
     blocking(&state, move |e| e.expand_plugin_command(&id, &name, &args)).await
+}
+
+#[derive(Serialize)]
+struct ProviderOut {
+    #[serde(flatten)]
+    provider: plyfold_core::plugins::Provider,
+    /// The icon's SVG text, read from the plugin folder
+    icon_svg: Option<String>,
+}
+
+/// Providers the user's plugins add
+#[tauri::command]
+async fn list_providers(state: State<'_, AppState>) -> CmdResult<Vec<ProviderOut>> {
+    blocking(&state, move |e| {
+        Ok(e.providers()
+            .into_iter()
+            .map(|(provider, dir)| {
+                let icon_svg = provider.icon.as_ref().and_then(|rel| std::fs::read_to_string(dir.join(rel)).ok()).filter(|t| t.len() <= 64 * 1024);
+                ProviderOut { provider, icon_svg }
+            })
+            .collect())
+    })
+    .await
+}
+
+/// A provider's models, with a key typed in the form or a saved profile's key
+#[tauri::command]
+async fn provider_models(
+    state: State<'_, AppState>,
+    provider: String,
+    key: Option<String>,
+    profile: Option<String>,
+) -> CmdResult<Vec<plyfold_core::plugins::ProviderModel>> {
+    state.engine.provider_models(&provider, key, profile.as_deref()).await.map_err(err)
 }
 
 /// Open the user's plugin folder, creating it first
@@ -1897,6 +1935,8 @@ pub fn run() {
             plugin_commands,
             expand_plugin_command,
             open_plugins_folder,
+            list_providers,
+            provider_models,
             list_sessions,
             session_history,
             transcript_pages,
