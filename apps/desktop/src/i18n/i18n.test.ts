@@ -68,4 +68,49 @@ describe("i18n", () => {
       }
     }
   });
+
+  it("keeps the same placeholders as Japanese", () => {
+    // What format() substitutes: {name}, and the argument of {count, plural, ...} (# stands for that argument).
+    // Category words (one, other, few, many, =0) are not arguments. Japanese does not pluralize, so a translation
+    // may add {count, plural, ...} whose argument is not in the Japanese string. A name Japanese uses must still be
+    // present, and a plain extra {name} must not.
+    const namesIn = (value: string) => {
+      const names = new Set<string>();
+      for (const match of value.matchAll(/\{(\w+)\}/g)) if (match[1]) names.add(match[1]);
+      for (const match of value.matchAll(/\{(\w+),\s*plural,/g)) if (match[1]) names.add(match[1]);
+      return names;
+    };
+    const pluralArguments = (value: string) => {
+      const names = new Set<string>();
+      for (const match of value.matchAll(/\{(\w+),\s*plural,/g)) if (match[1]) names.add(match[1]);
+      return names;
+    };
+
+    const problems: string[] = [];
+    for (const [lang, other] of [
+      ["en", en],
+      ["zh", zh],
+      ["es", es],
+      ["pt", pt],
+      ["fr", fr],
+      ["ko", ko],
+      ["ru", ru],
+    ] as [string, Record<string, Record<string, string>>][]) {
+      for (const [ns, dict] of Object.entries(ja)) {
+        const translated = other[ns] ?? {};
+        for (const [k, source] of Object.entries(dict)) {
+          const jaNames = namesIn(source);
+          const otherValue = translated[k] ?? "";
+          const otherNames = namesIn(otherValue);
+          const addedByPlural = pluralArguments(otherValue);
+          const missing = [...jaNames].filter((name) => !otherNames.has(name)).sort();
+          const extra = [...otherNames].filter((name) => !jaNames.has(name) && !addedByPlural.has(name)).sort();
+          if (missing.length === 0 && extra.length === 0) continue;
+          const detail = [...(missing.length ? [`missing ${missing.join(", ")}`] : []), ...(extra.length ? [`extra ${extra.join(", ")}`] : [])].join("; ");
+          problems.push(`${lang} ${ns}.${k}: ${detail}`);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
 });
