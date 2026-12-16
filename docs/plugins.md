@@ -183,9 +183,7 @@ Plugins grow by what Plyfold itself owns: comparison, verification, sessions, gi
 MCP tools already have extension points in each agent CLI, so plugins do not duplicate them. Each step keeps the
 earlier ones working and is gated by the manifest `schema`.
 
-1. **Packaging (0.21).** A plugin folder zipped as a `.plyfold-plugin` file, installed from Settings, by dropping it
-   on the window or by opening it. Installing shows the commands and, for a provider, the URLs it calls. Official
-   plugins live in a repository of their own and are released there, apart from the app.
+1. **Packaging (0.21, done).** `.plyfold-plugin` files and the plyfold-plugins repository; see Packages.
 2. **Transforms (0.22).** A small function that receives JSON and returns a fixed shape, run in the same QuickJS
    sandbox as Superweave with no network, file or key access and with time and memory caps. Plyfold still makes
    every request, only to the declared URLs. Uses:
