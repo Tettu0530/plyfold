@@ -1668,6 +1668,71 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
 }
 
 #[tokio::test]
+async fn long_answers_reach_the_script_whole_and_the_asker_in_pages() {
+    use plyfold_core::delegate::{MAX_ANSWER, page};
+    let root = tmp("workflow-long");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let other = eng.start_session(StartSession { profile: "mock".into(), title: "other".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+
+    // The mock answers "echo: " and the prompt: 50,006 bytes, more than fits in the asker's context at once
+    let script = r#"
+        const r = await plyfold.agent({ prompt: "x".repeat(50000), profile: "mock-keyed" });
+        return { length: r.text.length, text: r.text };
+    "#;
+    let w = eng.request_workflow(&parent.id, workflow_request(script)).await.unwrap();
+    // Not readable before it has finished
+    assert!(eng.readable_result(&parent.id, &w.id).is_err());
+    eng.approve_workflow(&w.id).unwrap();
+    let parent_id = parent.id.clone();
+    let mut done = None;
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match rx.recv().await {
+                Ok(EngineEvent::Workflow { workflow }) if workflow.id == w.id && workflow.status.finished() => done = Some(workflow),
+                Ok(EngineEvent::TurnEnded { session_id, .. }) if session_id == parent_id && done.is_some() => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the result was not handed back");
+    let done = done.unwrap();
+    // The script got the whole answer
+    assert_eq!(done.result.as_ref().unwrap()["length"], 50_006);
+
+    // The asker got the start and a note on how to read the rest
+    let prompts: String = eng.store().events(&parent.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
+    assert!(prompts.contains(&format!("call read_result with id \\\"{}\\\"", w.id)), "no cut note");
+    let full = eng.readable_result(&parent.id, &w.id).unwrap();
+    assert!(full.len() > MAX_ANSWER && full.contains(&"x".repeat(50_000)));
+    // Paging through it gives it back whole
+    let mut read = String::new();
+    let mut offset = 0;
+    loop {
+        let p = page(&full, offset, MAX_ANSWER);
+        read.push_str(p["text"].as_str().unwrap());
+        match p["next_offset"].as_u64() {
+            Some(next) => offset = next as usize,
+            None => break,
+        }
+    }
+    assert_eq!(read, full);
+    // A child's answer by its session id, and only for the session that asked
+    let child = &done.agents[0].session;
+    assert_eq!(eng.readable_result(&parent.id, child).unwrap().len(), 50_006);
+    assert!(eng.readable_result(&other.id, &w.id).is_err());
+    assert!(eng.readable_result(&other.id, child).is_err());
+    eng.close_session(child).await.unwrap();
+    eng.close_session(&other.id).await.unwrap();
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_denied_or_stopped_workflow_reports_so() {
     use plyfold_store::WorkflowStatus;
     let root = tmp("workflow-stop");

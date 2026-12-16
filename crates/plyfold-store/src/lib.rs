@@ -1228,6 +1228,15 @@ impl Store {
         Ok(rows.next().transpose()?)
     }
 
+    /// The id of the session's latest prompt sent to its agent
+    pub fn last_prompt_id(&self, session_id: &str) -> Result<Option<i64>, StoreError> {
+        self.flush();
+        let conn = self.read_conn();
+        Ok(conn
+            .prepare_cached("SELECT max(id) FROM events WHERE session_id = ?1 AND kind = 'frame_out' AND payload LIKE '%\"session/prompt\"%'")?
+            .query_row([session_id], |r| r.get(0))?)
+    }
+
     /// The id of the session's latest event (0 when it has none)
     pub fn last_event_id(&self, session_id: &str) -> Result<i64, StoreError> {
         self.flush();

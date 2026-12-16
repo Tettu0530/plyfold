@@ -25,8 +25,8 @@ pub const DEFAULT_CONCURRENCY: u32 = 4;
 pub const MAX_CONCURRENCY: u32 = 8;
 /// `plyfold.log` lines kept
 const MAX_LOG: usize = 200;
-/// What the result may take up in the asking agent's context
-const MAX_RESULT: usize = 12_000;
+/// What the result may take up in the asking agent's context; read_result gives the rest
+const MAX_RESULT: usize = crate::delegate::MAX_ANSWER;
 const MAX_PROMPT: usize = 60_000;
 /// How long run_workflow waits for the person to allow the workflow, by what the asking agent tolerates
 pub const APPROVAL_WAIT_LONG: Duration = Duration::from_secs(600);
@@ -35,8 +35,8 @@ pub const APPROVAL_WAIT_SHORT: Duration = Duration::from_secs(50);
 const PROMPT_SHOWN: usize = 2_000;
 const MAX_INPUTS: usize = 100_000;
 const MAX_TITLE: usize = 80;
-/// The largest result kept (the asking agent gets MAX_RESULT of it)
-const MAX_STORED_RESULT: usize = 256 * 1024;
+/// The largest result kept (the asking agent gets MAX_RESULT of it at first, the rest through read_result)
+const MAX_STORED_RESULT: usize = 1024 * 1024;
 /// Progress (phase, log) is saved and sent at most this often; other changes at once
 const PROGRESS_SAVE: Duration = Duration::from_millis(250);
 
@@ -95,11 +95,24 @@ fn refused(reason: &str) -> CoreError {
 }
 
 /// A record as the window gets it: the script and inputs only while it waits to be allowed (they can be long)
+/// What the window shows of a result at most (the asking agent reads the whole of it with read_result)
+const RESULT_SHOWN: usize = 64 * 1024;
+
 fn shown(w: &WorkflowRecord) -> WorkflowRecord {
     let mut w = w.clone();
     if w.status != WorkflowStatus::Pending {
         w.script.clear();
         w.inputs = Value::Null;
+    }
+    if let Some(result) = &w.result {
+        let text = match result {
+            Value::String(s) => s.clone(),
+            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        };
+        if text.len() > RESULT_SHOWN {
+            w.result =
+                Some(Value::String(format!("{}\n\n[{} bytes in all; the asking session can read the whole result]", clip(&text, RESULT_SHOWN), text.len())));
+        }
     }
     w
 }
@@ -348,13 +361,23 @@ impl Engine {
     /// The outcome, as a message to the session that asked
     async fn hand_back_workflow(&self, record: &WorkflowRecord) {
         let Ok(to) = self.store().get_session(&record.session_id) else { return };
+        let text = crate::delegate::cut_for_context(&self.workflow_outcome(record), &record.id, MAX_RESULT);
+        // Shown as from the workflow, not from a session
+        let mut from = to.clone();
+        from.id = record.id.clone();
+        from.title = format!("Superweave: {}", record.title);
+        self.deliver_delegate_result(from, to, text).await;
+    }
+
+    /// The whole outcome of a workflow as the asking agent reads it
+    pub(crate) fn workflow_outcome(&self, record: &WorkflowRecord) -> String {
         let sessions: Vec<Value> = record
             .agents
             .iter()
             .filter_map(|a| self.store().get_session(&a.session).ok())
             .map(|s| json!({"session": s.id, "title": s.title, "profile": s.profile, "branch": s.branch}))
             .collect();
-        let mut text = serde_json::to_string_pretty(&json!({
+        serde_json::to_string_pretty(&json!({
             "workflow": record.id,
             "title": record.title,
             "status": record.status,
@@ -362,17 +385,28 @@ impl Engine {
             "error": record.error,
             "sessions": sessions,
         }))
-        .unwrap_or_default();
-        if text.len() > MAX_RESULT {
-            let cut = (0..=MAX_RESULT).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
-            text.truncate(cut);
-            text.push_str("\n\n[cut: the full result is in the workflow card]");
+        .unwrap_or_default()
+    }
+
+    /// The whole text read_result pages through: a workflow's outcome or a child's answer, only for the session
+    /// that asked for it
+    pub fn readable_result(&self, asker: &str, id: &str) -> Result<String, CoreError> {
+        let refused = || CoreError::SessionMessage(format!("No result \"{id}\" belongs to this session."));
+        if let Ok(record) = self.workflow(id) {
+            if record.session_id != asker || matches!(record.status, WorkflowStatus::Pending | WorkflowStatus::Running) {
+                return Err(refused());
+            }
+            return Ok(self.workflow_outcome(&record));
         }
-        // Shown as from the workflow, not from a session
-        let mut from = to.clone();
-        from.id = record.id.clone();
-        from.title = format!("Superweave: {}", record.title);
-        self.deliver_delegate_result(from, to, text).await;
+        let child = self.store().get_session(id).map_err(|_| refused())?;
+        if child.delegate_of.as_deref() != Some(asker) {
+            return Err(refused());
+        }
+        // Mid-turn the answer is not finished, and reading it would mix two turns' pages
+        if matches!(child.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled) {
+            return Err(CoreError::SessionMessage(format!("Session \"{id}\" is still working; its answer arrives when its turn ends.")));
+        }
+        crate::delegate::full_answer(self, id).ok_or_else(|| CoreError::SessionMessage(format!("Session \"{id}\" has no answer yet.")))
     }
 
     async fn workflow_agent(&self, running: &Running, request: Value) -> Result<Value, String> {
@@ -543,13 +577,15 @@ impl Engine {
     }
 
     fn child_value(&self, id: &str, end: TurnEnd, notes: Vec<String>) -> Value {
-        let r = self.delegate_result(id, end, notes);
+        let answer = crate::delegate::full_answer(self, id);
+        let r = self.delegate_result_with(id, end, notes, answer.as_deref());
         json!({
             "session": r.session,
             "title": r.title,
             "profile": r.profile,
             "status": r.status,
-            "text": r.answer.unwrap_or_default(),
+            // The script gets the whole answer; only what reaches an agent's context is cut
+            "text": answer.unwrap_or_default(),
             "branch": r.branch,
             "changes": r.changes,
             "error": r.error,

@@ -7,6 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Fixed
 
 - While subagents work and the main agent has gone quiet after writing, the session shows "Waiting for subagents" again, without the speed and time that only described the subagents.
+- Long answers are no longer lost. A Superweave script gets each session's whole answer (it was cut at 12 KB), and a workflow result or delegated answer too long for the asking agent arrives with a note; the new `read_result` tool reads the rest in pages. Workflow results are kept up to 1 MB.
 
 ## [0.20.0] - 2026-12-15
 
