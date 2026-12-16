@@ -117,8 +117,17 @@ impl Connection {
     pub async fn spawn(spec: &SpawnSpec, sink: Option<FrameSink>) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Incoming>), AcpError> {
         let redactor = Arc::new(Redactor::new(spec.secrets.clone()));
 
-        let mut cmd = agent_command(&spec.command);
-        cmd.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        // An agent npx has already installed runs directly, so npx does not sit beside it for the whole session
+        #[cfg(unix)]
+        let direct = crate::npx::cache_dir(&spec.env_set).and_then(|cache| crate::npx::direct(&spec.command, &spec.args, &cache));
+        #[cfg(not(unix))]
+        let direct: Option<crate::npx::Direct> = None;
+        let (program, args) = match &direct {
+            Some(d) => ("node", d.args.as_slice()),
+            None => (spec.command.as_str(), spec.args.as_slice()),
+        };
+        let mut cmd = agent_command(program);
+        cmd.args(args).current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         // Its own process group, so that closing ends what it started too (npx runs node, which runs the agent's
         // server and MCP servers); ending only the first process would leave the rest running and holding locks
         #[cfg(unix)]
@@ -128,6 +137,21 @@ impl Connection {
         }
         for (k, v) in &spec.env_set {
             cmd.env(k, v);
+        }
+        // npx puts the package's own bin directory first on PATH; keep that for what the agent starts
+        if let Some(d) = &direct {
+            let path = spec
+                .env_set
+                .iter()
+                .find(|(k, _)| k == "PATH")
+                .map(|(_, v)| std::ffi::OsString::from(v))
+                .or_else(|| std::env::var_os("PATH"))
+                .unwrap_or_default();
+            let mut dirs = vec![d.bin_dir.clone()];
+            dirs.extend(std::env::split_paths(&path));
+            if let Ok(joined) = std::env::join_paths(dirs) {
+                cmd.env("PATH", joined);
+            }
         }
         let mut child = cmd.spawn().map_err(|source| AcpError::Spawn { command: spec.command.clone(), source })?;
 
