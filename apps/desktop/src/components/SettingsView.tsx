@@ -719,7 +719,7 @@ function UpdateCheck() {
         onClick={() => void checkForUpdate()}
         className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent disabled:opacity-50 disabled:hover:bg-transparent"
       >
-        <RefreshCw className={cn("size-3.5", state.kind === "checking" && "animate-spin")} aria-hidden />
+        {state.kind === "checking" ? <Spinner className="size-3.5" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />}
         {t(state.kind === "checking" ? "settings.updateChecking" : "settings.updateCheck")}
       </button>
     );
