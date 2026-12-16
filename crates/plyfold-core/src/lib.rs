@@ -2232,7 +2232,7 @@ impl Engine {
     }
 
     /// Use the first profile in the configured chain whose daily budget is still available.
-    fn profile_within_budget(&self, initial: &str, tried: &mut Vec<String>) -> Result<String, CoreError> {
+    async fn profile_within_budget(&self, initial: &str, tried: &mut Vec<String>) -> Result<String, CoreError> {
         // Snapshot the bounded fallback chain under a brief read lock so we never hold `config` across SQLite I/O.
         let chain: Vec<(String, plyfold_profile::DailyLimit)> = {
             let cfg = self.inner.config.read().unwrap();
@@ -2258,7 +2258,25 @@ impl Engine {
             }
             out
         };
-        let daily = daily_limits::DailyUsage::read(&self.inner.store)?;
+        // Reading and summing the day's usage is blocking work
+        let inner = Arc::clone(&self.inner);
+        let (initial, mut moved) = (initial.to_string(), std::mem::take(tried));
+        let (picked, moved) = tokio::task::spawn_blocking(move || {
+            let picked = daily_limits::DailyUsage::read(&inner.store).and_then(|daily| Self::pick_within_budget(&daily, &chain, &initial, &mut moved));
+            (picked, moved)
+        })
+        .await
+        .map_err(|e| CoreError::Io(std::io::Error::other(e)))?;
+        *tried = moved;
+        picked
+    }
+
+    fn pick_within_budget(
+        daily: &daily_limits::DailyUsage,
+        chain: &[(String, plyfold_profile::DailyLimit)],
+        initial: &str,
+        tried: &mut Vec<String>,
+    ) -> Result<String, CoreError> {
         let mut first_limit = None;
         for i in 0..chain.len() {
             let (current, limit) = &chain[i];
@@ -2293,7 +2311,13 @@ impl Engine {
         }
         loop {
             let rec = self.inner.store.get_session(id)?;
-            let to = self.profile_within_budget(&rec.profile, &mut tried)?;
+            let to = self.profile_within_budget(&rec.profile, &mut tried).await?;
+            // The budget is read off the runtime: the session may have been closed or moved meanwhile
+            let now = self.inner.store.get_session(id)?;
+            if now.profile != rec.profile {
+                continue;
+            }
+            self.inner.live(id)?;
             if to == rec.profile {
                 let engine = self.clone();
                 let text = text.to_string();
@@ -2692,13 +2716,17 @@ impl Engine {
         let Ok(rec) = inner.store.get_session(id) else { return false };
         tried.push(rec.profile.clone());
         let Some(candidate) = inner.config.read().unwrap().fallback_for(&rec.profile).filter(|p| !tried.contains(p)) else { return false };
-        let to = match self.profile_within_budget(&candidate, &mut tried) {
+        let to = match self.profile_within_budget(&candidate, &mut tried).await {
             Ok(to) => to,
             Err(error) => {
                 inner.notice(id, error.to_string());
                 return false;
             }
         };
+        // Read off the runtime: if the session was closed or moved meanwhile, this fallback no longer applies
+        if inner.store.get_session(id).map_or(true, |now| now.profile != rec.profile) || inner.live(id).is_err() {
+            return true;
+        }
         inner.notice(
             id,
             plyfold_i18n::tr!(
