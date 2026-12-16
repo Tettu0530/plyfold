@@ -130,13 +130,23 @@ fn introduction(record: &SessionRecord) -> Value {
 }
 
 impl Mailbox {
-    pub(crate) fn server(&self, id: &str, policy: Policy) -> Option<McpServerStdio> {
+    /// The mailbox server for a session's agent, and the token it was given
+    pub(crate) fn server(&self, id: &str, policy: Policy) -> Option<(McpServerStdio, String)> {
         if !matches!(policy, Policy::Coding | Policy::Chat) {
             return None;
         }
         let secret = token().ok()?;
         self.clients.lock().unwrap().insert(id.into(), secret.clone());
-        Some(McpServerStdio::new(SERVER, &self.executable).args(vec!["--session-mailbox".into(), self.port.to_string(), id.into(), secret]))
+        let server = McpServerStdio::new(SERVER, &self.executable).args(vec!["--session-mailbox".into(), self.port.to_string(), id.into(), secret.clone()]);
+        Some((server, secret))
+    }
+
+    /// Stop accepting a session's token: `token` only when it is still the current one, None whatever it is
+    pub(crate) fn forget(&self, id: &str, token: Option<&str>) {
+        let mut clients = self.clients.lock().unwrap();
+        if token.is_none_or(|t| clients.get(id).is_some_and(|known| known == t)) {
+            clients.remove(id);
+        }
     }
 
     fn issue(&self, sender: &str, recipient: &str, kind: MessageKind) -> Result<String, CoreError> {
@@ -579,4 +589,32 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
         stdout.flush()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+impl Mailbox {
+    pub(crate) fn knows(&self, id: &str) -> bool {
+        self.clients.lock().unwrap().contains_key(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_agent_releases_only_its_own_token() {
+        let mailbox = Mailbox { executable: "plyfold".into(), port: 1, clients: Mutex::default(), grants: Mutex::default(), waiting: Mutex::default() };
+        let (_, old) = mailbox.server("s", Policy::Coding).unwrap();
+        // Reopened before the old agent's release ran
+        let (_, new) = mailbox.server("s", Policy::Coding).unwrap();
+        mailbox.forget("s", Some(&old));
+        assert!(mailbox.knows("s"), "the newer agent keeps its token");
+        mailbox.forget("s", Some(&new));
+        assert!(!mailbox.knows("s"));
+        mailbox.server("s", Policy::Coding).unwrap();
+        mailbox.forget("s", None);
+        assert!(!mailbox.knows("s"));
+        assert!(mailbox.server("side", Policy::DeclineAll).is_none());
+    }
 }

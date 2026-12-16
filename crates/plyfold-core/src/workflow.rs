@@ -355,6 +355,12 @@ impl Engine {
         });
         let record = running.record.lock().unwrap().clone();
         self.inner.workflows.lock().unwrap().remove(&record.id);
+        {
+            let mut tallies = self.inner.tool_tallies.lock().unwrap();
+            for agent in &record.agents {
+                tallies.remove(&agent.session);
+            }
+        }
         self.hand_back_workflow(&record).await;
     }
 
@@ -565,12 +571,16 @@ impl Engine {
     pub fn workflow_activity(&self, id: &str) -> Result<HashMap<String, ToolActivity>, CoreError> {
         let record = self.workflow(id)?;
         let mut out = HashMap::new();
+        // Counts are kept between polls only while the workflow runs; a finished one is read whole when asked
+        let keep = record.status == WorkflowStatus::Running;
         for agent in record.agents.iter().filter(|a| !a.queued()) {
             // Read on from the last count, so a poll reads only what is new
             let mut tally = self.inner.tool_tallies.lock().unwrap().remove(&agent.session).unwrap_or_default();
             let read = self.store().tally_tools(&agent.session, &mut tally);
             out.insert(agent.session.clone(), tally.activity());
-            self.inner.tool_tallies.lock().unwrap().insert(agent.session.clone(), tally);
+            if keep {
+                self.inner.tool_tallies.lock().unwrap().insert(agent.session.clone(), tally);
+            }
             read?;
         }
         Ok(out)
