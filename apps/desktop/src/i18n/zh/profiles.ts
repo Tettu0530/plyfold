@@ -114,6 +114,12 @@ export const profiles: Record<keyof typeof source, string> = {
   fallbackOff: "不切换",
   model: "模型",
   modelPlaceholder: "默认",
+  provider: "提供商",
+  providerManual: "手动",
+  providerGetKey: "获取密钥",
+  providerModels: "{provider} 的 {count} 个模型",
+  providerModelsFailed: "无法加载模型：{error}",
+  providerModelsNeedKey: "输入密钥后加载模型",
   registryNoBuild: "没有适用于此系统的版本",
   registryNoChecksum: "未公开校验和，无法验证下载内容，因此不添加",
 };

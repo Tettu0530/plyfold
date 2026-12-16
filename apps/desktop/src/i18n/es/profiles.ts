@@ -117,6 +117,12 @@ export const profiles: Record<keyof typeof source, string> = {
   fallbackOff: "No cambiar",
   model: "Modelo",
   modelPlaceholder: "Predeterminado",
+  provider: "Proveedor",
+  providerManual: "Manual",
+  providerGetKey: "Obtener una clave",
+  providerModels: "{count, plural, one {# modelo} other {# modelos}} de {provider}",
+  providerModelsFailed: "No se pudieron cargar los modelos: {error}",
+  providerModelsNeedKey: "Introduce una clave para cargar los modelos",
   registryNoBuild: "No hay compilación disponible para este sistema.",
   registryNoChecksum: "No se publica suma de verificación, por lo que no se pudo comprobar la descarga; no se añadió.",
 };

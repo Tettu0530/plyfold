@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { useStore, isListedRecord } from "@/state/store";
 import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
 import { Keys } from "./Keys";
+import { ProviderChoice, ProviderKeyLink, useProviderModels, useProviders, providerFamily } from "./ProviderPicker";
 import { Segmented } from "./Segmented";
 import { QuotaSection, supportsQuota } from "./QuotaSection";
 import { RegistryList } from "./RegistryList";
@@ -805,8 +806,12 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
     mcp: [],
     fallback: null,
     model: null,
+    provider: null,
   });
   const [key, setKey] = useState<string | null>(name ? null : "");
+  const providers = useProviders(agent);
+  const provider = (form.auth === "custom" && providers.find((p) => p.id === form.provider)) || null;
+  const providerModels = useProviderModels(provider, key, name && detail?.form.provider === form.provider ? name : null);
   const [busy, setBusy] = useState<"save" | "check" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -878,7 +883,9 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
         <h2 className="text-base font-semibold">{name === undefined || name === null ? t("profiles.newProfile") : name === agent ? agentName(agent) : name}</h2>
       </div>
 
-      {supportsQuota(agent) && name && form.auth === "login" && <QuotaSection key={name} profile={name} />}
+      {name && ((supportsQuota(agent) && form.auth === "login") || (provider?.usage && detail?.form.provider === provider.id)) && (
+        <QuotaSection key={name} profile={name} />
+      )}
 
       <div className="grid grid-cols-2 gap-4">
         <Field label={t("profiles.name")} htmlFor="pf-name">
@@ -914,12 +921,23 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
 
       {needsKey && (
         <div className="flex flex-col gap-4">
+          {form.auth === "custom" && providers.length > 0 && (
+            <ProviderChoice
+              providers={providers}
+              value={provider?.id ?? null}
+              onPick={(p) => {
+                const family = providerFamily(agent);
+                set(p && family ? { provider: p.id, base_url: p.endpoints[family] ?? null } : { provider: null });
+              }}
+            />
+          )}
           {form.auth === "custom" && (
             <Field label={t("profiles.baseUrl")} htmlFor="pf-base">
               <Input
                 id="pf-base"
                 value={form.base_url ?? ""}
                 placeholder="https://"
+                readOnly={!!provider}
                 onChange={(e) => set({ base_url: e.target.value || null })}
                 className="h-8 font-mono text-xs"
               />
@@ -939,12 +957,13 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
                 type="password"
                 autoComplete="off"
                 value={key ?? ""}
-                placeholder={detail?.key_set ? t("profiles.newKey") : t("profiles.pasteKey")}
+                placeholder={provider?.key?.prefix ? `${provider.key.prefix}…` : detail?.key_set ? t("profiles.newKey") : t("profiles.pasteKey")}
                 onChange={(e) => setKey(e.target.value)}
                 className="h-8 font-mono text-xs"
               />
             )}
           </Field>
+          {provider && <ProviderKeyLink provider={provider} />}
         </div>
       )}
 
@@ -956,7 +975,27 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
             placeholder={t("profiles.modelPlaceholder")}
             onChange={(e) => set({ model: e.target.value || null })}
             className="h-8 font-mono text-xs"
+            // The provider's models are offered as the name is typed
+            list={providerModels.models?.length ? "pf-model-list" : undefined}
           />
+          {providerModels.models && (
+            <datalist id="pf-model-list">
+              {providerModels.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name ?? m.id}
+                </option>
+              ))}
+            </datalist>
+          )}
+          {provider?.models && (
+            <span className="text-xs text-muted-foreground">
+              {providerModels.error
+                ? t("profiles.providerModelsFailed", { error: providerModels.error })
+                : providerModels.models
+                  ? t("profiles.providerModels", { count: providerModels.models.length, provider: provider.name })
+                  : t("profiles.providerModelsNeedKey")}
+            </span>
+          )}
         </Field>
       )}
 

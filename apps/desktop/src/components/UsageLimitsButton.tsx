@@ -29,7 +29,7 @@ function useShownProfiles() {
         const profile = profileOfTab(s, id);
         if (profile) seen.add(profile);
       }
-      return s.profiles.filter((p) => seen.has(p.name) && supportsQuota(p.agent) && !p.keyed).map((p) => p.name);
+      return s.profiles.filter((p) => seen.has(p.name) && ((supportsQuota(p.agent) && !p.keyed) || !!p.provider)).map((p) => p.name);
     }),
   );
   const profiles = useStore((s) => s.profiles);

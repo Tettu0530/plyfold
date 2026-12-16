@@ -1075,8 +1075,66 @@ impl Engine {
         Ok(plugins::expand(&template, &plugins::TemplateValues { args: args.trim(), cwd: &cwd, branch: &branch, profile: &rec.profile }))
     }
 
+    /// Providers the user's own plugins declare (a repository's plugins cannot add one), with their plugin folder
+    pub fn providers(&self) -> Vec<(plugins::Provider, PathBuf)> {
+        self.list_plugins(&[])
+            .into_iter()
+            .filter(|p| p.state == plugins::PluginState::Loaded && p.scope == plugins::Scope::User)
+            .flat_map(|p| {
+                let dir = PathBuf::from(&p.dir);
+                p.providers.into_iter().map(move |pr| (pr, dir.clone()))
+            })
+            .collect()
+    }
+
+    fn provider(&self, id: &str) -> Result<plugins::Provider, CoreError> {
+        self.providers().into_iter().map(|(p, _)| p).find(|p| p.id == id).ok_or_else(|| CoreError::Plugin(format!("No loaded plugin provides \"{id}\"")))
+    }
+
+    /// The key a profile connects with, read from the keychain or the environment
+    fn profile_key(&self, profile: &str) -> Option<String> {
+        let config = self.inner.config.read().unwrap();
+        let def = config.profiles.get(profile)?;
+        let form = plyfold_profile::edit::describe(profile, def);
+        let var = plyfold_profile::edit::key_var(&def.agent, form.auth)?;
+        let source = def.keys.get(var)?;
+        if let Some(other) = source.strip_prefix("env:") {
+            return std::env::var(other).ok().filter(|k| !k.is_empty());
+        }
+        let (_, account) = plyfold_profile::edit::key_account(profile, def)?;
+        self.inner.secrets.get(&account).ok().filter(|k| !k.is_empty())
+    }
+
+    /// A provider's models, read with a key typed in the form or else with a saved profile's key
+    pub async fn provider_models(&self, provider: &str, key: Option<String>, profile: Option<&str>) -> Result<Vec<plugins::ProviderModel>, CoreError> {
+        let p = self.provider(provider)?;
+        let spec = p.models.ok_or_else(|| CoreError::Plugin(format!("{} lists no models", p.name)))?;
+        let key = key
+            .filter(|k| !k.trim().is_empty())
+            .or_else(|| profile.and_then(|n| self.profile_key(n)))
+            .ok_or_else(|| CoreError::Plugin("Enter the key first".into()))?;
+        let v = plugins::fetch_json(&spec.url, key.trim()).await.map_err(CoreError::Plugin)?;
+        Ok(plugins::read_models(&spec, &v))
+    }
+
+    /// A provider's usage windows for a profile that uses it
+    async fn provider_quota(&self, provider: &str, profile: &str) -> quota::QuotaReport {
+        let Ok(p) = self.provider(provider) else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
+        let Some(spec) = p.usage else { return quota::QuotaReport::only(quota::QuotaStatus::Unsupported) };
+        let Some(key) = self.profile_key(profile) else { return quota::QuotaReport::only(quota::QuotaStatus::SignedOut) };
+        match plugins::fetch_json(&spec.url, &key).await {
+            Ok(v) => plugins::read_usage(&spec, &v),
+            Err(_) => quota::QuotaReport::only(quota::QuotaStatus::Unavailable),
+        }
+    }
+
     /// The subscription's limit windows for a profile, read from its CLI
     pub async fn profile_quota(&self, profile: &str) -> quota::QuotaReport {
+        // A plugin provider reports its own windows
+        let provider = self.inner.config.read().unwrap().profiles.get(profile).and_then(|p| p.provider.clone());
+        if let Some(provider) = provider {
+            return self.provider_quota(&provider, profile).await;
+        }
         let (agent, home, custom_auth) = {
             let config = self.inner.config.read().unwrap();
             let def = config.profiles.get(profile);

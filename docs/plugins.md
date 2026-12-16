@@ -76,23 +76,24 @@ which must be `https`, and only with the key the person entered for a profile th
       "id": "openkodo",
       "name": "OpenKodo",
       "icon": "icon.svg",
-      "key": { "prefix": "ok_live_", "url": "https://openkodo.ai/dashboard" },
+      "key": { "prefix": "ok_live_", "url": "https://openkodo.dev" },
       "endpoints": {
-        "anthropic": "https://api.openkodo.ai",
-        "openai": "https://api.openkodo.ai/v1"
+        "anthropic": "https://api.openkodo.dev",
+        "openai": "https://api.openkodo.dev/v1"
       },
       "models": {
-        "url": "https://api.openkodo.ai/v1/models",
+        "url": "https://api.openkodo.dev/v1/models",
         "list": "/data",
         "id": "/id",
         "efforts": "/reasoning_efforts"
       },
       "usage": {
-        "url": "https://api.openkodo.ai/api/plugin/usage",
+        "url": "https://api.openkodo.dev/api/plugin/usage",
         "plan": "/plan",
         "windows": [
           { "minutes": 300, "used_percent": "/window_5h_used_pct", "resets_at": "/resets_5h_at" },
-          { "minutes": 10080, "used_percent": "/window_7d_used_pct", "resets_at": "/resets_7d_at" }
+          { "minutes": 10080, "used_percent": "/window_7d_used_pct", "resets_at": "/resets_7d_at" },
+          { "minutes": 43200, "name": "Plan", "used_percent": "/plan_used_pct", "resets_at": "/period_end" }
         ]
       }
     }
@@ -111,11 +112,11 @@ which must be `https`, and only with the key the person entered for a profile th
 
 ### Using a provider
 
-- New profile → the provider appears next to "Custom provider" with its icon. Picking it fills the base URL for the
-  chosen agent and shows the key prefix and where to get a key. The profile remembers the provider (`provider` in
+- New profile → choose "Custom provider", then pick the provider (with its icon) instead of "Manual". Picking it
+  fills the base URL for the chosen agent, locks it, and shows the key prefix and where to get a key. The profile remembers the provider (`provider` in
   `config.toml`), so one key can back a Claude Code and a Codex profile.
-- When the provider declares `models`, the profile form offers its models (and their efforts) instead of a free-text
-  model name.
+- When the provider declares `models`, the model field suggests the provider's models once a key is entered. A
+  name outside the list is still accepted.
 - When it declares `usage`, the header and Profiles show its windows like a subscription's.
 
 ## How a command runs

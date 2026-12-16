@@ -169,6 +169,9 @@ pub struct ProfileDef {
     /// Another profile of the same agent to continue with when this one's key hits a rate or usage limit
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
+    /// The plugin provider this custom-provider profile uses (its models and usage come from the plugin)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 /// Static authentication configuration for an HTTP or SSE MCP server.
