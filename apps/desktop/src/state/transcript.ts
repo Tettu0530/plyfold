@@ -263,15 +263,17 @@ function appendText(items: TranscriptItem[], kind: "user" | "agent" | "thought",
 
 /**
  * The main agent of this turn is only waiting for its subagents: one of them is still active, the main agent runs no
- * tool of its own, and it has not written anything since. The turn is still open, but nothing is happening in it
+ * tool of its own, and it has not written anything since. The turn is still open, but nothing is happening in it.
+ * `quiet`: the main agent's message has ended and it has sent nothing since, so text it wrote after starting a subagent
+ * no longer counts as work (it often says what it is waiting for, then stops)
  */
-export function waitingOnSubagents(items: TranscriptItem[]): boolean {
+export function waitingOnSubagents(items: TranscriptItem[], quiet = false): boolean {
   let active = false;
   for (let i = items.length - 1; i >= 0 && items[i].kind !== "user" && items[i].kind !== "session_received"; i--) {
     const it = items[i];
     if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return false;
     // Text after the last subagent card: the main agent is at work again
-    if (!active && (it.kind === "agent" || it.kind === "thought")) return false;
+    if (!active && !quiet && (it.kind === "agent" || it.kind === "thought")) return false;
     if (it.kind === "subagent" && (it.state === "running" || it.state === "waiting" || it.state === "requires_action")) active = true;
   }
   return active;

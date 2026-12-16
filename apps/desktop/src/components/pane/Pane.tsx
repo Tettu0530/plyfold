@@ -203,6 +203,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             items={view.transcript.items}
             info={view.info}
             streaming={r.status === "working"}
+            quiet={!!view.quiet}
             startup={startup}
             startingPrompt={view.startingPrompt}
             busy={view.transcript.inTurn || !!startup}

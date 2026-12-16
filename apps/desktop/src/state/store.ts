@@ -124,8 +124,8 @@ export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
 /** Waiting on a user question form (rather than a tool permission prompt) */
 export const isAsking = (v?: Pick<SessionView, "forms" | "permissions"> | null) => !!v && v.forms.length > 0 && v.permissions.length === 0;
 /** Working, but only waiting for its subagents (see waitingOnSubagents) */
-export const isResting = (v?: Pick<SessionView, "record" | "transcript"> | null) =>
-  !!v && v.record.status === "working" && waitingOnSubagents(v.transcript.items);
+export const isResting = (v?: Pick<SessionView, "record" | "transcript" | "quiet"> | null) =>
+  !!v && v.record.status === "working" && waitingOnSubagents(v.transcript.items, !!v.quiet);
 
 /** The find bar of one session. `active` indexes findMatches; `token` changes when the view should scroll to it */
 export interface ConversationFind {
@@ -153,6 +153,8 @@ export interface SessionView {
   pending: Partial<Record<Category, string>>;
   /** Slash commands from the session's log (used while the agent isn't running) */
   commands?: SlashCommand[];
+  /** The main agent's last message has ended (usage arrived) and it has sent nothing since */
+  quiet?: boolean;
 }
 
 /** A session not started yet (opens empty in a pane) */
@@ -698,6 +700,9 @@ function streamTargetSubagent(e: StreamEvent): string | null {
   return e.type === "subagent_update" ? e.subagent_id : null;
 }
 
+/** What the main agent sends while it works itself (text, thoughts, its own tools) */
+const MAIN_OUTPUT = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
+
 function scheduleStreamEvent(e: StreamEvent) {
   const update = e.update;
   const nextText = (update.content as { text?: string } | undefined)?.text;
@@ -1238,8 +1243,13 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       break;
     case "update": {
       const transcript = applyUpdate(v.transcript, e.update);
-      if (transcript === v.transcript) return sessions;
+      // Claude Code reports usage when a message of the main agent ends: after that, until it sends more, it is not
+      // generating (a slow API mid-message sends no usage, so it still counts as generating)
+      const kind = String(e.update.sessionUpdate);
+      const quiet = kind === "usage_update" ? true : MAIN_OUTPUT.has(kind) ? false : !!v.quiet;
+      if (transcript === v.transcript && quiet === !!v.quiet) return sessions;
       next.transcript = transcript;
+      if (quiet !== !!v.quiet) next.quiet = quiet;
       break;
     }
     case "subagent_updated": {

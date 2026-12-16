@@ -158,14 +158,14 @@ export function EditBox({ initial, onSend, onCancel }: { initial: string; onSend
 }
 
 /** Label for the generating indicator: what's happening now, based on the last thing received */
-export function workingLabel(items: TranscriptItem[]) {
+export function workingLabel(items: TranscriptItem[], quiet = false) {
   // If a tool is running in this turn, show "running" whatever arrived last
   for (let i = items.length - 1; i >= 0 && items[i].kind !== "user" && items[i].kind !== "session_received"; i--) {
     const it = items[i];
     if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return "message.running";
   }
   // The main agent is idle while its subagents work: say so instead of "thinking"
-  if (waitingOnSubagents(items)) return "message.waitingSubagents";
+  if (waitingOnSubagents(items, quiet)) return "message.waitingSubagents";
   const last = items[lastConversationItemIndex(items)];
   if (!last || last.kind === "user") return "message.thinking";
   if (last.kind === "thought") return "message.thinking";
