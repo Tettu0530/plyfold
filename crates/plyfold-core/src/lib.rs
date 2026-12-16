@@ -2298,8 +2298,11 @@ impl Engine {
                 let engine = self.clone();
                 let text = text.to_string();
                 let attachments = attachments.to_vec();
+                // The connection this prompt is for: if the session is reopened before the blocking start runs, the
+                // prompt must not go to the new one
+                let expected = self.inner.live(id)?;
                 // Workspace checks can call SQLite and Git under the checkout lock.
-                return tokio::task::spawn_blocking(move || engine.start_turn(text, attachments, tried, starting, mailbox))
+                return tokio::task::spawn_blocking(move || engine.start_turn(text, attachments, tried, starting, mailbox, &expected))
                     .await
                     .map_err(std::io::Error::other)?;
             }
@@ -2330,10 +2333,14 @@ impl Engine {
         tried: Vec<String>,
         starting: StartingTurn,
         mailbox: bool,
+        expected: &Arc<Live>,
     ) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         let id = starting.id.as_str();
         let live = inner.live(id)?;
+        if !Arc::ptr_eq(&live, expected) {
+            return Err(CoreError::NotRunning(id.into()));
+        }
         // For agents without image support, write images to the state dir and pass them as links
         let blocks = attach::prompt_blocks(&text, &attachments, live.client.supports_images(), &inner.data_dir.join("attachments"))
             .map_err(|e| CoreError::Attachment(e.to_string()))?;
@@ -3029,12 +3036,11 @@ impl Engine {
     pub async fn respond_permission(&self, id: &str, permission_id: &str, option_id: Option<&str>) -> Result<(), CoreError> {
         let live = self.inner.live(id)?;
         let pending = live.permissions.lock().unwrap().remove(permission_id).ok_or_else(|| CoreError::UnknownPermission(permission_id.into()))?;
-        let result = live.client.respond_permission(pending.request_id, option_id).await;
-        if result.is_ok() {
-            live.touch();
-        }
+        // The person answered: that counts as activity, and the watchdog wakes before the await, so a dropped call
+        // cannot leave it asleep on a permission that is gone
+        live.touch();
         live.watchdog_changed.notify_one();
-        result?;
+        live.client.respond_permission(pending.request_id, option_id).await?;
         self.inner.emit(EngineEvent::PermissionResolved {
             session_id: id.into(),
             permission_id: permission_id.into(),
@@ -4791,7 +4797,11 @@ async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
         if !live.in_turn.load(Ordering::SeqCst) {
             continue;
         }
-        live.stalled.store(true, Ordering::SeqCst);
+        // Something may have arrived since the deadline was read; publish only a silence that still holds
+        let idle = live.last_activity.lock().unwrap().elapsed();
+        if idle < timeout || live.stalled.swap(true, Ordering::SeqCst) {
+            continue;
+        }
         inner.set_status(&id, SessionStatus::Stalled);
         inner.notice(
             &id,

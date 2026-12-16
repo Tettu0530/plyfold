@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Idle sessions no longer wake every second: the stall watchdog sleeps until a turn starts or its deadline comes. Session updates are parsed once instead of twice, and logging no longer takes a lock shared by all sessions.
+
 ### Fixed
 
 - While subagents work and the main agent has gone quiet after writing, the session shows "Waiting for subagents" again, without the speed and time that only described the subagents.

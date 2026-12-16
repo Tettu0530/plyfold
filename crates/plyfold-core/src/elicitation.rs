@@ -67,6 +67,11 @@ impl Engine {
             pending.remove(form_id).expect("form was checked under the same lock")
         };
         let blocking = form.blocking;
+        // Before the await: if this call is dropped while answering, the watchdog must not sleep on the old form
+        if blocking {
+            live.touch();
+            live.watchdog_changed.notify_one();
+        }
         let result = form.respond(&live, response).await;
         resolved(&self.inner, id, &live, form_id.to_string(), blocking, outcome);
         result.map_err(Into::into)

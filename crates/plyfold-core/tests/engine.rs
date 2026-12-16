@@ -886,6 +886,19 @@ async fn stall_deadline_changes_during_a_turn_and_waits_for_permission() {
     );
     eng.respond_permission(&s.id, &permission_id, Some("reject")).await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+
+    // Once the permission is answered, a silence that follows is caught again
+    eng.set_stall_after(Duration::from_secs(60));
+    eng.prompt(&s.id, "permission then hang").await.unwrap();
+    let EngineEvent::PermissionRequested { permission_id, .. } = wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await else {
+        unreachable!();
+    };
+    eng.set_stall_after(Duration::from_millis(75));
+    eng.respond_permission(&s.id, &permission_id, Some("reject")).await.unwrap();
+    tokio::time::timeout(Duration::from_millis(1500), wait_for(&mut rx, |e| is_status(e, Status::Stalled)))
+        .await
+        .expect("stall detection must resume after the permission is answered");
+    eng.cancel(&s.id).await.unwrap();
     eng.close_session(&s.id).await.unwrap();
 }
 
