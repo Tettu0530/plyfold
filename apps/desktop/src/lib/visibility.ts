@@ -30,6 +30,11 @@ export function useVisible(): boolean {
 export function useHeldSelector<S, T>(selector: (state: S) => T): (state: S) => T {
   const visible = useVisible();
   const held = useRef<{ value: T } | null>(null);
+  return heldSelector(visible, held, selector);
+}
+
+/** useHeldSelector's selector for one render; `held` lives across renders, so a tab shown again reads afresh */
+export function heldSelector<S, T>(visible: boolean, held: { current: { value: T } | null }, selector: (state: S) => T): (state: S) => T {
   return (state) => {
     if (!visible && held.current) return held.current.value;
     const value = selector(state);

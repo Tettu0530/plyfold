@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Tabs behind the selected one rest: a hidden session's transcript no longer re-renders while it streams and catches up when shown, Git, file and comparison views read and refresh only while visible (returning to the window no longer starts a git call per hidden tab), and at startup only the selected tab of each pane loads its history.
+
 ### Fixed
 
 - While subagents work and the main agent has gone quiet after writing, the session shows "Waiting for subagents" again, without the speed and time that only described the subagents.

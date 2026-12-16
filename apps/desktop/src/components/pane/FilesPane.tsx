@@ -574,9 +574,11 @@ function TextView({
   const [file, setFile] = useState<TextFile | null>(initialFile ?? null);
   const [error, setError] = useState<string | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  // Read only what can be seen: a file behind another tab is read when its tab is shown
+  const seen = useVisible();
 
   useEffect(() => {
-    if (initialFile !== undefined || !inTauri) return;
+    if (initialFile !== undefined || !inTauri || !seen) return;
     let alive = true;
     api.readTextFile(path).then(
       (next) => {
@@ -589,7 +591,7 @@ function TextView({
     return () => {
       alive = false;
     };
-  }, [path, initialFile, refreshKey, navSeq]);
+  }, [path, initialFile, refreshKey, navSeq, seen]);
 
   const lines = useMemo(() => (file?.text != null ? file.text.replace(/\r?\n$/, "").split(/\r?\n/) : []), [file]);
   const shown = useMemo(() => (lines.length > MAX_LINES ? lines.slice(0, MAX_LINES) : lines), [lines]);
