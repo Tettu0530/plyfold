@@ -90,7 +90,7 @@ type Listing = (Instant, std::sync::Arc<Vec<(String, String)>>);
 
 #[derive(Default)]
 pub struct FileIndex {
-    cache: Mutex<HashMap<PathBuf, Listing>>,
+    cache: std::sync::Arc<Mutex<HashMap<PathBuf, Listing>>>,
 }
 
 impl FileIndex {
@@ -144,8 +144,33 @@ impl FileIndex {
         {
             cache.remove(&oldest);
         }
-        cache.insert(root.to_path_buf(), (Instant::now(), list.clone()));
+        let at = Instant::now();
+        cache.insert(root.to_path_buf(), (at, list.clone()));
+        drop(cache);
+        self.release_later(root.to_path_buf(), at);
         list
+    }
+
+    /// Drop a list once it has expired, instead of holding a large repository's paths until the next search. A root is
+    /// read again only once its list has expired, so at most one of these waits per cached root (MAX_CACHED_ROOTS)
+    fn release_later(&self, root: PathBuf, at: Instant) {
+        let cache = std::sync::Arc::downgrade(&self.cache);
+        let spawned = std::thread::Builder::new().name("file-index-release".into()).spawn(move || {
+            std::thread::sleep(CACHE_FOR);
+            if let Some(cache) = cache.upgrade() {
+                release_expired(&cache, &root, at);
+            }
+        });
+        // Without a thread the list stays until the next search replaces it, as before
+        drop(spawned);
+    }
+}
+
+/// Remove `root`'s list if it is still the one read at `at` (a newer list has its own release)
+fn release_expired(cache: &Mutex<HashMap<PathBuf, Listing>>, root: &Path, at: Instant) {
+    let mut cache = cache.lock().unwrap();
+    if cache.get(root).is_some_and(|(read, _)| *read == at) {
+        cache.remove(root);
     }
 }
 
@@ -279,6 +304,20 @@ mod tests {
         assert!(hits.iter().take(7).all(|h| h.path.to_lowercase().contains("composer")), "{hits:?}");
         // Ignored build output never shows up
         assert!(FileIndex::default().search(&root, "target/debug", 50).iter().all(|h| !h.path.starts_with("target/")));
+    }
+
+    #[test]
+    fn an_expired_list_is_released_unless_a_newer_one_replaced_it() {
+        let cache = Mutex::new(HashMap::new());
+        let (root, other) = (PathBuf::from("/a"), PathBuf::from("/b"));
+        let first = Instant::now();
+        cache.lock().unwrap().insert(root.clone(), (first, std::sync::Arc::new(vec![])));
+        release_expired(&cache, &root, first);
+        assert!(cache.lock().unwrap().is_empty());
+        let newer = first + Duration::from_millis(1);
+        cache.lock().unwrap().insert(other.clone(), (newer, std::sync::Arc::new(vec![])));
+        release_expired(&cache, &other, first);
+        assert!(cache.lock().unwrap().contains_key(&other), "a newer list waits for its own release");
     }
 
     #[test]

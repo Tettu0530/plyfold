@@ -1,9 +1,10 @@
 import { X } from "lucide-react";
-import { lazy, Suspense, useMemo, useRef } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef } from "react";
 
 import { useT } from "@/i18n";
 import type { Category } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { PaneVisibleContext, useHeldSelector } from "@/lib/visibility";
 import {
   isArtifact,
   isCompare,
@@ -16,6 +17,7 @@ import {
   listedRecords,
   isPreview,
   isSubagent,
+  loadSession,
   panelModeOf,
   subagentPaneOf,
   useStore,
@@ -37,7 +39,7 @@ import { ReviewColumn } from "./Review";
 import { SessionSidePanel } from "./SessionSidePanel";
 import { SideChatColumn } from "./SideChat";
 import type { SlashCommand } from "@/lib/types";
-import type { Queued } from "@/state/store";
+import type { Queued, State } from "@/state/store";
 
 const ArtifactPane = lazy(() => import("./ArtifactPane").then((m) => ({ default: m.ArtifactPane })));
 const ComparePane = lazy(() => import("./ComparePane").then((m) => ({ default: m.ComparePane })));
@@ -151,7 +153,14 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
 
 function SessionPane({ index, id }: { index: number; id: string }) {
   const t = useT();
-  const view = useStore((s) => (id ? s.sessions[id] : undefined));
+  // A tab behind another keeps what it last showed and skips stream updates until it is selected again
+  const view = useStore(useHeldSelector((s: State) => (id ? s.sessions[id] : undefined)));
+  const selected = useContext(PaneVisibleContext);
+  const historyLoaded = view?.historyLoaded;
+  // History is read when the tab is first selected, not for every tab restored behind another
+  useEffect(() => {
+    if (selected && historyLoaded === false) void loadSession(id).catch(console.error);
+  }, [selected, historyLoaded, id]);
   const focused = useStore((s) => s.focusedPane === index);
   const legacyPanels = useStore((s) => panelModeOf(s.settings) === "legacy");
   const {
@@ -174,7 +183,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const cached = useStore((s) => (view ? s.infoCache[view.record.profile] : undefined));
   const firstPermSubagentId = view?.permissions[0]?.subagentId ?? null;
   const firstPermSubagent = useStore((s) => (firstPermSubagentId ? s.subagents[subagentPaneOf(id, firstPermSubagentId)] : undefined));
-  const listed = useStore((s) => listedRecords(s.records));
+  // Held while the tab is hidden, like the rest of a hidden session's view
+  const listed = useStore(useHeldSelector((s: State) => listedRecords(s.records)));
   const canSendToSession = !!view && isListedRecord(view.record);
   const recipients = useMemo(() => (canSendToSession ? listed.filter((peer) => peer.id !== id) : []), [canSendToSession, id, listed]);
   const paneRef = useRef<HTMLElement>(null);

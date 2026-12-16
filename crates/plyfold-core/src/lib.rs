@@ -632,6 +632,7 @@ struct Live {
     permissions: Mutex<HashMap<String, Pending>>,
     forms: Mutex<HashMap<String, elicitation::PendingForm>>,
     last_activity: Mutex<Instant>,
+    watchdog_changed: tokio::sync::Notify,
     in_turn: AtomicBool,
     /// Accepted follow-ups and the acknowledgement currently being awaited for this turn.
     turn_followups: tokio::sync::Mutex<Vec<(String, Vec<Attachment>)>>,
@@ -663,6 +664,8 @@ struct Live {
     tool_calls: Mutex<HashMap<String, Announced>>,
     /// Permission policy for this session kind
     policy: Policy,
+    /// The mailbox token handed to this agent; released when the agent stops
+    mailbox_token: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -747,9 +750,6 @@ struct Inner {
     subagent_support: AtomicBool,
     /// Per reviewed session: what was last reviewed, and a review waiting for the reviewer to finish its turn
     reviews: Mutex<HashMap<String, ReviewState>>,
-    /// Sessions whose agent is resending history (session/load, fork) that the log does not need to keep: the
-    /// transcript already has it, and every reopen would otherwise store the whole conversation again
-    unlogged_replays: Mutex<HashSet<String>>,
     /// Send a prompt again when the limit it hit lifts (Settings → Sessions)
     resume_after_limit: AtomicBool,
     /// Per session: the prompt waiting for a limit to lift
@@ -763,14 +763,14 @@ struct Inner {
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
 }
 
-struct StartingTurn<'a> {
-    starting: &'a Mutex<HashSet<String>>,
-    id: &'a str,
+struct StartingTurn {
+    inner: Arc<Inner>,
+    id: String,
 }
 
-impl Drop for StartingTurn<'_> {
+impl Drop for StartingTurn {
     fn drop(&mut self) {
-        self.starting.lock().unwrap().remove(self.id);
+        self.inner.starting_turns.lock().unwrap().remove(&self.id);
     }
 }
 
@@ -864,23 +864,19 @@ pub struct Engine {
     inner: Arc<Inner>,
 }
 
-/// While alive, the session's resent history is not logged (see Inner::unlogged_replays). A guard, so an early
-/// return or error cannot leave the session unlogged
-struct UnloggedReplay {
-    inner: Arc<Inner>,
-    id: String,
-}
+/// Skip resent history while the transcript already has a copy.
+struct UnloggedReplay<'a>(&'a AtomicBool);
 
-impl UnloggedReplay {
-    fn start(inner: &Arc<Inner>, id: &str) -> Self {
-        inner.unlogged_replays.lock().unwrap().insert(id.to_string());
-        Self { inner: inner.clone(), id: id.to_string() }
+impl<'a> UnloggedReplay<'a> {
+    fn start(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag)
     }
 }
 
-impl Drop for UnloggedReplay {
+impl Drop for UnloggedReplay<'_> {
     fn drop(&mut self) {
-        self.inner.unlogged_replays.lock().unwrap().remove(&self.id);
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -956,7 +952,6 @@ impl Engine {
                 background_task_support: AtomicBool::new(false),
                 subagent_support: AtomicBool::new(false),
                 reviews: Mutex::new(HashMap::new()),
-                unlogged_replays: Mutex::new(HashSet::new()),
                 resume_after_limit: AtomicBool::new(true),
                 resumes: Mutex::new(HashMap::new()),
                 resume_seq: AtomicU64::new(0),
@@ -1722,7 +1717,7 @@ impl Engine {
         if let Some(acp) = &rec.acp_session_id {
             self.inner.store.dismiss_conversation(acp)?;
         }
-        self.inner.approval_modes.lock().unwrap().remove(id);
+        self.forget_session(id);
         if rec.chat && rec.review {
             let _ = std::fs::remove_dir_all(self.chat_dir(id));
         }
@@ -1919,7 +1914,9 @@ impl Engine {
 
             // Hold a weak reference to avoid an Inner → Live → connection → sink → Inner cycle.
             // `profile` is fixed for the lifetime of this Live connection (switching profiles relaunches).
+            let unlogged_replay = Arc::new(AtomicBool::new(false));
             let sink: FrameSink = {
+                let unlogged_replay = unlogged_replay.clone();
                 let weak = Arc::downgrade(&inner);
                 let id = id.to_string();
                 let profile = profile.to_string();
@@ -1932,7 +1929,7 @@ impl Engine {
                     if dir == Direction::In && line.contains("available_commands_update") && !first_command_list(&seen_lists, line) {
                         return;
                     }
-                    if dir == Direction::In && is_resent_update(line) && inner.unlogged_replays.lock().unwrap().contains(&id) {
+                    if dir == Direction::In && unlogged_replay.load(Ordering::SeqCst) && is_resent_update(line) {
                         return;
                     }
                     inner.store.enqueue_event_with_profile(&id, &profile, kind, line);
@@ -1958,6 +1955,7 @@ impl Engine {
                 permissions: Mutex::new(HashMap::new()),
                 forms: Mutex::new(HashMap::new()),
                 last_activity: Mutex::new(Instant::now()),
+                watchdog_changed: tokio::sync::Notify::new(),
                 in_turn: AtomicBool::new(false),
                 turn_followups: tokio::sync::Mutex::new(Vec::new()),
                 stalled: AtomicBool::new(false),
@@ -1974,6 +1972,7 @@ impl Engine {
                 autonomous_turn: Mutex::new(None),
                 tool_calls: Mutex::new(HashMap::new()),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
+                mailbox_token: Mutex::new(None),
             });
             // Start receiving first so the history resent by session/load is captured
             tokio::spawn(pump(inner.clone(), id.to_string(), live.clone(), rx));
@@ -1984,7 +1983,8 @@ impl Engine {
                 resolved.mcp.retain(|configured| configured.name().trim() != server.name);
             }
             let mailbox = inner.mailbox.read().unwrap().as_ref().and_then(|mailbox| mailbox.server(id, live.policy));
-            if let Some(server) = &mailbox {
+            if let Some((server, token)) = mailbox.as_ref().map(|(server, token)| (server, token.clone())) {
+                *live.mailbox_token.lock().unwrap() = Some(token);
                 resolved.mcp.retain(|configured| configured.name().trim() != server.name);
             }
             let (mut mcp_servers, skipped) = plyfold_profile::prepare_mcp(&resolved.mcp, live.client.supports_mcp_http(), live.client.supports_mcp_sse());
@@ -1992,7 +1992,7 @@ impl Engine {
                 server.args.push(id.to_string());
                 mcp_servers.push(McpServer::Stdio(server));
             }
-            if let Some(server) = mailbox {
+            if let Some((server, _)) = mailbox {
                 mcp_servers.push(McpServer::Stdio(server));
             }
             for message in skipped {
@@ -2011,7 +2011,7 @@ impl Engine {
                     // has the conversation, copied from the source session's log
                     let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
                     live.replaying.store(true, Ordering::SeqCst);
-                    let quiet = UnloggedReplay::start(&inner, id);
+                    let quiet = UnloggedReplay::start(&unlogged_replay);
                     let forked = live.client.fork_session(old, cwd, mcp_servers.clone(), side_meta.as_ref()).await;
                     if let Ok((_, barrier)) = &forked {
                         live.wait_processed(*barrier).await;
@@ -2046,7 +2046,7 @@ impl Engine {
                         let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
                         live.replaying.store(true, Ordering::SeqCst);
                         // An adopted CLI conversation has no copy of its own yet: keep_resent_history copies it from here
-                        let quiet = (!*adopted).then(|| UnloggedReplay::start(&inner, id));
+                        let quiet = (!*adopted).then(|| UnloggedReplay::start(&unlogged_replay));
                         let loaded = live.client.load_session(old, cwd, mcp_servers.clone(), side_meta.as_ref()).await;
                         if let Ok((_, barrier)) = &loaded {
                             live.wait_processed(*barrier).await;
@@ -2146,6 +2146,7 @@ impl Engine {
                 }
                 Err(e) => {
                     live.closing.store(true, Ordering::SeqCst);
+                    release_mailbox(&inner, id, &live);
                     let tail = live.client.connection().stderr_tail();
                     live.client.shutdown().await;
                     if !tail.is_empty() {
@@ -2228,16 +2229,15 @@ impl Engine {
         Ok(true)
     }
 
-    fn reserve_turn_start<'a>(&'a self, id: &'a str) -> Result<StartingTurn<'a>, CoreError> {
-        let starting = &self.inner.starting_turns;
-        if !starting.lock().unwrap().insert(id.into()) {
+    fn reserve_turn_start(&self, id: &str) -> Result<StartingTurn, CoreError> {
+        if !self.inner.starting_turns.lock().unwrap().insert(id.into()) {
             return Err(CoreError::Busy(id.into()));
         }
-        Ok(StartingTurn { starting, id })
+        Ok(StartingTurn { inner: self.inner.clone(), id: id.into() })
     }
 
     /// Use the first profile in the configured chain whose daily budget is still available.
-    fn profile_within_budget(&self, initial: &str, tried: &mut Vec<String>) -> Result<String, CoreError> {
+    async fn profile_within_budget(&self, initial: &str, tried: &mut Vec<String>) -> Result<String, CoreError> {
         // Snapshot the bounded fallback chain under a brief read lock so we never hold `config` across SQLite I/O.
         let chain: Vec<(String, plyfold_profile::DailyLimit)> = {
             let cfg = self.inner.config.read().unwrap();
@@ -2263,7 +2263,25 @@ impl Engine {
             }
             out
         };
-        let daily = daily_limits::DailyUsage::read(&self.inner.store)?;
+        // Reading and summing the day's usage is blocking work
+        let inner = Arc::clone(&self.inner);
+        let (initial, mut moved) = (initial.to_string(), std::mem::take(tried));
+        let (picked, moved) = tokio::task::spawn_blocking(move || {
+            let picked = daily_limits::DailyUsage::read(&inner.store).and_then(|daily| Self::pick_within_budget(&daily, &chain, &initial, &mut moved));
+            (picked, moved)
+        })
+        .await
+        .map_err(|e| CoreError::Io(std::io::Error::other(e)))?;
+        *tried = moved;
+        picked
+    }
+
+    fn pick_within_budget(
+        daily: &daily_limits::DailyUsage,
+        chain: &[(String, plyfold_profile::DailyLimit)],
+        initial: &str,
+        tried: &mut Vec<String>,
+    ) -> Result<String, CoreError> {
         let mut first_limit = None;
         for i in 0..chain.len() {
             let (current, limit) = &chain[i];
@@ -2290,7 +2308,7 @@ impl Engine {
         text: &str,
         attachments: &[Attachment],
         mut tried: Vec<String>,
-        starting: StartingTurn<'_>,
+        starting: StartingTurn,
         mailbox: bool,
     ) -> Result<(), CoreError> {
         if self.inner.live(id)?.in_turn.load(Ordering::SeqCst) {
@@ -2298,9 +2316,24 @@ impl Engine {
         }
         loop {
             let rec = self.inner.store.get_session(id)?;
-            let to = self.profile_within_budget(&rec.profile, &mut tried)?;
+            let to = self.profile_within_budget(&rec.profile, &mut tried).await?;
+            // The budget is read off the runtime: the session may have been closed or moved meanwhile
+            let now = self.inner.store.get_session(id)?;
+            if now.profile != rec.profile {
+                continue;
+            }
+            self.inner.live(id)?;
             if to == rec.profile {
-                return self.start_turn(id, text, attachments, tried, starting, mailbox);
+                let engine = self.clone();
+                let text = text.to_string();
+                let attachments = attachments.to_vec();
+                // The connection this prompt is for: if the session is reopened before the blocking start runs, the
+                // prompt must not go to the new one
+                let expected = self.inner.live(id)?;
+                // Workspace checks can call SQLite and Git under the checkout lock.
+                return tokio::task::spawn_blocking(move || engine.start_turn(text, attachments, tried, starting, mailbox, &expected))
+                    .await
+                    .map_err(std::io::Error::other)?;
             }
             self.inner.notice(
                 id,
@@ -2324,17 +2357,21 @@ impl Engine {
     /// `tried`: profiles this prompt already hit a limit with (a fallback chain never goes round in a circle)
     fn start_turn(
         &self,
-        id: &str,
-        text: &str,
-        attachments: &[Attachment],
+        mut text: String,
+        mut attachments: Vec<Attachment>,
         tried: Vec<String>,
-        starting: StartingTurn<'_>,
+        starting: StartingTurn,
         mailbox: bool,
+        expected: &Arc<Live>,
     ) -> Result<(), CoreError> {
         let inner = self.inner.clone();
+        let id = starting.id.as_str();
         let live = inner.live(id)?;
+        if !Arc::ptr_eq(&live, expected) {
+            return Err(CoreError::NotRunning(id.into()));
+        }
         // For agents without image support, write images to the state dir and pass them as links
-        let blocks = attach::prompt_blocks(text, attachments, live.client.supports_images(), &inner.data_dir.join("attachments"))
+        let blocks = attach::prompt_blocks(&text, &attachments, live.client.supports_images(), &inner.data_dir.join("attachments"))
             .map_err(|e| CoreError::Attachment(e.to_string()))?;
         let checkouts = inner.checkouts.lock().unwrap();
         if !checkouts.is_empty() {
@@ -2359,9 +2396,9 @@ impl Engine {
         // The start time goes out right away, so the time taken counts from the first moment
         emit_info(&inner, id, &live);
         drop(checkouts);
-        drop(starting);
+        live.watchdog_changed.notify_one();
         let id = id.to_string();
-        let (mut text, mut attachments) = (text.to_string(), attachments.to_vec());
+        drop(starting);
         tokio::spawn(async move {
             let r = live.client.prompt_blocks(&live.sid(), blocks).await;
             // The turn is still on while its last notifications are handled (a stalled turn that gets its answer
@@ -2373,6 +2410,7 @@ impl Engine {
                 // An accepted input belongs to this turn's transcript and any retry of the turn.
                 let mut followups = live.turn_followups.lock().await;
                 live.in_turn.store(false, Ordering::SeqCst);
+                live.watchdog_changed.notify_one();
                 std::mem::take(&mut *followups)
             };
             for (followup, files) in followups {
@@ -2683,13 +2721,17 @@ impl Engine {
         let Ok(rec) = inner.store.get_session(id) else { return false };
         tried.push(rec.profile.clone());
         let Some(candidate) = inner.config.read().unwrap().fallback_for(&rec.profile).filter(|p| !tried.contains(p)) else { return false };
-        let to = match self.profile_within_budget(&candidate, &mut tried) {
+        let to = match self.profile_within_budget(&candidate, &mut tried).await {
             Ok(to) => to,
             Err(error) => {
                 inner.notice(id, error.to_string());
                 return false;
             }
         };
+        // Read off the runtime: if the session was closed or moved meanwhile, this fallback no longer applies
+        if inner.store.get_session(id).map_or(true, |now| now.profile != rec.profile) || inner.live(id).is_err() {
+            return true;
+        }
         inner.notice(
             id,
             plyfold_i18n::tr!(
@@ -2987,6 +3029,7 @@ impl Engine {
         let live = self.inner.live(id)?;
         elicitation::cancel_forms(&self.inner, id, &live).await;
         let pending: Vec<(String, Pending)> = live.permissions.lock().unwrap().drain().collect();
+        live.watchdog_changed.notify_one();
         for (pid, p) in pending {
             live.client.respond_permission(p.request_id, None).await?;
             self.inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id: None });
@@ -3011,6 +3054,7 @@ impl Engine {
             let ids: Vec<String> = map.iter().filter(|(_, p)| p.subagent_id.as_deref() == Some(canonical)).map(|(k, _)| k.clone()).collect();
             ids.into_iter().filter_map(|k| map.remove(&k).map(|p| (k, p))).collect()
         };
+        live.watchdog_changed.notify_one();
         for (pid, p) in pending {
             live.client.respond_permission(p.request_id, None).await?;
             self.inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id: None });
@@ -3025,8 +3069,11 @@ impl Engine {
     pub async fn respond_permission(&self, id: &str, permission_id: &str, option_id: Option<&str>) -> Result<(), CoreError> {
         let live = self.inner.live(id)?;
         let pending = live.permissions.lock().unwrap().remove(permission_id).ok_or_else(|| CoreError::UnknownPermission(permission_id.into()))?;
-        live.client.respond_permission(pending.request_id, option_id).await?;
+        // The person answered: that counts as activity, and the watchdog wakes before the await, so a dropped call
+        // cannot leave it asleep on a permission that is gone
         live.touch();
+        live.watchdog_changed.notify_one();
+        live.client.respond_permission(pending.request_id, option_id).await?;
         self.inner.emit(EngineEvent::PermissionResolved {
             session_id: id.into(),
             permission_id: permission_id.into(),
@@ -3062,6 +3109,7 @@ impl Engine {
                 ids.into_iter().filter_map(|k| pending.remove(&k).map(|p| (k, p))).collect()
             };
             if !allowed.is_empty() {
+                live.watchdog_changed.notify_one();
                 for (pid, p) in &allowed {
                     live.client.respond_permission(p.request_id.clone(), p.auto_allow_once.as_deref()).await?;
                     self.inner.emit(EngineEvent::PermissionResolved {
@@ -3164,6 +3212,7 @@ impl Engine {
         if allowed.is_empty() {
             return Ok(());
         }
+        live.watchdog_changed.notify_one();
         for (pid, p) in &allowed {
             live.client.respond_permission(p.request_id.clone(), p.allow.as_deref()).await?;
             self.inner.emit(EngineEvent::PermissionResolved {
@@ -3227,6 +3276,8 @@ impl Engine {
         let live = self.inner.live.lock().unwrap().remove(id);
         if let Some(live) = live {
             live.closing.store(true, Ordering::SeqCst);
+            live.watchdog_changed.notify_one();
+            release_mailbox(&self.inner, id, &live);
             live.client.shutdown().await;
         }
         self.inner.set_status(id, SessionStatus::Closed);
@@ -3319,9 +3370,20 @@ impl Engine {
         if rec.chat {
             let _ = std::fs::remove_dir_all(self.chat_dir(id));
         }
-        self.inner.approval_modes.lock().unwrap().remove(id);
+        self.forget_session(id);
         self.inner.store.delete_session(id)?;
         Ok(())
+    }
+
+    /// Drop what the engine keeps in memory for a session that is being deleted (its agent is already stopped)
+    fn forget_session(&self, id: &str) {
+        let inner = &self.inner;
+        inner.approval_modes.lock().unwrap().remove(id);
+        inner.reviews.lock().unwrap().remove(id);
+        inner.tool_tallies.lock().unwrap().remove(id);
+        if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
+            mailbox.forget(id, None);
+        }
     }
 
     /// Worktree diff (from the commit it was created at to the current working tree)
@@ -3815,9 +3877,12 @@ impl Engine {
         Ok(true)
     }
 
-    /// Change the no-response timeout (takes effect from the next watchdog check)
+    /// Change the no-response timeout, including for turns already in progress.
     pub fn set_stall_after(&self, d: Duration) {
         self.inner.stall_after_ms.store(d.as_millis() as u64, Ordering::SeqCst);
+        for live in self.inner.live.lock().unwrap().values() {
+            live.watchdog_changed.notify_one();
+        }
     }
 
     /// Reset the working tree to the base commit. Refused while another session uses the same worktree, so its files are not wiped
@@ -4401,6 +4466,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 remember_tool_call(live, &raw["update"]);
                 if live.stalled.swap(false, Ordering::SeqCst) && live.in_turn.load(Ordering::SeqCst) {
                     inner.set_status(id, SessionStatus::Working);
+                    live.watchdog_changed.notify_one();
                 }
                 let parent_sid = live.sid();
                 let is_child = !session_id.is_empty() && !parent_sid.is_empty() && session_id != parent_sid;
@@ -4714,7 +4780,15 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
             }
             AgentMessage::OtherNotification { .. } => {}
             AgentMessage::Closed => {
-                inner.live.lock().unwrap().remove(id);
+                // Only this connection's entry: an old agent exiting late must not unregister the one that replaced it
+                {
+                    let mut registered = inner.live.lock().unwrap();
+                    if registered.get(id).is_some_and(|current| Arc::ptr_eq(current, live)) {
+                        registered.remove(id);
+                    }
+                }
+                live.watchdog_changed.notify_one();
+                release_mailbox(inner, id, live);
                 if !live.closing.load(Ordering::SeqCst) {
                     let tail = live.client.connection().stderr_tail();
                     let mut msg = plyfold_i18n::tr!(
@@ -4749,34 +4823,52 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
 }
 
 async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
-    let tick = (Duration::from_millis(inner.stall_after_ms.load(Ordering::SeqCst)) / 4).clamp(Duration::from_millis(50), Duration::from_secs(1));
     loop {
-        tokio::time::sleep(tick).await;
-        if live.closing.load(Ordering::SeqCst) || !inner.live.lock().unwrap().contains_key(&id) {
+        if live.closing.load(Ordering::SeqCst) || !inner.live(&id).is_ok_and(|registered| Arc::ptr_eq(&registered, &live)) {
             break;
         }
-        let idle = live.last_activity.lock().unwrap().elapsed();
-        if live.in_turn.load(Ordering::SeqCst)
-            && !elicitation::waiting(&live)
-            && idle >= Duration::from_millis(inner.stall_after_ms.load(Ordering::SeqCst))
-            && !live.stalled.swap(true, Ordering::SeqCst)
-        {
-            inner.set_status(&id, SessionStatus::Stalled);
-            inner.notice(
-                &id,
-                plyfold_i18n::tr!(
-                    "{} 秒間、エージェントから何も届いていません",
-                    "Nothing has arrived from the agent for {} seconds",
-                    "已有 {} 秒没有收到代理的任何消息",
-                    "No ha llegado nada del agente durante {} segundos",
-                    "Nada chegou do agente há {} segundos",
-                    "Rien n'est arrivé de l'agent depuis {} secondes",
-                    "{0}초 동안 에이전트로부터 아무런 메시지도 전송되지 않았습니다",
-                    "Ничего не пришло от агента в течение {0} секунд",
-                    idle.as_secs()
-                ),
-            );
+        if !live.in_turn.load(Ordering::SeqCst) || live.stalled.load(Ordering::SeqCst) {
+            live.watchdog_changed.notified().await;
+            continue;
         }
+        let idle = live.last_activity.lock().unwrap().elapsed();
+        let timeout = Duration::from_millis(inner.stall_after_ms.load(Ordering::SeqCst));
+        let remaining = timeout.saturating_sub(idle);
+        if !remaining.is_zero() {
+            // Recheck the last activity at the deadline so ordinary updates don't wake this task.
+            tokio::select! {
+                () = tokio::time::sleep(remaining) => {},
+                () = live.watchdog_changed.notified() => {},
+            }
+            continue;
+        }
+        if elicitation::waiting(&live) {
+            live.watchdog_changed.notified().await;
+            continue;
+        }
+        if !live.in_turn.load(Ordering::SeqCst) {
+            continue;
+        }
+        // Something may have arrived since the deadline was read; publish only a silence that still holds
+        let idle = live.last_activity.lock().unwrap().elapsed();
+        if idle < timeout || live.stalled.swap(true, Ordering::SeqCst) {
+            continue;
+        }
+        inner.set_status(&id, SessionStatus::Stalled);
+        inner.notice(
+            &id,
+            plyfold_i18n::tr!(
+                "{} 秒間、エージェントから何も届いていません",
+                "Nothing has arrived from the agent for {} seconds",
+                "已有 {} 秒没有收到代理的任何消息",
+                "No ha llegado nada del agente durante {} segundos",
+                "Nada chegou do agente há {} segundos",
+                "Rien n'est arrivé de l'agent depuis {} secondes",
+                "{0}초 동안 에이전트로부터 아무런 메시지도 전송되지 않았습니다",
+                "Ничего не пришло от агента в течение {0} секунд",
+                idle.as_secs()
+            ),
+        );
     }
 }
 
@@ -5176,6 +5268,7 @@ fn autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live, update: &Value) {
             live.turn_text.lock().unwrap().clear();
             inner.set_status(id, SessionStatus::Working);
             emit_info(inner, id, live);
+            live.watchdog_changed.notify_one();
         }
         Some("async_task_state_update") if !task.is_empty() => {
             let state = update["state"].as_str();
@@ -5190,6 +5283,7 @@ fn autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live, update: &Value) {
                 *current = None;
             }
             live.in_turn.store(false, Ordering::SeqCst);
+            live.watchdog_changed.notify_one();
             finish_turn(inner, id, live, &Value::Null);
             let (stop_reason, error) = match state {
                 Some("failed") => (None, Some(update["summary"].as_str().unwrap_or("The turn failed").to_string())),
@@ -5202,6 +5296,15 @@ fn autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live, update: &Value) {
             }
         }
         _ => {}
+    }
+}
+
+/// The agent has stopped: its mailbox token is no use any more. Only this agent's token goes, so a newer agent of the
+/// same session (reopened meanwhile) keeps its own
+fn release_mailbox(inner: &Inner, id: &str, live: &Live) {
+    let Some(token) = live.mailbox_token.lock().unwrap().take() else { return };
+    if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
+        mailbox.forget(id, Some(&token));
     }
 }
 
@@ -5339,5 +5442,72 @@ mod policy_tests {
         assert_eq!(effective_kind(&shell), Some("execute"));
         let read = json!({"toolCall": {"kind": "read", "rawInput": {"file_path": "notes.txt"}}});
         assert_eq!(effective_kind(&read), Some("read"));
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    fn session(engine: &Engine, title: &str) -> SessionRecord {
+        engine
+            .inner
+            .store
+            .create_session(plyfold_store::NewSession {
+                title: title.into(),
+                profile: "mock".into(),
+                agent: "mock".into(),
+                repo_path: None,
+                worktree_path: None,
+                branch: None,
+                base_ref: None,
+                side_of: None,
+                chat: false,
+                review: false,
+                model: None,
+                effort: None,
+                delegate_of: None,
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn deleting_a_session_drops_what_the_engine_kept_for_it() {
+        let dir = std::env::temp_dir().join(format!("plyfold-cleanup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = Engine::open(EngineOptions {
+            state_dir: dir.clone(),
+            data_dir: None,
+            config: plyfold_profile::Config::from_toml("").unwrap(),
+            secrets: Arc::new(plyfold_profile::MemoryStore::default()),
+            stall_after: Duration::from_secs(60),
+        })
+        .unwrap();
+        engine.enable_session_mailbox(PathBuf::from("plyfold")).await.unwrap();
+        let (gone, kept) = (session(&engine, "gone"), session(&engine, "kept"));
+        for id in [&gone.id, &kept.id] {
+            let inner = &engine.inner;
+            inner.approval_modes.lock().unwrap().insert(id.clone(), ApprovalMode::Auto);
+            inner.reviews.lock().unwrap().insert(id.clone(), ReviewState::default());
+            inner.tool_tallies.lock().unwrap().insert(id.clone(), Default::default());
+            assert!(inner.mailbox.read().unwrap().as_ref().unwrap().server(id, Policy::Coding).is_some());
+        }
+
+        engine.delete_session(&gone.id, false).await.unwrap();
+
+        let inner = &engine.inner;
+        let mailbox = inner.mailbox.read().unwrap();
+        let mailbox = mailbox.as_ref().unwrap();
+        assert!(!inner.approval_modes.lock().unwrap().contains_key(&gone.id));
+        assert!(!inner.reviews.lock().unwrap().contains_key(&gone.id));
+        assert!(!inner.tool_tallies.lock().unwrap().contains_key(&gone.id));
+        assert!(!mailbox.knows(&gone.id));
+        // Other sessions keep theirs
+        assert!(inner.approval_modes.lock().unwrap().contains_key(&kept.id));
+        assert!(inner.reviews.lock().unwrap().contains_key(&kept.id));
+        assert!(inner.tool_tallies.lock().unwrap().contains_key(&kept.id));
+        assert!(mailbox.knows(&kept.id));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

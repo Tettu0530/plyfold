@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use plyfold_acp::schema::{SessionUpdate, StopReason};
+use plyfold_acp::schema::StopReason;
 use plyfold_acp::{AcpClient, AgentMessage, SpawnSpec};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -20,13 +20,10 @@ fn tempdir(name: &str) -> std::path::PathBuf {
 fn agent_text(msgs: &[AgentMessage]) -> String {
     msgs.iter()
         .filter_map(|m| match m {
-            AgentMessage::Update { typed: Some(u), .. } => match u.as_ref() {
-                SessionUpdate::AgentMessageChunk(c) => match &c.content {
-                    plyfold_acp::schema::ContentBlock::Text(t) => Some(t.text.clone()),
-                    _ => None,
-                },
-                _ => None,
-            },
+            AgentMessage::Update { typed, raw, .. } if raw["update"]["sessionUpdate"] == "agent_message_chunk" => {
+                assert!(typed.is_none());
+                raw["update"]["content"]["text"].as_str()
+            }
             _ => None,
         })
         .collect()
@@ -115,7 +112,7 @@ async fn load_session_replays_history_in_new_process() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let msgs = drain(&mut rx);
     assert_eq!(agent_text(&msgs), "echo: first");
-    assert!(msgs.iter().any(|m| matches!(m, AgentMessage::Update { typed: Some(u), .. } if matches!(u.as_ref(), SessionUpdate::UserMessageChunk(_)))));
+    assert!(msgs.iter().any(|m| matches!(m, AgentMessage::Update { typed: None, raw, .. } if raw["update"]["sessionUpdate"] == "user_message_chunk")));
     client.shutdown().await;
 }
 
@@ -219,4 +216,38 @@ async fn the_method_follows_whether_the_profile_has_a_key() {
     let (client, _rx) = AcpClient::connect(&plain, None).await.unwrap();
     let err = client.new_session(&dir, vec![]).await.unwrap_err();
     assert_eq!(err.rpc_code(), Some(-32000));
+}
+
+/// Closing an agent ends what it started too (npx runs node, which runs the agent's own server)
+#[cfg(unix)]
+#[tokio::test]
+async fn kill_ends_the_processes_the_agent_started() {
+    let dir = std::env::temp_dir().join(format!("plyfold-acp-group-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pidfile = dir.join("grandchild.pid");
+    let script = format!("sleep 60 & echo $! > '{}'; cat", pidfile.display());
+    let spec = SpawnSpec { command: "sh".into(), args: vec!["-c".into(), script], cwd: dir.clone(), ..Default::default() };
+    let (conn, _rx) = plyfold_acp::transport::Connection::spawn(&spec, None).await.unwrap();
+    let mut pid = String::new();
+    for _ in 0..50 {
+        pid = std::fs::read_to_string(&pidfile).unwrap_or_default().trim().to_string();
+        if !pid.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!pid.is_empty(), "the grandchild did not start");
+    let alive = |pid: &str| std::process::Command::new("kill").args(["-0", pid]).status().map(|s| s.success()).unwrap_or(false);
+    assert!(alive(&pid));
+    conn.kill().await;
+    // Its parent shell is gone; the sleep it started must be gone too
+    let mut gone = false;
+    for _ in 0..40 {
+        if !alive(&pid) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(gone, "the grandchild outlived the agent");
 }

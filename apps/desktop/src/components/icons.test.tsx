@@ -5,6 +5,14 @@ import { t } from "@/i18n";
 import { isAsking } from "@/state/store";
 import { StatusIcon, statusLabelKey } from "./icons";
 
+it("uses the shared spinner for starting and working sessions and a still clock when resting", () => {
+  expect(renderToStaticMarkup(<StatusIcon status="starting" />)).toContain('class="spinner ');
+  expect(renderToStaticMarkup(<StatusIcon status="working" />)).toContain('class="spinner ');
+  const resting = renderToStaticMarkup(<StatusIcon status="working" resting />);
+  expect(resting).toContain("lucide-clock");
+  expect(resting).not.toContain('class="spinner ');
+});
+
 describe("StatusIcon and statusLabelKey for question waits", () => {
   it("distinguishes question waits from permission waits in statusLabelKey", () => {
     expect(statusLabelKey("awaiting_permission")).toBe("status.awaitingPermission");

@@ -47,7 +47,8 @@ import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, AskSideButton, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
 import { BackgroundTaskCall, QuestionCall, SubagentCall, SubagentEventCard, SubagentHandbackCall, ToolCalls } from "./ToolCall";
-import { isListed, useStore } from "@/state/store";
+import { isListed, type State, useStore } from "@/state/store";
+import { useHeldSelector } from "@/lib/visibility";
 import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
 import { useNow } from "./useNow";
@@ -168,7 +169,8 @@ function LiveElapsed({ startedAt, elapsedMs, title }: { startedAt: number; elaps
 }
 
 const LiveTurnStats = memo(function LiveTurnStats({ sessionId, writing }: { sessionId: string; writing: boolean }) {
-  const live = useStore((s) => s.liveTurns[sessionId]);
+  // Held while the tab is hidden, so a background stream does not redraw it
+  const live = useStore(useHeldSelector((s: State) => s.liveTurns[sessionId]));
   if (!live) return null;
   return (
     <TurnStatsRow
@@ -1159,16 +1161,20 @@ export function Transcript({
   }, [find?.sessionId]);
   const currentRef = useRef(current);
   currentRef.current = current;
+  // Once per find step. A hit can also turn up later, when history still loading arrives: scroll to it then
+  const scrolledFor = useRef<number | null>(null);
+  const hasCurrent = !!current;
   useEffect(() => {
     const m = currentRef.current;
-    if (!m) return;
+    if (!m || find?.token == null || scrolledFor.current === find.token) return;
+    scrolledFor.current = find.token;
     const root = scroller.current;
     const item = root?.querySelector<HTMLElement>(`[data-find-item="${m.itemIndex}"]`);
     const hit = item?.querySelector<HTMLElement>(`[data-find-hit="${m.occurrence}"]`);
     (hit ?? item)?.scrollIntoView({ block: "center" });
     atBottom.current = false;
     setAwayFromBottom(true);
-  }, [find?.token]);
+  }, [find?.token, hasCurrent]);
 
   // Follow new output (a new item, or the last one growing while it streams). Not while a find result is being shown
   const last = items[items.length - 1];

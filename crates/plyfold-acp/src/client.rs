@@ -41,7 +41,7 @@ pub struct ClientFeatures {
 /// Notifications and requests from the agent, in a form that is easy to handle
 #[derive(Debug, Clone)]
 pub enum AgentMessage {
-    /// session/update. `typed` is None when it cannot be parsed (e.g. a new update kind)
+    /// A raw session/update, with a typed value for valid subagent updates.
     Update { session_id: String, typed: Option<Box<SessionUpdate>>, raw: Value },
     /// session/request_permission. Answer it with `respond_permission`
     PermissionRequest { request_id: Value, request: Box<RequestPermissionRequest> },
@@ -346,7 +346,11 @@ async fn translate(mut raw: mpsc::UnboundedReceiver<Incoming>, tx: mpsc::Unbound
         let out = match msg {
             Incoming::Notification { method, params } if method == "session/update" => {
                 let session_id = params["sessionId"].as_str().unwrap_or_default().to_string();
-                let typed = SessionNotification::deserialize(&params).ok().map(|n| Box::new(n.update));
+                let typed = if params["update"]["sessionUpdate"] == "subagent_update" {
+                    SessionNotification::deserialize(&params).ok().map(|n| Box::new(n.update))
+                } else {
+                    None
+                };
                 AgentMessage::Update { session_id, typed, raw: params }
             }
             Incoming::Notification { method, params } => AgentMessage::OtherNotification { method, params },

@@ -204,7 +204,18 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
         } else {
             "edit"
         };
-        permission_flow(&st, &sid, kind, &text).await
+        let outcome = permission_flow(&st, &sid, kind, &text).await;
+        // "… then hang": after the answer, stay silent until cancelled
+        if text.contains("then hang") {
+            loop {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if st.is_cancelled(&sid) {
+                    break "cancelled";
+                }
+            }
+        } else {
+            outcome
+        }
     } else if text.split_whitespace().any(|word| word == "hang") {
         st.update(&sid, text_chunk("agent_message_chunk", "working forever..."));
         loop {

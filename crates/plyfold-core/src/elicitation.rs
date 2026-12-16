@@ -67,6 +67,11 @@ impl Engine {
             pending.remove(form_id).expect("form was checked under the same lock")
         };
         let blocking = form.blocking;
+        // Before the await: if this call is dropped while answering, the watchdog must not sleep on the old form
+        if blocking {
+            live.touch();
+            live.watchdog_changed.notify_one();
+        }
         let result = form.respond(&live, response).await;
         resolved(&self.inner, id, &live, form_id.to_string(), blocking, outcome);
         result.map_err(Into::into)
@@ -178,6 +183,9 @@ pub(super) fn withdraw(inner: &Inner, id: &str, live: &Live, request_id: &Value)
 
 pub(super) async fn cancel_forms(inner: &Inner, id: &str, live: &Live) {
     let forms = std::mem::take(&mut *live.forms.lock().unwrap());
+    if forms.values().any(|form| form.blocking) {
+        live.watchdog_changed.notify_one();
+    }
     for (form_id, form) in forms {
         let _ = form.respond(live, json!({"action": "cancel"})).await;
         inner.emit(EngineEvent::FormResolved { session_id: id.into(), form_id, outcome: FormOutcome::Cancel });
@@ -189,6 +197,7 @@ fn resolved(inner: &Inner, id: &str, live: &Live, form_id: String, blocking: boo
     if blocking {
         live.touch();
         continue_if_ready(inner, id, live);
+        live.watchdog_changed.notify_one();
     }
 }
 
