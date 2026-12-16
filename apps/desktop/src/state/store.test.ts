@@ -114,11 +114,16 @@ describe("reduceEvent", () => {
     const update = (u: Record<string, unknown>) => {
       s = reduceEvent(s, { type: "update", session_id: "s1", update: u as never });
     };
+    s = reduceEvent(s, { type: "status", session_id: "s1", status: "working" });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Waiting for the review" } });
     expect(s.s1.quiet).toBeFalsy();
     update({ sessionUpdate: "usage_update", used: 10, size: 100 });
     expect(s.s1.quiet).toBe(true);
     update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "next" } });
+    expect(s.s1.quiet).toBe(false);
+    // A new turn starts over
+    update({ sessionUpdate: "usage_update", used: 20, size: 100 });
+    s = reduceEvent(s, { type: "status", session_id: "s1", status: "idle" });
     expect(s.s1.quiet).toBe(false);
   });
 

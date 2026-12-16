@@ -1218,6 +1218,8 @@ export function keepUnchanged(prev: SessionInfo | null | undefined, next: Sessio
   };
 }
 
+const inTurnStatus = (status: string) => status === "working" || status === "stalled" || status === "awaiting_permission";
+
 export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEvent): Record<string, SessionView> {
   if (e.type === "workspace_changed") {
     const v = sessions[e.session.id];
@@ -1235,6 +1237,8 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
   switch (e.type) {
     case "status":
       next.record = { ...v.record, status: e.status, updated_at: Date.now() };
+      // A turn starts or ends: whether its message has ended starts over
+      if (inTurnStatus(e.status) !== inTurnStatus(v.record.status)) next.quiet = false;
       if (e.status === "closed" || e.status === "error") {
         next.permissions = [];
         next.forms = [];
