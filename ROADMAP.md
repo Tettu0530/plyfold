@@ -33,4 +33,8 @@ Remote execution, a web client, mobile apps, and a general automation dashboard 
 
 ## Future exploration
 
-- Let users create and load local plugins through a versioned manifest. Start with a JUnit report template that adds results to each comparison candidate and its revision. Use local reload to develop and test plugins before opening up executable extensions or distribution.
+- Plugins, in steps (details in [docs/plugins.md](docs/plugins.md#later-steps-not-in-this-design)):
+  - 0.21: declarative plugins (slash commands and API providers), `.plyfold-plugin` packages, official plugins released from their own repository.
+  - 0.22: transforms in the Superweave sandbox, for provider usage and models, verification reports, model prices and candidate ordering.
+  - 0.23: hooks on turn end, before merge, session creation and comparison end, with a few declared permissions.
+  - Later: integrations with network access per host (issues, CI status, notifications), and views drawn from data (a side panel tab, tab status, diff annotations).

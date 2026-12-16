@@ -158,10 +158,33 @@ reads a file.
 
 ## Later steps (not in this design)
 
-1. A comparison-verification importer that reads a report file (for example JUnit XML) into the same shape as a
-   verification result, so it appears on each candidate and its revision.
-2. A table that a plugin can add to the comparison pane.
-3. Executable extensions with declared permissions, and a distribution story.
+Plugins grow by what Plyfold itself owns: comparison, verification, sessions, git and profiles. Prompts, skills and
+MCP tools already have extension points in each agent CLI, so plugins do not duplicate them. Each step keeps the
+earlier ones working and is gated by the manifest `schema`.
+
+1. **Packaging (0.21).** A plugin folder zipped as a `.plyfold-plugin` file, installed from Settings, by dropping it
+   on the window or by opening it. Installing shows the commands and, for a provider, the URLs it calls. Official
+   plugins live in a repository of their own and are released there, apart from the app.
+2. **Transforms (0.22).** A small function that receives JSON and returns a fixed shape, run in the same QuickJS
+   sandbox as Superweave with no network, file or key access and with time and memory caps. Plyfold still makes
+   every request, only to the declared URLs. Uses:
+   - provider usage and model lists that need arithmetic (a share from amounts, a count against a limit, a reset
+     time derived from the oldest use);
+   - verification reports (JUnit XML, pytest, Jest, cargo test, ESLint JSON) read into the per-candidate results;
+   - prices for models Plyfold does not know, so their cost can be shown;
+   - an ordering for comparison candidates (for example: all checks pass, then the smallest change).
+3. **Hooks (0.23).** Handlers for turn end, before merge, session creation and comparison end, with declared
+   permissions that are shown on install and kept to a few readable kinds: `git:read`, `checks:run`,
+   `session:prompt`, `notify`. Examples: lint after a turn that changed files and send the result to the agent;
+   refuse a merge whose checks have not passed.
+4. **Integrations.** Network access per host (`network:api.linear.app`): start a session or a comparison from an
+   issue, show a branch's CI status, post completion or permission waits to a chat service, open a PR from a
+   template.
+5. **Views.** A side panel tab, a small status on a tab, annotations on diff lines (coverage, lint) and actions on a
+   changed file. A plugin returns tables, cards and badges as data and Plyfold draws them with its own tokens.
+   Free-form HTML, if ever needed, runs in an isolated frame that talks to Plyfold only through messages.
+
+The public `plyfold.*` API starts small and is versioned, since a published API is hard to change.
 
 ## Open questions
 
