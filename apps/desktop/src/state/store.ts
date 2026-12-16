@@ -124,8 +124,8 @@ export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
 /** Waiting on a user question form (rather than a tool permission prompt) */
 export const isAsking = (v?: Pick<SessionView, "forms" | "permissions"> | null) => !!v && v.forms.length > 0 && v.permissions.length === 0;
 /** Working, but only waiting for its subagents (see waitingOnSubagents) */
-export const isResting = (v?: Pick<SessionView, "record" | "transcript"> | null) =>
-  !!v && v.record.status === "working" && waitingOnSubagents(v.transcript.items);
+export const isResting = (v?: Pick<SessionView, "record" | "transcript" | "quiet"> | null) =>
+  !!v && v.record.status === "working" && waitingOnSubagents(v.transcript.items, !!v.quiet);
 
 /** The find bar of one session. `active` indexes findMatches; `token` changes when the view should scroll to it */
 export interface ConversationFind {
@@ -153,6 +153,8 @@ export interface SessionView {
   pending: Partial<Record<Category, string>>;
   /** Slash commands from the session's log (used while the agent isn't running) */
   commands?: SlashCommand[];
+  /** The main agent has sent nothing for QUIET_MS while one of its subagents works (see noteMainOutput) */
+  quiet?: boolean;
 }
 
 /** A session not started yet (opens empty in a pane) */
@@ -698,8 +700,32 @@ function streamTargetSubagent(e: StreamEvent): string | null {
   return e.type === "subagent_update" ? e.subagent_id : null;
 }
 
+/** What the main agent sends while it works itself (text, thoughts, its own tools) */
+const MAIN_OUTPUT = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
+/** How long the main agent may stay silent before a turn with a working subagent counts as resting */
+const QUIET_MS = 3000;
+const quietTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** The main agent sent something: mark it quiet again once it has been silent for QUIET_MS */
+function noteMainOutput(sessionId: string) {
+  const timer = quietTimers.get(sessionId);
+  if (timer !== undefined) clearTimeout(timer);
+  quietTimers.set(
+    sessionId,
+    setTimeout(() => {
+      quietTimers.delete(sessionId);
+      useStore.setState((s) => {
+        const v = s.sessions[sessionId];
+        if (!v || v.quiet || v.record.status !== "working") return s;
+        return { sessions: { ...s.sessions, [sessionId]: { ...v, quiet: true } } };
+      });
+    }, QUIET_MS),
+  );
+}
+
 function scheduleStreamEvent(e: StreamEvent) {
   const update = e.update;
+  if (e.type === "update" && MAIN_OUTPUT.has(String(update.sessionUpdate))) noteMainOutput(e.session_id);
   const nextText = (update.content as { text?: string } | undefined)?.text;
   const subId = streamTargetSubagent(e);
   // Coalesce consecutive chunks of the same session/subagent & stream kind even when multiple streams interleave.
@@ -1238,8 +1264,10 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       break;
     case "update": {
       const transcript = applyUpdate(v.transcript, e.update);
-      if (transcript === v.transcript) return sessions;
+      const speaks = v.quiet && MAIN_OUTPUT.has(String(e.update.sessionUpdate));
+      if (transcript === v.transcript && !speaks) return sessions;
       next.transcript = transcript;
+      if (speaks) next.quiet = false;
       break;
     }
     case "subagent_updated": {
