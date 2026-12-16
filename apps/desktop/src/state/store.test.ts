@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { fromPath } from "@/lib/attachments";
 
-import type { EngineEvent, SessionInfo, SessionRecord } from "@/lib/types";
+import type { EngineEvent, PendingMail, SessionInfo, SessionRecord, WorkflowRecord } from "@/lib/types";
 import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
 import {
@@ -11,9 +11,11 @@ import {
   evictInactiveTranscripts,
   keepUnchanged,
   loadSession,
+  MAX_LOADED_INACTIVE,
   modeIds,
   reduceEvent,
   restoreLayout,
+  scheduleStreamEvent,
   useStore,
   type SessionView,
 } from "./store";
@@ -1582,6 +1584,120 @@ describe("session side panels", () => {
     } finally {
       trashSpy.mockRestore();
       delSpy.mockRestore();
+      useStore.setState(original);
+    }
+  });
+
+  const perSessionState = (ids: string[]) => {
+    const sessions: Record<string, SessionView> = {};
+    for (const id of ids) sessions[id] = reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id];
+    sessions.side = reduceEvent({}, { type: "session_created", session: { ...record, id: "side", side_of: "s1", status: "closed" } }).side;
+    sessions.reviewer = reduceEvent({}, { type: "session_created", session: { ...record, id: "reviewer", side_of: "s1", status: "closed" } }).reviewer;
+    const workflow = (id: string, session: string) => ({ id, session_id: session }) as unknown as WorkflowRecord;
+    const mail = { id: "m", text: "hi" } as unknown as PendingMail;
+    const each = <T>(value: T) => Object.fromEntries(ids.map((id) => [id, value]));
+    return {
+      layout: preset(1),
+      panes: [null],
+      paneTabs: {},
+      sessions,
+      subagents: { "subagent:s1:a": { paneId: "subagent:s1:a" } as never, "subagent:s2:a": { paneId: "subagent:s2:a" } as never },
+      subagentsByParent: { s1: ["subagent:s1:a"], s2: ["subagent:s2:a"] },
+      workflows: { w1: workflow("w1", "s1"), w2: workflow("w2", "s2") },
+      workflowsBySession: { s1: ["w1"], s2: ["w2"] },
+      sideChats: { s1: { id: "side" } as never, s2: { id: null } as never },
+      sideQuotes: { side: "quote", s2: "quote" },
+      sidePanels: each({ tab: "files" } as const),
+      unread: each({ at: 1, error: false }),
+      readAttention: each({ status: "closed" as const, at: 1 }),
+      approvalModes: { ...each("auto" as const), side: "auto" as const },
+      queues: each([{ key: "q", text: "x", attachments: [] }]),
+      resumes: each(1),
+      mail: { ...each([mail]), side: [mail] },
+      backgroundNotices: ids.map((sessionId) => ({ sessionId, taskId: "t", at: 1 })),
+      effort: { profiles: {}, sessions: each("high") },
+      find: { sessionId: "s1", query: "x", active: 0, token: 1 },
+    };
+  };
+
+  const expectOnlyS2Left = () => {
+    const st = useStore.getState();
+    expect(Object.keys(st.sessions)).toEqual(["s2"]);
+    expect(Object.keys(st.subagents)).toEqual(["subagent:s2:a"]);
+    expect(st.subagentsByParent).toEqual({ s2: ["subagent:s2:a"] });
+    expect(Object.keys(st.workflows)).toEqual(["w2"]);
+    expect(st.workflowsBySession).toEqual({ s2: ["w2"] });
+    expect(Object.keys(st.sideChats)).toEqual(["s2"]);
+    for (const map of [st.sideQuotes, st.sidePanels, st.unread, st.readAttention, st.approvalModes, st.queues, st.resumes, st.mail, st.effort.sessions]) {
+      expect(Object.keys(map)).toEqual(["s2"]);
+    }
+    expect(st.backgroundNotices.map((n) => n.sessionId)).toEqual(["s2"]);
+    expect(st.find).toBeNull();
+  };
+
+  it("deleting a session drops its per-session state, with its side chat and reviewer", async () => {
+    const original = useStore.getState();
+    const del = vi.spyOn(api, "deleteSession").mockResolvedValue();
+    useStore.setState(perSessionState(["s1", "s2"]));
+    try {
+      await useStore.getState().removeSession("s1", false);
+      expectOnlyS2Left();
+    } finally {
+      del.mockRestore();
+      useStore.setState(original);
+    }
+  });
+
+  it("emptying the trash drops the same per-session state", async () => {
+    const original = useStore.getState();
+    const empty = vi.spyOn(api, "emptyTrash").mockResolvedValue(["s1", "s3"]);
+    useStore.setState(perSessionState(["s1", "s2", "s3"]));
+    try {
+      await useStore.getState().emptyTrash(false);
+      expectOnlyS2Left();
+    } finally {
+      empty.mockRestore();
+      useStore.setState(original);
+    }
+  });
+
+  it("evicts idle transcripts once a background task finishes", () => {
+    vi.useFakeTimers();
+    const original = useStore.getState();
+    const loaded = (id: string): SessionView => ({
+      ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],
+      historyLoaded: true,
+      transcript: {
+        items: [{ kind: "agent", text: id }],
+        backgroundTasks: [{ id: "task", type: "shell", toolCallId: null, name: "", description: "", summary: "", state: "running" }],
+        inTurn: false,
+        toolsVersion: 0,
+      },
+    });
+    const ids = ["a", "b", "c", "d", "e", "f"];
+    useStore.setState({
+      layout: preset(1),
+      panes: [null],
+      paneTabs: {},
+      sessions: Object.fromEntries(ids.map((id) => [id, loaded(id)])),
+      sideChats: {},
+      sidePanels: {},
+      queues: {},
+      find: null,
+      backgroundNotices: [],
+    });
+    try {
+      scheduleStreamEvent({
+        type: "update",
+        session_id: "f",
+        update: { sessionUpdate: "async_task_state_update", asyncTaskId: "task", state: "completed" },
+      } as EngineEvent & { type: "update" });
+      vi.runAllTimers();
+      const st = useStore.getState();
+      expect(st.backgroundNotices).toHaveLength(1);
+      expect(ids.filter((id) => st.sessions[id].historyLoaded)).toHaveLength(MAX_LOADED_INACTIVE);
+    } finally {
+      vi.useRealTimers();
       useStore.setState(original);
     }
   });
