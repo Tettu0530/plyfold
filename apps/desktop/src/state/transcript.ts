@@ -264,8 +264,8 @@ function appendText(items: TranscriptItem[], kind: "user" | "agent" | "thought",
 /**
  * The main agent of this turn is only waiting for its subagents: one of them is still active, the main agent runs no
  * tool of its own, and it has not written anything since. The turn is still open, but nothing is happening in it.
- * `quiet`: the main agent has sent nothing for a while, so text it wrote after starting a subagent no longer counts as
- * work (it often says what it is waiting for, then stops)
+ * `quiet`: the main agent's message has ended and it has sent nothing since, so text it wrote after starting a subagent
+ * no longer counts as work (it often says what it is waiting for, then stops)
  */
 export function waitingOnSubagents(items: TranscriptItem[], quiet = false): boolean {
   let active = false;

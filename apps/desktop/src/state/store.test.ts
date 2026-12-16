@@ -109,6 +109,19 @@ it("marks selected notifications as read without clearing newer or unrelated not
 });
 
 describe("reduceEvent", () => {
+  it("marks the main agent quiet when its message ends, until it sends more", () => {
+    let s: Record<string, SessionView> = reduceEvent({}, { type: "session_created", session: record });
+    const update = (u: Record<string, unknown>) => {
+      s = reduceEvent(s, { type: "update", session_id: "s1", update: u as never });
+    };
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Waiting for the review" } });
+    expect(s.s1.quiet).toBeFalsy();
+    update({ sessionUpdate: "usage_update", used: 10, size: 100 });
+    expect(s.s1.quiet).toBe(true);
+    update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "next" } });
+    expect(s.s1.quiet).toBe(false);
+  });
+
   it("keeps overlapping permissions until each request is resolved", () => {
     let sessions = reduceEvent({}, { type: "session_created", session: record });
     for (const permission_id of ["p1", "p2", "p3"]) {

@@ -1095,7 +1095,7 @@ export function Transcript({
   base?: string;
   /** When set, ⌘F for this session shows the find bar and scrolls to its match. The side chat leaves it unset */
   sessionId?: string;
-  /** The main agent has sent nothing for a while (see SessionView.quiet) */
+  /** The main agent's message has ended and nothing has come since (see SessionView.quiet) */
   quiet?: boolean;
 }) {
   const tr = useT();
