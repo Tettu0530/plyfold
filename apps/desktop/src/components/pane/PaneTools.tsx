@@ -79,7 +79,7 @@ function FilesButton({ scope, count, onClose }: { scope: string; count: number; 
 
 export type BackgroundRow = Pick<BackgroundShell, "id" | "command" | "output"> & { state: ShellState | "paused"; monitor?: boolean };
 
-const SHELL: Record<BackgroundRow["state"], { label: MessageKey; Icon: typeof Check; className: string; spin?: boolean }> = {
+const SHELL: Record<BackgroundRow["state"], { label: MessageKey; Icon: typeof Check; className: string }> = {
   running: { label: "pane.shellRunning", Icon: Spinner, className: "text-working" },
   paused: { label: "pane.backgroundPaused", Icon: CirclePause, className: "text-muted-foreground" },
   done: { label: "pane.shellDone", Icon: Check, className: "text-muted-foreground" },
@@ -105,7 +105,7 @@ function ShellRow({ s, anchor, onClose }: { s: BackgroundRow; anchor: string; on
           {s.command}
         </span>
         <span className={cn("flex shrink-0 items-center gap-1 text-xs", st.className)}>
-          <st.Icon className={cn("size-3.5", st.spin && "animate-spin")} aria-hidden />
+          <st.Icon className="size-3.5" aria-hidden />
           {t(st.label)}
         </span>
       </div>
@@ -133,7 +133,7 @@ function ShellRow({ s, anchor, onClose }: { s: BackgroundRow; anchor: string; on
   );
 }
 
-const PLAN_ICON: Record<string, { Icon: typeof Check; className: string; spin?: boolean }> = {
+const PLAN_ICON: Record<string, { Icon: typeof Check; className: string }> = {
   completed: { Icon: Check, className: "text-muted-foreground" },
   in_progress: { Icon: Spinner, className: "text-working" },
   pending: { Icon: Circle, className: "text-muted-foreground" },
@@ -189,7 +189,7 @@ export function PlanList({ plan }: { plan: ReturnType<typeof currentPlan> }) {
         const p = PLAN_ICON[e.status] ?? PLAN_ICON.pending;
         return (
           <div key={i} className="flex items-start gap-2 px-1.5 py-1">
-            <p.Icon className={cn("mt-0.5 size-3.5 shrink-0", p.className, p.spin && "animate-spin")} aria-hidden />
+            <p.Icon className={cn("mt-0.5 size-3.5 shrink-0", p.className)} aria-hidden />
             <span className={cn("text-sm leading-snug", e.status === "completed" && "text-muted-foreground line-through")}>{e.content}</span>
           </div>
         );

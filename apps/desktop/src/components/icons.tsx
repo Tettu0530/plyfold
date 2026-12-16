@@ -132,7 +132,6 @@ interface StatusMeta {
   Icon: LucideIcon;
   /** Tailwind text color */
   color: string;
-  spin?: boolean;
 }
 
 const statusMeta = (labelKey: MessageKey, rest: Omit<StatusMeta, "labelKey" | "label">): StatusMeta => ({
@@ -179,15 +178,10 @@ export function StatusIcon({
 }) {
   const t = useT();
   const restingNow = status === "working" && !!resting;
-  const m = restingNow ? { ...STATUS.working, Icon: Clock, color: "text-muted-foreground", spin: false } : STATUS[status];
+  const m = restingNow ? { ...STATUS.working, Icon: Clock, color: "text-muted-foreground" } : STATUS[status];
   const Icon = status === "awaiting_permission" && asking ? CircleQuestionMark : m.Icon;
   return (
-    <Icon
-      role="img"
-      aria-label={t(statusLabelKey(status, chat, asking, resting))}
-      strokeWidth={2.25}
-      className={cn("size-3.5 shrink-0", m.color, m.spin && "animate-spin [animation-duration:1.1s]", className)}
-    />
+    <Icon role="img" aria-label={t(statusLabelKey(status, chat, asking, resting))} strokeWidth={2.25} className={cn("size-3.5 shrink-0", m.color, className)} />
   );
 }
 
