@@ -25,6 +25,9 @@ export interface DropPointEnv {
 }
 
 const targets = new Set<DropTarget>();
+/** Takes dropped plugin packages, wherever they land */
+let packageDrop: ((paths: string[]) => void) | null = null;
+const isPackagePath = (p: string) => p.toLowerCase().endsWith(".plyfold-plugin");
 let started = false;
 let hovered: DropTarget | null = null;
 let dropZoom = 1;
@@ -114,11 +117,25 @@ function start() {
     const t = hit(x, y);
     if (p.type === "drop") {
       hover(null);
+      // A plugin package is installed, not attached
+      const packages = packageDrop ? p.paths.filter(isPackagePath) : [];
+      if (packages.length) {
+        packageDrop?.(packages);
+        const rest = p.paths.filter((x) => !isPackagePath(x));
+        if (t && rest.length) t.onDrop(rest);
+        return;
+      }
       if (t && p.paths.length) t.onDrop(p.paths);
       return;
     }
     hover(t);
   });
+}
+
+/** Hand dropped `.plyfold-plugin` files to this function instead of the target under the drop */
+export function setPackageDrop(fn: (paths: string[]) => void) {
+  packageDrop = fn;
+  start();
 }
 
 /** Register a receiver. Call the returned function to unregister */

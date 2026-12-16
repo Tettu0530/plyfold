@@ -13,7 +13,7 @@ Status: in progress for 0.21.
 ## Non-goals (first version)
 
 - Running plugin code (JS, WASM, or external commands).
-- Distribution, a registry, or auto-update of plugins.
+- A registry, or auto-update of plugins. (A plugin can be shared as a package file; see Packages.)
 - Changing agent behavior, permissions, or the transcript.
 
 Executable extensions come later, as a separate capability with its own permission model. The manifest
@@ -118,6 +118,26 @@ which must be `https`, and only with the key the person entered for a profile th
 - When the provider declares `models`, the model field suggests the provider's models once a key is entered. A
   name outside the list is still accepted.
 - When it declares `usage`, the header and Profiles show its windows like a subscription's.
+
+## Packages
+
+A `.plyfold-plugin` file is a zip of one plugin folder, with `plugin.json` at the top of the archive or inside its
+only folder. It installs into the user plugin folder:
+
+- from Settings → Plugins → Install from file;
+- by dropping the file anywhere on the window (it is installed, not attached);
+- by opening it from Finder or Explorer (the app registers the extension; on Windows and Linux this works when the
+  file starts the app).
+
+Plyfold unpacks the file into `<state_dir>/plugin-staging/<token>` and checks it as a user plugin before showing
+anything. A package is refused when an entry would leave the folder (`..`, an absolute path) or is a link, when it
+has more than 200 files or unpacks to more than 4 MB, or when its plugin does not load. Archive litter (`__MACOSX`,
+`.DS_Store`) is skipped. The dialog shows the name, the version (and the version it replaces), the slash commands and,
+for a provider, every host it sends requests to. Installing moves the folder into place, replacing a plugin with the
+same id; cancelling deletes the staged copy.
+
+Official plugins are released from [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins), apart from the
+app, so a change in a provider's API does not need a Plyfold release.
 
 ## How a command runs
 

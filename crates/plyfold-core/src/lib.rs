@@ -1037,6 +1037,35 @@ impl Engine {
         Ok(())
     }
 
+    /// Unpack and check a `.plyfold-plugin` file without installing it. The returned token installs or discards it
+    pub fn preview_plugin_package(&self, path: &Path) -> Result<plugins::PackagePreview, CoreError> {
+        let mut bytes = [0u8; 12];
+        getrandom::fill(&mut bytes).map_err(|e| CoreError::Plugin(e.to_string()))?;
+        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let (_, plugin) = plugins::stage_package(&self.inner.state_dir, path, &token).map_err(CoreError::Plugin)?;
+        let installed =
+            self.list_plugins(&[]).into_iter().find(|p| p.scope == plugins::Scope::User && p.id == plugin.id).map(|p| p.version.unwrap_or_default());
+        Ok(plugins::PackagePreview { token, plugin, installed })
+    }
+
+    /// Install a package previewed with this token, replacing an installed plugin with the same id
+    pub fn install_plugin_package(&self, token: &str, id: &str) -> Result<(), CoreError> {
+        if !plugins::valid_name(token) || !plugins::valid_name(id) {
+            return Err(CoreError::Plugin("invalid package".into()));
+        }
+        let staged = self.inner.state_dir.join("plugin-staging").join(token).join("ready").join(id);
+        if !staged.is_dir() {
+            return Err(CoreError::Plugin("this package is no longer staged; open it again".into()));
+        }
+        plugins::install_staged(&self.inner.state_dir, &staged).map_err(CoreError::Plugin)?;
+        Ok(())
+    }
+
+    /// Drop a previewed package that will not be installed
+    pub fn discard_plugin_package(&self, token: &str) {
+        plugins::discard_staged(&self.inner.state_dir, token);
+    }
+
     /// Plugins a session can use: the user's, and its repository's once approved
     fn session_plugins(&self, rec: &SessionRecord) -> Vec<plugins::PluginInfo> {
         let repos: Vec<String> = rec.repo_path.iter().cloned().collect();

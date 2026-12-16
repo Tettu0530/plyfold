@@ -64,7 +64,18 @@
       "icons/icon.png",
       "icons/icon.ico"
     ],
-    "category": "DeveloperTool"
+    "category": "DeveloperTool",
+    "fileAssociations": [
+      {
+        "ext": [
+          "plyfold-plugin"
+        ],
+        "name": "Plyfold plugin",
+        "description": "Plyfold plugin package",
+        "role": "Viewer",
+        "mimeType": "application/x-plyfold-plugin"
+      }
+    ]
   },
   "plugins": {
     "updater": {
