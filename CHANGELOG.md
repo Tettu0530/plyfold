@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Idle sessions no longer wake every second: the stall watchdog sleeps until a turn starts or its deadline comes. Session updates are parsed once instead of twice, and logging no longer takes a lock shared by all sessions.
 - Lighter SQLite work: prompt lookups use the usage index instead of scanning every frame, the daily usage check no longer reads prompt contents (which can hold megabytes of images) and runs off the async workers, and reopening a session flushes queued events once instead of once per page.
 - The shimmer on running tools and other pseudo-element animations stop in hidden tabs, the closed sidebar and a hidden window, and the remaining spinners use the shared one.
 
