@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Less work on each streaming update: the turn clock lives apart from the session info, so only the small parts that show it re-render; sidebar rows, comparison and recipient lists read only what they show; and the closed side panel does no work.
+
 ### Fixed
 
 - While subagents work and the main agent has gone quiet after writing, the session shows "Waiting for subagents" again, without the speed and time that only described the subagents.

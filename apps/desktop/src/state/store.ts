@@ -1370,6 +1370,18 @@ function syncRecords(
   return records;
 }
 
+/**
+ * A clock read with a session's info can be older than live_turn events that arrived while it was being read: keep
+ * the newer one (a later turn, or more time in the same turn). The info event at the end of a turn clears it
+ */
+export function fresherLiveTurn(current: LiveTurn | undefined, read: LiveTurn | null): LiveTurn | null {
+  if (!current) return read;
+  if (!read) return current;
+  const [readStart, currentStart] = [read.started_at_ms ?? 0, current.started_at_ms ?? 0];
+  if (readStart !== currentStart) return readStart > currentStart ? read : current;
+  return read.elapsed_ms >= current.elapsed_ms ? read : current;
+}
+
 function updateLiveTurn(turns: State["liveTurns"], id: string, live: LiveTurn | null): State["liveTurns"] {
   if (live === (turns[id] ?? null)) return turns;
   const next = { ...turns };
@@ -3341,7 +3353,7 @@ async function readSession(id: string) {
         const cur = st.sessions[id];
         if (!cur) return st;
         const sessions = { ...st.sessions, [id]: { ...cur, info: keepUnchanged(cur.info, info) } };
-        const liveTurns = updateLiveTurn(st.liveTurns, id, info.live);
+        const liveTurns = updateLiveTurn(st.liveTurns, id, fresherLiveTurn(st.liveTurns[id], info.live ?? null));
         const infoCache = maybeUpdateInfoCache(st.infoCache, cur.record.profile, info);
         return { sessions, liveTurns, ...(infoCache ? { infoCache } : {}) };
       });

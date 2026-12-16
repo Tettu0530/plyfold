@@ -1,8 +1,8 @@
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, onEngineEvent } from "@/lib/api";
 import type { EngineEvent, LiveTurn, SessionInfo, SessionRecord } from "@/lib/types";
-import { delegatedChildren, isAsking, isResting, listedRecords, useStore } from "./store";
+import { delegatedChildren, fresherLiveTurn, isAsking, isResting, listedRecords, useStore } from "./store";
 import { applyUpdate, beginTurn, emptyTranscript } from "./transcript";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -147,4 +147,15 @@ it("reuses resting status for the same items and updates it when the agent start
   };
   expect(isResting(writing)).toBe(false);
   expect(isResting({ ...writing, quiet: true })).toBe(true);
+});
+
+describe("fresherLiveTurn", () => {
+  const turn = (started_at_ms: number, elapsed_ms: number) => ({ started_at_ms, elapsed_ms, ttft_ms: null, streamed_chars: 0, est_tokens_per_sec: null });
+  it("keeps a newer clock over an older read", () => {
+    expect(fresherLiveTurn(turn(10, 900), turn(10, 300))).toEqual(turn(10, 900));
+    expect(fresherLiveTurn(turn(10, 300), turn(10, 900))).toEqual(turn(10, 900));
+    expect(fresherLiveTurn(turn(20, 100), turn(10, 900))).toEqual(turn(20, 100));
+    expect(fresherLiveTurn(undefined, turn(10, 1))).toEqual(turn(10, 1));
+    expect(fresherLiveTurn(turn(10, 1), null)).toEqual(turn(10, 1));
+  });
 });
