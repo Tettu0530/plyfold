@@ -440,6 +440,49 @@ async fn profile_quota(state: State<'_, AppState>, profile: String) -> CmdResult
     Ok(state.engine.profile_quota(&profile).await)
 }
 
+/// The user's plugins and those of these repositories, with their state
+#[tauri::command]
+async fn list_plugins(state: State<'_, AppState>, repos: Vec<String>) -> CmdResult<Vec<plyfold_core::plugins::PluginInfo>> {
+    blocking(&state, move |e| Ok(e.list_plugins(&repos))).await
+}
+
+/// Trust a repository plugin with this exact content
+#[tauri::command]
+async fn approve_plugin(state: State<'_, AppState>, repo: String, id: String, hash: String) -> CmdResult<()> {
+    blocking(&state, move |e| e.approve_plugin(&repo, &id, &hash)).await
+}
+
+#[derive(Serialize)]
+struct PluginCommandOut {
+    name: String,
+    description: String,
+    hint: Option<String>,
+    plugin: String,
+}
+
+/// Slash commands the session's plugins add
+#[tauri::command]
+async fn plugin_commands(state: State<'_, AppState>, id: String) -> CmdResult<Vec<PluginCommandOut>> {
+    blocking(&state, move |e| {
+        Ok(e.plugin_commands(&id)?.into_iter().map(|(c, plugin)| PluginCommandOut { name: c.name, description: c.description, hint: c.hint, plugin }).collect())
+    })
+    .await
+}
+
+/// The prompt a plugin command sends
+#[tauri::command]
+async fn expand_plugin_command(state: State<'_, AppState>, id: String, name: String, args: String) -> CmdResult<String> {
+    blocking(&state, move |e| e.expand_plugin_command(&id, &name, &args)).await
+}
+
+/// Open the user's plugin folder, creating it first
+#[tauri::command]
+fn open_plugins_folder(state: State<'_, AppState>) -> CmdResult<()> {
+    let dir = plyfold_core::plugins::user_dir(&state.state_dir);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    platform::open(&dir.display().to_string()).map_err(err)
+}
+
 #[tauri::command]
 fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
     state.engine.store().list_sessions().map_err(err)
@@ -1849,6 +1892,11 @@ pub fn run() {
             shell::stop_shell,
             list_profiles,
             profile_quota,
+            list_plugins,
+            approve_plugin,
+            plugin_commands,
+            expand_plugin_command,
+            open_plugins_folder,
             list_sessions,
             session_history,
             transcript_pages,

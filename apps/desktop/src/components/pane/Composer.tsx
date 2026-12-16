@@ -17,6 +17,8 @@ import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useStore, type Queued } from "@/state/store";
+import { api } from "@/lib/api";
+import { mergeCommands, pluginCommandAt, usePluginCommands } from "@/state/plugins";
 import { mailboxPrompt, recipientMentions, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
@@ -570,7 +572,9 @@ export function Composer({
     picked: pickedMentions,
   });
   // "/" at the start lists the agent's slash commands
-  const cmds = useMemo(() => commands ?? info?.commands ?? EMPTY_COMMANDS, [commands, info?.commands]);
+  // and the session's plugin commands after them
+  const pluginCommands = usePluginCommands(scope);
+  const cmds = useMemo(() => mergeCommands(commands ?? info?.commands ?? EMPTY_COMMANDS, pluginCommands), [commands, info?.commands, pluginCommands]);
   const supportsCompaction = useMemo(() => cmds.some((command) => command.name === "compact"), [cmds]);
   const models = useMemo(() => option(info, "model")?.choices.map((c) => c.value) ?? EMPTY_MODELS, [info]);
   const handleRemoveQueued = useCallback((k: string) => onUnqueue?.(k), [onUnqueue]);
@@ -594,8 +598,8 @@ export function Composer({
     textRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
-  const body = (range ? text.slice(range.leadEnd) : text).trim();
-  const canSend = !disabled && !sendingToSession && (shellMode ? !!body : !!body || att.items.length > 0);
+  const typed = (range ? text.slice(range.leadEnd) : text).trim();
+  const canSend = !disabled && !sendingToSession && (shellMode ? !!typed : !!typed || att.items.length > 0);
   // Mid-turn with empty text, the send button becomes stop
   const stopMode = !shellMode && busy && !text.trim() && att.items.length === 0 && !!onStop;
   const send = async () => {
@@ -605,6 +609,17 @@ export function Composer({
       setText("");
       setShell(false);
       return;
+    }
+    // A plugin command is sent as the prompt its template expands to
+    let body = typed;
+    const plugin = pluginCommandAt(typed, cmds);
+    if (plugin) {
+      try {
+        body = await api.expandPluginCommand(scope, plugin.name, plugin.args);
+      } catch (e) {
+        setRecipientError(String(e));
+        return;
+      }
     }
     if (recipients.length && range?.all && onSendToSession) {
       setSendingToSession(true);

@@ -143,6 +143,11 @@ pub fn head(dir: &Path) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// The branch checked out in the directory. None when HEAD is detached or it is not a repository
+pub fn current_branch(dir: &Path) -> Option<String> {
+    git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 /// Manages where worktrees are placed
 pub struct Worktrees {
     root: PathBuf,

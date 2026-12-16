@@ -181,6 +181,17 @@ export const settings: Record<keyof typeof source, string> = {
   maxParallelChecks: "Verificações simultâneas",
   maxParallelChecksDetail: "Quantos comandos de verificação podem ser executados ao mesmo tempo, em todas as comparações",
   sectionMcp: "MCP",
+  sectionPlugins: "Plugins",
+  pluginsHint:
+    "Um plugin é uma pasta que adiciona comandos de barra ou provedores de modelos. Os de um repositório só são usados depois que você aprova o conteúdo",
+  pluginsReload: "Recarregar",
+  pluginsOpenFolder: "Abrir pasta",
+  pluginsEmpty: "Nenhum plugin",
+  pluginUser: "Usuário",
+  pluginNeedsApproval: "Aguardando aprovação",
+  pluginInvalid: "Não carregou",
+  pluginShadowed: "O seu é usado",
+  pluginApprove: "Aprovar",
   sharedMcpHint:
     "Servidores MCP configurados aqui são passados para sessões de todos os perfis. Um servidor próprio do perfil com o mesmo nome tem prioridade. Aplica-se às sessões iniciadas ou reabertas daqui em diante.",
   sharedMcpSave: "Salvar",

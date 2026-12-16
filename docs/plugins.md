@@ -1,10 +1,12 @@
-# Local plugins (design draft)
+# Local plugins
 
-Status: draft, not implemented. Tracked in ROADMAP under "Future exploration".
+Status: in progress for 0.21.
 
 ## Goals
 
 - Let a person add their own slash commands to Plyfold without changing the app.
+- Let a plugin add a model provider: an API service that Claude Code, Codex or OpenCode can reach with a base URL
+  and a key (for example OpenKodo). Picking it sets up profiles, lists its models and shows its usage limits.
 - Keep the first version declarative: a plugin is files and a manifest, with no executable code.
 - Make the format versioned from the start, so later versions can add capabilities without breaking old plugins.
 
@@ -57,6 +59,65 @@ over a repository plugin, and the repository one is shown as shadowed.
 - `commands[].prompt`: path relative to the plugin folder, inside it (no `..`, no absolute paths, no symlinks
   leaving the folder). Markdown text.
 
+## Providers
+
+A provider is declared under `providers`. Plyfold only sends requests to the URLs a provider declares, all of
+which must be `https`, and only with the key the person entered for a profile that uses it.
+
+```json
+{
+  "schema": 1,
+  "id": "openkodo",
+  "name": "OpenKodo",
+  "version": "0.1.0",
+  "permissions": [],
+  "providers": [
+    {
+      "id": "openkodo",
+      "name": "OpenKodo",
+      "icon": "icon.svg",
+      "key": { "prefix": "ok_live_", "url": "https://openkodo.ai/dashboard" },
+      "endpoints": {
+        "anthropic": "https://api.openkodo.ai",
+        "openai": "https://api.openkodo.ai/v1"
+      },
+      "models": {
+        "url": "https://api.openkodo.ai/v1/models",
+        "list": "/data",
+        "id": "/id",
+        "efforts": "/reasoning_efforts"
+      },
+      "usage": {
+        "url": "https://api.openkodo.ai/api/plugin/usage",
+        "plan": "/plan",
+        "windows": [
+          { "minutes": 300, "used_percent": "/window_5h_used_pct", "resets_at": "/resets_5h_at" },
+          { "minutes": 10080, "used_percent": "/window_7d_used_pct", "resets_at": "/resets_7d_at" }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- `endpoints`: the base URL for each API family. `anthropic` serves Claude Code (Messages API); `openai` serves
+  Codex (Responses API) and OpenCode (Chat Completions). An agent whose family is missing cannot use the provider.
+- `models` and `usage` are optional. Their fields are JSON Pointers (RFC 6901) into the response. `list` points at
+  the array of models; `id` and `efforts` are read from each entry.
+- `resets_at` accepts epoch seconds, epoch milliseconds or an RFC 3339 time. `used_percent` is 0 to 100.
+- Requests send `Authorization: Bearer <key>`. The key never appears in a command line or a log.
+- Responses are capped (1 MB) and requests time out after 15 seconds. A failed read shows the usage as unavailable,
+  with the reason, and never blocks a session.
+
+### Using a provider
+
+- New profile → the provider appears next to "Custom provider" with its icon. Picking it fills the base URL for the
+  chosen agent and shows the key prefix and where to get a key. The profile remembers the provider (`provider` in
+  `config.toml`), so one key can back a Claude Code and a Codex profile.
+- When the provider declares `models`, the profile form offers its models (and their efforts) instead of a free-text
+  model name.
+- When it declares `usage`, the header and Profiles show its windows like a subscription's.
+
 ## How a command runs
 
 1. Typing `/` lists agent commands and plugin commands together, plugin ones marked with the plugin name.
@@ -87,7 +148,8 @@ reads a file.
 
 - Rust, `plyfold-core`: a `plugins` module that discovers folders, validates manifests and paths, computes the
   trust hash, and exposes `list_plugins` and `expand_command`. Validation lives here so the frontend never reads
-  plugin files itself.
+  plugin files itself. Provider requests (models and usage) are made here too, with the system `curl`, the key passed
+  on stdin.
 - Tauri: commands `list_plugins`, `reload_plugins`, `approve_plugin`, `expand_plugin_command`.
 - Frontend: `Slash.tsx` merges plugin commands into the list it already filters; the send path in `Composer.tsx`
   calls `expand_plugin_command` when the leading command is a plugin command.

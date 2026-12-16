@@ -44,6 +44,7 @@ export const composer: Record<keyof typeof source, string> = {
   slashLabel: "Commandes",
   slashArgLabel: "Arguments de {command}",
   slashEmpty: "Aucune commande correspondante",
+  slashPlugin: "Du plugin {plugin}",
   modelLabel: "Modèle",
   modelSearch: "Rechercher des modèles",
   modelEmpty: "Aucun modèle correspondant",
