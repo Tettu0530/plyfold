@@ -2317,6 +2317,12 @@ impl Engine {
         loop {
             let rec = self.inner.store.get_session(id)?;
             let to = self.profile_within_budget(&rec.profile, &mut tried).await?;
+            // The budget is read off the runtime: the session may have been closed or moved meanwhile
+            let now = self.inner.store.get_session(id)?;
+            if now.profile != rec.profile {
+                continue;
+            }
+            self.inner.live(id)?;
             if to == rec.profile {
                 return self.start_turn(id, text, attachments, tried, starting, mailbox);
             }
@@ -2708,6 +2714,10 @@ impl Engine {
                 return false;
             }
         };
+        // Read off the runtime: if the session was closed or moved meanwhile, this fallback no longer applies
+        if inner.store.get_session(id).map_or(true, |now| now.profile != rec.profile) || inner.live(id).is_err() {
+            return true;
+        }
         inner.notice(
             id,
             plyfold_i18n::tr!(

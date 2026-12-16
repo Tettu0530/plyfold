@@ -26,6 +26,8 @@ fn replay_mark(kind: EventKind, payload: &str) -> Option<bool> {
     }
 }
 
+const PROMPT_METHOD: &str = r#""method":"session/prompt""#;
+
 /// `usage_kind` of a prompt copied into a fork. Not counted as usage
 const FORK_PROMPT: &str = "fork_prompt";
 
@@ -37,9 +39,11 @@ const PROMPT_STUB: &str = r#"{"method":"session/prompt"}"#;
 /// without scanning streaming text chunks with `LIKE '%...%'`.
 pub(crate) fn usage_kind(kind: EventKind, payload: &str) -> Option<&'static str> {
     match kind {
-        EventKind::FrameOut if payload.contains("\"session/prompt\"") => Some("prompt"),
+        // The method itself, not the words in a message: frames are written compact, and quotes inside a string are
+        // escaped, so only a real `method` field matches
+        EventKind::FrameOut if payload.contains(PROMPT_METHOD) => Some("prompt"),
         // Copied prompts of a fork: not usage, tagged only so prompt lookups use the index
-        EventKind::ForkOut if payload.contains("\"session/prompt\"") => Some(FORK_PROMPT),
+        EventKind::ForkOut if payload.contains(PROMPT_METHOD) => Some(FORK_PROMPT),
         EventKind::FrameIn if payload.contains("\"usage_update\"") => Some("usage"),
         EventKind::FrameIn if payload.contains("\"stopReason\"") => Some("stop"),
         EventKind::Note if payload == REPLAY_BEGIN || payload == REPLAY_END => Some("replay"),
@@ -836,8 +840,8 @@ impl Store {
             conn.execute_batch("ALTER TABLE events ADD COLUMN usage_kind TEXT")?;
             conn.execute(
                 "UPDATE events SET usage_kind = CASE
-                   WHEN kind = 'frame_out' AND instr(payload, '\"session/prompt\"') > 0 THEN 'prompt'
-                   WHEN kind = 'fork_out' AND instr(payload, '\"session/prompt\"') > 0 THEN 'fork_prompt'
+                   WHEN kind = 'frame_out' AND instr(payload, '\"method\":\"session/prompt\"') > 0 THEN 'prompt'
+                   WHEN kind = 'fork_out' AND instr(payload, '\"method\":\"session/prompt\"') > 0 THEN 'fork_prompt'
                    WHEN kind = 'frame_in' AND instr(payload, '\"usage_update\"') > 0 THEN 'usage'
                    WHEN kind = 'frame_in' AND instr(payload, '\"stopReason\"') > 0 THEN 'stop'
                    WHEN (kind = 'note' AND payload IN (?1, ?2)) OR (kind = 'status' AND payload = 'starting') THEN 'replay'
@@ -851,8 +855,16 @@ impl Store {
         if version < 1 {
             conn.execute_batch(
                 "UPDATE events SET usage_kind = 'fork_prompt'
-                 WHERE kind = 'fork_out' AND usage_kind IS NULL AND instr(payload, '\"session/prompt\"') > 0;
+                 WHERE kind = 'fork_out' AND usage_kind IS NULL AND instr(payload, '\"method\":\"session/prompt\"') > 0;
                  PRAGMA user_version = 1;",
+            )?;
+        }
+        // Version 2: a prompt is a frame whose method is session/prompt, not any frame that mentions it
+        if version < 2 {
+            conn.execute_batch(
+                "UPDATE events SET usage_kind = NULL
+                 WHERE usage_kind IN ('prompt', 'fork_prompt') AND instr(payload, '\"method\":\"session/prompt\"') = 0;
+                 PRAGMA user_version = 2;",
             )?;
         }
         let comparison_cols = cols_of("comparisons")?;
@@ -2621,9 +2633,11 @@ mod tests {
         let prompt = r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"hi"}]}}"#;
         let first = store.append_event(&from.id, EventKind::FrameOut, prompt).unwrap();
         store.append_event(&from.id, EventKind::FrameOut, r#"{"method":"session/cancel"}"#).unwrap();
+        // Mentions the prompt method without being a prompt
+        store.append_event(&from.id, EventKind::FrameOut, r#"{"method":"session/set_config_option","params":{"after":"session/prompt"}}"#).unwrap();
         store.append_event(&from.id, EventKind::FrameIn, r#"{"result":{"stopReason":"end_turn"}}"#).unwrap();
         let to = new(&store, "to");
-        assert_eq!(store.copy_transcript(&from.id, &to.id).unwrap(), 3);
+        assert_eq!(store.copy_transcript(&from.id, &to.id).unwrap(), 4);
         let own = store.append_event(&to.id, EventKind::FrameOut, prompt).unwrap();
         store.append_event(&to.id, EventKind::ForkOut, prompt).unwrap();
         let expect = |store: &Store| {

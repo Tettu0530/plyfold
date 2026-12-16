@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Lighter SQLite work: prompt lookups use the usage index instead of scanning every frame, the daily usage check no longer reads prompt contents (which can hold megabytes of images) and runs off the async workers, and reopening a session flushes queued events once instead of once per page.
+
 ### Fixed
 
 - While subagents work and the main agent has gone quiet after writing, the session shows "Waiting for subagents" again, without the speed and time that only described the subagents.
