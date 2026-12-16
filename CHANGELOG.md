@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- Closing a session on macOS and Linux now ends everything its agent started. Only the first process (often `npx`) was ended, so the agent's own server and MCP servers kept running, using memory and holding the session's lock; Codex then refused to reopen it ("in use by another Codex client"). In Superweave, a session that cannot be reopened now makes `plyfold.reply` resolve as failed instead of stopping the whole workflow.
 - While subagents work and the main agent has gone quiet after writing, the session shows "Waiting for subagents" again, without the speed and time that only described the subagents.
 - Long answers are no longer lost. A Superweave script gets each session's whole answer (it was cut at 12 KB), and a workflow result or delegated answer too long for the asking agent arrives with a note; the new `read_result` tool reads the rest in pages. Workflow results are kept up to 1 MB.
 
