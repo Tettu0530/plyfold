@@ -2162,7 +2162,9 @@ async fn a_workflow_session_can_share_a_folder_work_without_one_or_start_from_an
     let next_dir = std::path::PathBuf::from(next.worktree_path.clone().unwrap());
     assert!(first_dir.join("mock-output.txt").is_file(), "{r}");
     assert_ne!(first_dir, next_dir);
-    assert_eq!(std::fs::read_to_string(next_dir.join("mock-output.txt")).unwrap(), std::fs::read_to_string(first_dir.join("mock-output.txt")).unwrap());
+    // Line endings aside: git may write the file back with the platform's (CRLF on Windows)
+    let text = |dir: &std::path::Path| std::fs::read_to_string(dir.join("mock-output.txt")).unwrap().replace("\r\n", "\n");
+    assert_eq!(text(&next_dir), text(&first_dir));
 
     // A shared folder is the asking session's and read only: the edit was declined
     let shared = session("shared");
