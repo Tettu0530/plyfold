@@ -12,6 +12,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- A Superweave script that never calls `plyfold.agent` (one that only inspects the API) is refused before it reaches the approval card, with the API in the error, and the tool's description says it is the whole API.
 - The command and config directory fields in Profiles show an example for the profile's agent, instead of a Gemini command and a Codex folder for every agent.
 - In a narrow side panel, a Superweave agent row keeps room for its title: the model and effort, then the profile name, move to the tooltip.
 - A message to another session that mentions it in the middle no longer shows a second mention at the start; the mention in the text is shown as the session.

@@ -1786,9 +1786,9 @@ async fn a_denied_or_stopped_workflow_reports_so() {
     let eng = engine(&root.join("state"), 60_000);
     let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
 
-    let denied = eng.request_workflow(&parent.id, workflow_request("return 1;")).await.unwrap();
+    let denied = eng.request_workflow(&parent.id, workflow_request("await plyfold.agent({ prompt: \"x\" }); return 1;")).await.unwrap();
     // One waiting request per session
-    assert!(eng.request_workflow(&parent.id, workflow_request("return 2;")).await.is_err());
+    assert!(eng.request_workflow(&parent.id, workflow_request("await plyfold.agent({ prompt: \"x\" }); return 2;")).await.is_err());
     // A call waiting for the person: nothing yet within the wait, then their answer as soon as it comes
     assert_eq!(eng.await_workflow_decision(&denied.id, Duration::from_millis(100)).await.unwrap(), WorkflowStatus::Pending);
     let deciding = {
@@ -2020,9 +2020,15 @@ async fn a_workflow_refuses_a_default_profile_outside_its_profiles() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
-    let req = serde_json::from_value(serde_json::json!({ "script": "return 1;", "profile": "mock", "profiles": ["mock-keyed"] })).unwrap();
+    let req =
+        serde_json::from_value(serde_json::json!({ "script": "return await plyfold.agent({ prompt: 'x' });", "profile": "mock", "profiles": ["mock-keyed"] }))
+            .unwrap();
     assert!(eng.request_workflow(&parent.id, req).await.is_err());
-    let req = serde_json::from_value(serde_json::json!({ "script": "return 1;", "profiles": ["nobody"] })).unwrap();
+    let req = serde_json::from_value(serde_json::json!({ "script": "return await plyfold.agent({ prompt: 'x' });", "profiles": ["nobody"] })).unwrap();
     assert!(eng.request_workflow(&parent.id, req).await.is_err());
+    // A script that only inspects the API never reaches the person
+    let probe = eng.request_workflow(&parent.id, workflow_request("return Object.keys(plyfold);")).await.unwrap_err().to_string();
+    assert!(probe.contains("never calls plyfold.agent"), "{probe}");
+    assert!(eng.store().workflows_of(&parent.id).unwrap().is_empty());
     eng.close_session(&parent.id).await.unwrap();
 }

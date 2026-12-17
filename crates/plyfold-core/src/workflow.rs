@@ -150,6 +150,11 @@ impl Engine {
         if req.script.trim().is_empty() || req.script.len() > plyfold_workflow::MAX_SCRIPT {
             return Err(refused(&format!("The script is empty or longer than {} bytes.", plyfold_workflow::MAX_SCRIPT)));
         }
+        // A script that starts no session only inspects the API, which the tool's description already gives in full:
+        // refuse it before it reaches the person
+        if !starts_sessions(&req.script) {
+            return Err(refused(NO_SESSIONS));
+        }
         if let Some(profile) = &req.profile {
             self.workflow_profile_exists(profile)?;
         }
@@ -779,4 +784,35 @@ pub(crate) fn audit(inner: &Inner, workflow: &str, kind: &str, session: Option<&
 /// Sessions a workflow may start (a record from before limits has none, so the engine's)
 fn session_limit(g: &WorkflowGovernance) -> usize {
     if g.max_sessions == 0 { MAX_SESSIONS } else { (g.max_sessions as usize).min(MAX_SESSIONS) }
+}
+
+const NO_SESSIONS: &str = "This script never calls plyfold.agent, so it would start no session. Do not run a workflow to inspect the API: the run_workflow description is all of it. plyfold.agent({ prompt, profile?, title?, model?, effort? }) resolves to { session, title, profile, status, text, branch, changes, error }; plyfold.reply(session, prompt) sends a follow-up; plyfold.phase(text) and plyfold.log(...values) show progress; inputs is the inputs argument; the return value is the result.";
+
+/// Whether a script calls plyfold.agent (directly or after taking it out of plyfold)
+fn starts_sessions(script: &str) -> bool {
+    let bytes = script.as_bytes();
+    script.match_indices("agent").any(|(i, _)| {
+        let before = script[..i].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$') {
+            return false;
+        }
+        let rest = script[i + 5..].trim_start();
+        let after = bytes.get(i + 5).copied();
+        !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'$') && rest.starts_with('(')
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starts_sessions;
+
+    #[test]
+    fn a_script_must_call_agent() {
+        assert!(starts_sessions("const r = await plyfold.agent({ prompt: 'x' }); return r;"));
+        assert!(starts_sessions("const { agent } = plyfold; await Promise.all(xs.map((x) => agent ({ prompt: x })));"));
+        assert!(!starts_sessions("return { keys: Object.keys(plyfold) };"));
+        assert!(!starts_sessions("return { src: String(plyfold.agent), arity: plyfold.agent.length };"));
+        assert!(!starts_sessions("return reagent(1);"));
+        assert!(!starts_sessions("return agents(1);"));
+    }
 }
