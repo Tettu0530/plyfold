@@ -9,6 +9,7 @@ import type {
   Category,
   CandidateChecks,
   CandidateEvidence,
+  CheckReport,
   CheckResult,
   DailyLimit,
   ComparisonRecord,
@@ -96,6 +97,8 @@ export const api = {
   candidateEvidence: (id: string) => invoke<CandidateEvidence>("candidate_evidence", { id }),
   comparisonRevision: (id: string) => invoke<string>("comparison_revision", { id }),
   saveCandidateChecks: (id: string, checks: CandidateChecks) => invoke<void>("save_candidate_checks", { id, checks }),
+  checkReport: (session: string, command: string, exitCode: number | null, output: string) =>
+    invoke<CheckReport | null>("check_report", { session, command, exitCode, output }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<void>("delete_session", { id, removeWorktree }),

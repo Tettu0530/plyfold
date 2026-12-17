@@ -137,6 +137,34 @@ function transform(response) {
   what it returns at 512 KB. The source is at most 64 KB.
 - A schema 1 plugin that names a transform is refused, so an older Plyfold never reads a provider it would get wrong.
 
+## Reports
+
+A report reads the outcome of a verification command (Compare → Checks) into counts and failures, shown beside the
+command and kept with the comparison's evidence. Declared under `reports` (schema 2):
+
+```json
+"reports": [
+  {
+    "id": "cargo-test",
+    "name": "cargo test",
+    "commands": ["cargo test", "cargo nextest run"],
+    "files": [],
+    "transform": "cargo-test.js"
+  }
+]
+```
+
+- `commands`: the commands it reads, as typed or as their start (`cargo test` also matches `cargo test -p core`, not
+  `cargo tests`). The first loaded plugin whose report matches is used.
+- `files`: up to 8 paths in the session's folder to pass along, such as a JUnit XML file. Each is given as text, or
+  `null` when it is missing, larger than 1 MB or outside the folder.
+- The transform receives `{ command, exit_code, output, files }` (`output` is the end of what the command printed)
+  and returns `{ passed, failed, skipped?, failures?: [{ name, message?, file?, line? }] }`. It runs under the same
+  limits as any transform. A report that fails or returns another shape leaves the check as it was.
+- A report reads only after a command finished with a pass or a failure. It never changes that status.
+
+[examples/plugins/cargo-test-report](../examples/plugins/cargo-test-report) reads `cargo test` output.
+
 ### Using a provider
 
 - New profile → choose "Custom provider", then pick the provider (with its icon) instead of "Manual". Picking it
@@ -211,7 +239,7 @@ MCP tools already have extension points in each agent CLI, so plugins do not dup
 earlier ones working and is gated by the manifest `schema`.
 
 1. **Packaging (0.21, done).** `.plyfold-plugin` files and the plyfold-plugins repository; see Packages.
-2. **Transforms (0.22, provider models and usage done).** A small function that receives JSON and returns a fixed shape, run in the same QuickJS
+2. **Transforms (0.22; provider models and usage, and reports, done).** A small function that receives JSON and returns a fixed shape, run in the same QuickJS
    sandbox as Superweave with no network, file or key access and with time and memory caps. Plyfold still makes
    every request, only to the declared URLs. Uses:
    - provider usage and model lists that need arithmetic (a share from amounts, a count against a limit, a reset

@@ -712,6 +712,17 @@ export interface VerifyResult {
   /** The end of what it printed */
   output: string;
   truncated: boolean;
+  /** What a plugin report read from it, when a plugin reads this command */
+  report?: CheckReport | null;
+}
+
+/** Counts and failures a plugin's report transform read from a check (see docs/plugins.md) */
+export interface CheckReport {
+  name: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  failures: { name: string; message: string | null; file: string | null; line: number | null }[];
 }
 
 export interface ComparisonSummary {

@@ -1529,6 +1529,9 @@ pub struct CheckRecord {
     /// The end of what it printed (the start is dropped when it was long)
     pub output: String,
     pub truncated: bool,
+    /// What a plugin report read from it (counts and failures), when a plugin reads this command
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -2142,8 +2145,15 @@ mod tests {
     #[test]
     fn verification_results_are_kept_and_older_records_still_read() {
         let store = Store::open_in_memory().unwrap();
-        let check =
-            CheckRecord { command: "npm test".into(), status: "failed".into(), exit_code: Some(1), duration_ms: 1200, output: "boom".into(), truncated: false };
+        let check = CheckRecord {
+            command: "npm test".into(),
+            status: "failed".into(),
+            exit_code: Some(1),
+            duration_ms: 1200,
+            output: "boom".into(),
+            truncated: false,
+            report: None,
+        };
         let run = ComparisonRun {
             session_id: "a".into(),
             tokens_available: Some(false),

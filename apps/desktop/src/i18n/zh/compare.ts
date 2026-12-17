@@ -124,5 +124,10 @@ export const compare: Record<keyof typeof source, string> = {
   checkExit: "退出码 {code}",
   checkOutput: "输出",
   checkNoOutput: "没有输出",
+  reportBy: "由“{name}”报告读取",
+  reportPassed: "{count} 个通过",
+  reportFailed: "{count} 个失败",
+  reportSkipped: "{count} 个跳过",
+  reportFailures: "失败的测试",
   checkTruncated: "（内容较长，仅保留末尾）",
 };

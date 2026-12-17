@@ -1026,6 +1026,19 @@ impl Engine {
         plugins::discover(&self.inner.state_dir, repos, &plugins::Approvals::load(&self.plugin_approvals_path()))
     }
 
+    /// Read a finished check's outcome with the first plugin report that reads its command, if any. The transform
+    /// sees the command, its exit code, the end of its output and the report's files in the session's folder
+    pub async fn check_report(&self, session: &str, command: &str, exit_code: Option<i32>, output: &str) -> Result<Option<plugins::CheckReport>, CoreError> {
+        let record = self.inner.store.get_session(session)?;
+        let Some(folder) = record.worktree_path.clone().or_else(|| record.repo_path.clone()) else { return Ok(None) };
+        let repos: Vec<String> = record.repo_path.iter().cloned().collect();
+        let Some((dir, spec)) = plugins::report_for(&self.list_plugins(&repos), command) else { return Ok(None) };
+        let files = plugins::report_files(Path::new(&folder), &spec.files);
+        let input = serde_json::json!({ "command": command, "exit_code": exit_code, "output": output, "files": files });
+        let out = plugins::run_transform(&dir, &spec.transform, input).await.map_err(CoreError::Plugin)?;
+        plugins::report_from_transform(&spec.name, &out).map(Some).map_err(CoreError::Plugin)
+    }
+
     /// Trust a repository plugin with exactly this content. Any later change to its files asks again
     pub fn approve_plugin(&self, repo: &str, id: &str, hash: &str) -> Result<(), CoreError> {
         let path = self.plugin_approvals_path();

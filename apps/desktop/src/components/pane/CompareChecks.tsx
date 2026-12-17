@@ -1,7 +1,7 @@
 // Verification commands in a comparison: pick or type commands, run them in every candidate's worktree, and show each
 // one's status, duration and output next to the usual numbers (a pass is evidence, not a verdict)
 import { useVisible } from "@/lib/visibility";
-import { Ban, Check, CircleAlert, Clock, Hourglass, ListChecks, Play, Square, X } from "lucide-react";
+import { Ban, Check, CircleAlert, CircleSlash, Clock, Hourglass, ListChecks, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { api, inTauri } from "@/lib/api";
 import { setCheckLimit } from "@/lib/checkSlots";
 import { parseCommands, ran, settled } from "@/lib/checks";
 import { seconds } from "@/lib/format";
-import type { CandidateEvidence, VerifyResult, RepoSettings } from "@/lib/types";
+import type { CandidateEvidence, CheckReport, VerifyResult, RepoSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { stopVerification, useVerification, verifyComparison, type Verification } from "@/state/compareChecks";
 import { useStore, type SessionView } from "@/state/store";
@@ -275,6 +275,55 @@ function StatusMark({ status, className }: { status: VerifyResult["status"]; cla
   return <Ban className={cn("text-muted-foreground", className)} aria-hidden />;
 }
 
+/** Tests counted by a plugin's report, beside the command */
+function ReportCounts({ report }: { report: CheckReport }) {
+  const t = useT();
+  return (
+    <span className="flex shrink-0 items-center gap-2 font-mono tabular text-muted-foreground" title={t("compare.reportBy", { name: report.name })}>
+      <span className="flex items-center gap-0.5" aria-label={t("compare.reportPassed", { count: report.passed })}>
+        <Check className="size-3" aria-hidden />
+        {report.passed}
+      </span>
+      {report.failed > 0 && (
+        <span className="flex items-center gap-0.5 text-error" aria-label={t("compare.reportFailed", { count: report.failed })}>
+          <CircleAlert className="size-3" aria-hidden />
+          {report.failed}
+        </span>
+      )}
+      {report.skipped > 0 && (
+        <span className="flex items-center gap-0.5" aria-label={t("compare.reportSkipped", { count: report.skipped })}>
+          <CircleSlash className="size-3" aria-hidden />
+          {report.skipped}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The failing tests a report found: name, where, and the first line of why */
+function ReportFailures({ report }: { report: CheckReport }) {
+  const t = useT();
+  return (
+    <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={t("compare.reportFailures")}>
+      {report.failures.map((f, i) => (
+        <li key={`${f.name}-${i}`} className="flex min-w-0 flex-col rounded-md bg-muted/50 px-2 py-1">
+          <span className="flex min-w-0 items-center gap-2">
+            <CircleAlert className="size-3 shrink-0 text-error" aria-hidden />
+            <code className="min-w-0 truncate font-mono">{f.name}</code>
+            {f.file && (
+              <code className="ml-auto shrink-0 font-mono text-muted-foreground">
+                {f.file}
+                {f.line !== null && `:${f.line}`}
+              </code>
+            )}
+          </span>
+          {f.message && <span className="pl-5 [overflow-wrap:anywhere] text-muted-foreground">{f.message}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** A run's results: one line per command (status, duration), with its output behind it */
 export function CheckResults({ results, current, historical = false }: { results: VerifyResult[]; current?: string; historical?: boolean }) {
   const t = useT();
@@ -303,6 +352,7 @@ export function CheckResults({ results, current, historical = false }: { results
                 >
                   {t(LABEL[r.status])}
                 </span>
+                {r.report && <ReportCounts report={r.report} />}
                 {ran(r) && <span className="shrink-0 font-mono tabular text-muted-foreground">{seconds(r.duration_ms)}</span>}
               </summary>
               {ran(r) && (
@@ -310,6 +360,7 @@ export function CheckResults({ results, current, historical = false }: { results
                   <span className="text-muted-foreground">
                     {r.exit_code !== null && t("compare.checkExit", { code: r.exit_code })} {r.truncated && t("compare.checkTruncated")}
                   </span>
+                  {r.report && r.report.failures.length > 0 && <ReportFailures report={r.report} />}
                   <pre className="m-0 max-h-60 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-[11px] leading-snug whitespace-pre-wrap">
                     {r.output === "" ? t("compare.checkNoOutput") : r.output}
                   </pre>

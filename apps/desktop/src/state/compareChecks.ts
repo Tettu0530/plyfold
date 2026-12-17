@@ -67,6 +67,12 @@ export function verifyComparison(group: string, sessions: string[], commands: st
             batch.commands.add(job);
             results[index] = await job.done;
             batch.commands.delete(job);
+            // A plugin may read the outcome into counts and failures; a report that fails leaves the result as it is
+            const done = results[index];
+            if (done.status === "passed" || done.status === "failed") {
+              const report = await api.checkReport(id, command, done.exit_code, done.output).catch(() => null);
+              if (report) results[index] = { ...done, report };
+            }
           } finally {
             slot.release();
             batch.slots.delete(slot);

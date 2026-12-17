@@ -124,5 +124,10 @@ export const compare: Record<keyof typeof source, string> = {
   checkExit: "종료 코드 {code}",
   checkOutput: "출력",
   checkNoOutput: "출력 없음",
+  reportBy: "{name} 보고서가 읽은 결과",
+  reportPassed: "성공 {count}개",
+  reportFailed: "실패 {count}개",
+  reportSkipped: "건너뜀 {count}개",
+  reportFailures: "실패한 테스트",
   checkTruncated: "(끝 부분만: 오래 걸렸어요)",
 };
