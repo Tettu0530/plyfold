@@ -10,6 +10,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Plugin providers: a plugin in Plyfold's plugin folder can declare an API provider (base URLs per API family, key prefix, and optionally a models list and usage windows read by JSON Pointer). A custom-provider profile can pick it, which fills and locks the base URL, suggests the provider's models, and shows its usage in the header and Profiles. The OpenKodo provider is released from github.com/Tettu0530/plyfold-plugins.
 - Plugin packages: a `.plyfold-plugin` file (a zip of a plugin folder) installs from Settings → Plugins → Install from file, by dropping it on the window or by opening it from Finder or Explorer. Plyfold shows its commands and, for a provider, the hosts it sends requests to, and installs it only after you confirm. A package with the same id replaces the installed one.
 
+### Fixed
+
+- A message to another session that mentions it in the middle no longer shows a second mention at the start; the mention in the text is shown as the session.
+
 ## [0.20.1] - 2026-12-16
 
 ### Added
