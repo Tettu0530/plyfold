@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 plyfold-i18n = { version = "0.21.0", path = "../plyfold-i18n" }
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
