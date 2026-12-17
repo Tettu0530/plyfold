@@ -343,6 +343,15 @@ pub fn candidate_review_diff(wt: &Worktree) -> Result<(String, Diff), WorktreeEr
     Ok((format!("{}:{tree}", wt.base), diff))
 }
 
+/// The worktree as it is now, committed changes and the rest (untracked files included), as a commit on top of HEAD
+/// that another worktree can start from. The worktree, its index and its branch are left as they are
+pub fn snapshot_commit(wt: &Worktree) -> Result<String, WorktreeError> {
+    let tree = combine::snapshot(wt)?;
+    Ok(git(&wt.path, &["-c", "user.name=Plyfold", "-c", "user.email=plyfold@localhost", "commit-tree", &tree, "-p", "HEAD", "-m", "Plyfold snapshot"])?
+        .trim()
+        .to_string())
+}
+
 /// Committed changes on HEAD since it diverged from the selected local or remote branch.
 pub fn branch_diff(dir: &Path, target: &str) -> Result<Diff, WorktreeError> {
     branch_diff_with(dir, target, DiffOptions::default())
@@ -604,6 +613,25 @@ mod tests {
         let (_, diff) = candidate_review_diff(&wt).unwrap();
         assert_eq!(diff.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["added file.txt", "修正 ファイル.txt"]);
         assert!(diff.patch.contains("rename to "));
+    }
+
+    #[test]
+    fn a_snapshot_carries_uncommitted_work_into_a_new_worktree() {
+        let root = tmp("snapshot-commit");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        let trees = Worktrees::new(root.join("trees"));
+        let first = trees.create(&repo, "first", None).unwrap();
+        std::fs::write(first.path.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(first.path.join("new.txt"), "new\n").unwrap();
+        let commit = snapshot_commit(&first).unwrap();
+        // The first worktree is untouched: still dirty, still on its branch's commit
+        assert_eq!(head(&first.path).unwrap(), first.base);
+        assert!(!git(&first.path, &["status", "--porcelain"]).unwrap().is_empty());
+        let second = trees.create(&repo, "second", Some(&commit)).unwrap();
+        assert_eq!(std::fs::read_to_string(second.path.join("a.txt")).unwrap(), "changed\n");
+        assert_eq!(std::fs::read_to_string(second.path.join("new.txt")).unwrap(), "new\n");
     }
 
     #[test]

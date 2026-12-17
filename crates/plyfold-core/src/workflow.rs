@@ -91,8 +91,23 @@ struct AgentRequest {
     model: Option<String>,
     #[serde(default)]
     effort: Option<String>,
+    /// "worktree" (the default), "shared" or "none"
     #[serde(default)]
     workspace: Option<String>,
+    /// A session of this workflow whose work (committed or not) the new worktree starts from
+    #[serde(default)]
+    from: Option<String>,
+}
+
+/// Where a workflow's session works
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Workspace {
+    /// A worktree of its own, from the current commit or from another session's work
+    Worktree,
+    /// The asking session's folder, read only
+    Shared,
+    /// An empty folder of its own, for work that needs no files
+    None,
 }
 
 /// A workflow that was allowed and has not finished
@@ -533,8 +548,19 @@ impl Engine {
         if req.prompt.trim().is_empty() || req.prompt.len() > MAX_PROMPT {
             return Err("The prompt is empty or too long.".into());
         }
-        if let Some(workspace) = req.workspace.as_deref().filter(|w| *w != "worktree") {
-            return Err(format!("workspace \"{workspace}\" is not supported yet; sessions get their own worktree."));
+        let workspace = match req.workspace.as_deref().unwrap_or("worktree") {
+            "worktree" => Workspace::Worktree,
+            "shared" => Workspace::Shared,
+            "none" => Workspace::None,
+            other => return Err(format!("workspace is \"worktree\", \"shared\" or \"none\", not \"{other}\".")),
+        };
+        if req.from.is_some() && workspace != Workspace::Worktree {
+            return Err("from only works with a worktree of its own.".into());
+        }
+        if let Some(from) = &req.from
+            && !running.record.lock().unwrap().agents.iter().any(|a| &a.session == from)
+        {
+            return Err("from takes a session this workflow started.".into());
         }
         let (parent, default_profile, governance, tokens) = {
             let w = running.record.lock().unwrap();
@@ -555,6 +581,8 @@ impl Engine {
             return Err(format!("This workflow may only use the profiles {}.", governance.profiles.join(", ")));
         }
         let repo = asking.repo_path.clone().ok_or("The session that asked has no repository.")?;
+        // Shared and empty folders are read only: sessions working at once must not edit the same files
+        let access = if workspace == Workspace::Worktree { governance.access } else { plyfold_store::Access::Read };
 
         // Queued beyond the concurrency; the place counts against the session limit from the call
         let placeholder = format!("pending:{}", crate::mailbox::token().unwrap_or_default());
@@ -602,19 +630,43 @@ impl Engine {
             return Err("The workflow was stopped.".into());
         }
 
-        // Each session works in a worktree of its own; without a commit there is none to make
-        if plyfold_worktree::head(std::path::Path::new(&repo)).is_none() {
-            unplace(None);
-            return Err("The repository has no commit yet, so sessions cannot get worktrees of their own.".into());
-        }
-        let worktree = true;
+        let workflow_id = running.record.lock().unwrap().id.clone();
+        let (dir, worktree, base) = match workspace {
+            Workspace::Worktree => {
+                // Each session works in a worktree of its own; without a commit there is none to make
+                if plyfold_worktree::head(std::path::Path::new(&repo)).is_none() {
+                    unplace(None);
+                    return Err("The repository has no commit yet, so sessions cannot get worktrees of their own.".into());
+                }
+                let base = match &req.from {
+                    Some(from) => match self.snapshot_of(from) {
+                        Ok(commit) => Some(commit),
+                        Err(e) => {
+                            unplace(None);
+                            return Err(e);
+                        }
+                    },
+                    None => None,
+                };
+                (std::path::PathBuf::from(&repo), true, base)
+            }
+            Workspace::Shared => (std::path::PathBuf::from(asking.worktree_path.clone().unwrap_or(repo.clone())), false, None),
+            Workspace::None => {
+                let dir = self.inner.state_dir.join("superweave").join(&workflow_id);
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    unplace(None);
+                    return Err(format!("Cannot make an empty folder: {e}"));
+                }
+                (dir, false, None)
+            }
+        };
         let store = self.store();
-        let (access_map, workflow_id) = (&self.inner.workflow_access, running.record.lock().unwrap().id.clone());
+        let access_map = &self.inner.workflow_access;
         let started = self
-            .start_session_with_created(StartSession { profile: profile.clone(), title, repo: repo.into(), worktree }, |rec| {
+            .start_session_from(StartSession { profile: profile.clone(), title, repo: dir, worktree }, base, |rec| {
                 let _ = store.set_delegate_of(&rec.id, &parent);
                 // Before its agent can ask anything, so no request reaches the person
-                access_map.lock().unwrap().insert(rec.id.clone(), (governance.access, workflow_id.clone()));
+                access_map.lock().unwrap().insert(rec.id.clone(), (access, workflow_id.clone()));
             })
             .await;
         let child = match started {
@@ -625,7 +677,13 @@ impl Engine {
             }
         };
         unplace(Some(&child.id));
-        self.change_workflow(running, |w| push_audit(w, "started", Some(&child.id), format!("{profile}: {}", clip(&req.prompt, 200))));
+        let place = match (workspace, &req.from) {
+            (Workspace::Worktree, Some(from)) => format!(" (worktree from {from})"),
+            (Workspace::Worktree, None) => String::new(),
+            (Workspace::Shared, _) => " (shared folder, read only)".into(),
+            (Workspace::None, _) => " (no folder)".into(),
+        };
+        self.change_workflow(running, |w| push_audit(w, "started", Some(&child.id), format!("{profile}{place}: {}", clip(&req.prompt, 200))));
         // Stopped while it started: it gets no prompt
         if running.stop.stopped() {
             let _ = self.close_session(&child.id).await;
@@ -647,6 +705,16 @@ impl Engine {
             }
         }
         self.run_child_turn(running, &child.id, &req.prompt, notes).await
+    }
+
+    /// Another session's work as a commit a new worktree can start from
+    fn snapshot_of(&self, session: &str) -> Result<String, String> {
+        let rec = self.store().get_session(session).map_err(|e| e.to_string())?;
+        if matches!(rec.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled) {
+            return Err(format!("Session \"{session}\" is still working; start from it once its turn has ended."));
+        }
+        let wt = crate::worktree_of(&rec).ok_or_else(|| format!("Session \"{session}\" has no worktree to start from."))?;
+        plyfold_worktree::snapshot_commit(&wt).map_err(|e| e.to_string())
     }
 
     async fn workflow_reply(&self, running: &Running, session: String, prompt: String) -> Result<Value, String> {
@@ -919,7 +987,7 @@ fn session_limit(g: &WorkflowGovernance) -> usize {
     if g.max_sessions == 0 { MAX_SESSIONS } else { (g.max_sessions as usize).min(MAX_SESSIONS) }
 }
 
-const NO_SESSIONS: &str = "This script never calls plyfold.agent, so it would start no session. Do not run a workflow to inspect the API: the run_workflow description is all of it. plyfold.agent({ prompt, profile?, title?, model?, effort? }) resolves to { session, title, profile, status, text, branch, changes, error }; plyfold.reply(session, prompt) sends a follow-up; plyfold.ask(question or { question, options?, multiple?, other? }) asks the person and resolves to their answer; plyfold.phase(text) and plyfold.log(...values) show progress; inputs is the inputs argument; the return value is the result.";
+const NO_SESSIONS: &str = "This script never calls plyfold.agent, so it would start no session. Do not run a workflow to inspect the API: the run_workflow description is all of it. plyfold.agent({ prompt, profile?, title?, model?, effort?, workspace?: 'worktree' | 'shared' | 'none', from?: session }) resolves to { session, title, profile, status, text, branch, changes, error }; plyfold.reply(session, prompt) sends a follow-up; plyfold.ask(question or { question, options?, multiple?, other? }) asks the person and resolves to their answer; plyfold.phase(text) and plyfold.log(...values) show progress; inputs is the inputs argument; the return value is the result.";
 
 /// Whether a script calls plyfold.agent (directly or after taking it out of plyfold)
 fn starts_sessions(script: &str) -> bool {

@@ -35,10 +35,11 @@ combines what they report. Some agents have a similar feature of their own; Plyf
 const r = await plyfold.agent({
   prompt: "Add tests for src/parse.ts",
   profile: "codex-work",      // default: the parent's profile
-  workspace: "worktree",      // only "worktree" (own branch) for now; "shared" and "none" are planned
   title: "parse tests",
   model: "gpt-6.3-astra",     // optional, as the model picker names it
   effort: "high",             // optional
+  workspace: "worktree",      // optional: "worktree" (default), "shared" or "none"
+  from: survey.session,       // optional, with "worktree": start from that session's work
 });
 // r = { session, title, profile, status: "done" | "failed" | "stopped", text, branch, changes: { files, added, removed }, error }
 // A session that fails resolves with status "failed"; agent() throws only for an invalid call (an unknown profile,
@@ -62,6 +63,14 @@ plyfold.log("3 of 12 modules done");
 // What the parent session receives
 return { summary: "...", sessions: [r.session] };
 ```
+
+Where a session works:
+
+| `workspace` | Folder | Access |
+| --- | --- | --- |
+| `"worktree"` (default) | A git worktree of its own, from the current commit. With `from`, from another session of the same workflow as it is now, committed or not (once that session's turn has ended); its branch then includes that work | As allowed |
+| `"shared"` | The asking session's folder (its worktree, or the repository) | Read only, so sessions working at once do not edit the same files |
+| `"none"` | An empty folder of its own, outside the repository | Read only |
 
 `Promise.all` works as expected. Plyfold queues `agent()` calls beyond the concurrency limit, so a script can start
 100 at once and they run a few at a time.

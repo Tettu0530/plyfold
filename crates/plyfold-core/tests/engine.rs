@@ -2115,6 +2115,75 @@ async fn stopping_a_workflow_ends_a_question_nobody_answered() {
 }
 
 #[tokio::test]
+async fn a_workflow_session_can_share_a_folder_work_without_one_or_start_from_another() {
+    use plyfold_store::WorkflowStatus;
+    let root = tmp("workflow-workspace");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+
+    let script = r#"
+        const first = await plyfold.agent({ prompt: "permission edit" });
+        const next = await plyfold.agent({ prompt: "hi", from: first.session });
+        const shared = await plyfold.agent({ prompt: "permission edit", workspace: "shared" });
+        const none = await plyfold.agent({ prompt: "hi", workspace: "none" });
+        let wrong = "";
+        try { await plyfold.agent({ prompt: "hi", from: "s-elsewhere" }); } catch (e) { wrong = String(e); }
+        let bad = "";
+        try { await plyfold.agent({ prompt: "hi", workspace: "home" }); } catch (e) { bad = String(e); }
+        return { first: first.session, next: next.session, shared: shared.session, sharedText: shared.text, none: none.session, wrong, bad };
+    "#;
+    let req = serde_json::from_value(serde_json::json!({ "script": script, "title": "places", "profile": "mock", "access": "edit" })).unwrap();
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(90), async {
+        loop {
+            if let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await
+                && workflow.id == w.id
+                && workflow.status.finished()
+            {
+                break workflow;
+            }
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let r = done.result.unwrap();
+    let session = |key: &str| eng.store().get_session(r[key].as_str().unwrap()).unwrap();
+
+    // The second worktree starts with the first one's uncommitted edit
+    let first = session("first");
+    let next = session("next");
+    let first_dir = std::path::PathBuf::from(first.worktree_path.unwrap());
+    let next_dir = std::path::PathBuf::from(next.worktree_path.clone().unwrap());
+    assert!(first_dir.join("mock-output.txt").is_file(), "{r}");
+    assert_ne!(first_dir, next_dir);
+    // Line endings aside: git may write the file back with the platform's (CRLF on Windows)
+    let text = |dir: &std::path::Path| std::fs::read_to_string(dir.join("mock-output.txt")).unwrap().replace("\r\n", "\n");
+    assert_eq!(text(&next_dir), text(&first_dir));
+
+    // A shared folder is the asking session's and read only: the edit was declined
+    let shared = session("shared");
+    assert!(shared.worktree_path.is_none());
+    assert_eq!(shared.repo_path.as_deref(), Some(repo.to_str().unwrap()));
+    assert!(r["sharedText"].as_str().unwrap().contains("permission rejected"), "{r}");
+    assert!(!repo.join("mock-output.txt").exists());
+
+    // No folder: an empty one of its own, outside the repository
+    let none = session("none");
+    assert!(none.worktree_path.is_none());
+    assert!(!none.repo_path.unwrap().starts_with(repo.to_str().unwrap()));
+
+    assert!(r["wrong"].as_str().unwrap().contains("session this workflow started"), "{r}");
+    assert!(r["bad"].as_str().unwrap().contains("\"worktree\", \"shared\" or \"none\""), "{r}");
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_workflow_refuses_a_default_profile_outside_its_profiles() {
     let root = tmp("workflow-profiles");
     let repo = root.join("repo");
