@@ -58,7 +58,7 @@ const STATUS_KEY = {
   denied: "subagent.wfStatusDenied",
 } as const;
 
-function StatusMark({ status }: { status: WorkflowStatus }) {
+export function StatusMark({ status }: { status: WorkflowStatus }) {
   const t = useT();
   const icon =
     status === "pending" ? (

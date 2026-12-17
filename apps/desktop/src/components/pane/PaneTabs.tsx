@@ -15,6 +15,7 @@ import {
   filePathOf,
   filesSessionOf,
   isArtifact,
+  awaitsWorkflow,
   isAsking,
   isResting,
   isCompare,
@@ -62,6 +63,9 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   });
   const asking = useStore((s) => isAsking(s.sessions[id]));
   const resting = useStore((s) => isResting(s.sessions[id]));
+  // A Superweave waiting to be allowed reads as a permission request
+  const allowing = useStore((s) => awaitsWorkflow(s, id));
+  const status = allowing ? "awaiting_permission" : record?.status;
   const attention = useStore((s): "permission" | "question" | null => {
     if (isSubagent(id)) {
       const sub = s.subagents[id];
@@ -72,7 +76,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
       if (!v) return null;
       if (v.permissions.length > 0) return "permission";
       if (v.forms.length > 0) return "question";
-      if (v.record.status === "awaiting_permission") return "permission";
+      if (v.record.status === "awaiting_permission" || awaitsWorkflow(s, session)) return "permission";
       return null;
     };
     const main = kind(id);
@@ -137,7 +141,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
     : null;
   const detail =
     record && profile
-      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(record.status, record.chat, asking, resting))}`
+      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(status ?? record.status, record.chat, asking, resting))}`
       : isSubagent(id)
         ? subagentParent && subagentStateText
           ? t("subagent.tabDetail", { parent: subagentParent, state: subagentStateText })
@@ -236,8 +240,8 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
                     className="size-3"
                   />
                 )}
-              {record && record.status !== "idle" && record.status !== "suspended" && record.status !== "closed" && (
-                <StatusIcon status={record.status} chat={record.chat} asking={asking} resting={resting} />
+              {record && status && status !== "idle" && status !== "suspended" && status !== "closed" && (
+                <StatusIcon status={status} chat={record.chat} asking={asking} resting={resting} />
               )}
               <span className="truncate">{title}</span>
               {(attention || unread) && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", attention ? "bg-permission" : "bg-foreground")} />}

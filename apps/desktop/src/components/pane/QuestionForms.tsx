@@ -10,15 +10,16 @@ import { cn } from "@/lib/utils";
 export function QuestionForms({ session, forms }: { session: string; forms: AgentForm[] }) {
   if (!forms.length) return null;
   return (
-    <div className="max-h-[45vh] space-y-2 overflow-y-auto py-1">
+    <div className="flex flex-col gap-2 py-1">
       {forms.map((form) => (
-        <QuestionForm key={form.id} session={session} form={form} />
+        <QuestionForm key={form.id} session={session} form={form} many={forms.length > 1} />
       ))}
     </div>
   );
 }
 
-function QuestionForm({ session, form }: { session: string; form: AgentForm }) {
+// The card keeps its rounded frame and its buttons in place; only the question and its fields scroll
+function QuestionForm({ session, form, many }: { session: string; form: AgentForm; many: boolean }) {
   const t = useT();
   const title = useId();
   const fields = Object.entries(form.schema.properties);
@@ -46,7 +47,7 @@ function QuestionForm({ session, form }: { session: string; form: AgentForm }) {
   return (
     <form
       aria-labelledby={title}
-      className="space-y-3 nested-surface-3 border bg-card text-sm"
+      className={cn("flex min-h-0 flex-col gap-3 nested-surface-3 border bg-card text-sm", many ? "max-h-[30vh]" : "max-h-[45vh]")}
       onSubmit={(event) => {
         event.preventDefault();
         if (
@@ -59,39 +60,41 @@ function QuestionForm({ session, form }: { session: string; form: AgentForm }) {
         void answer({ action: "accept", content: Object.fromEntries(answers) });
       }}
     >
-      <div className="flex items-start gap-2">
-        <MessageCircleQuestionMark className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <p id={title} className="font-medium whitespace-pre-wrap wrap-anywhere" role="status">
-          {form.message || t("permission.question")}
-        </p>
+      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+        <div className="flex items-start gap-2">
+          <MessageCircleQuestionMark className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <p id={title} className="font-medium whitespace-pre-wrap wrap-anywhere" role="status">
+            {form.message || t("permission.question")}
+          </p>
+        </div>
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
+          {fields.map(([key, field]) => (
+            <QuestionField
+              key={key}
+              name={key}
+              field={field}
+              required={mandatory.has(key)}
+              value={answers.get(key)}
+              onChange={(change) => {
+                setError("");
+                setAnswers((current) => {
+                  const value = typeof change === "function" ? change(current.get(key)) : change;
+                  const next = new Map(current);
+                  if (value === undefined || (Array.isArray(value) && !value.length && !mandatory.has(key))) next.delete(key);
+                  else next.set(key, value);
+                  return next;
+                });
+              }}
+            />
+          ))}
+        </fieldset>
       </div>
-      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
-        {fields.map(([key, field]) => (
-          <QuestionField
-            key={key}
-            name={key}
-            field={field}
-            required={mandatory.has(key)}
-            value={answers.get(key)}
-            onChange={(change) => {
-              setError("");
-              setAnswers((current) => {
-                const value = typeof change === "function" ? change(current.get(key)) : change;
-                const next = new Map(current);
-                if (value === undefined || (Array.isArray(value) && !value.length && !mandatory.has(key))) next.delete(key);
-                else next.set(key, value);
-                return next;
-              });
-            }}
-          />
-        ))}
-      </fieldset>
       {error && (
         <p role="alert" className="text-xs text-error">
           {error}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex shrink-0 flex-wrap gap-2">
         <button
           type="submit"
           disabled={busy}

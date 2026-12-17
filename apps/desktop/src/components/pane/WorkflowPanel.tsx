@@ -7,7 +7,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useT } from "@/i18n";
 import { useStore, workflowIdsOf } from "@/state/store";
 import { DelegatedSessionView } from "./DelegatedSession";
-import { WorkflowCard } from "./WorkflowCard";
+import { StatusMark, WorkflowCard } from "./WorkflowCard";
 
 export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: string; workflowId: string | null; sessionId: string | null }) {
   const t = useT();
@@ -60,9 +60,15 @@ export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: st
           >
             <Network className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 grow truncate text-foreground">{w.title}</span>
-            <span className="shrink-0 font-mono text-muted-foreground tabular">
-              {t("subagent.wfAgentsDone", { done: w.agents.filter((a) => a.finished_at !== null).length, count: w.agents.length })}
-            </span>
+            {w.agents.length > 0 && (
+              <span
+                className="shrink-0 font-mono text-muted-foreground tabular"
+                title={t("subagent.wfAgentsDone", { done: w.agents.filter((a) => a.finished_at !== null).length, count: w.agents.length })}
+              >
+                {w.agents.filter((a) => a.finished_at !== null).length}/{w.agents.length}
+              </span>
+            )}
+            <StatusMark status={w.status} />
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           </button>
         </li>

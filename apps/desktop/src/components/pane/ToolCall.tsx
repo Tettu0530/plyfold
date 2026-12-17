@@ -426,7 +426,14 @@ export const QuestionCall = memo(function QuestionCall({
   const title = rawTitle.split("\n")[0].trim() || t("permission.question");
   const singleChoice = item.entries.length === 1 && item.entries[0].key === "choice";
   const singleIdenticalEntry = !singleChoice && item.entries.length === 1 && item.question && item.entries[0].label === item.question;
-  const showPrompt = !!item.question && !singleIdenticalEntry;
+  // The header already shows a one-line question
+  const showPrompt = !!item.question && !singleIdenticalEntry && item.question.trim() !== title;
+  const answerOf = (entry: QuestionCallItem["entries"][number]) =>
+    entry.booleanAnswer !== undefined ? t(entry.booleanAnswer ? "permission.questionYes" : "permission.questionNo") : entry.answer || undefined;
+  const anyAnswer = item.entries.some((entry) => answerOf(entry) !== undefined);
+  // Once answered, show what was answered: fields left empty (an optional "Other" note) and the agent's echo of the
+  // questions add nothing
+  const entries = item.status !== "pending" && anyAnswer ? item.entries.filter((entry) => answerOf(entry) !== undefined) : item.entries;
   const markHeader = !!query && !!item.question && !open;
 
   return (
@@ -473,11 +480,10 @@ export const QuestionCall = memo(function QuestionCall({
               }
               return null;
             })()
-          ) : item.entries.length > 0 ? (
+          ) : entries.length > 0 ? (
             <div className="flex flex-col gap-2">
-              {item.entries.map((entry, idx) => {
-                const answerText =
-                  entry.booleanAnswer !== undefined ? t(entry.booleanAnswer ? "permission.questionYes" : "permission.questionNo") : entry.answer;
+              {entries.map((entry, idx) => {
+                const answerText = answerOf(entry);
                 const markLabel = singleIdenticalEntry && idx === 0 && !!query;
                 return (
                   <div key={entry.key} className="flex flex-col gap-1">
@@ -511,7 +517,7 @@ export const QuestionCall = memo(function QuestionCall({
               })}
             </div>
           ) : null}
-          {item.rawResult && <Output text={item.rawResult} />}
+          {item.rawResult && !anyAnswer && <Output text={item.rawResult} />}
         </div>
       </ToolDisclosure>
     </div>

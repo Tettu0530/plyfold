@@ -12,6 +12,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- A question card with many fields scrolls inside its frame, so its rounded border and its buttons stay in place.
+- An answered question in the transcript shows only the answers: the heading is no longer repeated, empty optional fields (such as an unused "Other" note) are hidden, and the agent's echo of the questions is left out.
+- A session whose Superweave waits to be allowed shows as waiting for permission in the sidebar and its tab, and a macOS notification is posted for it like a permission request.
+- Superweave shows whether it is working: the side panel's tab shows a spinner while a workflow runs (a shield while one waits to be allowed), and each workflow in its list shows its state.
 - A Superweave script that never calls `plyfold.agent` (one that only inspects the API) is refused before it reaches the approval card, with the API in the error, and the tool's description says it is the whole API.
 - The command and config directory fields in Profiles show an example for the profile's agent, instead of a Gemini command and a Codex folder for every agent.
 - In a narrow side panel, a Superweave agent row keeps room for its title: the model and effort, then the profile name, move to the tooltip.
