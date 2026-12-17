@@ -10,7 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use plyfold_store::{Access, AuditEntry, SessionStatus, ToolActivity, WorkflowAgent, WorkflowGovernance, WorkflowRecord, WorkflowStatus, now_ms};
+use plyfold_store::{
+    Access, AuditEntry, SessionStatus, ToolActivity, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion, WorkflowRecord, WorkflowStatus,
+    now_ms,
+};
 use plyfold_workflow::{Host, Limits, Outcome, Progress, StopHandle};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -102,6 +105,8 @@ pub(crate) struct Running {
     save_planned: AtomicBool,
     /// Why Plyfold stopped it (the budget), shown as its error
     stopped_because: Mutex<Option<String>>,
+    /// Where the person's answer goes while `plyfold.ask` waits
+    answer: Mutex<Option<tokio::sync::oneshot::Sender<Value>>>,
 }
 
 pub(crate) type Registry = Mutex<HashMap<String, Arc<Running>>>;
@@ -202,6 +207,7 @@ impl Engine {
             },
             audit: Vec::new(),
             tokens: 0,
+            question: None,
         };
         store.insert_workflow(&record)?;
         self.inner.emit(EngineEvent::Workflow { workflow: shown(&record) });
@@ -279,6 +285,7 @@ impl Engine {
             saved_at: Mutex::new(Instant::now()),
             save_planned: AtomicBool::new(false),
             stopped_because: Mutex::new(None),
+            answer: Mutex::new(None),
         });
         self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
         self.save_workflow(&record);
@@ -314,6 +321,49 @@ impl Engine {
         Ok(())
     }
 
+    /// The person answered the question the program asked: a choice's label, several labels when it allows that, or
+    /// their own words when it accepts them
+    pub fn answer_workflow(&self, id: &str, answer: Value) -> Result<(), CoreError> {
+        let running = self.inner.workflows.lock().unwrap().get(id).cloned();
+        let Some(running) = running else { return Err(refused("This workflow is not waiting for an answer.")) };
+        let Some(question) = running.record.lock().unwrap().question.clone() else {
+            return Err(refused("This workflow is not waiting for an answer."));
+        };
+        let answer = checked_answer(&question, answer).map_err(|e| refused(&e))?;
+        let Some(sender) = running.answer.lock().unwrap().take() else {
+            return Err(refused("This workflow is not waiting for an answer."));
+        };
+        let text = match &answer {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        self.change_workflow(&running, |w| {
+            w.question = None;
+            push_audit(w, "answered", None, text);
+        });
+        let _ = sender.send(answer);
+        Ok(())
+    }
+
+    /// `plyfold.ask`: show the question and wait for the person's answer
+    async fn workflow_ask(&self, running: &Running, question: Value) -> Result<Value, String> {
+        let question = question_of(question)?;
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        {
+            let mut slot = running.answer.lock().unwrap();
+            if slot.is_some() {
+                return Err("Another question is waiting for an answer. Ask one at a time.".into());
+            }
+            *slot = Some(sender);
+        }
+        let text = question.question.clone();
+        self.change_workflow(running, |w| {
+            w.question = Some(question);
+            push_audit(w, "asked", None, text);
+        });
+        receiver.await.map_err(|_| "The workflow was stopped before the question was answered.".to_string())
+    }
+
     /// Stop the program and every session it started that is still working
     pub async fn stop_workflow(&self, id: &str) -> Result<(), CoreError> {
         let running = self.inner.workflows.lock().unwrap().get(id).cloned();
@@ -329,6 +379,7 @@ impl Engine {
     /// a place give up, and sessions still starting see the stop before their prompt goes out
     async fn wind_down(&self, running: &Running) {
         running.stop.stop();
+        running.answer.lock().unwrap().take();
         running.slots.close();
         let sessions: Vec<String> = running.record.lock().unwrap().agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect();
         for session in sessions {
@@ -409,6 +460,7 @@ impl Engine {
                 },
             }
             w.finished_at = Some(now_ms());
+            w.question = None;
             let kind = w.status.as_str().to_string();
             push_audit(w, &kind, None, String::new());
         });
@@ -752,10 +804,91 @@ impl Host for EngineHost {
         Box::pin(async move { task.await.map_err(|e| e.to_string())? })
     }
 
+    fn ask(&self, question: Value) -> Answer {
+        let (engine, running) = (self.engine.clone(), self.running.clone());
+        let task = self.handle.spawn(async move { engine.workflow_ask(&running, question).await });
+        Box::pin(async move { task.await.map_err(|e| e.to_string())? })
+    }
+
     fn progress(&self, progress: Progress) {
         // A later save it plans runs on the engine's runtime, not the program's thread
         let _runtime = self.handle.enter();
         self.engine.workflow_progress(&self.running, progress);
+    }
+}
+
+/// Choices a question may offer, and how long its parts may be
+const MAX_OPTIONS: usize = 10;
+const MAX_QUESTION: usize = 2000;
+const MAX_LABEL: usize = 200;
+const MAX_WRITTEN: usize = 4000;
+
+/// What `plyfold.ask` was given, checked: `{ question, options?, multiple?, other? }`, each option a label or
+/// `{ label, description? }`
+fn question_of(request: Value) -> Result<WorkflowQuestion, String> {
+    let question = request["question"].as_str().map(str::trim).unwrap_or_default();
+    if question.is_empty() || question.len() > MAX_QUESTION {
+        return Err(format!("plyfold.ask needs a question of 1 to {MAX_QUESTION} bytes."));
+    }
+    let raw = match &request["options"] {
+        Value::Null => Vec::new(),
+        Value::Array(items) => items.clone(),
+        _ => return Err("options must be a list of labels or { label, description } objects.".into()),
+    };
+    if raw.len() > MAX_OPTIONS {
+        return Err(format!("plyfold.ask offers at most {MAX_OPTIONS} options."));
+    }
+    let mut options: Vec<WorkflowOption> = Vec::new();
+    for item in raw {
+        let (label, description) = match &item {
+            Value::String(label) => (label.trim().to_string(), None),
+            Value::Object(o) => (
+                o.get("label").and_then(Value::as_str).unwrap_or_default().trim().to_string(),
+                o.get("description").and_then(Value::as_str).map(|d| clip(d.trim(), MAX_QUESTION)).filter(|d| !d.is_empty()),
+            ),
+            _ => return Err("Each option is a label or a { label, description } object.".into()),
+        };
+        if label.is_empty() || label.len() > MAX_LABEL {
+            return Err(format!("Each option needs a label of 1 to {MAX_LABEL} bytes."));
+        }
+        if options.iter().any(|o| o.label == label) {
+            return Err(format!("The option {label} is given twice."));
+        }
+        options.push(WorkflowOption { label, description });
+    }
+    let multiple = request["multiple"].as_bool().unwrap_or(false) && !options.is_empty();
+    // With no choices, the answer is written
+    let other = request["other"].as_bool().unwrap_or(false) || options.is_empty();
+    Ok(WorkflowQuestion { question: question.to_string(), options, multiple, other })
+}
+
+/// The person's answer, checked against the question: a string, or a list of strings when several may be picked
+fn checked_answer(question: &WorkflowQuestion, answer: Value) -> Result<Value, String> {
+    let allowed = |s: &str| -> Result<String, String> {
+        let s = s.trim();
+        if question.options.iter().any(|o| o.label == s) {
+            return Ok(s.to_string());
+        }
+        if question.other && !s.is_empty() && s.len() <= MAX_WRITTEN {
+            return Ok(s.to_string());
+        }
+        Err("The answer is not one of the choices.".into())
+    };
+    match answer {
+        // Several may be picked: the program always gets a list
+        Value::String(s) if question.multiple => Ok(json!([allowed(&s)?])),
+        Value::String(s) => Ok(Value::String(allowed(&s)?)),
+        Value::Array(items) if question.multiple => {
+            let picked = items
+                .iter()
+                .map(|i| i.as_str().ok_or_else(|| "The answer is a list of labels.".to_string()).and_then(allowed))
+                .collect::<Result<Vec<_>, _>>()?;
+            if picked.is_empty() {
+                return Err("Pick at least one choice.".into());
+            }
+            Ok(json!(picked))
+        }
+        _ => Err("The answer is a label, or a list of labels when several may be picked.".into()),
     }
 }
 
@@ -786,7 +919,7 @@ fn session_limit(g: &WorkflowGovernance) -> usize {
     if g.max_sessions == 0 { MAX_SESSIONS } else { (g.max_sessions as usize).min(MAX_SESSIONS) }
 }
 
-const NO_SESSIONS: &str = "This script never calls plyfold.agent, so it would start no session. Do not run a workflow to inspect the API: the run_workflow description is all of it. plyfold.agent({ prompt, profile?, title?, model?, effort? }) resolves to { session, title, profile, status, text, branch, changes, error }; plyfold.reply(session, prompt) sends a follow-up; plyfold.phase(text) and plyfold.log(...values) show progress; inputs is the inputs argument; the return value is the result.";
+const NO_SESSIONS: &str = "This script never calls plyfold.agent, so it would start no session. Do not run a workflow to inspect the API: the run_workflow description is all of it. plyfold.agent({ prompt, profile?, title?, model?, effort? }) resolves to { session, title, profile, status, text, branch, changes, error }; plyfold.reply(session, prompt) sends a follow-up; plyfold.ask(question or { question, options?, multiple?, other? }) asks the person and resolves to their answer; plyfold.phase(text) and plyfold.log(...values) show progress; inputs is the inputs argument; the return value is the result.";
 
 /// Whether a script calls plyfold.agent (directly or after taking it out of plyfold)
 fn starts_sessions(script: &str) -> bool {

@@ -47,6 +47,14 @@ const r = await plyfold.agent({
 // Send a follow-up to a session the workflow started, and wait for that turn
 const again = await plyfold.reply(r.session, "Also cover the error paths");
 
+// Ask the person and wait for the answer: a string asks for written words; with options the answer is the chosen
+// label (a list of labels with multiple: true); other: true also accepts written words besides the options
+const scope = await plyfold.ask({
+  question: "The survey found three areas. Which should the sessions change?",
+  options: ["API", { label: "Chart", description: "the hourly chart" }, "Tests"],
+  multiple: true,
+});
+
 // Progress, shown in the workflow card
 plyfold.phase("Review");
 plyfold.log("3 of 12 modules done");
@@ -72,12 +80,18 @@ return { summary: "...", sessions: [r.session] };
 | Result kept | 1 MB (the asking agent gets the first 20 KB with a note; `read_result` gives the rest in pages of 20 KB by default; the window shows up to 64 KB) | engine |
 | A session's answer | whole to the script (up to 1 MB); 20 KB in a `delegate` result, the rest through `read_result` once its turn has ended | engine |
 | Requests waiting to be allowed | 1 per session | engine |
+| `ask` | one question at a time, up to 10 options; the question up to 2,000 bytes, a label up to 200, a written answer up to 4,000 | engine |
 
 The `run_workflow` call waits until the person allows or declines the workflow: up to 10 minutes for Claude Code and
 50 seconds for other agents (Codex gives up on a tool after a minute); past that it answers that the workflow still
 waits. When a workflow ends or is stopped, nothing more starts and its sessions still working are stopped. A session's
 agent stops once its turn is over; `plyfold.reply` starts it again. A repository needs a commit, since each session
 works in a worktree of its own.
+
+`plyfold.ask` shows its question above the asking session's composer, marks that session as waiting for the person
+in the sidebar and its tab, and posts a notification. The program waits until the question is answered; there is no
+time limit besides the workflow's own, and stopping the workflow ends the wait. The question and the answer are kept
+in the workflow's record.
 
 The spending limits and per-profile budgets that already exist apply to each session as usual. A session that hits a
 usage limit fails its `agent()` call. It does not fall back to another profile on its own unless the profile names

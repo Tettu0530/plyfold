@@ -951,6 +951,11 @@ async fn deny_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> 
 }
 
 #[tauri::command]
+fn answer_workflow(state: State<'_, AppState>, id: String, answer: serde_json::Value) -> CmdResult<()> {
+    state.engine.answer_workflow(&id, answer).map_err(err)
+}
+
+#[tauri::command]
 async fn stop_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.engine.stop_workflow(&id).await.map_err(err)
 }
@@ -2098,6 +2103,7 @@ pub fn run() {
             workflow_activity,
             approve_workflow,
             deny_workflow,
+            answer_workflow,
             stop_workflow,
             answer_form,
             respond_permission,

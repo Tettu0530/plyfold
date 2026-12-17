@@ -2013,6 +2013,108 @@ async fn a_workflow_answers_its_sessions_requests_by_access_and_keeps_an_audit()
 }
 
 #[tokio::test]
+async fn a_workflow_asks_the_person_and_goes_on_with_the_answer() {
+    use plyfold_store::WorkflowStatus;
+    let root = tmp("workflow-ask");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+
+    let script = r#"
+        let bad = "";
+        try { await plyfold.ask({ question: "" }); } catch (e) { bad = String(e); }
+        const pick = await plyfold.ask({ question: "Which part?", options: ["api", { label: "ui", description: "the window" }], multiple: true });
+        const words = await plyfold.ask("Anything else?");
+        const r = await plyfold.agent({ prompt: "hi" });
+        return { bad, pick, words, status: r.status };
+    "#;
+    let req = serde_json::from_value(serde_json::json!({ "script": script, "title": "asking", "profile": "mock" })).unwrap();
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    // Nothing is waiting before it runs
+    assert!(eng.answer_workflow(&w.id, serde_json::json!("api")).is_err());
+    eng.approve_workflow(&w.id, None).unwrap();
+
+    let mut answered = 0;
+    let done = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await else { continue };
+            if workflow.id != w.id {
+                continue;
+            }
+            if let Some(q) = &workflow.question {
+                if answered == 0 && q.question == "Which part?" {
+                    assert!(q.multiple && !q.other);
+                    assert_eq!(q.options[1].description.as_deref(), Some("the window"));
+                    // Only the choices count
+                    assert!(eng.answer_workflow(&w.id, serde_json::json!("db")).is_err());
+                    eng.answer_workflow(&w.id, serde_json::json!(["ui", "api"])).unwrap();
+                    answered = 1;
+                } else if answered == 1 && q.question == "Anything else?" {
+                    assert!(q.other && q.options.is_empty());
+                    eng.answer_workflow(&w.id, serde_json::json!("keep it short")).unwrap();
+                    answered = 2;
+                }
+            }
+            if workflow.status.finished() {
+                break workflow;
+            }
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    assert!(done.question.is_none());
+    let result = done.result.unwrap();
+    assert!(result["bad"].as_str().unwrap().contains("needs a question"), "{result}");
+    assert_eq!(result["pick"], serde_json::json!(["ui", "api"]));
+    assert_eq!(result["words"], "keep it short");
+    assert_eq!(result["status"], "done");
+    let kinds: Vec<&str> = done.audit.iter().map(|a| a.kind.as_str()).collect();
+    assert_eq!(kinds.iter().filter(|k| **k == "asked").count(), 2, "{kinds:?}");
+    assert_eq!(kinds.iter().filter(|k| **k == "answered").count(), 2, "{kinds:?}");
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn stopping_a_workflow_ends_a_question_nobody_answered() {
+    use plyfold_store::WorkflowStatus;
+    let root = tmp("workflow-ask-stop");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+    let script = r#"await plyfold.ask("Go on?"); return await plyfold.agent({ prompt: "hi" });"#;
+    let req = serde_json::from_value(serde_json::json!({ "script": script, "title": "stopped", "profile": "mock" })).unwrap();
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await else { continue };
+            if workflow.id != w.id {
+                continue;
+            }
+            if workflow.question.is_some() && workflow.status == WorkflowStatus::Running {
+                eng.stop_workflow(&w.id).await.unwrap();
+            }
+            if workflow.status.finished() {
+                break workflow;
+            }
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    assert_eq!(done.status, WorkflowStatus::Stopped);
+    assert!(done.question.is_none());
+    assert!(done.agents.is_empty());
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_workflow_refuses_a_default_profile_outside_its_profiles() {
     let root = tmp("workflow-profiles");
     let repo = root.join("repo");
