@@ -1666,7 +1666,7 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     .await
     .expect("the workflow did not finish");
     assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
-    let result = done.result.unwrap();
+    let result = done.result.clone().unwrap();
     assert_eq!(result["answers"], serde_json::json!(["echo: check a.rs", "echo: check b.rs", "echo: check c.rs"]));
     assert_eq!(done.phase.as_deref(), Some("Fan out"));
     assert_eq!(done.log, vec!["done 3".to_string()]);
@@ -1997,7 +1997,7 @@ async fn a_workflow_answers_its_sessions_requests_by_access_and_keeps_an_audit()
     .await
     .expect("the workflow did not finish");
     assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
-    let result = done.result.unwrap();
+    let result = done.result.clone().unwrap();
     assert!(result["read"].as_str().unwrap().contains("read the notes"), "{result}");
     assert!(result["edit"].as_str().unwrap().contains("permission rejected"), "{result}");
     assert!(result["run"].as_str().unwrap().contains("permission rejected"), "{result}");
@@ -2067,7 +2067,7 @@ async fn a_workflow_asks_the_person_and_goes_on_with_the_answer() {
     .expect("the workflow did not finish");
     assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
     assert!(done.question.is_none());
-    let result = done.result.unwrap();
+    let result = done.result.clone().unwrap();
     assert!(result["bad"].as_str().unwrap().contains("needs a question"), "{result}");
     assert_eq!(result["pick"], serde_json::json!(["ui", "api"]));
     assert_eq!(result["words"], "keep it short");
@@ -2152,7 +2152,7 @@ async fn a_workflow_session_can_share_a_folder_work_without_one_or_start_from_an
     .await
     .expect("the workflow did not finish");
     assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
-    let r = done.result.unwrap();
+    let r = done.result.clone().unwrap();
     let session = |key: &str| eng.store().get_session(r[key].as_str().unwrap()).unwrap();
 
     // The second worktree starts with the first one's uncommitted edit
@@ -2309,7 +2309,7 @@ async fn a_workflow_and_its_sessions_share_values() {
     .await
     .expect("the workflow did not finish");
     assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
-    let result = done.result.unwrap();
+    let result = done.result.clone().unwrap();
     assert!(result["bad"].as_str().unwrap().contains("key"), "{result}");
     assert_eq!(result["found"], 3);
     assert_eq!(result["all"], serde_json::json!({ "found": 3 }));
@@ -2361,7 +2361,7 @@ async fn a_workflow_runs_only_the_commands_it_declared() {
     .await
     .expect("the workflow did not finish");
     assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
-    let result = done.result.unwrap();
+    let result = done.result.clone().unwrap();
     assert_eq!(result["ran"]["status"], "passed", "{result}");
     assert!(result["ran"]["output"].as_str().unwrap().contains("checked"), "{result}");
     assert_eq!(result["here"]["status"], "passed", "{result}");

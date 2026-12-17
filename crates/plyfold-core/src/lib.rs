@@ -541,7 +541,8 @@ pub enum EngineEvent {
     },
     /// A Superweave workflow was requested or changed (the script only while it waits to be allowed)
     Workflow {
-        workflow: plyfold_store::WorkflowRecord,
+        /// Shared: every listener (the window, sessions waiting on a turn) gets the same record without copying it
+        workflow: Arc<plyfold_store::WorkflowRecord>,
     },
     /// A plugin hook asked for a notification about the session
     PluginNotify {
@@ -784,7 +785,16 @@ struct Inner {
     workflow_access: Mutex<HashMap<String, (plyfold_store::Access, String)>>,
     /// Sessions whose running turn a plugin hook started: its end runs no turn_end hooks
     hook_prompts: Mutex<HashSet<String>>,
+    /// Plugins found for a set of repositories, and when: sessions read them at every turn end
+    plugin_cache: Mutex<HashMap<Vec<String>, FoundPlugins>>,
 }
+
+/// Plugins found for a set of repositories, and when
+type FoundPlugins = (std::time::Instant, Arc<Vec<plugins::PluginInfo>>);
+
+/// How long plugins found stay current, and how many sets of repositories are kept
+const PLUGIN_CACHE_FOR: Duration = Duration::from_secs(3);
+const PLUGIN_CACHE_KEYS: usize = 64;
 
 struct StartingTurn {
     inner: Arc<Inner>,
@@ -984,6 +994,7 @@ impl Engine {
                 tool_tallies: Mutex::new(HashMap::new()),
                 workflow_access: Mutex::new(HashMap::new()),
                 hook_prompts: Mutex::new(HashSet::new()),
+                plugin_cache: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -1037,7 +1048,29 @@ impl Engine {
 
     /// The user's plugins and those of these repositories, each with its state (see plugins::discover)
     pub fn list_plugins(&self, repos: &[String]) -> Vec<plugins::PluginInfo> {
-        plugins::discover(&self.inner.state_dir, repos, &plugins::Approvals::load(&self.plugin_approvals_path()))
+        let found = plugins::discover(&self.inner.state_dir, repos, &plugins::Approvals::load(&self.plugin_approvals_path()));
+        let mut cache = self.inner.plugin_cache.lock().unwrap();
+        if cache.len() >= PLUGIN_CACHE_KEYS {
+            cache.clear();
+        }
+        cache.insert(repos.to_vec(), (std::time::Instant::now(), Arc::new(found.clone())));
+        found
+    }
+
+    /// The same, found again only after PLUGIN_CACHE_FOR or a change Plyfold made (install, approval, hooks on or
+    /// off): discovering reads every plugin's files and hashes them. Reads files, so call it off the async workers
+    pub(crate) fn cached_plugins(&self, repos: &[String]) -> Arc<Vec<plugins::PluginInfo>> {
+        if let Some((at, found)) = self.inner.plugin_cache.lock().unwrap().get(repos)
+            && at.elapsed() < PLUGIN_CACHE_FOR
+        {
+            return found.clone();
+        }
+        Arc::new(self.list_plugins(repos))
+    }
+
+    /// Plugins changed: find them again next time
+    pub(crate) fn forget_plugins(&self) {
+        self.inner.plugin_cache.lock().unwrap().clear();
     }
 
     /// Read a finished check's outcome with the first plugin report that reads its command, if any. The transform
@@ -1046,8 +1079,16 @@ impl Engine {
         let record = self.inner.store.get_session(session)?;
         let Some(folder) = record.worktree_path.clone().or_else(|| record.repo_path.clone()) else { return Ok(None) };
         let repos: Vec<String> = record.repo_path.iter().cloned().collect();
-        let Some((dir, spec)) = plugins::report_for(&self.list_plugins(&repos), command) else { return Ok(None) };
-        let files = plugins::report_files(Path::new(&folder), &spec.files);
+        let engine = self.clone();
+        let command_owned = command.to_string();
+        let found = tokio::task::spawn_blocking(move || {
+            let (dir, spec) = plugins::report_for(&engine.cached_plugins(&repos), &command_owned)?;
+            let files = plugins::report_files(Path::new(&folder), &spec.files);
+            Some((dir, spec, files))
+        })
+        .await
+        .map_err(|e| CoreError::Plugin(e.to_string()))?;
+        let Some((dir, spec, files)) = found else { return Ok(None) };
         let input = serde_json::json!({ "command": command, "exit_code": exit_code, "output": output, "files": files });
         let out = plugins::run_transform(&dir, &spec.transform, input).await.map_err(CoreError::Plugin)?;
         plugins::report_from_transform(&spec.name, &out).map(Some).map_err(CoreError::Plugin)
@@ -1061,6 +1102,7 @@ impl Engine {
         approvals.approved.retain(|(r, i, _)| !(r == repo && i == id));
         approvals.approved.insert((repo.to_string(), id.to_string(), hash.to_string()));
         approvals.save(&path)?;
+        self.forget_plugins();
         Ok(())
     }
 
@@ -1085,6 +1127,7 @@ impl Engine {
             return Err(CoreError::Plugin("this package is no longer staged; open it again".into()));
         }
         plugins::install_staged(&self.inner.state_dir, &staged).map_err(CoreError::Plugin)?;
+        self.forget_plugins();
         Ok(())
     }
 
@@ -1096,9 +1139,10 @@ impl Engine {
     /// Plugins a session can use: the user's, and its repository's once approved
     fn session_plugins(&self, rec: &SessionRecord) -> Vec<plugins::PluginInfo> {
         let repos: Vec<String> = rec.repo_path.iter().cloned().collect();
-        self.list_plugins(&repos)
-            .into_iter()
+        self.cached_plugins(&repos)
+            .iter()
             .filter(|p| p.state == plugins::PluginState::Loaded && (p.scope == plugins::Scope::User || p.repo == rec.repo_path))
+            .cloned()
             .collect()
     }
 
@@ -1133,12 +1177,12 @@ impl Engine {
 
     /// Providers the user's own plugins declare (a repository's plugins cannot add one), with their plugin folder
     pub fn providers(&self) -> Vec<(plugins::Provider, PathBuf)> {
-        self.list_plugins(&[])
-            .into_iter()
+        self.cached_plugins(&[])
+            .iter()
             .filter(|p| p.state == plugins::PluginState::Loaded && p.scope == plugins::Scope::User)
             .flat_map(|p| {
                 let dir = PathBuf::from(&p.dir);
-                p.providers.into_iter().map(move |pr| (pr, dir.clone()))
+                p.providers.iter().cloned().map(move |pr| (pr, dir.clone()))
             })
             .collect()
     }
@@ -1263,22 +1307,28 @@ impl Engine {
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         created(&rec);
 
-        let prepared: Result<PathBuf, CoreError> = (|| {
-            if req.worktree {
-                let wt = inner.worktrees.create(&req.repo, &rec.id, base.as_deref())?;
-                inner.store.set_workspace(
-                    &rec.id,
-                    Some(&wt.repo.display().to_string()),
-                    Some(&wt.path.display().to_string()),
-                    Some(&wt.branch),
-                    Some(&wt.base),
-                )?;
-                Ok(wt.path)
-            } else {
-                inner.store.set_workspace(&rec.id, Some(&req.repo.display().to_string()), None, None, None)?;
-                Ok(req.repo.clone())
-            }
-        })();
+        // `git worktree add` can take a while in a large repository: off the async workers
+        let prepared: Result<PathBuf, CoreError> = {
+            let (inner, repo, id, worktree) = (inner.clone(), req.repo.clone(), rec.id.clone(), req.worktree);
+            tokio::task::spawn_blocking(move || {
+                if worktree {
+                    let wt = inner.worktrees.create(&repo, &id, base.as_deref())?;
+                    inner.store.set_workspace(
+                        &id,
+                        Some(&wt.repo.display().to_string()),
+                        Some(&wt.path.display().to_string()),
+                        Some(&wt.branch),
+                        Some(&wt.base),
+                    )?;
+                    Ok(wt.path)
+                } else {
+                    inner.store.set_workspace(&id, Some(&repo.display().to_string()), None, None, None)?;
+                    Ok(repo)
+                }
+            })
+            .await
+            .unwrap_or_else(|e| Err(CoreError::SessionMessage(e.to_string())))
+        };
         let cwd = match prepared {
             Ok(c) => c,
             Err(e) => {

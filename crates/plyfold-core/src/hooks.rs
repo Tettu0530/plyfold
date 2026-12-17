@@ -47,7 +47,9 @@ impl Engine {
         } else {
             approvals.hooks_off.insert(dir);
         }
-        approvals.save(&path).map_err(|e| CoreError::Plugin(e.to_string()))
+        approvals.save(&path).map_err(|e| CoreError::Plugin(e.to_string()))?;
+        self.forget_plugins();
+        Ok(())
     }
 
     /// The hooks for `event` that the session's plugins declare and that are on
@@ -83,7 +85,9 @@ impl Engine {
     /// Run the session's hooks for `event` one after another and return what each gave back. A failure is reported
     /// to the session as a warning
     pub async fn run_hooks(&self, id: &str, event: HookEvent, extra: Value) -> Vec<HookRun> {
-        let hooks = self.hooks_for(id, event);
+        // Finding them may read the plugins' files
+        let (engine, session) = (self.clone(), id.to_string());
+        let hooks = tokio::task::spawn_blocking(move || engine.hooks_for(&session, event)).await.unwrap_or_default();
         if hooks.is_empty() {
             return Vec::new();
         }
@@ -134,9 +138,6 @@ impl Engine {
 
     /// Run hooks without waiting for them
     pub(crate) fn spawn_hooks(&self, id: &str, event: HookEvent, extra: Value) {
-        if self.hooks_for(id, event).is_empty() {
-            return;
-        }
         let (engine, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
             engine.run_hooks(&id, event, extra).await;
@@ -145,7 +146,11 @@ impl Engine {
 
     /// Ask the session's `before_merge` hooks; the first that returns `{ block: "reason" }` stops the merge
     pub async fn before_merge(&self, id: &str) -> Result<(), CoreError> {
-        let target = self.inner.store.get_session(id).ok().and_then(|r| r.repo_path).and_then(|repo| plyfold_worktree::current_branch(Path::new(&repo)));
+        let repo = self.inner.store.get_session(id).ok().and_then(|r| r.repo_path);
+        let target = match repo {
+            Some(repo) => tokio::task::spawn_blocking(move || plyfold_worktree::current_branch(Path::new(&repo))).await.ok().flatten(),
+            None => None,
+        };
         for run in self.run_hooks(id, HookEvent::BeforeMerge, json!({ "target": target })).await {
             let Ok(v) = run.result else { continue };
             let Some(reason) = v.get("block").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty()) else { continue };

@@ -125,6 +125,8 @@ pub(crate) struct Running {
     stopped_because: Mutex<Option<String>>,
     /// Where the person's answer goes while `plyfold.ask` waits
     answer: Mutex<Option<tokio::sync::oneshot::Sender<Value>>>,
+    /// The size of each shared value as JSON, so a change is checked without writing out the whole state
+    state_sizes: Mutex<HashMap<String, usize>>,
 }
 
 pub(crate) type Registry = Mutex<HashMap<String, Arc<Running>>>;
@@ -137,8 +139,7 @@ fn refused(reason: &str) -> CoreError {
 /// What the window shows of a result at most (the asking agent reads the whole of it with read_result)
 const RESULT_SHOWN: usize = 64 * 1024;
 
-pub(crate) fn shown(w: &WorkflowRecord) -> WorkflowRecord {
-    let mut w = w.clone();
+pub(crate) fn shown(mut w: WorkflowRecord) -> WorkflowRecord {
     if w.status != WorkflowStatus::Pending {
         w.script.clear();
         w.inputs = Value::Null;
@@ -243,13 +244,13 @@ impl Engine {
             state: Default::default(),
         };
         store.insert_workflow(&record)?;
-        self.inner.emit(EngineEvent::Workflow { workflow: shown(&record) });
+        self.inner.emit(EngineEvent::Workflow { workflow: Arc::new(shown(record.clone())) });
         Ok(record)
     }
 
     /// The workflows a session asked for, oldest first
     pub fn workflows(&self, session: &str) -> Result<Vec<WorkflowRecord>, CoreError> {
-        Ok(self.store().workflows_of(session)?.iter().map(shown).collect())
+        Ok(self.store().workflows_of(session)?.into_iter().map(shown).collect())
     }
 
     /// The full record, script included
@@ -320,14 +321,17 @@ impl Engine {
             save_planned: AtomicBool::new(false),
             stopped_because: Mutex::new(None),
             answer: Mutex::new(None),
+            state_sizes: Mutex::new(record.state.iter().map(|(k, v)| (k.clone(), entry_size(k, v))).collect()),
         });
         self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
-        self.save_workflow(&record);
+        let (script, inputs) = (std::mem::take(&mut record.script), std::mem::take(&mut record.inputs));
+        let record = WorkflowRecord { script: script.clone(), inputs: inputs.clone(), ..record };
+        self.save_workflow(record);
 
         let engine = self.clone();
         tokio::spawn(async move {
             let host: Arc<dyn Host> = Arc::new(EngineHost { engine: engine.clone(), running: running.clone(), handle: tokio::runtime::Handle::current() });
-            let (script, inputs, stop) = (record.script.clone(), record.inputs.clone(), running.stop.clone());
+            let stop = running.stop.clone();
             // QuickJS is not Send: the program gets a thread and a runtime of its own; sessions run on the engine's
             let outcome = tokio::task::spawn_blocking(move || {
                 let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().map_err(|e| e.to_string())?;
@@ -350,7 +354,7 @@ impl Engine {
         }
         record.status = WorkflowStatus::Denied;
         record.finished_at = Some(now_ms());
-        self.save_workflow(&record);
+        self.save_workflow(record.clone());
         self.hand_back_workflow(&record).await;
         Ok(())
     }
@@ -418,19 +422,20 @@ impl Engine {
                 let key = key.ok_or("Setting a value needs a key.")?;
                 let value = request.get("value").cloned().unwrap_or(Value::Null);
                 {
-                    let w = running.record.lock().unwrap();
-                    let mut next = w.state.clone();
+                    let mut sizes = running.state_sizes.lock().unwrap();
+                    let mut next = sizes.clone();
                     if value.is_null() {
                         next.remove(&key);
                     } else {
-                        next.insert(key.clone(), value.clone());
+                        next.insert(key.clone(), entry_size(&key, &value));
                     }
                     if next.len() > MAX_STATE_KEYS {
                         return Err(format!("The shared state holds at most {MAX_STATE_KEYS} keys."));
                     }
-                    if Value::Object(next).to_string().len() > MAX_STATE_BYTES {
+                    if 2 + next.values().sum::<usize>() > MAX_STATE_BYTES {
                         return Err(format!("The shared state holds at most {} KB.", MAX_STATE_BYTES / 1024));
                     }
+                    *sizes = next;
                 }
                 let text = if value.is_null() { format!("{key} cleared") } else { format!("{key} = {}", clip(&value.to_string(), 200)) };
                 self.change_workflow_soon(running, |w| {
@@ -537,11 +542,11 @@ impl Engine {
         }
     }
 
-    fn save_workflow(&self, record: &WorkflowRecord) {
-        if let Err(e) = self.store().update_workflow(record) {
+    fn save_workflow(&self, record: WorkflowRecord) {
+        if let Err(e) = self.store().update_workflow(&record) {
             tracing::warn!("cannot save workflow: {e}");
         }
-        self.inner.emit(EngineEvent::Workflow { workflow: shown(record) });
+        self.inner.emit(EngineEvent::Workflow { workflow: Arc::new(shown(record)) });
     }
 
     fn change_workflow(&self, running: &Running, change: impl FnOnce(&mut WorkflowRecord)) {
@@ -551,7 +556,7 @@ impl Engine {
             record.clone()
         };
         *running.saved_at.lock().unwrap() = Instant::now();
-        self.save_workflow(&record);
+        self.save_workflow(record);
     }
 
     /// A change that may come often (progress): saved and sent at most every PROGRESS_SAVE, the latest state winning
@@ -756,19 +761,22 @@ impl Engine {
         let (dir, worktree, base) = match workspace {
             Workspace::Worktree => {
                 // Each session works in a worktree of its own; without a commit there is none to make
-                if plyfold_worktree::head(std::path::Path::new(&repo)).is_none() {
-                    unplace(None);
-                    return Err("The repository has no commit yet, so sessions cannot get worktrees of their own.".into());
-                }
-                let base = match &req.from {
-                    Some(from) => match self.snapshot_of(from) {
-                        Ok(commit) => Some(commit),
-                        Err(e) => {
-                            unplace(None);
-                            return Err(e);
-                        }
-                    },
-                    None => None,
+                // git runs off the async workers
+                let (engine, repo_dir, from) = (self.clone(), repo.clone(), req.from.clone());
+                let found = tokio::task::spawn_blocking(move || {
+                    if plyfold_worktree::head(std::path::Path::new(&repo_dir)).is_none() {
+                        return Err("The repository has no commit yet, so sessions cannot get worktrees of their own.".to_string());
+                    }
+                    from.map(|from| engine.snapshot_of(&from)).transpose()
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                let base = match found {
+                    Ok(base) => base,
+                    Err(e) => {
+                        unplace(None);
+                        return Err(e);
+                    }
                 };
                 (std::path::PathBuf::from(&repo), true, base)
             }
@@ -879,7 +887,7 @@ impl Engine {
         let value = self.child_value(id, end, notes);
         let status = value["status"].as_str().unwrap_or_default().to_string();
         self.change_workflow(running, |w| push_audit(w, "ended", Some(id), status));
-        self.count_tokens(running);
+        self.count_tokens(running).await;
         // Its agent stops between turns (plyfold.reply starts it again), so finished sessions hold no processes
         let _ = self.close_session(id).await;
         Ok(value)
@@ -935,14 +943,14 @@ impl Engine {
     }
 
     /// Add up what the workflow's sessions used; past the budget, stop it
-    fn count_tokens(&self, running: &Running) {
+    async fn count_tokens(&self, running: &Running) {
         let (since, sessions, budget) = {
             let w = running.record.lock().unwrap();
-            let sessions: std::collections::HashSet<String> = w.agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect();
+            let sessions: Vec<String> = w.agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect();
             (w.created_at, sessions, w.governance.budget_tokens)
         };
-        let Ok(events) = self.store().usage_events(since) else { return };
-        let mine: Vec<_> = events.into_iter().filter(|e| sessions.contains(&e.session_id)).collect();
+        let engine = self.clone();
+        let Ok(Ok(mine)) = tokio::task::spawn_blocking(move || engine.store().usage_events_of(&sessions)).await else { return };
         let used: u64 =
             crate::usage::summarize_with_currency(&mine, since, None).iter().map(|row| row.input.unwrap_or(0).saturating_add(row.output.unwrap_or(0))).sum();
         let over = budget.filter(|b| used >= *b);
@@ -1017,6 +1025,11 @@ impl Host for EngineHost {
         let _runtime = self.handle.enter();
         self.engine.workflow_progress(&self.running, progress);
     }
+}
+
+/// What one shared value adds to the state as JSON: the quoted key, a colon, the value and a comma
+fn entry_size(key: &str, value: &Value) -> usize {
+    key.len() + 4 + serde_json::to_string(value).map_or(0, |v| v.len())
 }
 
 /// Commands a workflow may declare, and how long each may be
@@ -1112,17 +1125,10 @@ fn push_audit(w: &mut WorkflowRecord, kind: &str, session: Option<&str>, text: S
 }
 
 /// Note something about a running workflow from outside its calls (a tool request Plyfold declined for a session)
-pub(crate) fn audit(inner: &Inner, workflow: &str, kind: &str, session: Option<&str>, text: &str) {
+pub(crate) fn audit(inner: &Arc<Inner>, workflow: &str, kind: &str, session: Option<&str>, text: &str) {
     let Some(running) = inner.workflows.lock().unwrap().get(workflow).cloned() else { return };
-    let record = {
-        let mut w = running.record.lock().unwrap();
-        push_audit(&mut w, kind, session, text.to_string());
-        w.clone()
-    };
-    if let Err(e) = inner.store.update_workflow(&record) {
-        tracing::warn!("cannot save workflow: {e}");
-    }
-    inner.emit(EngineEvent::Workflow { workflow: shown(&record) });
+    // Declined requests can come in bursts: saved with the progress, at most every PROGRESS_SAVE
+    Engine { inner: inner.clone() }.change_workflow_soon(&running, |w| push_audit(w, kind, session, text.to_string()));
 }
 
 /// Sessions a workflow may start (a record from before limits has none, so the engine's)

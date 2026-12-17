@@ -957,8 +957,9 @@ async fn deny_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> 
 }
 
 #[tauri::command]
-fn answer_workflow(state: State<'_, AppState>, id: String, answer: serde_json::Value) -> CmdResult<()> {
-    state.engine.answer_workflow(&id, answer).map_err(err)
+async fn answer_workflow(state: State<'_, AppState>, id: String, answer: serde_json::Value) -> CmdResult<()> {
+    // It saves the workflow: not on the main thread
+    blocking(&state, move |e| e.answer_workflow(&id, answer)).await
 }
 
 #[tauri::command]
