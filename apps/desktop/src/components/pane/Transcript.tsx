@@ -29,7 +29,7 @@ import { currentLang, useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
 import { useReducedMotion } from "@/lib/reducedMotion";
-import { sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
+import { recipientMentions, sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
 import type { SessionDetails, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -296,6 +296,21 @@ function CommandText({ text, commands }: { text: string; commands: SlashCommand[
   );
 }
 
+/** A message to another session, with each mention of it in the text shown as the session (a slash command still leads) */
+function MentionText({ text, recipient, commands }: { text: string; recipient: SessionPeer; commands: SlashCommand[] }) {
+  const tokens = recipientMentions(text, [{ id: recipient.id, address: sessionAddress(recipient) }])?.tokens ?? [];
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const token of tokens) {
+    const before = text.slice(at, token.start);
+    parts.push(at === 0 ? <CommandText key={`t${at}`} text={before} commands={commands} /> : before);
+    parts.push(<SessionMention key={`m${token.start}`} peer={recipient} />);
+    at = token.end;
+  }
+  parts.push(at === 0 ? <CommandText key="rest" text={text} commands={commands} /> : text.slice(at));
+  return <>{parts}</>;
+}
+
 const PROMPT_PREVIEW_LINES = 16;
 
 function UserPrompt({
@@ -324,6 +339,7 @@ function UserPrompt({
   const split = query ? null : splitQuote(text);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const open = expanded || revealingMatch;
+  const mentioned = !!recipient && !!recipientMentions(text, [{ id: recipient.id, address: sessionAddress(recipient) }]);
 
   useLayoutEffect(() => {
     const el = content.current;
@@ -360,7 +376,8 @@ function UserPrompt({
         style={open ? undefined : { maxHeight: `${PROMPT_PREVIEW_LINES}lh` }}
       >
         <div ref={content}>
-          {recipient && (
+          {/* The leading address is not part of what was sent: show it, unless the text already names the session */}
+          {recipient && !mentioned && (
             <>
               <SessionMention peer={recipient} />{" "}
             </>
@@ -376,7 +393,13 @@ function UserPrompt({
               <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{split.quote}</span>
             </button>
           )}
-          {query ? <Marked text={text} query={query} active={active} /> : <CommandText text={split ? split.rest : text} commands={commands} />}
+          {query ? (
+            <Marked text={text} query={query} active={active} />
+          ) : recipient && mentioned ? (
+            <MentionText text={split ? split.rest : text} recipient={recipient} commands={commands} />
+          ) : (
+            <CommandText text={split ? split.rest : text} commands={commands} />
+          )}
         </div>
       </div>
     </div>

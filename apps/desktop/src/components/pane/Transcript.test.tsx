@@ -61,3 +61,16 @@ it("renders user questions as independent collapsed tool cards separate from too
   // Collapsed by default: the selected answer stays hidden until clicked
   expect(html).not.toContain("Staging");
 });
+
+it("shows a message to another session with its mention where it was written, or at the start when the text has none", () => {
+  const recipient = { id: "s-nowaki", title: "Nowaki" };
+  const item = (text: string) => ({ kind: "user" as const, text, attachments: [], at: 0, recipient });
+  const inline = renderToStaticMarkup(<Transcript items={[item("Ship it. Tell @Nowaki if anything breaks")]} info={null} streaming={false} />);
+  expect(inline.match(/data-session-mention/g)).toHaveLength(1);
+  expect(inline.indexOf("data-session-mention")).toBeGreaterThan(inline.indexOf("Ship it."));
+  expect(inline).not.toContain("Tell @Nowaki");
+
+  const leading = renderToStaticMarkup(<Transcript items={[item("Ship it")]} info={null} streaming={false} />);
+  expect(leading.match(/data-session-mention/g)).toHaveLength(1);
+  expect(leading.indexOf("data-session-mention")).toBeLessThan(leading.indexOf("Ship it"));
+});
