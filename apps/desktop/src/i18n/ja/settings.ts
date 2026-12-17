@@ -184,7 +184,8 @@ export const settings = {
   maxParallelChecksDetail: "比較の検証コマンドを、すべての比較を合わせて同時にいくつまで走らせるか",
   sectionMcp: "MCP",
   sectionPlugins: "プラグイン",
-  pluginsHint: "プラグインは、スラッシュコマンドやモデルのプロバイダーを足すフォルダです。リポジトリのプラグインは、内容を許可するまで使われません",
+  pluginsHint:
+    "プラグインは、スラッシュコマンドやモデルのプロバイダー、ターンの終わりやマージの前に動く処理を足すフォルダです。リポジトリのプラグインは、内容を許可するまで使われません",
   pluginsReload: "読み直す",
   pluginsOpenFolder: "フォルダを開く",
   pluginsInstallFile: "ファイルから追加",

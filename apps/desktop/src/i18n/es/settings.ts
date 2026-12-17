@@ -191,7 +191,7 @@ export const settings: Record<keyof typeof source, string> = {
   sectionMcp: "MCP",
   sectionPlugins: "Complementos",
   pluginsHint:
-    "Un complemento es una carpeta que añade comandos de barra o proveedores de modelos. Los de un repositorio no se usan hasta que apruebas su contenido",
+    "Un plugin es una carpeta que añade comandos de barra, proveedores de modelos o pasos que se ejecutan al terminar un turno o antes de fusionar. Los plugins de un repositorio no se usan hasta que apruebas su contenido",
   pluginsReload: "Recargar",
   pluginsOpenFolder: "Abrir carpeta",
   pluginsInstallFile: "Instalar desde archivo",

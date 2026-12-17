@@ -186,7 +186,8 @@ export const settings: Record<keyof typeof source, string> = {
   maxParallelChecksDetail: "How many verification commands may run at once, across all comparisons",
   sectionMcp: "MCP",
   sectionPlugins: "Plugins",
-  pluginsHint: "A plugin is a folder that adds slash commands or model providers. A repository's plugins are not used until you approve their content",
+  pluginsHint:
+    "A plugin is a folder that adds slash commands, model providers, or steps that run at the end of a turn or before a merge. A repository's plugins are not used until you approve their content",
   pluginsReload: "Reload",
   pluginsOpenFolder: "Open folder",
   pluginsInstallFile: "Install from file",

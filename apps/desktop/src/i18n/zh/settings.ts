@@ -183,7 +183,7 @@ export const settings: Record<keyof typeof source, string> = {
   maxParallelChecksDetail: "所有比较中，验证命令最多可同时运行的数量",
   sectionMcp: "MCP",
   sectionPlugins: "插件",
-  pluginsHint: "插件是添加斜杠命令或模型提供商的文件夹。仓库中的插件在你批准其内容之前不会使用",
+  pluginsHint: "插件是添加斜杠命令、模型提供商，或在回合结束、合并前运行的步骤的文件夹。仓库中的插件在你批准其内容之前不会使用",
   pluginsReload: "重新读取",
   pluginsOpenFolder: "打开文件夹",
   pluginsInstallFile: "从文件安装",

@@ -194,7 +194,7 @@ export const settings: Record<keyof typeof source, string> = {
   sectionMcp: "MCP",
   sectionPlugins: "Plugins",
   pluginsHint:
-    "Un plugin est un dossier qui ajoute des commandes slash ou des fournisseurs de modèles. Ceux d'un dépôt ne sont utilisés qu'après approbation de leur contenu",
+    "Un plugin est un dossier qui ajoute des commandes slash, des fournisseurs de modèles ou des étapes exécutées en fin de tour ou avant une fusion. Les plugins d'un dépôt ne sont utilisés qu'après approbation de leur contenu",
   pluginsReload: "Recharger",
   pluginsOpenFolder: "Ouvrir le dossier",
   pluginsInstallFile: "Installer depuis un fichier",

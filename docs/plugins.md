@@ -1,23 +1,22 @@
 # Local plugins
 
-Status: in progress for 0.21.
+Status: commands, providers and packages since 0.21; transforms and reports since 0.21.1; hooks in progress.
 
 ## Goals
 
 - Let a person add their own slash commands to Plyfold without changing the app.
 - Let a plugin add a model provider: an API service that Claude Code, Codex or OpenCode can reach with a base URL
   and a key (for example OpenKodo). Picking it sets up profiles, lists its models and shows its usage limits.
-- Keep the first version declarative: a plugin is files and a manifest, with no executable code.
+- Grow in steps, each gated by the manifest `schema`: declarations first (schema 1), then small sandboxed
+  functions (transforms, schema 2), then hooks with declared permissions (schema 3).
 - Make the format versioned from the start, so later versions can add capabilities without breaking old plugins.
 
-## Non-goals (first version)
+## Non-goals
 
-- Running plugin code (JS, WASM, or external commands).
+- Running native code, WASM or arbitrary external commands. Plugin JavaScript runs only in Plyfold's QuickJS
+  sandbox, with no network, files, timers or keys, and reaches Plyfold only through the calls its permissions allow.
 - A registry, or auto-update of plugins. (A plugin can be shared as a package file; see Packages.)
 - Changing agent behavior, permissions, or the transcript.
-
-Executable extensions come later, as a separate capability with its own permission model. The manifest
-`schema` field and the `permissions` list (empty for now) exist so that step does not need a new format.
 
 ## Where plugins live
 

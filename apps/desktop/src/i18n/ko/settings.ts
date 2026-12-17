@@ -171,7 +171,8 @@ export const settings: Record<keyof typeof source, string> = {
   maxParallelChecksDetail: "모든 비교를 합쳐 검증 명령을 동시에 몇 개까지 실행할지",
   sectionMcp: "MCP",
   sectionPlugins: "플러그인",
-  pluginsHint: "플러그인은 슬래시 명령어나 모델 공급자를 추가하는 폴더입니다. 저장소의 플러그인은 내용을 승인하기 전까지 사용되지 않습니다",
+  pluginsHint:
+    "플러그인은 슬래시 명령어, 모델 공급자, 또는 턴이 끝날 때나 병합 전에 실행되는 단계를 추가하는 폴더입니다. 저장소의 플러그인은 내용을 승인하기 전까지 사용되지 않습니다",
   pluginsReload: "다시 읽기",
   pluginsOpenFolder: "폴더 열기",
   pluginsInstallFile: "파일에서 설치",

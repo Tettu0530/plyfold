@@ -191,7 +191,7 @@ export const settings: Record<keyof typeof source, string> = {
   sectionMcp: "MCP",
   sectionPlugins: "Plugins",
   pluginsHint:
-    "Um plugin é uma pasta que adiciona comandos de barra ou provedores de modelos. Os de um repositório só são usados depois que você aprova o conteúdo",
+    "Um plugin é uma pasta que adiciona comandos de barra, provedores de modelos ou etapas que rodam ao fim de um turno ou antes de um merge. Os plugins de um repositório só são usados depois que você aprova o conteúdo",
   pluginsReload: "Recarregar",
   pluginsOpenFolder: "Abrir pasta",
   pluginsInstallFile: "Instalar de arquivo",
