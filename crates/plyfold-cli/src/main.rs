@@ -379,6 +379,7 @@ fn belongs(e: &EngineEvent, sid: &str) -> bool {
         | EngineEvent::ResumeScheduled { session_id, .. }
         | EngineEvent::MailWaiting { session_id, .. }
         | EngineEvent::MailResolved { session_id, .. }
+        | EngineEvent::PluginNotify { session_id, .. }
         | EngineEvent::ApprovalMode { session_id, .. } => session_id,
     };
     id == sid

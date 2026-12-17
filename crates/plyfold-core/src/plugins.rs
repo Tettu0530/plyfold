@@ -1,7 +1,8 @@
 //! Local plugins: a folder with a `plugin.json` manifest that adds slash commands and model providers.
 //!
-//! Plugins are declarative. Nothing in a plugin runs: a command is a prompt template, and a provider is a set of
-//! https URLs and the JSON fields to read from them. See docs/plugins.md.
+//! A command is a prompt template, and a provider is a set of https URLs and the JSON fields to read from them. The
+//! code a plugin may ship (transforms from schema 2, hooks from schema 3) runs in a sandbox with no network, files or
+//! keys; a hook reaches Plyfold only through the permissions its plugin declares. See docs/plugins.md.
 //!
 //! A plugin lives in the user's plugin folder (trusted) or in a repository's `.plyfold/plugins` (trusted only once
 //! the person approves that exact content).
@@ -14,7 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The manifest schema this Plyfold understands
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 /// Files a plugin folder may hold, and their total size, so hashing and reading stay cheap
 const MAX_FILES: usize = 200;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -65,6 +66,43 @@ pub struct PluginInfo {
     pub commands: Vec<PluginCommand>,
     pub providers: Vec<Provider>,
     pub reports: Vec<ReportSpec>,
+    /// What the plugin's hooks may do (schema 3): `git:read`, `checks:run`, `session:prompt`, `notify`
+    pub permissions: Vec<String>,
+    pub hooks: Vec<HookSpec>,
+    /// Whether its hooks run (Settings → Plugins can turn them off)
+    pub hooks_enabled: bool,
+}
+
+/// When a hook runs
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookEvent {
+    /// A session's turn ended without an error
+    TurnEnd,
+    /// A session's branch is about to be merged; the hook may return `{ block: "reason" }` to stop it
+    BeforeMerge,
+    SessionCreated,
+    /// A comparison ended with a run taken and merged
+    CompareEnd,
+}
+
+impl HookEvent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TurnEnd => "turn_end",
+            Self::BeforeMerge => "before_merge",
+            Self::SessionCreated => "session_created",
+            Self::CompareEnd => "compare_end",
+        }
+    }
+}
+
+/// A hook a plugin declares (schema 3): a `.js` file in its folder with `function handle(event)`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookSpec {
+    pub on: HookEvent,
+    pub script: String,
 }
 
 /// A verification report a plugin reads (schema 2): after a check whose command matches, its transform turns the
@@ -198,6 +236,8 @@ struct Manifest {
     providers: Vec<Provider>,
     #[serde(default)]
     reports: Vec<ReportSpec>,
+    #[serde(default)]
+    hooks: Vec<HookSpec>,
 }
 
 #[derive(Deserialize)]
@@ -216,6 +256,9 @@ struct CommandSpec {
 pub struct Approvals {
     #[serde(default)]
     pub approved: BTreeSet<(String, String, String)>,
+    /// Plugin folders whose hooks are turned off
+    #[serde(default)]
+    pub hooks_off: BTreeSet<String>,
 }
 
 impl Approvals {
@@ -428,6 +471,9 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
         commands: Vec::new(),
         providers: Vec::new(),
         reports: Vec::new(),
+        permissions: Vec::new(),
+        hooks: Vec::new(),
+        hooks_enabled: !approvals.hooks_off.contains(&dir.display().to_string()),
     };
     match read(dir, &folder) {
         Ok((manifest, hash)) => {
@@ -439,6 +485,8 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
             info.commands = manifest.commands.into_iter().map(|c| PluginCommand { name: c.name, description: c.description, hint: c.hint }).collect();
             info.providers = manifest.providers;
             info.reports = manifest.reports;
+            info.permissions = manifest.permissions;
+            info.hooks = manifest.hooks;
             if let (Scope::Repo, Some(repo)) = (scope, repo)
                 && !approvals.allows(repo, &info.id, &info.hash)
             {
@@ -487,8 +535,27 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
     if m.name.trim().is_empty() || m.name.chars().count() > 80 {
         return Err("name must be 1 to 80 characters".into());
     }
-    if !m.permissions.is_empty() {
-        return Err("permissions must be empty in schema 1".into());
+    // Hooks and the permissions they use came with schema 3
+    if m.schema < 3 && !m.hooks.is_empty() {
+        return Err("hooks need schema 3".into());
+    }
+    if m.schema < 3 && !m.permissions.is_empty() {
+        return Err(format!("permissions need schema 3 (this plugin has schema {})", m.schema));
+    }
+    let mut permissions = BTreeSet::new();
+    for p in &m.permissions {
+        if !plyfold_workflow::PERMISSIONS.contains(&p.as_str()) {
+            return Err(format!("permission \"{p}\" is not one of {}", plyfold_workflow::PERMISSIONS.join(", ")));
+        }
+        if !permissions.insert(p.clone()) {
+            return Err(format!("permission \"{p}\" is declared twice"));
+        }
+    }
+    if !m.permissions.is_empty() && m.hooks.is_empty() {
+        return Err("permissions are for hooks, and this plugin declares none".into());
+    }
+    for h in &m.hooks {
+        check_hook_script(dir, &h.script).map_err(|e| format!("hook \"{}\": {e}", h.on.as_str()))?;
     }
     let mut names = BTreeSet::new();
     for c in &m.commands {
@@ -662,6 +729,19 @@ fn check_transform(dir: &Path, rel: &str) -> Result<(), String> {
         return Err(format!("{rel} is not a .js file"));
     }
     read_inside(dir, rel, plyfold_workflow::MAX_TRANSFORM as u64).map(|_| ())
+}
+
+/// A hook's script is a `.js` file inside the folder
+fn check_hook_script(dir: &Path, rel: &str) -> Result<(), String> {
+    if !rel.ends_with(".js") {
+        return Err(format!("{rel} is not a .js file"));
+    }
+    read_inside(dir, rel, plyfold_workflow::MAX_HOOK as u64).map(|_| ())
+}
+
+/// A hook's script, read again when it runs (the folder's hash was checked when the plugin was listed)
+pub fn hook_source(dir: &Path, rel: &str) -> Result<String, String> {
+    read_inside(dir, rel, plyfold_workflow::MAX_HOOK as u64)
 }
 
 /// Run a plugin's transform on `input`, off the async threads
@@ -1024,7 +1104,7 @@ mod tests {
                 PluginState::Invalid(r) => r,
                 other => panic!("{id}: {other:?}"),
             };
-        assert!(reason("newer", serde_json::json!({ "schema": 3, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
+        assert!(reason("newer", serde_json::json!({ "schema": 4, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
         assert!(reason("perm", serde_json::json!({ "schema": 1, "id": "perm", "name": "x", "permissions": ["net"] }), &[]).contains("permissions"));
         assert!(reason("other", serde_json::json!({ "schema": 1, "id": "mismatch", "name": "x" }), &[]).contains("folder name"));
         let escape = serde_json::json!({ "schema": 1, "id": "escape", "name": "x", "commands": [{ "name": "a", "prompt": "../secret.md" }] });
@@ -1035,6 +1115,43 @@ mod tests {
         assert!(reason("http", http, &[]).contains("https"));
         let family = serde_json::json!({ "schema": 1, "id": "family", "name": "x", "providers": [{ "id": "p", "name": "P", "endpoints": { "gemini": "https://x.test" } }] });
         assert!(reason("family", family, &[]).contains("API family"));
+    }
+
+    #[test]
+    fn reads_hooks_and_their_permissions() {
+        let root = tmp("hooks");
+        let manifest = |schema: u32, permissions: Value, hooks: Value| serde_json::json!({ "schema": schema, "id": "lint", "name": "Lint", "permissions": permissions, "hooks": hooks });
+        let handler = [("turn.js", "async function handle(event) {}")];
+        let hooks = serde_json::json!([{ "on": "turn_end", "script": "turn.js" }, { "on": "before_merge", "script": "turn.js" }]);
+        let ok = load(
+            &plugin(&root, "lint", manifest(3, serde_json::json!(["git:read", "session:prompt"]), hooks.clone()), &handler),
+            Scope::User,
+            None,
+            &Approvals::default(),
+        );
+        assert_eq!(ok.state, PluginState::Loaded);
+        assert_eq!(ok.permissions, ["git:read", "session:prompt"]);
+        assert_eq!(ok.hooks.iter().map(|h| h.on).collect::<Vec<_>>(), [HookEvent::TurnEnd, HookEvent::BeforeMerge]);
+        assert!(ok.hooks_enabled);
+        let off = Approvals { hooks_off: [ok.dir.clone()].into(), ..Default::default() };
+        assert!(!load(Path::new(&ok.dir), Scope::User, None, &off).hooks_enabled);
+
+        let reason =
+            |manifest: Value, files: &[(&str, &str)]| match load(&plugin(&root, "lint", manifest, files), Scope::User, None, &Approvals::default()).state {
+                PluginState::Invalid(r) => r,
+                other => panic!("{other:?}"),
+            };
+        assert!(reason(manifest(2, serde_json::json!([]), hooks.clone()), &handler).contains("schema 3"));
+        assert!(reason(manifest(2, serde_json::json!(["notify"]), serde_json::json!([])), &handler).contains("schema 3"));
+        assert!(reason(manifest(3, serde_json::json!(["network"]), hooks.clone()), &handler).contains("not one of"));
+        assert!(reason(manifest(3, serde_json::json!(["notify", "notify"]), hooks.clone()), &handler).contains("twice"));
+        assert!(reason(manifest(3, serde_json::json!(["notify"]), serde_json::json!([])), &handler).contains("declares none"));
+        let unknown = serde_json::json!([{ "on": "file_saved", "script": "turn.js" }]);
+        assert!(reason(manifest(3, serde_json::json!([]), unknown), &handler).contains("plugin.json"));
+        let missing = serde_json::json!([{ "on": "turn_end", "script": "gone.js" }]);
+        assert!(reason(manifest(3, serde_json::json!([]), missing), &handler).contains("turn_end"));
+        let not_js = serde_json::json!([{ "on": "turn_end", "script": "turn.sh" }]);
+        assert!(reason(manifest(3, serde_json::json!([]), not_js), &[("turn.sh", "echo")]).contains(".js"));
     }
 
     #[test]

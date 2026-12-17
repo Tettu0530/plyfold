@@ -4,5 +4,9 @@ Copy a folder into Plyfold's plugin folder (Settings → Plugins → Open folder
 `.plyfold/plugins/`, then press Reload. See [docs/plugins.md](../../docs/plugins.md) for the format.
 
 - `release-notes`: a `/release-notes [tag]` slash command.
+- `cargo-test-report`: reads `cargo test` output into counts and failures in Compare.
+- `lint-after-turn`: after a turn that changed files, runs the repository's lint check and sends any problems to
+  the agent (a hook).
+
 Official plugins, such as the OpenKodo provider, are released as packages from
 [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins).

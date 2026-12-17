@@ -53,7 +53,8 @@ over a repository plugin, and the repository one is shown as shadowed.
 
 - `schema`: integer. Plyfold refuses a plugin whose schema is newer than it understands and says why.
 - `id`: lowercase letters, digits and hyphens. Unique within a scope.
-- `permissions`: must be empty in schema 1. A non-empty list is rejected, not ignored.
+- `permissions`: empty before schema 3. From schema 3, what the plugin's hooks may do (see Hooks). An unknown or
+  undeclared kind is rejected, not ignored.
 - `commands[].name`: same character set as `id`. Must not collide with a command the agent offers; on a collision
   the agent's command wins and the plugin's is listed as shadowed.
 - `commands[].prompt`: path relative to the plugin folder, inside it (no `..`, no absolute paths, no symlinks
@@ -165,6 +166,74 @@ command and kept with the comparison's evidence. Declared under `reports` (schem
 
 [examples/plugins/cargo-test-report](../examples/plugins/cargo-test-report) reads `cargo test` output.
 
+## Hooks
+
+A hook is a handler Plyfold runs when something happens to a session (schema 3). The plugin declares its hooks and
+the permissions they use:
+
+```json
+{
+  "schema": 3,
+  "id": "lint-after-turn",
+  "name": "Lint after a turn",
+  "permissions": ["git:read", "checks:run", "session:prompt"],
+  "hooks": [{ "on": "turn_end", "script": "turn-end.js" }]
+}
+```
+
+- `on`: `turn_end` (a turn ended without an error), `before_merge` (the session's branch is about to be merged),
+  `session_created`, `compare_end` (a comparison ended: a run was taken and merged; the hook runs on that run's
+  session).
+- `script`: a `.js` file in the plugin folder, at most 64 KB, that declares `function handle(event)` (it may be
+  `async`).
+- The handler runs in QuickJS in a runtime of its own, like a transform: no network, files, timers or keys. It may
+  compute for 2 seconds at a time with 32 MB of memory, and run for 15 minutes in all, waiting included.
+- The hooks of a session's plugins run one after another: the user's plugins, and the repository's once approved.
+  Settings → Plugins lists each plugin's hooks and permissions in plain words, and can turn a plugin's hooks off.
+  Installing a package shows them before anything is added.
+- A hook that throws or runs past a limit is reported in the session as a warning and stops nothing.
+
+### The event
+
+```json
+{
+  "on": "turn_end",
+  "session": { "id": "s1a2…", "title": "Fix the parser", "profile": "claude", "agent": "claude",
+               "branch": "plyfold/s1a2…", "repo": "plyfold" },
+  "stop_reason": "end_turn"
+}
+```
+
+No paths are passed: `repo` is the repository folder's name. Each event adds its own facts:
+
+| `on` | Adds |
+| --- | --- |
+| `turn_end` | `stop_reason` |
+| `before_merge` | `target`: the branch checked out in the repository, which the merge goes into |
+| `session_created` | nothing |
+| `compare_end` | `comparison`: `{ title, taken, runs: [{ session, profile, branch, files, added, removed, checks: [{ command, status }] }] }` |
+
+### What a hook can do
+
+Each call needs a permission; a call the plugin has not declared throws, and never reaches Plyfold.
+
+| Permission | Calls |
+| --- | --- |
+| `git:read` | `plyfold.git.changedFiles()` → `[{ path, added, removed, untracked, binary }]`; `plyfold.git.diffStat()` → `{ files, added, removed }` (the session's changes since its base) |
+| `checks:run` | `plyfold.checks.commands()` → the repository's checks (Settings → Repositories); `plyfold.checks.run(command)` → `{ command, status, exit_code, output, truncated, duration_ms }` for one of them, run in the session's folder |
+| `session:prompt` | `plyfold.session.prompt(text)` sends a message to the session |
+| `notify` | `plyfold.notify(title, body)` posts a system notification about the session |
+
+- `checks.run` runs only a command listed in the repository's checks, so a plugin cannot run a command the person
+  has not set up. At most two run at once across all hooks; each is stopped after 10 minutes, and `output` is the
+  last 32 KB of what it printed.
+- A turn started by `session.prompt` from a hook runs no `turn_end` hooks when it ends, so a hook cannot loop.
+- `before_merge` may return `{ block: "reason" }`: Plyfold refuses the merge and shows the plugin's name and the
+  reason. The other hooks' return values are not read.
+
+[examples/plugins/lint-after-turn](../examples/plugins/lint-after-turn) runs the repository's lint check after a turn
+that changed files and sends any problems to the agent.
+
 ### Using a provider
 
 - New profile → choose "Custom provider", then pick the provider (with its icon) instead of "Manual". Picking it
@@ -226,7 +295,10 @@ reads a file.
   trust hash, and exposes `list_plugins` and `expand_command`. Validation lives here so the frontend never reads
   plugin files itself. Provider requests (models and usage) are made here too, with the system `curl`, the key passed
   on stdin.
-- Tauri: commands `list_plugins`, `reload_plugins`, `approve_plugin`, `expand_plugin_command`.
+- Hooks: `plyfold-workflow` runs a handler (`run_hook`) and gates its calls by the declared permissions;
+  `plyfold-core`'s `hooks` module finds a session's hooks, builds the event and answers the calls.
+- Tauri: commands `list_plugins`, `reload_plugins`, `approve_plugin`, `set_plugin_hooks`, `expand_plugin_command`.
+  Merging goes through `merge_checked`, which asks the `before_merge` hooks first.
 - Frontend: `Slash.tsx` merges plugin commands into the list it already filters; the send path in `Composer.tsx`
   calls `expand_plugin_command` when the leading command is a plugin command.
 - Settings: a Plugins section (list, reload, approve, open folder).
@@ -247,10 +319,9 @@ earlier ones working and is gated by the manifest `schema`.
    - verification reports (JUnit XML, pytest, Jest, cargo test, ESLint JSON) read into the per-candidate results;
    - prices for models Plyfold does not know, so their cost can be shown;
    - an ordering for comparison candidates (for example: all checks pass, then the smallest change).
-3. **Hooks (0.23).** Handlers for turn end, before merge, session creation and comparison end, with declared
-   permissions that are shown on install and kept to a few readable kinds: `git:read`, `checks:run`,
-   `session:prompt`, `notify`. Examples: lint after a turn that changed files and send the result to the agent;
-   refuse a merge whose checks have not passed.
+3. **Hooks (schema 3, done).** Handlers for turn end, before merge, session creation and comparison end, with
+   declared permissions that are shown on install and kept to a few readable kinds: `git:read`, `checks:run`,
+   `session:prompt`, `notify`. See Hooks.
 4. **Integrations.** Network access per host (`network:api.linear.app`): start a session or a comparison from an
    issue, show a branch's CI status, post completion or permission waits to a chat service, open a PR from a
    template.

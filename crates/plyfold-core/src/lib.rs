@@ -27,6 +27,7 @@ pub mod attach;
 pub mod check;
 pub mod compare_summary;
 pub mod delegate;
+pub mod hooks;
 pub use artifact_workspaces::{Migrated, migrate_legacy_artifact_workspaces};
 pub use attach::Attachment;
 pub use elicitation::{FormAnswer, FormOutcome};
@@ -542,6 +543,13 @@ pub enum EngineEvent {
     Workflow {
         workflow: plyfold_store::WorkflowRecord,
     },
+    /// A plugin hook asked for a notification about the session
+    PluginNotify {
+        session_id: String,
+        plugin: String,
+        title: String,
+        body: String,
+    },
     /// Conversation / side-chat approval mode changed (Auto vs Ask)
     ApprovalMode {
         session_id: String,
@@ -774,6 +782,8 @@ struct Inner {
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
     /// Sessions a running workflow started: what they may do, and the workflow. Plyfold answers their tool requests
     workflow_access: Mutex<HashMap<String, (plyfold_store::Access, String)>>,
+    /// Sessions whose running turn a plugin hook started: its end runs no turn_end hooks
+    hook_prompts: Mutex<HashSet<String>>,
 }
 
 struct StartingTurn {
@@ -973,6 +983,7 @@ impl Engine {
                 workflows: Mutex::new(HashMap::new()),
                 tool_tallies: Mutex::new(HashMap::new()),
                 workflow_access: Mutex::new(HashMap::new()),
+                hook_prompts: Mutex::new(HashSet::new()),
             }),
         })
     }
@@ -1287,6 +1298,7 @@ impl Engine {
         }
         self.apply_default_reviewer(&rec.id).await;
         self.launch(&rec.id, &req.profile, &cwd, Resume::New).await?;
+        self.spawn_hooks(&rec.id, plugins::HookEvent::SessionCreated, Value::Null);
         Ok(inner.store.get_session(&rec.id)?)
     }
 
@@ -2615,6 +2627,8 @@ impl Engine {
                 Err(e) => e.to_string(),
             };
             let limited = hit_limit(&limit_text, r.is_ok());
+            let turn_ok = r.is_ok();
+            let turn_stop = r.as_ref().ok().and_then(|t| serde_json::to_value(t.response.stop_reason).ok()).unwrap_or(Value::Null);
             let ended = r
                 .as_ref()
                 .is_ok_and(|t| serde_json::to_value(t.response.stop_reason).ok().and_then(|v| v.as_str().map(str::to_string)).as_deref() == Some("end_turn"));
@@ -2647,6 +2661,10 @@ impl Engine {
             }
             inner.set_status(&id, SessionStatus::Idle);
             let engine = Engine { inner };
+            // A turn a hook started ends without hooks, so a hook that prompts on every turn cannot loop
+            if !engine.took_hook_prompt(&id) && turn_ok && !limited {
+                engine.spawn_hooks(&id, plugins::HookEvent::TurnEnd, serde_json::json!({ "stop_reason": turn_stop }));
+            }
             if limited {
                 if !engine.continue_with_fallback(&id, &text, &attachments, tried).await {
                     engine.schedule_resume(&id, &text, &attachments, &limit_text);

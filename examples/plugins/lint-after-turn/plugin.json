@@ -1,0 +1,9 @@
+{
+  "schema": 3,
+  "id": "lint-after-turn",
+  "name": "Lint after a turn",
+  "version": "0.1.0",
+  "description": "After a turn that changed files, run the repository's lint check and send any problems to the agent",
+  "permissions": ["git:read", "checks:run", "session:prompt"],
+  "hooks": [{ "on": "turn_end", "script": "turn-end.js" }]
+}

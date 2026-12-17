@@ -138,6 +138,7 @@ export const api = {
   profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),
   listPlugins: (repos: string[]) => invoke<PluginInfo[]>("list_plugins", { repos }),
   approvePlugin: (repo: string, id: string, hash: string) => invoke<void>("approve_plugin", { repo, id, hash }),
+  setPluginHooks: (dir: string, enabled: boolean) => invoke<void>("set_plugin_hooks", { dir, enabled }),
   pluginCommands: (id: string) => invoke<(SlashCommand & { plugin: string })[]>("plugin_commands", { id }),
   expandPluginCommand: (id: string, name: string, args: string) => invoke<string>("expand_plugin_command", { id, name, args }),
   openPluginsFolder: () => invoke<void>("open_plugins_folder"),

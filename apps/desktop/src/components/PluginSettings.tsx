@@ -5,12 +5,14 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CircleX, FolderOpen, PackagePlus, Puzzle, RefreshCw, Shield } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import type { PluginInfo } from "@/lib/types";
 import { openPackages } from "@/state/pluginPackage";
 import { usePluginsVersion } from "@/state/plugins";
 import { listedRecords, useStore } from "@/state/store";
+import { PluginHooksSummary } from "./PluginHooks";
 
 export function PluginSettings() {
   const t = useT();
@@ -43,6 +45,14 @@ export function PluginSettings() {
   // Bumping makes this list and open composers read the plugins again
   const reload = async () => {
     bump();
+  };
+  const setHooks = async (p: PluginInfo, enabled: boolean) => {
+    try {
+      await api.setPluginHooks(p.dir, enabled);
+      await reload();
+    } catch (e) {
+      setError(String(e));
+    }
   };
   const approve = async (p: PluginInfo) => {
     if (!p.repo) return;
@@ -87,7 +97,7 @@ export function PluginSettings() {
       {plugins && plugins.length > 0 && (
         <ul className="flex flex-col divide-y divide-border rounded-[10px] border border-border">
           {plugins.map((p) => (
-            <PluginRow key={`${p.scope}:${p.repo ?? ""}:${p.dir}`} plugin={p} onApprove={() => void approve(p)} />
+            <PluginRow key={`${p.scope}:${p.repo ?? ""}:${p.dir}`} plugin={p} onApprove={() => void approve(p)} onHooks={(on) => void setHooks(p, on)} />
           ))}
         </ul>
       )}
@@ -96,8 +106,9 @@ export function PluginSettings() {
   );
 }
 
-function PluginRow({ plugin: p, onApprove }: { plugin: PluginInfo; onApprove: () => void }) {
+function PluginRow({ plugin: p, onApprove, onHooks }: { plugin: PluginInfo; onApprove: () => void; onHooks: (on: boolean) => void }) {
   const t = useT();
+  const hasHooks = (p.hooks ?? []).length > 0 && p.state.kind !== "invalid";
   const where = p.scope === "user" ? t("settings.pluginUser") : (p.repo?.split(/[\\/]/).pop() ?? "");
   return (
     <li className="flex flex-col gap-1.5 px-3 py-2.5">
@@ -134,6 +145,17 @@ function PluginRow({ plugin: p, onApprove }: { plugin: PluginInfo; onApprove: ()
             ))}
           </div>
         )
+      )}
+      {hasHooks && (
+        <div className="flex items-start gap-3 pl-6 text-xs">
+          <div className="min-w-0 flex-1">
+            <PluginHooksSummary plugin={p} />
+          </div>
+          <label className="flex shrink-0 items-center gap-2 text-muted-foreground">
+            {t("settings.pluginHooksOn")}
+            <Switch checked={p.hooks_enabled} onCheckedChange={onHooks} aria-label={t("settings.pluginHooksOn")} />
+          </label>
+        </div>
       )}
     </li>
   );

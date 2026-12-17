@@ -1682,6 +1682,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           });
           return;
         }
+        if (e.type === "plugin_notify") {
+          notify({ title: e.title, body: e.body, session: e.session_id });
+          return;
+        }
         if (e.type === "workflow") {
           const before = get().workflows[e.workflow.id];
           const { notify_permission, notify_workflow } = get().settings;
