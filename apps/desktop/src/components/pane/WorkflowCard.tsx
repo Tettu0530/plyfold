@@ -29,7 +29,7 @@ import type { ToolCall } from "@/state/transcript";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCall";
 import { useNow } from "./useNow";
-import { AccessPicker, AuditList, GovernanceLimits, StateList } from "./WorkflowGovernance";
+import { AccessPicker, AuditList, CommandList, GovernanceLimits, StateList } from "./WorkflowGovernance";
 
 /** Plyfold's run_workflow tool, however the agent names its MCP tools */
 export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
@@ -416,6 +416,7 @@ export function WorkflowCard({
           <p className="m-0 text-muted-foreground">{t("subagent.wfAsk")}</p>
           <span className="font-mono text-muted-foreground tabular">{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
           <GovernanceLimits workflow={workflow} />
+          <CommandList workflow={workflow} />
           <AccessPicker value={access ?? workflow.governance.access} onChange={setAccess} />
           <div className="flex items-center gap-2">
             <button

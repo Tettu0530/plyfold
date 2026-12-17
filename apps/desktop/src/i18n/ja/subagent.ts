@@ -106,4 +106,6 @@ export const subagent = {
   wfAuditAnswered: "回答",
   wfAuditState: "値を更新",
   wfState: "共有の値",
+  wfCommands: "実行できるコマンド",
+  wfAuditCommand: "コマンドを実行",
 } satisfies Record<string, string>;

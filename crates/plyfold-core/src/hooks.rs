@@ -25,7 +25,7 @@ const KEEP_OUTPUT: usize = 32 * 1024;
 /// A hook's prompt to its session
 const MAX_PROMPT: usize = 32 * 1024;
 
-fn check_slots() -> &'static tokio::sync::Semaphore {
+pub(crate) fn check_slots() -> &'static tokio::sync::Semaphore {
     static SLOTS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
     SLOTS.get_or_init(|| tokio::sync::Semaphore::new(HOOK_CHECKS))
 }
@@ -217,7 +217,7 @@ impl Engine {
 }
 
 /// Run `command` in a shell in `dir`, with a time limit, and describe how it went
-async fn run_check(dir: &PathBuf, command: &str) -> Value {
+pub(crate) async fn run_check(dir: &PathBuf, command: &str) -> Value {
     let started = Instant::now();
     let mut cmd = if cfg!(windows) {
         let mut c = tokio::process::Command::new("cmd");

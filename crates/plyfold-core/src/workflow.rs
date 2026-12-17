@@ -77,6 +77,9 @@ pub struct WorkflowRequest {
     /// Tokens its sessions may use in all
     #[serde(default)]
     pub budget_tokens: Option<u64>,
+    /// Commands `plyfold.run` may run (tests, builds), shown to the person before they allow the workflow
+    #[serde(default)]
+    pub commands: Option<Vec<String>>,
 }
 
 /// What `plyfold.agent` takes
@@ -188,6 +191,19 @@ impl Engine {
         for profile in &profiles {
             self.workflow_profile_exists(profile)?;
         }
+        let mut commands: Vec<String> = Vec::new();
+        for command in req.commands.clone().unwrap_or_default() {
+            let command = command.trim().to_string();
+            if command.is_empty() || command.len() > MAX_COMMAND || command.contains('\n') {
+                return Err(refused(&format!("Each command is one line of 1 to {MAX_COMMAND} bytes.")));
+            }
+            if !commands.contains(&command) {
+                commands.push(command);
+            }
+        }
+        if commands.len() > MAX_COMMANDS {
+            return Err(refused(&format!("commands lists at most {MAX_COMMANDS} commands.")));
+        }
         if let Some(default) = &req.profile
             && !profiles.is_empty()
             && !profiles.contains(default)
@@ -219,6 +235,7 @@ impl Engine {
                 profiles,
                 max_sessions: req.max_sessions.unwrap_or(MAX_SESSIONS as u32).clamp(1, MAX_SESSIONS as u32),
                 budget_tokens: req.budget_tokens.filter(|b| *b > 0),
+                commands,
             },
             audit: Vec::new(),
             tokens: 0,
@@ -292,7 +309,8 @@ impl Engine {
         let g = &record.governance;
         let budget = g.budget_tokens.map(|b| format!(", budget {b} tokens")).unwrap_or_default();
         let profiles = if g.profiles.is_empty() { String::new() } else { format!(", profiles {}", g.profiles.join(" ")) };
-        let text = format!("access {}, at most {} sessions{budget}{profiles}", g.access.as_str(), g.max_sessions);
+        let commands = if g.commands.is_empty() { String::new() } else { format!(", commands {}", g.commands.join("; ")) };
+        let text = format!("access {}, at most {} sessions{budget}{profiles}{commands}", g.access.as_str(), g.max_sessions);
         push_audit(&mut record, "allowed", None, text);
         let running = Arc::new(Running {
             stop: StopHandle::default(),
@@ -427,6 +445,48 @@ impl Engine {
             }
             _ => Err("The op is get or set.".into()),
         }
+    }
+
+    /// `plyfold.run`: one of the declared commands, in the folder of a session the workflow started (or, without one,
+    /// the asking session's), sharing the place checks wait for
+    async fn workflow_run(&self, running: &Arc<Running>, request: Value) -> Result<Value, String> {
+        let command = request["command"].as_str().unwrap_or_default().trim().to_string();
+        let (declared, parent, own) = {
+            let w = running.record.lock().unwrap();
+            (w.governance.commands.clone(), w.session_id.clone(), w.agents.iter().map(|a| a.session.clone()).collect::<Vec<_>>())
+        };
+        if !declared.contains(&command) {
+            let list = if declared.is_empty() { "none were declared".to_string() } else { declared.join(", ") };
+            return Err(format!("\"{command}\" is not one of the workflow's commands ({list}). Declare it in run_workflow's commands."));
+        }
+        let session = match request["session"].as_str() {
+            Some(s) if own.iter().any(|o| o == s) => {
+                if self
+                    .store()
+                    .get_session(s)
+                    .is_ok_and(|r| matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission))
+                {
+                    return Err("That session is still working; run the command after its turn ends.".into());
+                }
+                s.to_string()
+            }
+            Some(_) => return Err("plyfold.run takes a session this workflow started.".into()),
+            None => parent,
+        };
+        let (_, dir) = self.git_workspace(&session).map_err(|e| e.to_string())?;
+        let slot = tokio::select! {
+            slot = crate::hooks::check_slots().acquire() => slot.map_err(|e| e.to_string())?,
+            () = running.stop.wait() => return Err("The workflow was stopped.".into()),
+        };
+        let result = tokio::select! {
+            result = crate::hooks::run_check(&dir, &command) => result,
+            () = running.stop.wait() => return Err("The workflow was stopped.".into()),
+        };
+        drop(slot);
+        let status = result["status"].as_str().unwrap_or_default().to_string();
+        let by = (session != running.record.lock().unwrap().session_id).then_some(session.as_str());
+        self.change_workflow_soon(running, |w| push_audit(w, "command", by, format!("{command}: {status}")));
+        Ok(result)
     }
 
     /// The running workflow a session belongs to, if it was started by one
@@ -940,6 +1000,12 @@ impl Host for EngineHost {
         Box::pin(async move { task.await.map_err(|e| e.to_string())? })
     }
 
+    fn run(&self, request: Value) -> Answer {
+        let (engine, running) = (self.engine.clone(), self.running.clone());
+        let task = self.handle.spawn(async move { engine.workflow_run(&running, request).await });
+        Box::pin(async move { task.await.map_err(|e| e.to_string())? })
+    }
+
     fn state(&self, request: Value) -> Answer {
         let _runtime = self.handle.enter();
         let answer = self.engine.workflow_state(&self.running, &request, None);
@@ -952,6 +1018,10 @@ impl Host for EngineHost {
         self.engine.workflow_progress(&self.running, progress);
     }
 }
+
+/// Commands a workflow may declare, and how long each may be
+const MAX_COMMANDS: usize = 10;
+const MAX_COMMAND: usize = 500;
 
 /// How much the shared state may hold
 const MAX_STATE_KEYS: usize = 100;

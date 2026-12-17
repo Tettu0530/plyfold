@@ -33,6 +33,8 @@ pub trait Host: Send + Sync + 'static {
     fn ask(&self, question: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
     /// `plyfold.state`: `{ op: "get", key? }` or `{ op: "set", key, value }` on the values the workflow shares
     fn state(&self, request: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
+    /// `plyfold.run`: `{ command, session? }`, one of the commands the workflow declared
+    fn run(&self, request: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
     /// `plyfold.phase` and `plyfold.log`
     fn progress(&self, progress: Progress);
 }
@@ -128,6 +130,13 @@ const plyfold = Object.freeze({
       return answer;
     },
   }),
+  run: async (command, options) => {
+    const request = { command: String(command) };
+    if (options && options.session !== undefined) request.session = String(options.session);
+    const answer = JSON.parse(await __plyfold_run(JSON.stringify(request)));
+    if (answer && typeof answer.__error === "string") throw new Error(answer.__error);
+    return answer;
+  },
   phase: (text) => { __plyfold_progress("phase", String(text)); },
   log: (...parts) => { __plyfold_progress("log", parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ")); },
 });
@@ -235,6 +244,19 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
                             let host = state_host.clone();
                             async move {
                                 Ok::<String, rquickjs::Error>(answer(serde_json::from_str(&request).map_err(|e| e.to_string()), |r| host.state(r)).await)
+                            }
+                        }),
+                    )?,
+                )?;
+                let run_host = host.clone();
+                globals.set(
+                    "__plyfold_run",
+                    Function::new(
+                        ctx.clone(),
+                        Async(move |request: String| {
+                            let host = run_host.clone();
+                            async move {
+                                Ok::<String, rquickjs::Error>(answer(serde_json::from_str(&request).map_err(|e| e.to_string()), |r| host.run(r)).await)
                             }
                         }),
                     )?,
@@ -353,6 +375,14 @@ mod tests {
                 }
             })
         }
+        fn run(&self, request: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
+            Box::pin(async move {
+                match request["command"].as_str() {
+                    Some("npm test") => Ok(json!({ "command": "npm test", "status": "passed", "session": request["session"] })),
+                    _ => Err("not declared".into()),
+                }
+            })
+        }
         fn progress(&self, progress: Progress) {
             self.0.progress.lock().unwrap().push(progress);
         }
@@ -403,6 +433,19 @@ mod tests {
         "#;
         let outcome = run(script, json!({}), host, Limits::default(), StopHandle::default()).await;
         assert_eq!(outcome, Outcome::Done(json!({ "one": ["a.rs"], "missing": null, "all": { "claimed": ["a.rs"], "count": 2 } })));
+    }
+
+    #[tokio::test]
+    async fn run_passes_the_command_and_throws_when_refused() {
+        let (_, host) = host();
+        let script = r#"
+            const ok = await plyfold.run("npm test", { session: "s1" });
+            let bad = "";
+            try { await plyfold.run("rm -rf /"); } catch (e) { bad = String(e); }
+            return { ok, bad };
+        "#;
+        let outcome = run(script, json!({}), host, Limits::default(), StopHandle::default()).await;
+        assert_eq!(outcome, Outcome::Done(json!({ "ok": { "command": "npm test", "status": "passed", "session": "s1" }, "bad": "Error: not declared" })));
     }
 
     #[tokio::test]
