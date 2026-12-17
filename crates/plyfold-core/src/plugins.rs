@@ -14,7 +14,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The manifest schema this Plyfold understands
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 /// Files a plugin folder may hold, and their total size, so hashing and reading stay cheap
 const MAX_FILES: usize = 200;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -64,6 +64,45 @@ pub struct PluginInfo {
     pub hash: String,
     pub commands: Vec<PluginCommand>,
     pub providers: Vec<Provider>,
+    pub reports: Vec<ReportSpec>,
+}
+
+/// A verification report a plugin reads (schema 2): after a check whose command matches, its transform turns the
+/// output and the named files into counts and failures
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportSpec {
+    pub id: String,
+    pub name: String,
+    /// Commands it reads, as typed or as their start ("cargo test" also matches "cargo test -p core")
+    pub commands: Vec<String>,
+    /// Files in the session's folder to pass along (a JUnit XML file, a JSON report), relative paths
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Path of the transform in the plugin folder
+    pub transform: String,
+}
+
+/// What a report transform found, kept with the check result
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckReport {
+    /// The plugin's name for the report ("cargo test")
+    pub name: String,
+    pub passed: u32,
+    pub failed: u32,
+    pub skipped: u32,
+    pub failures: Vec<ReportFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportFailure {
+    pub name: String,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
 }
 
 /// A model provider a plugin declares
@@ -100,15 +139,20 @@ pub struct KeyHint {
 #[serde(deny_unknown_fields)]
 pub struct ModelsSpec {
     pub url: String,
-    /// JSON Pointer to the array of models
-    pub list: String,
+    /// JSON Pointer to the array of models (with `id`, unless a transform reads the response)
+    #[serde(default)]
+    pub list: Option<String>,
     /// JSON Pointer to a model's id, inside one entry
-    pub id: String,
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
     /// JSON Pointer to the array of effort levels a model accepts
     #[serde(default)]
     pub efforts: Option<String>,
+    /// Path of a transform (schema 2) that turns the response into `[{ id, name?, efforts? }]`, instead of pointers
+    #[serde(default)]
+    pub transform: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,7 +161,12 @@ pub struct UsageSpec {
     pub url: String,
     #[serde(default)]
     pub plan: Option<String>,
+    #[serde(default)]
     pub windows: Vec<UsageWindowSpec>,
+    /// Path of a transform (schema 2) that turns the response into
+    /// `{ plan?, windows: [{ minutes?, name?, used_percent, resets_at? }] }`, instead of pointers
+    #[serde(default)]
+    pub transform: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -147,6 +196,8 @@ struct Manifest {
     commands: Vec<CommandSpec>,
     #[serde(default)]
     providers: Vec<Provider>,
+    #[serde(default)]
+    reports: Vec<ReportSpec>,
 }
 
 #[derive(Deserialize)]
@@ -376,6 +427,7 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
         hash: String::new(),
         commands: Vec::new(),
         providers: Vec::new(),
+        reports: Vec::new(),
     };
     match read(dir, &folder) {
         Ok((manifest, hash)) => {
@@ -386,6 +438,7 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
             info.hash = hash;
             info.commands = manifest.commands.into_iter().map(|c| PluginCommand { name: c.name, description: c.description, hint: c.hint }).collect();
             info.providers = manifest.providers;
+            info.reports = manifest.reports;
             if let (Scope::Repo, Some(repo)) = (scope, repo)
                 && !approvals.allows(repo, &info.id, &info.hash)
             {
@@ -412,8 +465,18 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
         return Err(format!("schema {schema} needs a newer Plyfold (this one reads {SCHEMA})"));
     }
     let m: Manifest = serde_json::from_value(raw).map_err(|e| format!("plugin.json: {e}"))?;
-    if m.schema != SCHEMA {
-        return Err(format!("schema {} is not supported", m.schema));
+    if m.schema == 0 {
+        return Err("schema 0 is not supported".into());
+    }
+    // Transforms came with schema 2: a schema 1 plugin that names one is a mistake, not something to ignore
+    let transforms = m
+        .providers
+        .iter()
+        .flat_map(|p| [p.models.as_ref().and_then(|x| x.transform.as_ref()), p.usage.as_ref().and_then(|x| x.transform.as_ref())])
+        .flatten()
+        .count();
+    if m.schema < 2 && (transforms > 0 || !m.reports.is_empty()) {
+        return Err("transforms and reports need schema 2".into());
     }
     if !valid_name(&m.id) {
         return Err(format!("id \"{}\": use lowercase letters, digits and hyphens", m.id));
@@ -443,6 +506,13 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
         check_provider(dir, p).map_err(|e| format!("provider \"{}\": {e}", p.id))?;
         if !provider_ids.insert(p.id.clone()) {
             return Err(format!("provider \"{}\" is declared twice", p.id));
+        }
+    }
+    let mut report_ids = BTreeSet::new();
+    for rep in &m.reports {
+        check_report(dir, rep).map_err(|e| format!("report \"{}\": {e}", rep.id))?;
+        if !report_ids.insert(rep.id.clone()) {
+            return Err(format!("report \"{}\" is declared twice", rep.id));
         }
     }
     let hash = folder_hash(dir)?;
@@ -476,13 +546,23 @@ fn check_provider(dir: &Path, p: &Provider) -> Result<(), String> {
     }
     if let Some(m) = &p.models {
         check_url(&m.url)?;
-        for ptr in [Some(&m.list), Some(&m.id), m.name.as_ref(), m.efforts.as_ref()].into_iter().flatten() {
+        match &m.transform {
+            Some(t) => check_transform(dir, t).map_err(|e| format!("models.transform: {e}"))?,
+            None if m.list.is_none() || m.id.is_none() => return Err("models needs list and id, or a transform".into()),
+            None => {}
+        }
+        for ptr in [m.list.as_ref(), m.id.as_ref(), m.name.as_ref(), m.efforts.as_ref()].into_iter().flatten() {
             check_pointer(ptr)?;
         }
     }
     if let Some(u) = &p.usage {
         check_url(&u.url)?;
-        if u.windows.is_empty() || u.windows.len() > 8 {
+        match &u.transform {
+            Some(t) => check_transform(dir, t).map_err(|e| format!("usage.transform: {e}"))?,
+            None if u.windows.is_empty() => return Err("usage needs 1 to 8 windows, or a transform".into()),
+            None => {}
+        }
+        if u.windows.len() > 8 {
             return Err("usage.windows needs 1 to 8 windows".into());
         }
         for ptr in u.plan.iter().chain(u.windows.iter().flat_map(|w| std::iter::once(&w.used_percent).chain(w.resets_at.iter()))) {
@@ -490,6 +570,107 @@ fn check_provider(dir: &Path, p: &Provider) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn check_report(dir: &Path, rep: &ReportSpec) -> Result<(), String> {
+    if !valid_name(&rep.id) {
+        return Err("id: use lowercase letters, digits and hyphens".into());
+    }
+    if rep.name.trim().is_empty() || rep.name.chars().count() > 80 {
+        return Err("name must be 1 to 80 characters".into());
+    }
+    if rep.commands.is_empty() || rep.commands.len() > 8 || rep.commands.iter().any(|c| c.trim().is_empty() || c.len() > 200) {
+        return Err("commands needs 1 to 8 commands of at most 200 characters".into());
+    }
+    if rep.files.len() > 8 {
+        return Err("files lists at most 8 files".into());
+    }
+    for f in &rep.files {
+        if f.is_empty() || Path::new(f).components().any(|c| !matches!(c, Component::Normal(_))) {
+            return Err(format!("{f}: use a relative path inside the session's folder"));
+        }
+    }
+    check_transform(dir, &rep.transform).map_err(|e| format!("transform: {e}"))
+}
+
+/// Whether a report reads this command: the same command, or the command followed by more arguments
+fn reads_command(rep: &ReportSpec, command: &str) -> bool {
+    let command = command.trim();
+    rep.commands.iter().any(|c| {
+        let c = c.trim();
+        command == c || command.strip_prefix(c).is_some_and(|rest| rest.starts_with(char::is_whitespace))
+    })
+}
+
+/// The first loaded plugin report that reads `command`, with the plugin's folder
+pub fn report_for(plugins: &[PluginInfo], command: &str) -> Option<(PathBuf, ReportSpec)> {
+    plugins
+        .iter()
+        .filter(|p| p.state == PluginState::Loaded)
+        .find_map(|p| p.reports.iter().find(|r| reads_command(r, command)).map(|r| (PathBuf::from(&p.dir), r.clone())))
+}
+
+/// Largest file passed to a report transform
+const MAX_REPORT_FILE: u64 = 1024 * 1024;
+
+/// A report's files in the session folder: each as text, or null when missing, too large or outside the folder
+pub fn report_files(root: &Path, files: &[String]) -> serde_json::Map<String, Value> {
+    let root = root.canonicalize().ok();
+    files
+        .iter()
+        .map(|rel| {
+            let text = root.as_ref().and_then(|root| {
+                let full = root.join(rel).canonicalize().ok()?;
+                let meta = std::fs::metadata(&full).ok()?;
+                (full.starts_with(root) && meta.is_file() && meta.len() <= MAX_REPORT_FILE).then(|| std::fs::read_to_string(&full).ok()).flatten()
+            });
+            (rel.clone(), text.map(Value::String).unwrap_or(Value::Null))
+        })
+        .collect()
+}
+
+/// What a report transform returned: `{ passed, failed, skipped?, failures?: [{ name, message?, file?, line? }] }`
+pub fn report_from_transform(name: &str, v: &Value) -> Result<CheckReport, String> {
+    let count = |k: &str| v.get(k).and_then(Value::as_u64).map(|n| n.min(u64::from(u32::MAX)) as u32);
+    let (Some(passed), Some(failed)) = (count("passed"), count("failed")) else {
+        return Err("the report transform must return { passed, failed }".into());
+    };
+    let text = |x: Option<&Value>, max: usize| x.and_then(Value::as_str).map(|s| s.chars().take(max).collect::<String>());
+    let failures = v
+        .get("failures")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|f| {
+                    Some(ReportFailure {
+                        name: text(f.get("name"), 300).filter(|n| !n.trim().is_empty())?,
+                        message: text(f.get("message"), 2000),
+                        file: text(f.get("file"), 300),
+                        line: f.get("line").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()),
+                    })
+                })
+                .take(200)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(CheckReport { name: name.chars().take(80).collect(), passed, failed, skipped: count("skipped").unwrap_or(0), failures })
+}
+
+/// A transform is a `.js` file inside the folder
+fn check_transform(dir: &Path, rel: &str) -> Result<(), String> {
+    if !rel.ends_with(".js") {
+        return Err(format!("{rel} is not a .js file"));
+    }
+    read_inside(dir, rel, plyfold_workflow::MAX_TRANSFORM as u64).map(|_| ())
+}
+
+/// Run a plugin's transform on `input`, off the async threads
+pub async fn run_transform(dir: &Path, rel: &str, input: Value) -> Result<Value, String> {
+    let source = read_inside(dir, rel, plyfold_workflow::MAX_TRANSFORM as u64)?;
+    tokio::task::spawn_blocking(move || plyfold_workflow::transform(&source, &input, &plyfold_workflow::TransformLimits::default()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{rel}: {e}"))
 }
 
 fn check_url(url: &str) -> Result<(), String> {
@@ -683,10 +864,11 @@ pub async fn fetch_json(url: &str, key: &str) -> Result<Value, String> {
 
 /// The models in a provider's models response
 pub fn read_models(spec: &ModelsSpec, v: &Value) -> Vec<ProviderModel> {
-    let Some(list) = v.pointer(&spec.list).and_then(Value::as_array) else { return Vec::new() };
+    let (Some(list_ptr), Some(id_ptr)) = (&spec.list, &spec.id) else { return Vec::new() };
+    let Some(list) = v.pointer(list_ptr).and_then(Value::as_array) else { return Vec::new() };
     list.iter()
         .filter_map(|m| {
-            let id = m.pointer(&spec.id)?.as_str()?.to_string();
+            let id = m.pointer(id_ptr)?.as_str()?.to_string();
             let name = spec.name.as_deref().and_then(|p| m.pointer(p)).and_then(Value::as_str).map(str::to_string);
             let efforts = spec
                 .efforts
@@ -699,6 +881,45 @@ pub fn read_models(spec: &ModelsSpec, v: &Value) -> Vec<ProviderModel> {
         })
         .take(500)
         .collect()
+}
+
+/// The models a transform returned: `[{ id, name?, efforts? }]`; entries of another shape are skipped
+pub fn models_from_transform(v: &Value) -> Result<Vec<ProviderModel>, String> {
+    let list = v.as_array().ok_or("the models transform must return an array")?;
+    Ok(list
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("id")?.as_str()?.trim();
+            if id.is_empty() {
+                return None;
+            }
+            let name = m.get("name").and_then(Value::as_str).map(str::to_string);
+            let efforts =
+                m.get("efforts").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            Some(ProviderModel { id: id.chars().take(200).collect(), name, efforts })
+        })
+        .take(500)
+        .collect())
+}
+
+/// The usage a transform returned: `{ plan?, windows: [{ minutes?, name?, used_percent, resets_at? }] }`
+pub fn usage_from_transform(v: &Value) -> Result<crate::quota::QuotaReport, String> {
+    let windows = v.get("windows").and_then(Value::as_array).ok_or("the usage transform must return { windows: [...] }")?;
+    let windows: Vec<crate::quota::QuotaWindow> = windows
+        .iter()
+        .filter_map(|w| {
+            Some(crate::quota::QuotaWindow {
+                minutes: w.get("minutes").and_then(Value::as_u64),
+                used_percent: w.get("used_percent")?.as_f64().filter(|n| n.is_finite())?.clamp(0.0, 100.0),
+                resets_at: w.get("resets_at").and_then(epoch_ms),
+                name: w.get("name").and_then(Value::as_str).map(|s| s.chars().take(80).collect()),
+            })
+        })
+        .take(8)
+        .collect();
+    let plan = v.get("plan").and_then(Value::as_str).map(|s| s.chars().take(80).collect());
+    let status = if windows.is_empty() { crate::quota::QuotaStatus::Unavailable } else { crate::quota::QuotaStatus::Ready };
+    Ok(crate::quota::QuotaReport { status, plan, windows })
 }
 
 /// The windows in a provider's usage response
@@ -803,7 +1024,7 @@ mod tests {
                 PluginState::Invalid(r) => r,
                 other => panic!("{id}: {other:?}"),
             };
-        assert!(reason("newer", serde_json::json!({ "schema": 2, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
+        assert!(reason("newer", serde_json::json!({ "schema": 3, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
         assert!(reason("perm", serde_json::json!({ "schema": 1, "id": "perm", "name": "x", "permissions": ["net"] }), &[]).contains("permissions"));
         assert!(reason("other", serde_json::json!({ "schema": 1, "id": "mismatch", "name": "x" }), &[]).contains("folder name"));
         let escape = serde_json::json!({ "schema": 1, "id": "escape", "name": "x", "commands": [{ "name": "a", "prompt": "../secret.md" }] });
@@ -910,10 +1131,11 @@ mod tests {
     fn reads_models_and_usage_by_pointer() {
         let models = ModelsSpec {
             url: "https://x.test/v1/models".into(),
-            list: "/data".into(),
-            id: "/id".into(),
+            list: Some("/data".into()),
+            id: Some("/id".into()),
             name: None,
             efforts: Some("/reasoning_efforts".into()),
+            transform: None,
         };
         let v = serde_json::json!({ "data": [
             { "id": "deepseek-v4-pro-0813", "reasoning_efforts": ["none", "low", "high", "max"] },
@@ -932,6 +1154,7 @@ mod tests {
                 UsageWindowSpec { minutes: Some(10080), used_percent: "/w7".into(), resets_at: Some("/r7".into()), name: None },
                 UsageWindowSpec { minutes: None, used_percent: "/missing".into(), resets_at: None, name: None },
             ],
+            transform: None,
         };
         let v = serde_json::json!({ "plan": "Pro", "w5": 12.5, "r5": "2026-12-16T10:00:00Z", "w7": "140", "r7": 1_781_600_000 });
         let r = read_usage(&usage, &v);
@@ -942,5 +1165,83 @@ mod tests {
         // Clamped to 100, and seconds read as such
         assert_eq!((r.windows[1].used_percent, r.windows[1].resets_at), (100.0, Some(1_781_600_000_000)));
         assert_eq!(read_usage(&usage, &serde_json::json!({})).status, crate::quota::QuotaStatus::Unavailable);
+    }
+
+    #[tokio::test]
+    async fn reads_models_and_usage_through_a_transform() {
+        let root = tmp("transform");
+        let manifest = |schema: u32| {
+            serde_json::json!({
+                "schema": schema, "id": "spend", "name": "Spend",
+                "providers": [{
+                    "id": "spend", "name": "Spend", "endpoints": { "openai": "https://x.test/v1" },
+                    "models": { "url": "https://x.test/v1/models", "transform": "models.js" },
+                    "usage": { "url": "https://x.test/usage", "transform": "usage.js" }
+                }]
+            })
+        };
+        let files = [
+            ("models.js", "function transform(r) { return r.items.filter((m) => m.enabled).map((m) => ({ id: m.slug, name: m.title })); }"),
+            (
+                "usage.js",
+                "function transform(r) { return { plan: r.tier, windows: [{ minutes: 300, used_percent: r.spent / r.cap * 100, resets_at: r.reset }] }; }",
+            ),
+        ];
+        let dir = plugin(&root, "spend", manifest(2), &files);
+        let info = load(&dir, Scope::User, None, &Approvals::default());
+        assert_eq!(info.state, PluginState::Loaded);
+        let p = &info.providers[0];
+
+        let raw = serde_json::json!({ "items": [{ "slug": "m-1", "title": "M One", "enabled": true }, { "slug": "m-2", "enabled": false }] });
+        let out = run_transform(&dir, p.models.as_ref().unwrap().transform.as_deref().unwrap(), raw).await.unwrap();
+        let models = models_from_transform(&out).unwrap();
+        assert_eq!((models.len(), models[0].id.as_str(), models[0].name.as_deref()), (1, "m-1", Some("M One")));
+
+        let raw = serde_json::json!({ "tier": "Team", "spent": 30, "cap": 120, "reset": "2026-12-16T10:00:00Z" });
+        let out = run_transform(&dir, p.usage.as_ref().unwrap().transform.as_deref().unwrap(), raw).await.unwrap();
+        let usage = usage_from_transform(&out).unwrap();
+        assert_eq!((usage.plan.as_deref(), usage.windows[0].used_percent, usage.windows[0].resets_at), (Some("Team"), 25.0, Some(1_797_415_200_000)));
+        assert!(usage_from_transform(&serde_json::json!([1])).is_err());
+
+        // Schema 1 cannot name a transform, and a transform must be a .js file inside the folder
+        let old = plugin(&root, "spend", manifest(1), &files);
+        assert!(matches!(load(&old, Scope::User, None, &Approvals::default()).state, PluginState::Invalid(ref e) if e.contains("schema 2")));
+        let mut outside = manifest(2);
+        outside["providers"][0]["usage"]["transform"] = "../usage.js".into();
+        let bad = plugin(&root, "spend", outside, &files);
+        assert!(matches!(load(&bad, Scope::User, None, &Approvals::default()).state, PluginState::Invalid(_)));
+    }
+
+    #[tokio::test]
+    async fn reads_a_check_with_the_report_for_its_command() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+        let found = scan(&examples, Scope::User, None, &Approvals::default());
+        assert!(report_for(&found, "npm test").is_none());
+        assert!(report_for(&found, "cargo tests").is_none());
+        let (dir, spec) = report_for(&found, "cargo test -p plyfold-core").unwrap();
+        let output = "running 3 tests\n---- parse::reads_numbers stdout ----\n\nthread 'parse::reads_numbers' panicked at src/parse.rs:42:9:\nassertion failed: left == right\n\nfailures:\n    parse::reads_numbers\n\ntest result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n\ntest result: ok. 4 passed; 0 failed; 1 ignored; 0 measured\n";
+        let out = run_transform(&dir, &spec.transform, serde_json::json!({ "command": "cargo test", "exit_code": 101, "output": output, "files": {} }))
+            .await
+            .unwrap();
+        let report = report_from_transform(&spec.name, &out).unwrap();
+        assert_eq!((report.passed, report.failed, report.skipped), (6, 1, 1));
+        assert_eq!(
+            report.failures,
+            [ReportFailure {
+                name: "parse::reads_numbers".into(),
+                message: Some("assertion failed: left == right".into()),
+                file: Some("src/parse.rs".into()),
+                line: Some(42)
+            }]
+        );
+        assert!(report_from_transform("x", &serde_json::json!({ "passed": 1 })).is_err());
+
+        // Files stay inside the session's folder; a missing one is null
+        let root = tmp("report-files");
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::write(root.join("target/junit.xml"), "<testsuite/>").unwrap();
+        let files = report_files(&root, &["target/junit.xml".into(), "missing.xml".into(), "../outside.xml".into()]);
+        assert_eq!(files["target/junit.xml"], "<testsuite/>");
+        assert!(files["missing.xml"].is_null() && files["../outside.xml"].is_null());
     }
 }

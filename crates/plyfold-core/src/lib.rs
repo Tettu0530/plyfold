@@ -772,6 +772,8 @@ struct Inner {
     workflows: workflow::Registry,
     /// Tool calls counted so far, by session (Superweave's activity)
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
+    /// Sessions a running workflow started: what they may do, and the workflow. Plyfold answers their tool requests
+    workflow_access: Mutex<HashMap<String, (plyfold_store::Access, String)>>,
 }
 
 struct StartingTurn {
@@ -970,6 +972,7 @@ impl Engine {
                 approval_modes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
                 tool_tallies: Mutex::new(HashMap::new()),
+                workflow_access: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -1024,6 +1027,19 @@ impl Engine {
     /// The user's plugins and those of these repositories, each with its state (see plugins::discover)
     pub fn list_plugins(&self, repos: &[String]) -> Vec<plugins::PluginInfo> {
         plugins::discover(&self.inner.state_dir, repos, &plugins::Approvals::load(&self.plugin_approvals_path()))
+    }
+
+    /// Read a finished check's outcome with the first plugin report that reads its command, if any. The transform
+    /// sees the command, its exit code, the end of its output and the report's files in the session's folder
+    pub async fn check_report(&self, session: &str, command: &str, exit_code: Option<i32>, output: &str) -> Result<Option<plugins::CheckReport>, CoreError> {
+        let record = self.inner.store.get_session(session)?;
+        let Some(folder) = record.worktree_path.clone().or_else(|| record.repo_path.clone()) else { return Ok(None) };
+        let repos: Vec<String> = record.repo_path.iter().cloned().collect();
+        let Some((dir, spec)) = plugins::report_for(&self.list_plugins(&repos), command) else { return Ok(None) };
+        let files = plugins::report_files(Path::new(&folder), &spec.files);
+        let input = serde_json::json!({ "command": command, "exit_code": exit_code, "output": output, "files": files });
+        let out = plugins::run_transform(&dir, &spec.transform, input).await.map_err(CoreError::Plugin)?;
+        plugins::report_from_transform(&spec.name, &out).map(Some).map_err(CoreError::Plugin)
     }
 
     /// Trust a repository plugin with exactly this content. Any later change to its files asks again
@@ -1116,8 +1132,9 @@ impl Engine {
             .collect()
     }
 
-    fn provider(&self, id: &str) -> Result<plugins::Provider, CoreError> {
-        self.providers().into_iter().map(|(p, _)| p).find(|p| p.id == id).ok_or_else(|| CoreError::Plugin(format!("No loaded plugin provides \"{id}\"")))
+    /// A provider and the folder of the plugin that declares it
+    fn provider_in(&self, id: &str) -> Result<(plugins::Provider, PathBuf), CoreError> {
+        self.providers().into_iter().find(|(p, _)| p.id == id).ok_or_else(|| CoreError::Plugin(format!("No loaded plugin provides \"{id}\"")))
     }
 
     /// The key a profile connects with, read from the keychain or the environment
@@ -1136,24 +1153,34 @@ impl Engine {
 
     /// A provider's models, read with a key typed in the form or else with a saved profile's key
     pub async fn provider_models(&self, provider: &str, key: Option<String>, profile: Option<&str>) -> Result<Vec<plugins::ProviderModel>, CoreError> {
-        let p = self.provider(provider)?;
+        let (p, dir) = self.provider_in(provider)?;
         let spec = p.models.ok_or_else(|| CoreError::Plugin(format!("{} lists no models", p.name)))?;
         let key = key
             .filter(|k| !k.trim().is_empty())
             .or_else(|| profile.and_then(|n| self.profile_key(n)))
             .ok_or_else(|| CoreError::Plugin("Enter the key first".into()))?;
         let v = plugins::fetch_json(&spec.url, key.trim()).await.map_err(CoreError::Plugin)?;
-        Ok(plugins::read_models(&spec, &v))
+        match &spec.transform {
+            Some(t) => plugins::run_transform(&dir, t, v).await.and_then(|out| plugins::models_from_transform(&out)).map_err(CoreError::Plugin),
+            None => Ok(plugins::read_models(&spec, &v)),
+        }
     }
 
     /// A provider's usage windows for a profile that uses it
     async fn provider_quota(&self, provider: &str, profile: &str) -> quota::QuotaReport {
-        let Ok(p) = self.provider(provider) else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
+        let Ok((p, dir)) = self.provider_in(provider) else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
         let Some(spec) = p.usage else { return quota::QuotaReport::only(quota::QuotaStatus::Unsupported) };
         let Some(key) = self.profile_key(profile) else { return quota::QuotaReport::only(quota::QuotaStatus::SignedOut) };
-        match plugins::fetch_json(&spec.url, &key).await {
-            Ok(v) => plugins::read_usage(&spec, &v),
-            Err(_) => quota::QuotaReport::only(quota::QuotaStatus::Unavailable),
+        let Ok(v) = plugins::fetch_json(&spec.url, &key).await else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
+        match &spec.transform {
+            Some(t) => match plugins::run_transform(&dir, t, v).await.and_then(|out| plugins::usage_from_transform(&out)) {
+                Ok(report) => report,
+                Err(e) => {
+                    tracing::warn!("provider {provider}: {e}");
+                    quota::QuotaReport::only(quota::QuotaStatus::Unavailable)
+                }
+            },
+            None => plugins::read_usage(&spec, &v),
         }
     }
 
@@ -4396,6 +4423,31 @@ fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     }
 }
 
+/// What a workflow's session may do without the person: reading inside its folders always; editing inside them from
+/// `Edit`; commands and other tools only with `Commands`
+fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf]) -> bool {
+    use plyfold_store::Access;
+    if is_artifact_tool(v) {
+        return true;
+    }
+    match effective_kind(v) {
+        Some("fetch" | "think") => true,
+        Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| paths.is_empty() || inside(&paths, roots)),
+        Some("edit" | "delete" | "move") => access != Access::Read && !roots.is_empty() && inside(&locations(v), roots),
+        _ => access == Access::Commands,
+    }
+}
+
+/// The mode a workflow's session starts in: one that asks before acting, so Plyfold's answers by access apply
+fn workflow_mode(info: &SessionInfo) -> Option<String> {
+    const ASKING: [&str; 3] = ["default", "read-only", "read_only"];
+    let ids: Vec<&str> = match info.option(Category::Mode) {
+        Some(o) => o.choices.iter().map(|c| c.value.as_str()).collect(),
+        None => info.modes.iter().map(|c| c.value.as_str()).collect(),
+    };
+    ASKING.iter().find(|m| ids.contains(m)).map(|m| m.to_string())
+}
+
 /// Requests a side chat allows automatically in `ApprovalMode::Auto`.
 fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path) -> bool {
     if is_artifact_tool(v) {
@@ -4863,6 +4915,39 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 };
                 let title = v["toolCall"]["title"].as_str().unwrap_or_default().to_string();
                 let once = allow_once(&v);
+
+                // A workflow's session never asks the person: Plyfold answers by the access the workflow was allowed
+                let workflow_child = inner.workflow_access.lock().unwrap().get(id).cloned();
+                if let Some((access, workflow_id)) = workflow_child {
+                    let roots: Vec<PathBuf> = inner
+                        .store
+                        .get_session(id)
+                        .map(|rec| [rec.worktree_path, rec.repo_path].into_iter().flatten().map(PathBuf::from).collect())
+                        .unwrap_or_default();
+                    if workflow_allows(access, &v, &roots)
+                        && let Some(opt) = once.as_deref()
+                    {
+                        let _ = live.client.respond_permission(request_id, Some(opt)).await;
+                        return;
+                    }
+                    let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
+                    let level = access.as_str();
+                    inner.notice(
+                        id,
+                        plyfold_i18n::tr!(
+                            "Superweave の権限（{level}）を超えるため、断りました: {title}",
+                            "Declined, because it goes beyond the Superweave's access ({level}): {title}",
+                            "超出 Superweave 的权限（{level}），已拒绝：{title}",
+                            "Rechazado, porque supera el acceso del Superweave ({level}): {title}",
+                            "Recusado, porque excede o acesso do Superweave ({level}): {title}",
+                            "Refusé, car cela dépasse l'accès du Superweave ({level}) : {title}",
+                            "Superweave 권한({level})을 넘어서 거부했습니다: {title}",
+                            "Отклонено: выходит за пределы доступа Superweave ({level}): {title}"
+                        ),
+                    );
+                    workflow::audit(inner, &workflow_id, "declined", Some(id), &title);
+                    return;
+                }
 
                 let mut auto_allow_once: Option<String> = None;
                 match live.policy {

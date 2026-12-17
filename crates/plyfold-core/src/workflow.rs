@@ -10,14 +10,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use plyfold_store::{SessionStatus, ToolActivity, WorkflowAgent, WorkflowRecord, WorkflowStatus, now_ms};
+use plyfold_store::{Access, AuditEntry, SessionStatus, ToolActivity, WorkflowAgent, WorkflowGovernance, WorkflowRecord, WorkflowStatus, now_ms};
 use plyfold_workflow::{Host, Limits, Outcome, Progress, StopHandle};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::delegate::{TurnEnd, title_of, turn_end};
-use crate::{Category, CoreError, Engine, EngineEvent, StartSession};
+use crate::{Category, CoreError, Engine, EngineEvent, Inner, StartSession};
 
 /// Sessions one workflow may start
 pub const MAX_SESSIONS: usize = 50;
@@ -39,6 +39,8 @@ const MAX_TITLE: usize = 80;
 const MAX_STORED_RESULT: usize = 1024 * 1024;
 /// Progress (phase, log) is saved and sent at most this often; other changes at once
 const PROGRESS_SAVE: Duration = Duration::from_millis(250);
+/// Audit lines kept per workflow (the oldest go first)
+const MAX_AUDIT: usize = 1000;
 
 fn clip(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -60,6 +62,18 @@ pub struct WorkflowRequest {
     pub profile: Option<String>,
     #[serde(default)]
     pub concurrency: Option<u32>,
+    /// What its sessions may do without asking: "read", "edit" (default) or "commands". The person can change it
+    #[serde(default)]
+    pub access: Option<Access>,
+    /// Profiles plyfold.agent may use (default: any)
+    #[serde(default)]
+    pub profiles: Option<Vec<String>>,
+    /// Sessions it may start (default and most: 50)
+    #[serde(default)]
+    pub max_sessions: Option<u32>,
+    /// Tokens its sessions may use in all
+    #[serde(default)]
+    pub budget_tokens: Option<u64>,
 }
 
 /// What `plyfold.agent` takes
@@ -86,6 +100,8 @@ pub(crate) struct Running {
     /// When the record was last saved and sent, and whether a later save is already planned
     saved_at: Mutex<Instant>,
     save_planned: AtomicBool,
+    /// Why Plyfold stopped it (the budget), shown as its error
+    stopped_because: Mutex<Option<String>>,
 }
 
 pub(crate) type Registry = Mutex<HashMap<String, Arc<Running>>>;
@@ -98,7 +114,7 @@ fn refused(reason: &str) -> CoreError {
 /// What the window shows of a result at most (the asking agent reads the whole of it with read_result)
 const RESULT_SHOWN: usize = 64 * 1024;
 
-fn shown(w: &WorkflowRecord) -> WorkflowRecord {
+pub(crate) fn shown(w: &WorkflowRecord) -> WorkflowRecord {
     let mut w = w.clone();
     if w.status != WorkflowStatus::Pending {
         w.script.clear();
@@ -134,11 +150,29 @@ impl Engine {
         if req.script.trim().is_empty() || req.script.len() > plyfold_workflow::MAX_SCRIPT {
             return Err(refused(&format!("The script is empty or longer than {} bytes.", plyfold_workflow::MAX_SCRIPT)));
         }
+        // A script that starts no session only inspects the API, which the tool's description already gives in full:
+        // refuse it before it reaches the person
+        if !starts_sessions(&req.script) {
+            return Err(refused(NO_SESSIONS));
+        }
         if let Some(profile) = &req.profile {
             self.workflow_profile_exists(profile)?;
         }
         if req.inputs.as_ref().is_some_and(|i| i.to_string().len() > MAX_INPUTS) {
             return Err(refused(&format!("inputs is longer than {MAX_INPUTS} bytes as JSON.")));
+        }
+        let profiles = req.profiles.clone().unwrap_or_default();
+        if profiles.len() > 20 {
+            return Err(refused("profiles lists at most 20 profiles."));
+        }
+        for profile in &profiles {
+            self.workflow_profile_exists(profile)?;
+        }
+        if let Some(default) = &req.profile
+            && !profiles.is_empty()
+            && !profiles.contains(default)
+        {
+            return Err(refused("profile must be one of profiles."));
         }
         // One request at a time: each waits for the person and holds a mailbox connection meanwhile
         if store.workflows_of(parent)?.iter().any(|w| w.status == WorkflowStatus::Pending) {
@@ -160,6 +194,14 @@ impl Engine {
             error: None,
             created_at: now_ms(),
             finished_at: None,
+            governance: WorkflowGovernance {
+                access: req.access.unwrap_or_default(),
+                profiles,
+                max_sessions: req.max_sessions.unwrap_or(MAX_SESSIONS as u32).clamp(1, MAX_SESSIONS as u32),
+                budget_tokens: req.budget_tokens.filter(|b| *b > 0),
+            },
+            audit: Vec::new(),
+            tokens: 0,
         };
         store.insert_workflow(&record)?;
         self.inner.emit(EngineEvent::Workflow { workflow: shown(&record) });
@@ -214,20 +256,29 @@ impl Engine {
         Ok(self.store().get_workflow(id)?)
     }
 
-    /// The person allowed it: run the program
-    pub fn approve_workflow(&self, id: &str) -> Result<(), CoreError> {
+    /// The person allowed it, with the access they chose (default: what the agent asked for): run the program
+    pub fn approve_workflow(&self, id: &str, access: Option<Access>) -> Result<(), CoreError> {
         let mut record = self.store().get_workflow(id)?;
         // Only one answer counts, whichever button it came from
         if record.status != WorkflowStatus::Pending || !self.store().transition_workflow(id, WorkflowStatus::Pending, WorkflowStatus::Running)? {
             return Err(refused("This workflow is not waiting to be allowed."));
         }
         record.status = WorkflowStatus::Running;
+        if let Some(access) = access {
+            record.governance.access = access;
+        }
+        let g = &record.governance;
+        let budget = g.budget_tokens.map(|b| format!(", budget {b} tokens")).unwrap_or_default();
+        let profiles = if g.profiles.is_empty() { String::new() } else { format!(", profiles {}", g.profiles.join(" ")) };
+        let text = format!("access {}, at most {} sessions{budget}{profiles}", g.access.as_str(), g.max_sessions);
+        push_audit(&mut record, "allowed", None, text);
         let running = Arc::new(Running {
             stop: StopHandle::default(),
             slots: Arc::new(Semaphore::new(record.concurrency as usize)),
             record: Mutex::new(record.clone()),
             saved_at: Mutex::new(Instant::now()),
             save_planned: AtomicBool::new(false),
+            stopped_because: Mutex::new(None),
         });
         self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
         self.save_workflow(&record);
@@ -349,16 +400,26 @@ impl Engine {
                     w.status = WorkflowStatus::Failed;
                     w.error = Some(error);
                 }
-                Outcome::Stopped => w.status = WorkflowStatus::Stopped,
+                Outcome::Stopped => match running.stopped_because.lock().unwrap().clone() {
+                    Some(reason) => {
+                        w.status = WorkflowStatus::Failed;
+                        w.error = Some(reason);
+                    }
+                    None => w.status = WorkflowStatus::Stopped,
+                },
             }
             w.finished_at = Some(now_ms());
+            let kind = w.status.as_str().to_string();
+            push_audit(w, &kind, None, String::new());
         });
         let record = running.record.lock().unwrap().clone();
         self.inner.workflows.lock().unwrap().remove(&record.id);
         {
             let mut tallies = self.inner.tool_tallies.lock().unwrap();
+            let mut access = self.inner.workflow_access.lock().unwrap();
             for agent in &record.agents {
                 tallies.remove(&agent.session);
+                access.remove(&agent.session);
             }
         }
         self.hand_back_workflow(&record).await;
@@ -423,16 +484,24 @@ impl Engine {
         if let Some(workspace) = req.workspace.as_deref().filter(|w| *w != "worktree") {
             return Err(format!("workspace \"{workspace}\" is not supported yet; sessions get their own worktree."));
         }
-        let (parent, default_profile) = {
+        let (parent, default_profile, governance, tokens) = {
             let w = running.record.lock().unwrap();
-            if w.agents.len() >= MAX_SESSIONS {
-                return Err(format!("A workflow can start at most {MAX_SESSIONS} sessions."));
+            if w.agents.len() >= session_limit(&w.governance) {
+                return Err(format!("This workflow may start at most {} sessions.", session_limit(&w.governance)));
             }
-            (w.session_id.clone(), w.profile.clone())
+            (w.session_id.clone(), w.profile.clone(), w.governance.clone(), w.tokens)
         };
+        if let Some(budget) = governance.budget_tokens
+            && tokens >= budget
+        {
+            return Err(format!("The workflow's budget of {budget} tokens is used up."));
+        }
         let asking = self.store().get_session(&parent).map_err(|e| e.to_string())?;
-        let profile = req.profile.clone().or(default_profile).unwrap_or_else(|| asking.profile.clone());
+        let profile = req.profile.clone().or(default_profile).unwrap_or_else(|| governance.profiles.first().cloned().unwrap_or_else(|| asking.profile.clone()));
         self.workflow_profile_exists(&profile).map_err(|e| e.to_string())?;
+        if !governance.profiles.is_empty() && !governance.profiles.contains(&profile) {
+            return Err(format!("This workflow may only use the profiles {}.", governance.profiles.join(", ")));
+        }
         let repo = asking.repo_path.clone().ok_or("The session that asked has no repository.")?;
 
         // Queued beyond the concurrency; the place counts against the session limit from the call
@@ -440,8 +509,8 @@ impl Engine {
         let title = req.title.clone().filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| title_of(&req.prompt));
         {
             let mut w = running.record.lock().unwrap();
-            if w.agents.len() >= MAX_SESSIONS {
-                return Err(format!("A workflow can start at most {MAX_SESSIONS} sessions."));
+            if w.agents.len() >= session_limit(&w.governance) {
+                return Err(format!("This workflow may start at most {} sessions.", session_limit(&w.governance)));
             }
             let phase = w.phase.clone();
             w.agents.push(WorkflowAgent {
@@ -488,9 +557,12 @@ impl Engine {
         }
         let worktree = true;
         let store = self.store();
+        let (access_map, workflow_id) = (&self.inner.workflow_access, running.record.lock().unwrap().id.clone());
         let started = self
             .start_session_with_created(StartSession { profile: profile.clone(), title, repo: repo.into(), worktree }, |rec| {
                 let _ = store.set_delegate_of(&rec.id, &parent);
+                // Before its agent can ask anything, so no request reaches the person
+                access_map.lock().unwrap().insert(rec.id.clone(), (governance.access, workflow_id.clone()));
             })
             .await;
         let child = match started {
@@ -501,7 +573,7 @@ impl Engine {
             }
         };
         unplace(Some(&child.id));
-        self.change_workflow(running, |_| {});
+        self.change_workflow(running, |w| push_audit(w, "started", Some(&child.id), format!("{profile}: {}", clip(&req.prompt, 200))));
         // Stopped while it started: it gets no prompt
         if running.stop.stopped() {
             let _ = self.close_session(&child.id).await;
@@ -509,6 +581,12 @@ impl Engine {
         }
 
         let mut notes = Vec::new();
+        // A mode that asks before acting, so Plyfold's answers by access apply (a mode that never asks would skip them)
+        if let Some(mode) = self.session_info(&child.id).as_ref().and_then(crate::workflow_mode)
+            && let Err(e) = self.set_by_category(&child.id, Category::Mode, &mode).await
+        {
+            notes.push(format!("mode {mode}: {e}"));
+        }
         for (category, value) in [(Category::Model, &req.model), (Category::ThoughtLevel, &req.effort)] {
             if let Some(value) = value
                 && let Err(e) = self.set_by_category(&child.id, category, value).await
@@ -557,6 +635,9 @@ impl Engine {
         };
         self.mark_agent(running, id, Some(now_ms()));
         let value = self.child_value(id, end, notes);
+        let status = value["status"].as_str().unwrap_or_default().to_string();
+        self.change_workflow(running, |w| push_audit(w, "ended", Some(id), status));
+        self.count_tokens(running);
         // Its agent stops between turns (plyfold.reply starts it again), so finished sessions hold no processes
         let _ = self.close_session(id).await;
         Ok(value)
@@ -611,6 +692,30 @@ impl Engine {
         })
     }
 
+    /// Add up what the workflow's sessions used; past the budget, stop it
+    fn count_tokens(&self, running: &Running) {
+        let (since, sessions, budget) = {
+            let w = running.record.lock().unwrap();
+            let sessions: std::collections::HashSet<String> = w.agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect();
+            (w.created_at, sessions, w.governance.budget_tokens)
+        };
+        let Ok(events) = self.store().usage_events(since) else { return };
+        let mine: Vec<_> = events.into_iter().filter(|e| sessions.contains(&e.session_id)).collect();
+        let used: u64 =
+            crate::usage::summarize_with_currency(&mine, since, None).iter().map(|row| row.input.unwrap_or(0).saturating_add(row.output.unwrap_or(0))).sum();
+        let over = budget.filter(|b| used >= *b);
+        self.change_workflow(running, |w| {
+            w.tokens = used;
+            if let Some(b) = over {
+                push_audit(w, "budget", None, format!("{used} of {b} tokens used"));
+            }
+        });
+        if let Some(b) = over {
+            *running.stopped_because.lock().unwrap() = Some(format!("The workflow's budget of {b} tokens was used up ({used} tokens)."));
+            running.stop.stop();
+        }
+    }
+
     fn workflow_progress(&self, running: &Arc<Running>, progress: Progress) {
         self.change_workflow_soon(running, |w| match progress {
             Progress::Phase(phase) => w.phase = Some(phase),
@@ -651,5 +756,63 @@ impl Host for EngineHost {
         // A later save it plans runs on the engine's runtime, not the program's thread
         let _runtime = self.handle.enter();
         self.engine.workflow_progress(&self.running, progress);
+    }
+}
+
+fn push_audit(w: &mut WorkflowRecord, kind: &str, session: Option<&str>, text: String) {
+    w.audit.push(AuditEntry { at: now_ms(), kind: kind.into(), session: session.map(str::to_string), text: clip(&text, 500) });
+    if w.audit.len() > MAX_AUDIT {
+        let extra = w.audit.len() - MAX_AUDIT;
+        w.audit.drain(..extra);
+    }
+}
+
+/// Note something about a running workflow from outside its calls (a tool request Plyfold declined for a session)
+pub(crate) fn audit(inner: &Inner, workflow: &str, kind: &str, session: Option<&str>, text: &str) {
+    let Some(running) = inner.workflows.lock().unwrap().get(workflow).cloned() else { return };
+    let record = {
+        let mut w = running.record.lock().unwrap();
+        push_audit(&mut w, kind, session, text.to_string());
+        w.clone()
+    };
+    if let Err(e) = inner.store.update_workflow(&record) {
+        tracing::warn!("cannot save workflow: {e}");
+    }
+    inner.emit(EngineEvent::Workflow { workflow: shown(&record) });
+}
+
+/// Sessions a workflow may start (a record from before limits has none, so the engine's)
+fn session_limit(g: &WorkflowGovernance) -> usize {
+    if g.max_sessions == 0 { MAX_SESSIONS } else { (g.max_sessions as usize).min(MAX_SESSIONS) }
+}
+
+const NO_SESSIONS: &str = "This script never calls plyfold.agent, so it would start no session. Do not run a workflow to inspect the API: the run_workflow description is all of it. plyfold.agent({ prompt, profile?, title?, model?, effort? }) resolves to { session, title, profile, status, text, branch, changes, error }; plyfold.reply(session, prompt) sends a follow-up; plyfold.phase(text) and plyfold.log(...values) show progress; inputs is the inputs argument; the return value is the result.";
+
+/// Whether a script calls plyfold.agent (directly or after taking it out of plyfold)
+fn starts_sessions(script: &str) -> bool {
+    let bytes = script.as_bytes();
+    script.match_indices("agent").any(|(i, _)| {
+        let before = script[..i].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$') {
+            return false;
+        }
+        let rest = script[i + 5..].trim_start();
+        let after = bytes.get(i + 5).copied();
+        !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'$') && rest.starts_with('(')
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starts_sessions;
+
+    #[test]
+    fn a_script_must_call_agent() {
+        assert!(starts_sessions("const r = await plyfold.agent({ prompt: 'x' }); return r;"));
+        assert!(starts_sessions("const { agent } = plyfold; await Promise.all(xs.map((x) => agent ({ prompt: x })));"));
+        assert!(!starts_sessions("return { keys: Object.keys(plyfold) };"));
+        assert!(!starts_sessions("return { src: String(plyfold.agent), arity: plyfold.agent.length };"));
+        assert!(!starts_sessions("return reagent(1);"));
+        assert!(!starts_sessions("return agents(1);"));
     }
 }

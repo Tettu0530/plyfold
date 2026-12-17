@@ -20,7 +20,7 @@ import {
 import { useT, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
 import { seconds } from "@/lib/format";
-import type { ToolActivity, WorkflowAgent, WorkflowRecord, WorkflowStatus } from "@/lib/types";
+import type { ToolActivity, WorkflowAccess, WorkflowAgent, WorkflowRecord, WorkflowStatus } from "@/lib/types";
 import { useVisible } from "@/lib/visibility";
 import { cn } from "@/lib/utils";
 import { isBusyStatus, useStore, workflowIdsOf } from "@/state/store";
@@ -28,6 +28,7 @@ import type { ToolCall } from "@/state/transcript";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCall";
 import { useNow } from "./useNow";
+import { AccessPicker, AuditList, GovernanceLimits } from "./WorkflowGovernance";
 
 /** Plyfold's run_workflow tool, however the agent names its MCP tools */
 export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
@@ -57,7 +58,7 @@ const STATUS_KEY = {
   denied: "subagent.wfStatusDenied",
 } as const;
 
-function StatusMark({ status }: { status: WorkflowStatus }) {
+export function StatusMark({ status }: { status: WorkflowStatus }) {
   const t = useT();
   const icon =
     status === "pending" ? (
@@ -355,6 +356,7 @@ export function WorkflowCard({
   const [script, setScript] = useState(workflow.script);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [access, setAccess] = useState<WorkflowAccess | null>(null);
   useEffect(() => {
     if (workflow.script) setScript(workflow.script);
   }, [workflow.script]);
@@ -402,13 +404,15 @@ export function WorkflowCard({
         <div className="flex flex-col gap-2 border-t px-2.5 py-2">
           <p className="m-0 text-muted-foreground">{t("subagent.wfAsk")}</p>
           <span className="font-mono text-muted-foreground tabular">{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
+          <GovernanceLimits workflow={workflow} />
+          <AccessPicker value={access ?? workflow.governance.access} onChange={setAccess} />
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={busy}
               onClick={() =>
                 act(async () => {
-                  await api.approveWorkflow(workflow.id);
+                  await api.approveWorkflow(workflow.id, access ?? workflow.governance.access);
                   openWorkflowPanel(parentId, workflow.id);
                 })
               }
@@ -464,6 +468,16 @@ export function WorkflowCard({
           />
         ))}
 
+      {!pending && full && workflow.status !== "denied" && (
+        <div className="border-t px-2.5 py-1.5">
+          <GovernanceLimits workflow={workflow} withAccess />
+        </div>
+      )}
+      {full && workflow.audit.length > 0 && (
+        <Fold label={t("subagent.wfAudit")}>
+          <AuditList audit={workflow.audit} />
+        </Fold>
+      )}
       {full && workflow.log.length > 0 && (
         <Fold label={t("subagent.wfLog")}>
           <Code text={workflow.log.join("\n")} />

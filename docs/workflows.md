@@ -83,6 +83,26 @@ The spending limits and per-profile budgets that already exist apply to each ses
 usage limit fails its `agent()` call. It does not fall back to another profile on its own unless the profile names
 a fallback.
 
+## Governance
+
+A workflow runs under limits the agent proposes in `run_workflow` and the person confirms when allowing it:
+
+| Argument | What it limits | Default |
+| --- | --- | --- |
+| `access` | What its sessions may do without asking: `read` (read and search files), `edit` (also edit inside their own worktree) or `commands` (also run commands). The approval card lets the person pick another level | `edit` |
+| `profiles` | The only profiles `plyfold.agent` may use | any |
+| `max_sessions` | Sessions it may start in all | 50 |
+| `budget_tokens` | Tokens its sessions may use in all, counted from their usage after each turn; past it nothing more starts and the workflow fails with the reason | none |
+
+A workflow's sessions never ask the person for permission. Plyfold answers each request by the access level and
+declines the rest, which the agent sees as a refusal. Reading outside the session's worktree and the repository is
+declined at every level. Where the agent has a mode that asks before acting (Claude Code's `default`, Codex's
+`read-only`), Plyfold switches the session to it, so every action comes to Plyfold to answer.
+
+Each workflow keeps a record (up to 1,000 lines): when it was allowed and with which limits, each session started and
+ended, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the
+record, the access level and the tokens used.
+
 ## In the window
 
 - **Workflow card** in the parent's transcript: the title, the current phase, and a row per session (state, profile,

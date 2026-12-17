@@ -11,6 +11,7 @@ import {
   SIDEBAR_MIN,
   useStore,
   openTabs,
+  awaitsWorkflow,
   isAsking,
   isResting,
   isListedRecord,
@@ -244,8 +245,11 @@ const SessionRow = memo(function SessionRow({
   const t = useT();
   const asking = useStore((s) => isAsking(s.sessions[r.id]));
   const resting = useStore((s) => isResting(s.sessions[r.id]));
-  const st = resting && r.status === "working" ? { ...STATUS.working, color: "text-muted-foreground" } : STATUS[r.status];
-  const quiet = r.status === "idle" || r.status === "suspended" || r.status === "closed" || r.status === "starting";
+  // A Superweave waiting to be allowed reads as a permission request
+  const allowing = useStore((s) => awaitsWorkflow(s, r.id));
+  const status = allowing ? "awaiting_permission" : r.status;
+  const st = resting && status === "working" ? { ...STATUS.working, color: "text-muted-foreground" } : STATUS[status];
+  const quiet = status === "idle" || status === "suspended" || status === "closed" || status === "starting";
   const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
   return (
     <>
@@ -308,9 +312,9 @@ const SessionRow = memo(function SessionRow({
               />
             )}
             <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
-              <StatusIcon status={r.status} chat={r.chat} asking={asking} resting={resting} className="size-3" />
+              <StatusIcon status={status} chat={r.chat} asking={asking} resting={resting} className="size-3" />
               {/* The word only while something is going on; a quiet session shows just its icon (compact never shows it) */}
-              {!compact && !quiet && t(statusLabelKey(r.status, r.chat, asking, resting))}
+              {!compact && !quiet && t(statusLabelKey(status, r.chat, asking, resting))}
             </span>
           </span>
           {!compact && (

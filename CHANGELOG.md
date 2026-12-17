@@ -6,10 +6,19 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Plugin transforms (schema 2): a provider's `models` or `usage` can name a `.js` file whose `transform(response)` returns the models or the usage windows, for responses that need more than JSON Pointers. It runs in its own QuickJS runtime with no network, files, timers or keys, for at most 2 seconds and 32 MB. See docs/plugins.md.
+- Plugin reports (schema 2): a plugin can read a verification command's outcome (for example `cargo test`) into passed, failed and skipped counts and the failing tests, shown beside the command in Compare and kept with the evidence. examples/plugins/cargo-test-report reads `cargo test`.
+- Superweave governance: a workflow runs at an access level (read, edit or commands) the person picks when allowing it, and its sessions never ask: Plyfold allows what the level covers inside their worktree and declines the rest. `run_workflow` can also limit the profiles it may use, the sessions it may start and the tokens its sessions may use in all, past which it stops. Each workflow keeps a record of what was allowed, started, ended and declined, shown in the side panel.
 - Quitting while sessions are working asks first and lists them; with none working, Plyfold quits as before. On macOS this covers Cmd+Q, the Dock and other apps asking it to quit.
 
 ### Fixed
 
+- On macOS, notifications go through the current UserNotifications API instead of the deprecated NSUserNotificationCenter, and Notification Center groups each session's notifications.
+- A question card with many fields scrolls inside its frame, so its rounded border and its buttons stay in place.
+- An answered question in the transcript shows only the answers: the heading is no longer repeated, empty optional fields (such as an unused "Other" note) are hidden, and the agent's echo of the questions is left out.
+- A session whose Superweave waits to be allowed shows as waiting for permission in the sidebar and its tab, and a macOS notification is posted for it like a permission request.
+- Superweave shows whether it is working: the side panel's tab shows a spinner while a workflow runs (a shield while one waits to be allowed), and each workflow in its list shows its state.
+- A Superweave script that never calls `plyfold.agent` (one that only inspects the API) is refused before it reaches the approval card, with the API in the error, and the tool's description says it is the whole API.
 - The command and config directory fields in Profiles show an example for the profile's agent, instead of a Gemini command and a Codex folder for every agent.
 - In a narrow side panel, a Superweave agent row keeps room for its title: the model and effort, then the profile name, move to the tooltip.
 - A message to another session that mentions it in the middle no longer shows a second mention at the start; the mention in the text is shown as the session.
@@ -18,6 +27,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Notifications: clicking one opens the session it is about (macOS). New kinds, each with its own switch in Settings → Notifications: a Superweave finishing or failing, a delegated session finishing its turn, a session stopping at a usage limit, and a session stalling. Notifications that come within a moment of each other go out as one, listing the first few. A Superweave's own sessions no longer post a notification each.
 - Plugins: a folder with a `plugin.json` that adds slash commands to the composer. A command is a prompt template (`{{args}}`, `{{cwd}}`, `{{branch}}`, `{{profile}}`), sent as an ordinary message; nothing in a plugin runs. Plugins live in Plyfold's plugin folder or in a repository's `.plyfold/plugins`, and a repository's plugin is used only after you approve its exact content in Settings → Plugins. See docs/plugins.md and examples/plugins.
 - Plugin providers: a plugin in Plyfold's plugin folder can declare an API provider (base URLs per API family, key prefix, and optionally a models list and usage windows read by JSON Pointer). A custom-provider profile can pick it, which fills and locks the base URL, suggests the provider's models, and shows its usage in the header and Profiles. The OpenKodo provider is released from github.com/Tettu0530/plyfold-plugins.
 - Plugin packages: a `.plyfold-plugin` file (a zip of a plugin folder) installs from Settings → Plugins → Install from file, by dropping it on the window or by opening it from Finder or Explorer. Plyfold shows its commands and, for a provider, the hosts it sends requests to, and installs it only after you confirm. A package with the same id replaces the installed one.

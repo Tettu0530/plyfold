@@ -298,6 +298,29 @@ export interface WorkflowRecord {
   error: string | null;
   created_at: number;
   finished_at: number | null;
+  governance: WorkflowGovernance;
+  /** What happened, oldest first: allowed, started, ended, declined, budget, and how it finished */
+  audit: AuditEntry[];
+  /** Tokens its sessions used so far */
+  tokens: number;
+}
+
+/** What a workflow's sessions may do without asking */
+export type WorkflowAccess = "read" | "edit" | "commands";
+
+export interface WorkflowGovernance {
+  access: WorkflowAccess;
+  /** The only profiles plyfold.agent may use; empty for any */
+  profiles: string[];
+  max_sessions: number;
+  budget_tokens: number | null;
+}
+
+export interface AuditEntry {
+  at: number;
+  kind: string;
+  session: string | null;
+  text: string;
 }
 
 /** Approval policy for everyday conversations and side chats */
@@ -344,6 +367,14 @@ export interface AppSettings {
   notify_turn_end: boolean;
   /** Notify when an agent asks for permission in a session you are not looking at */
   notify_permission: boolean;
+  /** Notify when a Superweave finishes or fails */
+  notify_workflow: boolean;
+  /** Notify when a delegated session finishes its turn */
+  notify_delegate: boolean;
+  /** Notify when a session stops at a usage limit */
+  notify_limit: boolean;
+  /** Notify when a session stalls */
+  notify_stalled: boolean;
   /** Changed keyboard shortcuts (action → combo; "" unbinds). See lib/keymap.ts */
   keybindings: Record<string, string>;
   /** Size of the whole UI in percent */
@@ -712,6 +743,17 @@ export interface VerifyResult {
   /** The end of what it printed */
   output: string;
   truncated: boolean;
+  /** What a plugin report read from it, when a plugin reads this command */
+  report?: CheckReport | null;
+}
+
+/** Counts and failures a plugin's report transform read from a check (see docs/plugins.md) */
+export interface CheckReport {
+  name: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  failures: { name: string; message: string | null; file: string | null; line: number | null }[];
 }
 
 export interface ComparisonSummary {

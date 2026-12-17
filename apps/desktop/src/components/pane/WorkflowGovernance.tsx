@@ -1,0 +1,97 @@
+// What a Superweave run may do: the access its sessions get (chosen when it is allowed), its limits, and the record of
+// what happened under them
+import { useStore } from "@/state/store";
+import { useT, type MessageKey } from "@/i18n";
+import { tokens } from "@/lib/format";
+import type { AuditEntry, WorkflowAccess, WorkflowRecord } from "@/lib/types";
+import { Segmented } from "../Segmented";
+
+const ACCESS: WorkflowAccess[] = ["read", "edit", "commands"];
+const ACCESS_LABEL = { read: "subagent.wfAccessRead", edit: "subagent.wfAccessEdit", commands: "subagent.wfAccessCommands" } as const;
+const ACCESS_HINT = { read: "subagent.wfAccessReadHint", edit: "subagent.wfAccessEditHint", commands: "subagent.wfAccessCommandsHint" } as const;
+
+export function AccessPicker({ value, onChange }: { value: WorkflowAccess; onChange: (v: WorkflowAccess) => void }) {
+  const t = useT();
+  return (
+    <div className="flex flex-col gap-1">
+      <Segmented
+        label={t("subagent.wfAccess")}
+        value={value}
+        onChange={onChange}
+        className="w-fit"
+        options={ACCESS.map((a) => ({ value: a, label: t(ACCESS_LABEL[a]) }))}
+      />
+      <p className="m-0 text-xs text-muted-foreground">{t(ACCESS_HINT[value])}</p>
+    </div>
+  );
+}
+
+/** Its limits, on one line: sessions, budget, profiles */
+export function GovernanceLimits({ workflow, withAccess = false }: { workflow: WorkflowRecord; withAccess?: boolean }) {
+  const t = useT();
+  const g = workflow.governance;
+  const labels = useStore((s) => g.profiles.map((name) => s.profiles.find((p) => p.name === name)?.label || name).join("\n"));
+  const budget = g.budget_tokens;
+  return (
+    <span className="flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground tabular">
+      {withAccess && <span className="font-sans">{t(ACCESS_LABEL[g.access])}</span>}
+      {g.max_sessions > 0 && <span>{t("subagent.wfMaxSessions", { count: g.max_sessions })}</span>}
+      {budget !== null && workflow.status === "pending" && <span>{t("subagent.wfBudget", { tokens: tokens(budget) })}</span>}
+      {workflow.status !== "pending" &&
+        (budget !== null ? (
+          <span>{t("subagent.wfTokens", { used: tokens(workflow.tokens), budget: tokens(budget) })}</span>
+        ) : (
+          workflow.tokens > 0 && <span>{t("subagent.wfTokensUsed", { used: tokens(workflow.tokens) })}</span>
+        ))}
+      {labels && (
+        <span className="flex flex-wrap gap-x-2 font-sans" title={t("subagent.wfProfiles")}>
+          {labels.split("\n").map((l) => (
+            <span key={l}>{l}</span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const KIND_LABEL: Record<string, MessageKey> = {
+  allowed: "subagent.wfAuditAllowed",
+  started: "subagent.wfAuditStarted",
+  ended: "subagent.wfAuditEnded",
+  declined: "subagent.wfAuditDeclined",
+  budget: "subagent.wfAuditBudget",
+  done: "subagent.wfStatusDone",
+  failed: "subagent.wfStatusFailed",
+  stopped: "subagent.wfStatusStopped",
+};
+
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+export function AuditList({ audit }: { audit: AuditEntry[] }) {
+  const t = useT();
+  const titles = useStore((s) => audit.map((a) => (a.session ? s.records[a.session]?.title || "" : "")).join("\n"));
+  const titleOf = titles.split("\n");
+  return (
+    <ol className="m-0 flex list-none flex-col gap-1 p-0 px-2.5 py-2">
+      {audit.map((a, i) => {
+        const label = KIND_LABEL[a.kind];
+        return (
+          <li key={`${a.at}-${i}`} className="flex min-w-0 gap-2">
+            <time dateTime={new Date(a.at).toISOString()} className="shrink-0 font-mono text-muted-foreground tabular">
+              {clock(a.at)}
+            </time>
+            <span className={a.kind === "declined" || a.kind === "budget" || a.kind === "failed" ? "shrink-0 text-error" : "shrink-0 text-foreground"}>
+              {label ? t(label) : a.kind}
+            </span>
+            {titleOf[i] && <span className="shrink-0 truncate text-foreground">{titleOf[i]}</span>}
+            {a.text && (
+              <span className="min-w-0 truncate text-muted-foreground" title={a.text}>
+                {a.text}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
