@@ -2258,3 +2258,66 @@ async fn plugin_hooks_prompt_after_a_turn_and_can_stop_a_merge() {
     eng.set_plugin_hooks(&dir.display().to_string(), false).unwrap();
     assert!(eng.before_merge(&s.id).await.is_ok());
 }
+
+#[tokio::test]
+async fn a_workflow_and_its_sessions_share_values() {
+    use plyfold_store::WorkflowStatus;
+    let root = tmp("workflow-state");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+
+    let script = r#"
+        await plyfold.state.set("plan", { files: ["a.rs"] });
+        let bad = "";
+        try { await plyfold.state.set("", 1); } catch (e) { bad = String(e); }
+        const r = await plyfold.agent({ prompt: "hi" });
+        await plyfold.ask("Go on?");
+        return { bad, found: await plyfold.state.get("found"), all: await plyfold.state.get(), session: r.session };
+    "#;
+    let req = serde_json::from_value(serde_json::json!({ "script": script, "title": "sharing", "profile": "mock" })).unwrap();
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+    // A session no workflow started has no shared state
+    assert!(eng.session_workflow_state(&parent.id, &serde_json::json!({ "op": "get" })).is_err());
+
+    let done = tokio::time::timeout(Duration::from_secs(60), async {
+        let mut answered = false;
+        loop {
+            let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await else { continue };
+            if workflow.id != w.id {
+                continue;
+            }
+            if !answered && workflow.question.is_some() {
+                // The session it started reads what the script set and adds its own
+                let child = workflow.agents[0].session.clone();
+                let plan = eng.session_workflow_state(&child, &serde_json::json!({ "op": "get", "key": "plan" })).unwrap();
+                assert_eq!(plan, serde_json::json!({ "files": ["a.rs"] }));
+                eng.session_workflow_state(&child, &serde_json::json!({ "op": "set", "key": "found", "value": 3 })).unwrap();
+                eng.session_workflow_state(&child, &serde_json::json!({ "op": "set", "key": "plan", "value": null })).unwrap();
+                eng.answer_workflow(&w.id, serde_json::json!("yes")).unwrap();
+                answered = true;
+            }
+            if workflow.status.finished() {
+                break workflow;
+            }
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let result = done.result.unwrap();
+    assert!(result["bad"].as_str().unwrap().contains("key"), "{result}");
+    assert_eq!(result["found"], 3);
+    assert_eq!(result["all"], serde_json::json!({ "found": 3 }));
+    assert_eq!(done.state, serde_json::from_value::<serde_json::Map<String, serde_json::Value>>(serde_json::json!({ "found": 3 })).unwrap());
+    let by_child = done.audit.iter().filter(|a| a.kind == "state" && a.session.is_some()).count();
+    assert_eq!(by_child, 2, "{:?}", done.audit);
+    // Once it ended, its sessions have no state to reach
+    let child = result["session"].as_str().unwrap();
+    assert!(eng.session_workflow_state(child, &serde_json::json!({ "op": "get" })).is_err());
+    eng.close_session(&parent.id).await.unwrap();
+}

@@ -223,6 +223,7 @@ impl Engine {
             audit: Vec::new(),
             tokens: 0,
             question: None,
+            state: Default::default(),
         };
         store.insert_workflow(&record)?;
         self.inner.emit(EngineEvent::Workflow { workflow: shown(&record) });
@@ -377,6 +378,67 @@ impl Engine {
             push_audit(w, "asked", None, text);
         });
         receiver.await.map_err(|_| "The workflow was stopped before the question was answered.".to_string())
+    }
+
+    /// `plyfold.state` and the state tools of its sessions: `{ op: "get", key? }` or `{ op: "set", key, value }`.
+    /// `by` is the session that asked, or none for the program
+    fn workflow_state(&self, running: &Arc<Running>, request: &Value, by: Option<&str>) -> Result<Value, String> {
+        let key = match &request["key"] {
+            Value::Null => None,
+            Value::String(k) if !k.is_empty() && k.chars().count() <= MAX_STATE_KEY => Some(k.clone()),
+            _ => return Err(format!("A key is a string of 1 to {MAX_STATE_KEY} characters.")),
+        };
+        match request["op"].as_str() {
+            Some("get") => {
+                let w = running.record.lock().unwrap();
+                Ok(match key {
+                    Some(key) => w.state.get(&key).cloned().unwrap_or(Value::Null),
+                    None => Value::Object(w.state.clone()),
+                })
+            }
+            Some("set") => {
+                let key = key.ok_or("Setting a value needs a key.")?;
+                let value = request.get("value").cloned().unwrap_or(Value::Null);
+                {
+                    let w = running.record.lock().unwrap();
+                    let mut next = w.state.clone();
+                    if value.is_null() {
+                        next.remove(&key);
+                    } else {
+                        next.insert(key.clone(), value.clone());
+                    }
+                    if next.len() > MAX_STATE_KEYS {
+                        return Err(format!("The shared state holds at most {MAX_STATE_KEYS} keys."));
+                    }
+                    if Value::Object(next).to_string().len() > MAX_STATE_BYTES {
+                        return Err(format!("The shared state holds at most {} KB.", MAX_STATE_BYTES / 1024));
+                    }
+                }
+                let text = if value.is_null() { format!("{key} cleared") } else { format!("{key} = {}", clip(&value.to_string(), 200)) };
+                self.change_workflow_soon(running, |w| {
+                    if value.is_null() {
+                        w.state.remove(&key);
+                    } else {
+                        w.state.insert(key, value);
+                    }
+                    push_audit(w, "state", by, text);
+                });
+                Ok(Value::Null)
+            }
+            _ => Err("The op is get or set.".into()),
+        }
+    }
+
+    /// The running workflow a session belongs to, if it was started by one
+    pub(crate) fn workflow_of_session(&self, session: &str) -> Option<Arc<Running>> {
+        let id = self.inner.workflow_access.lock().unwrap().get(session).map(|(_, id)| id.clone())?;
+        self.inner.workflows.lock().unwrap().get(&id).cloned()
+    }
+
+    /// The state tools of a session a workflow started
+    pub fn session_workflow_state(&self, session: &str, request: &Value) -> Result<Value, CoreError> {
+        let running = self.workflow_of_session(session).ok_or_else(|| refused("This session was not started by a running Superweave workflow."))?;
+        self.workflow_state(&running, request, Some(session)).map_err(|e| refused(&e))
     }
 
     /// Stop the program and every session it started that is still working
@@ -878,12 +940,23 @@ impl Host for EngineHost {
         Box::pin(async move { task.await.map_err(|e| e.to_string())? })
     }
 
+    fn state(&self, request: Value) -> Answer {
+        let _runtime = self.handle.enter();
+        let answer = self.engine.workflow_state(&self.running, &request, None);
+        Box::pin(async move { answer })
+    }
+
     fn progress(&self, progress: Progress) {
         // A later save it plans runs on the engine's runtime, not the program's thread
         let _runtime = self.handle.enter();
         self.engine.workflow_progress(&self.running, progress);
     }
 }
+
+/// How much the shared state may hold
+const MAX_STATE_KEYS: usize = 100;
+const MAX_STATE_KEY: usize = 100;
+const MAX_STATE_BYTES: usize = 256 * 1024;
 
 /// Choices a question may offer, and how long its parts may be
 const MAX_OPTIONS: usize = 10;

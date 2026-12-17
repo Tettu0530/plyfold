@@ -319,6 +319,8 @@ export interface WorkflowRecord {
   audit: AuditEntry[];
   /** Tokens its sessions used so far */
   tokens: number;
+  /** Values the program and its sessions share (`plyfold.state` and the sessions' state tools) */
+  state?: Record<string, unknown>;
   /** A question `plyfold.ask` put to the person, while the program waits for the answer */
   question?: WorkflowQuestion | null;
 }

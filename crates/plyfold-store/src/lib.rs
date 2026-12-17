@@ -248,6 +248,9 @@ pub struct WorkflowRecord {
     /// A question `plyfold.ask` put to the person, while the program waits for the answer
     #[serde(default)]
     pub question: Option<WorkflowQuestion>,
+    /// Values the program and its sessions share by key (`plyfold.state`, and the sessions' workflow_state tools)
+    #[serde(default)]
+    pub state: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A question a workflow's program asks the person, with the choices it offers
@@ -771,12 +774,13 @@ CREATE TABLE IF NOT EXISTS workflows (
     governance TEXT NOT NULL DEFAULT '{}',
     audit TEXT NOT NULL DEFAULT '[]',
     tokens INTEGER NOT NULL DEFAULT 0,
-    question TEXT
+    question TEXT,
+    state TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS workflows_by_session ON workflows(session_id, created_at);
 ";
 
-const WORKFLOW_COLUMNS: &str = "SELECT id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens, question FROM workflows";
+const WORKFLOW_COLUMNS: &str = "SELECT id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens, question, state FROM workflows";
 
 fn workflow_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRecord> {
     let json = |i: usize| -> rusqlite::Result<String> { r.get(i) };
@@ -800,6 +804,7 @@ fn workflow_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRecord> {
         audit: serde_json::from_str(&json(16)?).unwrap_or_default(),
         tokens: r.get::<_, i64>(17)?.max(0) as u64,
         question: r.get::<_, Option<String>>(18)?.and_then(|s| serde_json::from_str(&s).ok()),
+        state: serde_json::from_str(&json(19)?).unwrap_or_default(),
     })
 }
 
@@ -926,6 +931,7 @@ impl Store {
             ("audit", "ALTER TABLE workflows ADD COLUMN audit TEXT NOT NULL DEFAULT '[]'"),
             ("tokens", "ALTER TABLE workflows ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0"),
             ("question", "ALTER TABLE workflows ADD COLUMN question TEXT"),
+            ("state", "ALTER TABLE workflows ADD COLUMN state TEXT NOT NULL DEFAULT '{}'"),
         ] {
             if !workflow_cols.contains(col) {
                 conn.execute_batch(ddl)?;
@@ -1446,8 +1452,8 @@ impl Store {
     pub fn insert_workflow(&self, w: &WorkflowRecord) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.prepare_cached(
-            "INSERT INTO workflows (id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens, question) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+            "INSERT INTO workflows (id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens, question, state) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         )?
         .execute(params![
             w.id,
@@ -1468,7 +1474,8 @@ impl Store {
             serde_json::to_string(&w.governance).unwrap_or_default(),
             serde_json::to_string(&w.audit).unwrap_or_default(),
             i64::try_from(w.tokens).unwrap_or(i64::MAX),
-            w.question.as_ref().map(|q| serde_json::to_string(q).unwrap_or_default())
+            w.question.as_ref().map(|q| serde_json::to_string(q).unwrap_or_default()),
+            serde_json::Value::Object(w.state.clone()).to_string()
         ])?;
         Ok(())
     }
@@ -1478,7 +1485,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let n = conn
             .prepare_cached(
-                "UPDATE workflows SET status = ?2, phase = ?3, log = ?4, sessions = ?5, result = ?6, error = ?7, finished_at = ?8, governance = ?9, audit = ?10, tokens = ?11, question = ?12 WHERE id = ?1",
+                "UPDATE workflows SET status = ?2, phase = ?3, log = ?4, sessions = ?5, result = ?6, error = ?7, finished_at = ?8, governance = ?9, audit = ?10, tokens = ?11, question = ?12, state = ?13 WHERE id = ?1",
             )?
             .execute(params![
                 w.id,
@@ -1492,7 +1499,8 @@ impl Store {
                 serde_json::to_string(&w.governance).unwrap_or_default(),
                 serde_json::to_string(&w.audit).unwrap_or_default(),
                 i64::try_from(w.tokens).unwrap_or(i64::MAX),
-                w.question.as_ref().map(|q| serde_json::to_string(q).unwrap_or_default())
+                w.question.as_ref().map(|q| serde_json::to_string(q).unwrap_or_default()),
+                serde_json::Value::Object(w.state.clone()).to_string()
             ])?;
         if n == 0 {
             return Err(StoreError::NotFound(w.id.clone()));
@@ -2150,6 +2158,7 @@ mod tests {
                 multiple: false,
                 other: true,
             }),
+            state: serde_json::json!({ "claimed": ["a.rs"], "count": 2 }).as_object().unwrap().clone(),
         };
         store.insert_workflow(&w).unwrap();
         assert_eq!(store.get_workflow("w1").unwrap(), w);

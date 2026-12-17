@@ -104,4 +104,8 @@ export const subagent: Record<keyof typeof source, string> = {
   wfAuditEnded: "Terminada",
   wfAuditDeclined: "Herramienta rechazada",
   wfAuditBudget: "Límite alcanzado",
+  wfAuditAsked: "Pregunta",
+  wfAuditAnswered: "Respuesta",
+  wfAuditState: "Valor guardado",
+  wfState: "Valores compartidos",
 };

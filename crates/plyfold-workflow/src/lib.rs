@@ -31,6 +31,8 @@ pub trait Host: Send + Sync + 'static {
     fn reply(&self, session: String, prompt: String) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
     /// Put a question to the person (the object passed to `plyfold.ask`) and resolve with their answer
     fn ask(&self, question: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
+    /// `plyfold.state`: `{ op: "get", key? }` or `{ op: "set", key, value }` on the values the workflow shares
+    fn state(&self, request: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
     /// `plyfold.phase` and `plyfold.log`
     fn progress(&self, progress: Progress);
 }
@@ -114,6 +116,18 @@ const plyfold = Object.freeze({
     if (answer && typeof answer.__error === "string") throw new Error(answer.__error);
     return answer;
   },
+  state: Object.freeze({
+    get: async (key) => {
+      const answer = JSON.parse(await __plyfold_state(JSON.stringify(key === undefined ? { op: "get" } : { op: "get", key: String(key) })));
+      if (answer && typeof answer.__error === "string") throw new Error(answer.__error);
+      return answer;
+    },
+    set: async (key, value) => {
+      const answer = JSON.parse(await __plyfold_state(JSON.stringify({ op: "set", key: String(key), value: value === undefined ? null : value })));
+      if (answer && typeof answer.__error === "string") throw new Error(answer.__error);
+      return answer;
+    },
+  }),
   phase: (text) => { __plyfold_progress("phase", String(text)); },
   log: (...parts) => { __plyfold_progress("log", parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ")); },
 });
@@ -212,6 +226,19 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
                         }),
                     )?,
                 )?;
+                let state_host = host.clone();
+                globals.set(
+                    "__plyfold_state",
+                    Function::new(
+                        ctx.clone(),
+                        Async(move |request: String| {
+                            let host = state_host.clone();
+                            async move {
+                                Ok::<String, rquickjs::Error>(answer(serde_json::from_str(&request).map_err(|e| e.to_string()), |r| host.state(r)).await)
+                            }
+                        }),
+                    )?,
+                )?;
                 let progress_host = host.clone();
                 // Past the cap, progress is dropped here, so a loop of plyfold.log calls is plain computing again and
                 // meets the CPU limit
@@ -276,6 +303,7 @@ mod tests {
         running: AtomicUsize,
         most: AtomicUsize,
         progress: Mutex<Vec<Progress>>,
+        state: Mutex<serde_json::Map<String, Value>>,
     }
 
     #[derive(Default, Clone)]
@@ -307,6 +335,21 @@ mod tests {
                     Some(first) => Ok(first.clone()),
                     None if question["question"] == "refuse" => Err("no answer".into()),
                     None => Ok(json!(format!("asked {}", question["question"].as_str().unwrap_or("")))),
+                }
+            })
+        }
+        fn state(&self, request: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
+            let me = self.0.clone();
+            Box::pin(async move {
+                let mut state = me.state.lock().unwrap();
+                match (request["op"].as_str(), request["key"].as_str()) {
+                    (Some("set"), Some(key)) => {
+                        state.insert(key.to_string(), request["value"].clone());
+                        Ok(Value::Null)
+                    }
+                    (Some("get"), Some(key)) => Ok(state.get(key).cloned().unwrap_or(Value::Null)),
+                    (Some("get"), None) => Ok(Value::Object(state.clone())),
+                    _ => Err("bad state call".into()),
                 }
             })
         }
@@ -348,6 +391,18 @@ mod tests {
         "#;
         let outcome = run(script, json!({}), host, Limits::default(), StopHandle::default()).await;
         assert_eq!(outcome, Outcome::Done(json!({ "plain": "asked Go on?", "picked": "a", "failed": "no answer" })));
+    }
+
+    #[tokio::test]
+    async fn state_is_shared_through_the_host() {
+        let (_, host) = host();
+        let script = r#"
+            await plyfold.state.set("claimed", ["a.rs"]);
+            await plyfold.state.set("count", 2);
+            return { one: await plyfold.state.get("claimed"), missing: await plyfold.state.get("nope"), all: await plyfold.state.get() };
+        "#;
+        let outcome = run(script, json!({}), host, Limits::default(), StopHandle::default()).await;
+        assert_eq!(outcome, Outcome::Done(json!({ "one": ["a.rs"], "missing": null, "all": { "claimed": ["a.rs"], "count": 2 } })));
     }
 
     #[tokio::test]
