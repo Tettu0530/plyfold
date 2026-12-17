@@ -18,6 +18,9 @@ use rquickjs::prelude::Async;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Function, Promise};
 use serde_json::Value;
 
+mod transform;
+pub use transform::{MAX_TRANSFORM, TransformLimits, transform};
+
 /// What the program can ask for. Implemented by the engine; tests use a fake
 pub trait Host: Send + Sync + 'static {
     /// Start a session with `request` (the object passed to `plyfold.agent`) and resolve when its turn ends

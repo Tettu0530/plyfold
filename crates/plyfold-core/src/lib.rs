@@ -1116,8 +1116,9 @@ impl Engine {
             .collect()
     }
 
-    fn provider(&self, id: &str) -> Result<plugins::Provider, CoreError> {
-        self.providers().into_iter().map(|(p, _)| p).find(|p| p.id == id).ok_or_else(|| CoreError::Plugin(format!("No loaded plugin provides \"{id}\"")))
+    /// A provider and the folder of the plugin that declares it
+    fn provider_in(&self, id: &str) -> Result<(plugins::Provider, PathBuf), CoreError> {
+        self.providers().into_iter().find(|(p, _)| p.id == id).ok_or_else(|| CoreError::Plugin(format!("No loaded plugin provides \"{id}\"")))
     }
 
     /// The key a profile connects with, read from the keychain or the environment
@@ -1136,24 +1137,34 @@ impl Engine {
 
     /// A provider's models, read with a key typed in the form or else with a saved profile's key
     pub async fn provider_models(&self, provider: &str, key: Option<String>, profile: Option<&str>) -> Result<Vec<plugins::ProviderModel>, CoreError> {
-        let p = self.provider(provider)?;
+        let (p, dir) = self.provider_in(provider)?;
         let spec = p.models.ok_or_else(|| CoreError::Plugin(format!("{} lists no models", p.name)))?;
         let key = key
             .filter(|k| !k.trim().is_empty())
             .or_else(|| profile.and_then(|n| self.profile_key(n)))
             .ok_or_else(|| CoreError::Plugin("Enter the key first".into()))?;
         let v = plugins::fetch_json(&spec.url, key.trim()).await.map_err(CoreError::Plugin)?;
-        Ok(plugins::read_models(&spec, &v))
+        match &spec.transform {
+            Some(t) => plugins::run_transform(&dir, t, v).await.and_then(|out| plugins::models_from_transform(&out)).map_err(CoreError::Plugin),
+            None => Ok(plugins::read_models(&spec, &v)),
+        }
     }
 
     /// A provider's usage windows for a profile that uses it
     async fn provider_quota(&self, provider: &str, profile: &str) -> quota::QuotaReport {
-        let Ok(p) = self.provider(provider) else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
+        let Ok((p, dir)) = self.provider_in(provider) else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
         let Some(spec) = p.usage else { return quota::QuotaReport::only(quota::QuotaStatus::Unsupported) };
         let Some(key) = self.profile_key(profile) else { return quota::QuotaReport::only(quota::QuotaStatus::SignedOut) };
-        match plugins::fetch_json(&spec.url, &key).await {
-            Ok(v) => plugins::read_usage(&spec, &v),
-            Err(_) => quota::QuotaReport::only(quota::QuotaStatus::Unavailable),
+        let Ok(v) = plugins::fetch_json(&spec.url, &key).await else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
+        match &spec.transform {
+            Some(t) => match plugins::run_transform(&dir, t, v).await.and_then(|out| plugins::usage_from_transform(&out)) {
+                Ok(report) => report,
+                Err(e) => {
+                    tracing::warn!("provider {provider}: {e}");
+                    quota::QuotaReport::only(quota::QuotaStatus::Unavailable)
+                }
+            },
+            None => plugins::read_usage(&spec, &v),
         }
     }
 
