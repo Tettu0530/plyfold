@@ -3161,6 +3161,7 @@ name = "plyfold-desktop"
 version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
+ "objc2",
  "opener",
  "plyfold-acp",
  "plyfold-core",

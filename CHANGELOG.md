@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Quitting while sessions are working asks first and lists them; with none working, Plyfold quits as before. On macOS this covers Cmd+Q, the Dock and other apps asking it to quit.
+
 ### Fixed
 
 - The command and config directory fields in Profiles show an example for the profile's agent, instead of a Gemini command and a Codex folder for every agent.

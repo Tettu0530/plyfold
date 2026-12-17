@@ -4,6 +4,8 @@ import { canFork } from "@/lib/agents";
 import { useDocumentVisible } from "@/lib/visibility";
 import { lazy, Suspense, useEffect } from "react";
 
+import { QuitConfirm } from "./components/QuitConfirm";
+
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ImagePreview } from "./components/ImagePreview";
 import { Notifications } from "./components/Notifications";
@@ -245,6 +247,7 @@ export default function App() {
       <ImagePreview />
       <DragLayer />
       <UpdateRestartDialog />
+      <QuitConfirm />
       <PluginInstallDialog />
     </TooltipProvider>
   );

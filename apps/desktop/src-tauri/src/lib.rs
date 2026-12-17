@@ -7,6 +7,7 @@ mod files;
 mod menu;
 mod open_artifact;
 mod platform;
+mod quit;
 mod registry;
 mod shell;
 mod shell_path;
@@ -1837,6 +1838,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            quit::hook_terminate(app.handle());
             let secrets: Arc<dyn SecretStore> =
                 if test_dir.is_some() { Arc::new(MemoryStore::default()) } else { Arc::new(KeychainStore::new(KEYCHAIN_SERVICE)) };
             let state_dir = test_dir.unwrap_or_else(default_state_dir);
@@ -1963,6 +1966,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            quit::quit_answered,
+            quit::quit_now,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_show,
@@ -2102,6 +2107,18 @@ pub fn run() {
         .build(context)
         .expect("failed to start Plyfold")
         .run(|app, event| match event {
+            // Quitting (Cmd+Q, the menu, or closing the window): ask the window first, which confirms when sessions
+            // are still working. Plyfold's own exit (code set) goes through
+            tauri::RunEvent::ExitRequested { api, code: None, .. } => {
+                if quit::ask(app) {
+                    api.prevent_exit();
+                }
+            }
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
+                if quit::ask(app) {
+                    api.prevent_close();
+                }
+            }
             // Launched to open a package (Windows and Linux pass it as an argument)
             tauri::RunEvent::Ready => opened_packages(app, std::env::args_os().skip(1).map(PathBuf::from)),
             // A package double-clicked in Finder, whether or not the app was running
