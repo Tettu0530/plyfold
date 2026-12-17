@@ -1,0 +1,16 @@
+{
+  "schema": 2,
+  "id": "cargo-test-report",
+  "name": "cargo test report",
+  "version": "0.1.0",
+  "description": "Count passed, failed and ignored tests from cargo test output, with each failure",
+  "permissions": [],
+  "reports": [
+    {
+      "id": "cargo-test",
+      "name": "cargo test",
+      "commands": ["cargo test", "cargo nextest run"],
+      "transform": "cargo-test.js"
+    }
+  ]
+}

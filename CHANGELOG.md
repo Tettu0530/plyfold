@@ -7,6 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Plugin transforms (schema 2): a provider's `models` or `usage` can name a `.js` file whose `transform(response)` returns the models or the usage windows, for responses that need more than JSON Pointers. It runs in its own QuickJS runtime with no network, files, timers or keys, for at most 2 seconds and 32 MB. See docs/plugins.md.
+- Plugin reports (schema 2): a plugin can read a verification command's outcome (for example `cargo test`) into passed, failed and skipped counts and the failing tests, shown beside the command in Compare and kept with the evidence. examples/plugins/cargo-test-report reads `cargo test`.
 
 ### Fixed
 
