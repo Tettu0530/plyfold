@@ -251,6 +251,11 @@ struct CommandSpec {
     prompt: String,
 }
 
+/// A plugin folder as a key for its settings: the same folder gives the same key however its separators were written
+pub fn dir_key(dir: &Path) -> String {
+    dir.components().collect::<PathBuf>().display().to_string()
+}
+
 /// Approvals of repository plugins: (repository, plugin id, content hash)
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Approvals {
@@ -473,7 +478,7 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
         reports: Vec::new(),
         permissions: Vec::new(),
         hooks: Vec::new(),
-        hooks_enabled: !approvals.hooks_off.contains(&dir.display().to_string()),
+        hooks_enabled: !approvals.hooks_off.contains(&dir_key(dir)),
     };
     match read(dir, &folder) {
         Ok((manifest, hash)) => {

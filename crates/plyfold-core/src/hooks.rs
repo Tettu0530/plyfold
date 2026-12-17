@@ -41,10 +41,11 @@ impl Engine {
     pub fn set_plugin_hooks(&self, dir: &str, enabled: bool) -> Result<(), CoreError> {
         let path = self.plugin_approvals_path();
         let mut approvals = plugins::Approvals::load(&path);
+        let dir = plugins::dir_key(std::path::Path::new(dir));
         if enabled {
-            approvals.hooks_off.remove(dir);
+            approvals.hooks_off.remove(&dir);
         } else {
-            approvals.hooks_off.insert(dir.to_string());
+            approvals.hooks_off.insert(dir);
         }
         approvals.save(&path).map_err(|e| CoreError::Plugin(e.to_string()))
     }
