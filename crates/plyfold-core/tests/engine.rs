@@ -2134,3 +2134,58 @@ async fn a_workflow_refuses_a_default_profile_outside_its_profiles() {
     assert!(eng.store().workflows_of(&parent.id).unwrap().is_empty());
     eng.close_session(&parent.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn plugin_hooks_prompt_after_a_turn_and_can_stop_a_merge() {
+    let base = tmp("plugin-hooks");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let state = base.join("state");
+    let eng = engine(&state, 60_000);
+    let dir = state.join("plugins/guard");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        r#"{"schema":3,"id":"guard","name":"Guard","permissions":["git:read","session:prompt"],
+            "hooks":[{"on":"turn_end","script":"turn.js"},{"on":"before_merge","script":"merge.js"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("turn.js"),
+        r#"async function handle(event) {
+             const files = await plyfold.git.changedFiles();
+             await plyfold.session.prompt(`hook saw ${files.length} changed files after ${event.on} on ${event.session.branch}`);
+           }"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("merge.js"), r#"function handle(event) { return { block: `checks have not passed on ${event.session.branch}` }; }"#).unwrap();
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let branch = s.branch.clone().unwrap();
+
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == s.id)).await;
+    // The hook prompts the session: a second turn, whose end runs no hooks, so nothing loops
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == s.id)).await;
+    let third = tokio::time::timeout(Duration::from_millis(1500), async {
+        loop {
+            if let Ok(EngineEvent::TurnEnded { session_id, .. }) = rx.recv().await
+                && session_id == s.id
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(third.is_err(), "a turn a hook started ran the hook again");
+    let events = eng.store().events(&s.id, None, 10_000).unwrap();
+    let seen: Vec<_> = events.iter().filter(|e| e.payload.contains("hook saw")).map(|e| e.payload.chars().take(400).collect::<String>()).collect();
+    assert!(events.iter().any(|e| e.payload.contains("hook saw ") && e.payload.contains(&format!("changed files after turn_end on {branch}"))), "{seen:?}");
+
+    // before_merge stops the merge with the plugin's reason, and turning the hooks off lets it through
+    let err = eng.merge_checked(&s.id).await.unwrap_err().to_string();
+    assert!(err.contains("Guard") && err.contains(&format!("checks have not passed on {branch}")), "{err}");
+    eng.set_plugin_hooks(&dir.display().to_string(), false).unwrap();
+    assert!(eng.before_merge(&s.id).await.is_ok());
+}

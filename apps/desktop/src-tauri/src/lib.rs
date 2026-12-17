@@ -470,6 +470,12 @@ async fn approve_plugin(state: State<'_, AppState>, repo: String, id: String, ha
     blocking(&state, move |e| e.approve_plugin(&repo, &id, &hash)).await
 }
 
+/// Turn a plugin's hooks on or off
+#[tauri::command]
+async fn set_plugin_hooks(state: State<'_, AppState>, dir: String, enabled: bool) -> CmdResult<()> {
+    blocking(&state, move |e| e.set_plugin_hooks(&dir, enabled)).await
+}
+
 #[derive(Serialize)]
 struct PluginCommandOut {
     name: String,
@@ -1575,10 +1581,13 @@ async fn merge_session(state: State<'_, AppState>, id: String, comparison: Optio
             ));
         }
     }
-    let merge_id = id.clone();
-    let target = blocking(&state, move |e| e.merge(&merge_id)).await?;
+    // Plugins' before_merge hooks may stop it
+    let target = state.engine.merge_checked(&id).await.map_err(err)?;
     // Snapshot supplied by Compare before committing or cleaning up the candidate's worktree.
     let history_error = comparison.as_ref().and_then(|record| state.engine.store().save_comparison(record).err()).map(err);
+    if let Some(record) = &comparison {
+        state.engine.compare_ended(record);
+    }
     let cleanup = state.settings.read().unwrap().cleanup_after_merge;
     let mut cleanup_error = None;
     let cleaned = if cleanup {
@@ -1794,6 +1803,7 @@ fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
         | E::ResumeScheduled { session_id, .. }
         | E::MailWaiting { session_id, .. }
         | E::MailResolved { session_id, .. }
+        | E::PluginNotify { session_id, .. }
         | E::ApprovalMode { session_id, .. } => session_id,
     }
 }
@@ -2023,6 +2033,7 @@ pub fn run() {
             profile_quota,
             list_plugins,
             approve_plugin,
+            set_plugin_hooks,
             plugin_commands,
             expand_plugin_command,
             open_plugins_folder,

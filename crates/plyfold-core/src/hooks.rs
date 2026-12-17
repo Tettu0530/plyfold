@@ -1,0 +1,327 @@
+//! Plugin hooks (schema 3): a plugin's handler run when a turn ends, before a merge, when a session is created and when
+//! a comparison ends. Each runs in its own sandbox (see plyfold_workflow::run_hook) and reaches Plyfold only through
+//! the calls its plugin's permissions allow, answered here for the session the event is about.
+//!
+//! A hook that fails or runs too long is reported to the session and stops nothing; only a `before_merge` hook that
+//! returns `{ block: "reason" }` stops the merge.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::plugins::{self, HookEvent, HookSpec, PluginInfo};
+use crate::{CoreError, Engine, EngineEvent};
+
+/// Checks run by hooks at once, across every session, so hooks on many sessions do not swamp the machine
+const HOOK_CHECKS: usize = 2;
+/// A check a hook runs is stopped after this long
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// What a hook gets of a check's output: the end, where failures usually are
+const KEEP_OUTPUT: usize = 32 * 1024;
+/// A hook's prompt to its session
+const MAX_PROMPT: usize = 32 * 1024;
+
+fn check_slots() -> &'static tokio::sync::Semaphore {
+    static SLOTS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    SLOTS.get_or_init(|| tokio::sync::Semaphore::new(HOOK_CHECKS))
+}
+
+/// What a hook returned and which plugin it came from
+pub struct HookRun {
+    pub plugin: String,
+    pub result: Result<Value, String>,
+}
+
+impl Engine {
+    /// Turn a plugin's hooks on or off (Settings → Plugins)
+    pub fn set_plugin_hooks(&self, dir: &str, enabled: bool) -> Result<(), CoreError> {
+        let path = self.plugin_approvals_path();
+        let mut approvals = plugins::Approvals::load(&path);
+        let dir = plugins::dir_key(std::path::Path::new(dir));
+        if enabled {
+            approvals.hooks_off.remove(&dir);
+        } else {
+            approvals.hooks_off.insert(dir);
+        }
+        approvals.save(&path).map_err(|e| CoreError::Plugin(e.to_string()))
+    }
+
+    /// The hooks for `event` that the session's plugins declare and that are on
+    fn hooks_for(&self, id: &str, event: HookEvent) -> Vec<(PluginInfo, HookSpec)> {
+        let Ok(rec) = self.inner.store.get_session(id) else { return Vec::new() };
+        self.session_plugins(&rec)
+            .into_iter()
+            .filter(|p| p.hooks_enabled)
+            .flat_map(|p| p.hooks.iter().filter(|h| h.on == event).cloned().map(|h| (p.clone(), h)).collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// What every hook receives: the event and the session it is about (no paths)
+    fn hook_event(&self, id: &str, event: HookEvent, extra: Value) -> Value {
+        let rec = self.inner.store.get_session(id).ok();
+        let mut out = json!({
+            "on": event.as_str(),
+            "session": rec.map(|r| json!({
+                "id": r.id,
+                "title": r.title,
+                "profile": r.profile,
+                "agent": r.agent,
+                "branch": r.branch,
+                "repo": r.repo_path.as_deref().and_then(|p| Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned()),
+            })),
+        });
+        if let (Some(out), Value::Object(extra)) = (out.as_object_mut(), extra) {
+            out.extend(extra);
+        }
+        out
+    }
+
+    /// Run the session's hooks for `event` one after another and return what each gave back. A failure is reported
+    /// to the session as a warning
+    pub async fn run_hooks(&self, id: &str, event: HookEvent, extra: Value) -> Vec<HookRun> {
+        let hooks = self.hooks_for(id, event);
+        if hooks.is_empty() {
+            return Vec::new();
+        }
+        let payload = self.hook_event(id, event, extra);
+        let mut out = Vec::new();
+        for (plugin, hook) in hooks {
+            let result = match plugins::hook_source(Path::new(&plugin.dir), &hook.script) {
+                Ok(source) => {
+                    let host = Arc::new(Host {
+                        engine: self.clone(),
+                        session: id.to_string(),
+                        plugin: plugin.name.clone(),
+                        handle: tokio::runtime::Handle::current(),
+                    });
+                    let (payload, permissions) = (payload.clone(), plugin.permissions.clone());
+                    // QuickJS is not Send: the handler gets a thread and a runtime of its own; its calls run on the engine's
+                    tokio::task::spawn_blocking(move || {
+                        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().map_err(|e| e.to_string())?;
+                        rt.block_on(plyfold_workflow::run_hook(&source, payload, &permissions, host, plyfold_workflow::HookLimits::default()))
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                }
+                Err(e) => Err(e),
+            };
+            if let Err(e) = &result {
+                let name = &plugin.name;
+                let on = event.as_str();
+                self.inner.notice_warn(
+                    id,
+                    plyfold_i18n::tr!(
+                        "プラグイン「{name}」の {on} フックが失敗しました: {e}",
+                        "The {on} hook of the plugin \"{name}\" failed: {e}",
+                        "插件“{name}”的 {on} 钩子失败：{e}",
+                        "Falló el hook {on} del plugin «{name}»: {e}",
+                        "O hook {on} do plugin \"{name}\" falhou: {e}",
+                        "Le hook {on} du plugin « {name} » a échoué : {e}",
+                        "플러그인 \"{name}\"의 {on} 훅이 실패했습니다: {e}",
+                        "Хук {on} плагина «{name}» завершился с ошибкой: {e}"
+                    ),
+                );
+            }
+            out.push(HookRun { plugin: plugin.name, result });
+        }
+        out
+    }
+
+    /// Run hooks without waiting for them
+    pub(crate) fn spawn_hooks(&self, id: &str, event: HookEvent, extra: Value) {
+        if self.hooks_for(id, event).is_empty() {
+            return;
+        }
+        let (engine, id) = (self.clone(), id.to_string());
+        tokio::spawn(async move {
+            engine.run_hooks(&id, event, extra).await;
+        });
+    }
+
+    /// Ask the session's `before_merge` hooks; the first that returns `{ block: "reason" }` stops the merge
+    pub async fn before_merge(&self, id: &str) -> Result<(), CoreError> {
+        let target = self.inner.store.get_session(id).ok().and_then(|r| r.repo_path).and_then(|repo| plyfold_worktree::current_branch(Path::new(&repo)));
+        for run in self.run_hooks(id, HookEvent::BeforeMerge, json!({ "target": target })).await {
+            let Ok(v) = run.result else { continue };
+            let Some(reason) = v.get("block").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty()) else { continue };
+            let reason: String = reason.chars().take(500).collect();
+            let name = run.plugin;
+            return Err(CoreError::Plugin(plyfold_i18n::tr!(
+                "プラグイン「{name}」がマージを止めました: {reason}",
+                "The plugin \"{name}\" stopped the merge: {reason}",
+                "插件“{name}”阻止了合并：{reason}",
+                "El plugin «{name}» detuvo la fusión: {reason}",
+                "O plugin \"{name}\" impediu a mesclagem: {reason}",
+                "Le plugin « {name} » a arrêté la fusion : {reason}",
+                "플러그인 \"{name}\"이 병합을 막았습니다: {reason}",
+                "Плагин «{name}» остановил слияние: {reason}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Merge after the `before_merge` hooks agree
+    pub async fn merge_checked(&self, id: &str) -> Result<String, CoreError> {
+        self.before_merge(id).await?;
+        let engine = self.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || engine.merge(&id)).await.map_err(|e| CoreError::Plugin(e.to_string()))?
+    }
+
+    /// A comparison ended with a run taken: run `compare_end` hooks on that run's session
+    pub fn compare_ended(&self, record: &plyfold_store::ComparisonRecord) {
+        let Some(taken) = record.taken_session.as_deref() else { return };
+        let runs: Vec<Value> = record
+            .runs
+            .iter()
+            .map(|r| {
+                json!({
+                    "session": r.session_id,
+                    "profile": r.profile,
+                    "branch": r.branch,
+                    "files": r.files,
+                    "added": r.added,
+                    "removed": r.removed,
+                    "checks": r.checks.iter().map(|c| json!({ "command": c.command, "status": c.status })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        self.spawn_hooks(taken, HookEvent::CompareEnd, json!({ "comparison": { "title": record.title, "taken": taken, "runs": runs } }));
+    }
+
+    /// The next turn of `id` was started by a hook: its end runs no `turn_end` hooks, so a hook cannot loop
+    fn mark_hook_prompt(&self, id: &str) {
+        self.inner.hook_prompts.lock().unwrap().insert(id.to_string());
+    }
+
+    /// Whether the turn that just ended was started by a hook (and forget it)
+    pub(crate) fn took_hook_prompt(&self, id: &str) -> bool {
+        self.inner.hook_prompts.lock().unwrap().remove(id)
+    }
+
+    /// A check from the repository's settings, run in the session's folder
+    async fn hook_check(&self, id: &str, command: &str) -> Result<Value, String> {
+        let (rec, dir) = self.git_workspace(id).map_err(|e| e.to_string())?;
+        let declared = rec.repo_path.as_deref().map(|r| self.repo_settings(r).checks).unwrap_or_default();
+        if !declared.iter().any(|c| c == command) {
+            return Err(format!("\"{command}\" is not one of the repository's checks ({})", declared.join(", ")));
+        }
+        let _slot = check_slots().acquire().await.map_err(|e| e.to_string())?;
+        Ok(run_check(&dir, command).await)
+    }
+}
+
+/// Run `command` in a shell in `dir`, with a time limit, and describe how it went
+async fn run_check(dir: &PathBuf, command: &str) -> Value {
+    let started = Instant::now();
+    let mut cmd = if cfg!(windows) {
+        let mut c = tokio::process::Command::new("cmd");
+        c.arg("/C").arg(command);
+        c
+    } else {
+        let mut c = tokio::process::Command::new("sh");
+        c.arg("-c").arg(command);
+        c
+    };
+    cmd.current_dir(dir).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let (status, code, output) = match tokio::time::timeout(CHECK_TIMEOUT, cmd.output()).await {
+        Err(_) => ("timeout", None, String::new()),
+        Ok(Err(e)) => ("failed", None, e.to_string()),
+        Ok(Ok(out)) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+            (if out.status.success() { "passed" } else { "failed" }, out.status.code(), text)
+        }
+    };
+    let cut = output.len() > KEEP_OUTPUT;
+    let output = if cut {
+        let mut start = output.len() - KEEP_OUTPUT;
+        while !output.is_char_boundary(start) {
+            start += 1;
+        }
+        output[start..].to_string()
+    } else {
+        output
+    };
+    json!({ "command": command, "status": status, "exit_code": code, "output": output, "truncated": cut, "duration_ms": started.elapsed().as_millis() as u64 })
+}
+
+/// Answers one hook's calls for the session its event is about
+struct Host {
+    engine: Engine,
+    session: String,
+    plugin: String,
+    /// The engine's runtime, where the calls run (the handler's own runtime ends with it)
+    handle: tokio::runtime::Handle,
+}
+
+impl plyfold_workflow::HookHost for Host {
+    fn call(&self, method: String, args: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
+        let (engine, id, plugin) = (self.engine.clone(), self.session.clone(), self.plugin.clone());
+        let call = self.handle.spawn(async move { answer(engine, id, plugin, method, args).await });
+        Box::pin(async move { call.await.map_err(|e| e.to_string())? })
+    }
+}
+
+async fn answer(engine: Engine, id: String, plugin: String, method: String, args: Value) -> Result<Value, String> {
+    match method.as_str() {
+        "git.changedFiles" => {
+            let diff = blocking(&engine, move |e| e.diff(&id)).await?;
+            Ok(Value::Array(
+                diff.files
+                    .iter()
+                    .map(|f| json!({ "path": f.path, "added": f.added, "removed": f.removed, "untracked": f.untracked, "binary": f.binary }))
+                    .collect(),
+            ))
+        }
+        "git.diffStat" => {
+            let stats = blocking(&engine, move |e| e.diff_stats(&id, false)).await?;
+            serde_json::to_value(stats).map_err(|e| e.to_string())
+        }
+        "checks.commands" => {
+            let rec = engine.inner.store.get_session(&id).map_err(|e| e.to_string())?;
+            Ok(json!(rec.repo_path.as_deref().map(|r| engine.repo_settings(r).checks).unwrap_or_default()))
+        }
+        "checks.run" => {
+            let command = args.get("command").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+            engine.hook_check(&id, &command).await
+        }
+        "session.prompt" => {
+            let text = args.get("text").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+            if text.is_empty() {
+                return Err("the prompt is empty".into());
+            }
+            if text.len() > MAX_PROMPT {
+                return Err(format!("the prompt is longer than {} KB", MAX_PROMPT / 1024));
+            }
+            engine.mark_hook_prompt(&id);
+            match engine.prompt(&id, &text).await {
+                Ok(()) => Ok(Value::Null),
+                Err(e) => {
+                    engine.took_hook_prompt(&id);
+                    Err(e.to_string())
+                }
+            }
+        }
+        "notify" => {
+            let text = |k: &str, max: usize| args.get(k).and_then(Value::as_str).unwrap_or_default().chars().take(max).collect::<String>();
+            let (title, body) = (text("title", 120), text("body", 500));
+            if title.trim().is_empty() {
+                return Err("the notification has no title".into());
+            }
+            engine.inner.emit(EngineEvent::PluginNotify { session_id: id, plugin, title, body });
+            Ok(Value::Null)
+        }
+        other => Err(format!("plyfold has no call {other}")),
+    }
+}
+
+async fn blocking<T: Send + 'static>(engine: &Engine, f: impl FnOnce(&Engine) -> Result<T, CoreError> + Send + 'static) -> Result<T, String> {
+    let engine = engine.clone();
+    tokio::task::spawn_blocking(move || f(&engine)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}

@@ -139,6 +139,20 @@ export interface PluginInfo {
   hash: string;
   commands: { name: string; description: string; hint: string | null }[];
   providers: PluginProvider[];
+  /** What its hooks may do: "git:read", "checks:run", "session:prompt", "notify" */
+  permissions: PluginPermission[];
+  hooks: PluginHook[];
+  /** Whether its hooks run (they can be turned off in Settings → Plugins) */
+  hooks_enabled: boolean;
+}
+
+export type PluginPermission = "git:read" | "checks:run" | "session:prompt" | "notify";
+export type HookEvent = "turn_end" | "before_merge" | "session_created" | "compare_end";
+
+/** A handler a plugin runs when something happens (schema 3) */
+export interface PluginHook {
+  on: HookEvent;
+  script: string;
 }
 
 /** A `.plyfold-plugin` unpacked and checked, waiting to be installed */
@@ -247,6 +261,8 @@ export type EngineEvent =
   | { type: "workspace_changed"; session: SessionRecord }
   /** A prompt stopped by a usage limit goes out again at `at` (ms); null when that is no longer planned */
   | { type: "resume_scheduled"; session_id: string; at: number | null }
+  /** A plugin's hook asked for a notification about the session */
+  | { type: "plugin_notify"; session_id: string; plugin: string; title: string; body: string }
   /** Approval mode for a conversation or side chat changed */
   | { type: "approval_mode"; session_id: string; mode: ApprovalMode }
   /** A Superweave workflow was requested or changed (the script only while it waits to be allowed) */

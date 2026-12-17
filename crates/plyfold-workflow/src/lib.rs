@@ -18,7 +18,9 @@ use rquickjs::prelude::Async;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Function, Promise};
 use serde_json::Value;
 
+mod hook;
 mod transform;
+pub use hook::{HookHost, HookLimits, MAX_HOOK, PERMISSIONS, permission_of, run_hook};
 pub use transform::{MAX_TRANSFORM, TransformLimits, transform};
 
 /// What the program can ask for. Implemented by the engine; tests use a fake

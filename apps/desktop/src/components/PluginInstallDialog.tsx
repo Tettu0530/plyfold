@@ -1,4 +1,5 @@
-// What a `.plyfold-plugin` adds, before it is installed: its commands and, for a provider, the hosts it sends requests to
+// What a `.plyfold-plugin` adds, before it is installed: its commands, for a provider the hosts it sends requests to,
+// and its hooks with what they may do
 import { PackagePlus, Puzzle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,7 @@ import { useT } from "@/i18n";
 import type { PluginInfo } from "@/lib/types";
 import { dismissPackage, installPackage, usePluginPackage } from "@/state/pluginPackage";
 import { Spinner } from "./icons";
+import { PluginHooksSummary } from "./PluginHooks";
 
 /** The hosts a plugin's providers call */
 export function providerHosts(p: PluginInfo): string[] {
@@ -81,6 +83,7 @@ export function PluginInstallDialog() {
                 </ul>
               </section>
             )}
+            <PluginHooksSummary plugin={p} />
           </div>
         )}
         <DialogFooter>
