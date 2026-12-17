@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { Keys } from "../Keys";
 import { newestPending, openWorkflowPanel } from "./WorkflowCard";
-import { AccessPicker, GovernanceLimits } from "./WorkflowGovernance";
+import { AccessPicker, CommandList, GovernanceLimits } from "./WorkflowGovernance";
 import type { WorkflowAccess } from "@/lib/types";
 
 export function WorkflowApproval({ sessionId }: { sessionId: string }) {
@@ -55,6 +55,7 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
             {defaultProfile && <span>{t("subagent.wfDefaultProfile", { profile: defaultProfile })}</span>}
           </span>
           <GovernanceLimits workflow={workflow} />
+          <CommandList workflow={workflow} />
           <AccessPicker value={access ?? workflow.governance.access} onChange={setAccess} />
           <button
             type="button"

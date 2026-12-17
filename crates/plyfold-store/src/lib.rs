@@ -304,6 +304,9 @@ pub struct WorkflowGovernance {
     pub max_sessions: u32,
     /// Tokens its sessions may use in all; past it, nothing more starts and the workflow stops
     pub budget_tokens: Option<u64>,
+    /// Commands `plyfold.run` may run, exactly as declared and shown to the person
+    #[serde(default)]
+    pub commands: Vec<String>,
 }
 
 /// One line of a workflow's record of what happened
@@ -2149,7 +2152,13 @@ mod tests {
             error: None,
             created_at: 1,
             finished_at: None,
-            governance: WorkflowGovernance { access: Access::Read, profiles: vec!["claude".into()], max_sessions: 3, budget_tokens: Some(1000) },
+            governance: WorkflowGovernance {
+                access: Access::Read,
+                profiles: vec!["claude".into()],
+                max_sessions: 3,
+                budget_tokens: Some(1000),
+                commands: vec!["npm test".into()],
+            },
             audit: vec![],
             tokens: 0,
             question: Some(WorkflowQuestion {

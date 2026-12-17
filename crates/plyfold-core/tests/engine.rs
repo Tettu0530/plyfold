@@ -2321,3 +2321,71 @@ async fn a_workflow_and_its_sessions_share_values() {
     assert!(eng.session_workflow_state(child, &serde_json::json!({ "op": "get" })).is_err());
     eng.close_session(&parent.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_workflow_runs_only_the_commands_it_declared() {
+    use plyfold_store::WorkflowStatus;
+    let root = tmp("workflow-run");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+
+    let script = r#"
+        const r = await plyfold.agent({ prompt: "hi" });
+        const ran = await plyfold.run("echo checked", { session: r.session });
+        const here = await plyfold.run("echo checked");
+        const errors = [];
+        for (const call of [() => plyfold.run("echo other"), () => plyfold.run("echo checked", { session: "nope" })]) {
+          try { await call(); } catch (e) { errors.push(String(e)); }
+        }
+        return { ran, here, errors };
+    "#;
+    let req =
+        serde_json::from_value(serde_json::json!({ "script": script, "title": "running", "profile": "mock", "commands": ["echo checked", " echo checked "] }))
+            .unwrap();
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    assert_eq!(w.governance.commands, vec!["echo checked".to_string()], "trimmed and once");
+    eng.approve_workflow(&w.id, None).unwrap();
+
+    let done = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await else { continue };
+            if workflow.id == w.id && workflow.status.finished() {
+                break workflow;
+            }
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let result = done.result.unwrap();
+    assert_eq!(result["ran"]["status"], "passed", "{result}");
+    assert!(result["ran"]["output"].as_str().unwrap().contains("checked"), "{result}");
+    assert_eq!(result["here"]["status"], "passed", "{result}");
+    let errors = result["errors"].as_array().unwrap();
+    assert!(errors[0].as_str().unwrap().contains("not one of the workflow's commands"), "{result}");
+    assert!(errors[1].as_str().unwrap().contains("a session this workflow started"), "{result}");
+    let commands = done.audit.iter().filter(|a| a.kind == "command").count();
+    assert_eq!(commands, 2, "{:?}", done.audit);
+    assert!(done.audit.iter().any(|a| a.kind == "allowed" && a.text.contains("commands echo checked")), "{:?}", done.audit);
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_workflow_refuses_bad_command_lists() {
+    let root = tmp("workflow-run-bad");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let script = "await plyfold.agent({ prompt: 'hi' });";
+    for commands in [serde_json::json!(["a\nb"]), serde_json::json!([""]), serde_json::json!((0..11).map(|i| format!("echo {i}")).collect::<Vec<_>>())] {
+        let req = serde_json::from_value(serde_json::json!({ "script": script, "profile": "mock", "commands": commands })).unwrap();
+        assert!(eng.request_workflow(&parent.id, req).await.is_err(), "{commands}");
+    }
+    eng.close_session(&parent.id).await.unwrap();
+}

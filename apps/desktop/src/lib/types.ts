@@ -344,6 +344,8 @@ export interface WorkflowGovernance {
   profiles: string[];
   max_sessions: number;
   budget_tokens: number | null;
+  /** Commands `plyfold.run` may run, exactly as declared */
+  commands?: string[];
 }
 
 export interface AuditEntry {

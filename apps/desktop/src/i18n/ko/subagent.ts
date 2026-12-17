@@ -108,4 +108,6 @@ export const subagent: Record<keyof typeof source, string> = {
   wfAuditAnswered: "답변",
   wfAuditState: "값 설정",
   wfState: "공유 값",
+  wfCommands: "실행할 수 있는 명령",
+  wfAuditCommand: "명령 실행",
 };

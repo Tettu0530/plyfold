@@ -1,5 +1,6 @@
 // What a Superweave run may do: the access its sessions get (chosen when it is allowed), its limits, and the record of
 // what happened under them
+import { SquareTerminal } from "lucide-react";
 import { useStore } from "@/state/store";
 import { useT, type MessageKey } from "@/i18n";
 import { tokens } from "@/lib/format";
@@ -22,6 +23,28 @@ export function AccessPicker({ value, onChange }: { value: WorkflowAccess; onCha
         options={ACCESS.map((a) => ({ value: a, label: t(ACCESS_LABEL[a]) }))}
       />
       <p className="m-0 text-xs text-muted-foreground">{t(ACCESS_HINT[value])}</p>
+    </div>
+  );
+}
+
+/** The commands the program may run, shown before the person allows it */
+export function CommandList({ workflow }: { workflow: WorkflowRecord }) {
+  const t = useT();
+  const commands = workflow.governance.commands ?? [];
+  if (commands.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="flex items-center gap-1 text-xs text-muted-foreground">
+        <SquareTerminal className="size-3.5" aria-hidden />
+        {t("subagent.wfCommands")}
+      </span>
+      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+        {commands.map((c) => (
+          <li key={c} className="truncate font-mono text-xs text-foreground" title={c}>
+            {c}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -63,6 +86,7 @@ const KIND_LABEL: Record<string, MessageKey> = {
   asked: "subagent.wfAuditAsked",
   answered: "subagent.wfAuditAnswered",
   state: "subagent.wfAuditState",
+  command: "subagent.wfAuditCommand",
   done: "subagent.wfStatusDone",
   failed: "subagent.wfStatusFailed",
   stopped: "subagent.wfStatusStopped",

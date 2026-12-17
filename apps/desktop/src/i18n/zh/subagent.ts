@@ -108,4 +108,6 @@ export const subagent: Record<keyof typeof source, string> = {
   wfAuditAnswered: "回答",
   wfAuditState: "设置值",
   wfState: "共享值",
+  wfCommands: "可运行的命令",
+  wfAuditCommand: "运行命令",
 };

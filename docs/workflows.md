@@ -62,6 +62,12 @@ await plyfold.state.set("claimed", ["src/parse.ts"]);
 const claimed = await plyfold.state.get("claimed"); // a value, or null
 const everything = await plyfold.state.get();      // every key and value
 
+// Run one of the commands declared in run_workflow's commands (exactly as written), in the worktree of a session the
+// workflow started whose turn has ended, or without session in the asking session's folder. Waits for a free place
+// (shared with plugin hooks, two at a time) and stops after 10 minutes
+const test = await plyfold.run("npm test", { session: r.session });
+// test = { command, status: "passed" | "failed" | "timeout", exit_code, output (its last 32 KB), truncated, duration_ms }
+
 // Progress, shown in the workflow card
 plyfold.phase("Review");
 plyfold.log("3 of 12 modules done");
@@ -77,6 +83,10 @@ Where a session works:
 | `"worktree"` (default) | A git worktree of its own, from the current commit. With `from`, from another session of the same workflow as it is now, committed or not (once that session's turn has ended); its branch then includes that work | As allowed |
 | `"shared"` | The asking session's folder (its worktree, or the repository) | Read only, so sessions working at once do not edit the same files |
 | `"none"` | An empty folder of its own, outside the repository | Read only |
+
+A workflow declares at most 10 commands of up to 500 bytes each. The person sees them in the approval card before
+allowing the workflow, whatever access they choose for its sessions, and each run is noted in the record with its
+status. A command that was not declared, or a session the workflow did not start, makes `plyfold.run` throw.
 
 The shared state holds at most 100 keys of up to 100 characters and 256 KB in all. Each change is saved with the
 workflow and noted in its record with the session that made it, and the side panel lists the current values.

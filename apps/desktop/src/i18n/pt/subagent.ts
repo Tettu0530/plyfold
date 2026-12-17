@@ -108,4 +108,6 @@ export const subagent: Record<keyof typeof source, string> = {
   wfAuditAnswered: "Resposta",
   wfAuditState: "Valor salvo",
   wfState: "Valores compartilhados",
+  wfCommands: "Comandos que pode executar",
+  wfAuditCommand: "Comando executado",
 };
