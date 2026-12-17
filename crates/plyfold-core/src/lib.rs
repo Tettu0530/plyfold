@@ -1247,6 +1247,16 @@ impl Engine {
     }
 
     pub async fn start_session_with_created(&self, req: StartSession, created: impl FnOnce(&SessionRecord) + Send) -> Result<SessionRecord, CoreError> {
+        self.start_session_from(req, None, created).await
+    }
+
+    /// A session whose worktree starts from `base` (a commit or branch) instead of the repository's HEAD
+    pub(crate) async fn start_session_from(
+        &self,
+        req: StartSession,
+        base: Option<String>,
+        created: impl FnOnce(&SessionRecord) + Send,
+    ) -> Result<SessionRecord, CoreError> {
         let inner = &self.inner;
         let agent = inner.config.read().unwrap().profiles.get(&req.profile).map(|p| p.agent.clone()).unwrap_or_else(|| req.profile.clone());
         let rec = inner.store.create_session(NewSession { title: req.title, profile: req.profile.clone(), agent, ..Default::default() })?;
@@ -1255,7 +1265,7 @@ impl Engine {
 
         let prepared: Result<PathBuf, CoreError> = (|| {
             if req.worktree {
-                let wt = inner.worktrees.create(&req.repo, &rec.id, None)?;
+                let wt = inner.worktrees.create(&req.repo, &rec.id, base.as_deref())?;
                 inner.store.set_workspace(
                     &rec.id,
                     Some(&wt.repo.display().to_string()),
@@ -4546,7 +4556,7 @@ fn sessions_sharing_worktree(inner: &Inner, id: &str, worktree_path: &str) -> Re
         .collect())
 }
 
-fn worktree_of(rec: &SessionRecord) -> Option<Worktree> {
+pub(crate) fn worktree_of(rec: &SessionRecord) -> Option<Worktree> {
     Some(Worktree {
         repo: PathBuf::from(rec.repo_path.as_ref()?),
         path: PathBuf::from(rec.worktree_path.as_ref()?),

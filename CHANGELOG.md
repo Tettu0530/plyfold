@@ -7,6 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Superweave can ask the person: `plyfold.ask(question)` shows a question above the composer, with choices (one or several) and, if the script allows, a written answer, and the program waits for the answer. The session shows as waiting for you, a notification is posted, and the question and answer go into the workflow's record.
+- Superweave sessions can work somewhere other than a fresh worktree: `workspace: "shared"` reads the asking session's folder, `workspace: "none"` gets an empty folder (both read only), and `from: session` starts a worktree from another session's work, uncommitted changes included.
 - Plugin hooks (schema 3): a plugin can run a handler when a turn ends, before a merge, when a session is created and when a comparison ends. It runs in the same sandbox as transforms and reaches Plyfold only through the permissions it declares: `git:read` (the session's changed files), `checks:run` (one of the repository's checks), `session:prompt` (send the session a message) and `notify`. A `before_merge` hook can stop a merge with a reason. Settings → Plugins and the install dialog list each plugin's hooks and permissions in plain words, and its hooks can be turned off. examples/plugins/lint-after-turn sends lint problems to the agent after a turn. See docs/plugins.md.
 
 ## [0.21.1] - 2026-12-17
