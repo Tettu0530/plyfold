@@ -6,4 +6,9 @@ export const app: Record<keyof typeof source, string> = {
   browserOnly: "O navegador é somente leitura. Inicie com Tauri para conectar ao motor.",
   showSidebar: "Mostrar barra lateral",
   hideSidebar: "Ocultar barra lateral",
+  quitTitle: "Há sessões trabalhando",
+  quitDetail: "{count} sessões estão trabalhando. Ao sair, os agentes param no meio do turno.",
+  quitMore: "e mais {count}",
+  quitCancel: "Cancelar",
+  quitConfirm: "Sair",
 };
