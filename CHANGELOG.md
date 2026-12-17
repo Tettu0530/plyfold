@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Superweave can ask the person: `plyfold.ask(question)` shows a question above the composer, with choices (one or several) and, if the script allows, a written answer, and the program waits for the answer. The session shows as waiting for you, a notification is posted, and the question and answer go into the workflow's record.
+
 ## [0.21.1] - 2026-12-17
 
 ### Added

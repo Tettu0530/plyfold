@@ -31,6 +31,7 @@ import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
+import { WorkflowQuestions } from "./WorkflowQuestion";
 import { Transcript } from "./Transcript";
 import { PaneMenu } from "./PaneMenu";
 import { useKeys } from "@/state/keys";
@@ -245,6 +246,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             })}
             {view.permissions.length === 0 && <WorkflowApproval sessionId={id} />}
             <QuestionForms session={id} forms={view.forms} />
+            <WorkflowQuestions sessionId={id} />
           </div>
 
           <ResumeBar id={id} />
