@@ -772,6 +772,8 @@ struct Inner {
     workflows: workflow::Registry,
     /// Tool calls counted so far, by session (Superweave's activity)
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
+    /// Sessions a running workflow started: what they may do, and the workflow. Plyfold answers their tool requests
+    workflow_access: Mutex<HashMap<String, (plyfold_store::Access, String)>>,
 }
 
 struct StartingTurn {
@@ -970,6 +972,7 @@ impl Engine {
                 approval_modes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
                 tool_tallies: Mutex::new(HashMap::new()),
+                workflow_access: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -4420,6 +4423,31 @@ fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     }
 }
 
+/// What a workflow's session may do without the person: reading inside its folders always; editing inside them from
+/// `Edit`; commands and other tools only with `Commands`
+fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf]) -> bool {
+    use plyfold_store::Access;
+    if is_artifact_tool(v) {
+        return true;
+    }
+    match effective_kind(v) {
+        Some("fetch" | "think") => true,
+        Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| paths.is_empty() || inside(&paths, roots)),
+        Some("edit" | "delete" | "move") => access != Access::Read && !roots.is_empty() && inside(&locations(v), roots),
+        _ => access == Access::Commands,
+    }
+}
+
+/// The mode a workflow's session starts in: one that asks before acting, so Plyfold's answers by access apply
+fn workflow_mode(info: &SessionInfo) -> Option<String> {
+    const ASKING: [&str; 3] = ["default", "read-only", "read_only"];
+    let ids: Vec<&str> = match info.option(Category::Mode) {
+        Some(o) => o.choices.iter().map(|c| c.value.as_str()).collect(),
+        None => info.modes.iter().map(|c| c.value.as_str()).collect(),
+    };
+    ASKING.iter().find(|m| ids.contains(m)).map(|m| m.to_string())
+}
+
 /// Requests a side chat allows automatically in `ApprovalMode::Auto`.
 fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path) -> bool {
     if is_artifact_tool(v) {
@@ -4887,6 +4915,39 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 };
                 let title = v["toolCall"]["title"].as_str().unwrap_or_default().to_string();
                 let once = allow_once(&v);
+
+                // A workflow's session never asks the person: Plyfold answers by the access the workflow was allowed
+                let workflow_child = inner.workflow_access.lock().unwrap().get(id).cloned();
+                if let Some((access, workflow_id)) = workflow_child {
+                    let roots: Vec<PathBuf> = inner
+                        .store
+                        .get_session(id)
+                        .map(|rec| [rec.worktree_path, rec.repo_path].into_iter().flatten().map(PathBuf::from).collect())
+                        .unwrap_or_default();
+                    if workflow_allows(access, &v, &roots)
+                        && let Some(opt) = once.as_deref()
+                    {
+                        let _ = live.client.respond_permission(request_id, Some(opt)).await;
+                        return;
+                    }
+                    let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
+                    let level = access.as_str();
+                    inner.notice(
+                        id,
+                        plyfold_i18n::tr!(
+                            "Superweave の権限（{level}）を超えるため、断りました: {title}",
+                            "Declined, because it goes beyond the Superweave's access ({level}): {title}",
+                            "超出 Superweave 的权限（{level}），已拒绝：{title}",
+                            "Rechazado, porque supera el acceso del Superweave ({level}): {title}",
+                            "Recusado, porque excede o acesso do Superweave ({level}): {title}",
+                            "Refusé, car cela dépasse l'accès du Superweave ({level}) : {title}",
+                            "Superweave 권한({level})을 넘어서 거부했습니다: {title}",
+                            "Отклонено: выходит за пределы доступа Superweave ({level}): {title}"
+                        ),
+                    );
+                    workflow::audit(inner, &workflow_id, "declined", Some(id), &title);
+                    return;
+                }
 
                 let mut auto_allow_once: Option<String> = None;
                 match live.policy {

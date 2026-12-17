@@ -298,6 +298,29 @@ export interface WorkflowRecord {
   error: string | null;
   created_at: number;
   finished_at: number | null;
+  governance: WorkflowGovernance;
+  /** What happened, oldest first: allowed, started, ended, declined, budget, and how it finished */
+  audit: AuditEntry[];
+  /** Tokens its sessions used so far */
+  tokens: number;
+}
+
+/** What a workflow's sessions may do without asking */
+export type WorkflowAccess = "read" | "edit" | "commands";
+
+export interface WorkflowGovernance {
+  access: WorkflowAccess;
+  /** The only profiles plyfold.agent may use; empty for any */
+  profiles: string[];
+  max_sessions: number;
+  budget_tokens: number | null;
+}
+
+export interface AuditEntry {
+  at: number;
+  kind: string;
+  session: string | null;
+  text: string;
 }
 
 /** Approval policy for everyday conversations and side chats */

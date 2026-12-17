@@ -922,8 +922,8 @@ async fn workflow_activity(state: State<'_, AppState>, id: String) -> CmdResult<
 }
 
 #[tauri::command]
-async fn approve_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    state.engine.approve_workflow(&id).map_err(err)
+async fn approve_workflow(state: State<'_, AppState>, id: String, access: Option<plyfold_store::Access>) -> CmdResult<()> {
+    state.engine.approve_workflow(&id, access).map_err(err)
 }
 
 #[tauri::command]
