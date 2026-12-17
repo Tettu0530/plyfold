@@ -1567,6 +1567,39 @@ describe("session side panels", () => {
     }
   });
 
+  it("drops the finished Superweave records of evicted sessions and keeps those still running", () => {
+    const original = useStore.getState();
+    const makeLoaded = (id: string): SessionView => ({
+      ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],
+      historyLoaded: true,
+      transcript: { items: [{ kind: "agent", text: `hello ${id}` }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
+    });
+    const wf = (id: string, session_id: string, status: string) => ({ id, session_id, status }) as unknown as WorkflowRecord;
+    useStore.setState({
+      layout: preset(1),
+      panes: [null],
+      paneTabs: {},
+      focusedPane: 0,
+      paneCount: 1,
+      sessions: { a: makeLoaded("a") },
+      sideChats: {},
+      sidePanels: {},
+      queues: {},
+      find: null,
+      workflows: { w1: wf("w1", "a", "done"), w2: wf("w2", "a", "running") },
+      workflowsBySession: { a: ["w1", "w2"] },
+    });
+    try {
+      evictInactiveTranscripts(0);
+      const st = useStore.getState();
+      expect(st.sessions.a.historyLoaded).toBe(false);
+      expect(Object.keys(st.workflows)).toEqual(["w2"]);
+      expect(st.workflowsBySession.a).toEqual(["w2"]);
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
   it("releases transcripts on trash and cleans up auxiliary maps on delete", async () => {
     const original = useStore.getState();
     const s1View: SessionView = {
