@@ -5,6 +5,7 @@ mod dirs;
 mod files;
 #[cfg(target_os = "macos")]
 mod menu;
+mod notifications;
 mod open_artifact;
 mod platform;
 mod registry;
@@ -70,6 +71,14 @@ struct AppSettings {
     notify_turn_end: bool,
     /// Notify when an agent asks for permission in a session you are not looking at
     notify_permission: bool,
+    /// Notify when a Superweave finishes or fails
+    notify_workflow: bool,
+    /// Notify when a delegated session finishes its turn
+    notify_delegate: bool,
+    /// Notify when a session stops at a usage limit
+    notify_limit: bool,
+    /// Notify when a session stalls
+    notify_stalled: bool,
     /// Changed keyboard shortcuts: action → combo ("cmd+shift+k"; "" unbinds). Defaults live in the UI (lib/keymap.ts)
     keybindings: std::collections::BTreeMap<String, String>,
     /// Size of the whole UI in percent (webview zoom)
@@ -117,6 +126,10 @@ impl Default for AppSettings {
             sidebar_density: "comfortable".into(),
             notify_turn_end: true,
             notify_permission: true,
+            notify_workflow: true,
+            notify_delegate: true,
+            notify_limit: true,
+            notify_stalled: true,
             keybindings: Default::default(),
             ui_scale: 100,
             thoughts_expanded: false,
@@ -919,6 +932,11 @@ fn workflow_script(state: State<'_, AppState>, id: String) -> CmdResult<String> 
 async fn workflow_activity(state: State<'_, AppState>, id: String) -> CmdResult<std::collections::HashMap<String, plyfold_store::ToolActivity>> {
     let engine = state.engine.clone();
     tauri::async_runtime::spawn_blocking(move || engine.workflow_activity(&id).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
+fn notify(app: tauri::AppHandle, notice: notifications::Notice) {
+    notifications::post(&app, notice);
 }
 
 #[tauri::command]
@@ -1848,6 +1866,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(move |app| {
+            notifications::setup(app.handle());
             let secrets: Arc<dyn SecretStore> =
                 if test_dir.is_some() { Arc::new(MemoryStore::default()) } else { Arc::new(KeychainStore::new(KEYCHAIN_SERVICE)) };
             let state_dir = test_dir.unwrap_or_else(default_state_dir);
@@ -1974,6 +1993,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            notify,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_show,

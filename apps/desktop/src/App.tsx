@@ -4,6 +4,8 @@ import { canFork } from "@/lib/agents";
 import { useDocumentVisible } from "@/lib/visibility";
 import { lazy, Suspense, useEffect } from "react";
 
+import { onNotificationOpened } from "@/lib/notify";
+
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ImagePreview } from "./components/ImagePreview";
 import { Notifications } from "./components/Notifications";
@@ -39,6 +41,13 @@ function useShortcuts() {
   // A hidden window (minimized, or behind a full-screen app) pauses every CSS animation (see index.css)
   const windowVisible = useDocumentVisible();
   useEffect(watchPackages, []);
+  // A clicked notification opens the session it is about
+  useEffect(() => {
+    const off = onNotificationOpened((session) => {
+      if (session && useStore.getState().records[session]) void useStore.getState().openInPane(session);
+    });
+    return () => void off.then((f) => f());
+  }, []);
   useEffect(() => {
     if (windowVisible) delete document.documentElement.dataset.windowHidden;
     else document.documentElement.dataset.windowHidden = "";
