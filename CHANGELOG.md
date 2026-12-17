@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-17
+
 ### Added
 
 - Plugin transforms (schema 2): a provider's `models` or `usage` can name a `.js` file whose `transform(response)` returns the models or the usage windows, for responses that need more than JSON Pointers. It runs in its own QuickJS runtime with no network, files, timers or keys, for at most 2 seconds and 32 MB. See docs/plugins.md.
@@ -768,6 +770,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.21.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.21.1
 [0.21.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.21.0
 [0.20.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.20.1
 [0.20.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.20.0
