@@ -240,7 +240,7 @@ const AgentRow = memo(function AgentRow({ agent, onOpen, activity }: { agent: Wo
   const toolCount = activity ? Object.values(activity.tools).reduce((a, b) => a + b, 0) : 0;
   return (
     <li className="rounded-md">
-      <div className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent">
+      <div className="@container flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent">
         <button
           type="button"
           aria-expanded={open}
@@ -259,12 +259,16 @@ const AgentRow = memo(function AgentRow({ agent, onOpen, activity }: { agent: Wo
           ) : (
             <CircleCheck className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("subagent.wfStatusDone")} />
           )}
-          <span className="min-w-0 grow truncate text-foreground">{agent.title || agent.prompt}</span>
-          <span className="flex shrink-0 items-center gap-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+          <span className="min-w-16 grow truncate text-foreground">{agent.title || agent.prompt}</span>
+          {/* In a narrow panel the title keeps the room: model and effort go first, then the profile name (all stay in the tooltip) */}
+          <span
+            title={[line.profile, line.model, line.effort].filter(Boolean).join(" ")}
+            className="flex shrink-0 items-center gap-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+          >
             <ProviderLogo agent={line.agent} className="size-3" />
-            <span className="max-w-28 truncate">{line.profile}</span>
-            {line.model && <span className="max-w-28 truncate font-mono">{line.model}</span>}
-            {line.effort && <span className="font-mono">{line.effort}</span>}
+            <span className="hidden max-w-28 truncate @xs:inline">{line.profile}</span>
+            {line.model && <span className="hidden max-w-28 truncate font-mono @sm:inline">{line.model}</span>}
+            {line.effort && <span className="hidden font-mono @sm:inline">{line.effort}</span>}
           </span>
           {toolCount > 0 && (
             <span className="flex shrink-0 items-center gap-0.5 font-mono text-muted-foreground tabular" title={t("subagent.wfToolUses", { count: toolCount })}>
