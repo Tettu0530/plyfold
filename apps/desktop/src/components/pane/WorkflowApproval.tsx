@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { Keys } from "../Keys";
 import { newestPending, openWorkflowPanel } from "./WorkflowCard";
+import { AccessPicker, GovernanceLimits } from "./WorkflowGovernance";
+import type { WorkflowAccess } from "@/lib/types";
 
 export function WorkflowApproval({ sessionId }: { sessionId: string }) {
   const t = useT();
@@ -22,6 +24,7 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
     const name = (id && s.workflows[id]?.profile) || s.records[sessionId]?.profile || null;
     return name ? s.profiles.find((p) => p.name === name)?.label || name : null;
   });
+  const [access, setAccess] = useState<WorkflowAccess | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const focusAllow = useCallback((button: HTMLButtonElement | null) => button?.focus({ preventScroll: true }), []);
@@ -30,7 +33,10 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
   const act = (allow: boolean) => {
     setBusy(true);
     setError(null);
-    (allow ? api.approveWorkflow(workflow.id).then(() => openWorkflowPanel(sessionId, workflow.id)) : api.denyWorkflow(workflow.id))
+    (allow
+      ? api.approveWorkflow(workflow.id, access ?? workflow.governance.access).then(() => openWorkflowPanel(sessionId, workflow.id))
+      : api.denyWorkflow(workflow.id)
+    )
       .catch((e: unknown) => setError(String(e)))
       .finally(() => setBusy(false));
   };
@@ -48,6 +54,8 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
             <span>{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
             {defaultProfile && <span>{t("subagent.wfDefaultProfile", { profile: defaultProfile })}</span>}
           </span>
+          <GovernanceLimits workflow={workflow} />
+          <AccessPicker value={access ?? workflow.governance.access} onChange={setAccess} />
           <button
             type="button"
             aria-expanded={showScript}

@@ -1650,8 +1650,8 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     // Nothing runs before the person allows it
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(eng.store().get_workflow(&w.id).unwrap().agents.is_empty());
-    eng.approve_workflow(&w.id).unwrap();
-    assert!(eng.approve_workflow(&w.id).is_err(), "only once");
+    eng.approve_workflow(&w.id, None).unwrap();
+    assert!(eng.approve_workflow(&w.id, None).is_err(), "only once");
 
     let done = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
@@ -1731,7 +1731,7 @@ async fn long_answers_reach_the_script_whole_and_the_asker_in_pages() {
     let w = eng.request_workflow(&parent.id, workflow_request(script)).await.unwrap();
     // Not readable before it has finished
     assert!(eng.readable_result(&parent.id, &w.id).is_err());
-    eng.approve_workflow(&w.id).unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
     let parent_id = parent.id.clone();
     let mut done = None;
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -1800,12 +1800,12 @@ async fn a_denied_or_stopped_workflow_reports_so() {
     eng.deny_workflow(&denied.id).await.unwrap();
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), deciding).await.unwrap().unwrap(), WorkflowStatus::Denied);
     assert_eq!(eng.store().get_workflow(&denied.id).unwrap().status, WorkflowStatus::Denied);
-    assert!(eng.approve_workflow(&denied.id).is_err());
+    assert!(eng.approve_workflow(&denied.id, None).is_err());
 
     // "silent" keeps the mock busy for a few seconds
     let w = eng.request_workflow(&parent.id, workflow_request(r#"await plyfold.agent({ prompt: "silent then answer" }); return "finished";"#)).await.unwrap();
     let mut rx = eng.subscribe();
-    eng.approve_workflow(&w.id).unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
     tokio::time::timeout(Duration::from_secs(30), async {
         while eng.store().get_workflow(&w.id).unwrap().agents.iter().all(|a| a.queued()) {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1869,7 +1869,7 @@ async fn sessions_a_finished_workflow_did_not_wait_for_are_stopped() {
     );
     req.concurrency = Some(2);
     let w = eng.request_workflow(&parent.id, req).await.unwrap();
-    eng.approve_workflow(&w.id).unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
     let done = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let w = eng.store().get_workflow(&w.id).unwrap();
@@ -1952,4 +1952,77 @@ async fn a_plugin_command_expands_with_the_session_values() {
     let text = eng.expand_plugin_command(&s.id, "notes", " v2 ").unwrap();
     assert_eq!(text, format!("Notes for v2 on main in {} with mock", base.display()));
     assert!(eng.expand_plugin_command(&s.id, "missing", "").is_err());
+}
+
+#[tokio::test]
+async fn a_workflow_answers_its_sessions_requests_by_access_and_keeps_an_audit() {
+    use plyfold_store::{Access, WorkflowStatus};
+    let root = tmp("workflow-governance");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+
+    let script = r#"
+        let other = "";
+        try { await plyfold.agent({ prompt: "hi", profile: "mock" }); } catch (e) { other = String(e); }
+        const read = await plyfold.agent({ prompt: "permission read input-path" });
+        const edit = await plyfold.agent({ prompt: "permission edit" });
+        const run = await plyfold.agent({ prompt: "permission run-test" });
+        let fourth = "";
+        try { await plyfold.agent({ prompt: "hi" }); } catch (e) { fourth = String(e); }
+        return { read: read.text, edit: edit.text, run: run.text, other, fourth };
+    "#;
+    let req = serde_json::from_value(serde_json::json!({
+        "script": script, "title": "governed", "profile": "mock-keyed", "profiles": ["mock-keyed"], "max_sessions": 3, "access": "commands"
+    }))
+    .unwrap();
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    assert_eq!(w.governance.access, Access::Commands);
+    // The person narrows it to reading
+    eng.approve_workflow(&w.id, Some(Access::Read)).unwrap();
+
+    let done = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await
+                && workflow.id == w.id
+                && workflow.status.finished()
+            {
+                break workflow;
+            }
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let result = done.result.unwrap();
+    assert!(result["read"].as_str().unwrap().contains("read the notes"), "{result}");
+    assert!(result["edit"].as_str().unwrap().contains("permission rejected"), "{result}");
+    assert!(result["run"].as_str().unwrap().contains("permission rejected"), "{result}");
+    assert!(result["other"].as_str().unwrap().contains("only use the profiles"), "{result}");
+    assert!(result["fourth"].as_str().unwrap().contains("at most 3 sessions"), "{result}");
+    let kinds: Vec<&str> = done.audit.iter().map(|a| a.kind.as_str()).collect();
+    assert_eq!(kinds.first(), Some(&"allowed"));
+    assert!(done.audit[0].text.contains("access read"));
+    assert_eq!(kinds.iter().filter(|k| **k == "started").count(), 3);
+    assert_eq!(kinds.iter().filter(|k| **k == "declined").count(), 2, "{kinds:?}");
+    assert_eq!(kinds.last(), Some(&"done"));
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_workflow_refuses_a_default_profile_outside_its_profiles() {
+    let root = tmp("workflow-profiles");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let req = serde_json::from_value(serde_json::json!({ "script": "return 1;", "profile": "mock", "profiles": ["mock-keyed"] })).unwrap();
+    assert!(eng.request_workflow(&parent.id, req).await.is_err());
+    let req = serde_json::from_value(serde_json::json!({ "script": "return 1;", "profiles": ["nobody"] })).unwrap();
+    assert!(eng.request_workflow(&parent.id, req).await.is_err());
+    eng.close_session(&parent.id).await.unwrap();
 }
