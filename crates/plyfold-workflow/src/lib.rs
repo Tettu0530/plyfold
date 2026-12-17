@@ -29,6 +29,8 @@ pub trait Host: Send + Sync + 'static {
     fn agent(&self, request: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
     /// A follow-up to a session the workflow started, resolving when that turn ends
     fn reply(&self, session: String, prompt: String) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
+    /// Put a question to the person (the object passed to `plyfold.ask`) and resolve with their answer
+    fn ask(&self, question: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
     /// `plyfold.phase` and `plyfold.log`
     fn progress(&self, progress: Progress);
 }
@@ -103,6 +105,12 @@ const plyfold = Object.freeze({
   },
   reply: async (session, prompt) => {
     const answer = JSON.parse(await __plyfold_reply(String(session), String(prompt)));
+    if (answer && typeof answer.__error === "string") throw new Error(answer.__error);
+    return answer;
+  },
+  ask: async (question) => {
+    const request = typeof question === "string" ? { question } : (question ?? {});
+    const answer = JSON.parse(await __plyfold_ask(JSON.stringify(request)));
     if (answer && typeof answer.__error === "string") throw new Error(answer.__error);
     return answer;
   },
@@ -188,6 +196,19 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
                         Async(move |session: String, prompt: String| {
                             let host = reply_host.clone();
                             async move { Ok::<String, rquickjs::Error>(answer(Ok(Value::Null), |_| host.reply(session, prompt)).await) }
+                        }),
+                    )?,
+                )?;
+                let ask_host = host.clone();
+                globals.set(
+                    "__plyfold_ask",
+                    Function::new(
+                        ctx.clone(),
+                        Async(move |question: String| {
+                            let host = ask_host.clone();
+                            async move {
+                                Ok::<String, rquickjs::Error>(answer(serde_json::from_str(&question).map_err(|e| e.to_string()), |q| host.ask(q)).await)
+                            }
                         }),
                     )?,
                 )?;
@@ -279,6 +300,16 @@ mod tests {
         fn reply(&self, session: String, prompt: String) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
             Box::pin(async move { Ok(json!({ "session": session, "status": "done", "text": prompt })) })
         }
+        fn ask(&self, question: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
+            // Answers with the first choice, or says what it was asked
+            Box::pin(async move {
+                match question["options"].get(0) {
+                    Some(first) => Ok(first.clone()),
+                    None if question["question"] == "refuse" => Err("no answer".into()),
+                    None => Ok(json!(format!("asked {}", question["question"].as_str().unwrap_or("")))),
+                }
+            })
+        }
         fn progress(&self, progress: Progress) {
             self.0.progress.lock().unwrap().push(progress);
         }
@@ -303,6 +334,20 @@ mod tests {
         assert_eq!(fake.started.load(Ordering::SeqCst), 3);
         assert_eq!(fake.most.load(Ordering::SeqCst), 3);
         assert_eq!(*fake.progress.lock().unwrap(), vec![Progress::Phase("Fan out".into()), Progress::Log("finished 3".into())]);
+    }
+
+    #[tokio::test]
+    async fn ask_passes_the_question_and_returns_the_answer() {
+        let (_, host) = host();
+        let script = r#"
+            const plain = await plyfold.ask("Go on?");
+            const picked = await plyfold.ask({ question: "Which?", options: ["a", "b"] });
+            let failed = null;
+            try { await plyfold.ask("refuse"); } catch (e) { failed = e.message; }
+            return { plain, picked, failed };
+        "#;
+        let outcome = run(script, json!({}), host, Limits::default(), StopHandle::default()).await;
+        assert_eq!(outcome, Outcome::Done(json!({ "plain": "asked Go on?", "picked": "a", "failed": "no answer" })));
     }
 
     #[tokio::test]

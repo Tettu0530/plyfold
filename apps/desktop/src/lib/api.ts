@@ -159,6 +159,7 @@ export const api = {
   workflowActivity: (id: string) => invoke<Record<string, ToolActivity>>("workflow_activity", { id }),
   approveWorkflow: (id: string, access?: WorkflowAccess) => invoke<void>("approve_workflow", { id, access: access ?? null }),
   denyWorkflow: (id: string) => invoke<void>("deny_workflow", { id }),
+  answerWorkflow: (id: string, answer: string | string[]) => invoke<void>("answer_workflow", { id, answer }),
   stopWorkflow: (id: string) => invoke<void>("stop_workflow", { id }),
   answerForm: (id: string, formId: string, answer: FormAnswer) => invoke<void>("answer_form", { id, formId, answer }),
   respondPermission: (id: string, permissionId: string, optionId: string | null) => invoke<void>("respond_permission", { id, permissionId, optionId }),

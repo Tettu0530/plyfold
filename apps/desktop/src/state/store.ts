@@ -137,7 +137,10 @@ export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
 /** Waiting on a user question form (rather than a tool permission prompt) */
 /** Whether a session waits for the person to allow a Superweave it asked for: shown like a permission request */
 export const awaitsWorkflow = (s: Pick<State, "workflows" | "workflowsBySession">, sessionId: string) =>
-  (s.workflowsBySession[sessionId] ?? []).some((id) => s.workflows[id]?.status === "pending");
+  (s.workflowsBySession[sessionId] ?? []).some((id) => {
+    const w = s.workflows[id];
+    return w?.status === "pending" || (w?.status === "running" && !!w.question);
+  });
 
 export const isAsking = (v?: Pick<SessionView, "forms" | "permissions"> | null) => !!v && v.forms.length > 0 && v.permissions.length === 0;
 const restingByItems = new WeakMap<TranscriptItem[], { quiet: boolean; resting: boolean }>();
@@ -1692,6 +1695,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const asking = get().sessions[e.workflow.session_id]?.record.title ?? t("store.fallbackTitle");
           const note = (body: string) => notify({ title: asking, body, session: e.workflow.session_id });
           if (e.workflow.status === "pending" && before?.status !== "pending" && notify_permission !== false) note(t("subagent.wfRequested"));
+          if (e.workflow.question && e.workflow.question.question !== before?.question?.question && notify_permission !== false)
+            note(t("subagent.wfQuestionAsked", { title: e.workflow.title }));
           // Stopped is the person's own doing
           if (before?.status === "running" && notify_workflow !== false) {
             if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }));

@@ -319,6 +319,18 @@ export interface WorkflowRecord {
   audit: AuditEntry[];
   /** Tokens its sessions used so far */
   tokens: number;
+  /** A question `plyfold.ask` put to the person, while the program waits for the answer */
+  question?: WorkflowQuestion | null;
+}
+
+/** A question a workflow's program asks the person */
+export interface WorkflowQuestion {
+  question: string;
+  options: { label: string; description: string | null }[];
+  /** Several choices may be picked */
+  multiple: boolean;
+  /** A written answer is accepted besides the choices (always, when there are none) */
+  other: boolean;
 }
 
 /** What a workflow's sessions may do without asking */

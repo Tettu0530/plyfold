@@ -10,6 +10,7 @@ import {
   Clock,
   FilePen,
   FileText,
+  MessageCircleQuestionMark,
   Network,
   PanelRight,
   ShieldQuestion,
@@ -399,6 +400,16 @@ export function WorkflowCard({
           </button>
         )}
       </div>
+
+      {running && workflow.question && (
+        <div className="flex min-w-0 items-start gap-2 border-t px-2.5 py-2" role="status">
+          <MessageCircleQuestionMark className="mt-0.5 size-3.5 shrink-0 text-permission" aria-hidden />
+          <span className="min-w-0">
+            <span className="block text-permission">{t("subagent.wfQuestionWaiting")}</span>
+            <span className="block text-foreground whitespace-pre-wrap wrap-anywhere">{workflow.question.question}</span>
+          </span>
+        </div>
+      )}
 
       {pending && full && (
         <div className="flex flex-col gap-2 border-t px-2.5 py-2">
