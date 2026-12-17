@@ -367,6 +367,14 @@ export interface AppSettings {
   notify_turn_end: boolean;
   /** Notify when an agent asks for permission in a session you are not looking at */
   notify_permission: boolean;
+  /** Notify when a Superweave finishes or fails */
+  notify_workflow: boolean;
+  /** Notify when a delegated session finishes its turn */
+  notify_delegate: boolean;
+  /** Notify when a session stops at a usage limit */
+  notify_limit: boolean;
+  /** Notify when a session stalls */
+  notify_stalled: boolean;
   /** Changed keyboard shortcuts (action → combo; "" unbinds). See lib/keymap.ts */
   keybindings: Record<string, string>;
   /** Size of the whole UI in percent */

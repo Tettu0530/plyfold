@@ -34,6 +34,12 @@ tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
 tokio = { version = "1.54.1", features = ["io-util", "process", "sync", "time"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 opener = { version = "0.9", features = ["reveal"] }
 tauri-plugin-single-instance = "2"

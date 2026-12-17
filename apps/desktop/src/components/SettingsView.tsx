@@ -416,6 +416,18 @@ export function SettingsView() {
                 <Row label={t("settings.notifyPermission")} htmlFor="st-notify-perm" detail={t("settings.notifyPermissionDetail")}>
                   <Switch id="st-notify-perm" checked={settings.notify_permission !== false} onCheckedChange={(v) => change({ notify_permission: v })} />
                 </Row>
+                <Row label={t("settings.notifyWorkflow")} htmlFor="st-notify-wf" detail={t("settings.notifyWorkflowDetail")}>
+                  <Switch id="st-notify-wf" checked={settings.notify_workflow !== false} onCheckedChange={(v) => change({ notify_workflow: v })} />
+                </Row>
+                <Row label={t("settings.notifyDelegate")} htmlFor="st-notify-delegate" detail={t("settings.notifyDelegateDetail")}>
+                  <Switch id="st-notify-delegate" checked={settings.notify_delegate !== false} onCheckedChange={(v) => change({ notify_delegate: v })} />
+                </Row>
+                <Row label={t("settings.notifyLimit")} htmlFor="st-notify-limit" detail={t("settings.notifyLimitDetail")}>
+                  <Switch id="st-notify-limit" checked={settings.notify_limit !== false} onCheckedChange={(v) => change({ notify_limit: v })} />
+                </Row>
+                <Row label={t("settings.notifyStalled")} htmlFor="st-notify-stalled" detail={t("settings.notifyStalledDetail")}>
+                  <Switch id="st-notify-stalled" checked={settings.notify_stalled !== false} onCheckedChange={(v) => change({ notify_stalled: v })} />
+                </Row>
               </Section>
 
               <Section id="diff" title={t("settings.sectionDiff")}>

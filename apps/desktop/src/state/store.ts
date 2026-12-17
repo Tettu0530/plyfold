@@ -1628,6 +1628,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       sidebar_density: "comfortable",
       notify_turn_end: true,
       notify_permission: true,
+      notify_workflow: true,
+      notify_delegate: true,
+      notify_limit: true,
+      notify_stalled: true,
       keybindings: {},
       ui_scale: 100,
       thoughts_expanded: false,
@@ -1680,9 +1684,14 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         }
         if (e.type === "workflow") {
           const before = get().workflows[e.workflow.id];
-          if (e.workflow.status === "pending" && before?.status !== "pending" && get().settings.notify_permission !== false) {
-            const asking = get().sessions[e.workflow.session_id]?.record.title ?? t("store.fallbackTitle");
-            notify(asking, t("subagent.wfRequested"));
+          const { notify_permission, notify_workflow } = get().settings;
+          const asking = get().sessions[e.workflow.session_id]?.record.title ?? t("store.fallbackTitle");
+          const note = (body: string) => notify({ title: asking, body, session: e.workflow.session_id });
+          if (e.workflow.status === "pending" && before?.status !== "pending" && notify_permission !== false) note(t("subagent.wfRequested"));
+          // Stopped is the person's own doing
+          if (before?.status === "running" && notify_workflow !== false) {
+            if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }));
+            if (e.workflow.status === "failed") note(t("store.notifyWorkflowFailed", { title: e.workflow.title }));
           }
           set((s) => ({
             workflows: { ...s.workflows, [e.workflow.id]: mergeWorkflow(s.workflows[e.workflow.id], e.workflow) },
@@ -1739,11 +1748,27 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           // A side chat is answered in front of the user (skip desktop notifications)
           if (subject?.record.side_of) return Object.keys(patch).length ? patch : s;
           const title = subject?.record.title ?? t("store.fallbackTitle");
-          const { notify_permission, notify_turn_end } = get().settings;
-          if (e.type === "permission_requested" && notify_permission !== false) notify(title, t("store.notifyPermission"));
-          if (e.type === "form_requested" && notify_permission !== false) notify(title, t("permission.question"));
-          if (e.type === "turn_ended" && notify_turn_end !== false)
-            notify(title, e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"));
+          const sessionId = (e as { session_id?: string }).session_id;
+          const note = (body: string) => notify({ title, body, session: sessionId });
+          const { notify_permission, notify_turn_end, notify_delegate, notify_limit, notify_stalled } = get().settings;
+          if (e.type === "permission_requested" && notify_permission !== false) note(t("store.notifyPermission"));
+          if (e.type === "form_requested" && notify_permission !== false) note(t("permission.question"));
+          if (e.type === "status" && e.status === "stalled" && subject && subject.record.status !== "stalled" && notify_stalled !== false)
+            note(t("store.notifyStalled"));
+          if (e.type === "turn_ended") {
+            // A Superweave's sessions report through the workflow; a delegated session has its own switch
+            const inWorkflow = Object.values(s.workflows).some((w) => w.agents.some((a) => a.session === e.session_id));
+            const delegated = !!subject?.record.delegate_of;
+            if (e.limited) {
+              if (notify_limit !== false) note(t("store.notifyLimited"));
+            } else if (inWorkflow) {
+              // nothing
+            } else if (delegated) {
+              if (notify_delegate !== false) note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyDelegateDone"));
+            } else if (notify_turn_end !== false) {
+              note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"));
+            }
+          }
           // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)
           if (e.type === "turn_ended") {
             const shown = visibleSessions(s).includes(e.session_id) && document.hasFocus();
