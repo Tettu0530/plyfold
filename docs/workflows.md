@@ -56,6 +56,12 @@ const scope = await plyfold.ask({
   multiple: true,
 });
 
+// Values shared with the workflow's sessions: they read and set the same keys with the workflow_state_get and
+// workflow_state_set tools (only sessions a workflow started get those tools). null removes a key; the last write wins
+await plyfold.state.set("claimed", ["src/parse.ts"]);
+const claimed = await plyfold.state.get("claimed"); // a value, or null
+const everything = await plyfold.state.get();      // every key and value
+
 // Progress, shown in the workflow card
 plyfold.phase("Review");
 plyfold.log("3 of 12 modules done");
@@ -71,6 +77,9 @@ Where a session works:
 | `"worktree"` (default) | A git worktree of its own, from the current commit. With `from`, from another session of the same workflow as it is now, committed or not (once that session's turn has ended); its branch then includes that work | As allowed |
 | `"shared"` | The asking session's folder (its worktree, or the repository) | Read only, so sessions working at once do not edit the same files |
 | `"none"` | An empty folder of its own, outside the repository | Read only |
+
+The shared state holds at most 100 keys of up to 100 characters and 256 KB in all. Each change is saved with the
+workflow and noted in its record with the session that made it, and the side panel lists the current values.
 
 `Promise.all` works as expected. Plyfold queues `agent()` calls beyond the concurrency limit, so a script can start
 100 at once and they run a few at a time.

@@ -442,6 +442,8 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
                 serde_json::from_value(request["request"].clone()).map_err(|e| CoreError::SessionMessage(format!("Invalid delegate arguments: {e}")))?;
             Ok(serde_json::to_value(engine.delegate(session, req).await?).unwrap_or_default())
         }
+        "role" => Ok(json!({"workflow": engine.workflow_of_session(session).is_some()})),
+        "state" => Ok(json!({"value": engine.session_workflow_state(session, &request["request"])?})),
         "workflow" => {
             let req: crate::workflow::WorkflowRequest =
                 serde_json::from_value(request["request"].clone()).map_err(|e| CoreError::SessionMessage(format!("Invalid run_workflow arguments: {e}")))?;
@@ -485,9 +487,26 @@ const RUN_WORKFLOW_DESCRIPTION: &str = "Run a Superweave workflow: a JavaScript 
 - await plyfold.agent({ prompt, profile?, title?, model?, effort?, workspace?, from? }) starts a session and resolves when its turn ends to { session, title, profile, status: \"done\" | \"failed\" | \"stopped\", text, branch, changes, error }. It throws only for invalid calls. Where it works: by default (workspace \"worktree\") in its own git worktree of this repository, from the current commit (it does not see uncommitted changes or this conversation, so write prompts that stand alone); with from: <session> its worktree starts from that session's work, committed or not, once that session's turn has ended. workspace \"shared\" works in this session's folder, read only (for surveys and reviews; several can read at once); workspace \"none\" gets an empty folder, read only (for work that needs no files).\n\
 - await plyfold.reply(session, prompt) sends a follow-up to a session the workflow started.\n\
 - await plyfold.ask(question) or plyfold.ask({ question, options?: [label or { label, description }], multiple?, other? }) shows the person a question and resolves to their answer: the chosen label, a list of labels with multiple, or their own words (always accepted when there are no options; with other, besides the options). It waits until they answer, so ask only for decisions a person must make, one at a time.\n\
+- await plyfold.state.get(key?) and await plyfold.state.set(key, value) read and set values shared with the workflow's sessions, which have workflow_state_get and workflow_state_set tools for the same keys (null removes a key; at most 100 keys and 256 KB).\n\
 - plyfold.phase(text) and plyfold.log(...values) show progress on the workflow card.\n\
 - inputs is the inputs argument. The return value (JSON) is the workflow's result.\n\
 Its sessions never ask the person for permission: Plyfold answers by access (read, edit or commands) and declines the rest, which the session sees as a refusal. Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow (or max_sessions); with budget_tokens it stops once its sessions used that many; 5 seconds of computing between awaits; 4 hours in all. This description is the whole API: do not run a workflow to inspect plyfold or its functions, and a script that never calls plyfold.agent is refused. The person must allow the workflow first: this tool waits until they allow or decline it (or, if they take long, returns while it still waits); one request per session may wait at a time. Once it runs, the result arrives later in this session as a message, so end the turn instead of waiting.";
+
+/// The tools a session a Superweave workflow started gets for the values the workflow shares
+fn state_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name":"workflow_state_get",
+            "description":"Read the values shared by the Superweave workflow that started this session (its script and its other sessions see the same values). With a key, returns that value or null; without one, returns every key and value.",
+            "inputSchema":{"type":"object","properties":{"key":{"type":"string","maxLength":100}}}
+        }),
+        json!({
+            "name":"workflow_state_set",
+            "description":"Set a value shared by the Superweave workflow that started this session, for its script and its other sessions to read (for example files you are taking, or a finding others need). A null value removes the key. At most 100 keys and 256 KB in all; the last write wins.",
+            "inputSchema":{"type":"object","properties":{"key":{"type":"string","maxLength":100},"value":{"description":"Any JSON value"}},"required":["key","value"]}
+        }),
+    ]
+}
 
 /// The desktop executable uses this mode as the agent's stdio MCP child process.
 pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
@@ -503,64 +522,85 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                 "capabilities":{"tools":{}}
             }),
             Some("ping") => json!({}),
-            Some("tools/list") => json!({"tools":[{
-                "name":"send_message",
-                "description":"Send one message using the grant in a Plyfold handoff. The grant already binds the recipient, and a reply grant routes back to the sender.",
-                "inputSchema":{
-                    "type":"object",
-                    "properties":{"grant":{"type":"string"},"text":{"type":"string","maxLength":MAX_MESSAGE}},
-                    "required":["grant","text"]
+            Some("tools/list") => {
+                let mut list = json!([{
+                    "name":"send_message",
+                    "description":"Send one message using the grant in a Plyfold handoff. The grant already binds the recipient, and a reply grant routes back to the sender.",
+                    "inputSchema":{
+                        "type":"object",
+                        "properties":{"grant":{"type":"string"},"text":{"type":"string","maxLength":MAX_MESSAGE}},
+                        "required":["grant","text"]
+                    }
+                },{
+                    "name":"list_profiles",
+                    "description":"List the Plyfold profiles that delegate can start: each is an agent (Claude Code, Codex, OpenCode, ...) with its own login or key.",
+                    "inputSchema":{"type":"object","properties":{}}
+                },{
+                    "name":"delegate",
+                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation.",
+                    "inputSchema":{
+                        "type":"object",
+                        "properties":{
+                            "profile":{"type":"string","description":"A name from list_profiles"},
+                            "prompt":{"type":"string"},
+                            "title":{"type":"string","description":"A short title for the session"},
+                            "model":{"type":"string","description":"Optional: a model the profile offers"},
+                            "effort":{"type":"string","description":"Optional: a reasoning effort the profile offers"},
+                            "wait_seconds":{"type":"integer","minimum":0,"maximum":55}
+                        },
+                        "required":["profile","prompt"]
+                    }
+                },{
+                    "name":"read_result",
+                    "description":"Read the rest of a long answer: a delegated session's answer (its latest finished turn) or a finished Superweave workflow's result that arrived cut, with a note naming its id and the offset to read from. Returns { text, offset, next_offset, total }; call again with next_offset until it is null.",
+                    "inputSchema":{
+                        "type":"object",
+                        "properties":{
+                            "id":{"type":"string","description":"The session or workflow id from the cut note"},
+                            "offset":{"type":"integer","minimum":0,"description":"Byte offset to read from (from the cut note or the last next_offset)"},
+                            "size":{"type":"integer","minimum":1000,"maximum":30000,"description":"Optional: bytes per page (default 20000); smaller if your tool output is limited"}
+                        },
+                        "required":["id"]
+                    }
+                },{
+                    "name":"run_workflow",
+                    "description":RUN_WORKFLOW_DESCRIPTION,
+                    "inputSchema":{
+                        "type":"object",
+                        "properties":{
+                            "script":{"type":"string","description":"The body of an async JavaScript function (top-level await and return work)"},
+                            "title":{"type":"string","description":"A short title shown on the workflow card"},
+                            "inputs":{"description":"Optional JSON value the script reads as `inputs`"},
+                            "profile":{"type":"string","description":"Optional: the profile plyfold.agent uses when a call names none (default: this session's)"},
+                            "concurrency":{"type":"integer","minimum":1,"maximum":8,"description":"Sessions working at once (default 4)"},
+                            "access":{"type":"string","enum":["read","edit","commands"],"description":"What its sessions may do without asking: read (read and search only), edit (also edit files in their worktree; default) or commands (also run commands). The person can change it when they allow the workflow"},
+                            "profiles":{"type":"array","items":{"type":"string"},"description":"Optional: the only profiles plyfold.agent may use"},
+                            "max_sessions":{"type":"integer","minimum":1,"maximum":50,"description":"Sessions it may start in all (default 50)"},
+                            "budget_tokens":{"type":"integer","minimum":1,"description":"Optional: tokens its sessions may use in all; past it the workflow stops"}
+                        },
+                        "required":["script"]
+                    }
+                }]);
+                // Only a session a workflow started gets the shared state
+                let role = relay(port, &json!({"op":"role","session":session,"token":token}), SOCKET_WAIT).unwrap_or_default();
+                if role["workflow"] == true
+                    && let Some(tools) = list.as_array_mut()
+                {
+                    tools.extend(state_tools());
                 }
-            },{
-                "name":"list_profiles",
-                "description":"List the Plyfold profiles that delegate can start: each is an agent (Claude Code, Codex, OpenCode, ...) with its own login or key.",
-                "inputSchema":{"type":"object","properties":{}}
-            },{
-                "name":"delegate",
-                "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation.",
-                "inputSchema":{
-                    "type":"object",
-                    "properties":{
-                        "profile":{"type":"string","description":"A name from list_profiles"},
-                        "prompt":{"type":"string"},
-                        "title":{"type":"string","description":"A short title for the session"},
-                        "model":{"type":"string","description":"Optional: a model the profile offers"},
-                        "effort":{"type":"string","description":"Optional: a reasoning effort the profile offers"},
-                        "wait_seconds":{"type":"integer","minimum":0,"maximum":55}
-                    },
-                    "required":["profile","prompt"]
-                }
-            },{
-                "name":"read_result",
-                "description":"Read the rest of a long answer: a delegated session's answer (its latest finished turn) or a finished Superweave workflow's result that arrived cut, with a note naming its id and the offset to read from. Returns { text, offset, next_offset, total }; call again with next_offset until it is null.",
-                "inputSchema":{
-                    "type":"object",
-                    "properties":{
-                        "id":{"type":"string","description":"The session or workflow id from the cut note"},
-                        "offset":{"type":"integer","minimum":0,"description":"Byte offset to read from (from the cut note or the last next_offset)"},
-                        "size":{"type":"integer","minimum":1000,"maximum":30000,"description":"Optional: bytes per page (default 20000); smaller if your tool output is limited"}
-                    },
-                    "required":["id"]
-                }
-            },{
-                "name":"run_workflow",
-                "description":RUN_WORKFLOW_DESCRIPTION,
-                "inputSchema":{
-                    "type":"object",
-                    "properties":{
-                        "script":{"type":"string","description":"The body of an async JavaScript function (top-level await and return work)"},
-                        "title":{"type":"string","description":"A short title shown on the workflow card"},
-                        "inputs":{"description":"Optional JSON value the script reads as `inputs`"},
-                        "profile":{"type":"string","description":"Optional: the profile plyfold.agent uses when a call names none (default: this session's)"},
-                        "concurrency":{"type":"integer","minimum":1,"maximum":8,"description":"Sessions working at once (default 4)"},
-                        "access":{"type":"string","enum":["read","edit","commands"],"description":"What its sessions may do without asking: read (read and search only), edit (also edit files in their worktree; default) or commands (also run commands). The person can change it when they allow the workflow"},
-                        "profiles":{"type":"array","items":{"type":"string"},"description":"Optional: the only profiles plyfold.agent may use"},
-                        "max_sessions":{"type":"integer","minimum":1,"maximum":50,"description":"Sessions it may start in all (default 50)"},
-                        "budget_tokens":{"type":"integer","minimum":1,"description":"Optional: tokens its sessions may use in all; past it the workflow stops"}
-                    },
-                    "required":["script"]
-                }
-            }]}),
+                json!({"tools":list})
+            }
+            Some("tools/call") if params["name"] == "workflow_state_get" || params["name"] == "workflow_state_set" => {
+                let args = &params["arguments"];
+                let request = if params["name"] == "workflow_state_set" {
+                    json!({"op":"set","key":args["key"],"value":args.get("value").cloned().unwrap_or(Value::Null)})
+                } else {
+                    json!({"op":"get","key":args["key"]})
+                };
+                let frame = json!({"op":"state","session":session,"token":token,"request":request});
+                let answer = relay(port, &frame, SOCKET_WAIT).unwrap_or_else(|_| json!({"error":"Plyfold did not answer the request."}));
+                json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
+            }
             Some("tools/call")
                 if params["name"] == "list_profiles" || params["name"] == "delegate" || params["name"] == "run_workflow" || params["name"] == "read_result" =>
             {

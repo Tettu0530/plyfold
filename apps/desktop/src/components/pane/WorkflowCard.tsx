@@ -29,7 +29,7 @@ import type { ToolCall } from "@/state/transcript";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCall";
 import { useNow } from "./useNow";
-import { AccessPicker, AuditList, GovernanceLimits } from "./WorkflowGovernance";
+import { AccessPicker, AuditList, GovernanceLimits, StateList } from "./WorkflowGovernance";
 
 /** Plyfold's run_workflow tool, however the agent names its MCP tools */
 export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
@@ -483,6 +483,11 @@ export function WorkflowCard({
         <div className="border-t px-2.5 py-1.5">
           <GovernanceLimits workflow={workflow} withAccess />
         </div>
+      )}
+      {full && workflow.state && Object.keys(workflow.state).length > 0 && (
+        <Fold label={t("subagent.wfState")}>
+          <StateList state={workflow.state} />
+        </Fold>
       )}
       {full && workflow.audit.length > 0 && (
         <Fold label={t("subagent.wfAudit")}>

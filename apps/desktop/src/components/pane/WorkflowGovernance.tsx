@@ -60,6 +60,9 @@ const KIND_LABEL: Record<string, MessageKey> = {
   ended: "subagent.wfAuditEnded",
   declined: "subagent.wfAuditDeclined",
   budget: "subagent.wfAuditBudget",
+  asked: "subagent.wfAuditAsked",
+  answered: "subagent.wfAuditAnswered",
+  state: "subagent.wfAuditState",
   done: "subagent.wfStatusDone",
   failed: "subagent.wfStatusFailed",
   stopped: "subagent.wfStatusStopped",
@@ -93,5 +96,24 @@ export function AuditList({ audit }: { audit: AuditEntry[] }) {
         );
       })}
     </ol>
+  );
+}
+
+/** The values a workflow's program and sessions share, one key per row */
+export function StateList({ state }: { state: Record<string, unknown> }) {
+  return (
+    <dl className="m-0 flex flex-col gap-1 px-2.5 py-2">
+      {Object.entries(state).map(([key, value]) => {
+        const text = JSON.stringify(value);
+        return (
+          <div key={key} className="flex min-w-0 gap-2">
+            <dt className="shrink-0 font-mono text-foreground">{key}</dt>
+            <dd className="m-0 min-w-0 truncate font-mono text-muted-foreground" title={text}>
+              {text}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
   );
 }

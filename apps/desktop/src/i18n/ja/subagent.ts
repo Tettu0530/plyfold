@@ -102,4 +102,8 @@ export const subagent = {
   wfAuditEnded: "終了",
   wfAuditDeclined: "ツールを拒否",
   wfAuditBudget: "上限に到達",
+  wfAuditAsked: "質問",
+  wfAuditAnswered: "回答",
+  wfAuditState: "値を更新",
+  wfState: "共有の値",
 } satisfies Record<string, string>;
