@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Plugin transforms (schema 2): a provider's `models` or `usage` can name a `.js` file whose `transform(response)` returns the models or the usage windows, for responses that need more than JSON Pointers. It runs in its own QuickJS runtime with no network, files, timers or keys, for at most 2 seconds and 32 MB. See docs/plugins.md.
+
 ### Fixed
 
 - The command and config directory fields in Profiles show an example for the profile's agent, instead of a Gemini command and a Codex folder for every agent.
