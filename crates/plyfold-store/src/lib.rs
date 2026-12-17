@@ -187,7 +187,7 @@ pub enum WorkflowStatus {
 }
 
 impl WorkflowStatus {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Running => "running",
@@ -236,6 +236,60 @@ pub struct WorkflowRecord {
     pub error: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
+    /// What its sessions may do and use, as the person allowed it
+    #[serde(default)]
+    pub governance: WorkflowGovernance,
+    /// What happened, in order: sessions started and ended, tool requests declined, the budget
+    #[serde(default)]
+    pub audit: Vec<AuditEntry>,
+    /// Tokens its sessions used so far (input and output, as the agents report them)
+    #[serde(default)]
+    pub tokens: u64,
+}
+
+/// What a workflow's sessions may do without asking: read only, edit their own folder, or also run commands.
+/// Plyfold answers their tool requests by this; nothing outside it reaches the person
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    Read,
+    #[default]
+    Edit,
+    Commands,
+}
+
+impl Access {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Access::Read => "read",
+            Access::Edit => "edit",
+            Access::Commands => "commands",
+        }
+    }
+}
+
+/// The limits a workflow runs under. The agent proposes them; the person can change the access before allowing it
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkflowGovernance {
+    pub access: Access,
+    /// Profiles plyfold.agent may use; empty for any
+    pub profiles: Vec<String>,
+    /// Sessions it may start (0 for the engine's limit)
+    pub max_sessions: u32,
+    /// Tokens its sessions may use in all; past it, nothing more starts and the workflow stops
+    pub budget_tokens: Option<u64>,
+}
+
+/// One line of a workflow's record of what happened
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuditEntry {
+    pub at: i64,
+    /// "allowed", "started", "ended", "declined", "budget", "stopped", ...
+    pub kind: String,
+    pub session: Option<String>,
+    pub text: String,
 }
 
 /// One `plyfold.agent` call of a workflow
@@ -691,13 +745,15 @@ CREATE TABLE IF NOT EXISTS workflows (
     result TEXT,
     error TEXT,
     created_at INTEGER NOT NULL,
-    finished_at INTEGER
+    finished_at INTEGER,
+    governance TEXT NOT NULL DEFAULT '{}',
+    audit TEXT NOT NULL DEFAULT '[]',
+    tokens INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS workflows_by_session ON workflows(session_id, created_at);
 ";
 
-const WORKFLOW_COLUMNS: &str =
-    "SELECT id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at FROM workflows";
+const WORKFLOW_COLUMNS: &str = "SELECT id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens FROM workflows";
 
 fn workflow_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRecord> {
     let json = |i: usize| -> rusqlite::Result<String> { r.get(i) };
@@ -717,6 +773,9 @@ fn workflow_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRecord> {
         error: r.get(12)?,
         created_at: r.get(13)?,
         finished_at: r.get(14)?,
+        governance: serde_json::from_str(&json(15)?).unwrap_or_default(),
+        audit: serde_json::from_str(&json(16)?).unwrap_or_default(),
+        tokens: r.get::<_, i64>(17)?.max(0) as u64,
     })
 }
 
@@ -834,6 +893,16 @@ impl Store {
             ("delegate_of", "ALTER TABLE sessions ADD COLUMN delegate_of TEXT"),
         ] {
             if !session_cols.contains(col) {
+                conn.execute_batch(ddl)?;
+            }
+        }
+        let workflow_cols = cols_of("workflows")?;
+        for (col, ddl) in [
+            ("governance", "ALTER TABLE workflows ADD COLUMN governance TEXT NOT NULL DEFAULT '{}'"),
+            ("audit", "ALTER TABLE workflows ADD COLUMN audit TEXT NOT NULL DEFAULT '[]'"),
+            ("tokens", "ALTER TABLE workflows ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !workflow_cols.contains(col) {
                 conn.execute_batch(ddl)?;
             }
         }
@@ -1352,8 +1421,8 @@ impl Store {
     pub fn insert_workflow(&self, w: &WorkflowRecord) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.prepare_cached(
-            "INSERT INTO workflows (id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            "INSERT INTO workflows (id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         )?
         .execute(params![
             w.id,
@@ -1370,7 +1439,10 @@ impl Store {
             w.result.as_ref().map(|r| r.to_string()),
             w.error,
             w.created_at,
-            w.finished_at
+            w.finished_at,
+            serde_json::to_string(&w.governance).unwrap_or_default(),
+            serde_json::to_string(&w.audit).unwrap_or_default(),
+            i64::try_from(w.tokens).unwrap_or(i64::MAX)
         ])?;
         Ok(())
     }
@@ -1379,7 +1451,9 @@ impl Store {
     pub fn update_workflow(&self, w: &WorkflowRecord) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         let n = conn
-            .prepare_cached("UPDATE workflows SET status = ?2, phase = ?3, log = ?4, sessions = ?5, result = ?6, error = ?7, finished_at = ?8 WHERE id = ?1")?
+            .prepare_cached(
+                "UPDATE workflows SET status = ?2, phase = ?3, log = ?4, sessions = ?5, result = ?6, error = ?7, finished_at = ?8, governance = ?9, audit = ?10, tokens = ?11 WHERE id = ?1",
+            )?
             .execute(params![
                 w.id,
                 w.status.as_str(),
@@ -1388,7 +1462,10 @@ impl Store {
                 serde_json::to_string(&w.agents).unwrap_or_default(),
                 w.result.as_ref().map(|r| r.to_string()),
                 w.error,
-                w.finished_at
+                w.finished_at,
+                serde_json::to_string(&w.governance).unwrap_or_default(),
+                serde_json::to_string(&w.audit).unwrap_or_default(),
+                i64::try_from(w.tokens).unwrap_or(i64::MAX)
             ])?;
         if n == 0 {
             return Err(StoreError::NotFound(w.id.clone()));
@@ -1529,6 +1606,9 @@ pub struct CheckRecord {
     /// The end of what it printed (the start is dropped when it was long)
     pub output: String,
     pub truncated: bool,
+    /// What a plugin report read from it (counts and failures), when a plugin reads this command
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -2034,6 +2114,9 @@ mod tests {
             error: None,
             created_at: 1,
             finished_at: None,
+            governance: WorkflowGovernance { access: Access::Read, profiles: vec!["claude".into()], max_sessions: 3, budget_tokens: Some(1000) },
+            audit: vec![],
+            tokens: 0,
         };
         store.insert_workflow(&w).unwrap();
         assert_eq!(store.get_workflow("w1").unwrap(), w);
@@ -2041,6 +2124,8 @@ mod tests {
         w.phase = Some("Tests".into());
         w.log.push("started".into());
         w.agents.push(WorkflowAgent { session: "s9".into(), ..Default::default() });
+        w.audit.push(AuditEntry { at: 2, kind: "started".into(), session: Some("s9".into()), text: "claude".into() });
+        w.tokens = 420;
         store.update_workflow(&w).unwrap();
         assert_eq!(store.workflows_of(&rec.id).unwrap(), vec![w.clone()]);
         let failed = store.fail_unfinished_workflows("closed").unwrap();
@@ -2142,8 +2227,15 @@ mod tests {
     #[test]
     fn verification_results_are_kept_and_older_records_still_read() {
         let store = Store::open_in_memory().unwrap();
-        let check =
-            CheckRecord { command: "npm test".into(), status: "failed".into(), exit_code: Some(1), duration_ms: 1200, output: "boom".into(), truncated: false };
+        let check = CheckRecord {
+            command: "npm test".into(),
+            status: "failed".into(),
+            exit_code: Some(1),
+            duration_ms: 1200,
+            output: "boom".into(),
+            truncated: false,
+            report: None,
+        };
         let run = ComparisonRun {
             session_id: "a".into(),
             tokens_available: Some(false),

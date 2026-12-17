@@ -126,5 +126,10 @@ export const compare: Record<keyof typeof source, string> = {
   checkExit: "Код выхода {code}",
   checkOutput: "Вывод",
   checkNoOutput: "Нет вывода",
+  reportBy: "Прочитано отчётом {name}",
+  reportPassed: "{count, plural, one {# пройден} few {# пройдено} many {# пройдено} other {# пройдено}}",
+  reportFailed: "{count, plural, one {# с ошибкой} few {# с ошибкой} many {# с ошибкой} other {# с ошибкой}}",
+  reportSkipped: "{count, plural, one {# пропущен} few {# пропущено} many {# пропущено} other {# пропущено}}",
+  reportFailures: "Тесты с ошибками",
   checkTruncated: "Конец: Это было долго.",
 };

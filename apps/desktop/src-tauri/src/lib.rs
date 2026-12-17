@@ -797,6 +797,17 @@ async fn comparison_revision(state: State<'_, AppState>, id: String) -> CmdResul
 }
 
 #[tauri::command]
+async fn check_report(
+    state: State<'_, AppState>,
+    session: String,
+    command: String,
+    exit_code: Option<i32>,
+    output: String,
+) -> CmdResult<Option<plyfold_core::plugins::CheckReport>> {
+    state.engine.check_report(&session, &command, exit_code, &output).await.map_err(err)
+}
+
+#[tauri::command]
 fn save_candidate_checks(state: State<'_, AppState>, id: String, checks: plyfold_store::CandidateChecks) -> CmdResult<()> {
     state.engine.store().save_candidate_checks(&id, &checks).map_err(err)
 }
@@ -911,8 +922,8 @@ async fn workflow_activity(state: State<'_, AppState>, id: String) -> CmdResult<
 }
 
 #[tauri::command]
-async fn approve_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    state.engine.approve_workflow(&id).map_err(err)
+async fn approve_workflow(state: State<'_, AppState>, id: String, access: Option<plyfold_store::Access>) -> CmdResult<()> {
+    state.engine.approve_workflow(&id, access).map_err(err)
 }
 
 #[tauri::command]
@@ -2038,6 +2049,7 @@ pub fn run() {
             candidate_evidence,
             comparison_revision,
             save_candidate_checks,
+            check_report,
             record_comparison,
             comparison_history,
             set_comparison_reason,

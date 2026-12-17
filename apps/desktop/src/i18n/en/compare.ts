@@ -124,5 +124,10 @@ export const compare: Record<keyof typeof source, string> = {
   checkExit: "exit {code}",
   checkOutput: "Output",
   checkNoOutput: "No output",
+  reportBy: "Read by the {name} report",
+  reportPassed: "{count, plural, one {# passed} other {# passed}}",
+  reportFailed: "{count, plural, one {# failed} other {# failed}}",
+  reportSkipped: "{count, plural, one {# skipped} other {# skipped}}",
+  reportFailures: "Failed tests",
   checkTruncated: "(the end only: it was long)",
 };

@@ -122,5 +122,10 @@ export const compare = {
   checkExit: "終了コード {code}",
   checkOutput: "出力",
   checkNoOutput: "出力はありません",
+  reportBy: "「{name}」のレポートが読み取った結果",
+  reportPassed: "成功 {count} 件",
+  reportFailed: "失敗 {count} 件",
+  reportSkipped: "スキップ {count} 件",
+  reportFailures: "失敗したテスト",
   checkTruncated: "（長いため、末尾のみ）",
 } satisfies Record<string, string>;

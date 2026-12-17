@@ -486,7 +486,7 @@ const RUN_WORKFLOW_DESCRIPTION: &str = "Run a Superweave workflow: a JavaScript 
 - await plyfold.reply(session, prompt) sends a follow-up to a session the workflow started.\n\
 - plyfold.phase(text) and plyfold.log(...values) show progress on the workflow card.\n\
 - inputs is the inputs argument. The return value (JSON) is the workflow's result.\n\
-Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow; 5 seconds of computing between awaits; 4 hours in all. The person must allow the workflow first: this tool waits until they allow or decline it (or, if they take long, returns while it still waits); one request per session may wait at a time. Once it runs, the result arrives later in this session as a message, so end the turn instead of waiting.";
+Its sessions never ask the person for permission: Plyfold answers by access (read, edit or commands) and declines the rest, which the session sees as a refusal. Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow (or max_sessions); with budget_tokens it stops once its sessions used that many; 5 seconds of computing between awaits; 4 hours in all. This description is the whole API: do not run a workflow to inspect plyfold or its functions, and a script that never calls plyfold.agent is refused. The person must allow the workflow first: this tool waits until they allow or decline it (or, if they take long, returns while it still waits); one request per session may wait at a time. Once it runs, the result arrives later in this session as a message, so end the turn instead of waiting.";
 
 /// The desktop executable uses this mode as the agent's stdio MCP child process.
 pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
@@ -551,7 +551,11 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                         "title":{"type":"string","description":"A short title shown on the workflow card"},
                         "inputs":{"description":"Optional JSON value the script reads as `inputs`"},
                         "profile":{"type":"string","description":"Optional: the profile plyfold.agent uses when a call names none (default: this session's)"},
-                        "concurrency":{"type":"integer","minimum":1,"maximum":8,"description":"Sessions working at once (default 4)"}
+                        "concurrency":{"type":"integer","minimum":1,"maximum":8,"description":"Sessions working at once (default 4)"},
+                        "access":{"type":"string","enum":["read","edit","commands"],"description":"What its sessions may do without asking: read (read and search only), edit (also edit files in their worktree; default) or commands (also run commands). The person can change it when they allow the workflow"},
+                        "profiles":{"type":"array","items":{"type":"string"},"description":"Optional: the only profiles plyfold.agent may use"},
+                        "max_sessions":{"type":"integer","minimum":1,"maximum":50,"description":"Sessions it may start in all (default 50)"},
+                        "budget_tokens":{"type":"integer","minimum":1,"description":"Optional: tokens its sessions may use in all; past it the workflow stops"}
                     },
                     "required":["script"]
                 }
