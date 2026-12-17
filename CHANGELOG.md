@@ -6,6 +6,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- A question card with many fields scrolls inside its frame, so its rounded border and its buttons stay in place.
+- An answered question in the transcript shows only the answers: the heading is no longer repeated, empty optional fields (such as an unused "Other" note) are hidden, and the agent's echo of the questions is left out.
+- Superweave shows whether it is working: the side panel's tab shows a spinner while a workflow runs (a shield while one waits to be allowed), and each workflow in its list shows its state.
 - The command and config directory fields in Profiles show an example for the profile's agent, instead of a Gemini command and a Codex folder for every agent.
 - In a narrow side panel, a Superweave agent row keeps room for its title: the model and effort, then the profile name, move to the tooltip.
 - A message to another session that mentions it in the middle no longer shows a second mention at the start; the mention in the text is shown as the session.
