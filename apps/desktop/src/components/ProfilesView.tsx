@@ -789,6 +789,9 @@ interface EditorProps {
 
 /** The variable each built-in agent reads its config directory from (the Rust side knows it for saved profiles) */
 const CONFIG_DIR_ENV: Record<string, string> = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME", opencode: "XDG_CONFIG_HOME" };
+/** Example paths shown in the empty command and config directory fields (paths, so not translated) */
+const COMMAND_EXAMPLE: Record<string, string> = { claude: "~/bin/claude-agent-acp", codex: "~/bin/codex-acp", opencode: "~/.opencode/bin/opencode" };
+const CONFIG_DIR_EXAMPLE: Record<string, string> = { claude: "~/.claude-work", codex: "~/.codex-work", opencode: "~/.config-work" };
 
 function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: EditorProps) {
   const t = useT();
@@ -1003,7 +1006,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
         <Input
           id="pf-command"
           value={form.command ?? ""}
-          placeholder={t("profiles.commandPlaceholder")}
+          placeholder={COMMAND_EXAMPLE[agent]}
           onChange={(e) => set({ command: e.target.value || null })}
           className="h-8 font-mono text-xs"
         />
@@ -1014,7 +1017,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
           <Input
             id="pf-configdir"
             value={form.config_dir ?? ""}
-            placeholder={t("profiles.configDirPlaceholder")}
+            placeholder={CONFIG_DIR_EXAMPLE[agent]}
             onChange={(e) => set({ config_dir: e.target.value || null })}
             className="h-8 font-mono text-xs"
           />
