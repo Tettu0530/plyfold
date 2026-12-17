@@ -1,6 +1,8 @@
 //! System notifications. On macOS, inside the app bundle, they go through UNUserNotificationCenter (the current API),
 //! which lets a click open the session the notification is about. Elsewhere (Windows, Linux, and `tauri dev`, which
 //! runs outside a bundle) they go through the notification plugin, and a click only brings the app forward.
+// Clicks are only reported on macOS; elsewhere the click path is unused
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
