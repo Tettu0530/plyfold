@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-18
+
 ### Added
 
 - Superweave can ask the person: `plyfold.ask(question)` shows a question above the composer, with choices (one or several) and, if the script allows, a written answer, and the program waits for the answer. The session shows as waiting for you, a notification is posted, and the question and answer go into the workflow's record.
@@ -790,6 +792,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.22.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.22.0
 [0.21.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.21.1
 [0.21.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.21.0
 [0.20.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.20.1
