@@ -17,6 +17,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - A calmer UI. The sidebar shows a session's state as an icon on the title line and the state's name on the line below, so titles are no longer cut short. The diff and compare buttons name what they count. Tool summaries read as counts ("Ran 3 commands", "1 file") with correct singular and plural forms, and the running, pending and failed counts stay at the end of the same line. The mode chip no longer carries the ⇧⇥ hint (it is in its tooltip), and the context gauge is labelled. The permission card has two buttons, Allow and Deny, with "Always allow this" as a checkbox; stopping the turn is left to the composer, except in a subagent's pane. The Superweave card in the conversation shows a progress bar, the current phase and how many sessions are done, and its Stop button moved to the side panel. A turn's time and numbers, and a message's time, appear when you point at it, while what the turn changed stays in view. The date divider writes "Today" and "Yesterday" with a capital where the language has one.
 - Settings → Plugins folds each plugin into one row; its commands, providers, hooks, permissions and keys open on demand, and keys are set and replaced in place.
 
+### Fixed
+
+- The shimmer on a running tool summary or the working label no longer sweeps only part of the text, over and over, after the text grows.
+
 ## [0.22.0] - 2026-12-18
 
 ### Added

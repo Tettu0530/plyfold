@@ -186,7 +186,8 @@ export function Working({ label, resting = false }: { label: string; resting?: b
     );
   }
   return (
-    <span role="status" className="shimmer text-xs">
+    // Keyed by the label so the sweep restarts at the new width when it changes (see ToolCalls)
+    <span key={label} role="status" className="shimmer text-xs">
       {label}
     </span>
   );
