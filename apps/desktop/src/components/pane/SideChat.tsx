@@ -251,8 +251,11 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             ))}
             <QuestionForms session={r.id} forms={view.forms} />
           </div>
+          {/* Marked as a composer notice so the transcript does not reach under it (index.css lets the transcript run 24px
+              under the composer's controls when nothing sits between them); otherwise it covers the card and takes its
+              clicks, and the remove button did nothing */}
           {quote && (
-            <div className="mx-3 mb-1 flex items-start gap-2 rounded-md border-l-2 bg-muted px-2.5 py-1.5">
+            <div data-composer-notice className="mx-3 mb-1 flex shrink-0 items-start gap-2 rounded-md bg-muted px-2.5 py-1.5">
               <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <p className="m-0 line-clamp-3 min-w-0 grow text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-muted-foreground">{quote}</p>
               <button

@@ -22,6 +22,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- The quote waiting above a side chat's composer can be removed again: the transcript no longer reaches under it and takes the remove button's clicks. Its colored left edge is gone.
 - The shimmer on a running tool summary or the working label no longer sweeps only part of the text, over and over, after the text grows.
 
 ## [0.22.0] - 2026-12-18
