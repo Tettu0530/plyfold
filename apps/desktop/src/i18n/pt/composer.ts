@@ -18,6 +18,7 @@ export const composer: Record<keyof typeof source, string> = {
   reportedModel: "Modelo informado",
   switchMode: "Modo ({mode}; ⇧⇥ alterna entre os modos)",
   modeHint: "Trocar modo",
+  cycleMode: "Próximo modo",
   queueSendAfterTurn: "Na fila até o turno terminar",
   queueUnsent: "Mensagens não enviadas",
   sendNow: "Enviar agora",

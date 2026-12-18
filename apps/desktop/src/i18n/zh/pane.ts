@@ -19,6 +19,8 @@ export const pane: Record<keyof typeof source, string> = {
   label: "窗格 {n}：{title}",
   profileTitle: "{agent} 配置文件：{profile}",
   openDiff: "Git（{branch}）",
+  diffShort: "差异",
+  compareShort: "比较",
   closePane: "关闭窗格（会话会保留）",
   placeholderRestart: "发送后将重新启动智能体并继续",
   placeholderPermission: "回应权限请求后继续（消息稍后发送）",

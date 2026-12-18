@@ -18,6 +18,7 @@ export const composer: Record<keyof typeof source, string> = {
   reportedModel: "보고된 모델",
   switchMode: "모드 ({mode}, ⇧⇥로 전환)",
   modeHint: "모드 전환",
+  cycleMode: "다음 모드",
   queueSendAfterTurn: "턴이 끝나면 전송 대기",
   queueUnsent: "보낼 수 없는 메시지들",
   sendNow: "지금 보내기",

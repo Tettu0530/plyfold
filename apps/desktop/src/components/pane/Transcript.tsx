@@ -122,7 +122,11 @@ function dateFormatters(lang: string): DateFormatters {
 function dayLabel(ms: number): string {
   const fmt = dateFormatters(currentLang());
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (days === 0 || days === 1) return fmt.relative.format(-days, "day");
+  if (days === 0 || days === 1) {
+    // "today" stands alone as a label, so it starts with a capital where the language has one
+    const word = fmt.relative.format(-days, "day");
+    return word.charAt(0).toLocaleUpperCase(currentLang()) + word.slice(1);
+  }
   const sameYear = new Date(ms).getFullYear() === new Date().getFullYear();
   return (sameYear ? fmt.daySameYear : fmt.dayOtherYear).format(ms);
 }
@@ -142,9 +146,18 @@ function TimeDivider({ at }: { at: number }) {
 const hhmm = (ms: number) => dateFormatters(currentLang()).hhmm.format(ms);
 const fullTime = (ms: number) => dateFormatters(currentLang()).fullTime.format(ms);
 
+/** When a message was sent: beside its bubble, on hover (or always with the turn stats setting) */
 function SentAt({ at }: { at: number }) {
+  const always = useStore((s) => s.settings.turn_stats_always === true);
   return (
-    <time dateTime={new Date(at).toISOString()} title={fullTime(at)} className="shrink-0 pb-1.5 font-mono text-xs text-muted-foreground tabular">
+    <time
+      dateTime={new Date(at).toISOString()}
+      title={fullTime(at)}
+      className={cn(
+        "shrink-0 pb-1.5 font-mono text-xs text-muted-foreground tabular",
+        !always && "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none",
+      )}
+    >
       {hhmm(at)}
     </time>
   );
@@ -214,7 +227,14 @@ export function TurnStatsRow({
 }) {
   const t = useT();
   const openChanges = useContext(TurnChangesContext);
+  const always = useStore((s) => s.settings.turn_stats_always === true);
   if (error) return <p className="text-xs text-error">{error}</p>;
+  // The time and the numbers wait for the pointer (or focus) on the answer, unless the turn is still going or the
+  // setting keeps them in view; what the turn changed always shows
+  const onHover =
+    !always && startedAt == null
+      ? "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none"
+      : undefined;
   const changed = changes && openChanges && (
     <button
       type="button"
@@ -234,7 +254,7 @@ export function TurnStatsRow({
       {(endedAt || actions || changed) && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {endedAt ? (
-            <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)} className="whitespace-nowrap">
+            <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)} className={cn("whitespace-nowrap", onHover)}>
               {hhmm(endedAt)}
             </time>
           ) : null}
@@ -242,7 +262,7 @@ export function TurnStatsRow({
           {changed}
         </div>
       )}
-      <div className="ml-auto flex w-max max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 empty:hidden">
+      <div className={cn("ml-auto flex w-max max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 empty:hidden", onHover)}>
         {stats?.tokens_per_sec != null || showMissingRate ? (
           <Stat icon={Gauge} title={stats?.estimated && !showMissingRate ? t("transcript.tokPerSecEstimated") : t("transcript.tokPerSec")}>
             {stats?.tokens_per_sec == null ? "-" : `${stats.estimated ? "~" : ""}${Math.round(stats.tokens_per_sec)} tok/s`}
@@ -270,9 +290,10 @@ export function TurnStatsRow({
             {seconds(stats.elapsed_ms)}
           </Stat>
         ) : null}
-        {stopReason === "cancelled" && <span>{t("transcript.stopped")}</span>}
-        {stopReason === INTERRUPTED && <span>{t("transcript.interrupted")}</span>}
       </div>
+      {/* How the turn ended stays in view */}
+      {stopReason === "cancelled" && <span>{t("transcript.stopped")}</span>}
+      {stopReason === INTERRUPTED && <span>{t("transcript.interrupted")}</span>}
     </div>
   );
 }
@@ -1052,7 +1073,7 @@ const Segment = memo(
                 );
               case "stats":
                 return (
-                  <div key={b.itemIndex} className="flex flex-col gap-3">
+                  <div key={b.itemIndex} className="group flex flex-col gap-3">
                     {/* Shown under the answer when there is one (see statsOf) */}
                     {!attached.has(i) && showStats(b) && (
                       <TurnStatsRow stats={b.stats} error={b.error} stopReason={b.stopReason} cost={undefined} endedAt={b.endedAt} changes={b.changes} />

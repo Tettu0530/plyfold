@@ -94,7 +94,6 @@ export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: st
             permission={permission}
             agent={record.agent}
             onRespond={(o) => void respondPermission(sessionId, permission.permissionId, o)}
-            onStop={() => void cancel(sessionId)}
           />
         ))}
         <QuestionForms session={sessionId} forms={view.forms} />

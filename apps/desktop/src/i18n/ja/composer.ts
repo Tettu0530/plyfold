@@ -16,6 +16,7 @@ export const composer = {
   reportedModel: "応答モデル",
   switchMode: "モード（現在: {mode}、⇧⇥ で切り替え）",
   modeHint: "モードを切り替え",
+  cycleMode: "次のモード",
   queueSendAfterTurn: "ターン終了後に送信します",
   queueUnsent: "未送信のプロンプト",
   sendNow: "今すぐ送信",

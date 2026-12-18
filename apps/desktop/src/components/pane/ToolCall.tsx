@@ -759,17 +759,25 @@ export const ToolCalls = memo(function ToolCalls({
         type="button"
         aria-expanded={open}
         onClick={() => setExpanded(!open)}
-        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-2 text-left text-xs hover:bg-accent"
+        title={text}
+        className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs hover:bg-accent"
       >
-        <ChevronRight className={cn("size-3.5 text-muted-foreground", open && "rotate-90")} aria-hidden />
+        <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-90")} aria-hidden />
         {/* Still running: the summary shimmers like the working indicator; once done it is plain gray */}
-        <span className={cn("min-w-0", running > 0 || pending > 0 ? "shimmer [--shimmer-surface:var(--card)]" : "text-muted-foreground")}>{text}</span>
-        {sum.added > 0 && <span className="text-working">+{sum.added}</span>}
-        {sum.removed > 0 && <span className="text-error">-{sum.removed}</span>}
-        {running > 0 && <span className="text-working">{t("transcript.toolGroupRunning", { count: running })}</span>}
-        {pending > 0 && <span className="text-muted-foreground">{t("transcript.toolGroupPending", { count: pending })}</span>}
-        {awaitingPermission && <span className="text-foreground">{t("transcript.toolGroupPermission")}</span>}
-        {failed > 0 && <span className="text-error">{t("transcript.toolGroupFailed", { count: failed })}</span>}
+        <span className={cn("min-w-0 truncate", running > 0 || pending > 0 ? "shimmer [--shimmer-surface:var(--card)]" : "text-muted-foreground")}>{text}</span>
+        {(sum.added > 0 || sum.removed > 0) && (
+          <span className="flex shrink-0 gap-1 font-mono tabular-nums">
+            {sum.added > 0 && <span className="text-working">+{sum.added}</span>}
+            {sum.removed > 0 && <span className="text-error">-{sum.removed}</span>}
+          </span>
+        )}
+        {/* The state of the calls stays on the same line, at its end */}
+        <span className="ml-auto flex shrink-0 items-center gap-2 tabular-nums">
+          {running > 0 && <span className="text-working">{t("transcript.toolGroupRunning", { count: running })}</span>}
+          {pending > 0 && <span className="text-muted-foreground">{t("transcript.toolGroupPending", { count: pending })}</span>}
+          {awaitingPermission && <span className="text-foreground">{t("transcript.toolGroupPermission")}</span>}
+          {failed > 0 && <span className="text-error">{t("transcript.toolGroupFailed", { count: failed })}</span>}
+        </span>
       </button>
       {open && (
         <div className="border-t">

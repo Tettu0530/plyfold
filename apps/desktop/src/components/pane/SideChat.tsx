@@ -216,7 +216,6 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
                 permission={permission}
                 agent={r.agent}
                 onRespond={(o) => void respondPermission(r.id, permission.permissionId, o)}
-                onStop={() => void cancel(r.id)}
               />
             ))}
             <QuestionForms session={r.id} forms={view.forms} />
