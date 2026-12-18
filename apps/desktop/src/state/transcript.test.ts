@@ -50,6 +50,33 @@ describe("transcript", () => {
     expect(fromHistory([handoff, request, reply].map(record))).toEqual(live);
   });
 
+  it("puts a turn's changes on its stats row, live and from the log", () => {
+    const before = "a".repeat(40);
+    const after = "b".repeat(40);
+    const note = { before, after, files: 2, added: 5, removed: 1 };
+    let live = beginTurn(emptyTranscript(), "edit it", [], 100);
+    live = endTurn(live, null, "end_turn", null, 200);
+    live = applyUpdate(live, { sessionUpdate: "plyfold_turn_changes", ...note }, 200);
+    expect(live.items.at(-1)).toMatchObject({ kind: "stats", changes: note });
+    // A malformed note changes nothing
+    expect(applyUpdate(live, { sessionUpdate: "plyfold_turn_changes", before: "HEAD", after, files: 1 }, 200)).toEqual(live);
+
+    const events: EventRecord[] = [
+      {
+        id: 1,
+        ts: 100,
+        session_id: "s",
+        kind: "frame_out",
+        payload: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "session/prompt", params: { prompt: [{ type: "text", text: "edit it" }] } }),
+      },
+      { id: 2, ts: 200, session_id: "s", kind: "frame_in", payload: JSON.stringify({ jsonrpc: "2.0", id: 7, result: { stopReason: "end_turn" } }) },
+      { id: 3, ts: 200, session_id: "s", kind: "turn_changes", payload: JSON.stringify(note) },
+    ];
+    const stats = fromHistory(events).items.filter((item) => item.kind === "stats");
+    expect(stats).toHaveLength(1);
+    expect(stats[0]).toMatchObject({ changes: note });
+  });
+
   it("tracks real background work across turns and accepts a corrected stop", () => {
     const id = { asyncTaskId: "watch-1" };
     let t = applyUpdate(emptyTranscript(), { sessionUpdate: "async_task_spawned", ...id, taskType: "monitor", name: "Monitor" });

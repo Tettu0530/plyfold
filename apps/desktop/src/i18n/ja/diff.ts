@@ -1,5 +1,6 @@
 // DiffView.tsx (diff screen)
 export const diff = {
+  turnChanges: "このターンの変更",
   badgeAdded: "追加",
   badgeDeleted: "削除",
   badgeModified: "変更",

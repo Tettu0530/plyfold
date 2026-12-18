@@ -36,7 +36,13 @@ pub(super) fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
             "Сначала выберите оригинальную ветвь кандидата"
         )));
     }
-    let unmerged = git(&wt.path, &["ls-files", "-u", "-z"])?;
+    tree_of_dir(&wt.path)
+}
+
+/// A folder in a repository as it is now, untracked files included (ignored ones are not), as a git tree. Uses a
+/// throwaway index, so the folder, its index and its branch are left as they are
+pub(crate) fn tree_of_dir(dir: &Path) -> Result<String, WorktreeError> {
+    let unmerged = git(dir, &["ls-files", "-u", "-z"])?;
     if !unmerged.is_empty() {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
             "候補に未解決の競合があります",
@@ -51,10 +57,10 @@ pub(super) fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
     }
     let temp = tempfile::tempdir()?;
     let index = temp.path().join("index");
-    let original = git(&wt.path, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+    let original = git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     let with_index = || {
         let mut cmd = git_command();
-        cmd.current_dir(&wt.path).env("GIT_INDEX_FILE", &index);
+        cmd.current_dir(dir).env("GIT_INDEX_FILE", &index);
         cmd
     };
     match std::fs::copy(Path::new(original.trim_end_matches(['\r', '\n'])), &index) {

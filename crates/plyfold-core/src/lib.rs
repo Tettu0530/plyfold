@@ -56,6 +56,8 @@ pub enum DiffView {
     Session,
     /// Commits on HEAD since it left this branch (a full ref)
     Branch(String),
+    /// What one turn changed: the folder's trees before and after it, as the session's log noted them
+    Turn { before: String, after: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -2755,6 +2757,9 @@ impl Engine {
         let id = id.to_string();
         drop(starting);
         tokio::spawn(async move {
+            // The folder before the turn, to show what the turn changed
+            let turn_dir = turn_dir(&inner, &id);
+            let before = turn_tree(turn_dir.clone()).await;
             let r = live.client.prompt_blocks(&live.sid(), blocks).await;
             // The turn is still on while its last notifications are handled (a stalled turn that gets its answer
             // shows as working again, and the end is reported only after everything it sent)
@@ -2779,6 +2784,7 @@ impl Engine {
             }
             live.permissions.lock().unwrap().clear();
             elicitation::cancel_forms(&inner, &id, &live).await;
+            let after = if before.is_some() { turn_tree(turn_dir.clone()).await } else { None };
             let limit_text = match &r {
                 Ok(_) => live.turn_text.lock().unwrap().clone(),
                 Err(e) => e.to_string(),
@@ -2817,6 +2823,12 @@ impl Engine {
                 return;
             }
             inner.set_status(&id, SessionStatus::Idle);
+            // Counted after the session is idle again (the trees were read at the turn's end)
+            if let (Some(dir), Some(before), Some(after)) = (turn_dir, before, after)
+                && before != after
+            {
+                record_turn_changes(&inner, &id, dir, before, after).await;
+            }
             let engine = Engine { inner };
             // A turn a hook started ends without hooks, so a hook that prompts on every turn cannot loop
             if !engine.took_hook_prompt(&id) && turn_ok && !limited {
@@ -3819,6 +3831,12 @@ impl Engine {
                 }
             }
         }
+        // The trees kept for its per-turn changes
+        if let Some(dir) = rec.repo_path.as_deref().or(rec.worktree_path.as_deref()).filter(|_| !rec.chat) {
+            let dir = PathBuf::from(dir);
+            let id = id.to_string();
+            let _ = tokio::task::spawn_blocking(move || plyfold_worktree::turns::forget(&dir, &id)).await;
+        }
         // A conversation's folder is Plyfold's own; it goes with the session
         if rec.chat {
             let _ = std::fs::remove_dir_all(self.chat_dir(id));
@@ -4084,6 +4102,10 @@ impl Engine {
             DiffView::Branch(target) => {
                 let (_, dir) = self.git_workspace(id)?;
                 Ok(plyfold_worktree::branch_diff_with(&dir, &target, options)?)
+            }
+            DiffView::Turn { before, after } => {
+                let dir = turn_dir(&self.inner, id).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+                Ok(plyfold_worktree::turns::changes(&dir, &before, &after, true, options)?)
             }
         }
     }
@@ -5848,6 +5870,50 @@ fn release_mailbox(inner: &Inner, id: &str, live: &Live) {
     if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
         mailbox.forget(id, Some(&token));
     }
+}
+
+/// Reading the folder before or after a turn gives up after this long (the turn's changes are then not shown)
+const TURN_TREE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The folder a turn's changes are read from: the session's worktree, or the folder it works in directly. None for
+/// conversations and side chats
+fn turn_dir(inner: &Inner, id: &str) -> Option<PathBuf> {
+    let rec = inner.store.get_session(id).ok()?;
+    if rec.chat || rec.side_of.is_some() {
+        return None;
+    }
+    rec.worktree_path.or(rec.repo_path).map(PathBuf::from)
+}
+
+/// The folder as a git tree, or None when it is not in a repository or takes too long to read
+async fn turn_tree(dir: Option<PathBuf>) -> Option<String> {
+    let dir = dir?;
+    let task = tokio::task::spawn_blocking(move || plyfold_worktree::turns::tree(&dir).ok());
+    tokio::time::timeout(TURN_TREE_TIMEOUT, task).await.ok()?.ok()?
+}
+
+/// Note what a turn changed: kept in the session's log (so the transcript shows it after a restart) and sent to the
+/// window. The trees are kept from git gc for as long as the session exists
+async fn record_turn_changes(inner: &Arc<Inner>, id: &str, dir: PathBuf, before: String, after: String) {
+    let session = id.to_string();
+    let (b, a) = (before.clone(), after.clone());
+    let counted = tokio::task::spawn_blocking(move || {
+        let diff = plyfold_worktree::turns::changes(&dir, &b, &a, false, Default::default()).ok()?;
+        let _ = plyfold_worktree::turns::keep(&dir, &session, &[&b, &a]);
+        let added: u64 = diff.files.iter().map(|f| f.added as u64).sum();
+        let removed: u64 = diff.files.iter().map(|f| f.removed as u64).sum();
+        Some((diff.files.len(), added, removed))
+    })
+    .await;
+    let Ok(Some((files, added, removed))) = counted else { return };
+    if files == 0 {
+        return;
+    }
+    let changes = serde_json::json!({ "before": before, "after": after, "files": files, "added": added, "removed": removed });
+    let _ = inner.store.append_event(id, EventKind::TurnChanges, &changes.to_string());
+    let mut update = changes;
+    update["sessionUpdate"] = Value::from("plyfold_turn_changes");
+    inner.emit(EngineEvent::Update { session_id: id.into(), update });
 }
 
 fn finish_turn(inner: &Inner, id: &str, live: &Live, usage: &Value) {

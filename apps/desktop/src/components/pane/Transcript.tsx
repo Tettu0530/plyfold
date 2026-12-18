@@ -13,6 +13,7 @@ import {
   CircleCheck,
   Clock,
   Coins,
+  FileDiff,
   Gauge,
   Info,
   ListChecks,
@@ -36,7 +37,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { agentName, StatusIcon, statusLabelKey } from "../icons";
 import { findMatches, MIN_QUERY } from "@/state/find";
 import { splitQuote } from "@/lib/quote";
-import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type ToolCall, type TranscriptItem } from "@/state/transcript";
+import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type ToolCall, type TranscriptItem, type TurnChanges } from "@/state/transcript";
 import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
@@ -195,8 +196,11 @@ export function TurnStatsRow({
   showMissingRate = false,
   startedAt,
   endedAt,
+  changes,
 }: {
   stats: TurnStats | null;
+  /** What the turn changed in the session's folder */
+  changes?: TurnChanges;
   showMissingRate?: boolean;
   /** Start time of a turn still in progress */
   startedAt?: number;
@@ -209,10 +213,25 @@ export function TurnStatsRow({
   actions?: React.ReactNode;
 }) {
   const t = useT();
+  const openChanges = useContext(TurnChangesContext);
   if (error) return <p className="text-xs text-error">{error}</p>;
+  const changed = changes && openChanges && (
+    <button
+      type="button"
+      onClick={() => openChanges(changes)}
+      title={t("transcript.openTurnChanges")}
+      aria-label={t("transcript.openTurnChanges")}
+      className="flex h-6 items-center gap-1.5 rounded-md px-1.5 hover:bg-accent hover:text-foreground"
+    >
+      <FileDiff className="size-3.5" aria-hidden />
+      <span>{changes.files}</span>
+      <span className="text-working">+{changes.added}</span>
+      <span className="text-error">−{changes.removed}</span>
+    </button>
+  );
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground tabular">
-      {(endedAt || actions) && (
+      {(endedAt || actions || changed) && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {endedAt ? (
             <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)} className="whitespace-nowrap">
@@ -220,6 +239,7 @@ export function TurnStatsRow({
             </time>
           ) : null}
           {actions}
+          {changed}
         </div>
       )}
       <div className="ml-auto flex w-max max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 empty:hidden">
@@ -662,6 +682,8 @@ interface LazyApi {
   height(key: number): number;
 }
 const LazyContext = createContext<LazyApi | null>(null);
+/** Opens what a turn changed (absent where the conversation has no folder to read it from) */
+const TurnChangesContext = createContext<((changes: TurnChanges) => void) | null>(null);
 /** How far outside the view (in px, each way) turns are kept rendered: about two screens */
 const NEAR = 1500;
 const DEFAULT_HEIGHT = 400;
@@ -821,7 +843,7 @@ interface SegmentProps {
 
 // A local command (no tokens either way) has nothing to report; a stop or an error still shows
 const showStats = (b: Extract<TranscriptItem, { kind: "stats" }>) =>
-  !!b.error || b.stopReason === "cancelled" || b.stopReason === INTERRUPTED || !usedNoTokens(b.stats);
+  !!b.error || !!b.changes || b.stopReason === "cancelled" || b.stopReason === INTERRUPTED || !usedNoTokens(b.stats);
 
 /**
  * One turn of the conversation. Memoised, so a turn that did not change is not rendered again while the last one streams
@@ -985,7 +1007,14 @@ const Segment = memo(
                     />
                     {finalAnswers.has(i) &&
                       (st && showStats(st) ? (
-                        <TurnStatsRow stats={st.stats} stopReason={st.stopReason} cost={undefined} actions={actions} endedAt={st.endedAt} />
+                        <TurnStatsRow
+                          stats={st.stats}
+                          stopReason={st.stopReason}
+                          cost={undefined}
+                          actions={actions}
+                          endedAt={st.endedAt}
+                          changes={st.changes}
+                        />
                       ) : (
                         actions
                       ))}
@@ -1026,7 +1055,7 @@ const Segment = memo(
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     {/* Shown under the answer when there is one (see statsOf) */}
                     {!attached.has(i) && showStats(b) && (
-                      <TurnStatsRow stats={b.stats} error={b.error} stopReason={b.stopReason} cost={undefined} endedAt={b.endedAt} />
+                      <TurnStatsRow stats={b.stats} error={b.error} stopReason={b.stopReason} cost={undefined} endedAt={b.endedAt} changes={b.changes} />
                     )}
                     {!(isLast && i === blocks.length - 1) && <div className="h-px bg-border" />}
                   </div>
@@ -1151,6 +1180,10 @@ export function Transcript({
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useEffect(() => setRoot(scroller.current), []);
   const lazy = useLazyApi(root);
+  const openTurnChanges = useMemo(
+    () => (sessionId ? (changes: TurnChanges) => useStore.getState().openTurnDiff(sessionId, changes.before, changes.after) : null),
+    [sessionId],
+  );
   // Follow new output only while the view is at the bottom; reading further up is never interrupted
   const atBottom = useRef(true);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
@@ -1358,43 +1391,47 @@ export function Transcript({
         className={cn("flex min-h-0 grow flex-col gap-3 overflow-y-auto pt-4 pb-2", compact ? "px-3" : "px-[max(1.25rem,calc((100%_-_52rem)/2))]")}
       >
         {items.length === 0 && !startup && <p className="m-auto text-xs text-muted-foreground">{tr("transcript.empty")}</p>}
-        <LazyContext.Provider value={lazy}>
-          {segments.map((segment, s) => {
-            const isLast = s === segments.length - 1;
-            const first = segment[0].itemIndex;
-            const last = segment[segment.length - 1];
-            const lastIndex =
-              last.kind === "tools" ? Math.max(last.tools[last.tools.length - 1].itemIndex, last.tasks[last.tasks.length - 1]?.itemIndex ?? 0) : last.itemIndex;
-            const inside = (index: number | null | undefined) => (index != null && index >= first && index <= lastIndex ? index : null);
-            return (
-              <Segment
-                key={first}
-                dividerAt={dividers[s]}
-                blocks={segment}
-                isLast={isLast}
-                eager={s >= segments.length - 3}
-                pinned={inside(editing) != null || inside(current?.itemIndex) != null}
-                live={isLast && (busy || streaming)}
-                streaming={isLast && streaming}
-                busy={busy}
-                lastItem={isLast ? lastConversationIndex : -1}
-                editing={inside(editing)}
-                setEditing={setEditing}
-                finding={finding}
-                query={finding ? find.query : ""}
-                currentItem={inside(current?.itemIndex)}
-                currentOccurrence={inside(current?.itemIndex) != null ? current!.occurrence : null}
-                permissionTool={typeof permissionTool === "string" ? permissionTool : undefined}
-                commands={commands}
-                base={base}
-                sessionId={sessionId}
-                onResend={resend}
-                onQuote={quote}
-                onSendBack={sendBack}
-              />
-            );
-          })}
-        </LazyContext.Provider>
+        <TurnChangesContext.Provider value={openTurnChanges}>
+          <LazyContext.Provider value={lazy}>
+            {segments.map((segment, s) => {
+              const isLast = s === segments.length - 1;
+              const first = segment[0].itemIndex;
+              const last = segment[segment.length - 1];
+              const lastIndex =
+                last.kind === "tools"
+                  ? Math.max(last.tools[last.tools.length - 1].itemIndex, last.tasks[last.tasks.length - 1]?.itemIndex ?? 0)
+                  : last.itemIndex;
+              const inside = (index: number | null | undefined) => (index != null && index >= first && index <= lastIndex ? index : null);
+              return (
+                <Segment
+                  key={first}
+                  dividerAt={dividers[s]}
+                  blocks={segment}
+                  isLast={isLast}
+                  eager={s >= segments.length - 3}
+                  pinned={inside(editing) != null || inside(current?.itemIndex) != null}
+                  live={isLast && (busy || streaming)}
+                  streaming={isLast && streaming}
+                  busy={busy}
+                  lastItem={isLast ? lastConversationIndex : -1}
+                  editing={inside(editing)}
+                  setEditing={setEditing}
+                  finding={finding}
+                  query={finding ? find.query : ""}
+                  currentItem={inside(current?.itemIndex)}
+                  currentOccurrence={inside(current?.itemIndex) != null ? current!.occurrence : null}
+                  permissionTool={typeof permissionTool === "string" ? permissionTool : undefined}
+                  commands={commands}
+                  base={base}
+                  sessionId={sessionId}
+                  onResend={resend}
+                  onQuote={quote}
+                  onSendBack={sendBack}
+                />
+              );
+            })}
+          </LazyContext.Provider>
+        </TurnChangesContext.Provider>
         {work && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Working label={tr(work)} resting={work === "message.waitingSubagents"} />

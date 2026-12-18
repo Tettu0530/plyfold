@@ -2,6 +2,7 @@
 import type { transcript as source } from "../ja/transcript";
 
 export const transcript: Record<keyof typeof source, string> = {
+  openTurnChanges: "Открыть файлы, изменённые в этом ходе",
   sessionMessageReceived: "Получена сообщение",
   sessionReplyReceived: "Полученное ответное сообщение",
   mentionUpdated: "Обновлено {time}",

@@ -9,7 +9,7 @@ import type { Diff, FileStat, GitHistory } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useVirtualRange } from "@/lib/virtual";
 import { useT, type MessageKey } from "@/i18n";
-import { diffSessionOf, isSessionDiff, useIsGitFolder, useStore } from "@/state/store";
+import { diffSessionOf, isSessionDiff, turnOfDiff, useIsGitFolder, useStore } from "@/state/store";
 import { FOUND, Num, ROW, rowTops, Unified, type RenderDiffNumber } from "../PatchLines";
 import { Segmented } from "../Segmented";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
@@ -59,6 +59,8 @@ export function DiffPane({ index, id }: { index: number; id: string }) {
 function DiffPaneContent({ index, id }: { index: number; id: string }) {
   const t = useT();
   const sessionDiff = isSessionDiff(id);
+  // One turn's changes: fixed trees, so read once and never polled
+  const turn = useMemo(() => turnOfDiff(id), [id]);
   const sid = diffSessionOf(id);
   const record = useStore((s) => s.records[sid]);
   const inTurn = useStore((s) => !!s.sessions[sid]?.transcript.inTurn);
@@ -144,7 +146,11 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     const reload = () => {
       const current = ++request;
       const generation = `${diffVersion}:${status ?? ""}`;
-      const scope = tab === "branch" && targetRef ? ({ kind: "branch", target: targetRef } as const) : ({ kind: sessionDiff ? "session" : "working" } as const);
+      const scope = turn
+        ? ({ kind: "turn", ...turn } as const)
+        : tab === "branch" && targetRef
+          ? ({ kind: "branch", target: targetRef } as const)
+          : ({ kind: sessionDiff ? "session" : "working" } as const);
       const read = async () => {
         let snapshotError: string | undefined;
         if (canReview && commentsOpen) {
@@ -179,6 +185,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
       );
     };
     reload();
+    if (turn) return () => void (alive = false);
     window.addEventListener("focus", reload);
     const timer = busy || (canReview && commentsOpen) ? setInterval(reload, busy ? 5000 : 15000) : undefined;
     return () => {
@@ -186,7 +193,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
       window.removeEventListener("focus", reload);
       if (timer) clearInterval(timer);
     };
-  }, [sid, status, busy, diffVersion, tab, targetRef, diffKey, sessionDiff, canRead, canReview, commentsOpen, visible, readWhitespace]);
+  }, [sid, status, busy, diffVersion, tab, targetRef, diffKey, sessionDiff, turn, canRead, canReview, commentsOpen, visible, readWhitespace]);
 
   const { files, total } = useMemo(() => {
     const byPath = new Map<string, FilePatch>();
@@ -391,8 +398,8 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
       </PaneActions>
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5">
-        {sessionDiff ? (
-          <span className="text-xs text-muted-foreground">{t("diff.sessionChanges")}</span>
+        {sessionDiff || turn ? (
+          <span className="text-xs text-muted-foreground">{t(turn ? "diff.turnChanges" : "diff.sessionChanges")}</span>
         ) : (
           <Segmented<"changes" | "branch">
             label={t("diff.viewLabel")}

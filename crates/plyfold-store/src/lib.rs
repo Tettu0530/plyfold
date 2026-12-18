@@ -463,6 +463,8 @@ pub enum EventKind {
     NotePush,
     NotePull,
     NotePullRequest,
+    /// What a turn changed in the session's folder (JSON: the trees before and after, and counts)
+    TurnChanges,
 }
 
 impl EventKind {
@@ -482,6 +484,7 @@ impl EventKind {
             Self::NotePush => "note_push",
             Self::NotePull => "note_pull",
             Self::NotePullRequest => "note_pull_request",
+            Self::TurnChanges => "turn_changes",
         }
     }
     fn parse(s: &str) -> Self {
@@ -498,6 +501,7 @@ impl EventKind {
             "note_merge" => Self::NoteMerge,
             "note_push" => Self::NotePush,
             "note_pull" => Self::NotePull,
+            "turn_changes" => Self::TurnChanges,
             "note_pull_request" => Self::NotePullRequest,
             _ => Self::Note,
         }

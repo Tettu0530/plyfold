@@ -1960,6 +1960,40 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
 }
 
 #[tokio::test]
+async fn a_turn_notes_what_it_changed_and_its_diff_can_be_read() {
+    let base = tmp("turn-changes");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "turn".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let dir = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
+    eng.prompt(&s.id, "hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
+    // Give the turn time to read the folder before it, then change a file as the agent would
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    std::fs::write(dir.join("made-in-turn.txt"), "one\ntwo\n").unwrap();
+    eng.cancel(&s.id).await.unwrap();
+    let update = wait_for(
+        &mut rx,
+        |e| matches!(e, EngineEvent::Update { session_id, update } if session_id == &s.id && update["sessionUpdate"] == "plyfold_turn_changes"),
+    )
+    .await;
+    let EngineEvent::Update { update, .. } = update else { unreachable!() };
+    assert!(update["files"].as_u64().unwrap() >= 1);
+    let (before, after) = (update["before"].as_str().unwrap().to_string(), update["after"].as_str().unwrap().to_string());
+    // Kept in the log for the transcript
+    let events = eng.store().events(&s.id, None, 10_000).unwrap();
+    assert!(events.iter().any(|e| e.kind == plyfold_store::EventKind::TurnChanges && e.payload.contains(&after)));
+    let diff = eng.view_diff(&s.id, plyfold_core::DiffView::Turn { before, after }, Default::default()).unwrap();
+    assert!(diff.files.iter().any(|f| f.path == "made-in-turn.txt"));
+    assert!(diff.patch.contains("+two"));
+
+    // A turn that changes nothing notes nothing
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+}
+
+#[tokio::test]
 async fn a_plugin_command_expands_with_the_session_values() {
     let base = tmp("plugin-cmd");
     git_repo(&base);

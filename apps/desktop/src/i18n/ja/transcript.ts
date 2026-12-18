@@ -1,5 +1,6 @@
 // pane/Transcript.tsx, pane/ToolCall.tsx, pane/Markdown.tsx (conversation)
 export const transcript = {
+  openTurnChanges: "このターンで変わったファイルを開く",
   sessionMessageReceived: "メッセージ受信",
   sessionReplyReceived: "返信受信",
   mentionUpdated: "最終更新 {time}",

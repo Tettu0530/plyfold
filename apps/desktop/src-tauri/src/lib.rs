@@ -1013,6 +1013,7 @@ enum DiffScope {
     Working,
     Session,
     Branch { target: String },
+    Turn { before: String, after: String },
 }
 
 static DIFFS: LazyLock<single_flight::SingleFlight<Diff>> = LazyLock::new(single_flight::SingleFlight::new);
@@ -1033,6 +1034,7 @@ async fn session_diff(
         Some(DiffScope::Branch { target }) => plyfold_core::DiffView::Branch(target),
         Some(DiffScope::Working) => plyfold_core::DiffView::Working,
         Some(DiffScope::Session) => plyfold_core::DiffView::Session,
+        Some(DiffScope::Turn { before, after }) => plyfold_core::DiffView::Turn { before, after },
         None => plyfold_core::DiffView::All,
     };
     let key = format!("{id}\0{view:?}\0{}\0{generation}", options.ignore_whitespace);

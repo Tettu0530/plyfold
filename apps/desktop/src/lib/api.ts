@@ -173,7 +173,7 @@ export const api = {
   // same one may share a git run that is already going, a read with a new one never joins an older run
   sessionDiff: (
     id: string,
-    scope?: { kind: "working" | "session" } | { kind: "branch"; target: string },
+    scope?: { kind: "working" | "session" } | { kind: "branch"; target: string } | { kind: "turn"; before: string; after: string },
     generation?: string,
     options?: { ignore_whitespace?: boolean },
   ) => invoke<Diff>("session_diff", { id, scope, generation, options }),

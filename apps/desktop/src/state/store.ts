@@ -229,6 +229,12 @@ export const isGit = (id: string | null | undefined): id is string => !!id && id
 export const gitSessionOf = (id: string) => id.slice("git:".length);
 export const gitPaneOf = (sessionId: string) => `git:${sessionId}`;
 export const diffPaneOf = (id: string, scope: "working" | "session" = "working") => `diff:${scope}:${id}`;
+/** A pane showing what one turn changed ("diff:turn:<before>.<after>:<session id>") */
+export const turnDiffPaneOf = (id: string, before: string, after: string) => `diff:turn:${before}.${after}:${id}`;
+export const turnOfDiff = (pane: string): { before: string; after: string } | null => {
+  const m = /^diff:turn:([0-9a-f]+)\.([0-9a-f]+):/.exec(pane);
+  return m ? { before: m[1], after: m[2] } : null;
+};
 export const isDiff = (id: string | null | undefined): id is string => !!id && id.startsWith("diff:");
 export const diffSessionOf = (id: string) => id.slice(id.indexOf(":", "diff:".length) + 1);
 export const isSessionDiff = (id: string) => id.startsWith("diff:session:");
@@ -963,6 +969,8 @@ export interface State extends PaneTabs {
   closePane: (pane: number) => void;
   /** Diff screen */
   openDiff: (id: string, scope?: "working" | "session" | "git") => void;
+  /** What one turn changed, next to the session */
+  openTurnDiff: (id: string, before: string, after: string) => void;
   /** The files the session read or edited, as a pane beside it */
   openFiles: (id: string) => void;
   /** Open a local file (e.g. from a `file://` link) in a viewer pane, optionally jumping to a line range */
@@ -1912,6 +1920,19 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set(next);
       markTabRead(get(), id);
       void loadSession(id).catch(console.error);
+    },
+
+    openTurnDiff: (id, before, after) => {
+      const s = get();
+      const pane = turnDiffPaneOf(id, before, after);
+      const shown = paneOf(s, pane);
+      if (shown !== undefined) {
+        get().selectTab(pane, shown);
+        return;
+      }
+      const beside = paneOf(s, id) ?? s.focusedPane;
+      const slot = get().splitPane(beside, "right", null);
+      void get().openInPane(pane, slot);
     },
 
     openDiff: (id, scope = "working") => {

@@ -121,7 +121,7 @@ export type TranscriptItem =
   | SubagentHandbackItem
   | SubagentEventItem
   | { kind: "plan"; entries: { content: string; status: string }[] }
-  | { kind: "stats"; stats: TurnStats | null; stopReason: string | null; error: string | null; endedAt: number | null }
+  | { kind: "stats"; stats: TurnStats | null; stopReason: string | null; error: string | null; endedAt: number | null; changes?: TurnChanges }
   | { kind: "notice"; text: string; level?: NoticeLevel }
   | BackgroundTaskResult
   | ShellRun;
@@ -1155,6 +1155,10 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       return typeof update.text === "string" ? beginTurn(t, update.text, [], now) : t;
     case "plyfold_prompt_injected":
       return addPromptBlocks(t, update.prompt, now, replay);
+    case "plyfold_turn_changes": {
+      const changes = parseTurnChanges(update);
+      return changes ? attachTurnChanges(t, changes, replay) : t;
+    }
     case "user_message_chunk":
       // Skip your own messages echoed back during a turn; they were added when sent
       if (t.inTurn) return t;
@@ -1343,6 +1347,42 @@ function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, repl
 
 export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = [], at: number | null = Date.now()): Transcript {
   return addUserPrompt({ ...t, inTurn: true }, prompt, attachments, at);
+}
+
+/** What a turn changed in the session's folder: the folder's git trees before and after it, and counts */
+export interface TurnChanges {
+  before: string;
+  after: string;
+  files: number;
+  added: number;
+  removed: number;
+}
+
+export function parseTurnChanges(v: unknown): TurnChanges | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const id = (x: unknown) => typeof x === "string" && /^[0-9a-f]{40,64}$/.test(x);
+  if (!id(o.before) || !id(o.after) || typeof o.files !== "number" || o.files <= 0) return null;
+  return { before: o.before as string, after: o.after as string, files: o.files, added: Number(o.added) || 0, removed: Number(o.removed) || 0 };
+}
+
+/** Put a turn's changes on its stats row (the last one: the note comes right after the turn ends) */
+export function attachTurnChanges(t: Transcript, changes: TurnChanges, replay = false): Transcript {
+  for (let i = t.items.length - 1; i >= 0; i--) {
+    const it = t.items[i];
+    if (it.kind === "user" || it.kind === "session_received") break;
+    if (it.kind === "stats") {
+      const next = { ...it, changes };
+      if (replay) {
+        t.items[i] = next;
+        return t;
+      }
+      const items = t.items.slice();
+      items[i] = next;
+      return { ...t, items };
+    }
+  }
+  return t;
 }
 
 export function endTurn(
@@ -1596,6 +1636,15 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
             sub.info.stop_reason = INTERRUPTED;
           }
         }
+      }
+      continue;
+    }
+    if (e.kind === "turn_changes") {
+      try {
+        const changes = parseTurnChanges(JSON.parse(e.payload));
+        if (changes) t = attachTurnChanges(t, changes, true);
+      } catch {
+        // An unreadable note shows nothing
       }
       continue;
     }
