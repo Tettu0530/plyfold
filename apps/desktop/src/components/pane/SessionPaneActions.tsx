@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { touchedFiles, currentPlan } from "@/state/paneData";
 import { comparePaneOf, diffPaneOf, gitPaneOf, isListedRecord, leavesShowing, panelModeOf, useIsGitFolder, useStore } from "@/state/store";
 import { unpushed, useGitInfo } from "./GitMenu";
+import { ActionTip } from "../ActionTip";
 import { PaneTools } from "./PaneTools";
 import { ReviewButton } from "./Review";
 import { SideChatButton } from "./SideChat";
@@ -65,7 +66,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   const showSideChatInMenu = !isFullSubpanel && canSideChat && !sideOpen;
   const showReviewInMenu = !isFullSubpanel && inRepo && !r.reviewer;
   const hasTools = !!(r.worktree_path || git.info || inRepo || r.run_group || hasSubagents);
-  const showMoreMenu = !isFullSubpanel || (compact && hasTools);
+  const showMoreMenu = !isFullSubpanel || (compact && hasTools) || !!(r.worktree_path || git.info);
 
   const togglePanel = () => {
     const state = useStore.getState();
@@ -108,41 +109,47 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
     state.openSidePanel(id, { tab: "files" });
   };
 
+  // Git sits in the ⋯ menu with a label; the header keeps the buttons that show a count
+  const gitButton = (r.worktree_path || git.info) && (
+    <button
+      type="button"
+      onClick={() => {
+        setMoreOpen(false);
+        useStore.getState().openDiff(id, "git");
+      }}
+      className={cn(ACTION, "w-full justify-start gap-2 px-1.5 text-xs", gitOpen && "bg-accent text-foreground")}
+    >
+      <GitBranch className="size-3.5" aria-hidden />
+      <span className="min-w-0 truncate">{t("pane.openDiff", { branch: r.branch ?? git.info?.branch ?? "" })}</span>
+      {git.info && unpushed(git.info) > 0 && (
+        <span className="ml-auto flex items-center gap-0.5 font-mono tabular-nums" title={t("pane.gitUnpushed")}>
+          <ArrowUp className="size-3" aria-hidden />
+          {unpushed(git.info)}
+        </span>
+      )}
+    </button>
+  );
+
   const tools = (
     <>
-      {(r.worktree_path || git.info) && (
-        <button
-          type="button"
-          aria-label={t("pane.openDiff", { branch: r.branch ?? git.info?.branch ?? "" })}
-          title={t("pane.openDiff", { branch: r.branch ?? git.info?.branch ?? "" })}
-          onClick={() => useStore.getState().openDiff(id, "git")}
-          className={cn(ACTION, "gap-1", gitOpen && "bg-accent text-foreground")}
-        >
-          <GitBranch className="size-3.5" aria-hidden />
-          {git.info && unpushed(git.info) > 0 && (
-            <span title={t("pane.gitUnpushed")}>
-              <ArrowUp className="size-3" aria-hidden />
-            </span>
-          )}
-        </button>
-      )}
       {inRepo && (
-        <button
-          type="button"
-          aria-label={t("diff.workingChanges")}
-          title={t("diff.workingChanges")}
-          onClick={() => useStore.getState().openDiff(id)}
-          className={cn(ACTION, "gap-1 font-mono text-xs", diffOpen && "bg-accent text-foreground")}
-        >
-          <Diff className="size-3.5" aria-hidden />
-          <span className="font-sans">{t("pane.diffShort")}</span>
-          {!compact && diffStat && diffStat.added + diffStat.removed > 0 && (
-            <>
-              <span className="text-working">+{diffStat.added}</span>
-              <span className="text-error">−{diffStat.removed}</span>
-            </>
-          )}
-        </button>
+        <ActionTip label={t("diff.workingChanges")} action="openDiff">
+          <button
+            type="button"
+            aria-label={t("diff.workingChanges")}
+            onClick={() => useStore.getState().openDiff(id)}
+            className={cn(ACTION, "gap-1 font-mono text-xs", diffOpen && "bg-accent text-foreground")}
+          >
+            <Diff className="size-3.5" aria-hidden />
+            <span className="font-sans">{t("pane.diffShort")}</span>
+            {!compact && diffStat && diffStat.added + diffStat.removed > 0 && (
+              <>
+                <span className="text-working">+{diffStat.added}</span>
+                <span className="text-error">−{diffStat.removed}</span>
+              </>
+            )}
+          </button>
+        </ActionTip>
       )}
       {r.run_group && <CompareButton group={r.run_group} from={id} />}
       {hasSubagents && <SubagentsButton parentId={id} directSubpanel={isFullSubpanel} />}
@@ -155,21 +162,22 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
       {!isFullSubpanel && inRepo && r.reviewer && <ReviewButton mainId={id} />}
       {!isFullSubpanel && canSideChat && sideOpen && <SideChatButton mainId={id} />}
       {!isLegacy && (
-        <button
-          type="button"
-          aria-label={t(sidePanel ? "side.closePanel" : "side.openPanel")}
-          title={t(sidePanel ? "side.closePanel" : "side.openPanel")}
-          aria-pressed={!!sidePanel}
-          onClick={togglePanel}
-          className={cn(ACTION, "w-6", sidePanel && "bg-accent text-foreground")}
-        >
-          {sidePanel ? <PanelRightClose className="size-3.5" aria-hidden /> : <PanelRight className="size-3.5" aria-hidden />}
-        </button>
+        <ActionTip label={t(sidePanel ? "side.closePanel" : "side.openPanel")}>
+          <button
+            type="button"
+            aria-label={t(sidePanel ? "side.closePanel" : "side.openPanel")}
+            aria-pressed={!!sidePanel}
+            onClick={togglePanel}
+            className={cn(ACTION, "w-6", sidePanel && "bg-accent text-foreground")}
+          >
+            {sidePanel ? <PanelRightClose className="size-3.5" aria-hidden /> : <PanelRight className="size-3.5" aria-hidden />}
+          </button>
+        </ActionTip>
       )}
       {showMoreMenu && (
         <Popover open={moreOpen} onOpenChange={setMoreOpen}>
           <PopoverTrigger asChild>
-            <button type="button" aria-label={t("pane.moreActions")} title={t("pane.moreActions")} className={cn(ACTION, "w-6")}>
+            <button type="button" aria-label={t("pane.moreActions")} title={t("pane.moreActions")} className={cn(ACTION, "relative w-6")}>
               <Ellipsis className="size-4" aria-hidden />
             </button>
           </PopoverTrigger>
@@ -180,6 +188,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
             className="z-[57] flex max-h-(--radix-popover-content-available-height) w-max max-w-[calc(100vw-1rem)] flex-col gap-0.5 overflow-y-auto"
           >
             {compact && <div className="flex flex-wrap items-center gap-0.5">{tools}</div>}
+            {gitButton}
             {!isFullSubpanel && <PaneTools scope={id} alive={!isStopped(status)} onClose={() => setMoreOpen(false)} />}
             {showReviewInMenu && <ReviewButton mainId={id} showLabel />}
             {showSideChatInMenu && <SideChatButton mainId={id} showLabel />}

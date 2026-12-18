@@ -1,6 +1,7 @@
 // The side chat: a read-only fork of the session beside it, for questions that should not enter the main conversation.
 // It opens as a column at the pane's right edge
 
+import { ActionTip } from "../ActionTip";
 import { useVisible } from "@/lib/visibility";
 import { MessageCircleQuestionMark, Quote, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -38,11 +39,10 @@ export function SideChatButton({ mainId, showLabel = false }: { mainId: string; 
   const openSideChat = useStore((s) => s.openSideChat);
   const insert = useStore((s) => s.insertIntoComposer);
   const sideId = useStore((s) => s.sideChats[mainId]?.id);
-  return (
+  const button = (
     <button
       type="button"
       aria-label={t("side.open")}
-      title={t("side.open")}
       aria-pressed={open}
       onClick={() => (open && sideId ? insert(sideId, "") : legacy ? void openSideChat(mainId) : openSidePanel(mainId, { tab: "sideChat" }))}
       className={cn(
@@ -54,6 +54,13 @@ export function SideChatButton({ mainId, showLabel = false }: { mainId: string; 
       <MessageCircleQuestionMark className="size-3.5" aria-hidden />
       {showLabel && t("side.open")}
     </button>
+  );
+  return showLabel ? (
+    button
+  ) : (
+    <ActionTip label={t("side.open")} action="sideChat">
+      {button}
+    </ActionTip>
   );
 }
 

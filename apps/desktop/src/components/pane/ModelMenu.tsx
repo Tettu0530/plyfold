@@ -70,12 +70,13 @@ export function ModelMenu({
       <DropdownMenu.Trigger asChild>
         <button type="button" aria-label={label} className={cn(CHIP_TRIGGER, "relative flex min-w-0 items-center gap-1.5 whitespace-nowrap")}>
           {model && (
-            <span className="flex min-w-0 items-center gap-1">
+            // The model name matters more than the effort, so it keeps its room and the effort gives way first
+            <span className="flex min-w-12 shrink items-center gap-1">
               <ProviderLogo agent={agent} className="size-3 shrink-0 text-muted-foreground" />
               <span className="truncate font-semibold">{modelName}</span>
             </span>
           )}
-          {effort && <span className="min-w-0 truncate text-muted-foreground">{effortName}</span>}
+          {effort && <span className="min-w-0 shrink-[100] truncate text-muted-foreground">{effortName}</span>}
           {/* Wrapped: the chip style hides a trailing svg (meant for Select's own chevron) */}
           <span className="flex shrink-0">
             <ChevronsUpDown className="size-3 text-muted-foreground" aria-hidden />
