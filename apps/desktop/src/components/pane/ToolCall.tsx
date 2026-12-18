@@ -763,8 +763,12 @@ export const ToolCalls = memo(function ToolCalls({
         className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs hover:bg-accent"
       >
         <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-90")} aria-hidden />
-        {/* Still running: the summary shimmers like the working indicator; once done it is plain gray */}
-        <span className={cn("min-w-0 truncate", running > 0 || pending > 0 ? "shimmer [--shimmer-surface:var(--card)]" : "text-muted-foreground")}>{text}</span>
+        {/* Still running: the summary shimmers like the working indicator; once done it is plain gray. Keyed by the text:
+            WebKit keeps a running transform animation sized for the box it started in, so when the summary grows the
+            sweep would cover only part of it, every cycle; a new element starts the sweep over at the new width */}
+        <span key={text} className={cn("min-w-0 truncate", running > 0 || pending > 0 ? "shimmer [--shimmer-surface:var(--card)]" : "text-muted-foreground")}>
+          {text}
+        </span>
         {(sum.added > 0 || sum.removed > 0) && (
           <span className="flex shrink-0 gap-1 font-mono tabular-nums">
             {sum.added > 0 && <span className="text-working">+{sum.added}</span>}
