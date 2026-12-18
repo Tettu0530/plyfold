@@ -1,5 +1,7 @@
 // pane/Composer.tsx (input box, model / effort, context, queue)
 export const composer = {
+  cdDescription: "作業フォルダを移す（会話はそのまま）",
+  cdHint: "<フォルダ>",
   inputTotal: "入力（累計）",
   cachedPart: "キャッシュ",
   outputTotal: "出力（累計）",

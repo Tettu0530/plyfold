@@ -1932,6 +1932,34 @@ async fn an_idle_session_is_suspended_and_wakes_on_the_next_prompt() {
 }
 
 #[tokio::test]
+async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
+    let base = tmp("cd");
+    git_repo(&base);
+    let other = base.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "cd".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+    let acp = eng.store().get_session(&s.id).unwrap().acp_session_id;
+
+    assert!(matches!(eng.change_folder(&s.id, &base.join("missing").to_string_lossy()).await, Err(plyfold_core::CoreError::NoFolder(_))));
+    let moved = eng.change_folder(&s.id, &other.to_string_lossy()).await.unwrap();
+    assert_eq!(moved.repo_path.as_deref(), Some(std::fs::canonicalize(&other).unwrap().to_string_lossy().as_ref()));
+    assert!(moved.worktree_path.is_none());
+    assert!(eng.is_running(&s.id));
+    // The same conversation, reopened with session/load
+    assert_eq!(moved.acp_session_id, acp);
+    eng.prompt(&s.id, "hello again").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, error: None, .. } if session_id == &s.id)).await;
+
+    // A session in a worktree keeps its folder
+    let wt = eng.start_session(StartSession { profile: "mock".into(), title: "wt".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    assert!(matches!(eng.change_folder(&wt.id, &other.to_string_lossy()).await, Err(plyfold_core::CoreError::FolderFixed)));
+}
+
+#[tokio::test]
 async fn a_plugin_command_expands_with_the_session_values() {
     let base = tmp("plugin-cmd");
     git_repo(&base);

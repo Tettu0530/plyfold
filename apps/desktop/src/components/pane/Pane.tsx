@@ -287,6 +287,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             onUnqueue={(k) => unqueue(id, k)}
             onSendQueued={(key) => sendQueuedNow(id, key)}
             onShell={(command) => void runShell(id, command)}
+            onCd={!r.worktree_path && r.repo_path && !r.chat && !r.side_of ? (path) => useStore.getState().changeFolder(id, path) : undefined}
             root={r.worktree_path ?? r.repo_path}
             // The running agent's list, else the last one in this session's log, else the one remembered for the profile
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}

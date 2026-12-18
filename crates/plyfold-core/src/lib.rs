@@ -206,6 +206,49 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
+            "このセッションの作業フォルダは移せません。移せるのは、worktree を使わずフォルダで直接作業しているセッションだけです",
+            "This session's folder cannot be changed. Only a session working in a folder directly, without a worktree, can move",
+            "无法更改此会话的文件夹。只有不使用 worktree、直接在文件夹中工作的会话才能移动",
+            "No se puede cambiar la carpeta de esta sesión. Solo puede moverse una sesión que trabaja directamente en una carpeta, sin worktree",
+            "A pasta desta sessão não pode ser alterada. Só uma sessão que trabalha diretamente numa pasta, sem worktree, pode mudar",
+            "Le dossier de cette session ne peut pas être changé. Seule une session qui travaille directement dans un dossier, sans worktree, peut se déplacer",
+            "이 세션의 폴더는 바꿀 수 없습니다. worktree 없이 폴더에서 바로 작업하는 세션만 옮길 수 있습니다",
+            "Папку этого сеанса нельзя изменить. Переместить можно только сеанс, который работает прямо в папке, без worktree"
+        )
+    )]
+    FolderFixed,
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "このエージェントは会話を開き直せない (session/load がない) ので、作業フォルダを移せません",
+            "This agent cannot reopen a conversation (no session/load), so its folder cannot be changed",
+            "此代理无法重新打开对话（不支持 session/load），因此无法更改其文件夹",
+            "Este agente no puede reabrir una conversación (sin session/load), así que no se puede cambiar su carpeta",
+            "Este agente não consegue reabrir uma conversa (sem session/load), então a pasta não pode ser alterada",
+            "Cet agent ne peut pas rouvrir une conversation (pas de session/load), donc son dossier ne peut pas être changé",
+            "이 에이전트는 대화를 다시 열 수 없어서(session/load 없음) 폴더를 바꿀 수 없습니다",
+            "Этот агент не умеет заново открывать разговор (нет session/load), поэтому его папку нельзя изменить"
+        )
+    )]
+    CannotReload,
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "フォルダ {} が見つかりません",
+            "The folder {} does not exist",
+            "找不到文件夹 {}",
+            "La carpeta {} no existe",
+            "A pasta {} não existe",
+            "Le dossier {} n'existe pas",
+            "폴더 {0}을(를) 찾을 수 없습니다",
+            "Папка {0} не найдена",
+            .0
+        )
+    )]
+    NoFolder(String),
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
             "比べられる実行が 2 つ以上ありません",
             "There are not two runs to compare",
             "没有两个可比较的运行",
@@ -1621,6 +1664,60 @@ impl Engine {
             let _ = self.set_category(id, Category::Mode, &mode).await;
         }
         Ok(())
+    }
+
+    /// Move a session that works in a folder directly (no worktree) to another folder. Its agent is stopped and the
+    /// conversation reopened there with session/load, so the next turn works in the new folder. Refused mid-turn, with
+    /// a question or permission open, and for agents that cannot reopen a conversation
+    pub async fn change_folder(&self, id: &str, path: &str) -> Result<SessionRecord, CoreError> {
+        let inner = &self.inner;
+        let rec = inner.store.get_session(id)?;
+        if rec.chat || rec.side_of.is_some() || rec.worktree_path.is_some() || rec.repo_path.is_none() {
+            return Err(CoreError::FolderFixed);
+        }
+        let dir = std::fs::canonicalize(path).ok().filter(|d| d.is_dir()).ok_or_else(|| CoreError::NoFolder(path.into()))?;
+        let dir = dir.to_string_lossy().into_owned();
+        if rec.repo_path.as_deref() == Some(dir.as_str()) {
+            return Ok(rec);
+        }
+        let live = inner.live.lock().unwrap().get(id).cloned();
+        if let Some(live) = &live {
+            if !live.client.supports_load_session() {
+                return Err(CoreError::CannotReload);
+            }
+            if live.in_turn.load(Ordering::SeqCst) || !live.permissions.lock().unwrap().is_empty() || !live.forms.lock().unwrap().is_empty() {
+                return Err(CoreError::Busy(id.into()));
+            }
+        }
+        {
+            let _turn = self.reserve_turn_start(id)?;
+            if let Some(live) = live {
+                {
+                    let mut map = inner.live.lock().unwrap();
+                    if !map.get(id).is_some_and(|current| Arc::ptr_eq(current, &live)) || live.in_turn.load(Ordering::SeqCst) {
+                        return Err(CoreError::Busy(id.into()));
+                    }
+                    map.remove(id);
+                }
+                stop_agent(inner, id, &live).await;
+            }
+            inner.store.set_workspace(id, Some(&dir), None, None, None)?;
+        }
+        inner.notice(
+            id,
+            plyfold_i18n::tr!(
+                "作業フォルダを {dir} に移しました",
+                "Moved the working folder to {dir}",
+                "已将工作文件夹移到 {dir}",
+                "Se movió la carpeta de trabajo a {dir}",
+                "A pasta de trabalho foi movida para {dir}",
+                "Dossier de travail déplacé vers {dir}",
+                "작업 폴더를 {dir}(으)로 옮겼습니다",
+                "Рабочая папка перемещена в {dir}"
+            ),
+        );
+        self.reopen_session(id).await?;
+        Ok(inner.store.get_session(id)?)
     }
 
     /// A new session with the source conversation.

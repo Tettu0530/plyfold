@@ -13,6 +13,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Plugin hooks (schema 3): a plugin can run a handler when a turn ends, before a merge, when a session is created and when a comparison ends. It runs in the same sandbox as transforms and reaches Plyfold only through the permissions it declares: `git:read` (the session's changed files), `checks:run` (one of the repository's checks), `session:prompt` (send the session a message) and `notify`. A `before_merge` hook can stop a merge with a reason. Settings → Plugins and the install dialog list each plugin's hooks and permissions in plain words, and its hooks can be turned off. examples/plugins/lint-after-turn sends lint problems to the agent after a turn. See docs/plugins.md.
 
 - A folder that is not a git repository can be made one from the new session screen or the Git view: Enable git runs `git init` with an empty first commit, leaving the folder's files uncommitted, so worktrees, review and comparison become available.
+- `/cd folder` moves a session that works in a folder directly (no worktree) to another folder. The agent is reopened there with session/load, so the conversation carries on, and the composer completes folder names. Agents that cannot reopen a conversation, sessions in a worktree, conversations and side chats keep their folder.
 
 ### Changed
 
