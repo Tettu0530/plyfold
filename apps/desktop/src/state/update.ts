@@ -77,10 +77,35 @@ export async function checkForUpdate(quiet = false) {
   }
 }
 
-/** Keep the verified download available until the user decides to restart. */
+/**
+ * Keep the verified download available until the user decides to restart. Looks at the feed again first, because the
+ * version found earlier (up to six hours ago) may no longer be the newest one
+ */
 export async function downloadUpdate() {
-  const update = pending;
-  if (!update || useUpdate.getState().state.kind !== "available") return;
+  const { state } = useUpdate.getState();
+  let update = pending;
+  if (!update || state.kind !== "available") return;
+  set({ kind: "downloading", version: update.version, done: 0, total: null });
+  try {
+    const { check } = await import("@tauri-apps/plugin-updater");
+    const fresh = await check();
+    if (!fresh) {
+      // Nothing newer than this app any more (installed by other means, or the release was withdrawn)
+      pending = null;
+      void update.close().catch(() => {});
+      set({ kind: "current" });
+      return;
+    }
+    if (fresh.version !== update.version) {
+      void update.close().catch(() => {});
+      pending = update = fresh;
+    } else if (fresh !== update) {
+      void fresh.close().catch(() => {});
+    }
+  } catch {
+    // The feed could not be reached again: download what was found before
+  }
+  if (pending !== update) return;
   const version = update.version;
   let done = 0;
   let total: number | null = null;

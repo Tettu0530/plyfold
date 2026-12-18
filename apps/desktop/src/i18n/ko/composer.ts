@@ -2,6 +2,8 @@
 import type { composer as source } from "../ja/composer";
 
 export const composer: Record<keyof typeof source, string> = {
+  cdDescription: "대화를 유지한 채 세션을 다른 폴더로 옮기기",
+  cdHint: "<폴더>",
   inputTotal: "입력 (총)",
   cachedPart: "캐싱",
   outputTotal: "출력 (총)",

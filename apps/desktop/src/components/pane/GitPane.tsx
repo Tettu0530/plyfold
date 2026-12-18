@@ -14,6 +14,7 @@ import { FOUND, Num, ROW, rowTops, Unified, type RenderDiffNumber } from "../Pat
 import { Segmented } from "../Segmented";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
 import { DiffComments } from "./DiffComments";
+import { InitGitButton } from "./InitGit";
 import { PaneActions } from "./PaneActions";
 
 type View = "unified" | "split";
@@ -219,6 +220,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     return (
       <section ref={pane} className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
         <p>{record ? (isGit ? t("diff.noRepository") : t("diff.notGit")) : t("diff.sessionGone")}</p>
+        {record?.repo_path && !isGit && !record.chat && !record.side_of && <InitGitButton path={record.repo_path} />}
         <button type="button" onClick={() => closeTab(index, id)} className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground">
           {t("pane.closePane")}
         </button>

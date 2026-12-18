@@ -17,7 +17,7 @@ import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useStore, type Queued } from "@/state/store";
-import { api } from "@/lib/api";
+import { api, inTauri } from "@/lib/api";
 import { mergeCommands, pluginCommandAt, usePluginCommands } from "@/state/plugins";
 import { mailboxPrompt, recipientMentions, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
@@ -490,6 +490,7 @@ export function Composer({
   onUnqueue,
   onSendQueued,
   onShell,
+  onCd,
   root = null,
   commands,
   noPickers = false,
@@ -515,6 +516,8 @@ export function Composer({
   onSendQueued?: (key: string) => void;
   /** `!command` in the input runs the command instead of sending it to the agent */
   onShell?: (command: string) => void;
+  /** `/cd folder` moves the session to another folder (only for a session working in a folder directly); the error, if any */
+  onCd?: (path: string) => Promise<string | null>;
   /** Working directory for @-mentions (the session's worktree or repository) */
   root?: string | null;
   /** Slash commands to complete after "/" */
@@ -574,13 +577,46 @@ export function Composer({
   // "/" at the start lists the agent's slash commands
   // and the session's plugin commands after them
   const pluginCommands = usePluginCommands(scope);
-  const cmds = useMemo(() => mergeCommands(commands ?? info?.commands ?? EMPTY_COMMANDS, pluginCommands), [commands, info?.commands, pluginCommands]);
+  const cdCommand = useMemo<SlashCommand | null>(
+    () => (onCd ? { name: "cd", description: t("composer.cdDescription"), hint: t("composer.cdHint"), local: true } : null),
+    [onCd, t],
+  );
+  const cmds = useMemo(() => {
+    const merged = mergeCommands(commands ?? info?.commands ?? EMPTY_COMMANDS, pluginCommands);
+    return cdCommand
+      ? mergeCommands(
+          [cdCommand],
+          merged.filter((c) => c.name !== "cd"),
+        )
+      : merged;
+  }, [commands, info?.commands, pluginCommands, cdCommand]);
+  // Folders for what is typed after /cd, relative to the session's folder unless it starts with / or ~
+  const cdQuery = cdCommand && !shellMode ? (/^\/cd\s+(\S*)$/.exec(text)?.[1] ?? null) : null;
+  const [dirs, setDirs] = useState<string[]>([]);
+  useEffect(() => {
+    if (cdQuery === null || !inTauri) {
+      setDirs([]);
+      return;
+    }
+    let live = true;
+    const input = cdQuery === "" ? `${root ?? "~"}/` : /^[/~]/.test(cdQuery) ? cdQuery : `${root ?? "~"}/${cdQuery}`;
+    const timer = setTimeout(() => {
+      void api
+        .completeDirs(input)
+        .then((found) => live && setDirs(found.map((d) => `${d.path}/`)))
+        .catch(() => live && setDirs([]));
+    }, 80);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [cdQuery, root]);
   const supportsCompaction = useMemo(() => cmds.some((command) => command.name === "compact"), [cmds]);
   const models = useMemo(() => option(info, "model")?.choices.map((c) => c.value) ?? EMPTY_MODELS, [info]);
   const handleRemoveQueued = useCallback((k: string) => onUnqueue?.(k), [onUnqueue]);
   const handleSendQueued = useCallback((key: string) => onSendQueued?.(key), [onSendQueued]);
   const handleCompact = useCallback(() => onSend("/compact", []), [onSend]);
-  const slash = useSlash({ commands: cmds, models, text: shellMode ? "" : text, setText, textRef });
+  const slash = useSlash({ commands: cmds, models, dirs, text: shellMode ? "" : text, setText, textRef });
   // A whole command at the start is shown in blue, and its input hint faintly after "/name " (see CommandLayer)
   const command = shellMode ? null : commandAt(text, cmds);
   // In shell mode the command's name is coloured the same way
@@ -608,6 +644,20 @@ export function Composer({
       onShell?.(text.trim());
       setText("");
       setShell(false);
+      return;
+    }
+    // /cd moves the session; nothing is sent to the agent
+    const cd = cdCommand ? /^\/cd(?:\s+([\s\S]*))?$/.exec(typed) : null;
+    if (cd && onCd) {
+      const target = (cd[1] ?? "").trim().replace(/\/+$/, "") || "~";
+      const path = /^[/~]/.test(target) ? target : `${root ?? "~"}/${target}`;
+      const error = await onCd(path);
+      if (error) {
+        setRecipientError(error);
+        return;
+      }
+      updateText("");
+      att.clear();
       return;
     }
     // A plugin command is sent as the prompt its template expands to

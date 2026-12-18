@@ -715,7 +715,7 @@ function UpdateCheck() {
 
   let action: React.ReactNode;
   if (state.kind === "available" || state.kind === "downloaded") {
-    action = (
+    const download = (
       <button
         type="button"
         onClick={() => (state.kind === "downloaded" ? showUpdatePrompt(true) : void downloadUpdate())}
@@ -725,6 +725,24 @@ function UpdateCheck() {
         {t(state.kind === "downloaded" ? "settings.updateRestart" : "settings.updateDownload")}
       </button>
     );
+    // The offer can be hours old: look at the feed again without downloading
+    action =
+      state.kind === "available" ? (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void checkForUpdate()}
+            aria-label={t("settings.updateCheck")}
+            title={t("settings.updateCheck")}
+            className="flex size-8 items-center justify-center rounded-lg border border-input hover:bg-accent"
+          >
+            <RefreshCw className="size-3.5" aria-hidden />
+          </button>
+          {download}
+        </div>
+      ) : (
+        download
+      );
   } else if (state.kind === "downloading") {
     action = (
       <button

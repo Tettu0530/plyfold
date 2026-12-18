@@ -2,6 +2,8 @@
 import type { composer as source } from "../ja/composer";
 
 export const composer: Record<keyof typeof source, string> = {
+  cdDescription: "将会话移到另一个文件夹，保留对话",
+  cdHint: "<文件夹>",
   inputTotal: "输入（累计）",
   cachedPart: "其中缓存",
   outputTotal: "输出（累计）",

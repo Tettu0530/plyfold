@@ -131,6 +131,23 @@ fn git_diff_ok(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     }
 }
 
+/// Make a folder a git repository: `git init`, then an empty first commit so worktrees have something to start from.
+/// The folder's own files are left uncommitted. Without a git identity configured, the empty commit is made as
+/// Plyfold, as snapshots are
+pub fn init(dir: &Path) -> Result<(), WorktreeError> {
+    if repo_root(dir).is_ok() {
+        return Ok(());
+    }
+    git(dir, &["init"])?;
+    let first = ["commit", "--allow-empty", "-q", "-m", "Initial commit"];
+    if git(dir, &first).is_err() {
+        let mut args = vec!["-c", "user.name=Plyfold", "-c", "user.email=plyfold@localhost"];
+        args.extend(first);
+        git(dir, &args)?;
+    }
+    Ok(())
+}
+
 pub fn repo_root(dir: &Path) -> Result<PathBuf, WorktreeError> {
     git(dir, &["rev-parse", "--show-toplevel"]).map(|s| PathBuf::from(s.trim())).map_err(|_| WorktreeError::NotARepo(dir.to_path_buf()))
 }
@@ -893,6 +910,20 @@ mod tests {
         wts.remove(&wt, true).unwrap();
         assert!(!wt.path.exists());
         assert!(git(&repo, &["branch", "--list", "plyfold/s1"]).unwrap().trim().is_empty());
+    }
+
+    #[test]
+    fn init_makes_a_repository_with_a_first_commit() {
+        let dir = tmp("init");
+        std::fs::write(dir.join("notes.txt"), "kept as it is").unwrap();
+        assert!(repo_root(&dir).is_err());
+        init(&dir).unwrap();
+        assert!(repo_root(&dir).is_ok());
+        assert!(head(&dir).is_some());
+        // The folder's own files are not committed
+        assert!(git(&dir, &["status", "--porcelain"]).unwrap().contains("notes.txt"));
+        // A second call leaves the repository alone
+        init(&dir).unwrap();
     }
 
     #[test]

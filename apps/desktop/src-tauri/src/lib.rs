@@ -677,6 +677,11 @@ async fn reopen_session(state: State<'_, AppState>, id: String) -> CmdResult<()>
 }
 
 #[tauri::command]
+async fn change_folder(state: State<'_, AppState>, id: String, path: String) -> CmdResult<SessionRecord> {
+    state.engine.change_folder(&id, &expand_home(&path)).await.map_err(err)
+}
+
+#[tauri::command]
 async fn fork_session(state: State<'_, AppState>, id: String, new_worktree: bool) -> CmdResult<SessionRecord> {
     state.engine.fork_session(&id, new_worktree).await.map_err(err)
 }
@@ -1144,6 +1149,13 @@ async fn folder_is_git(path: String) -> bool {
     // `~/…` as the folder picker lists it
     let path = std::path::PathBuf::from(expand_home(&path));
     tauri::async_runtime::spawn_blocking(move || plyfold_worktree::repo_root(&path).is_ok()).await.unwrap_or(false)
+}
+
+/// Make a folder that is not yet a repository one (`git init` and an empty first commit)
+#[tauri::command]
+async fn init_git(path: String) -> CmdResult<()> {
+    let path = std::path::PathBuf::from(expand_home(&path));
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::init(&path)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2061,6 +2073,7 @@ pub fn run() {
             empty_trash,
             list_repos,
             folder_is_git,
+            init_git,
             list_tasks,
             scheduled_resumes,
             resume_now,
@@ -2078,6 +2091,7 @@ pub fn run() {
             reveal_file,
             start_session,
             reopen_session,
+            change_folder,
             fork_session,
             start_chat,
             open_side_chat,

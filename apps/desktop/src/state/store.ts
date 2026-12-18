@@ -996,6 +996,8 @@ export interface State extends PaneTabs {
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
   reloadSessions: () => Promise<void>;
+  /** Move a session working in a folder directly to another folder (/cd); the error, if any */
+  changeFolder: (id: string, path: string) => Promise<string | null>;
   openProfiles: () => void;
   closeProfiles: () => void;
   refreshProfiles: () => Promise<void>;
@@ -2242,6 +2244,16 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (patch.language) applyLang(prev.language);
         if (patch.ui_scale) applyScale(prev.ui_scale);
         throw e;
+      }
+    },
+
+    changeFolder: async (id, path) => {
+      try {
+        await api.changeFolder(id, path);
+        await get().reloadSessions();
+        return null;
+      } catch (e) {
+        return String(e);
       }
     },
 
