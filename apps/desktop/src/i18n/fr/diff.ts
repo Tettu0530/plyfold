@@ -30,6 +30,8 @@ export const diff: Record<keyof typeof source, string> = {
   branchChanged: "La branche d'origine de la session n'est pas active. Vérifiez la branche actuelle.",
   sessionGone: "Cette session n'existe plus",
   notGit: "Ce dossier n'est pas un dépôt git, il n'y a donc pas de vue Git.",
+  initGit: "Activer git",
+  initGitFailed: "Impossible d'activer git : {error}",
   noRepository: "Cette session n'utilise aucun dépôt (un dossier de conversation n'est pas un dépôt git).",
   resizeColumn: "Largeur de colonne",
   resizeColumnHint: "Glisser pour redimensionner. Double-cliquer pour rétablir la largeur par défaut.",
