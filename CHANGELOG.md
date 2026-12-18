@@ -12,6 +12,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Superweave can run commands it declared: `run_workflow` takes `commands` (for example `npm test`), which the approval card lists, and `plyfold.run(command, { session })` runs one of them in the worktree of a session the workflow started and returns its status and output, so the script can judge tests and builds itself. Each run is noted in the record.
 - Plugin hooks (schema 3): a plugin can run a handler when a turn ends, before a merge, when a session is created and when a comparison ends. It runs in the same sandbox as transforms and reaches Plyfold only through the permissions it declares: `git:read` (the session's changed files), `checks:run` (one of the repository's checks), `session:prompt` (send the session a message) and `notify`. A `before_merge` hook can stop a merge with a reason. Settings → Plugins and the install dialog list each plugin's hooks and permissions in plain words, and its hooks can be turned off. examples/plugins/lint-after-turn sends lint problems to the agent after a turn. See docs/plugins.md.
 
+### Changed
+
+- Lighter turn ends and Superweave runs: plugins are found once and reused for a few seconds (or until one is installed, approved or has its hooks turned off) instead of being read and hashed again at every turn end, and hooks are looked up off the async workers. A Superweave's record is shared with every listener instead of copied for each, declined tool requests are saved with its progress, and a shared value is checked without writing out the whole state. Worktree creation, snapshots, the merge target and a Superweave's token count (now read for its own sessions only) run off the async workers, and answering a Superweave's question no longer writes on the main thread.
+
 ## [0.21.1] - 2026-12-17
 
 ### Added

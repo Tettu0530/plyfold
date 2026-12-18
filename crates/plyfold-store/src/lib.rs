@@ -1503,7 +1503,7 @@ impl Store {
                 serde_json::to_string(&w.audit).unwrap_or_default(),
                 i64::try_from(w.tokens).unwrap_or(i64::MAX),
                 w.question.as_ref().map(|q| serde_json::to_string(q).unwrap_or_default()),
-                serde_json::Value::Object(w.state.clone()).to_string()
+                serde_json::to_string(&w.state).unwrap_or_else(|_| "{}".into())
             ])?;
         if n == 0 {
             return Err(StoreError::NotFound(w.id.clone()));
@@ -1891,31 +1891,27 @@ impl Store {
         Ok(events)
     }
 
-    fn read_usage_events(conn: &Connection, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
+    /// The usage events of these sessions only (a Superweave's), by the index on each session's events
+    pub fn usage_events_of(&self, sessions: &[String]) -> Result<Vec<UsageEvent>, StoreError> {
+        self.flush();
+        let conn = self.read_conn();
         let mut stmt = conn.prepare_cached(
-            "WITH active_sessions AS MATERIALIZED (
-               SELECT id, profile, agent FROM sessions s
-               WHERE s.updated_at >= ?1
-                  OR (SELECT recent.ts FROM events recent WHERE recent.session_id = s.id ORDER BY recent.id DESC LIMIT 1) >= ?1
-             )
-             SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind,
+            "SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind,
                     CASE e.usage_kind WHEN 'prompt' THEN ?2 ELSE e.payload END
-             FROM events e JOIN active_sessions s ON s.id = e.session_id
-             WHERE e.usage_kind IS NOT NULL AND e.usage_kind <> 'fork_prompt'
+             FROM events e JOIN sessions s ON s.id = e.session_id
+             WHERE e.session_id = ?1 AND e.usage_kind IS NOT NULL AND e.usage_kind <> 'fork_prompt'
              ORDER BY e.id",
         )?;
-        let rows = stmt.query_map(params![since, PROMPT_STUB], |r| {
-            Ok(UsageEvent {
-                session_id: r.get(0)?,
-                profile: r.get(1)?,
-                agent: r.get(2)?,
-                ts: r.get(3)?,
-                kind: EventKind::parse(r.get_ref(4)?.as_str()?),
-                payload: r.get(5)?,
-            })
-        })?;
-        let mut replaying = HashSet::new();
         let mut events = Vec::new();
+        for session in sessions {
+            let rows = stmt.query_map(params![session, PROMPT_STUB], usage_row)?;
+            Self::without_replays(rows, &mut events)?;
+        }
+        Ok(events)
+    }
+
+    fn without_replays(rows: impl Iterator<Item = rusqlite::Result<UsageEvent>>, events: &mut Vec<UsageEvent>) -> Result<(), StoreError> {
+        let mut replaying = HashSet::new();
         for row in rows {
             let event = row?;
             match replay_mark(event.kind, &event.payload) {
@@ -1929,6 +1925,25 @@ impl Store {
                 None => {}
             }
         }
+        Ok(())
+    }
+
+    fn read_usage_events(conn: &Connection, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
+        let mut stmt = conn.prepare_cached(
+            "WITH active_sessions AS MATERIALIZED (
+               SELECT id, profile, agent FROM sessions s
+               WHERE s.updated_at >= ?1
+                  OR (SELECT recent.ts FROM events recent WHERE recent.session_id = s.id ORDER BY recent.id DESC LIMIT 1) >= ?1
+             )
+             SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind,
+                    CASE e.usage_kind WHEN 'prompt' THEN ?2 ELSE e.payload END
+             FROM events e JOIN active_sessions s ON s.id = e.session_id
+             WHERE e.usage_kind IS NOT NULL AND e.usage_kind <> 'fork_prompt'
+             ORDER BY e.id",
+        )?;
+        let rows = stmt.query_map(params![since, PROMPT_STUB], usage_row)?;
+        let mut events = Vec::new();
+        Self::without_replays(rows, &mut events)?;
         Ok(events)
     }
 }
@@ -2122,6 +2137,17 @@ fn coalesce_chunks(events: Vec<EventRecord>) -> Vec<EventRecord> {
         out.push(prev.into_event());
     }
     out
+}
+
+fn usage_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UsageEvent> {
+    Ok(UsageEvent {
+        session_id: r.get(0)?,
+        profile: r.get(1)?,
+        agent: r.get(2)?,
+        ts: r.get(3)?,
+        kind: EventKind::parse(r.get_ref(4)?.as_str()?),
+        payload: r.get(5)?,
+    })
 }
 
 #[cfg(test)]
