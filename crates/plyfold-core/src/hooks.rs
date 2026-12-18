@@ -52,6 +52,29 @@ impl Engine {
         Ok(())
     }
 
+    /// Save or remove (`None`) one of a plugin's secrets. Only names the plugin declares are kept
+    /// (`repo` is the repository of a repository plugin)
+    pub fn set_plugin_secret(&self, dir: &str, repo: Option<&str>, name: &str, value: Option<&str>) -> Result<(), CoreError> {
+        let repos: Vec<String> = repo.map(str::to_string).into_iter().collect();
+        let declared = self.list_plugins(&repos).into_iter().any(|p| p.dir == dir && p.secrets.iter().any(|x| x.name == name));
+        let dir = Path::new(dir);
+        if !declared {
+            return Err(CoreError::Plugin(format!("the plugin declares no secret \"{name}\"")));
+        }
+        let account = plugins::secret_account(dir, name);
+        let result = match value.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) => self.inner.secrets.set(&account, v),
+            None => self.inner.secrets.delete(&account),
+        };
+        result.map_err(|e| CoreError::Plugin(e.to_string()))
+    }
+
+    /// Which of a plugin's secrets have a value saved
+    pub fn plugin_secrets_set(&self, dir: &str, names: &[String]) -> Vec<String> {
+        let dir = Path::new(dir);
+        names.iter().filter(|n| self.inner.secrets.get(&plugins::secret_account(dir, n)).is_ok_and(|v| !v.is_empty())).cloned().collect()
+    }
+
     /// The hooks for `event` that the session's plugins declare and that are on
     fn hooks_for(&self, id: &str, event: HookEvent) -> Vec<(PluginInfo, HookSpec)> {
         let Ok(rec) = self.inner.store.get_session(id) else { return Vec::new() };
@@ -100,6 +123,7 @@ impl Engine {
                         engine: self.clone(),
                         session: id.to_string(),
                         plugin: plugin.name.clone(),
+                        net: Arc::new(Net::of(&plugin)),
                         handle: tokio::runtime::Handle::current(),
                     });
                     let (payload, permissions) = (payload.clone(), plugin.permissions.clone());
@@ -272,26 +296,72 @@ impl Future for AbortOnDrop {
     }
 }
 
+/// What one hook run may reach on the network: its plugin's declared hosts and secrets, and how many requests it
+/// has made
+struct Net {
+    hosts: Vec<String>,
+    dir: PathBuf,
+    secrets: Vec<String>,
+    made: std::sync::atomic::AtomicUsize,
+}
+
+impl Net {
+    fn of(p: &PluginInfo) -> Self {
+        Self {
+            hosts: p.permissions.iter().filter_map(|x| plyfold_workflow::network_host(x)).map(str::to_string).collect(),
+            dir: PathBuf::from(&p.dir),
+            secrets: p.secrets.iter().map(|x| x.name.clone()).collect(),
+            made: Default::default(),
+        }
+    }
+}
+
 /// Answers one hook's calls for the session its event is about
 struct Host {
     engine: Engine,
     session: String,
     plugin: String,
+    net: Arc<Net>,
     /// The engine's runtime, where the calls run (the handler's own runtime ends with it)
     handle: tokio::runtime::Handle,
 }
 
 impl plyfold_workflow::HookHost for Host {
     fn call(&self, method: String, args: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
-        let (engine, id, plugin) = (self.engine.clone(), self.session.clone(), self.plugin.clone());
-        let call = AbortOnDrop(self.handle.spawn(async move { answer(engine, id, plugin, method, args).await }));
+        let (engine, id, plugin, net) = (self.engine.clone(), self.session.clone(), self.plugin.clone(), self.net.clone());
+        let call = AbortOnDrop(self.handle.spawn(async move { answer(engine, id, plugin, net, method, args).await }));
         // A handler that times out drops the call: what it started (a check) stops with it
         Box::pin(call)
     }
 }
 
-async fn answer(engine: Engine, id: String, plugin: String, method: String, args: Value) -> Result<Value, String> {
+async fn answer(engine: Engine, id: String, plugin: String, net: Arc<Net>, method: String, args: Value) -> Result<Value, String> {
     match method.as_str() {
+        "fetch" => {
+            use std::sync::atomic::Ordering;
+            if net.made.fetch_add(1, Ordering::SeqCst) >= plugins::MAX_FETCHES {
+                return Err(format!("a hook may make at most {} requests", plugins::MAX_FETCHES));
+            }
+            let req: plugins::FetchRequest = serde_json::from_value(args).map_err(|e| format!("Invalid request: {e}"))?;
+            // Only the secrets the plugin declares, read when a request needs one
+            let wanted = [req.url.as_str(), req.body.as_deref().unwrap_or_default()]
+                .into_iter()
+                .chain(req.headers.values().filter_map(Value::as_str))
+                .any(|t| t.contains("{{secret:"));
+            let mut secrets = std::collections::HashMap::new();
+            if wanted {
+                for name in &net.secrets {
+                    let account = plugins::secret_account(&net.dir, name);
+                    let store = engine.inner.secrets.clone();
+                    if let Ok(Ok(v)) = tokio::task::spawn_blocking(move || store.get(&account)).await
+                        && !v.is_empty()
+                    {
+                        secrets.insert(name.clone(), v);
+                    }
+                }
+            }
+            plugins::hook_fetch(req, &net.hosts, &secrets).await
+        }
         "git.changedFiles" => {
             let diff = blocking(&engine, move |e| e.diff(&id)).await?;
             Ok(Value::Array(

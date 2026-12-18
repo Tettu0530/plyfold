@@ -20,7 +20,7 @@ use serde_json::Value;
 
 mod hook;
 mod transform;
-pub use hook::{HookHost, HookLimits, MAX_HOOK, PERMISSIONS, permission_of, run_hook};
+pub use hook::{HookHost, HookLimits, MAX_HOOK, NETWORK, PERMISSIONS, network_host, permission_of, run_hook};
 pub use transform::{MAX_TRANSFORM, TransformLimits, transform};
 
 /// What the program can ask for. Implemented by the engine; tests use a fake

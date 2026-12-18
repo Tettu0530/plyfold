@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Plugin integrations (schema 4): a plugin can declare `network:<host>` permissions and `secrets`. Its hooks call `plyfold.fetch(url, { method, headers, body })`, which reaches only the declared hosts over HTTPS, with no redirects and with size, time and count limits. Secrets are entered in Settings → Plugins, kept in the keychain under the plugin's folder, and written as `{{secret:name}}` in a request, so a hook never reads them. The install dialog and Settings list each host as "Connect to <host>". examples/plugins/slack-on-turn-end posts to Slack when a turn ends. See docs/plugins.md.
+
 ## [0.22.0] - 2026-12-18
 
 ### Added

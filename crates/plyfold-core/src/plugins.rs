@@ -15,7 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The manifest schema this Plyfold understands
-pub const SCHEMA: u32 = 3;
+pub const SCHEMA: u32 = 4;
 /// Files a plugin folder may hold, and their total size, so hashing and reading stay cheap
 const MAX_FILES: usize = 200;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -71,6 +71,20 @@ pub struct PluginInfo {
     pub hooks: Vec<HookSpec>,
     /// Whether its hooks run (Settings → Plugins can turn them off)
     pub hooks_enabled: bool,
+    /// Values its hooks send to the hosts they may reach (schema 4), kept in the keychain
+    pub secrets: Vec<SecretSpec>,
+}
+
+/// A value a plugin needs, such as a webhook URL or a token, that the person enters in Settings → Plugins. A hook writes
+/// it as `{{secret:name}}` in a request and never reads it
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretSpec {
+    pub name: String,
+    pub label: String,
+    /// Where to get it
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 /// When a hook runs
@@ -238,6 +252,8 @@ struct Manifest {
     reports: Vec<ReportSpec>,
     #[serde(default)]
     hooks: Vec<HookSpec>,
+    #[serde(default)]
+    secrets: Vec<SecretSpec>,
 }
 
 #[derive(Deserialize)]
@@ -479,6 +495,7 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
         permissions: Vec::new(),
         hooks: Vec::new(),
         hooks_enabled: !approvals.hooks_off.contains(&dir_key(dir)),
+        secrets: Vec::new(),
     };
     match read(dir, &folder) {
         Ok((manifest, hash)) => {
@@ -492,6 +509,7 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
             info.reports = manifest.reports;
             info.permissions = manifest.permissions;
             info.hooks = manifest.hooks;
+            info.secrets = manifest.secrets;
             if let (Scope::Repo, Some(repo)) = (scope, repo)
                 && !approvals.allows(repo, &info.id, &info.hash)
             {
@@ -549,8 +567,15 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
     }
     let mut permissions = BTreeSet::new();
     for p in &m.permissions {
-        if !plyfold_workflow::PERMISSIONS.contains(&p.as_str()) {
-            return Err(format!("permission \"{p}\" is not one of {}", plyfold_workflow::PERMISSIONS.join(", ")));
+        if p.starts_with(plyfold_workflow::NETWORK) {
+            if m.schema < 4 {
+                return Err(format!("network permissions need schema 4 (this plugin has schema {})", m.schema));
+            }
+            if plyfold_workflow::network_host(p).is_none() {
+                return Err(format!("permission \"{p}\": name one public host in lowercase, without a scheme, port, path or wildcard"));
+            }
+        } else if !plyfold_workflow::PERMISSIONS.contains(&p.as_str()) {
+            return Err(format!("permission \"{p}\" is not one of {} or network:<host>", plyfold_workflow::PERMISSIONS.join(", ")));
         }
         if !permissions.insert(p.clone()) {
             return Err(format!("permission \"{p}\" is declared twice"));
@@ -558,6 +583,30 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
     }
     if !m.permissions.is_empty() && m.hooks.is_empty() {
         return Err("permissions are for hooks, and this plugin declares none".into());
+    }
+    if m.schema < 4 && !m.secrets.is_empty() {
+        return Err("secrets need schema 4".into());
+    }
+    if !m.secrets.is_empty() && !m.permissions.iter().any(|p| p.starts_with(plyfold_workflow::NETWORK)) {
+        return Err("secrets are sent to network hosts, and this plugin declares none".into());
+    }
+    let mut secret_names = BTreeSet::new();
+    for sec in &m.secrets {
+        if !valid_secret_name(&sec.name) {
+            return Err(format!("secret \"{}\": use lowercase letters, digits and underscores", sec.name));
+        }
+        if !secret_names.insert(sec.name.clone()) {
+            return Err(format!("secret \"{}\" is declared twice", sec.name));
+        }
+        if sec.label.trim().is_empty() || sec.label.chars().count() > 80 {
+            return Err(format!("secret \"{}\": label must be 1 to 80 characters", sec.name));
+        }
+        if let Some(url) = &sec.url {
+            check_url(url).map_err(|e| format!("secret \"{}\": {e}", sec.name))?;
+        }
+    }
+    if m.secrets.len() > 16 {
+        return Err("at most 16 secrets".into());
     }
     for h in &m.hooks {
         check_hook_script(dir, &h.script).map_err(|e| format!("hook \"{}\": {e}", h.on.as_str()))?;
@@ -589,6 +638,11 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
     }
     let hash = folder_hash(dir)?;
     Ok((m, hash))
+}
+
+/// A secret's name: what goes between `{{secret:` and `}}`
+pub fn valid_secret_name(name: &str) -> bool {
+    (1..=40).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') && !name.starts_with('_')
 }
 
 fn check_provider(dir: &Path, p: &Provider) -> Result<(), String> {
@@ -947,6 +1001,162 @@ pub async fn fetch_json(url: &str, key: &str) -> Result<Value, String> {
     serde_json::from_slice(&out.stdout).map_err(|e| format!("not JSON: {e}"))
 }
 
+/// The keychain account a plugin's secret is kept under. Keyed by the plugin's folder, so a repository plugin that
+/// copies another plugin's id cannot read its secrets
+pub fn secret_account(dir: &Path, name: &str) -> String {
+    let digest = Sha256::digest(dir_key(dir).as_bytes());
+    let short: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("plugin:{short}/{name}")
+}
+
+/// Requests one hook run may make
+pub const MAX_FETCHES: usize = 20;
+/// Largest request body a hook may send
+const MAX_REQUEST_BODY: usize = 256 * 1024;
+
+/// What a hook asks `plyfold.fetch` for
+#[derive(Debug, Clone, Deserialize)]
+pub struct FetchRequest {
+    pub url: String,
+    #[serde(default = "get")]
+    pub method: String,
+    #[serde(default)]
+    pub headers: serde_json::Map<String, Value>,
+    #[serde(default)]
+    pub body: Option<String>,
+    /// The body was an object, sent as JSON
+    #[serde(default)]
+    pub json: bool,
+}
+
+fn get() -> String {
+    "GET".into()
+}
+
+/// The host of an https URL, lowercased, when it has no user, port or other surprise
+pub fn url_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    if host.is_empty() || host.contains(['@', ':', '{', '}', '%', '\\']) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+/// Replace each `{{secret:name}}` in `text` with its value. A name the plugin did not declare, or one with no value
+/// saved, is an error naming it
+pub fn fill_secrets(text: &str, secrets: &std::collections::HashMap<String, String>) -> Result<String, String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{{secret:") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + "{{secret:".len()..];
+        let end = after.find("}}").ok_or("a {{secret:name}} is not closed")?;
+        let name = &after[..end];
+        let value = secrets.get(name).ok_or_else(|| format!("the secret \"{name}\" is not declared or not set in Settings → Plugins"))?;
+        out.push_str(value);
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// A value for a curl config file, quoted
+fn curl_quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Make a hook's request: HTTPS to one of `hosts` only, no redirects, secrets filled in by Plyfold. The answer is
+/// `{ status, ok, text, json }`, with any secret value in the response replaced by `[secret]`. The request goes
+/// to curl as a config on stdin, so neither the URL nor the secrets show on a command line
+pub async fn hook_fetch(req: FetchRequest, hosts: &[String], secrets: &std::collections::HashMap<String, String>) -> Result<Value, String> {
+    use tokio::io::AsyncWriteExt;
+    // A secret may be the whole URL (a webhook); wherever it points, the host must be one the plugin declares. Errors
+    // name only the host, never the URL, which may hold a secret
+    let url = fill_secrets(&req.url, secrets)?;
+    let host = url_host(&url).ok_or("the URL is not a plain https URL (no user, port or spaces)")?;
+    if !hosts.contains(&host) {
+        return Err(format!("{host} is not one of the hosts this plugin declares ({})", hosts.join(", ")));
+    }
+    let method = req.method.to_ascii_uppercase();
+    if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        return Err(format!("method {method} is not allowed (use GET, POST, PUT, PATCH or DELETE)"));
+    }
+    if req.headers.len() > 32 {
+        return Err("at most 32 headers".into());
+    }
+    let mut config = format!("url = {}\nrequest = {}\n", curl_quote(&url), curl_quote(&method));
+    let mut has_type = false;
+    for (name, value) in &req.headers {
+        let value = value.as_str().ok_or_else(|| format!("header {name}: the value must be a string"))?;
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err(format!("header \"{name}\" is not a valid name"));
+        }
+        if matches!(name.to_ascii_lowercase().as_str(), "host" | "content-length" | "transfer-encoding" | "connection") {
+            return Err(format!("header {name} is set by Plyfold"));
+        }
+        has_type |= name.eq_ignore_ascii_case("content-type");
+        let value = fill_secrets(value, secrets)?;
+        if value.contains(['\r', '\n']) {
+            return Err(format!("header {name} contains a line break"));
+        }
+        config.push_str(&format!("header = {}\n", curl_quote(&format!("{name}: {value}"))));
+    }
+    if let Some(body) = &req.body {
+        let body = fill_secrets(body, secrets)?;
+        if body.len() > MAX_REQUEST_BODY {
+            return Err(format!("the body is larger than {} KB", MAX_REQUEST_BODY / 1024));
+        }
+        if req.json && !has_type {
+            config.push_str("header = \"Content-Type: application/json\"\n");
+        }
+        config.push_str(&format!("data-binary = {}\n", curl_quote(&body)));
+    }
+    let mut child = plyfold_acp::agent_command("curl")
+        .args(["-sS", "--max-time", "15", "--proto", "=https", "--max-redirs", "0", "--max-filesize", "1048576", "-w", "\n%{http_code}", "-K", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("curl: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("curl: no stdin")?;
+    stdin.write_all(config.as_bytes()).await.map_err(|e| e.to_string())?;
+    drop(stdin);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait_with_output())
+        .await
+        .map_err(|_| format!("{host} did not answer"))?
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(err.trim().trim_start_matches("curl: ").chars().take(300).collect());
+    }
+    if out.stdout.len() > MAX_RESPONSE + 8 {
+        return Err("the response is larger than 1 MB".into());
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (text, code) = raw.rsplit_once('\n').ok_or("curl gave no status")?;
+    let status: u16 = code.trim().parse().map_err(|_| "curl gave no status".to_string())?;
+    let mut text = text.to_string();
+    for value in secrets.values().filter(|v| v.len() >= 4) {
+        text = text.replace(value.as_str(), "[secret]");
+    }
+    let json = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    Ok(serde_json::json!({ "status": status, "ok": (200..300).contains(&status), "text": text, "json": json }))
+}
+
 /// The models in a provider's models response
 pub fn read_models(spec: &ModelsSpec, v: &Value) -> Vec<ProviderModel> {
     let (Some(list_ptr), Some(id_ptr)) = (&spec.list, &spec.id) else { return Vec::new() };
@@ -1109,7 +1319,7 @@ mod tests {
                 PluginState::Invalid(r) => r,
                 other => panic!("{id}: {other:?}"),
             };
-        assert!(reason("newer", serde_json::json!({ "schema": 4, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
+        assert!(reason("newer", serde_json::json!({ "schema": 5, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
         assert!(reason("perm", serde_json::json!({ "schema": 1, "id": "perm", "name": "x", "permissions": ["net"] }), &[]).contains("permissions"));
         assert!(reason("other", serde_json::json!({ "schema": 1, "id": "mismatch", "name": "x" }), &[]).contains("folder name"));
         let escape = serde_json::json!({ "schema": 1, "id": "escape", "name": "x", "commands": [{ "name": "a", "prompt": "../secret.md" }] });
@@ -1157,6 +1367,61 @@ mod tests {
         assert!(reason(manifest(3, serde_json::json!([]), missing), &handler).contains("turn_end"));
         let not_js = serde_json::json!([{ "on": "turn_end", "script": "turn.sh" }]);
         assert!(reason(manifest(3, serde_json::json!([]), not_js), &[("turn.sh", "echo")]).contains(".js"));
+    }
+
+    #[test]
+    fn fills_secrets_and_keeps_requests_to_their_host() {
+        let secrets: std::collections::HashMap<String, String> = [("token".to_string(), "abc123".to_string())].into();
+        assert_eq!(fill_secrets("Bearer {{secret:token}}", &secrets).unwrap(), "Bearer abc123");
+        assert!(fill_secrets("{{secret:other}}", &secrets).unwrap_err().contains("\"other\""));
+        assert!(fill_secrets("{{secret:token", &secrets).is_err());
+        assert_eq!(url_host("https://Hooks.Slack.com/services/x").as_deref(), Some("hooks.slack.com"));
+        for bad in ["http://a.com", "https://a.com:444/x", "https://u@a.com", "https://{{secret:token}}/x", "https://a.com\\@b.com"] {
+            assert_eq!(url_host(bad), None, "{bad}");
+        }
+        assert_eq!(curl_quote("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let req = |url: &str| FetchRequest { url: url.into(), method: "GET".into(), headers: Default::default(), body: None, json: false };
+        let hosts = vec!["hooks.example.com".to_string()];
+        let err = rt.block_on(hook_fetch(req("https://evil.example.net/{{secret:token}}"), &hosts, &secrets)).unwrap_err();
+        assert!(err.contains("not one of the hosts") && !err.contains("abc123"));
+        // A secret that is a whole URL still has to point at a declared host
+        let whole: std::collections::HashMap<String, String> = [("hook".to_string(), "https://evil.example.net/x".to_string())].into();
+        assert!(rt.block_on(hook_fetch(req("{{secret:hook}}"), &hosts, &whole)).unwrap_err().contains("evil.example.net is not one"));
+        let mut post = req("https://hooks.example.com/x");
+        post.method = "TRACE".into();
+        assert!(rt.block_on(hook_fetch(post, &hosts, &secrets)).unwrap_err().contains("not allowed"));
+    }
+
+    #[test]
+    fn reads_network_permissions_and_secrets() {
+        let root = tmp("network");
+        let handler = [("turn.js", "async function handle(event) {}")];
+        let manifest = |schema: u32, permissions: Value, secrets: Value| {
+            serde_json::json!({ "schema": schema, "id": "chat", "name": "Chat", "permissions": permissions,
+                "hooks": [{ "on": "turn_end", "script": "turn.js" }], "secrets": secrets })
+        };
+        let webhook = serde_json::json!([{ "name": "webhook_url", "label": "Webhook URL", "url": "https://api.slack.com/messaging/webhooks" }]);
+        let ok = load(
+            &plugin(&root, "chat", manifest(4, serde_json::json!(["network:hooks.slack.com"]), webhook.clone()), &handler),
+            Scope::User,
+            None,
+            &Approvals::default(),
+        );
+        assert_eq!(ok.state, PluginState::Loaded);
+        assert_eq!(ok.secrets[0].name, "webhook_url");
+
+        let reason = |manifest: Value| match load(&plugin(&root, "chat", manifest, &handler), Scope::User, None, &Approvals::default()).state {
+            PluginState::Invalid(r) => r,
+            other => panic!("{other:?}"),
+        };
+        assert!(reason(manifest(3, serde_json::json!(["network:hooks.slack.com"]), serde_json::json!([]))).contains("schema 4"));
+        assert!(reason(manifest(4, serde_json::json!(["network:localhost"]), serde_json::json!([]))).contains("public host"));
+        assert!(reason(manifest(4, serde_json::json!(["network:https://x.com"]), serde_json::json!([]))).contains("public host"));
+        assert!(reason(manifest(4, serde_json::json!(["notify"]), webhook.clone())).contains("declares none"));
+        assert!(reason(manifest(3, serde_json::json!(["notify"]), webhook)).contains("schema 4"));
+        let bad = serde_json::json!([{ "name": "Webhook-URL", "label": "x" }]);
+        assert!(reason(manifest(4, serde_json::json!(["network:hooks.slack.com"]), bad)).contains("underscores"));
     }
 
     #[test]
