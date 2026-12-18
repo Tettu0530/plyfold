@@ -2,6 +2,7 @@
 import type { diff as source } from "../ja/diff";
 
 export const diff: Record<keyof typeof source, string> = {
+  turnChanges: "이번 턴의 변경",
   badgeAdded: "추가됨",
   badgeDeleted: "삭제됨",
   badgeModified: "수정됨",

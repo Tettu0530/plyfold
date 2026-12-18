@@ -2,6 +2,7 @@
 import type { diff as source } from "../ja/diff";
 
 export const diff: Record<keyof typeof source, string> = {
+  turnChanges: "Alterações deste turno",
   badgeAdded: "Adicionado",
   badgeDeleted: "Excluído",
   badgeModified: "Modificado",

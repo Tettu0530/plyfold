@@ -7,6 +7,7 @@ pub mod combine;
 pub mod history;
 pub mod ops;
 pub mod remote;
+pub mod turns;
 
 /// A command to run. On Windows the program is looked up the way a shell would (`gh` finds `gh.exe`, `code` finds
 /// `code.cmd`) and runs without flashing a console window; elsewhere this is `Command::new`
@@ -924,6 +925,36 @@ mod tests {
         assert!(git(&dir, &["status", "--porcelain"]).unwrap().contains("notes.txt"));
         // A second call leaves the repository alone
         init(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_turn_s_changes_come_from_the_trees_before_and_after_it() {
+        let dir = tmp("turns");
+        init_repo(&dir);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        let before = turns::tree(&dir).unwrap();
+        // A file changed, one added (untracked) and one committed during the turn all count
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "hello\n").unwrap();
+        std::fs::write(dir.join("done.txt"), "x\n").unwrap();
+        git(&dir, &["add", "done.txt"]).unwrap();
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "in the turn"]).unwrap();
+        let after = turns::tree(&dir).unwrap();
+        let diff = turns::changes(&dir, &before, &after, true, DiffOptions::default()).unwrap();
+        let mut paths: Vec<_> = diff.files.iter().map(|f| f.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, ["a.txt", "done.txt", "new.txt"]);
+        assert!(diff.patch.contains("+two"));
+        // The folder's own index is untouched
+        assert!(git(&dir, &["status", "--porcelain"]).unwrap().contains("?? new.txt"));
+
+        turns::keep(&dir, "s1", &[&before, &after]).unwrap();
+        let kept = git(&dir, &["log", "--format=%T", "refs/plyfold/turns/s1"]).unwrap();
+        assert!(kept.contains(&before) && kept.contains(&after));
+        turns::forget(&dir, "s1");
+        assert!(git(&dir, &["rev-parse", "-q", "--verify", "refs/plyfold/turns/s1"]).is_err());
+        assert!(turns::keep(&dir, "../x", &[&after]).is_err());
+        assert!(turns::changes(&dir, "HEAD", &after, false, DiffOptions::default()).is_err());
     }
 
     #[test]

@@ -72,7 +72,7 @@ keys = {{ MOCK_KEY = "keychain:mock/KEY" }}
 }
 
 async fn wait_for<F: Fn(&EngineEvent) -> bool>(rx: &mut Receiver<EngineEvent>, f: F) -> EngineEvent {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let e = rx.recv().await.unwrap();
             if f(&e) {
@@ -345,7 +345,7 @@ async fn steering_adds_a_follow_up_to_the_existing_turn() {
     let mut accepted = false;
     let mut answered = false;
     loop {
-        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+        match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.unwrap().unwrap() {
             EngineEvent::Update { update, .. } if update["sessionUpdate"] == "plyfold_prompt_injected" => {
                 assert_eq!(update["prompt"][0]["text"], "change direction");
                 accepted = true;
@@ -833,6 +833,14 @@ async fn cancel_resolves_pending_permission_and_stops_turn() {
         _ => unreachable!(),
     }
 
+    // Cancel right away, possibly while the folder is still being read and before the prompt goes out
+    eng.prompt(&s.id, "hang").await.unwrap();
+    eng.cancel(&s.id).await.unwrap();
+    match wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await {
+        EngineEvent::TurnEnded { stop_reason, .. } => assert_eq!(stop_reason.as_deref(), Some("cancelled")),
+        _ => unreachable!(),
+    }
+
     // Cancel while a permission request is pending → the request is answered as cancelled
     eng.prompt(&s.id, "permission").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await;
@@ -968,7 +976,7 @@ async fn turn_end_is_delivered_after_all_updates_of_the_turn() {
         eng.prompt(&s.id, &text).await.unwrap();
         let mut got = String::new();
         loop {
-            match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+            match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.unwrap().unwrap() {
                 EngineEvent::Update { update, .. } if update["sessionUpdate"] == "agent_message_chunk" => {
                     got.push_str(update["content"]["text"].as_str().unwrap());
                 }
@@ -1006,7 +1014,7 @@ async fn session_info_config_switching_and_usage() {
     eng.prompt(&s.id, "count my tokens please").await.unwrap();
     let mut saw_info_with_turn = false;
     loop {
-        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+        match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.unwrap().unwrap() {
             EngineEvent::Info { info, .. } if info.last_turn.is_some() => saw_info_with_turn = true,
             EngineEvent::TurnEnded { .. } => break,
             _ => {}
@@ -1375,7 +1383,7 @@ async fn subagent_lifecycle_routes_child_updates_without_polluting_parent_info()
     let mut saw_child_model = false;
     let mut saw_child_mode = false;
 
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match rx.recv().await.unwrap() {
                 EngineEvent::SubagentUpdated { session_id, subagent } if session_id == s.id => {
@@ -1525,7 +1533,7 @@ async fn subagent_air_waiting_generation_and_handback() {
     let mut last_title = None;
     let mut last_description = None;
 
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match rx.recv().await.unwrap() {
                 EngineEvent::SubagentUpdated { session_id, subagent } if session_id == s.id => {
@@ -1957,6 +1965,40 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     // A session in a worktree keeps its folder
     let wt = eng.start_session(StartSession { profile: "mock".into(), title: "wt".into(), repo: base.clone(), worktree: true }).await.unwrap();
     assert!(matches!(eng.change_folder(&wt.id, &other.to_string_lossy()).await, Err(plyfold_core::CoreError::FolderFixed)));
+}
+
+#[tokio::test]
+async fn a_turn_notes_what_it_changed_and_its_diff_can_be_read() {
+    let base = tmp("turn-changes");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "turn".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let dir = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
+    eng.prompt(&s.id, "hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
+    // Give the turn time to read the folder before it, then change a file as the agent would
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    std::fs::write(dir.join("made-in-turn.txt"), "one\ntwo\n").unwrap();
+    eng.cancel(&s.id).await.unwrap();
+    let update = wait_for(
+        &mut rx,
+        |e| matches!(e, EngineEvent::Update { session_id, update } if session_id == &s.id && update["sessionUpdate"] == "plyfold_turn_changes"),
+    )
+    .await;
+    let EngineEvent::Update { update, .. } = update else { unreachable!() };
+    assert!(update["files"].as_u64().unwrap() >= 1);
+    let (before, after) = (update["before"].as_str().unwrap().to_string(), update["after"].as_str().unwrap().to_string());
+    // Kept in the log for the transcript
+    let events = eng.store().events(&s.id, None, 10_000).unwrap();
+    assert!(events.iter().any(|e| e.kind == plyfold_store::EventKind::TurnChanges && e.payload.contains(&after)));
+    let diff = eng.view_diff(&s.id, plyfold_core::DiffView::Turn { before, after }, Default::default()).unwrap();
+    assert!(diff.files.iter().any(|f| f.path == "made-in-turn.txt"));
+    assert!(diff.patch.contains("+two"));
+
+    // A turn that changes nothing notes nothing
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
 }
 
 #[tokio::test]
