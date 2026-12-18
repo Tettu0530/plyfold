@@ -694,6 +694,9 @@ struct Live {
     last_activity: Mutex<Instant>,
     watchdog_changed: tokio::sync::Notify,
     in_turn: AtomicBool,
+    /// Where the current turn's prompt is: 0 not sent yet (the folder is being read), 1 sent, 2 cancelled before it
+    /// was sent. A cancel that comes before the prompt is sent ends the turn instead of reaching an idle agent
+    prompt_stage: Mutex<u8>,
     /// Accepted follow-ups and the acknowledgement currently being awaited for this turn.
     turn_followups: tokio::sync::Mutex<Vec<(String, Vec<Attachment>)>>,
     stalled: AtomicBool,
@@ -2312,6 +2315,7 @@ impl Engine {
                 last_activity: Mutex::new(Instant::now()),
                 watchdog_changed: tokio::sync::Notify::new(),
                 in_turn: AtomicBool::new(false),
+                prompt_stage: Mutex::new(1),
                 turn_followups: tokio::sync::Mutex::new(Vec::new()),
                 stalled: AtomicBool::new(false),
                 closing: AtomicBool::new(false),
@@ -2746,6 +2750,7 @@ impl Engine {
         live.info.lock().unwrap().live = Some(clock.live());
         *live.clock.lock().unwrap() = Some(clock);
         live.turn_text.lock().unwrap().clear();
+        *live.prompt_stage.lock().unwrap() = 0;
         if mailbox {
             inner.emit(EngineEvent::Update { session_id: id.into(), update: serde_json::json!({ "sessionUpdate": "plyfold_mailbox_turn", "text": text }) });
         }
@@ -2760,7 +2765,13 @@ impl Engine {
             // The folder before the turn, to show what the turn changed
             let turn_dir = turn_dir(&inner, &id);
             let before = turn_tree(turn_dir.clone()).await;
-            let r = live.client.prompt_blocks(&live.sid(), blocks).await;
+            let cancelled = {
+                let mut stage = live.prompt_stage.lock().unwrap();
+                let cancelled = *stage == 2;
+                *stage = 1;
+                cancelled
+            };
+            let r = if cancelled { Ok(plyfold_acp::TurnResult::cancelled()) } else { live.client.prompt_blocks(&live.sid(), blocks).await };
             // The turn is still on while its last notifications are handled (a stalled turn that gets its answer
             // shows as working again, and the end is reported only after everything it sent)
             if let Ok(turn) = &r {
@@ -3406,6 +3417,14 @@ impl Engine {
         for (pid, p) in pending {
             live.client.respond_permission(p.request_id, None).await?;
             self.inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id: None });
+        }
+        {
+            let mut stage = live.prompt_stage.lock().unwrap();
+            if *stage == 0 {
+                // The prompt has not gone out: the turn ends as cancelled without sending it
+                *stage = 2;
+                return Ok(());
+            }
         }
         live.client.cancel(&live.sid()).await?;
         Ok(())

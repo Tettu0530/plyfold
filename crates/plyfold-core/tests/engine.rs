@@ -833,6 +833,14 @@ async fn cancel_resolves_pending_permission_and_stops_turn() {
         _ => unreachable!(),
     }
 
+    // Cancel right away, possibly while the folder is still being read and before the prompt goes out
+    eng.prompt(&s.id, "hang").await.unwrap();
+    eng.cancel(&s.id).await.unwrap();
+    match wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await {
+        EngineEvent::TurnEnded { stop_reason, .. } => assert_eq!(stop_reason.as_deref(), Some("cancelled")),
+        _ => unreachable!(),
+    }
+
     // Cancel while a permission request is pending → the request is answered as cancelled
     eng.prompt(&s.id, "permission").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await;
