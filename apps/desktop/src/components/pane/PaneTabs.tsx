@@ -22,6 +22,7 @@ import {
   isDraft,
   isDiff,
   isSessionDiff,
+  turnOfDiff,
   isFile,
   isFiles,
   isGit,
@@ -119,7 +120,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
             : isGit(id)
               ? t("pane.git")
               : isDiff(id)
-                ? t(isSessionDiff(id) ? "diff.sessionChanges" : "diff.diffTab")
+                ? t(isSessionDiff(id) ? "diff.sessionChanges" : turnOfDiff(id) ? "diff.turnChanges" : "diff.diffTab")
                 : isFiles(id)
                   ? filesSession
                     ? t("pane.filesTab", { title: filesSession })

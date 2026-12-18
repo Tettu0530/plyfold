@@ -62,6 +62,15 @@ pub struct TurnResult {
     pub barrier: u64,
 }
 
+impl TurnResult {
+    /// A turn cancelled before its prompt was sent: what the agent would have answered to a cancel
+    pub fn cancelled() -> Self {
+        let raw = json!({ "stopReason": "cancelled" });
+        let response = PromptResponse::deserialize(&raw).expect("a cancelled prompt response");
+        Self { response, raw, barrier: 0 }
+    }
+}
+
 pub struct AcpClient {
     conn: Arc<Connection>,
     pub init: InitializeResponse,

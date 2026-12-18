@@ -36,25 +36,41 @@ pub(super) fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
             "Сначала выберите оригинальную ветвь кандидата"
         )));
     }
-    let unmerged = git(&wt.path, &["ls-files", "-u", "-z"])?;
+    tree_of_dir(&wt.path)
+}
+
+/// A folder in a repository as it is now, untracked files included (ignored ones are not), as a git tree. Uses a
+/// throwaway index, so the folder, its index and its branch are left as they are
+pub(crate) fn tree_of_dir(dir: &Path) -> Result<String, WorktreeError> {
+    let unmerged = git(dir, &["ls-files", "-u", "-z"])?;
     if !unmerged.is_empty() {
-        return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "候補に未解決の競合があります",
-            "The candidate has unresolved conflicts",
-            "候选中有未解决的冲突",
-            "El candidato tiene conflictos sin resolver",
-            "O candidato tem conflitos não resolvidos",
-            "Le candidat présente des conflits non résolus",
-            "후보에 해결하지 않은 충돌이 있습니다",
-            "У кандидата есть неразрешённые конфликты"
-        )));
+        return Err(conflicted());
     }
+    folder_tree(dir)
+}
+
+fn conflicted() -> WorktreeError {
+    WorktreeError::Op(plyfold_i18n::tr!(
+        "候補に未解決の競合があります",
+        "The candidate has unresolved conflicts",
+        "候选中有未解决的冲突",
+        "El candidato tiene conflictos sin resolver",
+        "O candidato tem conflitos não resolvidos",
+        "Le candidat présente des conflits non résolus",
+        "후보에 해결하지 않은 충돌이 있습니다",
+        "У кандидата есть неразрешённые конфликты"
+    ))
+}
+
+/// The folder as a tree through a temporary index, without the unmerged check (write-tree refuses a conflicted index
+/// anyway). Three git processes, since a turn waits on it
+pub(crate) fn folder_tree(dir: &Path) -> Result<String, WorktreeError> {
     let temp = tempfile::tempdir()?;
     let index = temp.path().join("index");
-    let original = git(&wt.path, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+    let original = git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     let with_index = || {
         let mut cmd = git_command();
-        cmd.current_dir(&wt.path).env("GIT_INDEX_FILE", &index);
+        cmd.current_dir(dir).env("GIT_INDEX_FILE", &index);
         cmd
     };
     match std::fs::copy(Path::new(original.trim_end_matches(['\r', '\n'])), &index) {

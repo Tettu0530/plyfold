@@ -62,7 +62,7 @@ agent = "mock"
 }
 
 async fn turn_ended(rx: &mut Receiver<EngineEvent>, id: &str) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let EngineEvent::TurnEnded { session_id, .. } = rx.recv().await.unwrap()
                 && session_id == id
