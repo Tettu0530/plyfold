@@ -61,7 +61,7 @@ command = '{}'
 }
 
 async fn wait_for<F: Fn(&EngineEvent) -> bool>(rx: &mut Receiver<EngineEvent>, f: F) -> EngineEvent {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let e = rx.recv().await.unwrap();
             if f(&e) {

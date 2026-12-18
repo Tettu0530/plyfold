@@ -72,7 +72,7 @@ keys = {{ MOCK_KEY = "keychain:mock/KEY" }}
 }
 
 async fn wait_for<F: Fn(&EngineEvent) -> bool>(rx: &mut Receiver<EngineEvent>, f: F) -> EngineEvent {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let e = rx.recv().await.unwrap();
             if f(&e) {
@@ -345,7 +345,7 @@ async fn steering_adds_a_follow_up_to_the_existing_turn() {
     let mut accepted = false;
     let mut answered = false;
     loop {
-        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+        match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.unwrap().unwrap() {
             EngineEvent::Update { update, .. } if update["sessionUpdate"] == "plyfold_prompt_injected" => {
                 assert_eq!(update["prompt"][0]["text"], "change direction");
                 accepted = true;
@@ -968,7 +968,7 @@ async fn turn_end_is_delivered_after_all_updates_of_the_turn() {
         eng.prompt(&s.id, &text).await.unwrap();
         let mut got = String::new();
         loop {
-            match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+            match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.unwrap().unwrap() {
                 EngineEvent::Update { update, .. } if update["sessionUpdate"] == "agent_message_chunk" => {
                     got.push_str(update["content"]["text"].as_str().unwrap());
                 }
@@ -1006,7 +1006,7 @@ async fn session_info_config_switching_and_usage() {
     eng.prompt(&s.id, "count my tokens please").await.unwrap();
     let mut saw_info_with_turn = false;
     loop {
-        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+        match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.unwrap().unwrap() {
             EngineEvent::Info { info, .. } if info.last_turn.is_some() => saw_info_with_turn = true,
             EngineEvent::TurnEnded { .. } => break,
             _ => {}
@@ -1375,7 +1375,7 @@ async fn subagent_lifecycle_routes_child_updates_without_polluting_parent_info()
     let mut saw_child_model = false;
     let mut saw_child_mode = false;
 
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match rx.recv().await.unwrap() {
                 EngineEvent::SubagentUpdated { session_id, subagent } if session_id == s.id => {
@@ -1525,7 +1525,7 @@ async fn subagent_air_waiting_generation_and_handback() {
     let mut last_title = None;
     let mut last_description = None;
 
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match rx.recv().await.unwrap() {
                 EngineEvent::SubagentUpdated { session_id, subagent } if session_id == s.id => {

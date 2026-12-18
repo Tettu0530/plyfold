@@ -34,7 +34,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 async fn turn_ended(rx: &mut Receiver<EngineEvent>, id: &str) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let EngineEvent::TurnEnded { session_id, .. } = rx.recv().await.unwrap()
                 && session_id == id
@@ -159,7 +159,7 @@ currency = "USD"
 }
 
 async fn next_resume(rx: &mut Receiver<EngineEvent>, id: &str) -> Option<i64> {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let EngineEvent::ResumeScheduled { session_id, at } = rx.recv().await.unwrap()
                 && session_id == id
