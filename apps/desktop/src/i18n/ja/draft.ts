@@ -26,6 +26,8 @@ export const draft = {
   worktree: "worktree",
   notGit: "Git リポジトリではないフォルダです。worktree は使われず、このフォルダで直接作業します。Git、レビュー、並列比較は使えません",
   inPlace: "直接",
+  worktreeDetail: "新しいブランチの worktree で作業します。元のフォルダは変わりません",
+  inPlaceDetail: "このフォルダで直接作業します。変更はそのまま反映されます",
   choicesAfterStart: "モデルとエフォートは起動後に選択できます",
   firstPrompt: "初期プロンプト",
   firstPromptPlaceholder: "初期プロンプトを入力して開始",

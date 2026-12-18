@@ -415,7 +415,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                       type="button"
                       aria-label={t("draft.repo")}
                       title={draft.repo}
-                      className={cn("relative flex h-7 items-center gap-1.5 rounded-md px-2 hover:bg-accent")}
+                      className="relative flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-accent data-[state=open]:bg-accent"
                     >
                       <FolderOpen className="size-3 text-muted-foreground" aria-hidden />
                       <span className="font-mono">{repoName(draft.repo)}</span>
@@ -424,7 +424,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     </button>
                   </PopoverTrigger>
                 )}
-                {startKind === "conversation" && <span className="px-2 text-muted-foreground">{t("draft.chat")}</span>}
+                {startKind === "conversation" && <span className="px-1.5 text-xs text-muted-foreground">{t("draft.chat")}</span>}
                 {continueMode && canList(current?.agent) && draft.profile && (
                   <CliSessions
                     key={`${draft.profile}:${draft.repo}`}
@@ -572,24 +572,40 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
             )}
             {startKind === "parallel" && <p className="border-t border-border px-2 py-1 text-xs text-muted-foreground">{t("draft.compareWorktree")}</p>}
             {(startKind === "coding" || continueMode) && isGit && (
-              <div className="flex items-center gap-2 border-t border-border pt-1">
-                <span className="px-2 text-xs text-muted-foreground">{t("draft.workspaceMode")}</span>
-                <button
-                  type="button"
-                  aria-pressed={draft.worktree}
-                  onClick={() => updateDraft(id, { worktree: true })}
-                  className={cn("h-7 rounded-md px-2 text-xs", draft.worktree ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent")}
-                >
-                  {t("draft.worktree")}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={!draft.worktree}
-                  onClick={() => updateDraft(id, { worktree: false })}
-                  className={cn("h-7 rounded-md px-2 text-xs", !draft.worktree ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent")}
-                >
-                  {t("draft.inPlace")}
-                </button>
+              <div className="flex flex-col gap-1.5 border-t border-border px-1 pt-2 pb-1">
+                <span id={`${id}-workspace`} className="px-1 text-xs text-muted-foreground">
+                  {t("draft.workspaceMode")}
+                </span>
+                <div role="radiogroup" aria-labelledby={`${id}-workspace`} className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { value: true, icon: GitBranch, label: t("draft.worktree"), detail: t("draft.worktreeDetail") },
+                      { value: false, icon: FolderOpen, label: t("draft.inPlace"), detail: t("draft.inPlaceDetail") },
+                    ] as const
+                  ).map(({ value, icon: Icon, label, detail }) => {
+                    const on = draft.worktree === value;
+                    return (
+                      <button
+                        key={String(value)}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => updateDraft(id, { worktree: value })}
+                        className={cn(
+                          "flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                          on ? "border-input bg-accent text-foreground" : "border-border text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                        )}
+                      >
+                        <span className="flex items-center gap-1.5 text-xs font-medium">
+                          <Icon className="size-3.5" aria-hidden />
+                          {label}
+                          {on && <Check className="size-3.5" aria-hidden />}
+                        </span>
+                        <span className="text-xs text-muted-foreground">{detail}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

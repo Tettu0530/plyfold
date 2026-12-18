@@ -29,6 +29,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktree: "worktree",
   notGit: "Эта папка не является репозиторием Git. Агент работает в самой папке, а функции Git, такие как обзор и параллельный сравнение, не доступны.",
   inPlace: "В самом репозитории",
+  worktreeDetail: "Работает в worktree на новой ветке. Сама папка не меняется",
+  inPlaceDetail: "Работает прямо в этой папке. Изменения вносятся сразу",
   choicesAfterStart: "Модель и глубину рассуждений можно выбрать после запуска агента",
   firstPrompt: "Первый запрос:",
   firstPromptPlaceholder: "Введите первый запрос для начала",

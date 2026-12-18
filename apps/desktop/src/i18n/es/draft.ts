@@ -29,6 +29,8 @@ export const draft: Record<keyof typeof source, string> = {
   notGit:
     "Esta carpeta no es un repositorio git. El agente trabaja directamente en la carpeta, y Git, la revisión y la comparación en paralelo no están disponibles.",
   inPlace: "Directo",
+  worktreeDetail: "Trabaja en un worktree con una rama nueva. La carpeta no cambia",
+  inPlaceDetail: "Trabaja directamente en esta carpeta. Los cambios se aplican aquí",
   choicesAfterStart: "Elige el modelo y el esfuerzo después de que inicie el agente",
   firstPrompt: "Primer prompt",
   firstPromptPlaceholder: "Escribe un primer prompt para empezar",

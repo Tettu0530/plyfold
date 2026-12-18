@@ -22,6 +22,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Fixed
 
 - Downloading an update looks at the release feed again first, so it gets the newest version even when the offer was found hours earlier, and drops the offer if nothing newer is left. Settings → Info can check again while an update is offered.
+- The folder button on the new session screen is the same size as the pickers beside it, and choosing between a worktree and the folder itself shows two options that say what each does.
 
 ## [0.21.1] - 2026-12-17
 

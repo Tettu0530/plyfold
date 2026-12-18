@@ -28,6 +28,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktree: "worktree",
   notGit: "이 폴더는 Git 저장소가 아닙니다. 에이전트는 폴더 자체에서 작동하며, Git, 검토 및 병렬 비교 기능은 제공되지 않습니다.",
   inPlace: "저장소에서 직접",
+  worktreeDetail: "새 브랜치의 worktree에서 작업합니다. 원래 폴더는 그대로입니다",
+  inPlaceDetail: "이 폴더에서 바로 작업합니다. 변경 사항이 바로 반영됩니다",
   choicesAfterStart: "에이전트가 시작된 후 모델과 추론 수준 선택",
   firstPrompt: "첫 번째 프롬프트",
   firstPromptPlaceholder: "시작하려면 첫 메시지를 입력하세요",

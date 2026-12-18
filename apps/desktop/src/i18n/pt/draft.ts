@@ -28,6 +28,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktree: "worktree",
   notGit: "Esta pasta não é um repositório git. O agente trabalha na própria pasta, e Git, revisão e comparação paralela não ficam disponíveis.",
   inPlace: "No local",
+  worktreeDetail: "Trabalha num worktree com um novo ramo. A pasta não muda",
+  inPlaceDetail: "Trabalha diretamente nesta pasta. As alterações ficam aqui",
   choicesAfterStart: "Escolha o modelo e o esforço depois que o agente iniciar",
   firstPrompt: "Prompt inicial",
   firstPromptPlaceholder: "Digite um prompt inicial para começar",
