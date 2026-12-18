@@ -2,18 +2,19 @@
 // plugin runs only after it is approved here, and any change to its files asks again (see docs/plugins.md)
 
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { CircleX, FolderOpen, PackagePlus, Puzzle, RefreshCw, Shield } from "lucide-react";
+import { ChevronRight, CircleX, FolderOpen, KeyRound, PackagePlus, Puzzle, RefreshCw, Shield } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import type { PluginInfo } from "@/lib/types";
 import { openPackages } from "@/state/pluginPackage";
 import { usePluginsVersion } from "@/state/plugins";
 import { listedRecords, useStore } from "@/state/store";
-import { PluginHooksSummary } from "./PluginHooks";
-import { PluginSecrets } from "./PluginSecrets";
+import { DetailGrid, DetailRow, PluginHookRows } from "./PluginHooks";
+import { SecretItem, usePluginSecrets } from "./PluginSecrets";
 
 export function PluginSettings() {
   const t = useT();
@@ -67,8 +68,8 @@ export function PluginSettings() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-start gap-3">
-        <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{t("settings.pluginsHint")}</p>
+      <p className="m-0 text-xs leading-relaxed text-muted-foreground">{t("settings.pluginsHint")}</p>
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => void installFile()}
@@ -109,56 +110,94 @@ export function PluginSettings() {
 
 function PluginRow({ plugin: p, onApprove, onHooks }: { plugin: PluginInfo; onApprove: () => void; onHooks: (on: boolean) => void }) {
   const t = useT();
-  const hasHooks = (p.hooks ?? []).length > 0 && p.state.kind !== "invalid";
+  const [open, setOpen] = useState(false);
+  const invalid = p.state.kind === "invalid";
+  const hasHooks = (p.hooks ?? []).length > 0 && !invalid;
+  const secrets = usePluginSecrets(p);
   const where = p.scope === "user" ? t("settings.pluginUser") : (p.repo?.split(/[\\/]/).pop() ?? "");
+  const hasDetails = !invalid && (p.commands.length > 0 || p.providers.length > 0 || hasHooks || (p.secrets?.length ?? 0) > 0);
+  const detailsId = `plugin-details-${p.scope}-${p.id}`;
   return (
-    <li className="flex flex-col gap-1.5 px-3 py-2.5">
-      <div className="flex items-center gap-2">
-        <Puzzle className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 truncate text-[13px]" title={p.dir}>
-          {p.name}
-        </span>
-        {p.version && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{p.version}</span>}
-        <span className="min-w-0 truncate text-xs text-muted-foreground" title={p.repo ?? p.dir}>
-          {where}
-        </span>
-        <span className="ml-auto flex shrink-0 items-center gap-2">
+    <li className="flex flex-col">
+      <div className="flex min-h-11 items-center gap-2 px-3 py-2">
+        <button
+          type="button"
+          disabled={!hasDetails}
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={hasDetails ? open : undefined}
+          aria-controls={hasDetails ? detailsId : undefined}
+          className="-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left enabled:hover:bg-accent/50"
+        >
+          <ChevronRight
+            className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90", !hasDetails && "invisible")}
+            aria-hidden
+          />
+          <Puzzle className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 truncate text-[13px]" title={p.dir}>
+            {p.name}
+          </span>
+          {p.version && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{p.version}</span>}
+          <span className="min-w-0 truncate text-xs text-muted-foreground" title={p.repo ?? p.dir}>
+            {where}
+          </span>
+        </button>
+        <span className="flex shrink-0 items-center gap-3">
+          {secrets.missing > 0 && !invalid && (
+            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+              <KeyRound className="size-3.5" aria-hidden />
+              {t("settings.pluginSecretsMissing")}
+            </span>
+          )}
           <PluginStatus plugin={p} />
           {p.state.kind === "needs_approval" && (
             <button type="button" onClick={onApprove} className="h-7 rounded-lg border border-border px-2.5 text-xs hover:bg-accent">
               {t("settings.pluginApprove")}
             </button>
           )}
+          {hasHooks && (
+            <Switch checked={p.hooks_enabled} onCheckedChange={onHooks} aria-label={t("settings.pluginHooksOn")} title={t("settings.pluginHooksOn")} />
+          )}
         </span>
       </div>
-      {p.state.kind === "invalid" ? (
-        <p className="m-0 pl-6 text-xs whitespace-pre-wrap text-error">{p.state.reason}</p>
-      ) : (
-        (p.commands.length > 0 || p.providers.length > 0) && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-xs text-muted-foreground">
-            {p.commands.map((c) => (
-              <span key={c.name} className="font-mono" title={c.description}>
-                /{c.name}
-              </span>
-            ))}
-            {p.providers.map((pr) => (
-              <span key={pr.id}>{pr.name}</span>
-            ))}
-          </div>
-        )
-      )}
-      {hasHooks && (
-        <div className="flex items-start gap-3 pl-6 text-xs">
-          <div className="min-w-0 flex-1">
-            <PluginHooksSummary plugin={p} />
-          </div>
-          <label className="flex shrink-0 items-center gap-2 text-muted-foreground">
-            {t("settings.pluginHooksOn")}
-            <Switch checked={p.hooks_enabled} onCheckedChange={onHooks} aria-label={t("settings.pluginHooksOn")} />
-          </label>
+      {invalid && p.state.kind === "invalid" && <p className="m-0 px-3 pb-2.5 pl-[2.375rem] text-xs whitespace-pre-wrap text-error">{p.state.reason}</p>}
+      {open && hasDetails && (
+        <div id={detailsId} className="flex flex-col gap-2 px-3 pb-3 pl-[2.375rem]">
+          {p.description && <p className="m-0 text-xs text-muted-foreground">{p.description}</p>}
+          <DetailGrid>
+            {p.commands.length > 0 && (
+              <DetailRow label={t("settings.pluginInstallCommands")}>
+                <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0 font-mono">
+                  {p.commands.map((c) => (
+                    <li key={c.name} title={c.description}>
+                      /{c.name}
+                    </li>
+                  ))}
+                </ul>
+              </DetailRow>
+            )}
+            {p.providers.length > 0 && (
+              <DetailRow label={t("settings.pluginInstallProviders")}>
+                <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0">
+                  {p.providers.map((pr) => (
+                    <li key={pr.id}>{pr.name}</li>
+                  ))}
+                </ul>
+              </DetailRow>
+            )}
+            <PluginHookRows plugin={p} />
+            {(p.secrets?.length ?? 0) > 0 && (
+              <DetailRow label={t("settings.pluginSecrets")}>
+                <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                  {(p.secrets ?? []).map((x) => (
+                    <SecretItem key={x.name} secret={x} saved={secrets.saved?.has(x.name) ?? false} onWrite={(v) => secrets.write(x.name, v)} />
+                  ))}
+                </ul>
+              </DetailRow>
+            )}
+          </DetailGrid>
+          {secrets.error && <p className="m-0 text-xs text-error">{secrets.error}</p>}
         </div>
       )}
-      {p.state.kind !== "invalid" && (p.secrets?.length ?? 0) > 0 && <PluginSecrets plugin={p} />}
     </li>
   );
 }
