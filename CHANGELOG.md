@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-18
+
 ### Added
 
 - Each turn notes the files it changed. Before and after a turn, Plyfold reads the session's folder as a git tree (untracked files included, ignored files left out, the real index untouched) and, when they differ, shows the count of files and added and removed lines on the turn's stats row. Clicking it opens that turn's diff, commits made during the turn included. The trees are kept under `refs/plyfold/turns/<session>` until the session is deleted. (#107)
@@ -813,6 +815,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.23.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.23.0
 [0.22.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.22.0
 [0.21.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.21.1
 [0.21.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.21.0
