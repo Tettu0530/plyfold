@@ -17,6 +17,8 @@ export const pane = {
   label: "ペイン {n}: {title}",
   profileTitle: "{agent} のプロファイル {profile}",
   openDiff: "Git（{branch}）",
+  diffShort: "差分",
+  compareShort: "比較",
   closePane: "ペインを閉じる（セッションは保持されます）",
   placeholderRestart: "送信するとエージェントを再起動して続行します",
   placeholderPermission: "権限リクエストに応答すると続行します（入力したプロンプトはその後に送信されます）",

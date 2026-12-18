@@ -311,16 +311,23 @@ const SessionRow = memo(function SessionRow({
                 className={cn("size-1.5 shrink-0 rounded-full", unread === "error" ? "bg-error" : "bg-foreground")}
               />
             )}
-            <span className={cn("flex shrink-0 items-center gap-1 text-xs", quiet ? "text-muted-foreground" : st.color)}>
+            {/* Only the icon on the title line, so the title keeps its width; the word goes on the line below */}
+            <span
+              role="img"
+              aria-label={t(statusLabelKey(status, r.chat, asking, resting))}
+              title={t(statusLabelKey(status, r.chat, asking, resting))}
+              className={cn("flex shrink-0 items-center", quiet ? "text-muted-foreground" : st.color)}
+            >
               <StatusIcon status={status} chat={r.chat} asking={asking} resting={resting} className="size-3" />
-              {/* The word only while something is going on; a quiet session shows just its icon (compact never shows it) */}
-              {!compact && !quiet && t(statusLabelKey(status, r.chat, asking, resting))}
             </span>
           </span>
           {!compact && (
-            <span className="flex items-center gap-2 pl-[22px] text-xs text-muted-foreground">
-              <span className="min-w-0 grow truncate">{repoLabel ? `${profile} · ${repoLabel}` : profile}</span>
-              <span className="font-mono tabular">{updatedAge}</span>
+            <span className="flex min-w-0 items-center gap-2 pl-[22px] text-xs text-muted-foreground">
+              {/* The word only while something is going on: a quiet session adds nothing */}
+              {!quiet && <span className={cn("shrink-0", st.color)}>{t(statusLabelKey(status, r.chat, asking, resting))}</span>}
+              <span className="min-w-0 truncate">{profile}</span>
+              {repoLabel && <span className="min-w-0 truncate">{repoLabel}</span>}
+              <span className="ml-auto shrink-0 font-mono tabular">{updatedAge}</span>
             </span>
           )}
         </a>

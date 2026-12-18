@@ -12,6 +12,8 @@ export const permission: Record<keyof typeof source, string> = {
   label: "권한 요청",
   defaultTitle: "이 도구의 실행을 허용할까요?",
   details: "작업 세부 정보",
+  allow: "허용",
+  rememberAlways: "앞으로 항상 허용",
   allowOnce: "이번만 허용",
   allowAlways: "항상 허용",
   denyAndEndTurn: "거부하고 턴 종료",

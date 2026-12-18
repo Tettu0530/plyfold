@@ -12,6 +12,8 @@ export const permission: Record<keyof typeof source, string> = {
   label: "Solicitação de permissão",
   defaultTitle: "Permitir a execução desta ferramenta?",
   details: "Detalhes da operação",
+  allow: "Permitir",
+  rememberAlways: "Sempre permitir",
   allowOnce: "Permitir uma vez",
   allowAlways: "Sempre permitir",
   denyAndEndTurn: "Negar e encerrar turno",

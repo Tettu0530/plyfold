@@ -18,6 +18,8 @@ export const pane: Record<keyof typeof source, string> = {
   label: "Панель {n}: {title}",
   profileTitle: "{agent} – профиль: {profile}",
   openDiff: "Git ({branch})",
+  diffShort: "Изменения",
+  compareShort: "Сравнить",
   closePane: "Закрыть панель (сессия сохраняется)",
   placeholderRestart: "Отправьте сообщение, чтобы перезапустить агента и продолжить",
   placeholderPermission: "Ответьте на запрос разрешения для продолжения процесса (сообщения будут отправлены позже).",

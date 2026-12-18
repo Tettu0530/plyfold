@@ -135,6 +135,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
           className={cn(ACTION, "gap-1 font-mono text-xs", diffOpen && "bg-accent text-foreground")}
         >
           <Diff className="size-3.5" aria-hidden />
+          <span className="font-sans">{t("pane.diffShort")}</span>
           {!compact && diffStat && diffStat.added + diffStat.removed > 0 && (
             <>
               <span className="text-working">+{diffStat.added}</span>
@@ -324,6 +325,7 @@ function CompareButton({ group, from }: { group: string; from: string }) {
       className={cn(ACTION, "gap-1 font-mono text-xs", open && "bg-accent text-foreground")}
     >
       <Columns3 className="size-3.5" aria-hidden />
+      <span className="font-sans">{t("pane.compareShort")}</span>
       <span className="tabular">{count}</span>
     </button>
   );

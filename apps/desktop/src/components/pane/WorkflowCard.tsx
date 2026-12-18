@@ -402,14 +402,15 @@ export function WorkflowCard({
       <div className="flex min-w-0 items-center gap-2 px-2.5 py-2">
         <Network className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 grow truncate font-medium text-foreground">{workflow.title}</span>
-        {workflow.agents.length > 0 && (
+        {full && workflow.agents.length > 0 && (
           <span className="shrink-0 font-mono text-muted-foreground tabular">{t("subagent.wfAgentsDone", { done, count: workflow.agents.length })}</span>
         )}
         {since !== null && (
           <Elapsed start={since} end={running ? null : (workflow.finished_at ?? since)} className="shrink-0 font-mono text-muted-foreground tabular" />
         )}
         <StatusMark status={workflow.status} />
-        {running && (
+        {/* Stopping lives in the side panel, next to the sessions it stops */}
+        {running && full && (
           <button
             type="button"
             disabled={busy}
@@ -473,9 +474,32 @@ export function WorkflowCard({
         <Fold label={t("subagent.wfInputs")}>{() => <Code text={JSON.stringify(workflow.inputs, null, 2)} />}</Fold>
       )}
 
+      {!pending && !full && workflow.agents.length > 0 && (
+        <div className="flex min-w-0 flex-col gap-1.5 border-t px-2.5 py-2">
+          <span
+            role="progressbar"
+            aria-label={t("subagent.wfProgress")}
+            aria-valuenow={done}
+            aria-valuemin={0}
+            aria-valuemax={workflow.agents.length}
+            className="block h-1 overflow-hidden rounded-sm bg-muted"
+          >
+            <span className="block h-full bg-foreground" style={{ width: `${Math.round((done / workflow.agents.length) * 100)}%` }} />
+          </span>
+          <span className="flex min-w-0 items-center gap-3 text-muted-foreground">
+            {running && workflow.phase && (
+              <span className="flex min-w-0 items-center gap-1.5">
+                {t("subagent.wfCurrentPhase")}
+                <span className="truncate text-foreground">{workflow.phase}</span>
+              </span>
+            )}
+            <span className="ml-auto shrink-0 font-mono tabular">{t("subagent.wfSessionsDone", { done, count: workflow.agents.length })}</span>
+          </span>
+        </div>
+      )}
       {!pending && !full && (
         <div className="flex min-w-0 items-center gap-2 border-t px-2.5 py-1.5">
-          <span className="min-w-0 grow truncate text-muted-foreground">{workflow.phase ?? ""}</span>
+          <span className="grow" />
           <button
             type="button"
             onClick={() => openWorkflowPanel(parentId, workflow.id)}

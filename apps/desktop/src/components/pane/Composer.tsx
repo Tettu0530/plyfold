@@ -67,6 +67,7 @@ function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: Session
           >
             <span className="block h-full bg-foreground" style={{ width: `${pct}%` }} />
           </span>
+          <span className="font-sans">{t("composer.context")}</span>
           {pct}%
         </button>
       </PopoverTrigger>
@@ -179,11 +180,15 @@ export const ControlRow = memo(function ControlRow({
               >
                 {renderModeIcon(mode)}
                 <span className="min-w-0 truncate">{renderModeLabel(mode)}</span>
-                <Keys keys={["shift", "tab"]} />
               </SelectTrigger>
             </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))]">
-              {modeDescription || t("composer.modeHint")}
+            {/* The ⇧⇥ hint lives here rather than inside the chip */}
+            <TooltipContent side="top" className="flex max-w-[min(20rem,var(--radix-tooltip-content-available-width))] flex-col gap-1.5">
+              <span>{modeDescription || t("composer.modeHint")}</span>
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                <Keys keys={["shift", "tab"]} />
+                {t("composer.cycleMode")}
+              </span>
             </TooltipContent>
           </Tooltip>
           <SelectContent position="popper" side="top" align="start" sideOffset={6} className={cn("z-[58]")}>

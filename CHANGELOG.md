@@ -8,6 +8,12 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Each turn notes the files it changed. Before and after a turn, Plyfold reads the session's folder as a git tree (untracked files included, ignored files left out, the real index untouched) and, when they differ, shows the count of files and added and removed lines on the turn's stats row. Clicking it opens that turn's diff, commits made during the turn included. The trees are kept under `refs/plyfold/turns/<session>` until the session is deleted. (#107)
 - Plugin integrations (schema 4): a plugin can declare `network:<host>` permissions and `secrets`. Its hooks call `plyfold.fetch(url, { method, headers, body })`, which reaches only the declared hosts over HTTPS, with no redirects and with size, time and count limits. Secrets are entered in Settings → Plugins, kept in the keychain under the plugin's folder, and written as `{{secret:name}}` in a request, so a hook never reads them. The install dialog and Settings list each host as "Connect to <host>". examples/plugins/slack-on-turn-end posts to Slack when a turn ends. See docs/plugins.md.
+- Settings → Conversation → Always show turn stats keeps each turn's time and numbers in view.
+
+### Changed
+
+- A calmer UI. The sidebar shows a session's state as an icon on the title line and the state's name on the line below, so titles are no longer cut short. The diff and compare buttons name what they count. Tool summaries read as counts ("Ran 3 commands", "1 file") with correct singular and plural forms, and the running, pending and failed counts stay at the end of the same line. The mode chip no longer carries the ⇧⇥ hint (it is in its tooltip), and the context gauge is labelled. The permission card has two buttons, Allow and Deny, with "Always allow this" as a checkbox; stopping the turn is left to the composer, except in a subagent's pane. The Superweave card in the conversation shows a progress bar, the current phase and how many sessions are done, and its Stop button moved to the side panel. A turn's time and numbers, and a message's time, appear when you point at it, while what the turn changed stays in view. The date divider writes "Today" and "Yesterday" with a capital where the language has one.
+- Settings → Plugins folds each plugin into one row; its commands, providers, hooks, permissions and keys open on demand, and keys are set and replaced in place.
 
 ## [0.22.0] - 2026-12-18
 

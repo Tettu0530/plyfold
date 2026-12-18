@@ -18,6 +18,7 @@ export const composer: Record<keyof typeof source, string> = {
   reportedModel: "Отчиненный модель",
   switchMode: "Режим ({mode}, переключение по ⇧⇥)",
   modeHint: "Сменить режим",
+  cycleMode: "Следующий режим",
   queueSendAfterTurn: "Ожидает завершения текущего хода",
   queueUnsent: "Неотправленные сообщения",
   sendNow: "Отправить сейчас",

@@ -10,6 +10,8 @@ export const permission = {
   label: "権限確認",
   defaultTitle: "ツールの実行を許可しますか",
   details: "操作の詳細",
+  allow: "許可",
+  rememberAlways: "今後も常に許可",
   allowOnce: "今回のみ許可",
   allowAlways: "常に許可",
   denyAndEndTurn: "拒否してターンを終了",

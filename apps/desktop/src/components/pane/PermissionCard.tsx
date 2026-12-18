@@ -1,11 +1,10 @@
 import { Bot, Shield } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { PendingPermission } from "@/state/transcript";
 import { Keys } from "../Keys";
 import { useT } from "@/i18n";
-import { useKeys } from "@/state/keys";
 
 /** Whether "reject" ends the turn differs by agent (docs/probe-findings.md) */
 const REJECT_ENDS_TURN = new Set(["codex"]);
@@ -21,10 +20,12 @@ export function PermissionCard({
   agent: string;
   subagent?: { title: string; onOpen: () => void };
   onRespond: (optionId: string | null) => void;
-  onStop: () => void;
+  /** Only where there is no composer to stop from (a subagent's pane) */
+  onStop?: () => void;
 }) {
   const t = useT();
-  const stopKeys = useKeys("stop");
+  // "Always allow" is a choice on top of allowing, not a third button; stopping the turn is left to the composer
+  const [remember, setRemember] = useState(false);
   const once = permission.options.find((o) => o.kind === "allow_once");
   const always = permission.options.find((o) => o.kind === "allow_always");
   const reject = permission.options.find((o) => o.kind.startsWith("reject"));
@@ -68,15 +69,10 @@ export function PermissionCard({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {once && (
-            <Button size="sm" ref={focusAllow} onClick={() => onRespond(once.option_id)} className="h-7 gap-1.5 px-2.5">
-              {t("permission.allowOnce")}
+          {(once || always) && (
+            <Button size="sm" ref={focusAllow} onClick={() => onRespond(((remember && always) || once || always)!.option_id)} className="h-7 gap-1.5 px-2.5">
+              {t("permission.allow")}
               <Keys keys={["enter"]} onPrimary />
-            </Button>
-          )}
-          {always && (
-            <Button size="sm" variant="outline" onClick={() => onRespond(always.option_id)} className="h-7 px-2.5">
-              {t("permission.allowAlways")}
             </Button>
           )}
           {reject && (
@@ -84,11 +80,17 @@ export function PermissionCard({
               {REJECT_ENDS_TURN.has(agent) ? t("permission.denyAndEndTurn") : t("permission.deny")}
             </Button>
           )}
-          <span className="grow" />
-          <Button size="sm" variant="ghost" onClick={onStop} className="h-7 gap-1.5 px-2 text-error hover:text-error">
-            {t("permission.stop")}
-            <Keys keys={stopKeys} />
-          </Button>
+          {once && always && (
+            <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="size-3.5 accent-foreground" />
+              {t("permission.rememberAlways")}
+            </label>
+          )}
+          {onStop && (
+            <Button size="sm" variant="ghost" onClick={onStop} className="h-7 px-2 text-error hover:text-error">
+              {t("permission.stop")}
+            </Button>
+          )}
         </div>
       </div>
     </div>

@@ -381,6 +381,13 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
+                <Row
+                  label={t("settings.turnStats")}
+                  htmlFor="st-turn-stats"
+                  detail={settings.turn_stats_always ? t("settings.turnStatsAlways") : t("settings.turnStatsHover")}
+                >
+                  <Switch id="st-turn-stats" checked={settings.turn_stats_always === true} onCheckedChange={(v) => change({ turn_stats_always: v })} />
+                </Row>
               </Section>
 
               <Section id="keyboard" title={t("settings.sectionKeyboard")}>

@@ -12,6 +12,8 @@ export const permission: Record<keyof typeof source, string> = {
   label: "权限请求",
   defaultTitle: "允许运行此工具吗？",
   details: "操作详情",
+  allow: "允许",
+  rememberAlways: "以后始终允许",
   allowOnce: "仅允许本次",
   allowAlways: "始终允许",
   denyAndEndTurn: "拒绝并结束本轮",

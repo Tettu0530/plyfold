@@ -12,6 +12,8 @@ export const permission: Record<keyof typeof source, string> = {
   label: "Demande d'autorisation",
   defaultTitle: "Autoriser l'exécution de cet outil ?",
   details: "Détails de l'opération",
+  allow: "Autoriser",
+  rememberAlways: "Toujours autoriser",
   allowOnce: "Autoriser une fois",
   allowAlways: "Toujours autoriser",
   denyAndEndTurn: "Refuser et terminer le tour",

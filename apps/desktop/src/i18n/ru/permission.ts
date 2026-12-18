@@ -12,6 +12,8 @@ export const permission: Record<keyof typeof source, string> = {
   label: "Запрос разрешения",
   defaultTitle: "Разрешить запуск инструмента?",
   details: "Описание операций",
+  allow: "Разрешить",
+  rememberAlways: "Всегда разрешать",
   allowOnce: "Разрешить один раз",
   allowAlways: "Разрешать всегда",
   denyAndEndTurn: "Отклонить и завершить ход",

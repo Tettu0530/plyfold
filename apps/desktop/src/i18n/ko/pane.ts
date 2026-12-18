@@ -18,6 +18,8 @@ export const pane: Record<keyof typeof source, string> = {
   label: "패널 {n}: {title}",
   profileTitle: "{agent} 프로필: {profile}",
   openDiff: "Git ({branch})",
+  diffShort: "변경",
+  compareShort: "비교",
   closePane: "패널 닫기 (세션은 유지됩니다)",
   placeholderRestart: "메시지를 보내면 에이전트가 다시 시작됩니다",
   placeholderPermission: "계속 진행하기 위한 권한 요청에 답변하세요. (메시지는 나중에 전송됩니다.)",
