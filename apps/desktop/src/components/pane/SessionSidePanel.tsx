@@ -4,7 +4,7 @@ import { isStopped } from "@/lib/types";
 
 import { ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, ShieldQuestion, SquareTerminal, X } from "lucide-react";
 import { Spinner } from "../icons";
-import { lazy, memo, Suspense, useEffect, useRef } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
@@ -61,21 +61,20 @@ function SidePanelContent({
   // Sessions this one's agent delegated to share the subagent tab
   // Sessions a workflow started are listed under the workflow instead
   const workflowIds = useStore((s) => workflowIdsOf(s, mainId));
-  const workflowSummary = useStore(
-    useShallow((s) => {
-      let running = false;
-      let pending = false;
-      const sessions = new Set<string>();
-      for (const id of workflowIdsOf(s, mainId)) {
-        const w = s.workflows[id];
-        if (!w) continue;
-        if (w.status === "running") running = true;
-        if (w.status === "pending") pending = true;
-        for (const a of w.agents) sessions.add(a.session);
-      }
-      return { running, pending, sessions: [...sessions].sort().join("\n") };
-    }),
-  );
+  // The records themselves (kept while they do not change), summed up only when one changes
+  const workflows = useStore(useShallow((s) => workflowIdsOf(s, mainId).map((id) => s.workflows[id])));
+  const workflowSummary = useMemo(() => {
+    let running = false;
+    let pending = false;
+    const sessions = new Set<string>();
+    for (const w of workflows) {
+      if (!w) continue;
+      if (w.status === "running") running = true;
+      if (w.status === "pending") pending = true;
+      for (const a of w.agents) sessions.add(a.session);
+    }
+    return { running, pending, sessions: [...sessions].sort().join("\n") };
+  }, [workflows]);
   const delegatedIds = useStore(
     useShallow((s) => {
       const inWorkflow = new Set(workflowSummary.sessions.split("\n"));

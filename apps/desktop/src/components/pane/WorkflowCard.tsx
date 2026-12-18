@@ -89,7 +89,7 @@ export function StatusMark({ status }: { status: WorkflowStatus }) {
 }
 
 /** A section that opens on click: the script, the log, the result */
-function Fold({ label, children, defaultOpen = false }: { label: string; children: React.ReactNode; defaultOpen?: boolean }) {
+function Fold({ label, children, defaultOpen = false }: { label: string; children: () => React.ReactNode; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="border-t">
@@ -102,7 +102,8 @@ function Fold({ label, children, defaultOpen = false }: { label: string; childre
         <ChevronRight className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} aria-hidden />
         {label}
       </button>
-      {open && <div className="px-2.5 pt-1 pb-2">{children}</div>}
+      {/* Built only when open: a log or result can be long */}
+      {open && <div className="px-2.5 pt-1 pb-2">{children()}</div>}
     </div>
   );
 }
@@ -135,12 +136,13 @@ export function phaseGroups(workflow: Pick<WorkflowRecord, "agents" | "phase" | 
   return groups;
 }
 
-/** Tool use of the workflow's sessions: read now, again every few seconds while it runs and can be seen */
-function useActivity(id: string, running: boolean, agents: number): Record<string, ToolActivity> {
+/** Tool use of the workflow's sessions: read now, again every few seconds while it runs and can be seen (new sessions
+ * show up at the next read) */
+function useActivity(id: string, running: boolean, any: boolean): Record<string, ToolActivity> {
   const [activity, setActivity] = useState<Record<string, ToolActivity>>({});
   const visible = useVisible();
   useEffect(() => {
-    if (agents === 0 || !visible) return;
+    if (!any || !visible) return;
     let live = true;
     const load = () =>
       api
@@ -153,7 +155,7 @@ function useActivity(id: string, running: boolean, agents: number): Record<strin
       live = false;
       if (timer) clearInterval(timer);
     };
-  }, [id, running, agents, visible]);
+  }, [id, running, any, visible]);
   return activity;
 }
 
@@ -166,42 +168,55 @@ function Elapsed({ start, end, className }: { start: number; end: number | null;
   return <span className={className}>{seconds(Math.max(0, (end ?? now) - start))}</span>;
 }
 
-const PhaseGroup = memo(function PhaseGroup({
-  group,
-  onOpen,
-  activity,
-  current,
-}: {
-  group: Group;
-  onOpen: (session: string) => void;
-  activity: Record<string, ToolActivity>;
-  current: boolean;
-}) {
-  const t = useT();
-  const starts = group.agents.map((a) => a.started_at).filter((v): v is number => v !== null);
-  const done = group.agents.filter(agentDone).length;
-  const finished = group.agents.length > 0 && done === group.agents.length;
-  const start = starts.length ? Math.min(...starts) : null;
-  const end = finished ? Math.max(...group.agents.map((a) => a.finished_at ?? 0)) : null;
-  return (
-    <div className="border-t">
-      {(group.name || current) && (
-        <div className="flex min-w-0 items-center gap-2 px-2.5 pt-2 pb-1 text-muted-foreground">
-          <span className="min-w-0 grow truncate font-medium text-foreground">{group.name ?? t("subagent.wfNoPhase")}</span>
-          {group.agents.length > 0 && <span className="shrink-0 font-mono tabular">{t("subagent.wfAgentsDone", { done, count: group.agents.length })}</span>}
-          {start !== null && <Elapsed start={start} end={end} className="shrink-0 font-mono tabular" />}
-        </div>
-      )}
-      {group.agents.length > 0 && (
-        <ul className="m-0 flex list-none flex-col p-0 px-1 pb-1">
-          {group.agents.map((agent) => (
-            <AgentRow key={agent.session} agent={agent} onOpen={onOpen} activity={activity[agent.session]} />
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-});
+/** Each event brings new objects: an agent counts as changed only when what it holds did */
+const sameAgent = (a: WorkflowAgent, b: WorkflowAgent) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const NO_OPEN = () => {};
+
+const PhaseGroup = memo(
+  function PhaseGroup({
+    group,
+    onOpen,
+    activity,
+    current,
+  }: {
+    group: Group;
+    onOpen: (session: string) => void;
+    activity: Record<string, ToolActivity>;
+    current: boolean;
+  }) {
+    const t = useT();
+    const starts = group.agents.map((a) => a.started_at).filter((v): v is number => v !== null);
+    const done = group.agents.filter(agentDone).length;
+    const finished = group.agents.length > 0 && done === group.agents.length;
+    const start = starts.length ? Math.min(...starts) : null;
+    const end = finished ? Math.max(...group.agents.map((a) => a.finished_at ?? 0)) : null;
+    return (
+      <div className="border-t">
+        {(group.name || current) && (
+          <div className="flex min-w-0 items-center gap-2 px-2.5 pt-2 pb-1 text-muted-foreground">
+            <span className="min-w-0 grow truncate font-medium text-foreground">{group.name ?? t("subagent.wfNoPhase")}</span>
+            {group.agents.length > 0 && <span className="shrink-0 font-mono tabular">{t("subagent.wfAgentsDone", { done, count: group.agents.length })}</span>}
+            {start !== null && <Elapsed start={start} end={end} className="shrink-0 font-mono tabular" />}
+          </div>
+        )}
+        {group.agents.length > 0 && (
+          <ul className="m-0 flex list-none flex-col p-0 px-1 pb-1">
+            {group.agents.map((agent) => (
+              <AgentRow key={agent.session} agent={agent} onOpen={onOpen} activity={activity[agent.session]} />
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  },
+  (a, b) =>
+    a.onOpen === b.onOpen &&
+    a.activity === b.activity &&
+    a.current === b.current &&
+    a.group.name === b.group.name &&
+    a.group.agents.length === b.group.agents.length &&
+    a.group.agents.every((agent, i) => sameAgent(agent, b.group.agents[i])),
+);
 
 const KIND_KEY: Record<string, MessageKey> = {
   read: "subagent.wfKindRead",
@@ -230,73 +245,79 @@ function useAgentLine(agent: WorkflowAgent) {
   return { agent: agentKind, profile, model: model ?? agent.model, effort: effort ?? agent.effort, record };
 }
 
-const AgentRow = memo(function AgentRow({ agent, onOpen, activity }: { agent: WorkflowAgent; onOpen: (session: string) => void; activity?: ToolActivity }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const line = useAgentLine(agent);
-  const queued = agent.session.startsWith("pending:");
-  const record = line.record;
-  const busy = !queued && !!record && isBusyStatus(record.status);
-  // Running until its turn ends; a session that stopped otherwise ends at its last activity
-  const end = agent.finished_at ?? (busy ? null : (record?.updated_at ?? null));
-  const toolCount = activity ? Object.values(activity.tools).reduce((a, b) => a + b, 0) : 0;
-  return (
-    <li className="rounded-md">
-      <div className="@container flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-label={t("subagent.wfDetails", { title: agent.title })}
-          onClick={() => setOpen((o) => !o)}
-          className="flex min-w-0 grow items-center gap-2 text-left"
-        >
-          <ChevronRight
-            className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-90")}
-            aria-hidden
-          />
-          {queued ? (
-            <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("subagent.wfWaiting")} />
-          ) : record && (busy || record.status === "error") ? (
-            <StatusIcon status={record.status} className="size-3.5 shrink-0" />
-          ) : (
-            <CircleCheck className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("subagent.wfStatusDone")} />
-          )}
-          <span className="min-w-16 grow truncate text-foreground">{agent.title || agent.prompt}</span>
-          {/* In a narrow panel the title keeps the room: model and effort go first, then the profile name (all stay in the tooltip) */}
-          <span
-            title={[line.profile, line.model, line.effort].filter(Boolean).join(" ")}
-            className="flex shrink-0 items-center gap-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
-          >
-            <ProviderLogo agent={line.agent} className="size-3" />
-            <span className="hidden max-w-28 truncate @xs:inline">{line.profile}</span>
-            {line.model && <span className="hidden max-w-28 truncate font-mono @sm:inline">{line.model}</span>}
-            {line.effort && <span className="hidden font-mono @sm:inline">{line.effort}</span>}
-          </span>
-          {toolCount > 0 && (
-            <span className="flex shrink-0 items-center gap-0.5 font-mono text-muted-foreground tabular" title={t("subagent.wfToolUses", { count: toolCount })}>
-              <Wrench className="size-3" aria-hidden />
-              {toolCount}
-            </span>
-          )}
-          <span className="w-12 shrink-0 text-right font-mono text-muted-foreground tabular">
-            {queued ? t("subagent.wfWaiting") : agent.started_at !== null ? <Elapsed start={agent.started_at} end={end} /> : "—"}
-          </span>
-        </button>
-        {!queued && (
+const AgentRow = memo(
+  function AgentRow({ agent, onOpen, activity }: { agent: WorkflowAgent; onOpen: (session: string) => void; activity?: ToolActivity }) {
+    const t = useT();
+    const [open, setOpen] = useState(false);
+    const line = useAgentLine(agent);
+    const queued = agent.session.startsWith("pending:");
+    const record = line.record;
+    const busy = !queued && !!record && isBusyStatus(record.status);
+    // Running until its turn ends; a session that stopped otherwise ends at its last activity
+    const end = agent.finished_at ?? (busy ? null : (record?.updated_at ?? null));
+    const toolCount = activity ? Object.values(activity.tools).reduce((a, b) => a + b, 0) : 0;
+    return (
+      <li className="rounded-md">
+        <div className="@container flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent">
           <button
             type="button"
-            onClick={() => onOpen(agent.session)}
-            aria-label={t("subagent.wfOpen", { title: agent.title })}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-expanded={open}
+            aria-label={t("subagent.wfDetails", { title: agent.title })}
+            onClick={() => setOpen((o) => !o)}
+            className="flex min-w-0 grow items-center gap-2 text-left"
           >
-            <ArrowUpRight className="size-3.5" aria-hidden />
+            <ChevronRight
+              className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-90")}
+              aria-hidden
+            />
+            {queued ? (
+              <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("subagent.wfWaiting")} />
+            ) : record && (busy || record.status === "error") ? (
+              <StatusIcon status={record.status} className="size-3.5 shrink-0" />
+            ) : (
+              <CircleCheck className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("subagent.wfStatusDone")} />
+            )}
+            <span className="min-w-16 grow truncate text-foreground">{agent.title || agent.prompt}</span>
+            {/* In a narrow panel the title keeps the room: model and effort go first, then the profile name (all stay in the tooltip) */}
+            <span
+              title={[line.profile, line.model, line.effort].filter(Boolean).join(" ")}
+              className="flex shrink-0 items-center gap-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+            >
+              <ProviderLogo agent={line.agent} className="size-3" />
+              <span className="hidden max-w-28 truncate @xs:inline">{line.profile}</span>
+              {line.model && <span className="hidden max-w-28 truncate font-mono @sm:inline">{line.model}</span>}
+              {line.effort && <span className="hidden font-mono @sm:inline">{line.effort}</span>}
+            </span>
+            {toolCount > 0 && (
+              <span
+                className="flex shrink-0 items-center gap-0.5 font-mono text-muted-foreground tabular"
+                title={t("subagent.wfToolUses", { count: toolCount })}
+              >
+                <Wrench className="size-3" aria-hidden />
+                {toolCount}
+              </span>
+            )}
+            <span className="w-12 shrink-0 text-right font-mono text-muted-foreground tabular">
+              {queued ? t("subagent.wfWaiting") : agent.started_at !== null ? <Elapsed start={agent.started_at} end={end} /> : "—"}
+            </span>
           </button>
-        )}
-      </div>
-      {open && <AgentDetails agent={agent} activity={activity} />}
-    </li>
-  );
-});
+          {!queued && (
+            <button
+              type="button"
+              onClick={() => onOpen(agent.session)}
+              aria-label={t("subagent.wfOpen", { title: agent.title })}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <ArrowUpRight className="size-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
+        {open && <AgentDetails agent={agent} activity={activity} />}
+      </li>
+    );
+  },
+  (a, b) => a.onOpen === b.onOpen && a.activity === b.activity && sameAgent(a.agent, b.agent),
+);
 
 function AgentDetails({ agent, activity }: { agent: WorkflowAgent; activity?: ToolActivity }) {
   const t = useT();
@@ -371,7 +392,7 @@ export function WorkflowCard({
   };
   const pending = workflow.status === "pending";
   const running = workflow.status === "running";
-  const activity = useActivity(workflow.id, running, full ? workflow.agents.length : 0);
+  const activity = useActivity(workflow.id, running, full && workflow.agents.length > 0);
   const firstStart = Math.min(...workflow.agents.map((a) => a.started_at ?? Infinity));
   const since = Number.isFinite(firstStart) ? firstStart : null;
   const done = workflow.agents.filter((a) => agentDone(a)).length;
@@ -445,13 +466,11 @@ export function WorkflowCard({
       )}
       {pending && full && (
         <Fold label={t("subagent.wfScript")} defaultOpen>
-          <Code text={script || "—"} />
+          {() => <Code text={script || "—"} />}
         </Fold>
       )}
       {pending && full && workflow.inputs != null && (
-        <Fold label={t("subagent.wfInputs")}>
-          <Code text={JSON.stringify(workflow.inputs, null, 2)} />
-        </Fold>
+        <Fold label={t("subagent.wfInputs")}>{() => <Code text={JSON.stringify(workflow.inputs, null, 2)} />}</Fold>
       )}
 
       {!pending && !full && (
@@ -474,7 +493,7 @@ export function WorkflowCard({
           <PhaseGroup
             key={`${i}-${group.name ?? ""}`}
             group={group}
-            onOpen={onOpenAgent ?? (() => {})}
+            onOpen={onOpenAgent ?? NO_OPEN}
             activity={activity}
             current={running && group.name === workflow.phase}
           />
@@ -486,25 +505,13 @@ export function WorkflowCard({
         </div>
       )}
       {full && workflow.state && Object.keys(workflow.state).length > 0 && (
-        <Fold label={t("subagent.wfState")}>
-          <StateList state={workflow.state} />
-        </Fold>
+        <Fold label={t("subagent.wfState")}>{() => <StateList state={workflow.state ?? {}} />}</Fold>
       )}
-      {full && workflow.audit.length > 0 && (
-        <Fold label={t("subagent.wfAudit")}>
-          <AuditList audit={workflow.audit} />
-        </Fold>
-      )}
-      {full && workflow.log.length > 0 && (
-        <Fold label={t("subagent.wfLog")}>
-          <Code text={workflow.log.join("\n")} />
-        </Fold>
-      )}
+      {full && workflow.audit.length > 0 && <Fold label={t("subagent.wfAudit")}>{() => <AuditList audit={workflow.audit} />}</Fold>}
+      {full && workflow.log.length > 0 && <Fold label={t("subagent.wfLog")}>{() => <Code text={workflow.log.join("\n")} />}</Fold>}
       {workflow.error && <p className="m-0 border-t px-2.5 py-2 wrap-anywhere whitespace-pre-wrap text-error">{workflow.error}</p>}
       {full && workflow.status === "done" && workflow.result != null && (
-        <Fold label={t("subagent.wfResult")}>
-          <Code text={JSON.stringify(workflow.result, null, 2)} />
-        </Fold>
+        <Fold label={t("subagent.wfResult")}>{() => <Code text={JSON.stringify(workflow.result, null, 2)} />}</Fold>
       )}
       {error && <p className="m-0 border-t px-2.5 py-2 wrap-anywhere text-error">{error}</p>}
     </div>

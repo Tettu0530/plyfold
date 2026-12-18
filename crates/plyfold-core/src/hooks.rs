@@ -256,6 +256,22 @@ pub(crate) async fn run_check(dir: &PathBuf, command: &str) -> Value {
     json!({ "command": command, "status": status, "exit_code": code, "output": output, "truncated": cut, "duration_ms": started.elapsed().as_millis() as u64 })
 }
 
+/// A call's task, stopped when nobody waits for it any more
+struct AbortOnDrop(tokio::task::JoinHandle<Result<Value, String>>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl Future for AbortOnDrop {
+    type Output = Result<Value, String>;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        Pin::new(&mut self.0).poll(cx).map(|r| r.map_err(|e| e.to_string()).and_then(|r| r))
+    }
+}
+
 /// Answers one hook's calls for the session its event is about
 struct Host {
     engine: Engine,
@@ -268,8 +284,9 @@ struct Host {
 impl plyfold_workflow::HookHost for Host {
     fn call(&self, method: String, args: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
         let (engine, id, plugin) = (self.engine.clone(), self.session.clone(), self.plugin.clone());
-        let call = self.handle.spawn(async move { answer(engine, id, plugin, method, args).await });
-        Box::pin(async move { call.await.map_err(|e| e.to_string())? })
+        let call = AbortOnDrop(self.handle.spawn(async move { answer(engine, id, plugin, method, args).await }));
+        // A handler that times out drops the call: what it started (a check) stops with it
+        Box::pin(call)
     }
 }
 

@@ -3271,7 +3271,28 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
         delete subagentsByParent[id];
       }
     }
-    return subagentsCopied ? { sessions, subagents, subagentsByParent } : { sessions };
+    // Finished Superweave records of those sessions (they can be large) are read again when their card is shown
+    let workflows = st.workflows;
+    let workflowsBySession = st.workflowsBySession;
+    for (let i = 0; i < excess; i++) {
+      const id = candidates[i];
+      const ids = st.workflowsBySession[id];
+      if (!ids?.length) continue;
+      const kept = ids.filter((wid) => {
+        const status = st.workflows[wid]?.status;
+        return status === "running" || status === "pending";
+      });
+      if (kept.length === ids.length) continue;
+      if (workflows === st.workflows) {
+        workflows = { ...st.workflows };
+        workflowsBySession = { ...st.workflowsBySession };
+      }
+      for (const wid of ids) if (!kept.includes(wid)) delete workflows[wid];
+      if (kept.length) workflowsBySession[id] = kept;
+      else delete workflowsBySession[id];
+    }
+    const dropped = workflows === st.workflows ? {} : { workflows, workflowsBySession };
+    return subagentsCopied ? { sessions, subagents, subagentsByParent, ...dropped } : { sessions, ...dropped };
   });
 }
 

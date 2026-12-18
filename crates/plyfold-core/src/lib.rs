@@ -3737,6 +3737,8 @@ impl Engine {
         inner.approval_modes.lock().unwrap().remove(id);
         inner.reviews.lock().unwrap().remove(id);
         inner.tool_tallies.lock().unwrap().remove(id);
+        inner.workflow_access.lock().unwrap().remove(id);
+        inner.hook_prompts.lock().unwrap().remove(id);
         if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
             mailbox.forget(id, None);
         }

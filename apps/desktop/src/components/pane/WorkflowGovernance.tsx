@@ -1,6 +1,8 @@
 // What a Superweave run may do: the access its sessions get (chosen when it is allowed), its limits, and the record of
 // what happened under them
 import { SquareTerminal } from "lucide-react";
+import { useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useStore } from "@/state/store";
 import { useT, type MessageKey } from "@/i18n";
 import { tokens } from "@/lib/format";
@@ -96,8 +98,11 @@ const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-dig
 
 export function AuditList({ audit }: { audit: AuditEntry[] }) {
   const t = useT();
-  const titles = useStore((s) => audit.map((a) => (a.session ? s.records[a.session]?.title || "" : "")).join("\n"));
-  const titleOf = titles.split("\n");
+  // Each session once (the record can hold a thousand lines), and the titles only of those
+  const ids = useMemo(() => [...new Set(audit.flatMap((a) => (a.session ? [a.session] : [])))], [audit]);
+  const titles = useStore(useShallow((s) => ids.map((id) => s.records[id]?.title || "")));
+  const titleById = useMemo(() => new Map(ids.map((id, i) => [id, titles[i]])), [ids, titles]);
+  const titleOf = audit.map((a) => (a.session ? (titleById.get(a.session) ?? "") : ""));
   return (
     <ol className="m-0 flex list-none flex-col gap-1 p-0 px-2.5 py-2">
       {audit.map((a, i) => {

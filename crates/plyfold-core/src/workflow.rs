@@ -613,8 +613,9 @@ impl Engine {
             let mut access = self.inner.workflow_access.lock().unwrap();
             for agent in &record.agents {
                 tallies.remove(&agent.session);
-                access.remove(&agent.session);
             }
+            // Also a session whose start failed after it was given access (it never joined the agents)
+            access.retain(|_, (_, workflow)| *workflow != record.id);
         }
         self.hand_back_workflow(&record).await;
     }
@@ -907,18 +908,23 @@ impl Engine {
 
     /// What each session of a workflow did with its tools, by session
     pub fn workflow_activity(&self, id: &str) -> Result<HashMap<String, ToolActivity>, CoreError> {
-        let record = self.workflow(id)?;
+        // While it runs, its sessions are in memory: no need to read the whole record back
+        let running = self.inner.workflows.lock().unwrap().get(id).cloned();
+        let sessions: Vec<String> = match running {
+            Some(running) => running.record.lock().unwrap().agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect(),
+            None => self.workflow(id)?.agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect(),
+        };
         let mut out = HashMap::new();
-        for agent in record.agents.iter().filter(|a| !a.queued()) {
+        for session in &sessions {
             // Read on from the last count, so a poll reads only what is new
-            let mut tally = self.inner.tool_tallies.lock().unwrap().remove(&agent.session).unwrap_or_default();
-            let read = self.store().tally_tools(&agent.session, &mut tally);
-            out.insert(agent.session.clone(), tally.activity());
+            let mut tally = self.inner.tool_tallies.lock().unwrap().remove(session).unwrap_or_default();
+            let read = self.store().tally_tools(session, &mut tally);
+            out.insert(session.clone(), tally.activity());
             // Counts are kept between polls only while the workflow runs. Checked under the tallies lock: the finish
             // leaves the running list first and clears the tallies after, so a poll cannot put one back afterwards
             let mut tallies = self.inner.tool_tallies.lock().unwrap();
             if self.inner.workflows.lock().unwrap().contains_key(id) {
-                tallies.insert(agent.session.clone(), tally);
+                tallies.insert(session.clone(), tally);
             }
             read?;
         }
