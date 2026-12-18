@@ -4,11 +4,12 @@
 import { ActionTip } from "../ActionTip";
 import { useVisible } from "@/lib/visibility";
 import { MessageCircleQuestionMark, Quote, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { quoteBlock } from "@/lib/quote";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { panelModeOf, useStore } from "@/state/store";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
@@ -102,6 +103,8 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
   const age = useAge(side?.openedAt ?? Date.now());
   const focused = useRef<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Cancel takes focus once when the confirmation opens (a stable callback, so a re-render does not take it back)
+  const focusOnMount = useCallback((b: HTMLButtonElement | null) => b?.focus({ preventScroll: true }), []);
   const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
@@ -174,25 +177,46 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
       )}
 
       {confirmClear && (
-        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
-          <span className="grow">{t("side.clearConfirm")}</span>
-          <button type="button" disabled={clearing} onClick={() => setConfirmClear(false)} className="rounded-md px-2 py-1 hover:bg-accent disabled:opacity-40">
-            {t("common.cancel")}
-          </button>
-          <button
-            type="button"
-            disabled={clearing}
-            onClick={() => {
-              setClearing(true);
-              void refreshSideChat(mainId).finally(() => {
-                setClearing(false);
-                setConfirmClear(false);
-              });
-            }}
-            className="rounded-md px-2 py-1 text-error hover:bg-error/10 disabled:opacity-40"
-          >
-            {t("side.clear")}
-          </button>
+        // A small card under the header: what happens, then Cancel (focused) and the destructive action on the right
+        <div
+          role="alertdialog"
+          aria-label={t("side.clearConfirm")}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !clearing) {
+              e.stopPropagation();
+              setConfirmClear(false);
+            }
+          }}
+          className="m-2 flex shrink-0 flex-col gap-2.5 rounded-[10px] border bg-card p-3 text-xs"
+        >
+          <div className="flex items-start gap-2">
+            <Trash2 className="mt-0.5 size-3.5 shrink-0 text-error" aria-hidden />
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="font-medium text-foreground">{t("side.clearConfirm")}</span>
+              <span className="text-muted-foreground">{t("side.clearConfirmDetail")}</span>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-1.5">
+            <Button ref={focusOnMount} size="sm" variant="outline" disabled={clearing} onClick={() => setConfirmClear(false)} className="h-7 px-2.5">
+              {t("common.cancel")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={clearing}
+              onClick={() => {
+                setClearing(true);
+                void refreshSideChat(mainId).finally(() => {
+                  setClearing(false);
+                  setConfirmClear(false);
+                });
+              }}
+              className="h-7 gap-1.5 border-error/40 px-2.5 text-error hover:bg-error/10 hover:text-error"
+            >
+              {clearing ? <Spinner className="size-3.5" aria-hidden /> : <Trash2 className="size-3.5" aria-hidden />}
+              {t("side.clear")}
+            </Button>
+          </div>
         </div>
       )}
       {side.error ? (

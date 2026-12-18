@@ -27,6 +27,7 @@ import { filePathOf, filesSessionOf, useStore } from "@/state/store";
 import { isImagePreviewOpen, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
+import { FileTree } from "./FileTree";
 import { Markdown } from "./Markdown";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
@@ -259,22 +260,14 @@ export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <div className="flex min-h-0 grow flex-col overflow-y-auto pt-2">
-      <FileList
-        files={files}
-        base={base}
-        sel={null}
-        onPick={(f) => {
-          setPicked(f.path);
-          setReading(true);
-        }}
-        onMove={(d) => {
-          const i = files.findIndex((f) => f.path === current?.path);
-          const next = files[Math.min(files.length - 1, Math.max(0, i + d))];
-          if (next) setPicked(next.path);
-        }}
-      />
-    </div>
+    <FileTree
+      files={files}
+      base={base}
+      onPick={(f) => {
+        setPicked(f.path);
+        setReading(true);
+      }}
+    />
   );
 }
 

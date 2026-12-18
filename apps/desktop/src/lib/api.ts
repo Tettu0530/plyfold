@@ -137,6 +137,7 @@ export const api = {
   promptImage: (event: number, index: number) => invoke<string | null>("prompt_image", { event, index }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
   completeDirs: (input: string) => invoke<DirCandidate[]>("complete_dirs", { input }),
+  trackedDirs: (root: string, rel: string) => invoke<string[]>("tracked_dirs", { root, rel }),
   profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),
   listPlugins: (repos: string[]) => invoke<PluginInfo[]>("list_plugins", { repos }),
   approvePlugin: (repo: string, id: string, hash: string) => invoke<void>("approve_plugin", { repo, id, hash }),
