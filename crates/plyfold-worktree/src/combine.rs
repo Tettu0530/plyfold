@@ -44,17 +44,27 @@ pub(super) fn snapshot(wt: &Worktree) -> Result<String, WorktreeError> {
 pub(crate) fn tree_of_dir(dir: &Path) -> Result<String, WorktreeError> {
     let unmerged = git(dir, &["ls-files", "-u", "-z"])?;
     if !unmerged.is_empty() {
-        return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "候補に未解決の競合があります",
-            "The candidate has unresolved conflicts",
-            "候选中有未解决的冲突",
-            "El candidato tiene conflictos sin resolver",
-            "O candidato tem conflitos não resolvidos",
-            "Le candidat présente des conflits non résolus",
-            "후보에 해결하지 않은 충돌이 있습니다",
-            "У кандидата есть неразрешённые конфликты"
-        )));
+        return Err(conflicted());
     }
+    folder_tree(dir)
+}
+
+fn conflicted() -> WorktreeError {
+    WorktreeError::Op(plyfold_i18n::tr!(
+        "候補に未解決の競合があります",
+        "The candidate has unresolved conflicts",
+        "候选中有未解决的冲突",
+        "El candidato tiene conflictos sin resolver",
+        "O candidato tem conflitos não resolvidos",
+        "Le candidat présente des conflits non résolus",
+        "후보에 해결하지 않은 충돌이 있습니다",
+        "У кандидата есть неразрешённые конфликты"
+    ))
+}
+
+/// The folder as a tree through a temporary index, without the unmerged check (write-tree refuses a conflicted index
+/// anyway). Three git processes, since a turn waits on it
+pub(crate) fn folder_tree(dir: &Path) -> Result<String, WorktreeError> {
     let temp = tempfile::tempdir()?;
     let index = temp.path().join("index");
     let original = git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;

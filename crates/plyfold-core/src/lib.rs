@@ -5873,7 +5873,7 @@ fn release_mailbox(inner: &Inner, id: &str, live: &Live) {
 }
 
 /// Reading the folder before or after a turn gives up after this long (the turn's changes are then not shown)
-const TURN_TREE_TIMEOUT: Duration = Duration::from_secs(5);
+const TURN_TREE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The folder a turn's changes are read from: the session's worktree, or the folder it works in directly. None for
 /// conversations and side chats

@@ -26,7 +26,7 @@ fn object_id(id: &str) -> Result<&str, WorktreeError> {
 /// The folder as it is now, untracked files included (ignored ones are not), as a git tree. The folder, its index
 /// and its branch are left as they are
 pub fn tree(dir: &Path) -> Result<String, WorktreeError> {
-    combine::tree_of_dir(dir)
+    combine::folder_tree(dir)
 }
 
 /// Keep trees from being collected: each becomes a commit on the session's ref, on top of the ones kept before
