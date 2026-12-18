@@ -197,14 +197,7 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             </div>
           </div>
           <div className="flex items-center justify-end gap-1.5">
-            <Button
-              ref={focusOnMount}
-              size="sm"
-              variant="outline"
-              disabled={clearing}
-              onClick={() => setConfirmClear(false)}
-              className="h-7 px-2.5"
-            >
+            <Button ref={focusOnMount} size="sm" variant="outline" disabled={clearing} onClick={() => setConfirmClear(false)} className="h-7 px-2.5">
               {t("common.cancel")}
             </Button>
             <Button
