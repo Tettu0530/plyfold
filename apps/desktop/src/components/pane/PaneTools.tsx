@@ -199,25 +199,24 @@ export function PlanList({ plan }: { plan: ReturnType<typeof currentPlan> }) {
 }
 
 /** Running and paused tasks first; finished ones fold away so they do not bury what is still going */
-export function BackgroundShellList({ rows, anchor, onClose }: { rows: { key: string; value: BackgroundRow }[]; anchor: string; onClose?: () => void }) {
+/**
+ * Things still going above, the finished ones folded below. With nothing going there is nothing to bury, so the
+ * finished ones start open
+ */
+export function ActiveFinishedList({ active, finished }: { active: React.ReactNode[]; finished: React.ReactNode[] }) {
   const t = useT();
   const [finishedOpen, setFinishedOpen] = useState<boolean | null>(null);
-  if (rows.length === 0) return <Empty>{t("pane.shellsEmpty")}</Empty>;
-  const active = rows.filter(({ value }) => value.state === "running" || value.state === "paused");
-  const finished = rows.filter(({ value }) => value.state !== "running" && value.state !== "paused");
-  // With nothing running there is nothing to bury, so the finished ones start open
   const open = finishedOpen ?? active.length === 0;
-  const list = (items: typeof rows) => items.map(({ key, value }) => <ShellRow key={key} s={value} anchor={anchor} onClose={onClose} />);
   return (
     <>
       {active.length > 0 && (
-        <div className="flex flex-col">
+        <div className="flex flex-col gap-0.5">
           <p className="m-0 px-1.5 pt-1 pb-0.5 text-xs text-working">{t("pane.shellsActive", { count: active.length })}</p>
-          {list(active)}
+          {active}
         </div>
       )}
       {finished.length > 0 && (
-        <div className="flex flex-col">
+        <div className="flex flex-col gap-0.5">
           <button
             type="button"
             aria-expanded={open}
@@ -227,11 +226,19 @@ export function BackgroundShellList({ rows, anchor, onClose }: { rows: { key: st
             <ChevronDown className={cn("size-3.5", !open && "-rotate-90")} aria-hidden />
             {t("pane.shellsFinished", { count: finished.length })}
           </button>
-          {open && list(finished)}
+          {open && finished}
         </div>
       )}
     </>
   );
+}
+
+export function BackgroundShellList({ rows, anchor, onClose }: { rows: { key: string; value: BackgroundRow }[]; anchor: string; onClose?: () => void }) {
+  const t = useT();
+  if (rows.length === 0) return <Empty>{t("pane.shellsEmpty")}</Empty>;
+  const going = (row: BackgroundRow) => row.state === "running" || row.state === "paused";
+  const item = ({ key, value }: { key: string; value: BackgroundRow }) => <ShellRow key={key} s={value} anchor={anchor} onClose={onClose} />;
+  return <ActiveFinishedList active={rows.filter((r) => going(r.value)).map(item)} finished={rows.filter((r) => !going(r.value)).map(item)} />;
 }
 
 export function PaneTools({ scope, alive, onClose }: { scope: string; alive: boolean; onClose: () => void }) {

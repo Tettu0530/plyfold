@@ -1263,6 +1263,34 @@ async fn search_files(root: Option<String>, query: String, exact: bool) -> Vec<f
     .unwrap_or_default()
 }
 
+/// The folders git tracks directly inside `rel` (relative to `root`, "" for the top), for the touched-files tree.
+/// Ignored folders (node_modules, target…) never show; a folder that is not a repository lists nothing
+#[tauri::command]
+async fn tracked_dirs(root: String, rel: String) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let rel = rel.trim_matches('/').to_string();
+        if rel.split('/').any(|part| part == "..") {
+            return Vec::new();
+        }
+        let mut cmd = plyfold_worktree::git_command();
+        cmd.arg("-C").arg(&root).args(["ls-tree", "-d", "--name-only", "-z", "HEAD"]);
+        if !rel.is_empty() {
+            cmd.arg("--").arg(format!("{rel}/"));
+        }
+        let Ok(out) = cmd.output() else { return Vec::new() };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| p.rsplit('/').next().map(str::to_string))
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 async fn complete_dirs(input: String) -> Vec<dirs::DirCandidate> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -2082,6 +2110,7 @@ pub fn run() {
             save_transcript_pages,
             usage_summary,
             complete_dirs,
+            tracked_dirs,
             search_files,
             read_image,
             read_text_file,

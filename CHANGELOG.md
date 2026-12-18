@@ -12,6 +12,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- The side panel's subagent list puts the children still working on top and folds the finished ones below, like the background shells.
+- The side panel's touched files are a folder tree, like Finder: the folders git tracks are listed even when nothing in them was touched (they open empty), folders with touched files open by themselves and show how many, and a search box narrows the tree to matching files.
+- Clearing a side chat asks in a small card that says what happens, with Cancel focused.
 - The header's buttons name themselves on hover, with their shortcut (⌘⇧D for the diff, ⌘J for a side chat). The Git button moved into the ⋯ menu, labelled with its branch and the number of commits not pushed yet.
 - The model chip keeps the model's name when the composer is narrow; the effort gives way first.
 - A calmer UI. The sidebar shows a session's state as an icon on the title line and the state's name on the line below, so titles are no longer cut short. The diff and compare buttons name what they count. Tool summaries read as counts ("Ran 3 commands", "1 file") with correct singular and plural forms, and the running, pending and failed counts stay at the end of the same line. The mode chip no longer carries the ⇧⇥ hint (it is in its tooltip), and the context gauge is labelled. The permission card has two buttons, Allow and Deny, with "Always allow this" as a checkbox; stopping the turn is left to the composer, except in a subagent's pane. The Superweave card in the conversation shows a progress bar, the current phase and how many sessions are done, and its Stop button moved to the side panel. A turn's time and numbers, and a message's time, appear when you point at it, while what the turn changed stays in view. The date divider writes "Today" and "Yesterday" with a capital where the language has one.

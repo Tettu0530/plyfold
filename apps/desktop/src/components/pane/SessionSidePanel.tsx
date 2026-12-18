@@ -24,7 +24,7 @@ import {
   type SessionSidePanel as Panel,
 } from "@/state/store";
 import { ColumnResizer } from "./columnLayout";
-import { BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
+import { ActiveFinishedList, BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
 import { ReviewBody } from "./Review";
 import { SideChatBody } from "./SideChat";
 import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
@@ -346,6 +346,20 @@ function SubagentPanelTab({
   const activeSub = useStore((s) => (activePaneId ? s.subagents[activePaneId] : undefined));
   const parentAgent = useStore((s) => s.records[mainId]?.agent);
   const { openSidePanel, cancelSubagent } = useStore.getState();
+  // Children still working (or waiting for permission) go on top, the finished ones fold away below
+  const goingList = useStore(
+    useShallow((s) => [
+      ...subagentIds.filter((id) => {
+        const child = s.subagents[id];
+        return !!child && (isSubagentActive(child.info.state) || child.permissions.length > 0);
+      }),
+      ...delegatedIds.filter((id) => {
+        const status = s.records[id]?.status;
+        return !!status && (status === "working" || status === "starting" || status === "awaiting_permission" || status === "stalled");
+      }),
+    ]),
+  );
+  const goingIds = useMemo(() => new Set(goingList), [goingList]);
 
   if (delegated) return <DelegatedSessionView mainId={mainId} sessionId={delegated} />;
 
@@ -375,14 +389,14 @@ function SubagentPanelTab({
     return <p className="p-4 text-xs text-muted-foreground">{t("subagent.missing")}</p>;
   }
 
+  const sub = (paneId: string) => <SubagentPanelListRow key={paneId} mainId={mainId} paneId={paneId} />;
+  const del = (id: string) => <DelegatedListRow key={id} mainId={mainId} sessionId={id} />;
   return (
-    <div className="flex min-h-0 grow flex-col gap-0.5 overflow-y-auto p-1.5">
-      {subagentIds.map((paneId) => (
-        <SubagentPanelListRow key={paneId} mainId={mainId} paneId={paneId} />
-      ))}
-      {delegatedIds.map((id) => (
-        <DelegatedListRow key={id} mainId={mainId} sessionId={id} />
-      ))}
+    <div className="flex min-h-0 grow flex-col gap-1 overflow-y-auto p-1.5">
+      <ActiveFinishedList
+        active={[...subagentIds.filter((id) => goingIds.has(id)).map(sub), ...delegatedIds.filter((id) => goingIds.has(id)).map(del)]}
+        finished={[...subagentIds.filter((id) => !goingIds.has(id)).map(sub), ...delegatedIds.filter((id) => !goingIds.has(id)).map(del)]}
+      />
     </div>
   );
 }
