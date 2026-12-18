@@ -1281,11 +1281,7 @@ async fn tracked_dirs(root: String, rel: String) -> Vec<String> {
         if !out.status.success() {
             return Vec::new();
         }
-        String::from_utf8_lossy(&out.stdout)
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .filter_map(|p| p.rsplit('/').next().map(str::to_string))
-            .collect()
+        String::from_utf8_lossy(&out.stdout).split('\0').filter(|p| !p.is_empty()).filter_map(|p| p.rsplit('/').next().map(str::to_string)).collect()
     })
     .await
     .unwrap_or_default()
