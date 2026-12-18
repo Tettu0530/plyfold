@@ -28,6 +28,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktree: "worktree",
   notGit: "此文件夹不是 git 仓库。代理将直接在该文件夹中工作，无法使用 Git、审查和并行比较",
   inPlace: "直接",
+  worktreeDetail: "在新分支的 worktree 中工作，原文件夹保持不变",
+  inPlaceDetail: "直接在此文件夹中工作，更改会立即生效",
   choicesAfterStart: "启动后可选择模型和推理强度",
   firstPrompt: "初始提示词",
   firstPromptPlaceholder: "输入初始提示词以开始",

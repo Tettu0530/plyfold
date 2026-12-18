@@ -28,6 +28,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktree: "worktree",
   notGit: "This folder is not a git repository. The agent works in the folder itself, and Git, review and parallel compare are not available",
   inPlace: "In place",
+  worktreeDetail: "Works in a worktree on a new branch. The folder itself stays as it is",
+  inPlaceDetail: "Works in this folder directly. Changes land here as they are made",
   choicesAfterStart: "Choose model and effort after the agent starts",
   firstPrompt: "First prompt",
   firstPromptPlaceholder: "Type a first prompt to start",
