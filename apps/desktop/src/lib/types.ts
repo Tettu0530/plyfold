@@ -113,6 +113,8 @@ export interface SlashCommand {
   hint: string | null;
   /** The plugin that adds it (absent for the agent's own commands) */
   plugin?: string;
+  /** Plyfold's own command, handled here rather than sent to the agent (/cd) */
+  local?: boolean;
 }
 
 export type PluginState = { kind: "loaded" } | { kind: "shadowed" } | { kind: "needs_approval" } | { kind: "invalid"; reason: string };

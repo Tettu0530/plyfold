@@ -2,6 +2,8 @@
 import type { composer as source } from "../ja/composer";
 
 export const composer: Record<keyof typeof source, string> = {
+  cdDescription: "Mover la sesión a otra carpeta, conservando la conversación",
+  cdHint: "<carpeta>",
   inputTotal: "Entrada (total)",
   cachedPart: "En caché",
   outputTotal: "Salida (total)",

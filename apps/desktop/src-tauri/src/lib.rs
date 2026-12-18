@@ -677,6 +677,11 @@ async fn reopen_session(state: State<'_, AppState>, id: String) -> CmdResult<()>
 }
 
 #[tauri::command]
+async fn change_folder(state: State<'_, AppState>, id: String, path: String) -> CmdResult<SessionRecord> {
+    state.engine.change_folder(&id, &expand_home(&path)).await.map_err(err)
+}
+
+#[tauri::command]
 async fn fork_session(state: State<'_, AppState>, id: String, new_worktree: bool) -> CmdResult<SessionRecord> {
     state.engine.fork_session(&id, new_worktree).await.map_err(err)
 }
@@ -2078,6 +2083,7 @@ pub fn run() {
             reveal_file,
             start_session,
             reopen_session,
+            change_folder,
             fork_session,
             start_chat,
             open_side_chat,

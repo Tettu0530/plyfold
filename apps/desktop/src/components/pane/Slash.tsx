@@ -125,13 +125,15 @@ interface Options {
   commands: SlashCommand[];
   /** The session's model values (offered after /model) */
   models?: string[];
+  /** Folders matching what is typed after /cd (already filtered) */
+  dirs?: string[];
   text: string;
   setText: (t: string) => void;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Element the list rises from (the composer box) */
 }
 
-export function useSlash({ commands, models = [], text, setText, textRef }: Options) {
+export function useSlash({ commands, models = [], dirs = [], text, setText, textRef }: Options) {
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   // A list closed with esc stays closed until the text no longer starts a command
@@ -145,9 +147,10 @@ export function useSlash({ commands, models = [], text, setText, textRef }: Opti
   const arg = useMemo(() => (token ? null : argAt(text, caret, commands)), [token, text, caret, commands]);
   const values = useMemo(() => {
     if (!arg) return [];
+    if (arg.command.local && arg.command.name === "cd") return arg.index === 0 ? dirs.filter((d) => d !== arg.query) : [];
     const q = arg.query.toLowerCase();
     return argChoices(arg.command, arg.index, models).filter((v) => v.toLowerCase().startsWith(q) && v !== arg.query);
-  }, [arg, models]);
+  }, [arg, models, dirs]);
   const open = !dismissed && !hidden && ((!!token && commands.length > 0) || values.length > 0);
 
   const key = token ? `c:${token.query}` : arg ? `a:${arg.command.name}:${arg.index}:${arg.query}` : "";
@@ -172,7 +175,9 @@ export function useSlash({ commands, models = [], text, setText, textRef }: Opti
     if (!arg) return;
     const rest = text.slice(caret).replace(/^\S*/, "");
     const head = text.slice(0, arg.start) + v;
-    place({ text: head + (/^\s/.test(rest) ? rest : " " + rest), caret: head.length + 1 });
+    // A folder stays open for the next level
+    if (v.endsWith("/")) place({ text: head + rest, caret: head.length });
+    else place({ text: head + (/^\s/.test(rest) ? rest : " " + rest), caret: head.length + 1 });
   };
   const count = token ? hits.length : values.length;
 
