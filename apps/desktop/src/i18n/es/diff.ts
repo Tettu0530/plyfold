@@ -30,6 +30,8 @@ export const diff: Record<keyof typeof source, string> = {
   branchChanged: "La rama original de la sesión no está activa. Revisa la rama actual.",
   sessionGone: "Esta sesión ya no existe.",
   notGit: "Esta carpeta no es un repositorio git, por lo que no hay vista de Git.",
+  initGit: "Activar git",
+  initGitFailed: "No se pudo activar git: {error}",
   noRepository: "Esta sesión no usa ningún repositorio (una carpeta de conversación no es un repositorio git).",
   resizeColumn: "Ancho de columna",
   resizeColumnHint: "Arrastra para cambiar el tamaño. Haz doble clic para el ancho predeterminado.",

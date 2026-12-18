@@ -30,6 +30,8 @@ export const diff: Record<keyof typeof source, string> = {
   branchChanged: "세션의 원래 브랜치는 체크아웃되어 있지 않습니다. 현재 브랜치를 확인하세요.",
   sessionGone: "이 세션은 더 이상 존재하지 않습니다",
   notGit: "이 폴더는 Git 저장소가 아니므로, Git 보기가 없습니다.",
+  initGit: "Git 사용",
+  initGitFailed: "Git을 사용하도록 설정하지 못했습니다: {error}",
   noRepository: "이 세션에서는 리포지터리를 사용하지 않습니다. (대화 폴더는 git 리포지터리가 아닙니다.)",
   resizeColumn: "컬럼 너비",
   resizeColumnHint: "크기를 조절하려면 드래그하세요. 기본 너비로 사용하려면 이중 클릭하세요",

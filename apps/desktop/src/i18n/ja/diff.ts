@@ -28,6 +28,8 @@ export const diff = {
   branchChanged: "セッションの元のブランチはチェックアウトされていません。現在のブランチを確認してください。",
   sessionGone: "セッションが存在しません。",
   notGit: "このフォルダは Git リポジトリではありません。Git ビューを使えません。",
+  initGit: "Git を有効化",
+  initGitFailed: "Git を有効にできませんでした: {error}",
   noRepository: "このセッションはリポジトリを使用しません（会話フォルダは Git リポジトリではありません）。",
   resizeColumn: "列の幅",
   resizeColumnHint: "ドラッグで幅を変更。ダブルクリックで既定の幅に戻します。",

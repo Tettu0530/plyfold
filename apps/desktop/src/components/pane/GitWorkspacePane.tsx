@@ -27,6 +27,7 @@ import { Spinner } from "../icons";
 import { Segmented } from "../Segmented";
 import { GitHistoryView } from "./GitHistory";
 import { PrRow, unpushed, useGitInfo } from "./GitMenu";
+import { InitGitButton } from "./InitGit";
 
 const BUTTON = "inline-flex min-h-8 items-center gap-2 rounded-lg border border-input px-3 text-xs hover:bg-accent disabled:opacity-40";
 const PRIMARY =
@@ -48,6 +49,7 @@ export function GitWorkspacePane({ index, id, active }: { index: number; id: str
     return (
       <section className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
         <p>{r ? t(isGit ? "diff.noRepository" : "diff.notGit") : t("diff.sessionGone")}</p>
+        {r?.repo_path && !isGit && !r.chat && !r.side_of && <InitGitButton path={r.repo_path} />}
         <button type="button" className={BUTTON} onClick={() => useStore.getState().closeTab(index, id)}>
           {t("pane.closePane")}
         </button>
