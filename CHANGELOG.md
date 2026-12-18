@@ -7,6 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Each turn notes the files it changed. Before and after a turn, Plyfold reads the session's folder as a git tree (untracked files included, ignored files left out, the real index untouched) and, when they differ, shows the count of files and added and removed lines on the turn's stats row. Clicking it opens that turn's diff, commits made during the turn included. The trees are kept under `refs/plyfold/turns/<session>` until the session is deleted. (#107)
+- Plugin integrations (schema 4): a plugin can declare `network:<host>` permissions and `secrets`. Its hooks call `plyfold.fetch(url, { method, headers, body })`, which reaches only the declared hosts over HTTPS, with no redirects and with size, time and count limits. Secrets are entered in Settings → Plugins, kept in the keychain under the plugin's folder, and written as `{{secret:name}}` in a request, so a hook never reads them. The install dialog and Settings list each host as "Connect to <host>". examples/plugins/slack-on-turn-end posts to Slack when a turn ends. See docs/plugins.md.
 
 ## [0.22.0] - 2026-12-18
 

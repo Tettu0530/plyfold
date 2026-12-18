@@ -7,6 +7,8 @@ Copy a folder into Plyfold's plugin folder (Settings → Plugins → Open folder
 - `cargo-test-report`: reads `cargo test` output into counts and failures in Compare.
 - `lint-after-turn`: after a turn that changed files, runs the repository's lint check and sends any problems to
   the agent (a hook).
+- `slack-on-turn-end`: posts to a Slack channel when a turn ends (a hook that reaches `hooks.slack.com` with a
+  webhook URL kept as a secret).
 
 Official plugins, such as the OpenKodo provider, are released as packages from
 [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins).

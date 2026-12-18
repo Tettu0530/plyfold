@@ -185,7 +185,8 @@ the permissions they use:
   session).
 - `script`: a `.js` file in the plugin folder, at most 64 KB, that declares `function handle(event)` (it may be
   `async`).
-- The handler runs in QuickJS in a runtime of its own, like a transform: no network, files, timers or keys. It may
+- The handler runs in QuickJS in a runtime of its own, like a transform: no files, timers or keys, and no network
+  beyond `plyfold.fetch` to the hosts it declares (schema 4, see Integrations). It may
   compute for 2 seconds at a time with 32 MB of memory, and run for 15 minutes in all, waiting included.
 - The hooks of a session's plugins run one after another: the user's plugins, and the repository's once approved.
   Settings → Plugins lists each plugin's hooks and permissions in plain words, and can turn a plugin's hooks off.
@@ -232,6 +233,37 @@ Each call needs a permission; a call the plugin has not declared throws, and nev
 
 [examples/plugins/lint-after-turn](../examples/plugins/lint-after-turn) runs the repository's lint check after a turn
 that changed files and sends any problems to the agent.
+
+### Integrations (schema 4)
+
+A hook can reach a service on the network, one declared host at a time, with keys Plyfold keeps for it:
+
+```json
+{
+  "schema": 4,
+  "id": "slack-on-turn-end",
+  "name": "Slack on turn end",
+  "permissions": ["git:read", "network:hooks.slack.com"],
+  "secrets": [{ "name": "webhook_url", "label": "Incoming webhook URL", "url": "https://api.slack.com/messaging/webhooks" }],
+  "hooks": [{ "on": "turn_end", "script": "turn-end.js" }]
+}
+```
+
+- `network:<host>` allows `plyfold.fetch` to that host: one public DNS name in lowercase, with no scheme, port, path,
+  wildcard, IP address or local name (`localhost`, `.local`). Declare one permission per host. The install dialog and
+  Settings → Plugins show each as "Connect to <host>".
+- `secrets`: values the person enters in Settings → Plugins (`name`: lowercase letters, digits and underscores;
+  `label`; `url`: where to get one). They are kept in the system keychain under the plugin's folder, so another
+  plugin with the same id cannot read them. Secrets need at least one `network:` permission.
+- `plyfold.fetch(url, { method, headers, body })` → `{ status, ok, text, json }`. `method` is GET (the default),
+  POST, PUT, PATCH or DELETE; a `body` that is not a string is sent as JSON. Write a secret as `{{secret:name}}` in
+  the URL, a header value or the body: Plyfold fills it in, so the handler never sees it, and replaces any secret
+  value that comes back in the response with `[secret]`. A secret may be the whole URL (a webhook); the request is
+  sent only if the URL, once filled in, is https on a declared host.
+- Requests are HTTPS only, follow no redirects, time out after 15 seconds, send at most 256 KB and read at most
+  1 MB. A hook run may make 20 requests.
+
+[examples/plugins/slack-on-turn-end](../examples/plugins/slack-on-turn-end) posts to a Slack channel when a turn ends.
 
 ### Using a provider
 
@@ -321,9 +353,9 @@ earlier ones working and is gated by the manifest `schema`.
 3. **Hooks (schema 3, done).** Handlers for turn end, before merge, session creation and comparison end, with
    declared permissions that are shown on install and kept to a few readable kinds: `git:read`, `checks:run`,
    `session:prompt`, `notify`. See Hooks.
-4. **Integrations.** Network access per host (`network:api.linear.app`): start a session or a comparison from an
-   issue, show a branch's CI status, post completion or permission waits to a chat service, open a PR from a
-   template.
+4. **Integrations (schema 4, network and secrets done).** Network access per host (`network:api.linear.app`) and
+   keys Plyfold keeps; see Integrations. Still to come: start a session or a comparison from an issue, show a
+   branch's CI status, post permission waits, open a PR from a template.
 5. **Views.** A side panel tab, a small status on a tab, annotations on diff lines (coverage, lint) and actions on a
    changed file. A plugin returns tables, cards and badges as data and Plyfold draws them with its own tokens.
    Free-form HTML, if ever needed, runs in an isolated frame that talks to Plyfold only through messages.

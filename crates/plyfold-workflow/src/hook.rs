@@ -6,6 +6,8 @@
 //! - `checks:run`: `plyfold.checks.commands()`, `plyfold.checks.run(command)` (one of the repository's checks)
 //! - `session:prompt`: `plyfold.session.prompt(text)`
 //! - `notify`: `plyfold.notify(title, body)`
+//! - `network:<host>` (schema 4): `plyfold.fetch(url, { method, headers, body })`, to that host only over HTTPS.
+//!   Secrets the plugin declares are written as `{{secret:name}}` and filled in by Plyfold; the handler never sees them
 //!
 //! A call the plugin has not declared the permission for throws. The handler may be async; what it returns is the
 //! hook's result (only `before_merge` reads it).
@@ -23,14 +25,33 @@ use serde_json::Value;
 /// The permissions a plugin may declare
 pub const PERMISSIONS: [&str; 4] = ["git:read", "checks:run", "session:prompt", "notify"];
 
+/// The prefix of a permission to reach one host: `network:api.linear.app`
+pub const NETWORK: &str = "network:";
+
+/// The host in a `network:<host>` permission, when it is a plain public DNS name (no IP address, port, wildcard or
+/// local name)
+pub fn network_host(permission: &str) -> Option<&str> {
+    let host = permission.strip_prefix(NETWORK)?;
+    let labels: Vec<&str> = host.split('.').collect();
+    let ok = host.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+        // The last label is a name, so an IPv4 address does not pass
+        && labels.last().is_some_and(|l| l.bytes().any(|b| b.is_ascii_lowercase()))
+        && !matches!(*labels.last().unwrap(), "local" | "localhost" | "internal" | "lan" | "home" | "arpa");
+    ok.then_some(host)
+}
+
 /// Each call a handler can make and the permission it needs
-const METHODS: [(&str, &str); 6] = [
+const METHODS: [(&str, &str); 7] = [
     ("git.changedFiles", "git:read"),
     ("git.diffStat", "git:read"),
     ("checks.commands", "checks:run"),
     ("checks.run", "checks:run"),
     ("session.prompt", "session:prompt"),
     ("notify", "notify"),
+    // Any network:<host>; the engine checks the URL's host against them
+    ("fetch", NETWORK),
 ];
 
 /// The longest hook source accepted
@@ -76,6 +97,12 @@ globalThis.plyfold = Object.freeze({
     prompt: (text) => __plyfold_do("session.prompt", { text: String(text) }),
   }),
   notify: (title, body) => __plyfold_do("notify", { title: String(title), body: body === undefined ? "" : String(body) }),
+  fetch: (url, init) => {
+    const o = init ?? {};
+    const body = o.body === undefined || o.body === null ? undefined : typeof o.body === "string" ? o.body : JSON.stringify(o.body);
+    const json = o.body !== undefined && o.body !== null && typeof o.body !== "string";
+    return __plyfold_do("fetch", { url: String(url), method: o.method === undefined ? "GET" : String(o.method), headers: o.headers ?? {}, body, json });
+  },
 });
 "#;
 
@@ -143,7 +170,10 @@ async fn execute(source: &str, event: Value, permissions: Vec<String>, host: Arc
                             let host = host.clone();
                             let allowed = match permission_of(&method) {
                                 None => Err(format!("plyfold has no call {method}")),
-                                Some(p) if !permissions.iter().any(|d| d == p) => {
+                                Some(NETWORK) if !permissions.iter().any(|d| d.starts_with(NETWORK)) => {
+                                    Err(format!("plyfold.{method} needs a \"network:<host>\" permission, which this plugin does not declare"))
+                                }
+                                Some(p) if p != NETWORK && !permissions.iter().any(|d| d == p) => {
                                     Err(format!("plyfold.{method} needs the \"{p}\" permission, which this plugin does not declare"))
                                 }
                                 Some(_) => serde_json::from_str::<Value>(&args).map_err(|e| format!("Invalid arguments: {e}")),
@@ -251,5 +281,37 @@ mod tests {
         assert_eq!(run("function handle() {}", json!({}), &[]).await.0.unwrap(), Value::Null);
         assert_eq!(permission_of("checks.run"), Some("checks:run"));
         assert_eq!(permission_of("fs.read"), None);
+    }
+
+    #[tokio::test]
+    async fn fetch_needs_a_network_permission_and_sends_its_body_as_json() {
+        let source = "async function handle() { return await plyfold.fetch('https://hooks.example.com/x', { method: 'POST', body: { text: 'hi' } }); }";
+        let (out, calls) = run(source, json!({}), &["notify"]).await;
+        assert!(out.unwrap_err().contains("network:<host>"));
+        assert!(calls.is_empty());
+        let (_, calls) = run(source, json!({}), &["network:hooks.example.com"]).await;
+        assert_eq!(calls[0].0, "fetch");
+        assert_eq!(calls[0].1["body"], json!("{\"text\":\"hi\"}"));
+        assert_eq!(calls[0].1["json"], json!(true));
+        assert_eq!(calls[0].1["method"], json!("POST"));
+    }
+
+    #[test]
+    fn a_network_permission_names_one_public_host() {
+        assert_eq!(network_host("network:api.linear.app"), Some("api.linear.app"));
+        assert_eq!(network_host("network:hooks.slack.com"), Some("hooks.slack.com"));
+        for bad in [
+            "network:localhost",
+            "network:127.0.0.1",
+            "network:*.example.com",
+            "network:example",
+            "network:Example.com",
+            "network:a.b:8080",
+            "network:nas.local",
+            "notify",
+            "network:",
+        ] {
+            assert_eq!(network_host(bad), None, "{bad}");
+        }
     }
 }

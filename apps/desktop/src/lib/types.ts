@@ -141,14 +141,23 @@ export interface PluginInfo {
   hash: string;
   commands: { name: string; description: string; hint: string | null }[];
   providers: PluginProvider[];
-  /** What its hooks may do: "git:read", "checks:run", "session:prompt", "notify" */
+  /** What its hooks may do: "git:read", "checks:run", "session:prompt", "notify", "network:<host>" */
   permissions: PluginPermission[];
   hooks: PluginHook[];
   /** Whether its hooks run (they can be turned off in Settings → Plugins) */
   hooks_enabled: boolean;
+  /** Values its hooks send to the hosts they may reach (schema 4), kept in the keychain */
+  secrets?: PluginSecret[];
 }
 
-export type PluginPermission = "git:read" | "checks:run" | "session:prompt" | "notify";
+export interface PluginSecret {
+  name: string;
+  label: string;
+  url: string | null;
+}
+
+/** `network:<host>` (schema 4) reaches one host over HTTPS */
+export type PluginPermission = "git:read" | "checks:run" | "session:prompt" | "notify" | `network:${string}`;
 export type HookEvent = "turn_end" | "before_merge" | "session_created" | "compare_end";
 
 /** A handler a plugin runs when something happens (schema 3) */

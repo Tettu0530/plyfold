@@ -1,0 +1,10 @@
+{
+  "schema": 4,
+  "id": "slack-on-turn-end",
+  "name": "Slack on turn end",
+  "version": "0.1.0",
+  "description": "Post to a Slack channel when a session's turn ends, with the files it changed",
+  "permissions": ["git:read", "network:hooks.slack.com"],
+  "secrets": [{ "name": "webhook_url", "label": "Incoming webhook URL", "url": "https://api.slack.com/messaging/webhooks" }],
+  "hooks": [{ "on": "turn_end", "script": "turn-end.js" }]
+}

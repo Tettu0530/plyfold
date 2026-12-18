@@ -476,6 +476,18 @@ async fn set_plugin_hooks(state: State<'_, AppState>, dir: String, enabled: bool
     blocking(&state, move |e| e.set_plugin_hooks(&dir, enabled)).await
 }
 
+/// Save or remove (an empty value) one of a plugin's secrets
+#[tauri::command]
+async fn set_plugin_secret(state: State<'_, AppState>, dir: String, repo: Option<String>, name: String, value: String) -> CmdResult<()> {
+    blocking(&state, move |e| e.set_plugin_secret(&dir, repo.as_deref(), &name, Some(value.as_str()).filter(|v| !v.trim().is_empty()))).await
+}
+
+/// Which of a plugin's secrets have a value saved
+#[tauri::command]
+async fn plugin_secrets_set(state: State<'_, AppState>, dir: String, names: Vec<String>) -> CmdResult<Vec<String>> {
+    blocking(&state, move |e| Ok(e.plugin_secrets_set(&dir, &names))).await
+}
+
 #[derive(Serialize)]
 struct PluginCommandOut {
     name: String,
@@ -2049,6 +2061,8 @@ pub fn run() {
             list_plugins,
             approve_plugin,
             set_plugin_hooks,
+            set_plugin_secret,
+            plugin_secrets_set,
             plugin_commands,
             expand_plugin_command,
             open_plugins_folder,

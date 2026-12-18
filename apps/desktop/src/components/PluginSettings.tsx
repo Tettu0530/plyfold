@@ -13,6 +13,7 @@ import { openPackages } from "@/state/pluginPackage";
 import { usePluginsVersion } from "@/state/plugins";
 import { listedRecords, useStore } from "@/state/store";
 import { PluginHooksSummary } from "./PluginHooks";
+import { PluginSecrets } from "./PluginSecrets";
 
 export function PluginSettings() {
   const t = useT();
@@ -157,6 +158,7 @@ function PluginRow({ plugin: p, onApprove, onHooks }: { plugin: PluginInfo; onAp
           </label>
         </div>
       )}
+      {p.state.kind !== "invalid" && (p.secrets?.length ?? 0) > 0 && <PluginSecrets plugin={p} />}
     </li>
   );
 }
