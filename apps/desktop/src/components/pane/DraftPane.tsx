@@ -10,6 +10,7 @@ import { COMPARE_MAX, listedRecords, modeIds, useIsGitFolder, useStore } from "@
 import { agentName, profileTitle, ProviderLogo } from "../icons";
 import { CommandLayer, ControlRow } from "./Composer";
 import { Transcript } from "./Transcript";
+import { InitGitButton } from "./InitGit";
 import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, removeMention, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
@@ -563,7 +564,12 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
         <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className={cn("z-[58] w-[min(32rem,var(--radix-popper-anchor-width))]")}>
           <div className="flex flex-col gap-1">
             <RepoPicker value={draft.repo} onPick={(repo) => updateDraft(id, { repo })} />
-            {!isGit && <p className="border-t border-border px-2 py-1 text-xs text-muted-foreground">{t("draft.notGit")}</p>}
+            {!isGit && (
+              <div className="flex flex-col gap-2 border-t border-border px-2 py-1">
+                <p className="text-xs text-muted-foreground">{t("draft.notGit")}</p>
+                {draft.repo && <InitGitButton path={draft.repo} />}
+              </div>
+            )}
             {startKind === "parallel" && <p className="border-t border-border px-2 py-1 text-xs text-muted-foreground">{t("draft.compareWorktree")}</p>}
             {(startKind === "coding" || continueMode) && isGit && (
               <div className="flex items-center gap-2 border-t border-border pt-1">

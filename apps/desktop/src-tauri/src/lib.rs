@@ -1151,6 +1151,13 @@ async fn folder_is_git(path: String) -> bool {
     tauri::async_runtime::spawn_blocking(move || plyfold_worktree::repo_root(&path).is_ok()).await.unwrap_or(false)
 }
 
+/// Make a folder that is not yet a repository one (`git init` and an empty first commit)
+#[tauri::command]
+async fn init_git(path: String) -> CmdResult<()> {
+    let path = std::path::PathBuf::from(expand_home(&path));
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::init(&path)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn list_repos(state: State<'_, AppState>) -> CmdResult<Vec<RepoEntry>> {
     blocking(&state, |e| {
@@ -2066,6 +2073,7 @@ pub fn run() {
             empty_trash,
             list_repos,
             folder_is_git,
+            init_git,
             list_tasks,
             scheduled_resumes,
             resume_now,

@@ -66,7 +66,7 @@ describe("in-app updates", () => {
     const app = await import("./update");
     await app.checkForUpdate();
     const downloading = app.downloadUpdate();
-    expect(app.useUpdate.getState().state).toEqual({ kind: "downloading", version: "0.12.0", done: 100, total: 200 });
+    await vi.waitFor(() => expect(app.useUpdate.getState().state).toEqual({ kind: "downloading", version: "0.12.0", done: 100, total: 200 }));
     expect(app.updatePromptIsOpen(app.useUpdate.getState().state)).toBe(false);
     finish();
     await downloading;
@@ -76,7 +76,8 @@ describe("in-app updates", () => {
 
     app.showUpdatePrompt(false);
     await app.checkForUpdate(true);
-    expect(mocks.check).toHaveBeenCalledTimes(1);
+    // Once at the check, once more before the download; nothing while the download waits for a restart
+    expect(mocks.check).toHaveBeenCalledTimes(2);
     await app.restartForUpdate();
     expect(update.install).not.toHaveBeenCalled();
 
@@ -172,6 +173,51 @@ describe("in-app updates", () => {
     await app.downloadUpdate();
     expect(app.updatePromptIsOpen(app.useUpdate.getState().state)).toBe(true);
     expect(update.install).not.toHaveBeenCalled();
+  });
+
+  it("downloads the newest version when a newer one appeared after the check", async () => {
+    const old = fakeUpdate();
+    const newer = { ...fakeUpdate(), version: "0.13.0" };
+    mocks.check.mockResolvedValueOnce(old).mockResolvedValueOnce(newer);
+    const app = await import("./update");
+    await app.checkForUpdate();
+    expect(app.useUpdate.getState().state).toEqual({ kind: "available", version: "0.12.0" });
+    await app.downloadUpdate();
+    expect(old.download).not.toHaveBeenCalled();
+    expect(old.close).toHaveBeenCalled();
+    expect(newer.download).toHaveBeenCalledTimes(1);
+    expect(app.useUpdate.getState().state).toMatchObject({ kind: "downloaded", version: "0.13.0" });
+  });
+
+  it("drops the offer when the feed no longer has anything newer", async () => {
+    const update = fakeUpdate();
+    mocks.check.mockResolvedValueOnce(update).mockResolvedValueOnce(null);
+    const app = await import("./update");
+    await app.checkForUpdate();
+    await app.downloadUpdate();
+    expect(update.download).not.toHaveBeenCalled();
+    expect(app.useUpdate.getState().state).toEqual({ kind: "current" });
+  });
+
+  it("downloads what was found when the feed cannot be reached again", async () => {
+    const update = fakeUpdate();
+    mocks.check.mockResolvedValueOnce(update).mockRejectedValueOnce(new Error("offline"));
+    const app = await import("./update");
+    await app.checkForUpdate();
+    await app.downloadUpdate();
+    expect(update.download).toHaveBeenCalledTimes(1);
+    expect(app.useUpdate.getState().state).toMatchObject({ kind: "downloaded", version: "0.12.0" });
+  });
+
+  it("checks again while an update is offered", async () => {
+    const old = fakeUpdate();
+    const newer = { ...fakeUpdate(), version: "0.13.0" };
+    mocks.check.mockResolvedValueOnce(old).mockResolvedValueOnce(newer);
+    const app = await import("./update");
+    await app.checkForUpdate();
+    await app.checkForUpdate();
+    expect(old.close).toHaveBeenCalled();
+    expect(app.useUpdate.getState().state).toEqual({ kind: "available", version: "0.13.0" });
   });
 
   it("offers another restart if relaunch fails after the update was installed", async () => {

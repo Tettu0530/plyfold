@@ -30,6 +30,8 @@ export const diff: Record<keyof typeof source, string> = {
   branchChanged: "A branch original da sessão não está ativa. Verifique a branch atual.",
   sessionGone: "Esta sessão não existe mais",
   notGit: "Esta pasta não é um repositório git, portanto não há visualização Git.",
+  initGit: "Ativar git",
+  initGitFailed: "Não foi possível ativar o git: {error}",
   noRepository: "Esta sessão não usa repositório (uma pasta de conversa não é um repositório git).",
   resizeColumn: "Largura da coluna",
   resizeColumnHint: "Arraste para redimensionar. Clique duas vezes para restaurar a largura padrão.",
