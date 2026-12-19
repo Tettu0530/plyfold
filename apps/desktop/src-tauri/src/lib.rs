@@ -1717,7 +1717,14 @@ async fn pull_request(state: State<'_, AppState>, id: String) -> CmdResult<Optio
 
 #[tauri::command]
 async fn create_pr(state: State<'_, AppState>, id: String) -> CmdResult<String> {
-    blocking(&state, move |e| e.create_pr(&id)).await
+    // Plugins' pr_create hooks may set the title and body
+    state.engine.create_pr_checked(&id).await.map_err(err)
+}
+
+/// What plugins' branch_status hooks say about the session's branch
+#[tauri::command]
+async fn branch_status(state: State<'_, AppState>, id: String, fresh: bool) -> CmdResult<Vec<plyfold_core::hooks::BranchStatus>> {
+    Ok(state.engine.branch_status(&id, fresh).await)
 }
 
 /// Open a link from the conversation in the default browser (opening it in the WebView would navigate the app away).
@@ -2198,6 +2205,7 @@ pub fn run() {
             merge_session,
             discard_session_changes,
             create_pr,
+            branch_status,
             git_info,
             git_history,
             git_checkout,

@@ -15,7 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The manifest schema this Plyfold understands
-pub const SCHEMA: u32 = 4;
+pub const SCHEMA: u32 = 5;
 /// Files a plugin folder may hold, and their total size, so hashing and reading stay cheap
 const MAX_FILES: usize = 200;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -98,6 +98,13 @@ pub enum HookEvent {
     SessionCreated,
     /// A comparison ended with a run taken and merged
     CompareEnd,
+    /// A session started waiting for a permission (schema 5)
+    PermissionRequest,
+    /// A PR is about to be opened for the session's branch; the hook may return `{ title, body }` (schema 5)
+    PrCreate,
+    /// The Git pane asks how the session's branch stands elsewhere (CI, a tracker); the hook returns
+    /// `{ state, label, url }` (schema 5)
+    BranchStatus,
 }
 
 impl HookEvent {
@@ -107,6 +114,17 @@ impl HookEvent {
             Self::BeforeMerge => "before_merge",
             Self::SessionCreated => "session_created",
             Self::CompareEnd => "compare_end",
+            Self::PermissionRequest => "permission_request",
+            Self::PrCreate => "pr_create",
+            Self::BranchStatus => "branch_status",
+        }
+    }
+
+    /// The manifest schema that introduced the event
+    pub fn since(self) -> u32 {
+        match self {
+            Self::TurnEnd | Self::BeforeMerge | Self::SessionCreated | Self::CompareEnd => 3,
+            Self::PermissionRequest | Self::PrCreate | Self::BranchStatus => 5,
         }
     }
 }
@@ -609,6 +627,9 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
         return Err("at most 16 secrets".into());
     }
     for h in &m.hooks {
+        if m.schema < h.on.since() {
+            return Err(format!("the {} hook needs schema {} (this plugin has schema {})", h.on.as_str(), h.on.since(), m.schema));
+        }
         check_hook_script(dir, &h.script).map_err(|e| format!("hook \"{}\": {e}", h.on.as_str()))?;
     }
     let mut names = BTreeSet::new();
@@ -1319,7 +1340,7 @@ mod tests {
                 PluginState::Invalid(r) => r,
                 other => panic!("{id}: {other:?}"),
             };
-        assert!(reason("newer", serde_json::json!({ "schema": 5, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
+        assert!(reason("newer", serde_json::json!({ "schema": 6, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
         assert!(reason("perm", serde_json::json!({ "schema": 1, "id": "perm", "name": "x", "permissions": ["net"] }), &[]).contains("permissions"));
         assert!(reason("other", serde_json::json!({ "schema": 1, "id": "mismatch", "name": "x" }), &[]).contains("folder name"));
         let escape = serde_json::json!({ "schema": 1, "id": "escape", "name": "x", "commands": [{ "name": "a", "prompt": "../secret.md" }] });
@@ -1367,6 +1388,12 @@ mod tests {
         assert!(reason(manifest(3, serde_json::json!([]), missing), &handler).contains("turn_end"));
         let not_js = serde_json::json!([{ "on": "turn_end", "script": "turn.sh" }]);
         assert!(reason(manifest(3, serde_json::json!([]), not_js), &[("turn.sh", "echo")]).contains(".js"));
+        // The events added with schema 5 need it
+        let newer = serde_json::json!([{ "on": "permission_request", "script": "turn.js" }, { "on": "pr_create", "script": "turn.js" }, { "on": "branch_status", "script": "turn.js" }]);
+        assert!(reason(manifest(4, serde_json::json!([]), newer.clone()), &handler).contains("schema 5"));
+        let ok = load(&plugin(&root, "lint", manifest(5, serde_json::json!([]), newer), &handler), Scope::User, None, &Approvals::default());
+        assert_eq!(ok.state, PluginState::Loaded);
+        assert_eq!(ok.hooks.iter().map(|h| h.on).collect::<Vec<_>>(), [HookEvent::PermissionRequest, HookEvent::PrCreate, HookEvent::BranchStatus]);
     }
 
     #[test]

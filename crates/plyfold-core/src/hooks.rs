@@ -5,10 +5,11 @@
 //! A hook that fails or runs too long is reported to the session and stops nothing; only a `before_merge` hook that
 //! returns `{ block: "reason" }` stops the merge.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -24,6 +25,44 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const KEEP_OUTPUT: usize = 32 * 1024;
 /// A hook's prompt to its session
 const MAX_PROMPT: usize = 32 * 1024;
+
+/// A PR title and body a `pr_create` hook may set
+const MAX_PR_TITLE: usize = 256;
+const MAX_PR_BODY: usize = 60 * 1024;
+/// How long what the `branch_status` hooks said is reused before they are asked again
+const BRANCH_STATUS_FOR: Duration = Duration::from_secs(60);
+
+/// What a `branch_status` hook says about a session's branch, for the Git pane
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct BranchStatus {
+    /// The plugin's name
+    pub plugin: String,
+    /// `pass`, `fail`, `pending` or `neutral`; `error` when the hook failed (the label says why)
+    pub state: String,
+    pub label: Option<String>,
+    /// An https link to the details
+    pub url: Option<String>,
+}
+
+/// Per session: when its `branch_status` hooks last answered, and what they said
+type BranchStatusCache = Mutex<HashMap<String, (Instant, Vec<BranchStatus>)>>;
+
+fn branch_statuses() -> &'static BranchStatusCache {
+    static CACHE: OnceLock<BranchStatusCache> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn clipped(v: &Value, max: usize) -> Option<String> {
+    let s = v.as_str()?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(s[..end].to_string())
+}
 
 pub(crate) fn check_slots() -> &'static tokio::sync::Semaphore {
     static SLOTS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
@@ -108,6 +147,12 @@ impl Engine {
     /// Run the session's hooks for `event` one after another and return what each gave back. A failure is reported
     /// to the session as a warning
     pub async fn run_hooks(&self, id: &str, event: HookEvent, extra: Value) -> Vec<HookRun> {
+        self.run_hooks_with(id, event, extra, true).await
+    }
+
+    /// `run_hooks`, reporting a failure to the session only when `warn` (a hook asked on every look at the Git pane
+    /// would fill the conversation)
+    async fn run_hooks_with(&self, id: &str, event: HookEvent, extra: Value, warn: bool) -> Vec<HookRun> {
         // Finding them may read the plugins' files
         let (engine, session) = (self.clone(), id.to_string());
         let hooks = tokio::task::spawn_blocking(move || engine.hooks_for(&session, event)).await.unwrap_or_default();
@@ -138,7 +183,7 @@ impl Engine {
                 }
                 Err(e) => Err(e),
             };
-            if let Err(e) = &result {
+            if let (true, Err(e)) = (warn, &result) {
                 let name = &plugin.name;
                 let on = event.as_str();
                 self.inner.notice_warn(
@@ -192,6 +237,50 @@ impl Engine {
             )));
         }
         Ok(())
+    }
+
+    /// Open a PR for the session's branch, with the title and body a `pr_create` hook gives (the first that gives each)
+    pub async fn create_pr_checked(&self, id: &str) -> Result<String, CoreError> {
+        let repo = self.inner.store.get_session(id).ok().and_then(|r| r.repo_path);
+        let target = match repo {
+            Some(repo) => tokio::task::spawn_blocking(move || plyfold_worktree::current_branch(Path::new(&repo))).await.ok().flatten(),
+            None => None,
+        };
+        let (mut title, mut body) = (None, None);
+        for run in self.run_hooks(id, HookEvent::PrCreate, json!({ "target": target })).await {
+            let Ok(v) = run.result else { continue };
+            title = title.or_else(|| clipped(&v["title"], MAX_PR_TITLE));
+            body = body.or_else(|| clipped(&v["body"], MAX_PR_BODY));
+        }
+        let engine = self.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || engine.create_pr_with(&id, title, body)).await.map_err(|e| CoreError::Plugin(e.to_string()))?
+    }
+
+    /// What the session's `branch_status` hooks say about its branch. Answers are reused for a minute unless `fresh`;
+    /// a failure becomes an `error` row instead of a warning in the conversation
+    pub async fn branch_status(&self, id: &str, fresh: bool) -> Vec<BranchStatus> {
+        if !fresh
+            && let Some((at, rows)) = branch_statuses().lock().unwrap().get(id)
+            && at.elapsed() < BRANCH_STATUS_FOR
+        {
+            return rows.clone();
+        }
+        let rows: Vec<BranchStatus> = self
+            .run_hooks_with(id, HookEvent::BranchStatus, Value::Null, false)
+            .await
+            .into_iter()
+            .filter_map(|run| match run.result {
+                Ok(v) => {
+                    let state = v["state"].as_str().filter(|s| matches!(*s, "pass" | "fail" | "pending" | "neutral"))?.to_string();
+                    let url = clipped(&v["url"], 2048).filter(|u| u.starts_with("https://"));
+                    Some(BranchStatus { plugin: run.plugin, state, label: clipped(&v["label"], 120), url })
+                }
+                Err(e) => Some(BranchStatus { plugin: run.plugin, state: "error".into(), label: clipped(&Value::String(e), 200), url: None }),
+            })
+            .collect();
+        branch_statuses().lock().unwrap().insert(id.to_string(), (Instant::now(), rows.clone()));
+        rows
     }
 
     /// Merge after the `before_merge` hooks agree

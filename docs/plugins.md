@@ -1,6 +1,7 @@
 # Local plugins
 
-Status: commands, providers and packages since 0.21; transforms and reports since 0.21.1; hooks in progress.
+Status: commands, providers and packages since 0.21; transforms and reports since 0.21.1; hooks (schema 3) and integrations (schema 4) since 0.22; permission,
+pull request and branch status hooks (schema 5) unreleased.
 
 ## Goals
 
@@ -182,7 +183,8 @@ the permissions they use:
 
 - `on`: `turn_end` (a turn ended without an error), `before_merge` (the session's branch is about to be merged),
   `session_created`, `compare_end` (a comparison ended: a run was taken and merged; the hook runs on that run's
-  session).
+  session). Schema 5 adds `permission_request` (the agent asks to use a tool), `pr_create` (a pull request is about
+  to be opened for the session's branch) and `branch_status` (the Git pane reads the branch's status).
 - `script`: a `.js` file in the plugin folder, at most 64 KB, that declares `function handle(event)` (it may be
   `async`).
 - The handler runs in QuickJS in a runtime of its own, like a transform: no files, timers or keys, and no network
@@ -212,6 +214,9 @@ No paths are passed: `repo` is the repository folder's name. Each event adds its
 | `before_merge` | `target`: the branch checked out in the repository, which the merge goes into |
 | `session_created` | nothing |
 | `compare_end` | `comparison`: `{ title, taken, runs: [{ session, profile, branch, files, added, removed, checks: [{ command, status }] }] }` |
+| `permission_request` | `tool`: `{ title, kind, subagent }`; `subagent` is true when a subagent asks |
+| `pr_create` | `target`: the branch checked out in the repository, which the pull request goes into |
+| `branch_status` | nothing |
 
 ### What a hook can do
 
@@ -229,7 +234,15 @@ Each call needs a permission; a call the plugin has not declared throws, and nev
   last 32 KB of what it printed.
 - A turn started by `session.prompt` from a hook runs no `turn_end` hooks when it ends, so a hook cannot loop.
 - `before_merge` may return `{ block: "reason" }`: Plyfold refuses the merge and shows the plugin's name and the
-  reason. The other hooks' return values are not read.
+  reason.
+- `pr_create` may return `{ title, body }` (either may be left out): the first plugin that gives one is used for
+  the pull request, in place of the session's title and Plyfold's default body. A title is cut at 256 characters
+  and a body at 60 KB.
+- `branch_status` returns `{ state, label, url }`: `state` is `pass`, `fail`, `pending` or `neutral`; `label` is a
+  short text (up to 120 characters); `url`, which must start with `https://`, opens from the row. The Git pane
+  shows one row per plugin under the pull request. Answers are kept for 60 seconds, and refreshing the pane asks
+  again. A hook that fails shows its message in the row instead of a warning in the session.
+- The other hooks' return values are not read.
 
 [examples/plugins/lint-after-turn](../examples/plugins/lint-after-turn) runs the repository's lint check after a turn
 that changed files and sends any problems to the agent.
@@ -353,9 +366,10 @@ earlier ones working and is gated by the manifest `schema`.
 3. **Hooks (schema 3, done).** Handlers for turn end, before merge, session creation and comparison end, with
    declared permissions that are shown on install and kept to a few readable kinds: `git:read`, `checks:run`,
    `session:prompt`, `notify`. See Hooks.
-4. **Integrations (schema 4, network and secrets done).** Network access per host (`network:api.linear.app`) and
-   keys Plyfold keeps; see Integrations. Still to come: start a session or a comparison from an issue, show a
-   branch's CI status, post permission waits, open a PR from a template.
+4. **Integrations (schema 4 and 5).** Network access per host (`network:api.linear.app`) and keys Plyfold keeps;
+   see Integrations. Schema 5 hooks post permission waits (`permission_request`), fill a pull request
+   (`pr_create`) and show a branch's CI status (`branch_status`). Still to come: start a session or a comparison
+   from an issue.
 5. **Views.** A side panel tab, a small status on a tab, annotations on diff lines (coverage, lint) and actions on a
    changed file. A plugin returns tables, cards and badges as data and Plyfold draws them with its own tokens.
    Free-form HTML, if ever needed, runs in an isolated frame that talks to Plyfold only through messages.
