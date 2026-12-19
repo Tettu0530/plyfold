@@ -5,6 +5,7 @@ export const store = {
   notifyError: "エラーで停止しました: {error}",
   notifyTurnEnded: "ターンが完了しました",
   notifyWorkflowDone: "Superweave「{title}」が完了しました",
+  notifyMailAsk: "「{title}」へのメッセージの送信を確認してください",
   notifyWorkflowFailed: "Superweave「{title}」が失敗しました",
   notifyDelegateDone: "委任したセッションのターンが完了しました",
   notifyLimited: "使用量の上限で止まりました",

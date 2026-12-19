@@ -550,6 +550,16 @@ pub enum EngineEvent {
         session_id: String,
         mail_id: String,
     },
+    /// This session's agent wants to send a message to a session it chose; the person allows or declines it
+    MailAsk {
+        session_id: String,
+        ask: mailbox::MailAsk,
+    },
+    /// The person answered, or the request expired
+    MailAskResolved {
+        session_id: String,
+        ask_id: String,
+    },
     /// Something to tell the user (launch failures, no response, reopen results, etc.)
     Notice {
         session_id: String,
@@ -812,6 +822,8 @@ struct Inner {
     stall_after_ms: AtomicU64,
     /// Stop the agent of a session left idle this long (0: never); its next prompt reopens it
     suspend_after_ms: AtomicU64,
+    /// Ask the person before an agent sends a message to another session it chose itself (Settings)
+    ask_session_messages: AtomicBool,
     perm_seq: AtomicU64,
     form_support: AtomicBool,
     background_task_support: AtomicBool,
@@ -1029,6 +1041,7 @@ impl Engine {
                 tx: broadcast::channel(4096).0,
                 stall_after_ms: AtomicU64::new(opts.stall_after.as_millis() as u64),
                 suspend_after_ms: AtomicU64::new(0),
+                ask_session_messages: AtomicBool::new(true),
                 perm_seq: AtomicU64::new(0),
                 form_support: AtomicBool::new(false),
                 background_task_support: AtomicBool::new(false),
@@ -3671,6 +3684,11 @@ impl Engine {
         }
         self.inner.set_status(id, SessionStatus::Closed);
         Ok(())
+    }
+
+    /// Whether an agent's message to a session it chose itself waits for the person to allow it (true) or goes at once
+    pub fn set_ask_session_messages(&self, ask: bool) {
+        self.inner.ask_session_messages.store(ask, Ordering::SeqCst);
     }
 
     /// Suspend sessions left idle this long, freeing their agents (None: never). See suspend_idle_sessions

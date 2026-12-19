@@ -30,6 +30,7 @@ import { Keys } from "../Keys";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { WorkflowApproval } from "./WorkflowApproval";
+import { MailAskCard } from "./MailAskCard";
 import { QuestionForms } from "./QuestionForms";
 import { WorkflowQuestions } from "./WorkflowQuestion";
 import { Transcript } from "./Transcript";
@@ -245,6 +246,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
               );
             })}
             {view.permissions.length === 0 && <WorkflowApproval sessionId={id} />}
+            {view.permissions.length === 0 && <MailAskCard sessionId={id} />}
             <QuestionForms session={id} forms={view.forms} />
             <WorkflowQuestions sessionId={id} />
           </div>
