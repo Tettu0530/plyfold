@@ -229,8 +229,8 @@ export function TurnStatsRow({
   const openChanges = useContext(TurnChangesContext);
   const always = useStore((s) => s.settings.turn_stats_always === true);
   if (error) return <p className="text-xs text-error">{error}</p>;
-  // The time and the numbers wait for the pointer (or focus) on the answer, unless the turn is still going or the
-  // setting keeps them in view; what the turn changed always shows
+  // The time, the numbers and what the turn changed wait for the pointer (or focus) on the answer, unless the turn is
+  // still going or the setting keeps them in view
   const onHover =
     !always && startedAt == null
       ? "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none"
@@ -241,7 +241,7 @@ export function TurnStatsRow({
       onClick={() => openChanges(changes)}
       title={t("transcript.openTurnChanges")}
       aria-label={t("transcript.openTurnChanges")}
-      className="flex h-6 items-center gap-1.5 rounded-md px-1.5 hover:bg-accent hover:text-foreground"
+      className={cn("flex h-6 items-center gap-1.5 rounded-md px-1.5 hover:bg-accent hover:text-foreground", onHover)}
     >
       <FileDiff className="size-3.5" aria-hidden />
       <span>{changes.files}</span>
