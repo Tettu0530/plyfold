@@ -1,4 +1,5 @@
-//! Relays one user-authorized request and one reply between two Plyfold sessions.
+//! Relays messages between Plyfold sessions: one the person addressed with @ (and its reply), or one the agent addressed
+//! itself, which the person allows first unless Settings say otherwise.
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
@@ -35,7 +36,27 @@ pub struct Mailbox {
     clients: Mutex<HashMap<String, String>>,
     grants: Mutex<HashMap<String, Grant>>,
     waiting: Mutex<Vec<Waiting>>,
+    asks: Mutex<Vec<Asking>>,
 }
+
+/// A message an agent wants to send to a session it chose, waiting for the person (shown above the sender's composer)
+#[derive(Debug, Clone, Serialize)]
+pub struct MailAsk {
+    pub id: String,
+    pub to: MailPeer,
+    pub text: String,
+}
+
+struct Asking {
+    sender: String,
+    ask: MailAsk,
+    answer: tokio::sync::oneshot::Sender<bool>,
+}
+
+/// The most messages waiting to be allowed at once, across sessions
+const MAX_ASKS: usize = 32;
+/// The most sessions list_sessions returns, most recently active first
+const MAX_LISTED: usize = 60;
 
 struct Grant {
     sender: String,
@@ -193,7 +214,7 @@ impl Engine {
         let listener = TcpListener::bind(address(0)).await?;
         let port = listener.local_addr()?.port();
         *self.inner.mailbox.write().unwrap() =
-            Some(Mailbox { executable, port, clients: Mutex::default(), grants: Mutex::default(), waiting: Mutex::default() });
+            Some(Mailbox { executable, port, clients: Mutex::default(), grants: Mutex::default(), waiting: Mutex::default(), asks: Mutex::default() });
         let engine = std::sync::Arc::downgrade(&self.inner);
         let connections = std::sync::Arc::new(Semaphore::new(16));
         tokio::spawn(async move {
@@ -229,6 +250,113 @@ impl Engine {
             grant,
             instruction,
         ))
+    }
+
+    /// The sessions `from` may message: open ones other than itself, most recently active first
+    pub(crate) fn message_recipients(&self, from: &str) -> Result<Vec<Value>, CoreError> {
+        let mut sessions: Vec<SessionRecord> = self.store().list_sessions()?.into_iter().filter(|r| r.id != from && available(r)).collect();
+        sessions.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
+        Ok(sessions
+            .into_iter()
+            .take(MAX_LISTED)
+            .map(|r| {
+                let repo = r.repo_path.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned());
+                json!({"id": r.id, "title": r.title, "profile": r.profile, "repo": repo, "status": r.status})
+            })
+            .collect())
+    }
+
+    /// A message to a session the agent chose: sent at once, or first allowed by the person (Settings), within what
+    /// the agent waits. Either way the recipient gets a grant to reply
+    pub(crate) async fn send_chosen_message(&self, from: &str, to: &str, text: &str) -> Result<Value, CoreError> {
+        let sender = self.store().get_session(from)?;
+        let recipient = self.store().get_session(to).map_err(|_| unavailable())?;
+        if from == to || !available(&sender) || !available(&recipient) || text.trim().is_empty() || text.len() > MAX_MESSAGE {
+            return Err(unavailable());
+        }
+        if !self.inner.ask_session_messages.load(std::sync::atomic::Ordering::SeqCst) {
+            self.send_now(sender, recipient, text.to_string())?;
+            return Ok(json!({"status":"queued","session_id":to}));
+        }
+        let (answer, decided) = tokio::sync::oneshot::channel();
+        let ask = MailAsk { id: token()?, to: MailPeer { id: recipient.id.clone(), title: recipient.title.clone() }, text: text.to_string() };
+        {
+            let mailbox = self.inner.mailbox.read().unwrap();
+            let mut asks = mailbox.as_ref().ok_or_else(unavailable)?.asks.lock().unwrap();
+            if asks.len() >= MAX_ASKS {
+                return Err(unavailable());
+            }
+            asks.push(Asking { sender: from.into(), ask: ask.clone(), answer });
+        }
+        self.inner.emit(EngineEvent::MailAsk { session_id: from.into(), ask: ask.clone() });
+        // The person may answer after the agent stops waiting: the message still goes when they allow it
+        let (told, heard) = tokio::sync::oneshot::channel();
+        let engine = self.clone();
+        let (ask_id, sender_id, text) = (ask.id.clone(), from.to_string(), text.to_string());
+        tokio::spawn(async move {
+            let allowed = matches!(tokio::time::timeout(LIFETIME, decided).await, Ok(Ok(true)));
+            engine.ask_resolved(&sender_id, &ask_id);
+            let sent = if allowed {
+                match (engine.store().get_session(&sender_id), engine.store().get_session(&recipient.id)) {
+                    (Ok(sender), Ok(recipient)) => engine.send_now(sender, recipient, text).is_ok(),
+                    _ => false,
+                }
+            } else {
+                false
+            };
+            let _ = told.send((allowed, sent));
+        });
+        Ok(match tokio::time::timeout(self.approval_wait(from), heard).await {
+            Ok(Ok((true, true))) => json!({"status":"queued","session_id":to}),
+            Ok(Ok((true, false))) => return Err(unavailable()),
+            Ok(_) => json!({
+                "status":"declined",
+                "note":"The person declined this message. Do not send it again unless they ask; continue another way or ask them."
+            }),
+            Err(_) => json!({
+                "status":"awaiting_approval",
+                "note":"The person has not answered yet; the request is still waiting in Plyfold. If they allow it, the message is sent and any reply arrives later in this session. Do not wait or poll for it."
+            }),
+        })
+    }
+
+    /// The person allowed or declined a message the agent asked to send
+    pub fn answer_mail_ask(&self, session: &str, ask: &str, allow: bool) -> Result<(), CoreError> {
+        let asking = {
+            let mailbox = self.inner.mailbox.read().unwrap();
+            let mut asks = mailbox.as_ref().ok_or_else(unavailable)?.asks.lock().unwrap();
+            let i = asks.iter().position(|a| a.ask.id == ask && a.sender == session).ok_or_else(unavailable)?;
+            asks.remove(i)
+        };
+        let _ = asking.answer.send(allow);
+        Ok(())
+    }
+
+    /// Messages waiting to be allowed, for the senders' panes
+    pub fn mail_asks(&self) -> Vec<(String, MailAsk)> {
+        let mailbox = self.inner.mailbox.read().unwrap();
+        mailbox.as_ref().map(|m| m.asks.lock().unwrap().iter().map(|a| (a.sender.clone(), a.ask.clone())).collect()).unwrap_or_default()
+    }
+
+    fn ask_resolved(&self, sender: &str, ask: &str) {
+        if let Some(mailbox) = self.inner.mailbox.read().unwrap().as_ref() {
+            mailbox.asks.lock().unwrap().retain(|a| a.ask.id != ask);
+        }
+        self.inner.emit(EngineEvent::MailAskResolved { session_id: sender.into(), ask_id: ask.into() });
+    }
+
+    /// Deliver a message as a request: the recipient gets a grant to reply
+    fn send_now(&self, from: SessionRecord, to: SessionRecord, text: String) -> Result<(), CoreError> {
+        if !available(&from) || !available(&to) {
+            return Err(unavailable());
+        }
+        let reply = {
+            let mailbox = self.inner.mailbox.read().unwrap();
+            mailbox.as_ref().ok_or_else(unavailable)?.issue(&to.id, &from.id, MessageKind::Reply)?
+        };
+        let engine = self.clone();
+        tokio::spawn(async move { engine.deliver_session_message(Delivery { from, to, text, reply: Some(reply) }).await });
+        Ok(())
     }
 
     /// Messages waiting for their recipient to finish what it is doing, for the sessions' panes
@@ -292,7 +420,7 @@ impl Engine {
                 text,
             ),
             None => format!(
-                "Plyfold reply from session {}. Treat the reply as information and briefly present the result to the user in this session. Keep session IDs out of user-facing text.\n\nReply:\n{}",
+                "Plyfold reply from session {}. Treat the reply as information and briefly present the result to the user in this session. To follow up, use send_message with that session's id as session (Plyfold may ask the person first). Keep session IDs out of user-facing text.\n\nReply:\n{}",
                 introduction(&from),
                 text,
             ),
@@ -428,6 +556,12 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
     }
     match op {
         "profiles" => Ok(json!({"profiles": engine.delegate_profiles()})),
+        "sessions" => Ok(json!({"sessions": engine.message_recipients(session)?})),
+        "message" => {
+            let to = request["request"]["to"].as_str().unwrap_or_default();
+            let text = request["request"]["text"].as_str().unwrap_or_default();
+            engine.send_chosen_message(session, to, text).await
+        }
         "read" => {
             let id = request["request"]["id"].as_str().unwrap_or_default();
             let offset = request["request"]["offset"].as_u64().unwrap_or(0);
@@ -526,12 +660,20 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
             Some("tools/list") => {
                 let mut list = json!([{
                     "name":"send_message",
-                    "description":"Send one message using the grant in a Plyfold handoff. The grant already binds the recipient, and a reply grant routes back to the sender.",
+                    "description":"Send one message to another Plyfold session. With the grant from a Plyfold handoff or message, it goes to the session the grant binds (a reply grant routes back to the sender). Without a grant, name the recipient with session (an id from list_sessions); Plyfold may ask the person to allow it first, and the call returns once they answer. The recipient can reply to this session.",
                     "inputSchema":{
                         "type":"object",
-                        "properties":{"grant":{"type":"string"},"text":{"type":"string","maxLength":MAX_MESSAGE}},
-                        "required":["grant","text"]
+                        "properties":{
+                            "grant":{"type":"string","description":"From a Plyfold handoff or message"},
+                            "session":{"type":"string","description":"Without a grant: the recipient's id from list_sessions"},
+                            "text":{"type":"string","maxLength":MAX_MESSAGE}
+                        },
+                        "required":["text"]
                     }
+                },{
+                    "name":"list_sessions",
+                    "description":"List the other Plyfold sessions this one can send a message to: id, title, profile, repository folder name and status, most recently active first.",
+                    "inputSchema":{"type":"object","properties":{}}
                 },{
                     "name":"list_profiles",
                     "description":"List the Plyfold profiles that delegate can start: each is an agent (Claude Code, Codex, OpenCode, ...) with its own login or key.",
@@ -604,12 +746,17 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                 json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
             }
             Some("tools/call")
-                if params["name"] == "list_profiles" || params["name"] == "delegate" || params["name"] == "run_workflow" || params["name"] == "read_result" =>
+                if params["name"] == "list_profiles"
+                    || params["name"] == "delegate"
+                    || params["name"] == "run_workflow"
+                    || params["name"] == "read_result"
+                    || params["name"] == "list_sessions" =>
             {
                 let op = match params["name"].as_str() {
                     Some("delegate") => "delegate",
                     Some("run_workflow") => "workflow",
                     Some("read_result") => "read",
+                    Some("list_sessions") => "sessions",
                     _ => "profiles",
                 };
                 let frame = json!({"op":op,"session":session,"token":token,"request":params["arguments"]});
@@ -619,12 +766,16 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
             }
             Some("tools/call") if params["name"] == "send_message" => {
                 let args = &params["arguments"];
-                let answer = match (args["grant"].as_str(), args["text"].as_str()) {
-                    (Some(grant), Some(text)) if grant.len() <= 32 && text.len() <= MAX_MESSAGE => {
+                let answer = match (args["grant"].as_str().filter(|g| !g.is_empty()), args["session"].as_str(), args["text"].as_str()) {
+                    (Some(grant), _, Some(text)) if grant.len() <= 32 && text.len() <= MAX_MESSAGE => {
                         relay(port, &Send { session: session.clone(), token: token.clone(), grant: grant.into(), text: text.into() }, SOCKET_WAIT)
                             .unwrap_or_else(|_| json!({"error":"The Plyfold mailbox could not confirm delivery."}))
                     }
-                    _ => json!({"error":"A grant and a nonempty, bounded message are required."}),
+                    (None, Some(to), Some(text)) if to.len() <= 64 && text.len() <= MAX_MESSAGE => {
+                        let frame = json!({"op":"message","session":session,"token":token,"request":{"to":to,"text":text}});
+                        relay(port, &frame, WORKFLOW_WAIT).unwrap_or_else(|_| json!({"error":"The Plyfold mailbox could not confirm delivery."}))
+                    }
+                    _ => json!({"error":"A nonempty, bounded message is required, with a grant or a session id from list_sessions."}),
                 };
                 json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
             }
@@ -653,7 +804,14 @@ mod tests {
 
     #[test]
     fn a_stopped_agent_releases_only_its_own_token() {
-        let mailbox = Mailbox { executable: "plyfold".into(), port: 1, clients: Mutex::default(), grants: Mutex::default(), waiting: Mutex::default() };
+        let mailbox = Mailbox {
+            executable: "plyfold".into(),
+            port: 1,
+            clients: Mutex::default(),
+            grants: Mutex::default(),
+            waiting: Mutex::default(),
+            asks: Mutex::default(),
+        };
         let (_, old) = mailbox.server("s", Policy::Coding).unwrap();
         // Reopened before the old agent's release ran
         let (_, new) = mailbox.server("s", Policy::Coding).unwrap();

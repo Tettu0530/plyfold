@@ -97,7 +97,16 @@ async fn fork_keeps_the_conversation_and_leaves_uncommitted_files_behind() {
 
     eng.prompt(&src.id, "hang").await.unwrap();
     assert!(matches!(eng.fork_session(&src.id, true).await, Err(CoreError::Busy(_))));
-    // Let the mock enter its hang loop before cancelling (it clears the cancel flag when a prompt starts)
+    // Let the mock enter its hang loop before cancelling (it clears the cancel flag when a prompt starts). Windows
+    // runners can take longer than a fixed pause to snapshot the worktree and send the prompt, so wait until it is out
+    let sent = |eng: &Engine| eng.store().usage_events(0).unwrap().into_iter().filter(|e| e.kind == EventKind::FrameOut).count();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while sent(&eng) < 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the second prompt was never sent");
     tokio::time::sleep(Duration::from_millis(200)).await;
     eng.cancel(&src.id).await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;

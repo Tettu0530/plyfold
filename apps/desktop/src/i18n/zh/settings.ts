@@ -25,6 +25,8 @@ export const settings: Record<keyof typeof source, string> = {
   stallDetail: "轮次进行中如果这段时间内没有任何输出，将通知为无响应",
   suspendIdle: "暂停闲置会话",
   suspendIdleDetail: "停止在这段时间内没有活动的会话的代理以释放内存。发送下一条消息时会重新打开",
+  askSessionMessages: "代理向其他会话发消息前先确认",
+  askSessionMessagesDetail: "关闭后，代理自己选择收件会话的消息将直接发送。用 @ 指定的收件人和回复始终不需要确认",
   suspendIdleOff: "关闭",
   seconds: "{count}秒",
   minutes: "{count}分钟",

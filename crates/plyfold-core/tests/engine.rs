@@ -155,6 +155,84 @@ async fn session_mailbox_routes_one_reply_to_the_original_sender() {
 }
 
 #[tokio::test]
+async fn an_agent_can_message_a_session_it_chose_once_the_person_allows_it() {
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let root = tmp("session-mailbox-chosen");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
+    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let source = start("Author").await.unwrap();
+    let target = start("Reviewer").await.unwrap();
+    let mut events = eng.subscribe();
+    let args: Vec<String> = eng
+        .store()
+        .events(&source.id, None, 100)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .find_map(|value| {
+            let servers = value["params"]["mcpServers"].as_array()?;
+            let server = servers.iter().find(|server| server["name"] == "plyfold-mailbox")?;
+            serde_json::from_value(server["args"].clone()).ok()
+        })
+        .unwrap();
+    let op = |op: &'static str, request: Value| {
+        let args = args.clone();
+        async move {
+            let mut socket = tokio::net::TcpStream::connect(format!("127.0.0.1:{}", args[1])).await.unwrap();
+            let frame = json!({"op":op,"session":args[2],"token":args[3],"request":request});
+            socket.write_all(format!("{frame}\n").as_bytes()).await.unwrap();
+            let mut result = String::new();
+            BufReader::new(socket).read_line(&mut result).await.unwrap();
+            serde_json::from_str::<Value>(&result).unwrap()
+        }
+    };
+
+    // The sessions it can write to: the others, not itself
+    let listed = op("sessions", json!({})).await;
+    let ids: Vec<&str> = listed["sessions"].as_array().unwrap().iter().filter_map(|s| s["id"].as_str()).collect();
+    assert_eq!(ids, [target.id.as_str()]);
+
+    // Asked first: declining it sends nothing and tells the agent
+    let declined = tokio::spawn(op("message", json!({"to": target.id, "text": "Never mind"})));
+    let EngineEvent::MailAsk { session_id, ask } = wait_for(&mut events, |e| matches!(e, EngineEvent::MailAsk { .. })).await else { unreachable!() };
+    assert_eq!((session_id.as_str(), ask.to.id.as_str(), ask.text.as_str()), (source.id.as_str(), target.id.as_str(), "Never mind"));
+    assert_eq!(eng.mail_asks().len(), 1);
+    eng.answer_mail_ask(&source.id, &ask.id, false).unwrap();
+    assert_eq!(declined.await.unwrap()["status"], "declined");
+    assert!(eng.mail_asks().is_empty());
+
+    // Allowing it delivers it, with a grant to reply
+    let allowed = tokio::spawn(op("message", json!({"to": target.id, "text": "Please review the parser"})));
+    let EngineEvent::MailAsk { ask, .. } = wait_for(&mut events, |e| matches!(e, EngineEvent::MailAsk { .. })).await else { unreachable!() };
+    eng.answer_mail_ask(&source.id, &ask.id, true).unwrap();
+    assert_eq!(allowed.await.unwrap()["status"], "queued");
+    let delivered = wait_for(
+        &mut events,
+        |e| matches!(e, EngineEvent::Update { session_id, update } if *session_id == target.id && update["sessionUpdate"] == "plyfold_mailbox_turn"),
+    )
+    .await;
+    let EngineEvent::Update { update, .. } = delivered else { unreachable!() };
+    let text = update["text"].as_str().unwrap();
+    assert!(text.contains("Please review the parser") && text.contains("with grant"));
+
+    // With asking turned off it goes at once; itself and unknown sessions are refused
+    eng.set_ask_session_messages(false);
+    // (the reviewer may still be busy with the first one: the message then waits for it, as any other does)
+    assert_eq!(op("message", json!({"to": target.id, "text": "One more thing"})).await["status"], "queued");
+    assert!(eng.mail_asks().is_empty());
+    assert!(op("message", json!({"to": source.id, "text": "to myself"})).await.get("error").is_some());
+    assert!(op("message", json!({"to": "s-missing", "text": "hello"})).await.get("error").is_some());
+    eng.close_session(&source.id).await.unwrap();
+    eng.close_session(&target.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_message_for_a_busy_session_waits_and_can_be_sent_now_or_dropped() {
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

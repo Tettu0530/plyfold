@@ -112,6 +112,8 @@ struct AppSettings {
     resume_after_limit: bool,
     /// Stop the agent of a session idle this many minutes to free memory (0: never); the next prompt reopens it
     suspend_after_minutes: u32,
+    /// Ask before an agent sends a message to another session it chose itself (false: send at once)
+    ask_session_messages: bool,
     /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
     panel_mode: String,
 }
@@ -149,6 +151,7 @@ impl Default for AppSettings {
             max_parallel_checks: 2,
             resume_after_limit: true,
             suspend_after_minutes: 15,
+            ask_session_messages: true,
             panel_mode: "hybrid".into(),
         }
     }
@@ -320,6 +323,7 @@ fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult
     state.engine.set_stall_after(Duration::from_secs(settings.stall_seconds));
     state.engine.set_resume_after_limit(settings.resume_after_limit);
     state.engine.set_suspend_after(suspend_after(&settings));
+    state.engine.set_ask_session_messages(settings.ask_session_messages);
     *state.settings.write().unwrap() = settings;
     Ok(())
 }
@@ -921,6 +925,18 @@ async fn steer_prompt(state: State<'_, AppState>, id: String, text: String, atta
 #[tauri::command]
 fn prepare_session_message(state: State<'_, AppState>, from: String, to: String, text: String) -> CmdResult<String> {
     state.engine.prepare_session_message(&from, &to, &text).map_err(err)
+}
+
+/// Messages agents asked to send to sessions they chose, waiting for the person: (sending session, message)
+#[tauri::command]
+fn mail_asks(state: State<'_, AppState>) -> Vec<(String, plyfold_core::mailbox::MailAsk)> {
+    state.engine.mail_asks()
+}
+
+/// Allow or decline a message an agent asked to send to a session it chose
+#[tauri::command]
+fn answer_mail_ask(state: State<'_, AppState>, session: String, ask: String, allow: bool) -> CmdResult<()> {
+    state.engine.answer_mail_ask(&session, &ask, allow).map_err(err)
 }
 
 /// Messages from other sessions that are waiting for their recipient: (recipient session, message)
@@ -1876,6 +1892,8 @@ fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
         | E::ResumeScheduled { session_id, .. }
         | E::MailWaiting { session_id, .. }
         | E::MailResolved { session_id, .. }
+        | E::MailAsk { session_id, .. }
+        | E::MailAskResolved { session_id, .. }
         | E::PluginNotify { session_id, .. }
         | E::ApprovalMode { session_id, .. } => session_id,
     }
@@ -1981,6 +1999,7 @@ pub fn run() {
             }));
             engine.set_resume_after_limit(settings.resume_after_limit);
             engine.set_suspend_after(suspend_after(&settings));
+            engine.set_ask_session_messages(settings.ask_session_messages);
             tauri::async_runtime::spawn(engine.clone().suspend_idle_sessions());
             engine.enable_forms();
             engine.enable_background_tasks();
@@ -2183,6 +2202,8 @@ pub fn run() {
             steer_prompt,
             prepare_session_message,
             waiting_mail,
+            mail_asks,
+            answer_mail_ask,
             send_mail_now,
             drop_mail,
             cancel,
