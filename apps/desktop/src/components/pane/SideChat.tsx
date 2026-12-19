@@ -290,6 +290,7 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             root={r.worktree_path ?? r.repo_path}
             commands={view.info?.commands ?? []}
             noPickers
+            noAttachments
             approvalMode={approvalMode}
             approvalHint={approvalMode === "auto" ? t("composer.approvalSideAutoHint") : t("composer.approvalSideAskHint")}
             onApprovalMode={(mode) => void setApprovalMode(r.id, mode)}

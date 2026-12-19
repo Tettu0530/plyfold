@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { DEFAULT_QUOTA_SUMMARY_COUNT, DEFAULT_QUOTA_SUMMARY_WINDOW, quotaSummary, sortQuotaProfiles } from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "./icons";
-import { fetchQuota, QuotaWindows, supportsQuota } from "./QuotaSection";
+import { fetchQuota, QuotaUpdatedAt, QuotaWindows, supportsQuota } from "./QuotaSection";
 
 const POLL_MS = 5 * 60_000;
 
@@ -40,6 +40,7 @@ function useQuotas(names: string[]) {
   const key = names.join("\n");
   const [reports, setReports] = useState<Record<string, QuotaReport>>({});
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const requests = useRef({ generation: 0 }).current;
   const refresh = useCallback(() => {
     const current = ++requests.generation;
@@ -47,6 +48,7 @@ function useQuotas(names: string[]) {
     void Promise.all(key.split("\n").map(async (name) => [name, await fetchQuota(name)] as const)).then((entries) => {
       if (requests.generation !== current) return;
       setReports((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
+      setUpdatedAt(Date.now());
       setLoadingKey(null);
     });
   }, [key, requests]);
@@ -59,7 +61,7 @@ function useQuotas(names: string[]) {
       clearInterval(timer);
     };
   }, [key, refresh, requests]);
-  return { reports, loading: loadingKey === key, refresh };
+  return { reports, loading: loadingKey === key, refresh, updatedAt };
 }
 
 /** Open panes' 5-hour balances in ascending agent-name order, with full limit reports in the popover. */
@@ -70,7 +72,7 @@ export function UsageLimitsButton() {
   const mode = useStore((s) => s.settings.quota_summary_window ?? DEFAULT_QUOTA_SUMMARY_WINDOW);
   const orderedProfiles = useMemo(() => sortQuotaProfiles(profiles, agentName, profileTitle), [profiles]);
   const names = useMemo(() => orderedProfiles.map((p) => p.name), [orderedProfiles]);
-  const { reports, loading, refresh } = useQuotas(names);
+  const { reports, loading, refresh, updatedAt } = useQuotas(names);
   const [selected, setSelected] = useState<string | null>(null);
   if (!inTauri || orderedProfiles.length === 0) return null;
   const agents = [...new Set(orderedProfiles.map((p) => p.agent))];
@@ -117,6 +119,7 @@ export function UsageLimitsButton() {
         <div className="flex shrink-0 items-center gap-2">
           <span className="font-medium">{t("quota.title")}</span>
           <span className="grow" />
+          <QuotaUpdatedAt at={updatedAt} />
           <button
             type="button"
             aria-label={t("quota.refresh")}

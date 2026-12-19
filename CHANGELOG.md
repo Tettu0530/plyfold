@@ -10,6 +10,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- "Remaining limit" is now "Usage", and it shows when the limits were last read (24-hour time) next to the refresh button.
+- The side chat takes no attachments: no attach menu, no dropped files or pasted images, and no @ files.
 - A streaming answer fades in: new text comes up from transparent over 0.4 s instead of appearing word by word, and a new line (a paragraph, a list item, a heading) also rises a few pixels into place. The block cursor at the end is gone. Reduce motion turns the fade off.
 - While an answer streams, the view glides to each new line at the same pace on any display, instead of jumping by a line.
 

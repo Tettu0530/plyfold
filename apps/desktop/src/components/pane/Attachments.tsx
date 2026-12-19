@@ -24,7 +24,8 @@ export function useAttachments({
   onMentionRemoved,
   scope,
   initialItems,
-}: { onMentionRemoved?: (path: string) => void; scope?: string; initialItems?: Attached[] } = {}) {
+  disabled = false,
+}: { onMentionRemoved?: (path: string) => void; scope?: string; initialItems?: Attached[]; /** Takes no files (the side chat) */ disabled?: boolean } = {}) {
   const t = useT();
   const [items, setItems] = useState<Attached[]>(initialItems ?? []);
   const itemsRef = useRef(items);
@@ -33,15 +34,18 @@ export function useAttachments({
   const boxRef = useRef<HTMLDivElement>(null);
   useEffect(
     () =>
-      addDropTarget({
-        // Dropping anywhere in this composer's drop scope attaches to its input
-        el: () => dropScopeOf(boxRef.current),
-        onOver: setOver,
-        onDrop: (paths) => setItems((a) => [...a, ...paths.map(fromPath)]),
-      }),
-    [],
+      disabled
+        ? undefined
+        : addDropTarget({
+            // Dropping anywhere in this composer's drop scope attaches to its input
+            el: () => dropScopeOf(boxRef.current),
+            onOver: setOver,
+            onDrop: (paths) => setItems((a) => [...a, ...paths.map(fromPath)]),
+          }),
+    [disabled],
   );
   const onPaste = (e: React.ClipboardEvent) => {
+    if (disabled) return;
     const images = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
     if (images.length === 0) return;
     // If there is text as well, paste the text normally
@@ -50,7 +54,7 @@ export function useAttachments({
   };
   /** Open the macOS file picker (files and images alike) and attach. Passed as paths, so handled the same as a drop */
   const pick = async () => {
-    if (!inTauri) return;
+    if (!inTauri || disabled) return;
     const picked = await openDialog({ multiple: true, directory: false, title: t("attach.pickTitle") });
     const paths = picked == null ? [] : Array.isArray(picked) ? picked : [picked];
     if (paths.length) setItems((a) => [...a, ...paths.map(fromPath)]);
@@ -71,6 +75,7 @@ export function useAttachments({
     return () => window.removeEventListener("keydown", onKey);
   }, [scope]);
   return {
+    disabled,
     items,
     over,
     boxRef,
@@ -83,7 +88,7 @@ export function useAttachments({
     },
     /** Attach a file mentioned as "@mention" in the text, unless it is already attached */
     addMention: (path: string, mention: string) =>
-      setItems((a) => (a.some((x) => x.wire.kind === "file" && x.wire.path === path) ? a : [...a, { ...fromPath(path), mention }])),
+      !disabled && setItems((a) => (a.some((x) => x.wire.kind === "file" && x.wire.path === path) ? a : [...a, { ...fromPath(path), mention }])),
     /** Drop @-mention chips whose "@path" is no longer in the text (chips added other ways stay) */
     syncMentions: (text: string) =>
       setItems((a) => {
@@ -235,7 +240,7 @@ export function AttachBox({ att, lead, children }: { att: AttachmentsState; lead
       )}
 
       <div className="flex items-end gap-1.5 p-(--nested-padding) has-[textarea[data-single-line]]:items-center">
-        {lead ?? <AddMenu att={att} />}
+        {lead ?? (att.disabled ? null : <AddMenu att={att} />)}
         {children}
       </div>
     </div>
