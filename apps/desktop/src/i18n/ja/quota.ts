@@ -11,6 +11,7 @@ export const quota = {
   month: "月",
   used: "{percent}% 使用",
   resetsIn: "あと {time} でリセット",
+  timeElapsed: "時間の経過 {percent}%",
   signed_out: "ログインしていません",
   unsupported: "このプロファイルでは利用上限を表示できません。",
   unavailable: "利用上限を取得できませんでした。CLI のインストールとログイン状態を確認してください。",

@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- The usage limit bars mark how much of each window's time has passed with a white line: usage left of the line is ahead of an even pace.
+
 ### Changed
 
 - A streaming answer fades in: new text comes up from transparent over 0.4 s instead of appearing word by word, and a new line (a paragraph, a list item, a heading) also rises a few pixels into place. The block cursor at the end is gone. Reduce motion turns the fade off.

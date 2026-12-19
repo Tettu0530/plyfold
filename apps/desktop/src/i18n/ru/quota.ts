@@ -13,6 +13,7 @@ export const quota: Record<keyof typeof source, string> = {
   month: "Ежемесячно",
   used: "Использовано {percent}%",
   resetsIn: "Сброс через {time}",
+  timeElapsed: "Прошло {percent}% времени",
   signed_out: "Не зарегистрирован",
   unsupported: "Для этого профиля данные о лимитах недоступны.",
   unavailable: "Не удалось прочитать о лимитах использования. Проверьте установку CLI и процедуру входа.",
