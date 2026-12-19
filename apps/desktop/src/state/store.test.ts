@@ -7,6 +7,9 @@ import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
 import {
   ARTIFACT_LIBRARY_PANE,
+  diffPaneOf,
+  diffSessionOf,
+  turnDiffPaneOf,
   defaultProfile,
   evictInactiveTranscripts,
   keepUnchanged,
@@ -1817,5 +1820,13 @@ describe("live turn and info events", () => {
     expect(next.context_used).toBe(50);
     const changed = keepUnchanged(prev, base([{ name: "other", description: "", hint: null }]));
     expect(changed.commands).not.toBe(prev.commands);
+  });
+});
+
+describe("diffSessionOf", () => {
+  it("finds the session of every kind of diff pane", () => {
+    expect(diffSessionOf(diffPaneOf("s1a2"))).toBe("s1a2");
+    expect(diffSessionOf(diffPaneOf("s1a2", "session"))).toBe("s1a2");
+    expect(diffSessionOf(turnDiffPaneOf("s1a2", "0a1b", "2c3d"))).toBe("s1a2");
   });
 });

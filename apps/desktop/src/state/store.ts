@@ -236,7 +236,8 @@ export const turnOfDiff = (pane: string): { before: string; after: string } | nu
   return m ? { before: m[1], after: m[2] } : null;
 };
 export const isDiff = (id: string | null | undefined): id is string => !!id && id.startsWith("diff:");
-export const diffSessionOf = (id: string) => id.slice(id.indexOf(":", "diff:".length) + 1);
+/** The session a diff pane belongs to: the last part, after the scope and, for a turn, its commits */
+export const diffSessionOf = (id: string) => id.slice(id.lastIndexOf(":") + 1);
 export const isSessionDiff = (id: string) => id.startsWith("diff:session:");
 
 /** A pane comparing the sessions started together from one prompt ("compare:<run group>") */
