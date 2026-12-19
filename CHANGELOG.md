@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening the files one turn changed no longer shows "The session doesn't exist".
+
 ## [0.23.0] - 2026-12-18
 
 ### Added
