@@ -10,25 +10,17 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
-- While an answer streams, the view glides to each new line instead of jumping by a line.
+- A streaming answer fades in: new text comes up from transparent over 0.4 s instead of appearing word by word, and a new line (a paragraph, a list item, a heading) also rises a few pixels into place. The block cursor at the end is gone. Reduce motion turns the fade off.
+- While an answer streams, the view glides to each new line at the same pace on any display, instead of jumping by a line.
 
 ### Fixed
 
-- Scrolling up while an answer streams is no longer pulled back to the end: any move up stops following at once, and reaching the end again starts it.
+- Scrolling up while an answer streams is no longer pulled back to the end: any move up by the reader stops following at once, and reaching the end again starts it. Content above changing height no longer stops following by itself.
 - Scrolling up through a long conversation while it streams no longer jumps far back; the turn at the top of the view is found even when the view starts between two turns.
-
-### Fixed
-
 - What a turn changed (files, lines added and removed) waits for the pointer on the answer like the time and the numbers, instead of always showing.
-
-### Fixed
-
-- A finished Superweave workflow no longer lists sessions that were still waiting for a place when it ended.
-
-### Fixed
-
-- Deleting a session on Windows no longer fails with "Permission denied" while its agent's processes are still exiting; removing the worktree is retried for a few seconds.
 - Opening the files one turn changed no longer shows "The session doesn't exist".
+- A finished Superweave workflow no longer lists sessions that were still waiting for a place when it ended.
+- Deleting a session on Windows no longer fails with "Permission denied" while its agent's processes are still exiting; removing the worktree is retried for a few seconds.
 
 ## [0.23.0] - 2026-12-18
 
