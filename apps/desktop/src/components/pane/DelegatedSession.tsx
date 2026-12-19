@@ -8,6 +8,7 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { CHILD_LIST, delegatedPaneId, isBusyStatus, loadSession, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
+import { mailboxTool } from "@/lib/mailboxTool";
 import { seconds } from "@/lib/format";
 import { agentName, Spinner } from "../icons";
 import { ChildCard, ChildHeader, ChildRow, sessionAsChild } from "./ChildCard";
@@ -128,8 +129,7 @@ export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: st
 
 /** Plyfold's delegate tool, however the agent names its MCP tools (mcp__plyfold-mailbox__delegate, plyfold-mailbox.delegate) */
 export function isDelegateCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  const name = `${tool.toolName ?? ""} ${tool.title}`;
-  return /plyfold[-_]mailbox/.test(name) && /\bdelegate\b/.test(name) && !/list_profiles/.test(name);
+  return mailboxTool(tool) === "delegate";
 }
 
 /** The session a delegate call started, from the tool's result ({"session": ...}); null until it has answered */

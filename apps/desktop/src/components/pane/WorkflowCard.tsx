@@ -26,6 +26,7 @@ import { useVisible } from "@/lib/visibility";
 import { cn } from "@/lib/utils";
 import { isBusyStatus, useStore, workflowIdsOf } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
+import { mailboxTool } from "@/lib/mailboxTool";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCall";
 import { useNow } from "./useNow";
@@ -33,8 +34,7 @@ import { AccessPicker, AuditList, CommandList, GovernanceLimits, StateList } fro
 
 /** Plyfold's run_workflow tool, however the agent names its MCP tools */
 export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  const name = `${tool.toolName ?? ""} ${tool.title}`;
-  return /plyfold[-_]mailbox/.test(name) && /(?:^|[^a-z])run_workflow(?![a-z_])/i.test(name);
+  return mailboxTool(tool) === "run_workflow";
 }
 
 /** The workflow a run_workflow call asked for, from the tool's result ({"workflow": ...}); null until it has answered */

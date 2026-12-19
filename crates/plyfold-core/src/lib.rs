@@ -4636,6 +4636,24 @@ fn is_artifact_tool(v: &Value) -> bool {
     tool_name(v).is_some_and(matches) || (tool_name(v).is_none() && v["toolCall"]["title"].as_str().is_some_and(matches))
 }
 
+/// Plyfold's own session-message tools (send_message, list_sessions). Plyfold decides about a message itself (the
+/// person's @, a reply grant, or its own confirmation card), so the agent's permission prompt would only ask twice
+fn is_mailbox_message_tool(v: &Value) -> bool {
+    if effective_kind(v) == Some("execute") {
+        return false;
+    }
+    let matches = |raw: &str| {
+        let lower = raw.trim().to_ascii_lowercase();
+        let rest = lower.strip_prefix("mcp__").unwrap_or(&lower);
+        ["plyfold-mailbox", "plyfold_mailbox"].iter().any(|server| {
+            ["__", "/", ":", "."].iter().any(|sep| {
+                rest.strip_prefix(server).and_then(|r| r.strip_prefix(sep)).is_some_and(|tool| matches!(tool.trim(), "send_message" | "list_sessions"))
+            })
+        })
+    };
+    tool_name(v).is_some_and(matches) || (tool_name(v).is_none() && v["toolCall"]["title"].as_str().is_some_and(matches))
+}
+
 /// Agents sometimes send the target only in the read tool's input, omitting toolCall.locations.
 fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
     let paths = locations(v);
@@ -5160,6 +5178,14 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 };
                 let title = v["toolCall"]["title"].as_str().unwrap_or_default().to_string();
                 let once = allow_once(&v);
+
+                // Session messages are confirmed by Plyfold itself, so the agent's own prompt is answered here
+                if is_mailbox_message_tool(&v)
+                    && let Some(opt) = once.as_deref()
+                {
+                    let _ = live.client.respond_permission(request_id, Some(opt)).await;
+                    return;
+                }
 
                 // A workflow's session never asks the person: Plyfold answers by the access the workflow was allowed
                 let workflow_child = inner.workflow_access.lock().unwrap().get(id).cloned();
@@ -6051,6 +6077,24 @@ mod background_tests {
 #[cfg(test)]
 mod policy_tests {
     use super::*;
+
+    #[test]
+    fn session_message_tools_skip_the_agents_own_prompt() {
+        let call = |name: &str| serde_json::json!({ "toolCall": { "name": name, "kind": "other" } });
+        assert!(is_mailbox_message_tool(&call("mcp__plyfold-mailbox__send_message")));
+        assert!(is_mailbox_message_tool(&call("mcp__plyfold-mailbox__list_sessions")));
+        assert!(is_mailbox_message_tool(&call("plyfold_mailbox/send_message")));
+        assert!(!is_mailbox_message_tool(&call("mcp__plyfold-mailbox__delegate")));
+        assert!(!is_mailbox_message_tool(&call("mcp__plyfold-mailbox__run_workflow")));
+        assert!(!is_mailbox_message_tool(&call("mcp__other__send_message")));
+        let titled = serde_json::json!({ "toolCall": { "title": "mcp__plyfold-mailbox__send_message", "kind": "other" } });
+        assert!(is_mailbox_message_tool(&titled));
+        // What Claude Code sends: no name, a "server: tool" title
+        let claude = serde_json::json!({ "toolCall": { "title": "plyfold-mailbox: send_message", "rawInput": { "session": "s2", "text": "hi" } } });
+        assert!(is_mailbox_message_tool(&claude));
+        let run = serde_json::json!({ "toolCall": { "name": "mcp__plyfold-mailbox__send_message", "kind": "execute" } });
+        assert!(!is_mailbox_message_tool(&run));
+    }
     use serde_json::json;
 
     #[test]

@@ -12,6 +12,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- An agent's message to another session no longer asks twice: Plyfold answers the agent's own permission prompt for `send_message` and `list_sessions`, since it confirms the message itself.
+- A command or search whose text mentions a Plyfold tool, such as `grep run_workflow`, is no longer shown as a Superweave, delegate or message card.
 - Settings → Plugins and the install dialog now list the schema 5 hook events, so a plugin that only uses them still shows what it can do.
 
 ## [0.24.0] - 2026-12-19

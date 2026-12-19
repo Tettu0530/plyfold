@@ -6,13 +6,13 @@ import { Ban, ChevronRight, CircleCheck, CircleX, Send, ShieldQuestion } from "l
 import { useT, type MessageKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { ToolCall } from "@/state/transcript";
+import { mailboxTool } from "@/lib/mailboxTool";
 import { useStore } from "@/state/store";
 import { Spinner } from "../icons";
 
 /** Plyfold's send_message tool, however the agent names its MCP tools */
 export function isMailCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  const name = `${tool.toolName ?? ""} ${tool.title}`;
-  return /plyfold[-_]mailbox/.test(name) && /(?:^|[^a-z])send_message(?![a-z_])/i.test(name);
+  return mailboxTool(tool) === "send_message";
 }
 
 type MailState = "sending" | "asking" | "sent" | "declined" | "answered" | "failed";
