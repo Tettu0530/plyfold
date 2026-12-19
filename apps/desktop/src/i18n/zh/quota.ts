@@ -11,6 +11,7 @@ export const quota = {
   month: "每月",
   used: "已用 {percent}%",
   resetsIn: "{time}后重置",
+  timeElapsed: "时间已过 {percent}%",
   signed_out: "未登录",
   unsupported: "此配置文件无法显示使用额度。",
   unavailable: "无法获取使用额度。请检查 CLI 是否已安装并登录。",

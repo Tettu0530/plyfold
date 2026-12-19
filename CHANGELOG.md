@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- The usage limit bars mark how much of each window's time has passed with a white line: usage left of the line is ahead of an even pace.
+
 ### Changed
 
 - While an answer streams, the view glides to each new line instead of jumping by a line.
