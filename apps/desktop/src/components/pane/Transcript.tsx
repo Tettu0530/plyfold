@@ -716,7 +716,7 @@ const DEFAULT_HEIGHT = 400;
 /** Within this many px of the end counts as being at the end (the same rule that makes the view follow new output) */
 const NEAR_END = 48;
 /** How quickly following catches up with new output: the time constant of the glide, in ms */
-const FOLLOW_MS = 110;
+const FOLLOW_MS = 75;
 const CAN_LAZY = typeof IntersectionObserver !== "undefined" && typeof ResizeObserver !== "undefined";
 
 function useLazyApi(root: HTMLElement | null, stick: Stick): LazyApi | null {
@@ -1271,18 +1271,36 @@ export function Transcript({
     const el = scroller.current;
     if (!el) return;
     const left = el.scrollHeight - el.scrollTop - el.clientHeight;
-    // Following only ever moves down, so a move up is the reader's (a scrollbar drag or a touch)
+    // Following only ever moves down, so a move up during the reader's own input is theirs (a scrollbar drag or a
+    // touch). A move up with no input is the layout's (content above changing height) and keeps following
     if (left <= 2) atBottom.current = true;
-    else if (el.scrollTop < lastTop.current - 1) atBottom.current = false;
+    else if (el.scrollTop < lastTop.current - 1 && (pointerDown.current || performance.now() - lastInput.current < 400)) atBottom.current = false;
     lastTop.current = el.scrollTop;
     setAwayFromBottom(!atBottom.current && left >= NEAR_END);
     if (atBottom.current) setUnseen(false);
   };
   // A wheel or key moving up is known before the scroll happens
+  const lastInput = useRef(-Infinity);
+  const pointerDown = useRef(false);
   const onWheel = (e: React.WheelEvent) => {
+    lastInput.current = performance.now();
     if (e.deltaY < 0) leave();
   };
+  const onPointerDown = () => {
+    pointerDown.current = true;
+    lastInput.current = performance.now();
+    const up = () => {
+      pointerDown.current = false;
+      lastInput.current = performance.now();
+    };
+    window.addEventListener("pointerup", up, { once: true });
+    window.addEventListener("pointercancel", up, { once: true });
+  };
+  const onTouchMove = () => {
+    lastInput.current = performance.now();
+  };
   const onKeyDown = (e: React.KeyboardEvent) => {
+    lastInput.current = performance.now();
     if (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) leave();
   };
   const find = useStore((s) => (sessionId && s.find?.sessionId === sessionId ? s.find : null));
@@ -1476,7 +1494,12 @@ export function Transcript({
         onScroll={onScroll}
         onWheel={onWheel}
         onKeyDown={onKeyDown}
-        className={cn("flex min-h-0 grow flex-col gap-3 overflow-y-auto pt-4 pb-2", compact ? "px-3" : "px-[max(1.25rem,calc((100%_-_52rem)/2))]")}
+        onPointerDown={onPointerDown}
+        onTouchMove={onTouchMove}
+        className={cn(
+          "flex min-h-0 grow flex-col gap-3 overflow-y-auto pt-4 pb-2 [overflow-anchor:none]",
+          compact ? "px-3" : "px-[max(1.25rem,calc((100%_-_52rem)/2))]",
+        )}
       >
         {items.length === 0 && !startup && <p className="m-auto text-xs text-muted-foreground">{tr("transcript.empty")}</p>}
         <TurnChangesContext.Provider value={openTurnChanges}>

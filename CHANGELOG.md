@@ -11,7 +11,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
-- Scrolling up while an answer streams is no longer pulled back to the end: any move up stops following at once, and reaching the end again starts it.
+- Scrolling up while an answer streams is no longer pulled back to the end: any move up by the reader stops following at once, and reaching the end again starts it. Content above changing height no longer stops following by itself.
 - Scrolling up through a long conversation while it streams no longer jumps far back; the turn at the top of the view is found even when the view starts between two turns.
 - What a turn changed (files, lines added and removed) waits for the pointer on the answer like the time and the numbers, instead of always showing.
 - Opening the files one turn changed no longer shows "The session doesn't exist".
