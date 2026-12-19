@@ -603,6 +603,9 @@ impl Engine {
             }
             w.finished_at = Some(now_ms());
             w.question = None;
+            // Calls still waiting for a place gave up with the program. Each removes its own place, but maybe only
+            // after this is saved, and the finished record would keep them
+            w.agents.retain(|a| !a.queued());
             let kind = w.status.as_str().to_string();
             push_audit(w, &kind, None, String::new());
         });

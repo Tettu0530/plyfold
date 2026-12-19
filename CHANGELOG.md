@@ -6,6 +6,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- A finished Superweave workflow no longer lists sessions that were still waiting for a place when it ended.
+
+### Fixed
+
 - Deleting a session on Windows no longer fails with "Permission denied" while its agent's processes are still exiting; removing the worktree is retried for a few seconds.
 
 ## [0.23.0] - 2026-12-18
