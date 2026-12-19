@@ -255,21 +255,6 @@
   }
 }
 
-/* Marker while Markdown is still streaming (shown inline after the last paragraph, heading or list item) */
-@layer components {
-  .md-streaming > :is(p, h3, h4, h5, h6):last-child::after,
-  .md-streaming > :is(ul, ol):last-child > li:last-child::after {
-    content: "";
-    display: inline-block;
-    width: 6px;
-    height: 14px;
-    margin-left: 2px;
-    border-radius: 1px;
-    background: var(--foreground);
-    transform: translateY(2px);
-  }
-}
-
 /* Fonts for kanji and kana. The same characters have different glyphs in Japanese and Simplified Chinese (骨, 直, 誤, ...),
    so the order follows the UI language (<html lang>). In the English UI, Japanese in conversations uses Japanese glyphs */
 :root {

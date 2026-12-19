@@ -6,7 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
-- A line a streaming answer gains (a paragraph, a list item, a heading) fades in and rises a few pixels instead of popping in. Reduce motion turns it off.
+- A streaming answer fades in: new text comes up from transparent over 0.4 s instead of appearing word by word, and a new line (a paragraph, a list item, a heading) also rises a few pixels into place. The block cursor at the end is gone. Reduce motion turns the fade off.
 
 ### Fixed
 
