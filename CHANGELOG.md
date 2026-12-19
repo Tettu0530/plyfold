@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-19
+
 ### Added
 
 - The usage limit bars mark how much of each window's time has passed with a white line: usage left of the line is ahead of an even pace.
@@ -835,6 +837,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.24.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.24.0
 [0.23.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.23.0
 [0.22.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.22.0
 [0.21.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.21.1
