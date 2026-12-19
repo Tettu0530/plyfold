@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- Deleting a session on Windows no longer fails with "Permission denied" while its agent's processes are still exiting; removing the worktree is retried for a few seconds.
 - Opening the files one turn changed no longer shows "The session doesn't exist".
 
 ## [0.23.0] - 2026-12-18
