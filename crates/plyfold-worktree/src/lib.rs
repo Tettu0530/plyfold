@@ -204,7 +204,7 @@ impl Worktrees {
             return Ok(());
         }
         if wt.path.exists() {
-            git(&wt.repo, &["worktree", "remove", "--force", &wt.path.display().to_string()])?;
+            self.remove_folder(wt)?;
         } else {
             // The folder is already gone: drop git's record of it
             let _ = git(&wt.repo, &["worktree", "prune"]);
@@ -214,6 +214,61 @@ impl Worktrees {
             git(&wt.repo, &["branch", "-D", &wt.branch])?;
         }
         Ok(())
+    }
+}
+
+impl Worktrees {
+    /// `git worktree remove`, waiting out a folder that is still in use. On Windows a folder cannot be deleted while a
+    /// process has it open or as its working directory, and an agent's process tree (MCP servers, a shell) can take a
+    /// moment to exit after the session is closed, so the removal fails with "Permission denied" partway through. It is
+    /// tried again for a few seconds, finishing a half-removed folder by hand; elsewhere it is tried once
+    fn remove_folder(&self, wt: &Worktree) -> Result<(), WorktreeError> {
+        let path = wt.path.display().to_string();
+        let attempts = if cfg!(windows) { REMOVE_ATTEMPTS } else { 1 };
+        let mut last = None;
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                std::thread::sleep(REMOVE_RETRY_DELAY);
+                if !wt.path.exists() {
+                    let _ = git(&wt.repo, &["worktree", "prune"]);
+                    return Ok(());
+                }
+            }
+            match git(&wt.repo, &["worktree", "remove", "--force", &path]) {
+                Ok(_) => return Ok(()),
+                Err(e) if attempts > 1 && folder_in_use(&e) => {
+                    // git may have deleted part of it (and its .git file with it), so the next round may need to finish
+                    // by hand; only ever a folder under Plyfold's own worktree root
+                    if wt.path != wt.repo && wt.path.starts_with(&self.root) {
+                        let _ = std::fs::remove_dir_all(&wt.path);
+                    }
+                    last = Some(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if !wt.path.exists() {
+            let _ = git(&wt.repo, &["worktree", "prune"]);
+            return Ok(());
+        }
+        Err(last.unwrap_or(WorktreeError::Op(path)))
+    }
+}
+
+const REMOVE_ATTEMPTS: u32 = 20;
+const REMOVE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The removal failed because something still has a file or the folder open (Windows)
+fn folder_in_use(e: &WorktreeError) -> bool {
+    match e {
+        WorktreeError::Git { stderr, .. } => {
+            let s = stderr.to_ascii_lowercase();
+            s.contains("permission denied")
+                || s.contains("access is denied")
+                || s.contains("being used by another process")
+                || s.contains("directory not empty")
+        }
+        _ => false,
     }
 }
 
