@@ -166,6 +166,8 @@ export interface ToolCall {
   /** When it first arrived and when it finished (became completed / failed), in ms */
   startedAt: number | null;
   endedAt: number | null;
+  /** A message to another session (plyfold-mailbox send_message): the recipient it named (null: the grant's) and the text */
+  mail?: { to: string | null; text: string };
 }
 
 export interface PendingPermission {
@@ -823,6 +825,7 @@ function mergeTool(prev: ToolCall | null, update: AcpUpdate, now: number | null)
     next.command = commandOf(input) ?? next.command;
     next.path = str(input.file_path) ?? str(input.path) ?? str(input.filePath) ?? next.path;
     next.note = str(input.description) ?? next.note;
+    if (typeof input.text === "string" && ("grant" in input || "session" in input)) next.mail = { to: str(input.session) ?? null, text: input.text };
   }
   const locs = Array.isArray(update.locations) ? (update.locations as { path?: unknown }[]) : [];
   if (locs.length && str(locs[0]?.path)) next.path = locs[0].path as string;

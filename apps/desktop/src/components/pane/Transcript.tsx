@@ -43,6 +43,7 @@ import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
 import { DelegateCall, isDelegateCall } from "./DelegatedSession";
 import { WorkflowCall, WorkflowDone, isWorkflowCall, isWorkflowSender } from "./WorkflowCard";
+import { MailCall, isMailCall } from "./MailCall";
 import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
@@ -630,6 +631,8 @@ export type ToolGroup = {
   delegate?: boolean;
   /** A single run_workflow call, shown as the workflow's card */
   workflow?: boolean;
+  /** A single send_message call, shown as the message's card */
+  mail?: boolean;
 };
 type NonToolBlock = Exclude<TranscriptItem, ToolCall> & { itemIndex: number };
 const blockCache = new WeakMap<TranscriptItem, NonToolBlock>();
@@ -645,6 +648,9 @@ export function groupTools(items: TranscriptItem[]): ((TranscriptItem & { itemIn
     } else if (item.kind === "tool" && isWorkflowCall(item)) {
       group = undefined;
       grouped.push({ kind: "tools", itemIndex, tools: [{ tool: item, itemIndex }], tasks: [], workflow: true });
+    } else if (item.kind === "tool" && isMailCall(item)) {
+      group = undefined;
+      grouped.push({ kind: "tools", itemIndex, tools: [{ tool: item, itemIndex }], tasks: [], mail: true });
     } else if (item.kind === "tool") {
       if (!group) {
         group = { kind: "tools", itemIndex, tools: [], tasks: [] };
@@ -1063,6 +1069,7 @@ const Segment = memo(
               case "tools":
                 if (b.delegate) return <DelegateCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;
                 if (b.workflow) return <WorkflowCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;
+                if (b.mail) return <MailCall key={b.itemIndex} tool={b.tools[0].tool} sessionId={sessionId} />;
                 return (
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     <ToolCalls
