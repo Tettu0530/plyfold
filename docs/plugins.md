@@ -1,7 +1,7 @@
 # Local plugins
 
 Status: commands, providers and packages since 0.21; transforms and reports since 0.21.1; hooks (schema 3) and integrations (schema 4) since 0.22; permission,
-pull request and branch status hooks (schema 5) unreleased.
+pull request and branch status hooks and sources (schema 5) unreleased.
 
 ## Goals
 
@@ -247,6 +247,34 @@ Each call needs a permission; a call the plugin has not declared throws, and nev
 [examples/plugins/lint-after-turn](../examples/plugins/lint-after-turn) runs the repository's lint check after a turn
 that changed files and sends any problems to the agent.
 
+### Sources (schema 5)
+
+A source lists items from a service, such as a tracker's open issues. The new session draft shows **From an issue**
+when a loaded plugin declares one; picking an item fills the prompt with its title, text and link, which the person
+can edit before starting a session or a comparison.
+
+```json
+{
+  "schema": 5,
+  "id": "github-issues",
+  "name": "GitHub issues",
+  "permissions": ["network:api.github.com"],
+  "secrets": [{ "name": "repo", "label": "Repository (owner/name)" }, { "name": "token", "label": "Token" }],
+  "sources": [{ "id": "issues", "name": "GitHub issues", "script": "issues.js" }]
+}
+```
+
+- `id`: lowercase letters, digits and hyphens; `name`: 1 to 80 characters, shown in the draft; at most 8 sources.
+- `script` declares `function handle(event)` and is called with `{ on: "source", source, query }`, where `query` is
+  what the person typed (up to 200 characters, empty at first).
+- It returns `[{ id, title, url, body }]`: `id` and `title` are required (a number is read as text), `url` must
+  start with `https://`, and `body` is cut at 16 KB. At most 100 items are read.
+- A source runs in the same sandbox as a hook, for at most 30 seconds. It is about no session, so it may only call
+  `plyfold.fetch` to its declared hosts, with its secrets; any other call throws.
+- Settings → Plugins and the install dialog list a plugin's sources with what it can reach.
+
+[examples/plugins/github-issues](../examples/plugins/github-issues) lists a repository's open issues.
+
 ### Integrations (schema 4)
 
 A hook can reach a service on the network, one declared host at a time, with keys Plyfold keeps for it:
@@ -368,8 +396,8 @@ earlier ones working and is gated by the manifest `schema`.
    `session:prompt`, `notify`. See Hooks.
 4. **Integrations (schema 4 and 5).** Network access per host (`network:api.linear.app`) and keys Plyfold keeps;
    see Integrations. Schema 5 hooks post permission waits (`permission_request`), fill a pull request
-   (`pr_create`) and show a branch's CI status (`branch_status`). Still to come: start a session or a comparison
-   from an issue.
+   (`pr_create`) and show a branch's CI status (`branch_status`). Sources list a tracker's issues to start a
+   session or a comparison from.
 5. **Views.** A side panel tab, a small status on a tab, annotations on diff lines (coverage, lint) and actions on a
    changed file. A plugin returns tables, cards and badges as data and Plyfold draws them with its own tokens.
    Free-form HTML, if ever needed, runs in an isolated frame that talks to Plyfold only through messages.

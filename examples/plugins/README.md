@@ -9,6 +9,8 @@ Copy a folder into Plyfold's plugin folder (Settings → Plugins → Open folder
   the agent (a hook).
 - `slack-on-turn-end`: posts to a Slack channel when a turn ends (a hook that reaches `hooks.slack.com` with a
   webhook URL kept as a secret).
+- `github-issues`: lists a repository's open issues in the new session draft (From an issue), to start a session
+  or a comparison from one (a source that reaches `api.github.com`).
 
 Official plugins, such as the OpenKodo provider, are released as packages from
 [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins).

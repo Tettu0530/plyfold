@@ -9,6 +9,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Plugin hooks (schema 5) for three more moments: `permission_request` runs when an agent asks to use a tool, so a plugin can post the wait to a chat; `pr_create` can set the title and body of a pull request Plyfold opens; `branch_status` adds a row per plugin to the Git pane with a state, a label and a link, for example the branch's CI. See `docs/plugins.md`.
+- Plugin sources (schema 5): a plugin can list items from a service, such as a tracker's open issues. The new session draft shows From an issue, and picking one fills the prompt with its title, text and link, to start a session or a comparison from it. An example lists a GitHub repository's open issues.
 - The usage limit bars mark how much of each window's time has passed with a white line: usage left of the line is ahead of an even pace.
 
 ### Changed
@@ -20,6 +21,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- Settings → Plugins and the install dialog now list the schema 5 hook events, so a plugin that only uses them still shows what it can do.
 - Scrolling up while an answer streams is no longer pulled back to the end: any move up by the reader stops following at once, and reaching the end again starts it. Content above changing height no longer stops following by itself.
 - Scrolling up through a long conversation while it streams no longer jumps far back; the turn at the top of the view is found even when the view starts between two turns.
 - What a turn changed (files, lines added and removed) waits for the pointer on the answer like the time and the numbers, instead of always showing.

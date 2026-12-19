@@ -1727,6 +1727,18 @@ async fn branch_status(state: State<'_, AppState>, id: String, fresh: bool) -> C
     Ok(state.engine.branch_status(&id, fresh).await)
 }
 
+/// Ask a plugin's source for its items, to start a session from one (schema 5)
+#[tauri::command]
+async fn source_items(
+    state: State<'_, AppState>,
+    dir: String,
+    repo: Option<String>,
+    source: String,
+    query: String,
+) -> CmdResult<Vec<plyfold_core::plugins::SourceItem>> {
+    state.engine.source_items(&dir, repo.as_deref(), &source, &query).await.map_err(err)
+}
+
 /// Open a link from the conversation in the default browser (opening it in the WebView would navigate the app away).
 /// Only http / https / mailto are allowed
 #[tauri::command]
@@ -2206,6 +2218,7 @@ pub fn run() {
             discard_session_changes,
             create_pr,
             branch_status,
+            source_items,
             git_info,
             git_history,
             git_checkout,

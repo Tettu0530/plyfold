@@ -148,6 +148,22 @@ export interface PluginInfo {
   hooks_enabled: boolean;
   /** Values its hooks send to the hosts they may reach (schema 4), kept in the keychain */
   secrets?: PluginSecret[];
+  /** Lists it reads to start a session from, such as a tracker's issues (schema 5) */
+  sources?: PluginSource[];
+}
+
+export interface PluginSource {
+  id: string;
+  name: string;
+  script: string;
+}
+
+/** One item a plugin's source returned */
+export interface SourceItem {
+  id: string;
+  title: string;
+  url: string | null;
+  body: string;
 }
 
 export interface PluginSecret {
@@ -158,7 +174,7 @@ export interface PluginSecret {
 
 /** `network:<host>` (schema 4) reaches one host over HTTPS */
 export type PluginPermission = "git:read" | "checks:run" | "session:prompt" | "notify" | `network:${string}`;
-export type HookEvent = "turn_end" | "before_merge" | "session_created" | "compare_end";
+export type HookEvent = "turn_end" | "before_merge" | "session_created" | "compare_end" | "permission_request" | "pr_create" | "branch_status";
 
 /** A handler a plugin runs when something happens (schema 3) */
 export interface PluginHook {

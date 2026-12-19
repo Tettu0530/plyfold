@@ -1,0 +1,13 @@
+{
+  "schema": 5,
+  "id": "github-issues",
+  "name": "GitHub issues",
+  "version": "0.1.0",
+  "description": "Start a session or a comparison from an open issue in a GitHub repository",
+  "permissions": ["network:api.github.com"],
+  "secrets": [
+    { "name": "repo", "label": "Repository (owner/name)" },
+    { "name": "token", "label": "Token with read access to issues", "url": "https://github.com/settings/personal-access-tokens" }
+  ],
+  "sources": [{ "id": "issues", "name": "GitHub issues", "script": "issues.js" }]
+}

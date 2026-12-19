@@ -76,6 +76,32 @@ pub struct HookRun {
 }
 
 impl Engine {
+    /// Ask a plugin's source for its items (the new session draft lists them). `repo` is the repository a repository
+    /// plugin belongs to; `query` is what the person typed, passed as is
+    pub async fn source_items(&self, dir: &str, repo: Option<&str>, source: &str, query: &str) -> Result<Vec<plugins::SourceItem>, CoreError> {
+        let repos: Vec<String> = repo.map(str::to_string).into_iter().collect();
+        let plugin = self
+            .list_plugins(&repos)
+            .into_iter()
+            .find(|p| p.dir == dir && p.state == plugins::PluginState::Loaded)
+            .ok_or_else(|| CoreError::Plugin("the plugin is not loaded".into()))?;
+        let spec = plugin.sources.iter().find(|s| s.id == source).ok_or_else(|| CoreError::Plugin(format!("the plugin has no source \"{source}\"")))?;
+        let code = plugins::hook_source(Path::new(&plugin.dir), &spec.script).map_err(CoreError::Plugin)?;
+        let host = Arc::new(SourceHost { engine: self.clone(), net: Arc::new(Net::of(&plugin)), handle: tokio::runtime::Handle::current() });
+        // Only its network permissions: a source reaches no session, so git, checks, prompts and notices throw
+        let permissions: Vec<String> = plugin.permissions.iter().filter(|p| plyfold_workflow::network_host(p).is_some()).cloned().collect();
+        let event = json!({ "on": "source", "source": source, "query": query.chars().take(200).collect::<String>() });
+        let limits = plyfold_workflow::HookLimits { run_time: SOURCE_TIME, ..Default::default() };
+        let out = tokio::task::spawn_blocking(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().map_err(|e| e.to_string())?;
+            rt.block_on(plyfold_workflow::run_hook(&code, event, &permissions, host, limits))
+        })
+        .await
+        .map_err(|e| CoreError::Plugin(e.to_string()))?
+        .map_err(CoreError::Plugin)?;
+        plugins::source_items(&out).map_err(CoreError::Plugin)
+    }
+
     /// Turn a plugin's hooks on or off (Settings → Plugins)
     pub fn set_plugin_hooks(&self, dir: &str, enabled: bool) -> Result<(), CoreError> {
         let path = self.plugin_approvals_path();
@@ -405,6 +431,28 @@ impl Net {
     }
 }
 
+/// Answers a source's calls: only the network, since a source is about no session
+struct SourceHost {
+    engine: Engine,
+    net: Arc<Net>,
+    handle: tokio::runtime::Handle,
+}
+
+impl plyfold_workflow::HookHost for SourceHost {
+    fn call(&self, method: String, args: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
+        let (engine, net) = (self.engine.clone(), self.net.clone());
+        Box::pin(AbortOnDrop(self.handle.spawn(async move {
+            match method.as_str() {
+                "fetch" => net_fetch(&engine, &net, args).await,
+                other => Err(format!("a source has no session to use {other} on")),
+            }
+        })))
+    }
+}
+
+/// How long a source may take to answer
+const SOURCE_TIME: Duration = Duration::from_secs(30);
+
 /// Answers one hook's calls for the session its event is about
 struct Host {
     engine: Engine,
@@ -426,31 +474,7 @@ impl plyfold_workflow::HookHost for Host {
 
 async fn answer(engine: Engine, id: String, plugin: String, net: Arc<Net>, method: String, args: Value) -> Result<Value, String> {
     match method.as_str() {
-        "fetch" => {
-            use std::sync::atomic::Ordering;
-            if net.made.fetch_add(1, Ordering::SeqCst) >= plugins::MAX_FETCHES {
-                return Err(format!("a hook may make at most {} requests", plugins::MAX_FETCHES));
-            }
-            let req: plugins::FetchRequest = serde_json::from_value(args).map_err(|e| format!("Invalid request: {e}"))?;
-            // Only the secrets the plugin declares, read when a request needs one
-            let wanted = [req.url.as_str(), req.body.as_deref().unwrap_or_default()]
-                .into_iter()
-                .chain(req.headers.values().filter_map(Value::as_str))
-                .any(|t| t.contains("{{secret:"));
-            let mut secrets = std::collections::HashMap::new();
-            if wanted {
-                for name in &net.secrets {
-                    let account = plugins::secret_account(&net.dir, name);
-                    let store = engine.inner.secrets.clone();
-                    if let Ok(Ok(v)) = tokio::task::spawn_blocking(move || store.get(&account)).await
-                        && !v.is_empty()
-                    {
-                        secrets.insert(name.clone(), v);
-                    }
-                }
-            }
-            plugins::hook_fetch(req, &net.hosts, &secrets).await
-        }
+        "fetch" => net_fetch(&engine, &net, args).await,
         "git.changedFiles" => {
             let diff = blocking(&engine, move |e| e.diff(&id)).await?;
             Ok(Value::Array(
@@ -500,6 +524,33 @@ async fn answer(engine: Engine, id: String, plugin: String, net: Arc<Net>, metho
         }
         other => Err(format!("plyfold has no call {other}")),
     }
+}
+
+/// A request a hook or a source makes: only to its plugin's hosts, with only the secrets it declares
+async fn net_fetch(engine: &Engine, net: &Net, args: Value) -> Result<Value, String> {
+    use std::sync::atomic::Ordering;
+    if net.made.fetch_add(1, Ordering::SeqCst) >= plugins::MAX_FETCHES {
+        return Err(format!("a hook may make at most {} requests", plugins::MAX_FETCHES));
+    }
+    let req: plugins::FetchRequest = serde_json::from_value(args).map_err(|e| format!("Invalid request: {e}"))?;
+    // Only the secrets the plugin declares, read when a request needs one
+    let wanted = [req.url.as_str(), req.body.as_deref().unwrap_or_default()]
+        .into_iter()
+        .chain(req.headers.values().filter_map(Value::as_str))
+        .any(|t| t.contains("{{secret:"));
+    let mut secrets = std::collections::HashMap::new();
+    if wanted {
+        for name in &net.secrets {
+            let account = plugins::secret_account(&net.dir, name);
+            let store = engine.inner.secrets.clone();
+            if let Ok(Ok(v)) = tokio::task::spawn_blocking(move || store.get(&account)).await
+                && !v.is_empty()
+            {
+                secrets.insert(name.clone(), v);
+            }
+        }
+    }
+    plugins::hook_fetch(req, &net.hosts, &secrets).await
 }
 
 async fn blocking<T: Send + 'static>(engine: &Engine, f: impl FnOnce(&Engine) -> Result<T, CoreError> + Send + 'static) -> Result<T, String> {
