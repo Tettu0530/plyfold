@@ -500,6 +500,7 @@ export function Composer({
   commands,
   noPickers = false,
   noMode = false,
+  noAttachments = false,
   approvalMode,
   approvalHint,
   onApprovalMode,
@@ -531,6 +532,8 @@ export function Composer({
   noPickers?: boolean;
   /** Hide only the mode picker and ⇧⇥ */
   noMode?: boolean;
+  /** Takes no files: no attach menu, drop, pasted images or @ files (the side chat) */
+  noAttachments?: boolean;
   /** Auto vs Ask approval mode toggle */
   approvalMode?: ApprovalMode;
   approvalHint?: string;
@@ -558,6 +561,7 @@ export function Composer({
   // A chip added with @ and its "@path" in the text are kept together: removing either removes the other
   const att = useAttachments({
     scope,
+    disabled: noAttachments,
     onMentionRemoved: (path) =>
       setText((cur) => {
         const lead = recipients.length ? (recipientMentions(cur, recipients)?.leadEnd ?? 0) : 0;
@@ -569,7 +573,7 @@ export function Composer({
   const textRef = useAutoGrow(text);
   const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
   const mention = useMention({
-    root,
+    root: noAttachments ? null : root,
     text: shellMode || sendingToSession ? "" : text,
     setText: updateText,
     textRef,

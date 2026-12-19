@@ -1,7 +1,7 @@
 import { RotateCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { useT } from "@/i18n";
+import { currentLang, useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import type { QuotaReport, QuotaWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -101,15 +101,25 @@ export function QuotaWindows({ report }: { report: QuotaReport | null }) {
   );
 }
 
+/** When the limits shown were read, in 24-hour time */
+export function QuotaUpdatedAt({ at }: { at: number | null }) {
+  const t = useT();
+  if (at == null) return null;
+  const time = new Intl.DateTimeFormat(currentLang(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+  return <span className="text-xs text-muted-foreground tabular">{t("quota.updatedAt", { time })}</span>;
+}
+
 /** The plan's limit windows for a profile, read from its CLI each time the screen opens */
 export function QuotaSection({ profile }: { profile: string }) {
   const t = useT();
   const [report, setReport] = useState<QuotaReport | null>(null);
   const [loading, setLoading] = useState(true);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const load = useCallback(() => {
     setLoading(true);
     void fetchQuota(profile).then((next) => {
       setReport(next);
+      setUpdatedAt(Date.now());
       setLoading(false);
     });
   }, [profile]);
@@ -125,6 +135,7 @@ export function QuotaSection({ profile }: { profile: string }) {
         </h3>
         {report?.plan && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{report.plan}</span>}
         <span className="grow" />
+        <QuotaUpdatedAt at={updatedAt} />
         <button
           type="button"
           aria-label={t("quota.refresh")}
