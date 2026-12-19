@@ -6,7 +6,7 @@
 // - HTML stays plain text. A bare <br> inside a table cell becomes a Markdown line break.
 // - Math ($…$, $$…$$, \(…\), \[…\]) is typeset with KaTeX
 import { AppWindow } from "lucide-react";
-import { createContext, memo, useContext, useId, useState } from "react";
+import { createContext, memo, useContext, useId, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -25,7 +25,7 @@ import { CopyButton } from "./MessageActions";
 import { imageSource } from "@/lib/imageSrc";
 import { PreviewGroup, useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
-import { FadingText, markStreamingText, useStreamingFade, type FadeNode } from "./StreamingText";
+import { FadingText, markStreamingText, useNewLineFade, useStreamingFade, type FadeNode } from "./StreamingText";
 
 /** Open a link: local `file://` links open in a Plyfold file pane; web links open in the default browser */
 export function openLink(href: string | undefined, relativeBase?: string) {
@@ -501,9 +501,11 @@ export const Markdown = memo(function Markdown({
   const reduced = useReducedMotion();
   const animate = !reduced && !finding;
   const blocks = streaming && !finding ? splitStreamingBlocks(text) : null;
+  const body = useRef<HTMLDivElement>(null);
+  useNewLineFade(body, !!streaming && animate);
   return (
     <div lang={contentLang(text)} className="min-w-0 break-words select-text">
-      <div className={cn("flow-root", streaming && "md-streaming")}>
+      <div ref={body} className={cn("flow-root", streaming && "md-streaming")}>
         <ImageBase.Provider value={base}>
           <LinkBase.Provider value={openRelativeLinks ? base : undefined}>
             <PreviewGroup>
