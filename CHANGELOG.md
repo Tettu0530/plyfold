@@ -4,11 +4,19 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Plugin hooks (schema 5) for three more moments: `permission_request` runs when an agent asks to use a tool, so a plugin can post the wait to a chat; `pr_create` can set the title and body of a pull request Plyfold opens; `branch_status` adds a row per plugin to the Git pane with a state, a label and a link, for example the branch's CI. See `docs/plugins.md`.
+- Plugin sources (schema 5): a plugin can list items from a service, such as a tracker's open issues. The new session draft shows From an issue, and picking one fills the prompt with its title, text and link, to start a session or a comparison from it. An example lists a GitHub repository's open issues.
+
+### Fixed
+
+- Settings → Plugins and the install dialog now list the schema 5 hook events, so a plugin that only uses them still shows what it can do.
+
 ## [0.24.0] - 2026-12-19
 
 ### Added
 
-- Plugin hooks (schema 5) for three more moments: `permission_request` runs when an agent asks to use a tool, so a plugin can post the wait to a chat; `pr_create` can set the title and body of a pull request Plyfold opens; `branch_status` adds a row per plugin to the Git pane with a state, a label and a link, for example the branch's CI. See `docs/plugins.md`.
 - The usage limit bars mark how much of each window's time has passed with a white line: usage left of the line is ahead of an even pace.
 
 ### Changed

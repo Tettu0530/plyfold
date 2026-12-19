@@ -16,6 +16,7 @@ import { MentionMenu, removeMention, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { RepoPicker } from "./RepoPicker";
+import { SourcePicker } from "./SourcePicker";
 import { withChoices } from "@/state/infoCache";
 import type { Category, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { api } from "@/lib/api";
@@ -423,6 +424,16 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                       <span className="text-muted-foreground">{draft.worktree || activePicks ? t("draft.worktree") : t("draft.inPlace")}</span>
                     </button>
                   </PopoverTrigger>
+                )}
+                {(startKind === "coding" || startKind === "parallel") && (
+                  <SourcePicker
+                    repo={draft.repo}
+                    disabled={draft.busy}
+                    onPick={(value) => {
+                      updateText(text.trim() ? `${text.trimEnd()}\n\n${value}` : value);
+                      textRef.current?.focus({ preventScroll: true });
+                    }}
+                  />
                 )}
                 {startKind === "conversation" && <span className="px-1.5 text-xs text-muted-foreground">{t("draft.chat")}</span>}
                 {continueMode && canList(current?.agent) && draft.profile && (
