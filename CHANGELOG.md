@@ -6,6 +6,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- What a turn changed (files, lines added and removed) waits for the pointer on the answer like the time and the numbers, instead of always showing.
+
+### Fixed
+
 - Deleting a session on Windows no longer fails with "Permission denied" while its agent's processes are still exiting; removing the worktree is retried for a few seconds.
 
 ## [0.23.0] - 2026-12-18
