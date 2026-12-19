@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-20
+
 ### Added
 
 - Plugin hooks (schema 5) for three more moments: `permission_request` runs when an agent asks to use a tool, so a plugin can post the wait to a chat; `pr_create` can set the title and body of a pull request Plyfold opens; `branch_status` adds a row per plugin to the Git pane with a state, a label and a link, for example the branch's CI. See `docs/plugins.md`.
@@ -849,6 +851,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.25.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.25.0
 [0.24.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.24.0
 [0.23.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.23.0
 [0.22.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.22.0
