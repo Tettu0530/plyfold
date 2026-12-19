@@ -4304,11 +4304,20 @@ impl Engine {
         Ok(target)
     }
 
-    /// Push the branch and open a PR. Returns its URL
+    /// Push the branch and open a PR, titled after the session. Returns its URL
     pub fn create_pr(&self, id: &str) -> Result<String, CoreError> {
+        self.create_pr_with(id, None, None)
+    }
+
+    /// Push the branch and open a PR with the given title and body (the session's title and a default body when
+    /// absent). Returns its URL
+    pub fn create_pr_with(&self, id: &str, title: Option<String>, body: Option<String>) -> Result<String, CoreError> {
         let wt = self.idle_worktree(id)?;
-        let title = self.inner.store.get_session(id)?.title;
-        let url = plyfold_worktree::ops::create_pr(&wt, &title)?;
+        let title = match title {
+            Some(t) => t,
+            None => self.inner.store.get_session(id)?.title,
+        };
+        let url = plyfold_worktree::ops::create_pr(&wt, &title, body.as_deref())?;
         self.inner.notice_at(
             NoticeLevel::PullRequest,
             id,
@@ -5307,6 +5316,10 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     }
                     Ok(event) => {
                         inner.set_status(id, SessionStatus::AwaitingPermission);
+                        if let EngineEvent::PermissionRequested { title, tool_call, subagent_id, .. } = &event {
+                            let tool = serde_json::json!({ "title": title, "kind": tool_call["kind"], "subagent": subagent_id.is_some() });
+                            Engine { inner: inner.clone() }.spawn_hooks(id, plugins::HookEvent::PermissionRequest, serde_json::json!({ "tool": tool }));
+                        }
                         inner.emit(event);
                     }
                 }

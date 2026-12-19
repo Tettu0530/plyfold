@@ -878,3 +878,11 @@ export interface QuotaReport {
   plan: string | null;
   windows: QuotaWindow[];
 }
+
+/** What a plugin's branch_status hook says about a session's branch */
+export interface BranchStatus {
+  plugin: string;
+  state: "pass" | "fail" | "pending" | "neutral" | "error";
+  label: string | null;
+  url: string | null;
+}

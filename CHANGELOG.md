@@ -8,6 +8,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Plugin hooks (schema 5) for three more moments: `permission_request` runs when an agent asks to use a tool, so a plugin can post the wait to a chat; `pr_create` can set the title and body of a pull request Plyfold opens; `branch_status` adds a row per plugin to the Git pane with a state, a label and a link, for example the branch's CI. See `docs/plugins.md`.
 - The usage limit bars mark how much of each window's time has passed with a white line: usage left of the line is ahead of an even pace.
 
 ### Changed

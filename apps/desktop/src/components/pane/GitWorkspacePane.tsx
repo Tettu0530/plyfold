@@ -1,7 +1,11 @@
 import {
   ArrowDown,
   ArrowUp,
+  CircleAlert,
   CircleCheck,
+  CircleDashed,
+  CircleX,
+  Clock,
   Diff,
   Ellipsis,
   ExternalLink,
@@ -18,9 +22,9 @@ import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
-import { useT } from "@/i18n";
+import { type MessageKey, useT } from "@/i18n";
 import { api } from "@/lib/api";
-import type { FileStat, GitInfo, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
+import type { BranchStatus, FileStat, GitInfo, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { gitSessionOf, useIsGitFolder, useStore } from "@/state/store";
 import { Spinner } from "../icons";
@@ -207,6 +211,26 @@ function CheckoutOverview({
     };
   }, [active, original, hasRemote, branch, r.id, diffVersion, busy]);
 
+  // What plugins say about the branch (CI elsewhere, a tracker). Plyfold reuses their answers for a minute
+  const [branchStatus, setBranchStatus] = useState<BranchStatus[]>([]);
+  useEffect(() => {
+    if (!active || original || !branch) return;
+    let request = 0;
+    const read = () => {
+      const current = ++request;
+      void api.branchStatus(r.id).then(
+        (rows) => current === request && setBranchStatus(rows),
+        () => current === request && setBranchStatus([]),
+      );
+    };
+    read();
+    window.addEventListener("focus", read);
+    return () => {
+      request++;
+      window.removeEventListener("focus", read);
+    };
+  }, [active, original, branch, r.id, diffVersion, busy]);
+
   if (error || !info) {
     return (
       <div className="flex flex-wrap items-center gap-2 px-4 py-4 text-xs text-muted-foreground" role="status">
@@ -361,6 +385,15 @@ function CheckoutOverview({
               <dd className="min-w-0">{pr ? <PrRow pr={pr} title={r.title} /> : t(prKnown ? "pane.gitNoPr" : "pane.gitLoading")}</dd>
             </div>
           )}
+          {!original &&
+            branchStatus.map((row) => (
+              <div key={row.plugin} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <dt className="text-muted-foreground">{row.plugin}</dt>
+                <dd className="min-w-0">
+                  <BranchStatusRow row={row} />
+                </dd>
+              </div>
+            ))}
         </dl>
 
         {original ? (
@@ -538,6 +571,38 @@ function UpstreamStatus({ info }: { info: GitInfo }) {
           {info.behind}
         </span>
       )}
+    </span>
+  );
+}
+
+const BRANCH_STATE: Record<BranchStatus["state"], { Icon: LucideIcon; className: string; key: MessageKey }> = {
+  pass: { Icon: CircleCheck, className: "text-working", key: "pane.gitBranchPass" },
+  fail: { Icon: CircleX, className: "text-error", key: "pane.gitBranchFail" },
+  pending: { Icon: Clock, className: "text-permission", key: "pane.gitBranchPending" },
+  neutral: { Icon: CircleDashed, className: "text-muted-foreground", key: "pane.gitBranchNeutral" },
+  error: { Icon: CircleAlert, className: "text-error", key: "pane.gitBranchError" },
+};
+
+/** One plugin's word on the branch: its state, its label, and a link to the details when it gave one */
+function BranchStatusRow({ row }: { row: BranchStatus }) {
+  const t = useT();
+  const { Icon, className, key } = BRANCH_STATE[row.state];
+  const text = row.label ?? t(key);
+  const body = (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <Icon className={cn("size-3.5 shrink-0", className)} aria-hidden />
+      <span className="sr-only">{t(key)}</span>
+      <span className="min-w-0 truncate text-sm">{text}</span>
+      {row.url && <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
+    </span>
+  );
+  return row.url ? (
+    <button type="button" onClick={() => void api.openUrl(row.url!)} title={text} className="flex min-w-0 rounded-md px-2 py-1 text-left hover:bg-accent">
+      {body}
+    </button>
+  ) : (
+    <span title={text} className="flex min-w-0 px-2 py-1">
+      {body}
     </span>
   );
 }

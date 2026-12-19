@@ -230,7 +230,7 @@ fn has(cmd: &str) -> bool {
 }
 
 /// Pushes the branch to origin and opens a GitHub PR (via gh). Returns the PR URL
-pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
+pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<String, WorktreeError> {
     let st = status(wt)?;
     if !st.on_session_branch {
         return Err(session_branch_error());
@@ -284,7 +284,7 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
         )));
     }
     git(&wt.path, &["push", "-q", "-u", "origin", &wt.branch])?;
-    let body = plyfold_i18n::tr!(
+    let default_body = plyfold_i18n::tr!(
         "Plyfold のセッションで作った変更です。",
         "Changes made in a Plyfold session.",
         "在 Plyfold 会话中做出的更改。",
@@ -294,7 +294,8 @@ pub fn create_pr(wt: &Worktree, title: &str) -> Result<String, WorktreeError> {
         "Plyfold 세션에서 이루어진 변경 사항들.",
         "Изменения, сделанные в сессии Plyfold."
     );
-    let mut args = vec!["pr", "create", "--head", &wt.branch, "--title", title, "--body", &body];
+    let body = body.unwrap_or(&default_body);
+    let mut args = vec!["pr", "create", "--head", &wt.branch, "--title", title, "--body", body];
     if let Some(t) = st.target.as_deref() {
         args.extend(["--base", t]);
     }
@@ -465,7 +466,7 @@ mod tests {
         assert!(crate::diff(&wt).unwrap().files.is_empty());
         assert_eq!(status(&wt).unwrap().commits, 0);
         assert!(merge(&wt).is_err());
-        assert!(create_pr(&wt, "test").is_err());
+        assert!(create_pr(&wt, "test", None).is_err());
         assert!(discard(&wt).is_err());
         std::fs::write(wt.path.join("a.txt"), "uncommitted\n").unwrap();
         assert_eq!(crate::diff(&wt).unwrap().files.len(), 1);
