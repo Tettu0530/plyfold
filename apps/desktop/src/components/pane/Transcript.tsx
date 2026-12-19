@@ -703,6 +703,11 @@ interface LazyApi {
   height(key: number): number;
 }
 const LazyContext = createContext<LazyApi | null>(null);
+/** Whether the view follows new output, and the way it catches up with the end */
+interface Stick {
+  pinned(): boolean;
+  follow(): void;
+}
 /** Opens what a turn changed (absent where the conversation has no folder to read it from) */
 const TurnChangesContext = createContext<((changes: TurnChanges) => void) | null>(null);
 /** How far outside the view (in px, each way) turns are kept rendered: about two screens */
@@ -712,7 +717,7 @@ const DEFAULT_HEIGHT = 400;
 const NEAR_END = 48;
 const CAN_LAZY = typeof IntersectionObserver !== "undefined" && typeof ResizeObserver !== "undefined";
 
-function useLazyApi(root: HTMLElement | null): LazyApi | null {
+function useLazyApi(root: HTMLElement | null, stick: Stick): LazyApi | null {
   const entry = useMemo(() => {
     if (!root || !CAN_LAZY) return null;
     const callbacks = new Map<Element, (near: boolean) => void>();
@@ -735,12 +740,25 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
     // shrinks below the view, and the two would be counted twice.) At the very end the view stays at the end instead
     let anchor: HTMLElement | null = null;
     let offset = 0;
-    let markedScrollTop = root.scrollTop;
-    let pinned = root.scrollHeight - root.clientHeight - root.scrollTop < NEAR_END;
     let markFrame = 0;
     const turnAt = (box: DOMRect, y: number) => {
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + y)?.closest<HTMLElement>("[data-key]");
       return hit && callbacks.has(hit) ? hit : null;
+    };
+    // When the top of the view is a gap between turns (or something laid over them), the turn under the line is found
+    // by its box. Keeping an old anchor instead would hold a turn far above the view in place, and every height that
+    // changes between it and the view would move what is being read
+    const turnUnder = (line: number) => {
+      let best: HTMLElement | null = null;
+      let bestTop = -Infinity;
+      for (const el of callbacks.keys() as IterableIterator<HTMLElement>) {
+        const r = el.getBoundingClientRect();
+        if (r.top <= line && r.top > bestTop) {
+          best = el;
+          bestTop = r.top;
+        }
+      }
+      return best;
     };
     const mark = () => {
       if (markFrame) {
@@ -748,11 +766,9 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
         markFrame = 0;
       }
       const box = root.getBoundingClientRect();
-      markedScrollTop = root.scrollTop;
-      pinned = root.scrollHeight - root.clientHeight - root.scrollTop < NEAR_END;
       const line = box.top + 8;
       const r = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
-      if (!r || r.top > line || r.bottom <= line) anchor = turnAt(box, 8) ?? turnAt(box, 40) ?? turnAt(box, 90) ?? anchor;
+      if (!r || r.top > line || r.bottom <= line) anchor = turnAt(box, 8) ?? turnAt(box, 40) ?? turnAt(box, 90) ?? turnUnder(line);
       if (anchor?.isConnected) offset = anchor.getBoundingClientRect().top - box.top;
     };
     const scheduleMark = () => {
@@ -768,10 +784,6 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
         const h = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height;
         if (el.dataset.shown === "1") heights.set(Number(el.dataset.key), h);
       }
-      // A reader can move away between reveal frames, before the scroll event reaches this observer.
-      if (pinned && root.scrollTop < markedScrollTop - 1 && root.scrollHeight - root.clientHeight - root.scrollTop >= NEAR_END) {
-        mark();
-      }
       // Turns never seen yet stand in with the average of those that were: the length of the scrollbar settles quickly
       const avg = average();
       const pendingHeights: HTMLElement[] = [];
@@ -783,7 +795,7 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
         }
       }
       for (const el of pendingHeights) el.style.height = `${avg}px`;
-      if (pinned) root.scrollTop = root.scrollHeight;
+      if (stick.pinned()) stick.follow();
       else if (anchor?.isConnected) {
         const moved = anchor.getBoundingClientRect().top - root.getBoundingClientRect().top - offset;
         if (Math.abs(moved) > 0.5) root.scrollTop += moved;
@@ -817,6 +829,8 @@ function useLazyApi(root: HTMLElement | null): LazyApi | null {
       anchor = null;
     };
     return { api, mark, scheduleMark, dispose };
+    // `stick` reads refs and keeps its identity
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root]);
 
   useEffect(() => {
@@ -1200,24 +1214,70 @@ export function Transcript({
   const scroller = useRef<HTMLDivElement>(null);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useEffect(() => setRoot(scroller.current), []);
-  const lazy = useLazyApi(root);
+  // Follow new output only while the view is at the end. Any move up by the reader stops it at once (before the next
+  // output can pull the view back); reaching the end again starts it
+  const atBottom = useRef(true);
+  const lastTop = useRef(0);
+  const reduced = useReducedMotion();
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
+  const followFrame = useRef(0);
+  const stick = useRef<Stick>({
+    pinned: () => atBottom.current,
+    // Glides to the end a little each frame, so a new line slides in instead of the text jumping by a line. A long way
+    // (opening a session, a large block arriving) is covered at once
+    follow: () => {
+      const el = scroller.current;
+      if (!el || followFrame.current) return;
+      const step = () => {
+        followFrame.current = 0;
+        if (!atBottom.current) return;
+        const left = el.scrollHeight - el.clientHeight - el.scrollTop;
+        if (left <= 0.5) return;
+        el.scrollTop += reducedRef.current || left > el.clientHeight / 2 ? left : Math.max(1, Math.ceil(left * 0.25));
+        followFrame.current = requestAnimationFrame(step);
+      };
+      followFrame.current = requestAnimationFrame(step);
+    },
+  }).current;
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(followFrame.current);
+      followFrame.current = 0;
+    },
+    [],
+  );
+  const lazy = useLazyApi(root, stick);
   const openTurnChanges = useMemo(
     () => (sessionId ? (changes: TurnChanges) => useStore.getState().openTurnDiff(sessionId, changes.before, changes.after) : null),
     [sessionId],
   );
-  // Follow new output only while the view is at the bottom; reading further up is never interrupted
-  const atBottom = useRef(true);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   // Output arrived while scrolled up (shown as a dot on the button)
   const [unseen, setUnseen] = useState(false);
-  const reduced = useReducedMotion();
+  const leave = () => {
+    atBottom.current = false;
+    cancelAnimationFrame(followFrame.current);
+    followFrame.current = 0;
+    setAwayFromBottom(true);
+  };
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END;
-    atBottom.current = bottom;
-    setAwayFromBottom(!bottom);
-    if (bottom) setUnseen(false);
+    const left = el.scrollHeight - el.scrollTop - el.clientHeight;
+    // Following only ever moves down, so a move up is the reader's (a scrollbar drag or a touch)
+    if (left <= 2) atBottom.current = true;
+    else if (el.scrollTop < lastTop.current - 1) atBottom.current = false;
+    lastTop.current = el.scrollTop;
+    setAwayFromBottom(!atBottom.current && left >= NEAR_END);
+    if (atBottom.current) setUnseen(false);
+  };
+  // A wheel or key moving up is known before the scroll happens
+  const onWheel = (e: React.WheelEvent) => {
+    if (e.deltaY < 0) leave();
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) leave();
   };
   const find = useStore((s) => (sessionId && s.find?.sessionId === sessionId ? s.find : null));
   const permissionTool = useStore((s) =>
@@ -1248,9 +1308,8 @@ export function Transcript({
     const root = scroller.current;
     const item = root?.querySelector<HTMLElement>(`[data-find-item="${m.itemIndex}"]`);
     const hit = item?.querySelector<HTMLElement>(`[data-find-hit="${m.occurrence}"]`);
+    leave();
     (hit ?? item)?.scrollIntoView({ block: "center" });
-    atBottom.current = false;
-    setAwayFromBottom(true);
   }, [find?.token, hasCurrent]);
 
   // Follow new output (a new item, or the last one growing while it streams). Not while a find result is being shown
@@ -1260,9 +1319,9 @@ export function Transcript({
   const finding = !!find && find.query.trim().length >= MIN_QUERY;
   useEffect(() => {
     if (finding) return;
-    if (atBottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+    if (atBottom.current) stick.follow();
     else setUnseen(true);
-  }, [items.length, last, lastConversationItem, finding, busy, streaming, startup]);
+  }, [items.length, last, lastConversationItem, finding, busy, streaming, startup, stick]);
   useLayoutEffect(() => {
     if (!root || finding || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -1409,6 +1468,8 @@ export function Transcript({
         ref={scroller}
         data-transcript-scroll
         onScroll={onScroll}
+        onWheel={onWheel}
+        onKeyDown={onKeyDown}
         className={cn("flex min-h-0 grow flex-col gap-3 overflow-y-auto pt-4 pb-2", compact ? "px-3" : "px-[max(1.25rem,calc((100%_-_52rem)/2))]")}
       >
         {items.length === 0 && !startup && <p className="m-auto text-xs text-muted-foreground">{tr("transcript.empty")}</p>}

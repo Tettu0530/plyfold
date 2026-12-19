@@ -4,6 +4,15 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- While an answer streams, the view glides to each new line instead of jumping by a line.
+
+### Fixed
+
+- Scrolling up while an answer streams is no longer pulled back to the end: any move up stops following at once, and reaching the end again starts it.
+- Scrolling up through a long conversation while it streams no longer jumps far back; the turn at the top of the view is found even when the view starts between two turns.
+
 ### Fixed
 
 - Deleting a session on Windows no longer fails with "Permission denied" while its agent's processes are still exiting; removing the worktree is retried for a few seconds.
