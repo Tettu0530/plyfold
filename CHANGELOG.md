@@ -4,9 +4,15 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.
+
 ### Fixed
 
 - Deleting a session on Windows could fail with "is not a working tree" when an earlier try had removed the worktree's `.git` but not the rest of its folder. Plyfold now finishes removing such a folder itself, only ever under its own worktree folder.
+
+## [0.26.0] - 2026-12-20
 
 ### Added
 
@@ -887,6 +893,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.26.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.26.0
 [0.25.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.25.1
 [0.25.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.25.0
 [0.24.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.24.0
