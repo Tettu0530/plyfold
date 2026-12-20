@@ -4,16 +4,14 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
-### Fixed
-
-- A session could refuse every prompt as "in the middle of a turn" for hours. On reopening a session, Claude Code can start a turn of its own (to deliver an old background-task notice) and never end it, and Plyfold waited for that turn. A prompt from you now goes in anyway: the hanging turn is ended as stopped, and Claude Code queues the prompt if it is still working.
-
 ### Changed
 
+- A turn's changed-files button shows on hover, like the copy and other buttons beside it. The time and the numbers stay in view.
 - Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.
 
 ### Fixed
 
+- A session could refuse every prompt as "in the middle of a turn" for hours. On reopening a session, Claude Code can start a turn of its own (to deliver an old background-task notice) and never end it, and Plyfold waited for that turn. A prompt from you now goes in anyway: the hanging turn is ended as stopped, and Claude Code queues the prompt if it is still working.
 - Deleting a session on Windows could fail with "is not a working tree" when an earlier try had removed the worktree's `.git` but not the rest of its folder. Plyfold now finishes removing such a folder itself, only ever under its own worktree folder.
 
 ## [0.26.0] - 2026-12-20
