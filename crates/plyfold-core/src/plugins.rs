@@ -1233,8 +1233,7 @@ pub async fn hook_fetch(req: FetchRequest, hosts: &[String], secrets: &std::coll
         .map_err(|_| format!("{host} did not answer"))?
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(err.trim().trim_start_matches("curl: ").chars().take(300).collect());
+        return Err(curl_error(&out.stderr, secrets));
     }
     if out.stdout.len() > MAX_RESPONSE + 8 {
         return Err("the response is larger than 1 MB".into());
@@ -1242,12 +1241,28 @@ pub async fn hook_fetch(req: FetchRequest, hosts: &[String], secrets: &std::coll
     let raw = String::from_utf8_lossy(&out.stdout);
     let (text, code) = raw.rsplit_once('\n').ok_or("curl gave no status")?;
     let status: u16 = code.trim().parse().map_err(|_| "curl gave no status".to_string())?;
-    let mut text = text.to_string();
-    for value in secrets.values().filter(|v| v.len() >= 4) {
-        text = text.replace(value.as_str(), "[secret]");
-    }
+    let text = mask_secrets(text, secrets);
     let json = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
     Ok(serde_json::json!({ "status": status, "ok": (200..300).contains(&status), "text": text, "json": json }))
+}
+
+/// curl's error message for a hook. It can quote what curl was sent, so it is masked like a response, before it is
+/// cut short (a secret cut in half would no longer match)
+fn curl_error(stderr: &[u8], secrets: &std::collections::HashMap<String, String>) -> String {
+    let err = mask_secrets(&String::from_utf8_lossy(stderr), secrets);
+    err.trim().trim_start_matches("curl: ").chars().take(300).collect()
+}
+
+/// `text` with every secret value of four or more characters replaced by `[secret]`. Longer values go first, so a
+/// secret that contains a shorter one is masked whole rather than leaving its tail behind
+fn mask_secrets(text: &str, secrets: &std::collections::HashMap<String, String>) -> String {
+    let mut values: Vec<&str> = secrets.values().map(String::as_str).filter(|v| v.len() >= 4).collect();
+    values.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    let mut text = text.to_string();
+    for value in values {
+        text = text.replace(value, "[secret]");
+    }
+    text
 }
 
 /// The models in a provider's models response
@@ -1494,6 +1509,26 @@ mod tests {
         assert_eq!(items[1].url, None);
         assert!(source_items(&serde_json::json!([{ "id": "1" }])).unwrap_err().contains("title"));
         assert!(source_items(&serde_json::json!({})).is_err());
+    }
+
+    #[test]
+    fn masks_a_secret_that_contains_another_whole() {
+        let secrets: std::collections::HashMap<String, String> =
+            [("short", "abcd"), ("long", "abcdefgh"), ("tiny", "abc")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        // HashMap order changes from run to run, so try a few maps
+        for _ in 0..16 {
+            let secrets = secrets.clone().into_iter().collect();
+            assert_eq!(mask_secrets("x abcdefgh y abcd z abc", &secrets), "x [secret] y [secret] z abc");
+        }
+    }
+
+    #[test]
+    fn masks_secrets_in_curl_errors() {
+        let secrets: std::collections::HashMap<String, String> = [("token".to_string(), "abcdefgh".to_string())].into();
+        let stderr = format!("curl: (3) URL rejected: https://a.com/{}{}", "x".repeat(270), "abcdefgh");
+        let err = curl_error(stderr.as_bytes(), &secrets);
+        assert!(!err.contains("abcd"), "{err}");
+        assert!(err.starts_with("(3) URL rejected"));
     }
 
     #[test]

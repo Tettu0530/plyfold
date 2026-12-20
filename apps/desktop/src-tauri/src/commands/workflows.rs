@@ -5,8 +5,8 @@ use tauri::State;
 use crate::{AppState, CmdResult, blocking, err};
 
 #[tauri::command]
-pub(crate) fn workflows(state: State<'_, AppState>, session: String) -> CmdResult<Vec<plyfold_store::WorkflowRecord>> {
-    state.engine.workflows(&session).map_err(err)
+pub(crate) async fn workflows(state: State<'_, AppState>, session: String) -> CmdResult<Vec<plyfold_store::WorkflowRecord>> {
+    blocking(&state, move |engine| engine.workflows(&session)).await
 }
 
 #[tauri::command]

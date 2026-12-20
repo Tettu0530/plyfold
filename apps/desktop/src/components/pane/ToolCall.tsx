@@ -539,20 +539,25 @@ export const SubagentCall = memo(function SubagentCall({
   active: number | null;
 }) {
   const t = useT();
-  const live = useStore((s) => (sessionId ? s.subagents[subagentPaneOf(sessionId, item.subagentId)] : undefined));
-  const title = live?.info.title || item.title || t("subagent.defaultTitle");
-  const description = live?.info.description ?? item.description;
-  const state = live?.info.state ?? item.state;
-  const stopReason = live?.info.stop_reason ?? item.stopReason;
-  const canCancel = live?.info.can_cancel ?? item.canCancel;
-  const handedBack = live?.info.handed_back || item.handedBack || false;
-  const hasPermission = (live?.permissions.length ?? 0) > 0;
+  // Only what the card shows: the subagent's transcript changes on every streamed chunk
+  const paneId = sessionId ? subagentPaneOf(sessionId, item.subagentId) : null;
+  const liveInfo = useStore((s) => (paneId ? s.subagents[paneId]?.info : undefined));
+  const hasPermission = useStore((s) => (paneId ? (s.subagents[paneId]?.permissions.length ?? 0) > 0 : false));
+  const pendingTask = useStore((s) =>
+    paneId ? s.subagents[paneId]?.transcript.backgroundTasks.find((task) => !isBackgroundTaskOutcome(task.state)) : undefined,
+  );
+  const title = liveInfo?.title || item.title || t("subagent.defaultTitle");
+  const description = liveInfo?.description ?? item.description;
+  const state = liveInfo?.state ?? item.state;
+  const stopReason = liveInfo?.stop_reason ?? item.stopReason;
+  const canCancel = liveInfo?.can_cancel ?? item.canCancel;
+  const handedBack = liveInfo?.handed_back || item.handedBack || false;
   const running = isSubagentActive(state);
   const now = useNow(running && item.startedAt != null, item.startedAt);
   const elapsed = item.startedAt != null ? (running ? now : (item.endedAt ?? item.startedAt)) - item.startedAt : null;
   const time = elapsed != null && (running || elapsed >= 100) ? seconds(Math.max(0, elapsed)) : null;
-  const model = live?.info.model;
-  const waitingTask = state === "waiting" ? live?.transcript.backgroundTasks.find((task) => !isBackgroundTaskOutcome(task.state)) : undefined;
+  const model = liveInfo?.model;
+  const waitingTask = state === "waiting" ? pendingTask : undefined;
   const waitingLine = waitingTask ? t("subagent.waitingDetail", { task: waitingTask.description || waitingTask.name || waitingTask.id }) : null;
   const subtitle = waitingLine ?? (description && description !== title ? description : null);
   const canOpen = !!sessionId;

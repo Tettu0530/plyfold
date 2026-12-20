@@ -168,6 +168,7 @@ pub fn run() {
             engine.set_suspend_after(commands::settings::suspend_after(&settings));
             engine.set_ask_session_messages(settings.ask_session_messages);
             tauri::async_runtime::spawn(engine.clone().suspend_idle_sessions());
+            tauri::async_runtime::spawn(engine.clone().optimize_store());
             engine.enable_forms();
             engine.enable_background_tasks();
             engine.enable_subagents();

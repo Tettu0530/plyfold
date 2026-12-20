@@ -1,6 +1,7 @@
 //! Git work for a session: diffs, commits, merges, branches, remotes and pull requests
 
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use plyfold_worktree::Diff;
 use serde::Serialize;
@@ -22,6 +23,20 @@ static DIFFS: LazyLock<single_flight::SingleFlight<Diff>> = LazyLock::new(single
 static DIFF_STATS: LazyLock<single_flight::SingleFlight<plyfold_worktree::DiffStats>> = LazyLock::new(single_flight::SingleFlight::new);
 
 static DIFF_SNAPSHOTS: LazyLock<single_flight::SingleFlight<(String, Diff)>> = LazyLock::new(single_flight::SingleFlight::new);
+
+/// The Git pane and the pane header both read a session's git info on focus and on each change
+static GIT_INFOS: LazyLock<single_flight::SingleFlight<plyfold_worktree::remote::GitInfo>> = LazyLock::new(single_flight::SingleFlight::new);
+
+/// Counts the git changes made from the window (commit, push, pull…), so a git info read that starts after one
+/// never joins a read that started before it
+static GIT_WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// Run a command that changes a checkout or its remote, then move GIT_WRITES on
+async fn git_write<T>(work: impl std::future::Future<Output = T>) -> T {
+    let out = work.await;
+    GIT_WRITES.fetch_add(1, Ordering::SeqCst);
+    out
+}
 
 #[tauri::command]
 pub(crate) async fn session_diff(
@@ -72,7 +87,7 @@ pub(crate) async fn worktree_status(state: State<'_, AppState>, id: String) -> C
 
 #[tauri::command]
 pub(crate) async fn commit_session(state: State<'_, AppState>, id: String, message: String, paths: Option<Vec<String>>) -> CmdResult<String> {
-    blocking(&state, move |e| e.commit_paths(&id, &message, paths.as_deref())).await
+    git_write(blocking(&state, move |e| e.commit_paths(&id, &message, paths.as_deref()))).await
 }
 
 #[derive(Serialize)]
@@ -86,6 +101,10 @@ pub(crate) struct MergeResult {
 
 #[tauri::command]
 pub(crate) async fn merge_session(state: State<'_, AppState>, id: String, comparison: Option<plyfold_store::ComparisonRecord>) -> CmdResult<MergeResult> {
+    git_write(merge(&state, id, comparison)).await
+}
+
+async fn merge(state: &AppState, id: String, comparison: Option<plyfold_store::ComparisonRecord>) -> CmdResult<MergeResult> {
     if let Some(record) = &comparison {
         let session = state.engine.store().get_session(&id).map_err(err)?;
         if record.taken_session.as_deref() != Some(id.as_str()) || session.run_group.as_deref() != Some(record.run_group.as_str()) {
@@ -138,8 +157,15 @@ pub(crate) async fn merge_session(state: State<'_, AppState>, id: String, compar
 }
 
 #[tauri::command]
-pub(crate) async fn git_info(state: State<'_, AppState>, id: String, original: Option<bool>) -> CmdResult<plyfold_worktree::remote::GitInfo> {
-    blocking(&state, move |e| if original == Some(true) { e.git_original_info(&id) } else { e.git_info(&id) }).await
+pub(crate) async fn git_info(
+    state: State<'_, AppState>,
+    id: String,
+    original: Option<bool>,
+    generation: Option<String>,
+) -> CmdResult<plyfold_worktree::remote::GitInfo> {
+    let original = original == Some(true);
+    let key = format!("{id}\0{original}\0{}\0{}", GIT_WRITES.load(Ordering::SeqCst), generation.unwrap_or_default());
+    GIT_INFOS.run(key, || blocking(&state, move |e| if original { e.git_original_info(&id) } else { e.git_info(&id) })).await
 }
 
 #[tauri::command]
@@ -149,22 +175,22 @@ pub(crate) async fn git_history(state: State<'_, AppState>, id: String) -> CmdRe
 
 #[tauri::command]
 pub(crate) async fn git_checkout(state: State<'_, AppState>, id: String, target: plyfold_worktree::history::Checkout) -> CmdResult<()> {
-    blocking(&state, move |e| e.git_checkout(&id, target)).await
+    git_write(blocking(&state, move |e| e.git_checkout(&id, target))).await
 }
 
 #[tauri::command]
 pub(crate) async fn git_fetch(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    blocking(&state, move |e| e.git_fetch(&id)).await
+    git_write(blocking(&state, move |e| e.git_fetch(&id))).await
 }
 
 #[tauri::command]
 pub(crate) async fn git_push(state: State<'_, AppState>, id: String) -> CmdResult<String> {
-    blocking(&state, move |e| e.git_push(&id)).await
+    git_write(blocking(&state, move |e| e.git_push(&id))).await
 }
 
 #[tauri::command]
 pub(crate) async fn git_pull(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    blocking(&state, move |e| e.git_pull(&id)).await
+    git_write(blocking(&state, move |e| e.git_pull(&id))).await
 }
 
 #[tauri::command]
@@ -175,12 +201,12 @@ pub(crate) async fn pull_request(state: State<'_, AppState>, id: String) -> CmdR
 #[tauri::command]
 pub(crate) async fn create_pr(state: State<'_, AppState>, id: String) -> CmdResult<String> {
     // Plugins' pr_create hooks may set the title and body
-    state.engine.create_pr_checked(&id).await.map_err(err)
+    git_write(state.engine.create_pr_checked(&id)).await.map_err(err)
 }
 
 #[tauri::command]
 pub(crate) async fn discard_session_changes(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    blocking(&state, move |e| e.discard(&id)).await
+    git_write(blocking(&state, move |e| e.discard(&id))).await
 }
 
 #[tauri::command]

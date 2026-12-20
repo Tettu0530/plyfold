@@ -102,6 +102,7 @@ const EXTRA_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS events_usage_idx ON events(session_id, id) WHERE usage_kind IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sessions_by_updated ON sessions(updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS sessions_by_side_of ON sessions(side_of) WHERE side_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sessions_by_delegate_of ON sessions(delegate_of) WHERE delegate_of IS NOT NULL;
 CREATE INDEX IF NOT EXISTS deleted_usage_by_deleted_at ON deleted_usage(deleted_at);
 CREATE INDEX IF NOT EXISTS comparisons_by_recorded ON comparisons(recorded_at DESC, run_group);
 CREATE INDEX IF NOT EXISTS comparisons_by_repo ON comparisons(repo_path, recorded_at DESC, run_group);

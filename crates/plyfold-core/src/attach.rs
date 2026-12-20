@@ -124,9 +124,23 @@ fn save_image(dir: &Path, name: Option<&str>, mime: &str, bytes: &[u8]) -> std::
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    let path = dir.join(format!("{stamp}-{base}.{}", ext_of(mime)));
-    std::fs::write(&path, bytes)?;
-    Ok(path)
+    let ext = ext_of(mime);
+    // Images with the same name in one message share the stamp, so a taken name gets -1, -2… The file is created
+    // exclusively: an existing file is never overwritten, and a link planted at the path is not written through
+    let mut n = 0u32;
+    loop {
+        let file = if n == 0 { format!("{stamp}-{base}.{ext}") } else { format!("{stamp}-{base}-{n}.{ext}") };
+        let path = dir.join(file);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                use std::io::Write as _;
+                f.write_all(bytes)?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10_000 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// An image's type from its first bytes (PNG, JPEG, GIF, WebP), whatever its name says
@@ -210,6 +224,34 @@ mod tests {
         assert!(l.uri.starts_with("file://"));
         let path = std::fs::read_dir(&d).unwrap().next().unwrap().unwrap().path();
         assert_eq!(std::fs::read(path).unwrap(), b"png");
+    }
+
+    #[test]
+    fn same_named_images_in_one_message_are_kept_apart() {
+        let d = tmp();
+        let image = |data: &[u8]| Attachment::Image { data: B64.encode(data), mime: "image/png".into(), name: Some("image.png".into()) };
+        let blocks = prompt_blocks("", &[image(b"one"), image(b"two"), image(b"three")], false, &d).unwrap();
+        let mut saved: Vec<Vec<u8>> = std::fs::read_dir(&d).unwrap().map(|e| std::fs::read(e.unwrap().path()).unwrap()).collect();
+        saved.sort();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(saved, [b"one".to_vec(), b"three".to_vec(), b"two".to_vec()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_saved_image_is_not_written_through_a_link() {
+        let d = tmp();
+        let target = d.join("target.txt");
+        std::fs::write(&target, "keep").unwrap();
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        // Links at the names the next few milliseconds would use
+        for s in stamp..stamp + 2000 {
+            std::os::unix::fs::symlink(&target, d.join(format!("{s}-image.png"))).unwrap();
+        }
+        let path = save_image(&d, Some("image.png"), "image/png", b"png").unwrap();
+        assert!(!std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(&path).unwrap(), b"png");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
     }
 
     #[test]

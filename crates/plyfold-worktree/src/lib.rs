@@ -452,7 +452,13 @@ pub fn branch_diff_with(dir: &Path, target: &str, options: DiffOptions) -> Resul
 /// Matches git's 8000-byte NUL probe for binary detection.
 const BINARY_PROBE_BYTES: usize = 8000;
 
-fn read_untracked_file(dir: &Path, rel: &str, patch_out: &mut String) -> Result<FileStat, WorktreeError> {
+/// Untracked files larger than this are shown as binary, without their text, as git does for files over
+/// core.bigFileThreshold; reading a large log or dump whole into a patch would hold it all in memory
+const MAX_UNTRACKED_TEXT: u64 = 16 * 1024 * 1024;
+
+/// Read an untracked file as an added one. With `patch_out`, its patch is appended there; without, only the counts
+/// are read, a buffer at a time
+fn read_untracked_file(dir: &Path, rel: &str, patch_out: Option<&mut String>) -> Result<FileStat, WorktreeError> {
     use std::fmt::Write as _;
     use std::io::Read as _;
 
@@ -463,13 +469,23 @@ fn read_untracked_file(dir: &Path, rel: &str, patch_out: &mut String) -> Result<
     };
     if meta.file_type().is_symlink() || !meta.is_file() {
         // Symlinks and special entries fall back to git so mode/target formatting matches git exactly.
-        let patch = git_diff_ok(dir, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", rel])?;
-        patch_out.push_str(&patch);
+        if let Some(patch_out) = patch_out {
+            let patch = git_diff_ok(dir, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", rel])?;
+            patch_out.push_str(&patch);
+        }
         let numstat = git_diff_ok(dir, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--numstat", "--", "/dev/null", rel])?;
         let added = numstat.split('\t').next().unwrap_or("");
         return Ok(FileStat { path: rel.to_string(), added: added.parse().unwrap_or(0), removed: 0, untracked: true, binary: added == "-" });
     }
 
+    let binary = |patch_out: Option<&mut String>| {
+        if let Some(patch_out) = patch_out {
+            let _ = writeln!(patch_out, "diff --git a/{rel} b/{rel}");
+            let _ = writeln!(patch_out, "new file mode 100644");
+            let _ = writeln!(patch_out, "Binary files /dev/null and b/{rel} differ");
+        }
+        Ok(FileStat { path: rel.to_string(), added: 0, removed: 0, untracked: true, binary: true })
+    };
     let mut file = std::fs::File::open(&full)?;
     let mut probe = [0u8; BINARY_PROBE_BYTES];
     let mut probe_len = 0;
@@ -481,16 +497,43 @@ fn read_untracked_file(dir: &Path, rel: &str, patch_out: &mut String) -> Result<
         probe_len += n;
     }
     let head_slice = &probe[..probe_len];
-    if head_slice.contains(&0) {
-        let _ = writeln!(patch_out, "diff --git a/{rel} b/{rel}");
-        let _ = writeln!(patch_out, "new file mode 100644");
-        let _ = writeln!(patch_out, "Binary files /dev/null and b/{rel} differ");
-        return Ok(FileStat { path: rel.to_string(), added: 0, removed: 0, untracked: true, binary: true });
+    if head_slice.contains(&0) || meta.len() > MAX_UNTRACKED_TEXT {
+        return binary(patch_out);
     }
 
-    let mut bytes = Vec::with_capacity(meta.len().min(64 * 1024 * 1024) as usize);
+    let Some(patch_out) = patch_out else {
+        // Lines as split_inclusive('\n') counts them: one per newline, plus an unfinished last line
+        let (mut newlines, mut last, mut read) = (0u32, b'\n', probe_len as u64);
+        let mut count = |chunk: &[u8]| {
+            newlines = newlines.saturating_add(chunk.iter().filter(|&&b| b == b'\n').count() as u32);
+            if let Some(&b) = chunk.last() {
+                last = b;
+            }
+        };
+        count(head_slice);
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            read += n as u64;
+            if read > MAX_UNTRACKED_TEXT {
+                // It grew past the limit while being read
+                return binary(None);
+            }
+            count(&buf[..n]);
+        }
+        let added = newlines.saturating_add(u32::from(last != b'\n'));
+        return Ok(FileStat { path: rel.to_string(), added, removed: 0, untracked: true, binary: false });
+    };
+
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
     bytes.extend_from_slice(head_slice);
-    file.read_to_end(&mut bytes)?;
+    (&mut file).take(MAX_UNTRACKED_TEXT + 1 - probe_len as u64).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_UNTRACKED_TEXT {
+        return binary(Some(patch_out));
+    }
 
     let text = String::from_utf8_lossy(&bytes);
     let mut line_count: u32 = 0;
@@ -567,9 +610,7 @@ fn diff_from(dir: &Path, base: &str, head: Option<&str>, include_patch: bool, op
 
     if let Some(untracked) = untracked {
         for p in untracked.split('\0').filter(|s| !s.is_empty()) {
-            let mut scratch = String::new();
-            let patch_out = if include_patch { &mut out.patch } else { &mut scratch };
-            let stat = read_untracked_file(dir, p, patch_out)?;
+            let stat = read_untracked_file(dir, p, include_patch.then_some(&mut out.patch))?;
             out.files.push(stat);
         }
     }
@@ -598,6 +639,37 @@ mod tests {
         assert_eq!(e.to_string(), "/x is not a git repository");
         plyfold_i18n::set_lang("ja");
         assert_eq!(e.to_string(), "/x は git リポジトリではありません");
+    }
+
+    #[test]
+    fn untracked_counts_match_with_and_without_the_patch() {
+        let d = tmp("untracked-counts");
+        let long = "x\n".repeat(40_000);
+        let files: [(&str, &[u8]); 5] = [("empty", b""), ("one", b"a"), ("two", b"a\nb\n"), ("open", b"a\nb"), ("long", long.as_bytes())];
+        for (name, bytes) in files {
+            std::fs::write(d.join(name), bytes).unwrap();
+            let mut patch = String::new();
+            let with = read_untracked_file(&d, name, Some(&mut patch)).unwrap();
+            let without = read_untracked_file(&d, name, None).unwrap();
+            assert_eq!((with.added, with.binary), (without.added, without.binary), "{name}");
+        }
+        assert_eq!(read_untracked_file(&d, "open", None).unwrap().added, 2);
+        assert_eq!(read_untracked_file(&d, "long", None).unwrap().added, 40_000);
+    }
+
+    #[test]
+    fn a_large_untracked_file_is_shown_as_binary() {
+        let d = tmp("untracked-large");
+        let f = std::fs::File::create(d.join("big.log")).unwrap();
+        f.set_len(MAX_UNTRACKED_TEXT + 1).unwrap();
+        drop(f);
+        // A sparse file of zeros would be binary anyway: start it with text
+        std::fs::OpenOptions::new().write(true).open(d.join("big.log")).and_then(|mut f| std::io::Write::write_all(&mut f, &[b'a'; 9000])).unwrap();
+        let mut patch = String::new();
+        let stat = read_untracked_file(&d, "big.log", Some(&mut patch)).unwrap();
+        assert!(stat.binary);
+        assert!(patch.contains("Binary files /dev/null and b/big.log differ"));
+        assert!(read_untracked_file(&d, "big.log", None).unwrap().binary);
     }
 
     fn tmp(name: &str) -> PathBuf {

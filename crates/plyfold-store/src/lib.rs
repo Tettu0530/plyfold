@@ -24,8 +24,8 @@ use batcher::{EventBatcher, PendingEvent, insert_event};
 pub use comparison::{CandidateChecks, CheckRecord, ComparisonFilter, ComparisonHistory, ComparisonOutcome, ComparisonRecord, ComparisonRun};
 pub use history::History;
 pub use tool_activity::{ToolActivity, ToolTally};
-pub use usage::UsageEvent;
 pub(crate) use usage::usage_kind;
+pub use usage::{ResultCursor, UsageEvent};
 pub use workflow::{Access, AuditEntry, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion, WorkflowRecord, WorkflowStatus};
 
 /// Notes around the updates sent to rebuild a session's existing transcript.
@@ -364,6 +364,10 @@ impl Store {
         conn.pragma_update(None, "cache_size", -16000)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "mmap_size", 67_108_864)?;
+        // The app quits with process exit, so the optimize on drop seldom runs: refresh the planner's statistics here
+        // too, as SQLite advises for long-lived connections (bounded by analysis_limit, so it stays quick)
+        conn.pragma_update(None, "analysis_limit", 400)?;
+        conn.execute_batch("PRAGMA optimize=0x10002;")?;
         let mut store = Self::init(conn)?;
         store.optimize_on_drop = Some(OptimizeOnDrop(std::sync::Arc::clone(&store.conn)));
 
@@ -379,6 +383,13 @@ impl Store {
 
     pub fn open_in_memory() -> Result<Self, StoreError> {
         Self::init(Connection::open_in_memory()?)
+    }
+
+    /// `PRAGMA optimize`: for a long-running app, now and then (SQLite suggests every few hours). It analyzes only the
+    /// tables whose statistics went stale, within analysis_limit
+    pub fn optimize(&self) -> Result<(), StoreError> {
+        self.conn.lock().unwrap().execute_batch("PRAGMA optimize;")?;
+        Ok(())
     }
 
     fn read_conn(&self) -> MutexGuard<'_, Connection> {
@@ -491,6 +502,33 @@ impl Store {
             return Err(StoreError::NotFound(id.into()));
         }
         insert_event(&tx, id, None, now, EventKind::Status, s)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// `set_status` for many sessions in one transaction. A session paired with false gets no status event: for one
+    /// whose log already ends the way the new status would read (a suspended session being closed), so the log does
+    /// not grow and its cached transcript pages stay valid
+    pub fn set_statuses(&self, sessions: &[(&str, bool)], status: SessionStatus) -> Result<(), StoreError> {
+        if sessions.is_empty() {
+            return Ok(());
+        }
+        self.flush();
+        let now = now_ms();
+        let s = status.as_str();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        {
+            let mut update = tx.prepare_cached("UPDATE sessions SET status = ?1, updated_at = ?2 WHERE id = ?3")?;
+            for &(id, log) in sessions {
+                if update.execute(params![s, now, id])? == 0 {
+                    return Err(StoreError::NotFound(id.into()));
+                }
+                if log {
+                    insert_event(&tx, id, None, now, EventKind::Status, s)?;
+                }
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -730,6 +768,15 @@ impl Store {
             .query_row([session_id], |r| r.get(0))?)
     }
 
+    /// Whether a session this one delegated to is still busy (not idle, closed, failed or suspended), read by the
+    /// index rather than by listing every session
+    pub fn has_busy_delegate(&self, session_id: &str) -> Result<bool, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt =
+            conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM sessions WHERE delegate_of = ?1 AND status NOT IN ('idle', 'closed', 'error', 'suspended'))")?;
+        Ok(stmt.query_row([session_id], |r| r.get(0))?)
+    }
+
     /// The id of the session's latest event (0 when it has none)
     pub fn last_event_id(&self, session_id: &str) -> Result<i64, StoreError> {
         self.flush();
@@ -856,6 +903,83 @@ mod tests {
         store.insert_workflow(&p).unwrap();
         assert!(store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Running).unwrap());
         assert!(!store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Denied).unwrap());
+    }
+
+    #[test]
+    fn set_statuses_logs_only_the_sessions_asked() {
+        let store = Store::open_in_memory().unwrap();
+        let (a, b) = (new(&store, "a"), new(&store, "b"));
+        store.set_status(&b.id, SessionStatus::Suspended).unwrap();
+        let before = store.history(&b.id).unwrap().events.len();
+        store.set_statuses(&[(a.id.as_str(), true), (b.id.as_str(), false)], SessionStatus::Closed).unwrap();
+        assert_eq!(store.get_session(&a.id).unwrap().status, SessionStatus::Closed);
+        assert_eq!(store.get_session(&b.id).unwrap().status, SessionStatus::Closed);
+        assert_eq!(store.history(&a.id).unwrap().events.last().map(|e| e.payload.as_str()), Some("closed"));
+        assert_eq!(store.history(&b.id).unwrap().events.len(), before, "no event for the suspended session");
+    }
+
+    #[test]
+    fn turn_results_are_read_on_from_the_cursor_without_replays() {
+        let store = Store::open_in_memory().unwrap();
+        let rec = new(&store, "t");
+        let result = |n: u64| format!(r#"{{"jsonrpc":"2.0","id":{n},"result":{{"stopReason":"end_turn","usage":{{"outputTokens":{n}}}}}}}"#);
+        let read = |cursor: &mut ResultCursor| {
+            let mut seen = Vec::new();
+            store.read_turn_results(&rec.id, 0, cursor, |p| seen.push(p.to_string())).unwrap();
+            seen
+        };
+        let mut cursor = ResultCursor::default();
+        store.append_event(&rec.id, EventKind::FrameIn, &result(1)).unwrap();
+        store.append_event(&rec.id, EventKind::Note, REPLAY_BEGIN).unwrap();
+        assert_eq!(read(&mut cursor), [result(1)]);
+        // Still inside the replay that began before the last read
+        store.append_event(&rec.id, EventKind::FrameIn, &result(2)).unwrap();
+        assert!(read(&mut cursor).is_empty());
+        store.append_event(&rec.id, EventKind::Note, REPLAY_END).unwrap();
+        store.append_event(&rec.id, EventKind::FrameIn, &result(3)).unwrap();
+        assert_eq!(read(&mut cursor), [result(3)]);
+        assert!(read(&mut cursor).is_empty(), "nothing is read twice");
+    }
+
+    #[test]
+    fn busy_delegates_and_unfinished_workflows_are_found_by_the_index() {
+        let store = Store::open_in_memory().unwrap();
+        let parent = new(&store, "p");
+        let child = store
+            .create_session(NewSession {
+                title: "c".into(),
+                profile: "p".into(),
+                agent: "mock".into(),
+                delegate_of: Some(parent.id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        for (status, busy) in [
+            (SessionStatus::Working, true),
+            (SessionStatus::AwaitingPermission, true),
+            (SessionStatus::Idle, false),
+            (SessionStatus::Suspended, false),
+            (SessionStatus::Closed, false),
+        ] {
+            store.set_status(&child.id, status).unwrap();
+            assert_eq!(store.has_busy_delegate(&parent.id).unwrap(), busy, "{status:?}");
+        }
+        assert!(!store.has_busy_delegate(&child.id).unwrap());
+        assert!(!store.has_unfinished_workflow(&parent.id).unwrap());
+    }
+
+    #[test]
+    fn tool_tally_moves_past_events_without_tool_calls() {
+        let store = Store::open_in_memory().unwrap();
+        let rec = new(&store, "t");
+        let mut last = 0;
+        for _ in 0..3 {
+            last = store.append_event(&rec.id, EventKind::FrameIn, r#"{"method":"session/update"}"#).unwrap();
+        }
+        let mut tally = ToolTally::default();
+        store.tally_tools(&rec.id, &mut tally).unwrap();
+        assert_eq!(tally.last_id(), last);
+        assert!(tally.activity().tools.is_empty());
     }
 
     #[test]

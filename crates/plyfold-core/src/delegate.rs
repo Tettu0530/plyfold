@@ -291,9 +291,25 @@ pub fn page(text: &str, offset: usize, size: usize) -> Value {
     })
 }
 
+/// A full_answer kept until the child's log grows: (newest event id when read, the answer)
+pub(crate) type CachedAnswer = (i64, Option<String>);
+
 /// The text the child wrote after its last tool call in its last turn: what it answers with. Only updates of the ACP
-/// session that prompt went to count (not a subagent's, which share the connection)
+/// session that prompt went to count (not a subagent's, which share the connection). Read_result pages through it a
+/// call at a time, so the answer is kept until the log grows rather than read from the whole turn again per page
 pub(crate) fn full_answer(engine: &Engine, child: &str) -> Option<String> {
+    let newest = engine.store().last_event_id(child).ok()?;
+    if let Some((at, answer)) = engine.inner.answers.lock().unwrap().get(child)
+        && *at == newest
+    {
+        return answer.clone();
+    }
+    let answer = read_full_answer(engine, child);
+    engine.inner.answers.lock().unwrap().insert(child.to_string(), (newest, answer.clone()));
+    answer
+}
+
+fn read_full_answer(engine: &Engine, child: &str) -> Option<String> {
     let start = engine.store().last_prompt_id(child).ok()??;
     let events = engine.store().events(child, Some(start - 1), 100_000).ok()?;
     let prompt: Value = serde_json::from_str(&events.first()?.payload).ok()?;

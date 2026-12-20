@@ -9,8 +9,8 @@ use tauri::State;
 use crate::{AppState, CmdResult, blocking, err, expand_home, notifications};
 
 #[tauri::command]
-pub(crate) fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
-    state.engine.store().list_sessions().map_err(err)
+pub(crate) async fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
+    blocking(&state, |engine| Ok(engine.store().list_sessions()?)).await
 }
 
 #[tauri::command]
@@ -218,13 +218,13 @@ pub(crate) fn set_run_group(state: State<'_, AppState>, id: String, group: Optio
 }
 
 #[tauri::command]
-pub(crate) fn arrange_session(state: State<'_, AppState>, id: String, pinned: bool, sort_rank: Option<f64>) -> CmdResult<SessionRecord> {
-    state.engine.arrange_session(&id, pinned, sort_rank).map_err(err)
+pub(crate) async fn arrange_session(state: State<'_, AppState>, id: String, pinned: bool, sort_rank: Option<f64>) -> CmdResult<SessionRecord> {
+    blocking(&state, move |engine| engine.arrange_session(&id, pinned, sort_rank)).await
 }
 
 #[tauri::command]
-pub(crate) fn restore_session(state: State<'_, AppState>, id: String) -> CmdResult<SessionRecord> {
-    state.engine.restore_session(&id).map_err(err)
+pub(crate) async fn restore_session(state: State<'_, AppState>, id: String) -> CmdResult<SessionRecord> {
+    blocking(&state, move |engine| engine.restore_session(&id)).await
 }
 
 #[tauri::command]

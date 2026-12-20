@@ -32,6 +32,20 @@ pub fn summarize(events: &[UsageEvent], since: i64) -> Vec<ProfileUsage> {
     summarize_with_currency(events, since, None)
 }
 
+/// The input tokens (cache reads and writes included) and output tokens a turn result reports; None when the frame
+/// is not a turn result or carries no usage
+pub(crate) fn result_tokens(msg: &Value) -> Option<(u64, u64)> {
+    if !msg["result"]["stopReason"].is_string() {
+        return None;
+    }
+    let u = &msg["result"]["usage"];
+    if !u.is_object() {
+        return None;
+    }
+    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    Some((n("inputTokens").saturating_add(n("cachedReadTokens")).saturating_add(n("cachedWriteTokens")), n("outputTokens")))
+}
+
 pub(crate) fn summarize_with_currency(events: &[UsageEvent], since: i64, currency: Option<&str>) -> Vec<ProfileUsage> {
     let mut by: HashMap<String, ProfileUsage> = HashMap::new();
     let mut sessions: HashMap<String, HashSet<String>> = HashMap::new();
@@ -72,20 +86,9 @@ pub(crate) fn summarize_with_currency(events: &[UsageEvent], since: i64, currenc
                         *entry.cost.get_or_insert(0.0) += delta;
                         entry.currency.get_or_insert(reported_currency);
                     }
-                } else if inside && msg["result"]["stopReason"].is_string() {
-                    let u = &msg["result"]["usage"];
-                    if u.is_object() {
-                        let n = |k: &str| u[k].as_u64().unwrap_or(0);
-                        entry.input = Some(
-                            entry
-                                .input
-                                .unwrap_or(0)
-                                .saturating_add(n("inputTokens"))
-                                .saturating_add(n("cachedReadTokens"))
-                                .saturating_add(n("cachedWriteTokens")),
-                        );
-                        entry.output = Some(entry.output.unwrap_or(0).saturating_add(n("outputTokens")));
-                    }
+                } else if inside && let Some((input, output)) = result_tokens(&msg) {
+                    entry.input = Some(entry.input.unwrap_or(0).saturating_add(input));
+                    entry.output = Some(entry.output.unwrap_or(0).saturating_add(output));
                 }
             }
             _ => {}

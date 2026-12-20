@@ -59,6 +59,13 @@ impl ToolTally {
     }
 }
 
+#[cfg(test)]
+impl ToolTally {
+    pub(crate) fn last_id(&self) -> i64 {
+        self.last_id
+    }
+}
+
 impl Store {
     /// What a session did with its tools, from the tool calls its agent reported
     pub fn tool_activity(&self, session_id: &str) -> Result<ToolActivity, StoreError> {
@@ -70,15 +77,18 @@ impl Store {
     /// Add the tool calls a session reported since the tally last looked
     pub fn tally_tools(&self, session_id: &str, tally: &mut ToolTally) -> Result<(), StoreError> {
         let conn = self.read_conn();
+        // The newest event first, so the scan stops there and the tally moves past events without tool calls too
+        // (else a session that made none is scanned from its start on every look)
+        let newest: Option<i64> = conn.prepare_cached("SELECT MAX(id) FROM events WHERE session_id = ?1")?.query_row(params![session_id], |r| r.get(0))?;
+        let Some(newest) = newest.filter(|&n| n > tally.last_id) else { return Ok(()) };
         let mut stmt = conn.prepare_cached(
-            "SELECT id, payload FROM events WHERE session_id = ?1 AND id > ?2 AND kind = 'frame_in' AND payload LIKE '%\"sessionUpdate\":\"tool_call%' ORDER BY id",
+            "SELECT payload FROM events WHERE session_id = ?1 AND id > ?2 AND id <= ?3 AND kind = 'frame_in' AND payload LIKE '%\"sessionUpdate\":\"tool_call%' ORDER BY id",
         )?;
-        let rows = stmt.query_map(params![session_id, tally.last_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map(params![session_id, tally.last_id, newest], |r| r.get::<_, String>(0))?;
         for row in rows {
-            let (id, payload) = row?;
-            tally.last_id = id;
-            tally.add(&payload);
+            tally.add(&row?);
         }
+        tally.last_id = newest;
         Ok(())
     }
 }

@@ -1677,6 +1677,14 @@ async fn delegate_starts_another_profile_in_its_own_worktree_and_returns_its_ans
     assert_eq!(child.delegate_of.as_deref(), Some(parent.id.as_str()));
     assert_ne!(child.worktree_path, None);
 
+    // read_result pages through the same answer, and reads the next turn's once the log grows
+    assert_eq!(eng.readable_result(&parent.id, &child.id).unwrap(), "echo: summarize the parser");
+    assert_eq!(eng.readable_result(&parent.id, &child.id).unwrap(), "echo: summarize the parser");
+    let mut rx = eng.subscribe();
+    eng.prompt(&child.id, "and the lexer").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status, .. } if *session_id == child.id && *status == Status::Idle)).await;
+    assert_eq!(eng.readable_result(&parent.id, &child.id).unwrap(), "echo: and the lexer");
+
     // No delegating from a delegated session, and only known profiles
     assert!(eng.delegate(&child.id, delegate_request("mock", "again", None)).await.is_err());
     assert!(eng.delegate(&parent.id, delegate_request("nope", "x", None)).await.is_err());
@@ -1772,6 +1780,12 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     }
     let activity = eng.workflow_activity(&done.id).unwrap();
     assert_eq!(activity.len(), 3);
+    // The running token count matches a full read of the sessions' usage
+    let sessions: Vec<&str> = done.agents.iter().map(|a| a.session.as_str()).collect();
+    let events: Vec<_> = eng.store().usage_events(0).unwrap().into_iter().filter(|e| sessions.contains(&e.session_id.as_str())).collect();
+    let full: u64 = plyfold_core::usage::summarize(&events, 0).iter().map(|u| u.input.unwrap_or(0) + u.output.unwrap_or(0)).sum();
+    assert!(full > 0);
+    assert_eq!(done.tokens, full);
     // A session's agent stops once its turn is over
     for agent in &done.agents {
         assert_eq!(eng.store().get_session(&agent.session).unwrap().status, plyfold_store::SessionStatus::Closed);

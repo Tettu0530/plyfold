@@ -616,6 +616,8 @@ pub enum EngineEvent {
 /// How long a session stays in the trash before it is deleted at the next start
 /// How often idle sessions are checked for suspension
 const SUSPEND_SWEEP: Duration = Duration::from_secs(30);
+/// How often a running app asks SQLite to refresh its planner statistics
+const OPTIMIZE_EVERY: Duration = Duration::from_secs(4 * 3600);
 
 const TRASH_KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -841,6 +843,8 @@ struct Inner {
     workflows: workflow::Registry,
     /// Tool calls counted so far, by session (Superweave's activity)
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
+    /// A delegated session's last answer, by session, with the log position it was read at (see delegate::full_answer)
+    answers: Mutex<HashMap<String, delegate::CachedAnswer>>,
     /// Sessions a running workflow started: what they may do, and the workflow. Plyfold answers their tool requests
     workflow_access: Mutex<HashMap<String, (plyfold_store::Access, String)>>,
     /// Sessions whose running turn a plugin hook started: its end runs no turn_end hooks
@@ -1004,7 +1008,9 @@ impl Engine {
         // A workflow's program does not outlive the app
         store.fail_unfinished_workflows("Plyfold closed before the workflow finished.")?;
         // Sessions that were running in the previous launch no longer have a process, so mark them Closed
-        for s in store.list_sessions()? {
+        let sessions = store.list_sessions()?;
+        let mut closing: Vec<(&str, bool)> = Vec::new();
+        for s in &sessions {
             // Automatic reviewers are recreated as needed. Candidate review chats retain their evidence.
             if s.review && !s.chat && s.side_of.is_some() {
                 if let Some(acp) = &s.acp_session_id {
@@ -1019,9 +1025,13 @@ impl Engine {
                 continue;
             }
             if !matches!(s.status, SessionStatus::Closed | SessionStatus::Error) {
-                store.set_status(&s.id, SessionStatus::Closed)?;
+                // A suspended session's log already ends with its stop, which the transcript reads as a close: no
+                // event, so its cached transcript pages stay valid
+                closing.push((&s.id, s.status != SessionStatus::Suspended));
             }
         }
+        // One transaction rather than one per session
+        store.set_statuses(&closing, SessionStatus::Closed)?;
         Ok(Self {
             inner: Arc::new(Inner {
                 store,
@@ -1053,6 +1063,7 @@ impl Engine {
                 approval_modes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
                 tool_tallies: Mutex::new(HashMap::new()),
+                answers: Mutex::new(HashMap::new()),
                 workflow_access: Mutex::new(HashMap::new()),
                 hook_prompts: Mutex::new(HashSet::new()),
                 plugin_cache: Mutex::new(HashMap::new()),
@@ -1255,26 +1266,38 @@ impl Engine {
 
     /// The key a profile connects with, read from the keychain or the environment
     fn profile_key(&self, profile: &str) -> Option<String> {
-        let config = self.inner.config.read().unwrap();
-        let def = config.profiles.get(profile)?;
-        let form = plyfold_profile::edit::describe(profile, def);
-        let var = plyfold_profile::edit::key_var(&def.agent, form.auth)?;
-        let source = def.keys.get(var)?;
-        if let Some(other) = source.strip_prefix("env:") {
-            return std::env::var(other).ok().filter(|k| !k.is_empty());
-        }
-        let (_, account) = plyfold_profile::edit::key_account(profile, def)?;
+        let account = {
+            let config = self.inner.config.read().unwrap();
+            let def = config.profiles.get(profile)?;
+            let form = plyfold_profile::edit::describe(profile, def);
+            let var = plyfold_profile::edit::key_var(&def.agent, form.auth)?;
+            let source = def.keys.get(var)?;
+            if let Some(other) = source.strip_prefix("env:") {
+                return std::env::var(other).ok().filter(|k| !k.is_empty());
+            }
+            plyfold_profile::edit::key_account(profile, def)?.1
+        };
+        // The keychain can wait on the OS (an unlock prompt), so the config lock is released first
         self.inner.secrets.get(&account).ok().filter(|k| !k.is_empty())
+    }
+
+    /// `profile_key` on the blocking pool, since the keychain call blocks
+    async fn profile_key_off_thread(&self, profile: &str) -> Option<String> {
+        let engine = self.clone();
+        let profile = profile.to_string();
+        tokio::task::spawn_blocking(move || engine.profile_key(&profile)).await.ok().flatten()
     }
 
     /// A provider's models, read with a key typed in the form or else with a saved profile's key
     pub async fn provider_models(&self, provider: &str, key: Option<String>, profile: Option<&str>) -> Result<Vec<plugins::ProviderModel>, CoreError> {
         let (p, dir) = self.provider_in(provider)?;
         let spec = p.models.ok_or_else(|| CoreError::Plugin(format!("{} lists no models", p.name)))?;
-        let key = key
-            .filter(|k| !k.trim().is_empty())
-            .or_else(|| profile.and_then(|n| self.profile_key(n)))
-            .ok_or_else(|| CoreError::Plugin("Enter the key first".into()))?;
+        let key = match (key.filter(|k| !k.trim().is_empty()), profile) {
+            (Some(key), _) => Some(key),
+            (None, Some(profile)) => self.profile_key_off_thread(profile).await,
+            (None, None) => None,
+        };
+        let key = key.ok_or_else(|| CoreError::Plugin("Enter the key first".into()))?;
         let v = plugins::fetch_json(&spec.url, key.trim()).await.map_err(CoreError::Plugin)?;
         match &spec.transform {
             Some(t) => plugins::run_transform(&dir, t, v).await.and_then(|out| plugins::models_from_transform(&out)).map_err(CoreError::Plugin),
@@ -1286,7 +1309,7 @@ impl Engine {
     async fn provider_quota(&self, provider: &str, profile: &str) -> quota::QuotaReport {
         let Ok((p, dir)) = self.provider_in(provider) else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
         let Some(spec) = p.usage else { return quota::QuotaReport::only(quota::QuotaStatus::Unsupported) };
-        let Some(key) = self.profile_key(profile) else { return quota::QuotaReport::only(quota::QuotaStatus::SignedOut) };
+        let Some(key) = self.profile_key_off_thread(profile).await else { return quota::QuotaReport::only(quota::QuotaStatus::SignedOut) };
         let Ok(v) = plugins::fetch_json(&spec.url, &key).await else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
         match &spec.transform {
             Some(t) => match plugins::run_transform(&dir, t, v).await.and_then(|out| plugins::usage_from_transform(&out)) {
@@ -3705,6 +3728,17 @@ impl Engine {
         }
     }
 
+    /// Every few hours, let SQLite refresh the statistics its query planner uses. Runs until the runtime ends
+    pub async fn optimize_store(self) {
+        loop {
+            tokio::time::sleep(OPTIMIZE_EVERY).await;
+            let engine = self.clone();
+            if let Ok(Err(e)) = tokio::task::spawn_blocking(move || engine.inner.store.optimize()).await {
+                tracing::warn!("PRAGMA optimize: {e}");
+            }
+        }
+    }
+
     /// One sweep of suspend_idle_sessions; returns the sessions it began to suspend
     pub fn suspend_idle_now(&self) -> Vec<String> {
         let after = Duration::from_millis(self.inner.suspend_after_ms.load(Ordering::SeqCst));
@@ -3749,17 +3783,10 @@ impl Engine {
         if rec.status != SessionStatus::Idle || rec.acp_session_id.is_none() {
             return false;
         }
-        // Sessions it delegated to and Superweave runs it started report back to it
-        let Ok(sessions) = inner.store.list_sessions() else { return false };
-        let child_busy = sessions.iter().any(|s| {
-            s.delegate_of.as_deref() == Some(id)
-                && !matches!(s.status, SessionStatus::Idle | SessionStatus::Closed | SessionStatus::Error | SessionStatus::Suspended)
-        });
-        let workflow_busy = inner
-            .store
-            .workflows_of(id)
-            .map(|w| w.iter().any(|w| matches!(w.status, plyfold_store::WorkflowStatus::Pending | plyfold_store::WorkflowStatus::Running)))
-            .unwrap_or(true);
+        // Sessions it delegated to and Superweave runs it started report back to it (indexed lookups: this runs every
+        // half minute for each idle session)
+        let Ok(child_busy) = inner.store.has_busy_delegate(id) else { return false };
+        let workflow_busy = inner.store.has_unfinished_workflow(id).unwrap_or(true);
         !child_busy && !workflow_busy
     }
 
@@ -3851,7 +3878,9 @@ impl Engine {
         if remove_worktree && let Some(wt) = worktree_of(&rec) {
             let others = rec.worktree_path.as_deref().map(|path| sessions_sharing_worktree(&self.inner, id, path)).transpose()?.unwrap_or_default();
             if others.is_empty() {
-                self.inner.worktrees.remove(&wt, true)?;
+                // git worktree remove, branch deletion and the folder walk: off the async workers
+                let engine = self.clone();
+                tokio::task::spawn_blocking(move || engine.inner.worktrees.remove(&wt, true)).await.map_err(std::io::Error::other)??;
             } else {
                 let note = plyfold_i18n::tr!(
                     "同じ worktree のセッションを消しました。このセッションが使っているので、worktree とブランチは保持しています",
@@ -3876,7 +3905,8 @@ impl Engine {
         }
         // A conversation's folder is Plyfold's own; it goes with the session
         if rec.chat {
-            let _ = std::fs::remove_dir_all(self.chat_dir(id));
+            let dir = self.chat_dir(id);
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
         }
         self.forget_session(id);
         self.inner.store.delete_session(id)?;
@@ -3889,6 +3919,7 @@ impl Engine {
         inner.approval_modes.lock().unwrap().remove(id);
         inner.reviews.lock().unwrap().remove(id);
         inner.tool_tallies.lock().unwrap().remove(id);
+        inner.answers.lock().unwrap().remove(id);
         inner.workflow_access.lock().unwrap().remove(id);
         inner.hook_prompts.lock().unwrap().remove(id);
         if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
@@ -4136,7 +4167,8 @@ impl Engine {
     fn git_dir(&self, id: &str) -> Result<(PathBuf, Option<String>), CoreError> {
         let (rec, dir) = self.git_workspace(id)?;
         let base = match worktree_of(&rec) {
-            Some(wt) => plyfold_worktree::ops::status(&wt).ok().and_then(|s| s.target),
+            // Only the target is wanted: one symbolic-ref, not a full status walk
+            Some(wt) => plyfold_worktree::ops::target(&wt),
             None => plyfold_worktree::remote::remote_default(&dir),
         };
         Ok((dir, base))
@@ -4246,12 +4278,12 @@ impl Engine {
     }
 
     pub fn git_fetch(&self, id: &str) -> Result<(), CoreError> {
-        let (dir, _) = self.git_dir(id)?;
+        let (_, dir) = self.git_workspace(id)?;
         Ok(plyfold_worktree::remote::fetch(&dir)?)
     }
 
     pub fn git_push(&self, id: &str) -> Result<String, CoreError> {
-        let (dir, _) = self.git_dir(id)?;
+        let (_, dir) = self.git_workspace(id)?;
         let upstream = plyfold_worktree::remote::push(&dir)?;
         self.inner.notice_at(
             NoticeLevel::Push,
@@ -4276,7 +4308,7 @@ impl Engine {
         if matches!(rec.status, SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled | SessionStatus::Starting) {
             return Err(CoreError::Busy(id.into()));
         }
-        let (dir, _) = self.git_dir(id)?;
+        let (_, dir) = self.git_workspace(id)?;
         plyfold_worktree::remote::pull(&dir)?;
         self.inner.notice_at(
             NoticeLevel::Pull,
@@ -4296,7 +4328,7 @@ impl Engine {
     }
 
     pub fn pull_request(&self, id: &str) -> Result<Option<plyfold_worktree::remote::PullRequest>, CoreError> {
-        let (dir, _) = self.git_dir(id)?;
+        let (_, dir) = self.git_workspace(id)?;
         Ok(plyfold_worktree::remote::pull_request(&dir)?)
     }
 

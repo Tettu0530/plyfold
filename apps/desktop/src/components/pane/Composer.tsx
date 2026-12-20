@@ -479,7 +479,7 @@ export function CommandLayer({
   );
 }
 
-export function Composer({
+export const Composer = memo(function Composer({
   scope,
   agent,
   info,
@@ -828,4 +828,4 @@ export function Composer({
       </AttachBox>
     </div>
   );
-}
+});

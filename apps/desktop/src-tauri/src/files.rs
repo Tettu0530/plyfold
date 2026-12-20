@@ -16,6 +16,9 @@ use serde::Serialize;
 
 const CACHE_FOR: Duration = Duration::from_secs(5);
 const WALK_LIMIT: usize = 20_000;
+/// The most paths read from git. Git lists only what belongs to the project, so it may go further than a walk, but a
+/// monorepo's listing is still capped rather than held whole (each path is kept twice, as typed and lowercased)
+const GIT_LIMIT: usize = 200_000;
 const SKIP_DIRS: &[&str] = &["node_modules", "target", "dist", "build", ".git", ".next", "vendor", "__pycache__"];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -91,6 +94,8 @@ type Listing = (Instant, std::sync::Arc<Vec<(String, String)>>);
 #[derive(Default)]
 pub struct FileIndex {
     cache: std::sync::Arc<Mutex<HashMap<PathBuf, Listing>>>,
+    /// One read per root at a time: searches that miss the cache together wait for the first one's list
+    reading: Mutex<HashMap<PathBuf, std::sync::Arc<Mutex<()>>>>,
 }
 
 impl FileIndex {
@@ -118,16 +123,31 @@ impl FileIndex {
             .collect()
     }
 
+    fn cached(&self, root: &Path) -> Option<std::sync::Arc<Vec<(String, String)>>> {
+        let cache = self.cache.lock().unwrap();
+        cache.get(root).filter(|(at, _)| at.elapsed() < CACHE_FOR).map(|(_, list)| list.clone())
+    }
+
     fn files(&self, root: &Path) -> std::sync::Arc<Vec<(String, String)>> {
-        {
-            let cache = self.cache.lock().unwrap();
-            if let Some((at, list)) = cache.get(root)
-                && at.elapsed() < CACHE_FOR
-            {
-                return list.clone();
-            }
+        if let Some(list) = self.cached(root) {
+            return list;
         }
-        // Populate outside the mutex so concurrent searches on other workspaces are never blocked by git/walk
+        let gate = self.reading.lock().unwrap().entry(root.to_path_buf()).or_default().clone();
+        let _reading = gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Another search read it while this one waited
+        if let Some(list) = self.cached(root) {
+            return list;
+        }
+        let list = self.read(root);
+        let mut reading = self.reading.lock().unwrap();
+        if reading.get(root).is_some_and(|current| std::sync::Arc::ptr_eq(current, &gate)) {
+            reading.remove(root);
+        }
+        list
+    }
+
+    fn read(&self, root: &Path) -> std::sync::Arc<Vec<(String, String)>> {
+        // Populate outside the cache's mutex so concurrent searches on other workspaces are never blocked by git/walk
         let raw = git_files(root).unwrap_or_else(|| walk(root));
         let entries: Vec<(String, String)> = raw
             .into_iter()
@@ -175,11 +195,51 @@ fn release_expired(cache: &Mutex<HashMap<PathBuf, Listing>>, root: &Path, at: In
 }
 
 fn git_files(root: &Path) -> Option<Vec<String>> {
-    let out = plyfold_worktree::git_command().args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"]).current_dir(root).output().ok()?;
-    if !out.status.success() {
+    git_files_up_to(root, GIT_LIMIT)
+}
+
+/// The first `limit` paths git lists; past that, git is stopped rather than read to the end
+fn git_files_up_to(root: &Path, limit: usize) -> Option<Vec<String>> {
+    use std::io::BufRead as _;
+    let mut child = plyfold_worktree::git_command()
+        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = std::io::BufReader::new(child.stdout.take()?);
+    let mut files = Vec::new();
+    let mut entry = Vec::new();
+    let mut cut = false;
+    loop {
+        entry.clear();
+        match stdout.read_until(0, &mut entry) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+        let path = entry.strip_suffix(&[0]).unwrap_or(&entry);
+        if !path.is_empty() {
+            if files.len() == limit {
+                cut = true;
+                break;
+            }
+            files.push(String::from_utf8_lossy(path).into_owned());
+        }
+    }
+    drop(stdout);
+    if cut {
+        let _ = child.kill();
+        let _ = child.wait();
+    } else if !child.wait().ok()?.success() {
         return None;
     }
-    let mut files: Vec<String> = out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
     files.sort();
     files.dedup();
     Some(files)
@@ -304,6 +364,28 @@ mod tests {
         assert!(hits.iter().take(7).all(|h| h.path.to_lowercase().contains("composer")), "{hits:?}");
         // Ignored build output never shows up
         assert!(FileIndex::default().search(&root, "target/debug", 50).iter().all(|h| !h.path.starts_with("target/")));
+    }
+
+    #[test]
+    fn stops_reading_git_at_the_limit() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let all = git_files_up_to(&root, usize::MAX).unwrap();
+        assert!(all.len() > 10);
+        let some = git_files_up_to(&root, 10).unwrap();
+        assert_eq!(some.len(), 10);
+        assert!(some.iter().all(|p| all.contains(p)));
+    }
+
+    #[test]
+    fn searches_that_miss_together_share_one_read() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let index = FileIndex::default();
+        let lists: Vec<_> = std::thread::scope(|s| {
+            let readers: Vec<_> = (0..4).map(|_| s.spawn(|| index.files(&root))).collect();
+            readers.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        assert!(lists.iter().all(|l| std::sync::Arc::ptr_eq(l, &lists[0])), "one list, read once");
+        assert!(index.reading.lock().unwrap().is_empty());
     }
 
     #[test]

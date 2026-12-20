@@ -10,11 +10,25 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- The window no longer freezes while the session list, Superweave runs or the comparison history load from the database, or while sessions are pinned, restored or have their checks and comparison records saved. Deleting a session or emptying the trash removes worktrees and folders without holding up other work, and reading a key from the keychain no longer blocks profile settings.
+- The Git pane reads a session's branch and remote state with fewer git processes: finding the merge target no longer runs a full status, fetch, push, pull and the pull request lookup skip it, and the pane and header share one read when they ask at once.
+- An untracked file larger than 16 MB is shown as binary in a diff, as git does for large files, instead of being read whole into the patch. Diff counts no longer build the patches of untracked files at all.
+- The terminal sends a burst of output to the window in messages of up to 64 KB at most every 16 ms, instead of one message per read, so a long build log no longer floods the window. Output after a pause, such as a typed key's echo, still shows at once.
+- Starting Plyfold marks the previous run's sessions closed in one database transaction, and a suspended session no longer gets a new log entry for it, so its saved transcript is reused when it is opened.
+- File search for @-mentions reads at most 200,000 paths from git, and searches typed while the list is being read wait for that read instead of each running git.
+- Typing in a session's composer stays responsive while the agent streams: the composer, its pickers and the slash and mention menus no longer redraw on every streamed chunk.
+- A comparison in a hidden tab no longer redraws while its candidates stream, and subagent cards, tabs and the side panel's subagent header no longer redraw for each line their subagent writes.
+- An expanded thought parses only its newest paragraph as it streams instead of the whole thought on every update.
+- Following the end of a streaming conversation measures the view once per frame instead of on every line that changes height.
+- The browser button and tool group summaries no longer rescan every tool output and diff on each tool update; each is read once.
+- Opening a session reads its conversation, the agent's details and its approval mode at the same time instead of one after another.
 - Each message's time and each turn's numbers (end time, tok/s, tokens, cost, time taken, changed files) are always shown, instead of on hover. The setting that chose between the two is gone.
-
-### Fixed
-
+- Several pasted images with the same name in one message, sent to an agent that takes images only as files, no longer overwrite each other: each is saved under a name of its own, and a saved image is never written over an existing file or through a link.
+- A plugin request that reads back two secrets, one containing the other, no longer shows part of the longer one: the longer secret is masked first.
+- A plugin request that fails in curl no longer returns secrets quoted in curl's error message; they are masked as in a response.
+- The Files panel's tree asked git again for every opened folder still loading each time one answered, so opening many folders made a burst of git calls. Each folder is now asked for once.
 - A Superweave workflow in the side panel scrolls again when its records, log or result are longer than the panel. The card used to shrink to the panel's height and cut them off.
+
 ## [0.25.1] - 2026-12-20
 
 ### Fixed

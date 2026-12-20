@@ -21,14 +21,15 @@ export function useGitInfo(id: string, busy: boolean, original = false, live = f
     if (!inTauri || !id) return;
     const current = ++request.current;
     try {
-      const next = await api.gitInfo(id, original);
+      // Reads that run at once share one result; one after a change in the window does not join an older read
+      const next = await api.gitInfo(id, original, String(diffVersion));
       if (current !== request.current) return;
       setInfo(next);
       setError(null);
     } catch (problem) {
       if (current === request.current) setError(String(problem));
     }
-  }, [id, original]);
+  }, [id, original, diffVersion]);
 
   // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
   const visible = useVisible();
