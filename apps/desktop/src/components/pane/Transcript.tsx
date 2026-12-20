@@ -26,7 +26,7 @@ import {
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
-import { currentLang, useT, contentLang } from "@/i18n";
+import { useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
 import { useReducedMotion } from "@/lib/reducedMotion";
@@ -54,6 +54,7 @@ import { useHeldSelector } from "@/lib/visibility";
 import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
 import { useNow } from "./useNow";
+import { dayOf, fullTime, hhmm, SentAt, TimeDivider } from "./TranscriptTime";
 
 function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; children: React.ReactNode; title: string; className?: string }) {
   return (
@@ -64,7 +65,6 @@ function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; 
   );
 }
 
-/** Time the answer finished. Just the time for today, with the date for other days */
 const NOTICE_STYLE = {
   info: { Icon: Info, className: "text-muted-foreground" },
   success: { Icon: CircleCheck, className: "text-working" },
@@ -85,82 +85,6 @@ function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice" }> })
       <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
       <span className={item.level && item.level !== "info" ? "text-foreground" : undefined}>{item.text}</span>
     </p>
-  );
-}
-
-/** Local calendar day of a time, as a number that changes at midnight */
-const dayOf = (ms: number) => {
-  const d = new Date(ms);
-  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-};
-
-type DateFormatters = {
-  relative: Intl.RelativeTimeFormat;
-  daySameYear: Intl.DateTimeFormat;
-  dayOtherYear: Intl.DateTimeFormat;
-  hhmm: Intl.DateTimeFormat;
-  fullTime: Intl.DateTimeFormat;
-};
-
-const DATE_FORMATTERS = new Map<string, DateFormatters>();
-
-function dateFormatters(lang: string): DateFormatters {
-  let cached = DATE_FORMATTERS.get(lang);
-  if (!cached) {
-    cached = {
-      relative: new Intl.RelativeTimeFormat(lang, { numeric: "auto" }),
-      daySameYear: new Intl.DateTimeFormat(lang, { month: "long", day: "numeric", weekday: "short" }),
-      dayOtherYear: new Intl.DateTimeFormat(lang, { year: "numeric", month: "long", day: "numeric", weekday: "short" }),
-      hhmm: new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hour12: false }),
-      fullTime: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "medium" }),
-    };
-    DATE_FORMATTERS.set(lang, cached);
-  }
-  return cached;
-}
-
-/** Today and yesterday by name, else the date (with the year when it is not this one) */
-function dayLabel(ms: number): string {
-  const fmt = dateFormatters(currentLang());
-  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (days === 0 || days === 1) {
-    // "today" stands alone as a label, so it starts with a capital where the language has one
-    const word = fmt.relative.format(-days, "day");
-    return word.charAt(0).toLocaleUpperCase(currentLang()) + word.slice(1);
-  }
-  const sameYear = new Date(ms).getFullYear() === new Date().getFullYear();
-  return (sameYear ? fmt.daySameYear : fmt.dayOtherYear).format(ms);
-}
-
-/** A divider where the day changes, like the date stamps in a chat app */
-function TimeDivider({ at }: { at: number }) {
-  return (
-    <div className="flex items-center gap-3 py-1 text-xs text-muted-foreground">
-      <span className="h-px grow bg-border" />
-      <time dateTime={new Date(at).toISOString()}>{dayLabel(at)}</time>
-      <span className="h-px grow bg-border" />
-    </div>
-  );
-}
-
-/** A time of day (24-hour, no seconds) */
-const hhmm = (ms: number) => dateFormatters(currentLang()).hhmm.format(ms);
-const fullTime = (ms: number) => dateFormatters(currentLang()).fullTime.format(ms);
-
-/** When a message was sent: beside its bubble, on hover (or always with the turn stats setting) */
-function SentAt({ at }: { at: number }) {
-  const always = useStore((s) => s.settings.turn_stats_always === true);
-  return (
-    <time
-      dateTime={new Date(at).toISOString()}
-      title={fullTime(at)}
-      className={cn(
-        "shrink-0 pb-1.5 font-mono text-xs text-muted-foreground tabular",
-        !always && "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none",
-      )}
-    >
-      {hhmm(at)}
-    </time>
   );
 }
 
