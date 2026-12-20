@@ -86,8 +86,6 @@ struct AppSettings {
     ui_scale: u32,
     /// Show the agent's thinking expanded instead of collapsed
     thoughts_expanded: bool,
-    /// Keep each turn's time and numbers (tok/s, tokens, cost, time taken) in view instead of on hover
-    turn_stats_always: bool,
     /// Reopen the sessions that were in panes when the app quit
     restore_panes: bool,
     /// Profile for new sessions: "" uses the one used last
@@ -138,7 +136,6 @@ impl Default for AppSettings {
             keybindings: Default::default(),
             ui_scale: 100,
             thoughts_expanded: false,
-            turn_stats_always: false,
             restore_panes: true,
             default_profile: String::new(),
             default_mode: String::new(),
