@@ -296,7 +296,7 @@ A hook can reach a service on the network, one declared host at a time, with key
   wildcard, IP address or local name (`localhost`, `.local`). Declare one permission per host. The install dialog and
   Settings → Plugins show each as "Connect to <host>".
 - `secrets`: values the person enters in Settings → Plugins (`name`: lowercase letters, digits and underscores;
-  `label`; `url`: where to get one). They are kept in the system keychain under the plugin's folder, so another
+  `label`; `url`: where to get one). They are kept in the OS credential store (the macOS Keychain, the Windows Credential Manager or the Secret Service on Linux) under the plugin's folder, so another
   plugin with the same id cannot read them. Secrets need at least one `network:` permission.
 - `plyfold.fetch(url, { method, headers, body })` → `{ status, ok, text, json }`. `method` is GET (the default),
   POST, PUT, PATCH or DELETE; a `body` that is not a string is sent as JSON. Write a secret as `{{secret:name}}` in

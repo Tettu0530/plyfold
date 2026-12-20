@@ -247,7 +247,7 @@ async function handle(event) {
   hands over the request, so the script never sees the value. A secret value that comes back in a response is
   replaced with `[secret]`.
 - The request is sent only when the URL, once filled in, is `https` on a declared host.
-- The person enters secrets in Settings → Plugins. They are kept in the system keychain.
+- The person enters secrets in Settings → Plugins. They are kept in the OS credential store: the macOS Keychain, the Windows Credential Manager or the Secret Service on Linux.
 
 ## Step 7: a source
 
