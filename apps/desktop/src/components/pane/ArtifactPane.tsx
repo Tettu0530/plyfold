@@ -32,233 +32,23 @@ import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
-import { useLang, useT, type Lang } from "@/i18n";
+import { useLang, useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
 import { isMac } from "@/lib/platform";
-import { artifactLibraryUrl, isArtifactId, openArtifactLink } from "@/lib/urls";
+import { artifactLibraryUrl, openArtifactLink } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { useStore, type ArtifactPage } from "@/state/store";
 import { Spinner } from "../icons";
 import { MENU_ITEM } from "../SessionMenu";
 import { PaneActions } from "./PaneActions";
+import { buildHostHello, parseArtifactMessage, withPlyfoldParam, type ArtifactSaveState, type ArtifactShellState } from "./artifactBridge";
 
 /** After this long without a load event, offer reload / external browser hints */
 const SLOW_MS = 8000;
 
 export function isArtifactEditorUrl(url: string): boolean {
   return openArtifactLink(url) === "view";
-}
-
-const ARTIFACT_LANG: Record<Lang, string> = { ja: "ja", en: "en", zh: "zh-CN", es: "es", pt: "pt", fr: "fr", ko: "ko", ru: "ru" };
-
-/** Append `?plyfold=1&lang=...` to local Open Artifact URLs for iframe rendering while keeping stored/external URLs clean. */
-export function withPlyfoldParam(url: string, lang?: Lang): string {
-  if (!url) return url;
-  try {
-    const parsed = new URL(url);
-    parsed.searchParams.set("plyfold", "1");
-    if (lang) parsed.searchParams.set("lang", ARTIFACT_LANG[lang]);
-    return parsed.href;
-  } catch {
-    return url;
-  }
-}
-
-interface ArtifactAction {
-  id: string;
-  label: string;
-  disabled: boolean;
-}
-
-interface ArtifactLibraryItem {
-  id: string;
-  title: string;
-  typeTitle: string;
-}
-
-interface ArtifactCommentsState {
-  on: boolean;
-  open: boolean;
-  count: number;
-  unread: boolean;
-  ready: boolean;
-}
-
-interface ArtifactOwnerState {
-  session: string;
-  harness: string;
-  harnessTitle: string;
-  live: boolean;
-}
-
-type ArtifactSaveState = "none" | "saving" | "reconnecting" | "unsaved" | "retry" | "readonly";
-
-interface ArtifactShellState {
-  id: string;
-  title: string;
-  type: string;
-  pageReady: boolean;
-  typeTitle: string;
-  root: string;
-  bytes: number | null;
-  pinned: boolean;
-  readOnly: boolean;
-  isTypeServer: boolean;
-  canRename: boolean;
-  canPin: boolean;
-  canDuplicate: boolean;
-  canDelete: boolean;
-  canExport: boolean;
-  canManageModels: boolean;
-  shareOpen: boolean;
-  shared: boolean;
-  agentName: string;
-  working: boolean;
-  saveState: ArtifactSaveState;
-  hasHistory: boolean;
-  historyReady: boolean;
-  comments: ArtifactCommentsState | null;
-  actions: ArtifactAction[];
-  owner: ArtifactOwnerState | null;
-  library: ArtifactLibraryItem[] | null;
-  libraryTotal: number | null;
-}
-
-type ArtifactMessage =
-  | { kind: "home_hello" }
-  | { kind: "shell_hello"; id?: string; title?: string; plyfoldChrome?: boolean }
-  | { kind: "plyfold_state"; state: ArtifactShellState }
-  | { kind: "open_artifact"; id: string; title?: string }
-  | { kind: "close" }
-  | { kind: "open_external"; url: string }
-  | { kind: "open_session"; session: string }
-  | { kind: "new_session"; prompt: string };
-
-const SAVE_STATES = new Set<ArtifactSaveState>(["none", "saving", "reconnecting", "unsaved", "retry", "readonly"]);
-
-function parseShellState(record: Record<string, unknown>): ArtifactShellState | null {
-  if (typeof record.id !== "string" || !isArtifactId(record.id)) return null;
-  const saveState =
-    typeof record.saveState === "string" && SAVE_STATES.has(record.saveState as ArtifactSaveState) ? (record.saveState as ArtifactSaveState) : "none";
-
-  const rawComments =
-    record.comments && typeof record.comments === "object" && !Array.isArray(record.comments) ? (record.comments as Record<string, unknown>) : null;
-  const comments: ArtifactCommentsState | null = rawComments
-    ? {
-        on: rawComments.on === true,
-        open: rawComments.open === true,
-        count: typeof rawComments.count === "number" && Number.isFinite(rawComments.count) ? Math.max(0, rawComments.count) : 0,
-        unread: rawComments.unread === true,
-        ready: rawComments.ready === true,
-      }
-    : null;
-
-  const actions: ArtifactAction[] = Array.isArray(record.actions)
-    ? record.actions.flatMap((entry) => {
-        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
-        const item = entry as Record<string, unknown>;
-        if (typeof item.id !== "string" || typeof item.label !== "string") return [];
-        return [{ id: item.id, label: item.label, disabled: item.disabled === true }];
-      })
-    : [];
-
-  const rawOwner = record.owner && typeof record.owner === "object" && !Array.isArray(record.owner) ? (record.owner as Record<string, unknown>) : null;
-  const owner: ArtifactOwnerState | null =
-    rawOwner && typeof rawOwner.session === "string" && rawOwner.session.length > 0
-      ? {
-          session: rawOwner.session,
-          harness: typeof rawOwner.harness === "string" ? rawOwner.harness : "",
-          harnessTitle: typeof rawOwner.harnessTitle === "string" ? rawOwner.harnessTitle : typeof rawOwner.harness === "string" ? rawOwner.harness : "",
-          live: rawOwner.live === true,
-        }
-      : null;
-
-  const library: ArtifactLibraryItem[] | null = Array.isArray(record.library)
-    ? record.library.flatMap((entry) => {
-        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
-        const item = entry as Record<string, unknown>;
-        if (typeof item.id !== "string" || !isArtifactId(item.id)) return [];
-        return [
-          { id: item.id, title: typeof item.title === "string" ? item.title : item.id, typeTitle: typeof item.typeTitle === "string" ? item.typeTitle : "" },
-        ];
-      })
-    : null;
-
-  return {
-    id: record.id,
-    title: typeof record.title === "string" ? record.title : "",
-    type: typeof record.type === "string" ? record.type : "",
-    pageReady: record.pageReady === true,
-    typeTitle: typeof record.typeTitle === "string" ? record.typeTitle : "",
-    root: typeof record.root === "string" ? record.root : "",
-    bytes: typeof record.bytes === "number" && Number.isFinite(record.bytes) ? record.bytes : null,
-    pinned: record.pinned === true,
-    readOnly: record.readOnly === true,
-    isTypeServer: record.isTypeServer === true,
-    canRename: record.canRename === true,
-    canPin: record.canPin === true,
-    canDuplicate: record.canDuplicate === true,
-    canDelete: record.canDelete === true,
-    canExport: record.canExport === true,
-    canManageModels: record.canManageModels === true,
-    shareOpen: record.shareOpen === true,
-    shared: record.shared === true,
-    agentName: typeof record.agentName === "string" && record.agentName.trim() ? record.agentName.trim() : "Agent",
-    working: record.working === true,
-    saveState,
-    hasHistory: record.hasHistory === true,
-    historyReady: record.historyReady === true,
-    comments,
-    actions,
-    owner,
-    library,
-    libraryTotal: typeof record.libraryTotal === "number" && Number.isFinite(record.libraryTotal) ? record.libraryTotal : null,
-  };
-}
-
-export function parseArtifactMessage(data: unknown): ArtifactMessage | null {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-  const record = data as Record<string, unknown>;
-  switch (record.openArtifact) {
-    case "home_hello":
-      return { kind: "home_hello" };
-    case "shell_hello":
-      return {
-        kind: "shell_hello",
-        id: typeof record.id === "string" && isArtifactId(record.id) ? record.id : undefined,
-        title: typeof record.title === "string" ? record.title : undefined,
-        ...(typeof record.plyfoldChrome === "boolean" ? { plyfoldChrome: record.plyfoldChrome } : {}),
-      };
-    case "plyfold_state": {
-      const state = parseShellState(record);
-      return state ? { kind: "plyfold_state", state } : null;
-    }
-    case "open_artifact":
-      return typeof record.id === "string" && isArtifactId(record.id)
-        ? { kind: "open_artifact", id: record.id, title: typeof record.title === "string" ? record.title : undefined }
-        : null;
-    case "close":
-      return { kind: "close" };
-    case "open_external":
-      return typeof record.url === "string" && /^https?:\/\//i.test(record.url) ? { kind: "open_external", url: record.url } : null;
-    case "open_session":
-      return typeof record.session === "string" && record.session.length > 0 ? { kind: "open_session", session: record.session } : null;
-    case "new_session":
-      return { kind: "new_session", prompt: typeof record.prompt === "string" ? record.prompt : "" };
-    default:
-      return null;
-  }
-}
-
-export function buildHostHello(unifiedToolbar = true) {
-  return {
-    openArtifact: "host_hello" as const,
-    harness: "plyfold",
-    protocol: 1,
-    theme: { scheme: "dark" as const },
-    caps: { toolbar: unifiedToolbar, artifacts: true },
-  };
 }
 
 export function ArtifactPane({ index, id }: { index: number; id: string }) {
