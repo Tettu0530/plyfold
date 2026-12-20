@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- A message from another session failed with "in the middle of a turn" when the recipient's turn ran longer than five minutes. It now waits until that turn ends, shown in the recipient's pane, where you can send it now or drop it.
 - A session could refuse every prompt as "in the middle of a turn" for hours. On reopening a session, Claude Code can start a turn of its own (to deliver an old background-task notice) and never end it, and Plyfold waited for that turn. A prompt from you now goes in anyway: the hanging turn is ended as stopped, and Claude Code queues the prompt if it is still working.
 
 ### Changed
