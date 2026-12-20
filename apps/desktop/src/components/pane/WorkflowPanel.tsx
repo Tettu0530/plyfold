@@ -33,7 +33,9 @@ export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: st
   }
   if (current) {
     return (
-      <div className="flex min-h-0 grow flex-col overflow-y-auto p-1.5">
+      // A block, not a flex column: in a column the card (overflow-hidden) would shrink to the panel's height and clip
+      // its log, leaving nothing to scroll
+      <div className="min-h-0 grow overflow-y-auto p-1.5">
         {sorted.length > 1 && (
           <button
             type="button"

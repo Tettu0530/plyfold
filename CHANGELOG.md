@@ -8,6 +8,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Each message's time and each turn's numbers (end time, tok/s, tokens, cost, time taken, changed files) are always shown, instead of on hover. The setting that chose between the two is gone.
 
+### Fixed
+
+- A Superweave workflow in the side panel scrolls again when its records, log or result are longer than the panel. The card used to shrink to the panel's height and cut them off.
+
 ## [0.25.1] - 2026-12-20
 
 ### Fixed
