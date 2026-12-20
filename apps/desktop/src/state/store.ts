@@ -275,6 +275,8 @@ export interface ArtifactPage {
 const LAST_REPO_KEY = "plyfold.lastRepo";
 const VERDICTS_KEY = "plyfold.verdicts";
 const SUMMARIES_KEY = "plyfold.comparisonSummaries";
+/** Attention notices (error, stalled, waiting) the person has read: kept across restarts */
+const READ_ATTENTION_KEY = "plyfold.readAttention";
 function readComparisonSessions<T>(key: string): Record<string, T> {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -1431,7 +1433,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     effort: loadEffort(),
     unread: {},
     backgroundNotices: [],
-    readAttention: {},
+    readAttention: readComparisonSessions<{ status: SessionRecord["status"]; at: number }>(READ_ATTENTION_KEY),
     markNotificationsRead: (targets) =>
       set((s) => {
         if (!targets.length) return s;
@@ -1448,8 +1450,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
               backgroundNotices = backgroundNotices.filter((notice) => notice.sessionId !== sessionId || notice.taskId !== target.taskId || notice.at !== at);
               break;
             case "attention": {
+              // Read until the session leaves this status: a rename or a restart does not bring it back
               const record = s.sessions[sessionId]?.record;
-              if (record?.status === target.status && record.updated_at === at) readAttention[sessionId] = { status: target.status, at };
+              if (record?.status === target.status) readAttention[sessionId] = { status: target.status, at };
               break;
             }
           }
@@ -3311,6 +3314,29 @@ function saveLayout() {
   }
 }
 if (typeof window !== "undefined") window.addEventListener("pagehide", saveLayout);
+
+// A read attention notice comes back once its session leaves that status and returns to it (stopped with an error
+// again, say): drop the mark when the status changes, or the session is gone. Saved so a restart keeps it
+useStore.subscribe((st, prev) => {
+  if (!st.ready || (st.records === prev.records && st.readAttention === prev.readAttention)) return;
+  let readAttention = st.readAttention;
+  for (const id in st.readAttention) {
+    if (st.records[id]?.status !== st.readAttention[id].status) {
+      if (readAttention === st.readAttention) readAttention = { ...st.readAttention };
+      delete readAttention[id];
+    }
+  }
+  if (readAttention !== st.readAttention) {
+    useStore.setState({ readAttention });
+    return;
+  }
+  if (st.readAttention === prev.readAttention) return;
+  try {
+    localStorage.setItem(READ_ATTENTION_KEY, JSON.stringify(st.readAttention));
+  } catch {
+    // Unavailable storage: the marks last until the app quits
+  }
+});
 
 useStore.subscribe((st, prev) => {
   if (

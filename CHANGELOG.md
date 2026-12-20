@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- A notice that a session stopped with an error, stalled or waits for you leaves the notification list once you mark it read, and stays read after a restart or a rename. It comes back only if the session leaves that state and returns to it.
 - A turn's changed-files button shows on hover, like the copy and other buttons beside it. The time and the numbers stay in view.
 - Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.
 
