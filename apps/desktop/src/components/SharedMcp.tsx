@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import type { McpServerForm } from "@/lib/types";
-import { McpEditor } from "./ProfilesView";
+import { McpEditor } from "./McpEditor";
 
 export function SharedMcp() {
   const t = useT();
