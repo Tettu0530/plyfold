@@ -14,9 +14,9 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use rquickjs::prelude::Async;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Function, Promise};
@@ -127,27 +127,9 @@ async fn execute(source: &str, event: Value, permissions: Vec<String>, host: Arc
     let runtime = AsyncRuntime::new().map_err(|e| e.to_string())?;
     runtime.set_memory_limit(limits.memory).await;
     runtime.set_max_stack_size(512 * 1024).await;
-    let slice = Arc::new(Mutex::new((Instant::now(), Instant::now())));
     let cpu = limits.cpu_slice;
-    let interrupted = Arc::new(AtomicBool::new(false));
-    {
-        let (slice, interrupted) = (slice.clone(), interrupted.clone());
-        runtime
-            .set_interrupt_handler(Some(Box::new(move || {
-                let now = Instant::now();
-                let mut s = slice.lock().unwrap();
-                if now.duration_since(s.1) > Duration::from_millis(50) {
-                    s.0 = now;
-                }
-                s.1 = now;
-                let over = now.duration_since(s.0) > cpu;
-                if over {
-                    interrupted.store(true, Ordering::SeqCst);
-                }
-                over
-            })))
-            .await;
-    }
+    let (over_cpu, interrupted) = crate::cpu_slice_check(cpu);
+    runtime.set_interrupt_handler(Some(Box::new(over_cpu))).await;
     let context = AsyncContext::full(&runtime).await.map_err(|e| e.to_string())?;
     let event = event.to_string();
     let program = format!(
@@ -211,6 +193,7 @@ async fn execute(source: &str, event: Value, permissions: Vec<String>, host: Arc
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::Mutex;
 
     #[derive(Default)]
     struct Fake(Mutex<Vec<(String, Value)>>);

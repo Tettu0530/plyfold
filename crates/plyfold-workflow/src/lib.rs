@@ -10,8 +10,8 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rquickjs::prelude::Async;
@@ -160,6 +160,28 @@ pub async fn run(script: &str, inputs: Value, host: Arc<dyn Host>, limits: Limit
     }
 }
 
+/// An interrupt check that ends a program once it computes for longer than `cpu` without waiting. QuickJS calls it
+/// now and then while code runs, never while the program awaits a host call, so calls close together are one slice
+/// of computing and a slice past the limit is a busy loop. The flag tells afterwards that this check ended it
+pub(crate) fn cpu_slice_check(cpu: Duration) -> (impl FnMut() -> bool + Send + 'static, Arc<AtomicBool>) {
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let flag = interrupted.clone();
+    let (mut slice_start, mut last_call) = (Instant::now(), Instant::now());
+    let check = move || {
+        let now = Instant::now();
+        if now.duration_since(last_call) > Duration::from_millis(50) {
+            slice_start = now;
+        }
+        last_call = now;
+        let over = now.duration_since(slice_start) > cpu;
+        if over {
+            flag.store(true, Ordering::SeqCst);
+        }
+        over
+    };
+    (check, interrupted)
+}
+
 async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limits, stop: StopHandle) -> Outcome {
     let runtime = match AsyncRuntime::new() {
         Ok(rt) => rt,
@@ -167,28 +189,11 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
     };
     runtime.set_memory_limit(limits.memory).await;
     runtime.set_max_stack_size(1024 * 1024).await;
-    // Called now and then while the program computes, never while it waits: a run of calls close together is one slice
-    // of computing, and a slice past the limit (a busy loop) ends the program
-    let slice = Arc::new(Mutex::new((Instant::now(), Instant::now())));
     let cpu = limits.cpu_slice;
-    let interrupted = Arc::new(AtomicBool::new(false));
+    let (mut over_cpu, interrupted) = cpu_slice_check(cpu);
     {
-        let (slice, stop, interrupted) = (slice.clone(), stop.clone(), interrupted.clone());
-        runtime
-            .set_interrupt_handler(Some(Box::new(move || {
-                let now = Instant::now();
-                let mut s = slice.lock().unwrap();
-                if now.duration_since(s.1) > Duration::from_millis(50) {
-                    s.0 = now;
-                }
-                s.1 = now;
-                let over = now.duration_since(s.0) > cpu;
-                if over {
-                    interrupted.store(true, Ordering::SeqCst);
-                }
-                over || stop.stopped()
-            })))
-            .await;
+        let stop = stop.clone();
+        runtime.set_interrupt_handler(Some(Box::new(move || over_cpu() || stop.stopped()))).await;
     }
     let context = match AsyncContext::full(&runtime).await {
         Ok(c) => c,
@@ -317,6 +322,7 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
 
     #[derive(Default)]
