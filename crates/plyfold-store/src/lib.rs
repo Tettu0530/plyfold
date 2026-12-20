@@ -1253,18 +1253,6 @@ impl Store {
         }
     }
 
-    /// Queue an event for batched persistence on the background writer thread without blocking the caller on SQLite.
-    pub fn enqueue_event(&self, session_id: &str, kind: EventKind, payload: &str) {
-        if let Some(batcher) = &self.batcher {
-            let ev = PendingEvent { session_id: session_id.to_string(), profile: None, ts: now_ms(), kind, payload: payload.to_string() };
-            if let Err(ev) = batcher.enqueue(ev) {
-                let _ = self.append_event(&ev.session_id, ev.kind, &ev.payload);
-            }
-        } else {
-            let _ = self.append_event(session_id, kind, payload);
-        }
-    }
-
     /// Queue an event whose profile is already known for batched persistence on the background writer thread.
     pub fn enqueue_event_with_profile(&self, session_id: &str, profile: &str, kind: EventKind, payload: &str) {
         if let Some(batcher) = &self.batcher {
