@@ -567,28 +567,27 @@ async fn deliver_wake(engine: &Engine, app: &AppHandle, session: &str, text: &st
     }
 
     match engine.prompt(session, text).await {
+        // A stopped session is reopened and prompted once more
+        Err(CoreError::NotRunning(_)) => match engine.reopen_session(session).await {
+            Ok(()) | Err(CoreError::AlreadyRunning(_)) => wake_outcome(app, session, text, engine.prompt(session, text).await, "resumed"),
+            Err(_) => json!({ "status": "failed" }),
+        },
+        sent => wake_outcome(app, session, text, sent, "delivered"),
+    }
+}
+
+/// Tell the window what became of a wake prompt and answer the artifact: `started` when the turn began, "queued" when
+/// the session was busy and the window holds the prompt until it is free
+fn wake_outcome(app: &AppHandle, session: &str, text: &str, sent: Result<(), CoreError>, started: &str) -> Value {
+    match sent {
         Ok(()) => {
             let _ = app.emit(ARTIFACT_EVENT, ArtifactEvent::TurnStarted { session: session.to_string(), text: text.to_string() });
-            json!({ "status": "delivered", "session": session })
+            json!({ "status": started, "session": session })
         }
         Err(CoreError::Busy(_)) => {
             let _ = app.emit(ARTIFACT_EVENT, ArtifactEvent::EnqueuePrompt { session: session.to_string(), text: text.to_string() });
             json!({ "status": "queued", "session": session })
         }
-        Err(CoreError::NotRunning(_)) => match engine.reopen_session(session).await {
-            Ok(()) | Err(CoreError::AlreadyRunning(_)) => match engine.prompt(session, text).await {
-                Ok(()) => {
-                    let _ = app.emit(ARTIFACT_EVENT, ArtifactEvent::TurnStarted { session: session.to_string(), text: text.to_string() });
-                    json!({ "status": "resumed", "session": session })
-                }
-                Err(CoreError::Busy(_)) => {
-                    let _ = app.emit(ARTIFACT_EVENT, ArtifactEvent::EnqueuePrompt { session: session.to_string(), text: text.to_string() });
-                    json!({ "status": "queued", "session": session })
-                }
-                Err(_) => json!({ "status": "failed" }),
-            },
-            Err(_) => json!({ "status": "failed" }),
-        },
         Err(_) => json!({ "status": "failed" }),
     }
 }
