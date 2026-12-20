@@ -1,11 +1,27 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ArrowUp, CornerDownRight, Hand, ListOrdered, ListPlus, Mail, Minimize2, Paperclip, Pencil, Repeat, Reply, Square, Terminal, X } from "lucide-react";
+import {
+  ArrowUp,
+  ChevronRight,
+  CornerDownRight,
+  Hand,
+  ListOrdered,
+  ListPlus,
+  Mail,
+  Minimize2,
+  Paperclip,
+  Pencil,
+  Repeat,
+  Reply,
+  Square,
+  Terminal,
+  X,
+} from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { money, tokens } from "@/lib/format";
-import type { ApprovalMode, Category, ConfigOption, SessionDetails, SessionRecord, SlashCommand } from "@/lib/types";
+import type { ApprovalMode, Category, ConfigOption, PendingMail, SessionDetails, SessionRecord, SlashCommand } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isDangerMode, ModeIcon, modeLabel } from "../icons";
 import { Keys } from "../Keys";
@@ -336,56 +352,76 @@ const QueueList = memo(function QueueList({
 const MailList = memo(function MailList({ scope, busy }: { scope: string; busy: boolean }) {
   const t = useT();
   const items = useStore((s) => s.mail[scope]);
-  const { sendMailNow, dropMail } = useStore.getState();
   if (!items?.length) return null;
   return (
-    <div data-composer-mail className="overflow-hidden">
-      <div className="mb-2 flex flex-col gap-2 nested-surface-2.5 border bg-card/60">
-        <div className="flex items-center gap-1.5 px-0.5 text-xs text-muted-foreground">
-          <Mail className="size-3.5" aria-hidden />
-          {t("composer.mailWaiting")}
-          <span className="font-mono tabular">{items.length}</span>
-        </div>
-        {items.map((m) => (
-          <div key={m.id} className="flex flex-col gap-2 rounded-lg border bg-background px-3 py-2">
-            <div className="flex items-start gap-2">
-              {m.reply ? (
-                <Reply className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              ) : (
-                <Mail className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              )}
-              <span className="line-clamp-4 min-w-0 grow leading-relaxed wrap-anywhere whitespace-pre-wrap select-text">
-                <span className={SESSION_MENTION}>@{sessionAddress(m.from)}</span>{" "}
-                <span className="text-muted-foreground">{t(m.reply ? "composer.mailReply" : "composer.mailRequest")}</span>
-                {"\n"}
-                {m.text}
-              </span>
-            </div>
-            <div className="flex items-center gap-1 text-xs">
-              <button
-                type="button"
-                onClick={() => void sendMailNow(scope, m.id).catch(() => {})}
-                title={busy ? t("composer.sendNowInterruptHint") : undefined}
-                className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-foreground hover:bg-accent"
-              >
-                <ArrowUp className="size-3" aria-hidden />
-                {busy ? t("composer.sendNowInterrupt") : t("composer.sendNow")}
-              </button>
-              <button
-                type="button"
-                onClick={() => void dropMail(scope, m.id).catch(() => {})}
-                className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-3" aria-hidden />
-                {t("composer.mailDrop")}
-              </button>
-            </div>
-          </div>
-        ))}
+    <div data-composer-mail className="mb-2 overflow-hidden rounded-lg border bg-card/60">
+      <div className="flex h-7 items-center gap-1.5 px-2.5 text-xs text-muted-foreground">
+        <Mail className="size-3.5" aria-hidden />
+        {t("composer.mailWaiting")}
+        <span className="font-mono tabular">{items.length}</span>
       </div>
+      {items.map((m) => (
+        <MailRow key={m.id} scope={scope} mail={m} busy={busy} />
+      ))}
     </div>
   );
 });
+
+/** One waiting message: a single line with its sender, opened to read the whole text */
+function MailRow({ scope, mail, busy }: { scope: string; mail: PendingMail; busy: boolean }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const { sendMailNow, dropMail } = useStore.getState();
+  const Kind = mail.reply ? Reply : Mail;
+  const sendLabel = busy ? t("composer.sendNowInterrupt") : t("composer.sendNow");
+  return (
+    <div className="border-t">
+      <div className="flex h-8 items-center gap-1 pr-1 pl-1.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="flex h-7 min-w-0 grow items-center gap-1.5 rounded-md px-1 text-left hover:bg-accent"
+        >
+          <ChevronRight
+            className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
+            aria-hidden
+          />
+          <Kind className="size-3.5 shrink-0 text-muted-foreground" aria-label={t(mail.reply ? "composer.mailReply" : "composer.mailRequest")} />
+          <span className={cn(SESSION_MENTION, "max-w-[40%] shrink-0 truncate")}>@{sessionAddress(mail.from)}</span>
+          <span className="min-w-0 truncate text-muted-foreground">{mail.text.split("\n", 1)[0]}</span>
+        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label={sendLabel}
+              onClick={() => void sendMailNow(scope, mail.id).catch(() => {})}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-accent"
+            >
+              <ArrowUp className="size-3.5" aria-hidden />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{busy ? t("composer.sendNowInterruptHint") : sendLabel}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("composer.mailDrop")}
+              onClick={() => void dropMail(scope, mail.id).catch(() => {})}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{t("composer.mailDrop")}</TooltipContent>
+        </Tooltip>
+      </div>
+      {open && <div className="max-h-48 overflow-y-auto px-3 pb-2 pl-12 leading-relaxed wrap-anywhere whitespace-pre-wrap select-text">{mail.text}</div>}
+    </div>
+  );
+}
 
 const EMPTY_QUEUE: Queued[] = [];
 const EMPTY_COMMANDS: SlashCommand[] = [];

@@ -60,7 +60,7 @@ export const composer: Record<keyof typeof source, string> = {
   approvalSideAutoHint:
     "Automático: permite lecturas de archivos y artefactos. Los comandos requieren confirmación y las ediciones en el espacio de trabajo se rechazan.",
   approvalSideAskHint: "Predeterminado: pide confirmación también para lecturas y comandos (las ediciones en el espacio de trabajo se rechazan).",
-  mailWaiting: "Mensajes de otras sesiones, a la espera de que esta termine",
+  mailWaiting: "Mensajes que llegan cuando esta sesión termine",
   mailRequest: "envió un mensaje",
   mailReply: "respondió",
   mailDrop: "No entregar",
