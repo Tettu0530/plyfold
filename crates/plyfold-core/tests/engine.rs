@@ -89,7 +89,7 @@ fn is_status(e: &EngineEvent, want: Status) -> bool {
 }
 
 #[tokio::test]
-async fn session_mailbox_routes_one_reply_to_the_original_sender() {
+async fn sessions_write_back_and_forth_without_a_grant() {
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -116,16 +116,13 @@ async fn session_mailbox_routes_one_reply_to_the_original_sender() {
             })
             .unwrap()
     };
-    async fn send(args: &[String], grant: &str, text: &str) -> Value {
+    async fn send(args: &[String], to: &str, text: &str) -> Value {
         let mut socket = tokio::net::TcpStream::connect(format!("127.0.0.1:{}", args[1])).await.unwrap();
-        let message = json!({"session":args[2],"token":args[3],"grant":grant,"text":text});
+        let message = json!({"op":"message","session":args[2],"token":args[3],"request":{"to":to,"text":text}});
         socket.write_all(format!("{message}\n").as_bytes()).await.unwrap();
         let mut result = String::new();
         BufReader::new(socket).read_line(&mut result).await.unwrap();
         serde_json::from_str(&result).unwrap()
-    }
-    fn grant(prompt: &str) -> &str {
-        prompt.split_once("with grant ").unwrap().1.split_ascii_whitespace().next().unwrap().trim_end_matches('.')
     }
     async fn received(events: &mut Receiver<EngineEvent>, recipient: &str) -> String {
         let event = wait_for(
@@ -140,22 +137,27 @@ async fn session_mailbox_routes_one_reply_to_the_original_sender() {
     let source_args = args(&source.id);
     let target_args = args(&target.id);
     let handoff = eng.prepare_session_message(&source.id, &target.id, "Please request a review").unwrap();
-    assert!(handoff.contains(&target.id));
-    assert!(send(&target_args, grant(&handoff), "wrong sender").await.get("error").is_some());
-    assert_eq!(send(&source_args, grant(&handoff), "Review this patch").await["session_id"], target.id);
-    assert!(send(&source_args, grant(&handoff), "duplicate").await.get("error").is_some());
+    assert!(handoff.contains(&format!("with session {:?}", target.id)) && !handoff.contains("grant"));
+    // A wrong token is refused
+    let mut forged = source_args.clone();
+    forged[3] = "forged".into();
+    assert!(send(&forged, &target.id, "forged").await.get("error").is_some());
+    assert_eq!(send(&source_args, &target.id, "Review this patch").await["session_id"], target.id);
     let request = received(&mut events, &target.id).await;
     assert!(request.contains(&source.id) && request.contains("Author") && request.contains("Review this patch"));
-    assert_eq!(send(&target_args, grant(&request), "Review completed").await["session_id"], source.id);
-    assert!(send(&target_args, grant(&request), "duplicate reply").await.get("error").is_some());
+    assert!(request.contains(&format!("with session {:?}", source.id)));
+    // The answer arrives as a reply (information), so the two agents do not keep answering each other
+    assert_eq!(send(&target_args, &source.id, "Review completed").await["session_id"], source.id);
     let reply = received(&mut events, &source.id).await;
-    assert!(reply.contains(&target.id) && reply.contains("Review completed") && !reply.contains("with grant"));
+    assert!(reply.starts_with("Plyfold reply") && reply.contains(&target.id) && reply.contains("Review completed") && !reply.contains("grant"));
+    // Either side can write again: the next one is a new request
+    assert_eq!(send(&source_args, &target.id, "One more thing").await["session_id"], target.id);
     eng.close_session(&source.id).await.unwrap();
     eng.close_session(&target.id).await.unwrap();
 }
 
 #[tokio::test]
-async fn an_agent_can_message_a_session_it_chose_once_the_person_allows_it() {
+async fn an_agent_can_message_any_session_it_finds_at_once() {
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -198,20 +200,8 @@ async fn an_agent_can_message_a_session_it_chose_once_the_person_allows_it() {
     let ids: Vec<&str> = listed["sessions"].as_array().unwrap().iter().filter_map(|s| s["id"].as_str()).collect();
     assert_eq!(ids, [target.id.as_str()]);
 
-    // Asked first: declining it sends nothing and tells the agent
-    let declined = tokio::spawn(op("message", json!({"to": target.id, "text": "Never mind"})));
-    let EngineEvent::MailAsk { session_id, ask } = wait_for(&mut events, |e| matches!(e, EngineEvent::MailAsk { .. })).await else { unreachable!() };
-    assert_eq!((session_id.as_str(), ask.to.id.as_str(), ask.text.as_str()), (source.id.as_str(), target.id.as_str(), "Never mind"));
-    assert_eq!(eng.mail_asks().len(), 1);
-    eng.answer_mail_ask(&source.id, &ask.id, false).unwrap();
-    assert_eq!(declined.await.unwrap()["status"], "declined");
-    assert!(eng.mail_asks().is_empty());
-
-    // Allowing it delivers it, with a grant to reply
-    let allowed = tokio::spawn(op("message", json!({"to": target.id, "text": "Please review the parser"})));
-    let EngineEvent::MailAsk { ask, .. } = wait_for(&mut events, |e| matches!(e, EngineEvent::MailAsk { .. })).await else { unreachable!() };
-    eng.answer_mail_ask(&source.id, &ask.id, true).unwrap();
-    assert_eq!(allowed.await.unwrap()["status"], "queued");
+    // Sent at once, with no one asked
+    assert_eq!(op("message", json!({"to": target.id, "text": "Please review the parser"})).await["status"], "queued");
     let delivered = wait_for(
         &mut events,
         |e| matches!(e, EngineEvent::Update { session_id, update } if *session_id == target.id && update["sessionUpdate"] == "plyfold_mailbox_turn"),
@@ -219,13 +209,9 @@ async fn an_agent_can_message_a_session_it_chose_once_the_person_allows_it() {
     .await;
     let EngineEvent::Update { update, .. } = delivered else { unreachable!() };
     let text = update["text"].as_str().unwrap();
-    assert!(text.contains("Please review the parser") && text.contains("with grant"));
+    assert!(text.contains("Please review the parser") && text.contains(&format!("with session {:?}", source.id)));
 
-    // With asking turned off it goes at once; itself and unknown sessions are refused
-    eng.set_ask_session_messages(false);
-    // (the reviewer may still be busy with the first one: the message then waits for it, as any other does)
-    assert_eq!(op("message", json!({"to": target.id, "text": "One more thing"})).await["status"], "queued");
-    assert!(eng.mail_asks().is_empty());
+    // Itself and unknown sessions are refused
     assert!(op("message", json!({"to": source.id, "text": "to myself"})).await.get("error").is_some());
     assert!(op("message", json!({"to": "s-missing", "text": "hello"})).await.get("error").is_some());
     eng.close_session(&source.id).await.unwrap();
@@ -260,12 +246,11 @@ async fn a_message_for_a_busy_session_waits_and_can_be_sent_now_or_dropped() {
         })
         .unwrap();
     let send = |text: &'static str| {
-        let handoff = eng.prepare_session_message(&source.id, &target.id, "Ask for a review").unwrap();
-        let grant = handoff.split_once("with grant ").unwrap().1.split_ascii_whitespace().next().unwrap().trim_end_matches('.').to_string();
         let args = source_args.clone();
+        let to = target.id.clone();
         async move {
             let mut socket = tokio::net::TcpStream::connect(format!("127.0.0.1:{}", args[1])).await.unwrap();
-            let message = json!({"session":args[2],"token":args[3],"grant":grant,"text":text});
+            let message = json!({"op":"message","session":args[2],"token":args[3],"request":{"to":to,"text":text}});
             socket.write_all(format!("{message}\n").as_bytes()).await.unwrap();
             let mut result = String::new();
             BufReader::new(socket).read_line(&mut result).await.unwrap();

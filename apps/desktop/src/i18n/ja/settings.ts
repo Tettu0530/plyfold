@@ -23,8 +23,6 @@ export const settings = {
   stallDetail: "ターン中にこの時間以上データが届かない場合、無応答として通知します",
   suspendIdle: "使っていないセッションを休ませる",
   suspendIdleDetail: "この時間何もしていないセッションのエージェントを止めて、メモリを空けます。次に送ると開き直します",
-  askSessionMessages: "エージェントが選んだセッションへの送信を確認する",
-  askSessionMessagesDetail: "オフにすると、エージェントが自分で宛先を選んだメッセージを確認なしで送ります。@ で指定した宛先と返信は、いつも確認なしで送ります",
   suspendIdleOff: "オフ",
   seconds: "{count}秒",
   minutes: "{count}分",

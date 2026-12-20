@@ -7,7 +7,6 @@ export const store: Record<keyof typeof source, string> = {
   notifyError: "Detenido con error: {error}",
   notifyTurnEnded: "Turno finalizado",
   notifyWorkflowDone: "Superweave «{title}» terminado",
-  notifyMailAsk: "¿Permitir un mensaje a {title}?",
   notifyWorkflowFailed: "Superweave «{title}» falló",
   notifyDelegateDone: "La sesión delegada terminó su turno",
   notifyLimited: "Detenida por un límite de uso",

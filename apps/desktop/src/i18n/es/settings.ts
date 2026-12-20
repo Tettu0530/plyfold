@@ -25,9 +25,6 @@ export const settings: Record<keyof typeof source, string> = {
   stallDetail: "Si no llega nada durante este tiempo en un turno, la sesión se marca como sin respuesta.",
   suspendIdle: "Suspender sesiones inactivas",
   suspendIdleDetail: "Detiene el agente de una sesión que lleva este tiempo sin actividad para liberar memoria. El siguiente mensaje la vuelve a abrir",
-  askSessionMessages: "Preguntar antes de que los agentes escriban a otras sesiones",
-  askSessionMessagesDetail:
-    "Si está desactivado, un mensaje que un agente dirige a una sesión elegida por él se envía sin preguntar. Los mensajes a una sesión que indicas con @ y las respuestas nunca preguntan",
   suspendIdleOff: "No",
   seconds: "{count}s",
   minutes: "{count}m",

@@ -989,7 +989,7 @@ const Segment = memo(
               case "tools":
                 if (b.delegate) return <DelegateCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;
                 if (b.workflow) return <WorkflowCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;
-                if (b.mail) return <MailCall key={b.itemIndex} tool={b.tools[0].tool} sessionId={sessionId} />;
+                if (b.mail) return <MailCall key={b.itemIndex} tool={b.tools[0].tool} />;
                 return (
                   <div key={b.itemIndex} className="flex flex-col gap-3">
                     <ToolCalls

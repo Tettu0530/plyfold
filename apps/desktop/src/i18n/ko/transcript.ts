@@ -36,7 +36,6 @@ export const transcript: Record<keyof typeof source, string> = {
   mailTo: "「{title}」에 보낸 메시지",
   mailToUnknown: "다른 세션에 보낸 메시지",
   mailSending: "보내는 중",
-  mailAsking: "확인 대기",
   mailSent: "보냄",
   mailDeclined: "보내지 않음",
   mailAnsweredLater: "나중에 응답함",

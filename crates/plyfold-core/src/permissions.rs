@@ -294,8 +294,8 @@ fn is_artifact_tool(v: &Value) -> bool {
     tool_name(v).is_some_and(matches) || (tool_name(v).is_none() && v["toolCall"]["title"].as_str().is_some_and(matches))
 }
 
-/// Plyfold's own session-message tools (send_message, list_sessions). Plyfold decides about a message itself (the
-/// person's @, a reply grant, or its own confirmation card), so the agent's permission prompt would only ask twice
+/// Plyfold's own session-message tools (send_message, list_sessions). Sessions may message each other freely, so the
+/// agent's own permission prompt would only get in the way
 fn is_mailbox_message_tool(v: &Value) -> bool {
     if effective_kind(v) == Some("execute") {
         return false;

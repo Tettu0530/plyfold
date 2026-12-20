@@ -25,9 +25,6 @@ export const settings: Record<keyof typeof source, string> = {
   stallDetail: "If nothing arrives for this long during a turn, the session is reported as stalled",
   suspendIdle: "Suspend idle sessions",
   suspendIdleDetail: "Stop the agent of a session that has done nothing for this long, to free memory. The next message reopens it",
-  askSessionMessages: "Ask before agents message other sessions",
-  askSessionMessagesDetail:
-    "When off, a message an agent addresses to a session it chose goes without asking. Messages to a session you named with @, and replies, never ask",
   suspendIdleOff: "Off",
   seconds: "{count}s",
   minutes: "{count}m",

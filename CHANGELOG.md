@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Sessions message each other without conditions. An agent can find any open session with list_sessions and send to it at once; there is no confirmation card and no setting for it any more, and no one-message grant that runs out. Plyfold still marks the answer to a request as a reply, so two agents do not keep answering each other.
 - The window no longer freezes while the session list, Superweave runs or the comparison history load from the database, or while sessions are pinned, restored or have their checks and comparison records saved. Deleting a session or emptying the trash removes worktrees and folders without holding up other work, and reading a key from the keychain no longer blocks profile settings.
 - The Git pane reads a session's branch and remote state with fewer git processes: finding the merge target no longer runs a full status, fetch, push, pull and the pull request lookup skip it, and the pane and header share one read when they ask at once.
 - An untracked file larger than 16 MB is shown as binary in a diff, as git does for large files, instead of being read whole into the patch. Diff counts no longer build the patches of untracked files at all.

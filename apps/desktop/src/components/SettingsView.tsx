@@ -351,9 +351,6 @@ export function SettingsView() {
                     }))}
                   />
                 </Row>
-                <Row label={t("settings.askSessionMessages")} htmlFor="st-ask-messages" detail={t("settings.askSessionMessagesDetail")}>
-                  <Switch id="st-ask-messages" checked={settings.ask_session_messages !== false} onCheckedChange={(v) => change({ ask_session_messages: v })} />
-                </Row>
                 <Row
                   label={t("settings.defaultProfile")}
                   detail={settings.default_profile ? t("settings.defaultProfileDetailFixed") : t("settings.defaultProfileDetailLast")}

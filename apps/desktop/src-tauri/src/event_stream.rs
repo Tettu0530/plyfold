@@ -52,8 +52,6 @@ fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
         | E::ResumeScheduled { session_id, .. }
         | E::MailWaiting { session_id, .. }
         | E::MailResolved { session_id, .. }
-        | E::MailAsk { session_id, .. }
-        | E::MailAskResolved { session_id, .. }
         | E::PluginNotify { session_id, .. }
         | E::ApprovalMode { session_id, .. } => session_id,
     }

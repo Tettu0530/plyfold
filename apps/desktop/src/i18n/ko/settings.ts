@@ -25,8 +25,6 @@ export const settings: Record<keyof typeof source, string> = {
   stallDetail: "턴 중에 이 시간 동안 새 응답이 없으면 세션을 응답 없음으로 표시합니다.",
   suspendIdle: "사용하지 않는 세션 일시 중지",
   suspendIdleDetail: "이 시간 동안 아무 작업도 하지 않은 세션의 에이전트를 멈춰 메모리를 확보합니다. 다음 메시지를 보내면 다시 엽니다",
-  askSessionMessages: "에이전트가 다른 세션에 메시지를 보내기 전에 확인",
-  askSessionMessagesDetail: "끄면 에이전트가 직접 고른 세션에 보내는 메시지를 확인 없이 보냅니다. @로 지정한 세션과 답장은 항상 확인 없이 보냅니다",
   suspendIdleOff: "끔",
   seconds: "{count}초",
   minutes: "{count}분",

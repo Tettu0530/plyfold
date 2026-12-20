@@ -252,18 +252,6 @@ pub(crate) fn prepare_session_message(state: State<'_, AppState>, from: String, 
     state.engine.prepare_session_message(&from, &to, &text).map_err(err)
 }
 
-/// Messages agents asked to send to sessions they chose, waiting for the person: (sending session, message)
-#[tauri::command]
-pub(crate) fn mail_asks(state: State<'_, AppState>) -> Vec<(String, plyfold_core::mailbox::MailAsk)> {
-    state.engine.mail_asks()
-}
-
-/// Allow or decline a message an agent asked to send to a session it chose
-#[tauri::command]
-pub(crate) fn answer_mail_ask(state: State<'_, AppState>, session: String, ask: String, allow: bool) -> CmdResult<()> {
-    state.engine.answer_mail_ask(&session, &ask, allow).map_err(err)
-}
-
 /// Messages from other sessions that are waiting for their recipient: (recipient session, message)
 #[tauri::command]
 pub(crate) fn waiting_mail(state: State<'_, AppState>) -> Vec<(String, plyfold_core::mailbox::PendingMail)> {

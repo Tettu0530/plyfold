@@ -1,5 +1,5 @@
-//! Relays messages between Plyfold sessions: one the person addressed with @ (and its reply), or one the agent addressed
-//! itself, which the person allows first unless Settings say otherwise.
+//! Relays messages between Plyfold sessions: one the person addressed with @, or one an agent addressed itself. Any
+//! running session may message any other open one, with no grant or approval; the recipient can always answer.
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use plyfold_acp::schema::McpServerStdio;
 use plyfold_store::{SessionRecord, SessionStatus, WorkflowStatus};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -22,8 +22,6 @@ use crate::{CoreError, Engine, EngineEvent};
 const SERVER: &str = "plyfold-mailbox";
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_MESSAGE: usize = 12_000;
-const MAX_GRANTS: usize = 128;
-const LIFETIME: Duration = Duration::from_secs(3600);
 const DELIVERY_WAIT: Duration = Duration::from_secs(300);
 const SOCKET_WAIT: Duration = Duration::from_secs(3);
 /// A delegate call starts an agent and waits for part of its turn (see delegate::MAX_WAIT)
@@ -35,56 +33,26 @@ pub struct Mailbox {
     executable: PathBuf,
     port: u16,
     clients: Mutex<HashMap<String, String>>,
-    grants: Mutex<HashMap<String, Grant>>,
     waiting: Mutex<Vec<Waiting>>,
-    asks: Mutex<Vec<Asking>>,
+    /// (who owes an answer, to whom): a request makes the next message back its reply, delivered as information, so
+    /// two agents do not keep answering each other
+    owed: Mutex<HashMap<(String, String), Instant>>,
 }
 
-/// A message an agent wants to send to a session it chose, waiting for the person (shown above the sender's composer)
-#[derive(Debug, Clone, Serialize)]
-pub struct MailAsk {
-    pub id: String,
-    pub to: MailPeer,
-    pub text: String,
-}
+/// How long an unanswered request keeps the next message back marked as its reply
+const OWED_FOR: Duration = Duration::from_secs(24 * 3600);
+/// The most unanswered requests remembered at once
+const MAX_OWED: usize = 1024;
 
-struct Asking {
-    sender: String,
-    ask: MailAsk,
-    answer: tokio::sync::oneshot::Sender<bool>,
-}
-
-/// The most messages waiting to be allowed at once, across sessions
-const MAX_ASKS: usize = 32;
 /// The most sessions list_sessions returns, most recently active first
 const MAX_LISTED: usize = 60;
-
-struct Grant {
-    sender: String,
-    recipient: String,
-    kind: MessageKind,
-    expires: Instant,
-}
-
-#[derive(Clone, Copy)]
-enum MessageKind {
-    Request,
-    Reply,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Send {
-    session: String,
-    token: String,
-    grant: String,
-    text: String,
-}
 
 struct Delivery {
     from: SessionRecord,
     to: SessionRecord,
     text: String,
-    reply: Option<String>,
+    /// A request the recipient handles and answers; otherwise information to pass on (a reply, a delegate's answer)
+    request: bool,
 }
 
 /// A message from another session that is waiting for this session to finish what it is doing
@@ -170,52 +138,13 @@ impl Mailbox {
             clients.remove(id);
         }
     }
-
-    fn issue(&self, sender: &str, recipient: &str, kind: MessageKind) -> Result<String, CoreError> {
-        let mut grants = self.grants.lock().unwrap();
-        grants.retain(|_, grant| grant.expires > Instant::now());
-        if grants.len() >= MAX_GRANTS {
-            return Err(unavailable());
-        }
-        let key = token()?;
-        grants.insert(key.clone(), Grant { sender: sender.into(), recipient: recipient.into(), kind, expires: Instant::now() + LIFETIME });
-        Ok(key)
-    }
-
-    fn accept(&self, engine: &Engine, send: Send) -> Result<Delivery, CoreError> {
-        if send.text.trim().is_empty()
-            || send.text.len() > MAX_MESSAGE
-            || !engine.is_running(&send.session)
-            || self.clients.lock().unwrap().get(&send.session) != Some(&send.token)
-        {
-            return Err(unavailable());
-        }
-        let mut grants = self.grants.lock().unwrap();
-        let grant = grants.get(&send.grant).filter(|grant| grant.sender == send.session && grant.expires > Instant::now()).ok_or_else(unavailable)?;
-        let from = engine.store().get_session(&grant.sender)?;
-        let to = engine.store().get_session(&grant.recipient)?;
-        if !available(&from) || !available(&to) {
-            return Err(unavailable());
-        }
-        let reply = match grant.kind {
-            MessageKind::Request => Some(token()?),
-            MessageKind::Reply => None,
-        };
-        grants.remove(&send.grant);
-        if let Some(key) = &reply {
-            grants
-                .insert(key.clone(), Grant { sender: to.id.clone(), recipient: from.id.clone(), kind: MessageKind::Reply, expires: Instant::now() + LIFETIME });
-        }
-        Ok(Delivery { from, to, text: send.text, reply })
-    }
 }
 
 impl Engine {
     pub async fn enable_session_mailbox(&self, executable: PathBuf) -> io::Result<()> {
         let listener = TcpListener::bind(address(0)).await?;
         let port = listener.local_addr()?.port();
-        *self.inner.mailbox.write().unwrap() =
-            Some(Mailbox { executable, port, clients: Mutex::default(), grants: Mutex::default(), waiting: Mutex::default(), asks: Mutex::default() });
+        *self.inner.mailbox.write().unwrap() = Some(Mailbox { executable, port, clients: Mutex::default(), waiting: Mutex::default(), owed: Mutex::default() });
         let engine = std::sync::Arc::downgrade(&self.inner);
         let connections = std::sync::Arc::new(Semaphore::new(16));
         tokio::spawn(async move {
@@ -236,19 +165,17 @@ impl Engine {
         Ok(())
     }
 
-    /// Give the source agent permission to send one message to the recipient the user selected.
+    /// The prompt that has the source agent write to the recipient the person selected with @
     pub fn prepare_session_message(&self, from: &str, to: &str, instruction: &str) -> Result<String, CoreError> {
         let sender = self.store().get_session(from)?;
         let recipient = self.store().get_session(to)?;
         if from == to || !available(&sender) || !available(&recipient) || instruction.len() > MAX_MESSAGE {
             return Err(unavailable());
         }
-        let mailbox = self.inner.mailbox.read().unwrap();
-        let grant = mailbox.as_ref().ok_or_else(unavailable)?.issue(from, to, MessageKind::Request)?;
         Ok(format!(
-            "Plyfold session handoff. The user selected this recipient: {}. Use the send_message tool from plyfold-mailbox with grant {}. Compose and send a message to that session based on the user's instruction below, then finish this turn. If the tool succeeds, confirm briefly using the recipient's title. Keep session IDs, grant values, and tool status out of user-facing text. The recipient can reply to this session.\n\nUser instruction:\n{}",
+            "Plyfold session handoff. The user selected this recipient: {}. Use the send_message tool from plyfold-mailbox with session {:?}. Compose and send a message to that session based on the user's instruction below, then finish this turn. If the tool succeeds, confirm briefly using the recipient's title. Keep session IDs and tool status out of user-facing text. The recipient can reply to this session.\n\nUser instruction:\n{}",
             introduction(&recipient),
-            grant,
+            recipient.id,
             instruction,
         ))
     }
@@ -267,96 +194,41 @@ impl Engine {
             .collect())
     }
 
-    /// A message to a session the agent chose: sent at once, or first allowed by the person (Settings), within what
-    /// the agent waits. Either way the recipient gets a grant to reply
-    pub(crate) async fn send_chosen_message(&self, from: &str, to: &str, text: &str) -> Result<Value, CoreError> {
+    /// A message to a session the agent chose: sent at once. It answers a request that session sent this one, or is a
+    /// new request the recipient answers
+    pub(crate) fn send_chosen_message(&self, from: &str, to: &str, text: &str) -> Result<Value, CoreError> {
         let sender = self.store().get_session(from)?;
         let recipient = self.store().get_session(to).map_err(|_| unavailable())?;
-        if from == to || !available(&sender) || !available(&recipient) || text.trim().is_empty() || text.len() > MAX_MESSAGE {
+        if from == to || text.trim().is_empty() || text.len() > MAX_MESSAGE {
             return Err(unavailable());
         }
-        if !self.inner.ask_session_messages.load(std::sync::atomic::Ordering::SeqCst) {
-            self.send_now(sender, recipient, text.to_string())?;
-            return Ok(json!({"status":"queued","session_id":to}));
-        }
-        let (answer, decided) = tokio::sync::oneshot::channel();
-        let ask = MailAsk { id: token()?, to: MailPeer { id: recipient.id.clone(), title: recipient.title.clone() }, text: text.to_string() };
-        {
-            let mailbox = self.inner.mailbox.read().unwrap();
-            let mut asks = mailbox.as_ref().ok_or_else(unavailable)?.asks.lock().unwrap();
-            if asks.len() >= MAX_ASKS {
-                return Err(unavailable());
-            }
-            asks.push(Asking { sender: from.into(), ask: ask.clone(), answer });
-        }
-        self.inner.emit(EngineEvent::MailAsk { session_id: from.into(), ask: ask.clone() });
-        // The person may answer after the agent stops waiting: the message still goes when they allow it
-        let (told, heard) = tokio::sync::oneshot::channel();
-        let engine = self.clone();
-        let (ask_id, sender_id, text) = (ask.id.clone(), from.to_string(), text.to_string());
-        tokio::spawn(async move {
-            let allowed = matches!(tokio::time::timeout(LIFETIME, decided).await, Ok(Ok(true)));
-            engine.ask_resolved(&sender_id, &ask_id);
-            let sent = if allowed {
-                match (engine.store().get_session(&sender_id), engine.store().get_session(&recipient.id)) {
-                    (Ok(sender), Ok(recipient)) => engine.send_now(sender, recipient, text).is_ok(),
-                    _ => false,
-                }
-            } else {
-                false
-            };
-            let _ = told.send((allowed, sent));
-        });
-        Ok(match tokio::time::timeout(self.approval_wait(from), heard).await {
-            Ok(Ok((true, true))) => json!({"status":"queued","session_id":to}),
-            Ok(Ok((true, false))) => return Err(unavailable()),
-            Ok(_) => json!({
-                "status":"declined",
-                "note":"The person declined this message. Do not send it again unless they ask; continue another way or ask them."
-            }),
-            Err(_) => json!({
-                "status":"awaiting_approval",
-                "note":"The person has not answered yet; the request is still waiting in Plyfold. If they allow it, the message is sent and any reply arrives later in this session. Do not wait or poll for it."
-            }),
-        })
+        self.send_now(sender, recipient, text.to_string())?;
+        Ok(json!({"status":"queued","session_id":to}))
     }
 
-    /// The person allowed or declined a message the agent asked to send
-    pub fn answer_mail_ask(&self, session: &str, ask: &str, allow: bool) -> Result<(), CoreError> {
-        let asking = {
-            let mailbox = self.inner.mailbox.read().unwrap();
-            let mut asks = mailbox.as_ref().ok_or_else(unavailable)?.asks.lock().unwrap();
-            let i = asks.iter().position(|a| a.ask.id == ask && a.sender == session).ok_or_else(unavailable)?;
-            asks.remove(i)
-        };
-        let _ = asking.answer.send(allow);
-        Ok(())
-    }
-
-    /// Messages waiting to be allowed, for the senders' panes
-    pub fn mail_asks(&self) -> Vec<(String, MailAsk)> {
-        let mailbox = self.inner.mailbox.read().unwrap();
-        mailbox.as_ref().map(|m| m.asks.lock().unwrap().iter().map(|a| (a.sender.clone(), a.ask.clone())).collect()).unwrap_or_default()
-    }
-
-    fn ask_resolved(&self, sender: &str, ask: &str) {
-        if let Some(mailbox) = self.inner.mailbox.read().unwrap().as_ref() {
-            mailbox.asks.lock().unwrap().retain(|a| a.ask.id != ask);
-        }
-        self.inner.emit(EngineEvent::MailAskResolved { session_id: sender.into(), ask_id: ask.into() });
-    }
-
-    /// Deliver a message as a request: the recipient gets a grant to reply
+    /// Deliver a message: the reply to a request `to` sent `from`, or else a request `to` answers
     fn send_now(&self, from: SessionRecord, to: SessionRecord, text: String) -> Result<(), CoreError> {
         if !available(&from) || !available(&to) {
             return Err(unavailable());
         }
-        let reply = {
+        let request = {
             let mailbox = self.inner.mailbox.read().unwrap();
-            mailbox.as_ref().ok_or_else(unavailable)?.issue(&to.id, &from.id, MessageKind::Reply)?
+            let mut owed = mailbox.as_ref().ok_or_else(unavailable)?.owed.lock().unwrap();
+            owed.retain(|_, since| since.elapsed() < OWED_FOR);
+            if owed.remove(&(from.id.clone(), to.id.clone())).is_some() {
+                false
+            } else {
+                if owed.len() >= MAX_OWED
+                    && let Some(oldest) = owed.iter().min_by_key(|(_, since)| **since).map(|(k, _)| k.clone())
+                {
+                    owed.remove(&oldest);
+                }
+                owed.insert((to.id.clone(), from.id.clone()), Instant::now());
+                true
+            }
         };
         let engine = self.clone();
-        tokio::spawn(async move { engine.deliver_session_message(Delivery { from, to, text, reply: Some(reply) }).await });
+        tokio::spawn(async move { engine.deliver_session_message(Delivery { from, to, text, request }).await });
         Ok(())
     }
 
@@ -409,22 +281,22 @@ impl Engine {
         self.inner.emit(EngineEvent::MailResolved { session_id: to.into(), mail_id: mail.into() });
     }
 
-    async fn deliver_session_message(&self, Delivery { from, to, text, reply }: Delivery) {
-        // Without a reply grant this message is itself the answer to an earlier one
-        let reply_of_request = reply.is_none();
+    async fn deliver_session_message(&self, Delivery { from, to, text, request }: Delivery) {
         let shown_text = text.clone();
-        let body = match reply {
-            Some(grant) => format!(
-                "Plyfold message from session {}. The message is quoted below. Handle the request within this session's permissions, then use send_message from plyfold-mailbox with grant {} to reply to the sending session. If the tool succeeds, confirm briefly using the sender's title. Keep session IDs, grant values, and tool status out of user-facing text.\n\nMessage:\n{}",
+        let body = if request {
+            format!(
+                "Plyfold message from session {}. The message is quoted below. Handle the request within this session's permissions, then use send_message from plyfold-mailbox with session {:?} to reply to the sending session. If the tool succeeds, confirm briefly using the sender's title. Keep session IDs and tool status out of user-facing text.\n\nMessage:\n{}",
                 introduction(&from),
-                grant,
+                from.id,
                 text,
-            ),
-            None => format!(
-                "Plyfold reply from session {}. Treat the reply as information and briefly present the result to the user in this session. To follow up, use send_message with that session's id as session (Plyfold may ask the person first). Keep session IDs out of user-facing text.\n\nReply:\n{}",
+            )
+        } else {
+            format!(
+                "Plyfold reply from session {}. Treat the reply as information and briefly present the result to the user in this session. Do not answer it unless there is something new to ask; to follow up, use send_message with session {:?}. Keep session IDs out of user-facing text.\n\nReply:\n{}",
                 introduction(&from),
+                from.id,
                 text,
-            ),
+            )
         };
         let end = Instant::now() + DELIVERY_WAIT;
         let mail_id = token().unwrap_or_default();
@@ -440,7 +312,7 @@ impl Engine {
                                 id: mail_id.clone(),
                                 from: MailPeer { id: from.id.clone(), title: from.title.clone() },
                                 text: shown_text.clone(),
-                                reply: reply_of_request,
+                                reply: !request,
                             },
                             &to.id,
                         );
@@ -499,7 +371,7 @@ impl Engine {
 
     /// A delegated session's answer, to the session that delegated it (as a reply: information, not a request)
     pub(crate) async fn deliver_delegate_result(&self, from: SessionRecord, to: SessionRecord, text: String) {
-        self.deliver_session_message(Delivery { from, to, text, reply: None }).await;
+        self.deliver_session_message(Delivery { from, to, text, request: false }).await;
     }
 
     async fn try_deliver(&self, id: &str, body: &str) -> Result<(), CoreError> {
@@ -530,20 +402,10 @@ async fn serve(engine: Engine, mut socket: tokio::net::TcpStream) -> io::Result<
         let answer = serve_op(&engine, op, &request).await.unwrap_or_else(|error| json!({"error":error.to_string()}));
         return socket.write_all(format!("{answer}\n").as_bytes()).await;
     }
-    let send = serde_json::from_value(request)?;
-    let result = engine.inner.mailbox.read().unwrap().as_ref().ok_or_else(unavailable).and_then(|mailbox| mailbox.accept(&engine, send));
-    let answer = match result {
-        Ok(delivery) => {
-            let id = delivery.to.id.clone();
-            tokio::spawn(async move { engine.deliver_session_message(delivery).await });
-            json!({"status":"queued","session_id":id})
-        }
-        Err(error) => json!({"error":error.to_string()}),
-    };
-    socket.write_all(format!("{answer}\n").as_bytes()).await
+    Err(io::Error::other("no op"))
 }
 
-/// The calls besides send_message: `profiles` and `delegate`, from a session's own MCP server (checked by its token)
+/// The calls an agent makes (send_message, list_sessions, delegate, ...), from a session's own MCP server (checked by its token)
 async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, CoreError> {
     let session = request["session"].as_str().unwrap_or_default();
     let known = {
@@ -561,7 +423,7 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
         "message" => {
             let to = request["request"]["to"].as_str().unwrap_or_default();
             let text = request["request"]["text"].as_str().unwrap_or_default();
-            engine.send_chosen_message(session, to, text).await
+            engine.send_chosen_message(session, to, text)
         }
         "read" => {
             let id = request["request"]["id"].as_str().unwrap_or_default();
@@ -661,12 +523,11 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
             Some("tools/list") => {
                 let mut list = json!([{
                     "name":"send_message",
-                    "description":"Send one message to another Plyfold session. With the grant from a Plyfold handoff or message, it goes to the session the grant binds (a reply grant routes back to the sender). Without a grant, name the recipient with session (an id from list_sessions); Plyfold may ask the person to allow it first, and the call returns once they answer. The recipient can reply to this session.",
+                    "description":"Send one message to another Plyfold session, named by its id (from list_sessions, or from a Plyfold handoff or message). It is sent at once; if the session is busy it gets the message when its turn ends. The recipient can reply to this session.",
                     "inputSchema":{
                         "type":"object",
                         "properties":{
-                            "grant":{"type":"string","description":"From a Plyfold handoff or message"},
-                            "session":{"type":"string","description":"Without a grant: the recipient's id from list_sessions"},
+                            "session":{"type":"string","description":"The recipient's session id"},
                             "text":{"type":"string","maxLength":MAX_MESSAGE}
                         },
                         "required":["text"]
@@ -767,16 +628,12 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
             }
             Some("tools/call") if params["name"] == "send_message" => {
                 let args = &params["arguments"];
-                let answer = match (args["grant"].as_str().filter(|g| !g.is_empty()), args["session"].as_str(), args["text"].as_str()) {
-                    (Some(grant), _, Some(text)) if grant.len() <= 32 && text.len() <= MAX_MESSAGE => {
-                        relay(port, &Send { session: session.clone(), token: token.clone(), grant: grant.into(), text: text.into() }, SOCKET_WAIT)
-                            .unwrap_or_else(|_| json!({"error":"The Plyfold mailbox could not confirm delivery."}))
-                    }
-                    (None, Some(to), Some(text)) if to.len() <= 64 && text.len() <= MAX_MESSAGE => {
+                let answer = match (args["session"].as_str().filter(|s| !s.is_empty()), args["text"].as_str()) {
+                    (Some(to), Some(text)) if to.len() <= 64 && text.len() <= MAX_MESSAGE => {
                         let frame = json!({"op":"message","session":session,"token":token,"request":{"to":to,"text":text}});
-                        relay(port, &frame, WORKFLOW_WAIT).unwrap_or_else(|_| json!({"error":"The Plyfold mailbox could not confirm delivery."}))
+                        relay(port, &frame, SOCKET_WAIT).unwrap_or_else(|_| json!({"error":"The Plyfold mailbox could not confirm delivery."}))
                     }
-                    _ => json!({"error":"A nonempty, bounded message is required, with a grant or a session id from list_sessions."}),
+                    _ => json!({"error":"A nonempty, bounded message and the recipient's session id (from list_sessions) are required."}),
                 };
                 json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
             }
@@ -805,14 +662,7 @@ mod tests {
 
     #[test]
     fn a_stopped_agent_releases_only_its_own_token() {
-        let mailbox = Mailbox {
-            executable: "plyfold".into(),
-            port: 1,
-            clients: Mutex::default(),
-            grants: Mutex::default(),
-            waiting: Mutex::default(),
-            asks: Mutex::default(),
-        };
+        let mailbox = Mailbox { executable: "plyfold".into(), port: 1, clients: Mutex::default(), waiting: Mutex::default(), owed: Mutex::default() };
         let (_, old) = mailbox.server("s", Policy::Coding).unwrap();
         // Reopened before the old agent's release ran
         let (_, new) = mailbox.server("s", Policy::Coding).unwrap();

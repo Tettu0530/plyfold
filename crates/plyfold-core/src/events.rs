@@ -141,16 +141,6 @@ pub enum EngineEvent {
         session_id: String,
         mail_id: String,
     },
-    /// This session's agent wants to send a message to a session it chose; the person allows or declines it
-    MailAsk {
-        session_id: String,
-        ask: mailbox::MailAsk,
-    },
-    /// The person answered, or the request expired
-    MailAskResolved {
-        session_id: String,
-        ask_id: String,
-    },
     /// Something to tell the user (launch failures, no response, reopen results, etc.)
     Notice {
         session_id: String,

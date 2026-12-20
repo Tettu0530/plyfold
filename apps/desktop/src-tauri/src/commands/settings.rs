@@ -71,8 +71,6 @@ pub(crate) struct AppSettings {
     pub(crate) resume_after_limit: bool,
     /// Stop the agent of a session idle this many minutes to free memory (0: never); the next prompt reopens it
     pub(crate) suspend_after_minutes: u32,
-    /// Ask before an agent sends a message to another session it chose itself (false: send at once)
-    pub(crate) ask_session_messages: bool,
     /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
     pub(crate) panel_mode: String,
 }
@@ -109,7 +107,6 @@ impl Default for AppSettings {
             max_parallel_checks: 2,
             resume_after_limit: true,
             suspend_after_minutes: 15,
-            ask_session_messages: true,
             panel_mode: "hybrid".into(),
         }
     }
@@ -281,7 +278,6 @@ pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -
     state.engine.set_stall_after(Duration::from_secs(settings.stall_seconds));
     state.engine.set_resume_after_limit(settings.resume_after_limit);
     state.engine.set_suspend_after(suspend_after(&settings));
-    state.engine.set_ask_session_messages(settings.ask_session_messages);
     *state.settings.write().unwrap() = settings;
     Ok(())
 }

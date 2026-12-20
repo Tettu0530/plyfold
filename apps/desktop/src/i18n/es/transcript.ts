@@ -36,7 +36,6 @@ export const transcript: Record<keyof typeof source, string> = {
   mailTo: "Mensaje para {title}",
   mailToUnknown: "Mensaje para otra sesión",
   mailSending: "Enviando",
-  mailAsking: "Esperando tu respuesta",
   mailSent: "Enviado",
   mailDeclined: "No enviado",
   mailAnsweredLater: "Respondido después",
