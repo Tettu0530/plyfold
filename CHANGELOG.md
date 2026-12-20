@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Each message's time and each turn's numbers (end time, tok/s, tokens, cost, time taken, changed files) are always shown, instead of on hover. The setting that chose between the two is gone.
+
 ## [0.25.0] - 2026-12-20
 
 ### Added
