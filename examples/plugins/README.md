@@ -1,7 +1,7 @@
 # Example plugins
 
 Copy a folder into Plyfold's plugin folder (Settings → Plugins → Open folder) or into a repository's
-`.plyfold/plugins/`, then press Reload. See [docs/plugins.md](../../docs/plugins.md) for the format.
+`.plyfold/plugins/`, then press Reload. See [docs/plugin-guide.md](../../docs/plugin-guide.md) for how to write one.
 
 - `release-notes`: a `/release-notes [tag]` slash command.
 - `cargo-test-report`: reads `cargo test` output into counts and failures in Compare.

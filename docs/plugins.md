@@ -1,7 +1,9 @@
 # Local plugins
 
 Status: commands, providers and packages since 0.21; transforms and reports since 0.21.1; hooks (schema 3) and integrations (schema 4) since 0.22; permission,
-pull request and branch status hooks and sources (schema 5) unreleased.
+pull request and branch status hooks and sources (schema 5) since 0.25.
+
+This is the design. To write a plugin, start with [plugin-guide.md](plugin-guide.md).
 
 ## Goals
 
