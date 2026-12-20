@@ -8,6 +8,20 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Combine changes (Compare) now works hunk by hunk. Loading a source candidate's changes shows, for each file, whether the base candidate has the same change, left the file untouched, or changed it too, with counts of each. A file with several hunks opens to show them, and each hunk can be picked on its own. While picking, Plyfold tries the picked changes on a throwaway copy of the base candidate and marks each file as applying, conflicting or not applying; the combined candidate can be created once nothing conflicts. Both candidates stay as they were.
 
+### Changed
+
+- Each message's time and each turn's numbers (end time, tok/s, tokens, cost, time taken, changed files) are always shown, instead of on hover. The setting that chose between the two is gone.
+
+### Fixed
+
+- A Superweave workflow in the side panel scrolls again when its records, log or result are longer than the panel. The card used to shrink to the panel's height and cut them off.
+
+## [0.25.1] - 2026-12-20
+
+### Fixed
+
+- A Superweave session allowed to edit files could have its edits declined as "beyond its access". Claude Code names the file of an edit only in the tool's input at times, and Plyfold read only the separate location list, so an edit inside the worktree looked like one outside it. Edits are now judged by the file they name either way, in Superweave, conversations and side chats.
+
 ## [0.25.0] - 2026-12-20
 
 ### Added
@@ -855,6 +869,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.25.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.25.1
 [0.25.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.25.0
 [0.24.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.24.0
 [0.23.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.23.0

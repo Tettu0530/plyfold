@@ -450,8 +450,6 @@ export interface AppSettings {
   /** "system" follows macOS Reduce motion */
   /** Show the agent's thinking expanded */
   thoughts_expanded: boolean;
-  /** Keep each turn's time and numbers in view instead of on hover */
-  turn_stats_always?: boolean;
   /** Reopen the sessions that were in panes when the app quit */
   restore_panes: boolean;
   /** Profile for new sessions ("" = the one used last) */
