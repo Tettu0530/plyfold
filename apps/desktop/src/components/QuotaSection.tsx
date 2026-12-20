@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { FIVE_HOUR_MINUTES } from "@/state/quotaSummary";
 
 /** "2 hours 15 minutes" from now, in the units that matter at that distance */
-export function remaining(t: ReturnType<typeof useT>, at: number, now: number): string {
+function remaining(t: ReturnType<typeof useT>, at: number, now: number): string {
   const minutes = Math.max(0, Math.ceil((at - now) / 60_000));
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
@@ -20,7 +20,7 @@ export function remaining(t: ReturnType<typeof useT>, at: number, now: number): 
   return parts.filter(Boolean).join(" ") || t("format.minutes", { n: 0 });
 }
 
-export const QUOTA_AGENTS = ["antigravity-acp", "codex", "claude", "opencode"];
+const QUOTA_AGENTS = ["antigravity-acp", "codex", "claude", "opencode"];
 
 export function supportsQuota(agent: string): boolean {
   return QUOTA_AGENTS.includes(agent);

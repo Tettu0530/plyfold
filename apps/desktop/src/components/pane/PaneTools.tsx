@@ -77,7 +77,7 @@ function FilesButton({ scope, count, onClose }: { scope: string; count: number; 
   );
 }
 
-export type BackgroundRow = Pick<BackgroundShell, "id" | "command" | "output"> & { state: ShellState | "paused"; monitor?: boolean };
+type BackgroundRow = Pick<BackgroundShell, "id" | "command" | "output"> & { state: ShellState | "paused"; monitor?: boolean };
 
 const SHELL: Record<BackgroundRow["state"], { label: MessageKey; Icon: typeof Check; className: string }> = {
   running: { label: "pane.shellRunning", Icon: Spinner, className: "text-working" },

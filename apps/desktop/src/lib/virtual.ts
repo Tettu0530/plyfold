@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-export interface VirtualWindow {
+interface VirtualWindow {
   start: number;
   end: number;
   topSpacer: number;
@@ -8,7 +8,7 @@ export interface VirtualWindow {
   totalHeight: number;
 }
 
-export interface VirtualRange extends VirtualWindow {
+interface VirtualRange extends VirtualWindow {
   /** Pixel offset from the top of the virtualized list for item `index`. */
   offsetOf: (index: number) => number;
   /** Pixel height of item `index`. */
@@ -17,7 +17,7 @@ export interface VirtualRange extends VirtualWindow {
   virtualized: boolean;
 }
 
-export interface VirtualOptions {
+interface VirtualOptions {
   /** The scrolling container element (pass via state ref callback so conditional mounts attach reliably). */
   scrollEl: HTMLElement | null;
   /** Total number of items in the list. */

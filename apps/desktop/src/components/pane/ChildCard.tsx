@@ -11,7 +11,7 @@ import { SubagentStateBadge, SubagentStateIcon, subagentStateLabelKey } from "./
 
 const FRAME = "overflow-hidden rounded-[10px] border bg-card";
 
-export interface ChildState {
+interface ChildState {
   state: SubagentState;
   stopReason: string | null;
   hasPermission: boolean;
@@ -35,7 +35,7 @@ export function sessionAsChild(status: SessionStatus): ChildState {
 }
 
 /** The agent (its logo) and what the child runs as: the model for a subagent, "profile · model" for a delegated session */
-export function ChildChip({ agent, text }: { agent?: string | null; text: string | null }) {
+function ChildChip({ agent, text }: { agent?: string | null; text: string | null }) {
   if (!text) return null;
   return (
     <span className="flex min-w-0 shrink items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">

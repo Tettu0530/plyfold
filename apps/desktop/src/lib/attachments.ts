@@ -36,7 +36,7 @@ export interface Attached {
 
 let seq = 0;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
-export const baseName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
+const baseName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 
 /** Read a pasted image (a file from the clipboard) */
 export function readImage(file: File): Promise<Attached> {

@@ -4,9 +4,9 @@ import { api } from "@/lib/api";
 import type { VerifyResult } from "@/lib/types";
 
 /** What is kept of a command's output: the end of it, where failures usually are */
-export const KEEP_OUTPUT = 32 * 1024;
+const KEEP_OUTPUT = 32 * 1024;
 /** A command that has not finished by now is stopped */
-export const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
+const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** The last `limit` characters of `text`, and whether anything was cut */
 export function tail(text: string, limit = KEEP_OUTPUT): { text: string; cut: boolean } {

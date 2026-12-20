@@ -23,7 +23,7 @@ interface DirNode {
 const newDir = (rel: string): DirNode => ({ rel, dirs: new Map(), files: [], count: 0 });
 
 /** Files under `base` go into the tree by their relative path; the rest (outside the folder) are returned apart */
-export function buildTree(files: TouchedFile[], base: string | null): { root: DirNode; outside: TouchedFile[] } {
+function buildTree(files: TouchedFile[], base: string | null): { root: DirNode; outside: TouchedFile[] } {
   const root = newDir("");
   const outside: TouchedFile[] = [];
   for (const file of files) {

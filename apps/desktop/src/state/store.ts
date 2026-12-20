@@ -105,7 +105,7 @@ export function listedRecords(records: Record<string, SessionRecord>): SessionRe
  */
 export const isDelegatedUnder = (r: SessionRecord, records: Record<string, SessionRecord>) => !!r.delegate_of && !!records[r.delegate_of];
 /** In the side panel's subagent tab, a delegated session is named by this prefix and its session id */
-export const DELEGATED = "session:";
+const DELEGATED = "session:";
 /** The subagent tab's list itself, chosen with the back button (null opens the only child directly when there is one) */
 export const CHILD_LIST = "";
 export const delegatedPaneId = (sessionId: string) => `${DELEGATED}${sessionId}`;
@@ -263,7 +263,7 @@ export const isTerminal = (id: string | null | undefined): id is string => !!id 
 /** The terminal that is in no session's folder: it opens in the home folder (the id after "terminal:") */
 export const HOME_TERMINAL = "~";
 /** One shell is one tab: `terminal:<session>#<n>` (n counts the shells of that session that are open) */
-export const terminalPaneOf = (sessionId: string, n = 1) => `terminal:${sessionId}#${n}`;
+const terminalPaneOf = (sessionId: string, n = 1) => `terminal:${sessionId}#${n}`;
 export const terminalSessionOf = (id: string) => id.slice("terminal:".length).replace(/#\d+$/, "");
 export const terminalNumberOf = (id: string) => Number(/#(\d+)$/.exec(id)?.[1] ?? 1);
 
@@ -800,7 +800,7 @@ let initStarted = false;
 
 // Pane layout and the sessions shown in panes (restored at launch)
 const LAYOUT_KEY = "plyfold.layout";
-export interface Layout extends PaneTabs {
+interface Layout extends PaneTabs {
   /** The split tree (state/layout.ts) */
   layout: LayoutNode;
   /** The focused slot */
@@ -811,7 +811,7 @@ export interface Layout extends PaneTabs {
 
 /** Sidebar width bounds and default (px) */
 export const SIDEBAR_MIN = 200;
-export const SIDEBAR_MAX = 420;
+const SIDEBAR_MAX = 420;
 export const SIDEBAR_DEFAULT = 240;
 const clampSidebar = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) ? Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, v))) : SIDEBAR_DEFAULT;
@@ -3266,7 +3266,7 @@ function forgetSessions(ids: readonly string[]) {
 }
 
 /** Maximum number of closed, inactive sessions whose transcripts remain cached in memory */
-export const MAX_LOADED_INACTIVE = 4;
+const MAX_LOADED_INACTIVE = 4;
 
 /** Tracks recently loaded/accessed session ids from oldest to newest for transcript LRU eviction */
 const loadedSessionOrder = new Set<string>();

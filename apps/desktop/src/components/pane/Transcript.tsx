@@ -201,7 +201,7 @@ const LiveTurnStats = memo(function LiveTurnStats({ sessionId, writing }: { sess
   );
 });
 
-export function TurnStatsRow({
+function TurnStatsRow({
   stats,
   cost,
   error,
@@ -621,7 +621,7 @@ function ToBottomButton({ unseen, label, title, onClick }: { unseen: boolean; la
  * summary sits where those calls happened in the conversation.
  */
 const NO_COMMANDS: SlashCommand[] = [];
-export type ToolGroup = {
+type ToolGroup = {
   kind: "tools";
   itemIndex: number;
   tools: { tool: ToolCall; itemIndex: number }[];

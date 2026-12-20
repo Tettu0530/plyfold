@@ -65,19 +65,19 @@ export function withPlyfoldParam(url: string, lang?: Lang): string {
   }
 }
 
-export interface ArtifactAction {
+interface ArtifactAction {
   id: string;
   label: string;
   disabled: boolean;
 }
 
-export interface ArtifactLibraryItem {
+interface ArtifactLibraryItem {
   id: string;
   title: string;
   typeTitle: string;
 }
 
-export interface ArtifactCommentsState {
+interface ArtifactCommentsState {
   on: boolean;
   open: boolean;
   count: number;
@@ -85,16 +85,16 @@ export interface ArtifactCommentsState {
   ready: boolean;
 }
 
-export interface ArtifactOwnerState {
+interface ArtifactOwnerState {
   session: string;
   harness: string;
   harnessTitle: string;
   live: boolean;
 }
 
-export type ArtifactSaveState = "none" | "saving" | "reconnecting" | "unsaved" | "retry" | "readonly";
+type ArtifactSaveState = "none" | "saving" | "reconnecting" | "unsaved" | "retry" | "readonly";
 
-export interface ArtifactShellState {
+interface ArtifactShellState {
   id: string;
   title: string;
   type: string;
@@ -125,7 +125,7 @@ export interface ArtifactShellState {
   libraryTotal: number | null;
 }
 
-export type ArtifactMessage =
+type ArtifactMessage =
   | { kind: "home_hello" }
   | { kind: "shell_hello"; id?: string; title?: string; plyfoldChrome?: boolean }
   | { kind: "plyfold_state"; state: ArtifactShellState }
