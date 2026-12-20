@@ -517,6 +517,27 @@ pub struct EventRecord {
     pub payload: String,
 }
 
+/// Insert used when the caller does not know the session's profile: it is read from the session row
+const INSERT_EVENT_SQL: &str = "INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind)
+     VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1), ?5)";
+/// Insert used when the caller already knows the profile, which skips the correlated subquery
+const INSERT_EVENT_WITH_PROFILE_SQL: &str = "INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+
+/// Write one event and return its id. `profile` None attributes it to the session's current profile
+fn insert_event(conn: &Connection, session_id: &str, profile: Option<&str>, ts: i64, kind: EventKind, payload: &str) -> rusqlite::Result<i64> {
+    let uk = usage_kind(kind, payload);
+    match profile {
+        Some(profile) => conn.prepare_cached(INSERT_EVENT_WITH_PROFILE_SQL)?.execute(params![session_id, ts, kind.as_str(), payload, profile, uk])?,
+        None => conn.prepare_cached(INSERT_EVENT_SQL)?.execute(params![session_id, ts, kind.as_str(), payload, uk])?,
+    };
+    Ok(conn.last_insert_rowid())
+}
+
+/// Reads `SELECT id, session_id, ts, kind, payload`
+fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<EventRecord> {
+    Ok(EventRecord { id: r.get(0)?, session_id: r.get(1)?, ts: r.get(2)?, kind: EventKind::parse(r.get_ref(3)?.as_str()?), payload: r.get(4)? })
+}
+
 struct PendingEvent {
     session_id: String,
     profile: Option<String>,
@@ -562,24 +583,8 @@ impl EventBatcher {
             let mut guard = conn.lock().unwrap();
             if let Ok(tx) = guard.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
                 for ev in buf.drain(..) {
-                    let uk = usage_kind(ev.kind, &ev.payload);
-                    match ev.profile {
-                        Some(ref profile) => {
-                            if let Ok(mut stmt) =
-                                tx.prepare_cached("INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-                            {
-                                let _ = stmt.execute(params![ev.session_id, ev.ts, ev.kind.as_str(), ev.payload, profile, uk]);
-                            }
-                        }
-                        None => {
-                            if let Ok(mut stmt) = tx.prepare_cached(
-                                "INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind)
-                                 VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1), ?5)",
-                            ) {
-                                let _ = stmt.execute(params![ev.session_id, ev.ts, ev.kind.as_str(), ev.payload, uk]);
-                            }
-                        }
-                    }
+                    // One bad row must not lose the rest of the batch
+                    let _ = insert_event(&tx, &ev.session_id, ev.profile.as_deref(), ev.ts, ev.kind, &ev.payload);
                 }
                 let _ = tx.commit();
             } else {
@@ -824,9 +829,19 @@ CREATE INDEX IF NOT EXISTS comparisons_by_recorded ON comparisons(recorded_at DE
 CREATE INDEX IF NOT EXISTS comparisons_by_repo ON comparisons(repo_path, recorded_at DESC, run_group);
 ";
 
-const INSERT_SESSION_SQL: &str = "INSERT INTO sessions (id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)";
-const SELECT_SESSION_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of FROM sessions WHERE id = ?1";
-const LIST_SESSIONS_SQL: &str = "SELECT id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of FROM sessions ORDER BY updated_at DESC, id DESC";
+/// The columns `row_to_session` reads, in its order
+macro_rules! session_columns {
+    () => {
+        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of"
+    };
+}
+const INSERT_SESSION_SQL: &str = concat!(
+    "INSERT INTO sessions (",
+    session_columns!(),
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+);
+const SELECT_SESSION_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions WHERE id = ?1");
+const LIST_SESSIONS_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions ORDER BY updated_at DESC, id DESC");
 
 fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {
@@ -1063,32 +1078,31 @@ impl Store {
         Ok(rows)
     }
 
-    fn update_sql(&self, sql: &str, id: &str, value: &dyn rusqlite::ToSql) -> Result<(), StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare_cached(sql)?;
-        let n = stmt.execute(params![value, now_ms(), id])?;
+    /// Run an UPDATE of session `id`; NotFound when no row matched
+    fn update_session(&self, id: &str, sql: &str, params: impl rusqlite::Params) -> Result<(), StoreError> {
+        let n = self.conn.lock().unwrap().prepare_cached(sql)?.execute(params)?;
         if n == 0 {
             return Err(StoreError::NotFound(id.into()));
         }
         Ok(())
     }
 
+    /// Set one column and mark the session as updated. `sql` binds the value as ?1, the time as ?2 and the id as ?3
+    fn update_sql(&self, sql: &str, id: &str, value: &dyn rusqlite::ToSql) -> Result<(), StoreError> {
+        self.update_session(id, sql, params![value, now_ms(), id])
+    }
+
     pub fn set_status(&self, id: &str, status: SessionStatus) -> Result<(), StoreError> {
         self.flush();
         let now = now_ms();
         let s = status.as_str();
-        let uk = usage_kind(EventKind::Status, s);
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let n = tx.prepare_cached("UPDATE sessions SET status = ?1, updated_at = ?2 WHERE id = ?3")?.execute(params![s, now, id])?;
         if n == 0 {
             return Err(StoreError::NotFound(id.into()));
         }
-        tx.prepare_cached(
-            "INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind)
-             VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1), ?5)",
-        )?
-        .execute(params![id, now, EventKind::Status.as_str(), s, uk])?;
+        insert_event(&tx, id, None, now, EventKind::Status, s)?;
         tx.commit()?;
         Ok(())
     }
@@ -1133,32 +1147,17 @@ impl Store {
     /// Pin to the sidebar's top (Some(at)) or unpin (None), and place it in the manual order. Leaves updated_at alone:
     /// arranging the list is not activity in the session
     pub fn set_arrangement(&self, id: &str, pinned_at: Option<i64>, sort_rank: Option<f64>) -> Result<(), StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let n = conn.prepare_cached("UPDATE sessions SET pinned_at = ?1, sort_rank = ?2 WHERE id = ?3")?.execute(params![pinned_at, sort_rank, id])?;
-        if n == 0 {
-            return Err(StoreError::NotFound(id.into()));
-        }
-        Ok(())
+        self.update_session(id, "UPDATE sessions SET pinned_at = ?1, sort_rank = ?2 WHERE id = ?3", params![pinned_at, sort_rank, id])
     }
 
     /// Remember the session's model choice without changing updated_at (so sidebar ordering stays stable)
     pub fn set_session_model(&self, id: &str, model: Option<&str>) -> Result<(), StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let n = conn.prepare_cached("UPDATE sessions SET model = ?1 WHERE id = ?2")?.execute(params![model, id])?;
-        if n == 0 {
-            return Err(StoreError::NotFound(id.into()));
-        }
-        Ok(())
+        self.update_session(id, "UPDATE sessions SET model = ?1 WHERE id = ?2", params![model, id])
     }
 
     /// Remember the session's thought_level / effort choice without changing updated_at
     pub fn set_session_effort(&self, id: &str, effort: Option<&str>) -> Result<(), StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let n = conn.prepare_cached("UPDATE sessions SET effort = ?1 WHERE id = ?2")?.execute(params![effort, id])?;
-        if n == 0 {
-            return Err(StoreError::NotFound(id.into()));
-        }
-        Ok(())
+        self.update_session(id, "UPDATE sessions SET effort = ?1 WHERE id = ?2", params![effort, id])
     }
 
     pub fn set_acp_session_id(&self, id: &str, acp_session_id: &str) -> Result<(), StoreError> {
@@ -1174,14 +1173,11 @@ impl Store {
         branch: Option<&str>,
         base_ref: Option<&str>,
     ) -> Result<(), StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let n = conn
-            .prepare_cached("UPDATE sessions SET repo_path = ?1, worktree_path = ?2, branch = ?3, base_ref = ?4, updated_at = ?5 WHERE id = ?6")?
-            .execute(params![repo_path, worktree_path, branch, base_ref, now_ms(), id])?;
-        if n == 0 {
-            return Err(StoreError::NotFound(id.into()));
-        }
-        Ok(())
+        self.update_session(
+            id,
+            "UPDATE sessions SET repo_path = ?1, worktree_path = ?2, branch = ?3, base_ref = ?4, updated_at = ?5 WHERE id = ?6",
+            params![repo_path, worktree_path, branch, base_ref, now_ms(), id],
+        )
     }
 
     pub fn set_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
@@ -1190,26 +1186,15 @@ impl Store {
 
     /// The user renamed it. From now on, agent-provided titles no longer overwrite it
     pub fn rename_by_user(&self, id: &str, title: &str) -> Result<(), StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let n =
-            conn.prepare_cached("UPDATE sessions SET title = ?1, title_locked = 1, updated_at = ?2 WHERE id = ?3")?.execute(params![title, now_ms(), id])?;
-        if n == 0 {
-            return Err(StoreError::NotFound(id.into()));
-        }
-        Ok(())
+        self.update_sql("UPDATE sessions SET title = ?1, title_locked = 1, updated_at = ?2 WHERE id = ?3", id, &title)
+    }
+
+    /// Remember that the session `parent`'s agent started this one (see plyfold-core's delegate)
+    pub fn set_delegate_of(&self, id: &str, parent: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET delegate_of = ?1 WHERE id = ?2", params![parent, id])
     }
 
     /// A title from the agent. Applied unless the user has renamed the session (sort order is unchanged). Returns true if applied
-    /// Remember that the session `parent`'s agent started this one (see plyfold-core's delegate)
-    pub fn set_delegate_of(&self, id: &str, parent: &str) -> Result<(), StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let n = conn.prepare_cached("UPDATE sessions SET delegate_of = ?1 WHERE id = ?2")?.execute(params![parent, id])?;
-        if n == 0 {
-            return Err(StoreError::NotFound(id.into()));
-        }
-        Ok(())
-    }
-
     pub fn set_title_from_agent(&self, id: &str, title: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let n = conn.prepare_cached("UPDATE sessions SET title = ?1 WHERE id = ?2 AND title_locked = 0 AND title <> ?1")?.execute(params![title, id])?;
@@ -1265,26 +1250,16 @@ impl Store {
         }
     }
 
+    /// Write an event now, after any queued ones so the log keeps its order
     pub fn append_event(&self, session_id: &str, kind: EventKind, payload: &str) -> Result<i64, StoreError> {
         self.flush();
-        let uk = usage_kind(kind, payload);
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare_cached(
-            "INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind)
-             VALUES (?1, ?2, ?3, ?4, (SELECT profile FROM sessions WHERE id = ?1), ?5)",
-        )?;
-        stmt.execute(params![session_id, now_ms(), kind.as_str(), payload, uk])?;
-        Ok(conn.last_insert_rowid())
+        Ok(insert_event(&self.conn.lock().unwrap(), session_id, None, now_ms(), kind, payload)?)
     }
 
-    /// Append an event when the caller already knows the session's profile (avoids the correlated subquery).
+    /// `append_event` for a caller that already knows the session's profile
     pub fn append_event_with_profile(&self, session_id: &str, profile: &str, kind: EventKind, payload: &str) -> Result<i64, StoreError> {
         self.flush();
-        let uk = usage_kind(kind, payload);
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare_cached("INSERT INTO events (session_id, ts, kind, payload, profile, usage_kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
-        stmt.execute(params![session_id, now_ms(), kind.as_str(), payload, profile, uk])?;
-        Ok(conn.last_insert_rowid())
+        Ok(insert_event(&self.conn.lock().unwrap(), session_id, Some(profile), now_ms(), kind, payload)?)
     }
 
     /// The history `session/load` resent between these notes is inside the load request, so the transcript skips it.
@@ -1346,11 +1321,7 @@ impl Store {
     fn events_flushed(&self, session_id: &str, after: Option<i64>, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3")?;
-        let rows = stmt
-            .query_map(params![session_id, after.unwrap_or(0), limit as i64], |r| {
-                Ok(EventRecord { id: r.get(0)?, session_id: r.get(1)?, ts: r.get(2)?, kind: EventKind::parse(r.get_ref(3)?.as_str()?), payload: r.get(4)? })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let rows = stmt.query_map(params![session_id, after.unwrap_or(0), limit as i64], row_to_event)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
@@ -1359,10 +1330,7 @@ impl Store {
         self.flush();
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE id = ?1")?;
-        let mut rows = stmt.query_map([id], |r| {
-            Ok(EventRecord { id: r.get(0)?, session_id: r.get(1)?, ts: r.get(2)?, kind: EventKind::parse(r.get_ref(3)?.as_str()?), payload: r.get(4)? })
-        })?;
-        Ok(rows.next().transpose()?)
+        Ok(stmt.query_row([id], row_to_event).optional()?)
     }
 
     /// The id of the session's latest prompt sent to its agent
@@ -1575,11 +1543,7 @@ impl Store {
              WHERE session_id = ?1 AND usage_kind IN ('prompt', 'fork_prompt') AND kind IN ('frame_out', 'fork_out')
              ORDER BY id DESC LIMIT ?2",
         )?;
-        let mut rows = stmt
-            .query_map(params![session_id, limit as i64], |r| {
-                Ok(EventRecord { id: r.get(0)?, session_id: r.get(1)?, ts: r.get(2)?, kind: EventKind::parse(r.get_ref(3)?.as_str()?), payload: r.get(4)? })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut rows = stmt.query_map(params![session_id, limit as i64], row_to_event)?.collect::<Result<Vec<_>, _>>()?;
         rows.reverse();
         Ok(rows)
     }
@@ -1759,10 +1723,16 @@ fn row_to_comparison(r: &rusqlite::Row) -> rusqlite::Result<ComparisonRecord> {
     })
 }
 
-const COMPARISON_ROWS_ALL: &str = "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons ORDER BY recorded_at DESC, run_group";
-const COMPARISON_ROWS_REPO: &str = "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons WHERE repo_path = ?1 ORDER BY recorded_at DESC, run_group";
-const COMPARISON_ROWS_ALL_LIMIT: &str = "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons ORDER BY recorded_at DESC, run_group LIMIT ?1";
-const COMPARISON_ROWS_REPO_LIMIT: &str = "SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons WHERE repo_path = ?1 ORDER BY recorded_at DESC, run_group LIMIT ?2";
+/// The query `row_to_comparison` reads, newest first
+macro_rules! comparison_rows {
+    ($($filter:literal)?) => {
+        concat!("SELECT run_group, repo_path, title, instruction, recorded_at, taken_session, taken_reason, verdict_session, verdict_run, runs FROM comparisons", $(" ", $filter,)? " ORDER BY recorded_at DESC, run_group")
+    };
+}
+const COMPARISON_ROWS_ALL: &str = comparison_rows!();
+const COMPARISON_ROWS_REPO: &str = comparison_rows!("WHERE repo_path = ?1");
+const COMPARISON_ROWS_ALL_LIMIT: &str = concat!(comparison_rows!(), " LIMIT ?1");
+const COMPARISON_ROWS_REPO_LIMIT: &str = concat!(comparison_rows!("WHERE repo_path = ?1"), " LIMIT ?2");
 
 impl Store {
     /// Keep (or update) the record of a comparison. The first time it is recorded sets its time
@@ -2043,23 +2013,6 @@ fn is_resent_update(ev: &EventRecord) -> bool {
         && serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v.get("id").is_none() && v["method"] == "session/update")
 }
 
-/// Drop the conversation updates an agent resent between the replay markers (a session/load or fork): the
-/// transcript skips them, and older logs hold a whole copy of the conversation for every reopen. The requests,
-/// responses, notes and states in between stay, since the transcript reads those
-fn drop_resent_updates(events: Vec<EventRecord>) -> Vec<EventRecord> {
-    let mut replaying = false;
-    events
-        .into_iter()
-        .filter(|ev| {
-            if let Some(mark) = replay_mark(ev.kind, &ev.payload) {
-                replaying = mark;
-                return true;
-            }
-            !(replaying && is_resent_update(ev))
-        })
-        .collect()
-}
-
 /// Whether the event is an agent's slash-command list (`available_commands_update`). Agents resend the whole list
 /// (often 50 KB or more) every few turns, and only the latest matters.
 fn is_command_list(ev: &EventRecord) -> bool {
@@ -2069,14 +2022,6 @@ fn is_command_list(ev: &EventRecord) -> bool {
     serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v["params"]["update"]["sessionUpdate"] == "available_commands_update")
 }
 
-/// Keep only the last command list. A history of a few thousand turns carries a few hundred copies of it, a quarter
-/// of everything sent to the window when a session opens.
-fn drop_superseded_command_lists(events: Vec<EventRecord>) -> Vec<EventRecord> {
-    let Some(last) = events.iter().rposition(is_command_list) else { return events };
-    events.into_iter().enumerate().filter(|(i, ev)| *i == last || !is_command_list(ev)).map(|(_, ev)| ev).collect()
-}
-
-/// Coalesce consecutive streaming text/thought chunks (`agent_message_chunk` / `agent_thought_chunk`)
 /// A session's log as the window reads it, and the id of the latest event it covers (some of the latest may have
 /// been dropped as not needed)
 #[derive(Debug, Clone, Serialize)]
@@ -2085,11 +2030,8 @@ pub struct History {
     pub upto: i64,
 }
 
-/// so history replay sends far fewer IPC events and JSON-parse calls without altering transcript semantics.
-pub fn coalesce_history_events(events: Vec<EventRecord>) -> Vec<EventRecord> {
-    coalesce_chunks(drop_superseded_command_lists(drop_resent_updates(events)))
-}
-
+/// Merge consecutive streaming text and thought chunks (`agent_message_chunk` / `agent_thought_chunk`) of the same
+/// stream into one update, so opening a session sends far fewer events to the window without changing the transcript
 fn coalesce_chunks(events: Vec<EventRecord>) -> Vec<EventRecord> {
     let mut out = Vec::with_capacity(events.len());
     let mut pending: Option<PendingChunkRun> = None;
@@ -2145,6 +2087,38 @@ fn usage_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UsageEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The filters `Store::history` applies page by page, written as whole-log passes so the tests can compare
+    // the two
+
+    /// Drop the conversation updates an agent resent between the replay markers (a session/load or fork): the
+    /// transcript skips them, and older logs hold a whole copy of the conversation for every reopen. The requests,
+    /// responses, notes and states in between stay, since the transcript reads those
+    fn drop_resent_updates(events: Vec<EventRecord>) -> Vec<EventRecord> {
+        let mut replaying = false;
+        events
+            .into_iter()
+            .filter(|ev| {
+                if let Some(mark) = replay_mark(ev.kind, &ev.payload) {
+                    replaying = mark;
+                    return true;
+                }
+                !(replaying && is_resent_update(ev))
+            })
+            .collect()
+    }
+
+    /// Keep only the last command list. A history of a few thousand turns carries a few hundred copies of it, a quarter
+    /// of everything sent to the window when a session opens.
+    fn drop_superseded_command_lists(events: Vec<EventRecord>) -> Vec<EventRecord> {
+        let Some(last) = events.iter().rposition(is_command_list) else { return events };
+        events.into_iter().enumerate().filter(|(i, ev)| *i == last || !is_command_list(ev)).map(|(_, ev)| ev).collect()
+    }
+
+    /// Every filter `Store::history` applies, in one pass over the whole log
+    fn coalesce_history_events(events: Vec<EventRecord>) -> Vec<EventRecord> {
+        coalesce_chunks(drop_superseded_command_lists(drop_resent_updates(events)))
+    }
 
     fn new(store: &Store, title: &str) -> SessionRecord {
         store.create_session(NewSession { title: title.into(), profile: "p".into(), agent: "mock".into(), ..Default::default() }).unwrap()
