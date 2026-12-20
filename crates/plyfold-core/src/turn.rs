@@ -131,9 +131,12 @@ impl Engine {
         starting: StartingTurn,
         mailbox: bool,
     ) -> Result<(), CoreError> {
-        if self.inner.live(id)?.in_turn.load(Ordering::SeqCst) {
+        let live = self.inner.live(id)?;
+        yield_autonomous_turn(&self.inner, id, &live);
+        if live.in_turn.load(Ordering::SeqCst) {
             return Err(CoreError::Busy(id.into()));
         }
+        drop(live);
         loop {
             let rec = self.inner.store.get_session(id)?;
             let to = self.profile_within_budget(&rec.profile, &mut tried).await?;
@@ -193,6 +196,8 @@ impl Engine {
         // For agents without image support, write images to the state dir and pass them as links
         let blocks = attach::prompt_blocks(&text, &attachments, live.client.supports_images(), &inner.data_dir.join("attachments"))
             .map_err(|e| CoreError::Attachment(e.to_string()))?;
+        // The agent may have started a turn of its own since the caller looked
+        yield_autonomous_turn(&inner, id, &live);
         let checkouts = inner.checkouts.lock().unwrap();
         if !checkouts.is_empty() {
             let record = inner.store.get_session(id)?;
@@ -367,6 +372,24 @@ pub(crate) fn track_task(live: &Live, update: &Value) {
         tasks.insert(task.to_string());
     } else {
         tasks.remove(task);
+    }
+}
+
+/// A prompt from the person goes in even while the agent is in a turn it started by itself. Such a turn can hang
+/// (claude-agent-acp started one on reopening a session to deliver an old background-task notice, and never ended it),
+/// and refusing every prompt until it ends left the session unusable. It is ended here as stopped; the agent queues the
+/// prompt behind it if it is still working, and its own end, arriving later, is ignored
+pub(crate) fn yield_autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live) {
+    if live.autonomous_turn.lock().unwrap().take().is_none() {
+        return;
+    }
+    live.in_turn.store(false, Ordering::SeqCst);
+    live.stalled.store(false, Ordering::SeqCst);
+    live.watchdog_changed.notify_one();
+    finish_turn(inner, id, live, &Value::Null);
+    inner.emit(EngineEvent::TurnEnded { session_id: id.to_string(), stop_reason: Some("cancelled".into()), error: None, limited: false });
+    if !live.closing.load(Ordering::SeqCst) {
+        inner.set_status(id, SessionStatus::Idle);
     }
 }
 
