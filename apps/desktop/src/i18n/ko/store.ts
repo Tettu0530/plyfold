@@ -7,7 +7,6 @@ export const store: Record<keyof typeof source, string> = {
   notifyError: "오류로 인해 중단되었습니다: {error}",
   notifyTurnEnded: "턴 종료",
   notifyWorkflowDone: "Superweave「{title}」 완료",
-  notifyMailAsk: "「{title}」에 메시지를 보내도록 허용할까요?",
   notifyWorkflowFailed: "Superweave「{title}」 실패",
   notifyDelegateDone: "위임한 세션의 턴이 끝났습니다",
   notifyLimited: "사용량 한도로 멈췄습니다",

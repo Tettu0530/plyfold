@@ -1,7 +1,7 @@
 // A message the agent sent to another session (plyfold-mailbox send_message), shown as its own card in the transcript:
 // to whom, what it said, and whether it went, is waiting for the person, or was declined
 import { useState } from "react";
-import { Ban, ChevronRight, CircleCheck, CircleX, Send, ShieldQuestion } from "lucide-react";
+import { Ban, ChevronRight, CircleCheck, CircleX, Send } from "lucide-react";
 
 import { useT, type MessageKey } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,7 @@ export function isMailCall(tool: Pick<ToolCall, "toolName" | "title">): boolean 
   return mailboxTool(tool) === "send_message";
 }
 
-type MailState = "sending" | "asking" | "sent" | "declined" | "answered" | "failed";
+type MailState = "sending" | "sent" | "declined" | "answered" | "failed";
 
 /** What Plyfold answered: {status, session_id} or {error} */
 export function mailOutcome(result: string): { status: string | null; session: string | null; error: string | null } {
@@ -33,7 +33,6 @@ export function mailOutcome(result: string): { status: string | null; session: s
 
 const STATES: Record<MailState, { label: MessageKey; Icon: typeof Send; color: string }> = {
   sending: { label: "transcript.mailSending", Icon: Send, color: "text-muted-foreground" },
-  asking: { label: "transcript.mailAsking", Icon: ShieldQuestion, color: "text-permission" },
   sent: { label: "transcript.mailSent", Icon: CircleCheck, color: "text-working" },
   declined: { label: "transcript.mailDeclined", Icon: Ban, color: "text-muted-foreground" },
   answered: { label: "transcript.mailAnsweredLater", Icon: CircleCheck, color: "text-muted-foreground" },
@@ -43,29 +42,26 @@ const STATES: Record<MailState, { label: MessageKey; Icon: typeof Send; color: s
 /** Longer than this, the text is folded to its first lines */
 const FOLD_AT = 280;
 
-export function MailCall({ tool, sessionId }: { tool: ToolCall; sessionId?: string }) {
+export function MailCall({ tool }: { tool: ToolCall }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const outcome = mailOutcome(tool.result);
   const to = tool.mail?.to ?? outcome.session;
   const text = tool.mail?.text ?? "";
   const title = useStore((s) => (to ? s.records[to]?.title : undefined));
-  const waiting = useStore((s) => !!sessionId && (s.mailAsks[sessionId] ?? []).some((a) => a.to.id === to && a.text === text));
   const done = tool.status === "completed" || tool.status === "failed";
   const state: MailState =
     tool.status === "failed" || outcome.error
       ? "failed"
-      : waiting
-        ? "asking"
-        : outcome.status === "queued"
-          ? "sent"
-          : outcome.status === "declined"
-            ? "declined"
-            : outcome.status === "awaiting_approval"
-              ? "answered"
-              : done
-                ? "failed"
-                : "sending";
+      : outcome.status === "queued"
+        ? "sent"
+        : outcome.status === "declined"
+          ? "declined"
+          : outcome.status === "awaiting_approval"
+            ? "answered"
+            : done
+              ? "failed"
+              : "sending";
   const { label, Icon, color } = STATES[state];
   const long = text.length > FOLD_AT || text.split("\n").length > 4;
   return (

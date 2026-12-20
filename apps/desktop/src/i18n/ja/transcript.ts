@@ -34,7 +34,6 @@ export const transcript = {
   mailTo: "「{title}」へのメッセージ",
   mailToUnknown: "別のセッションへのメッセージ",
   mailSending: "送信中",
-  mailAsking: "確認待ち",
   mailSent: "送信済み",
   mailDeclined: "送らなかった",
   mailAnsweredLater: "あとで回答",

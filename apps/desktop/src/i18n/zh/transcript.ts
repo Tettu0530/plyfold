@@ -36,7 +36,6 @@ export const transcript: Record<keyof typeof source, string> = {
   mailTo: "发给「{title}」的消息",
   mailToUnknown: "发给其他会话的消息",
   mailSending: "发送中",
-  mailAsking: "等待确认",
   mailSent: "已发送",
   mailDeclined: "未发送",
   mailAnsweredLater: "稍后已回应",

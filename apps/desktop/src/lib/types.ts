@@ -248,13 +248,6 @@ export interface SubagentInfo {
   handed_back?: boolean;
 }
 
-/** A message this session's agent wants to send to a session it chose, waiting for the person to allow it */
-export interface MailAsk {
-  id: string;
-  to: { id: string; title: string };
-  text: string;
-}
-
 /** A message from another session, held until its recipient is free */
 export interface PendingMail {
   id: string;
@@ -287,8 +280,6 @@ export type EngineEvent =
   /** A message from another session is waiting for this session to finish what it is doing */
   | { type: "mail_waiting"; session_id: string; mail: PendingMail }
   | { type: "mail_resolved"; session_id: string; mail_id: string }
-  | { type: "mail_ask"; session_id: string; ask: MailAsk }
-  | { type: "mail_ask_resolved"; session_id: string; ask_id: string }
   | { type: "info"; session_id: string; info: SessionInfo }
   /** The running turn's clock, every 0.5 s while text streams (the rest of the info comes with "info", when it changes) */
   | { type: "live_turn"; session_id: string; live: LiveTurn }
@@ -473,8 +464,6 @@ export interface AppSettings {
   max_parallel_checks?: number;
   /** Minutes a session may sit idle before its agent is stopped (0: never) */
   suspend_after_minutes?: number;
-  /** Ask before an agent sends a message to another session it chose itself (default true) */
-  ask_session_messages?: boolean;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */
   resume_after_limit?: boolean;
   /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */

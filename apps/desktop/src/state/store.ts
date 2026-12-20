@@ -26,7 +26,6 @@ import type {
   ComparisonSummary,
   SessionStatus,
   EngineEvent,
-  MailAsk,
   PendingMail,
   ProfileSummary,
   ProfileUsage,
@@ -163,10 +162,9 @@ export const isBusyStatus = (status: SessionRecord["status"]) => status === "sta
 /** In the trash (restorable; shown in the sidebar's trash group) */
 export const isTrashedRecord = (r: SessionRecord) => !r.side_of && !!r.trashed_at;
 export const isListed = (v: SessionView) => isListedRecord(v.record);
-/** Whether a session waits for the person to allow a Superweave or a message to another session it asked for: shown
- * like a permission request */
-export const awaitsWorkflow = (s: Pick<State, "workflows" | "workflowsBySession" | "mailAsks">, sessionId: string) =>
-  (s.mailAsks[sessionId]?.length ?? 0) > 0 ||
+/** Whether a session waits for the person to allow a Superweave or answer its question: shown like a permission
+ * request */
+export const awaitsWorkflow = (s: Pick<State, "workflows" | "workflowsBySession">, sessionId: string) =>
   (s.workflowsBySession[sessionId] ?? []).some((id) => {
     const w = s.workflows[id];
     return w?.status === "pending" || (w?.status === "running" && !!w.question);
@@ -922,8 +920,6 @@ export interface State extends PaneTabs {
   resumes: Record<string, number>;
   /** Messages from other sessions that are waiting for the session to finish what it is doing */
   mail: Record<string, PendingMail[]>;
-  /** Per session: messages its agent asked to send to sessions it chose, waiting for the person */
-  mailAsks: Record<string, MailAsk[]>;
   /** Prompts waiting to start as sessions, first first */
   tasks: QueuedTask[];
   /** Put the draft's prompt in the queue instead of starting it now */
@@ -1422,7 +1418,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     tasks: [],
     resumes: {},
     mail: {},
-    mailAsks: {},
     approvalModes: {},
     workflows: {},
     workflowsBySession: {},
@@ -1523,26 +1518,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             if (rest.length) mail[e.session_id] = rest;
             else delete mail[e.session_id];
             return { mail };
-          });
-          return;
-        }
-        if (e.type === "mail_ask") {
-          set((s) => ({ mailAsks: { ...s.mailAsks, [e.session_id]: [...(s.mailAsks[e.session_id] ?? []).filter((a) => a.id !== e.ask.id), e.ask] } }));
-          if (get().settings.notify_permission !== false)
-            notify({
-              title: get().sessions[e.session_id]?.record.title ?? t("store.fallbackTitle"),
-              body: t("store.notifyMailAsk", { title: e.ask.to.title }),
-              session: e.session_id,
-            });
-          return;
-        }
-        if (e.type === "mail_ask_resolved") {
-          set((s) => {
-            const rest = (s.mailAsks[e.session_id] ?? []).filter((a) => a.id !== e.ask_id);
-            const mailAsks = { ...s.mailAsks };
-            if (rest.length) mailAsks[e.session_id] = rest;
-            else delete mailAsks[e.session_id];
-            return { mailAsks };
           });
           return;
         }
@@ -1678,14 +1653,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       void get().loadRepoNames();
       void api.scheduledResumes().then(
         (list) => set({ resumes: Object.fromEntries(list) }),
-        () => {},
-      );
-      void api.mailAsks().then(
-        (list) => {
-          const mailAsks: Record<string, MailAsk[]> = {};
-          for (const [session, item] of list) (mailAsks[session] ??= []).push(item);
-          set({ mailAsks });
-        },
         () => {},
       );
       void api.waitingMail().then(
