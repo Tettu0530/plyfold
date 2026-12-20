@@ -8,7 +8,7 @@ import { setPackageDrop } from "@/lib/drop";
 import type { PackagePreview } from "@/lib/types";
 import { usePluginsVersion } from "./plugins";
 
-export const PACKAGE_EXT = ".plyfold-plugin";
+const PACKAGE_EXT = ".plyfold-plugin";
 
 interface PackageState {
   /** Packages waiting their turn, oldest first */

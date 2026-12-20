@@ -149,7 +149,7 @@ const RESERVED = new Set([
   ...Array.from({ length: 9 }, (_, i) => `cmd+${i + 1}`),
 ]);
 
-export type ComboProblem = "needsModifier" | "reserved";
+type ComboProblem = "needsModifier" | "reserved";
 
 /** Why a recorded combo can't be used, or null if it can. Needs ⌘ or ⌃ (or an F key) so typing never triggers it */
 export function comboProblem(combo: string): ComboProblem | null {

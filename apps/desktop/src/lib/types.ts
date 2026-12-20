@@ -913,3 +913,42 @@ export interface BranchStatus {
   label: string | null;
   url: string | null;
 }
+
+/** One hunk of a candidate's change to a file, as git diff prints it */
+export interface CombineHunk {
+  header: string;
+  /** Lines with their " ", "+", "-" or "\\" prefix */
+  lines: string[];
+  added: number;
+  removed: number;
+}
+
+/** How a file the source candidate changed stands in the base candidate */
+export type CombineRelation = "same" | "base_untouched" | "both_changed";
+
+export interface CombineFile {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  binary: boolean;
+  relation: CombineRelation;
+  /** Empty when the file can only be taken whole (binary or too large to split) */
+  hunks: CombineHunk[];
+}
+
+export interface CandidateComparison {
+  tree: string;
+  files: CombineFile[];
+}
+
+/** A whole file (hunks null) or the hunks at these indexes */
+export interface CombinePick {
+  path: string;
+  hunks: number[] | null;
+}
+
+export interface CombineOutcome {
+  path: string;
+  applies: boolean;
+  conflict: boolean;
+  message: string | null;
+}

@@ -99,7 +99,7 @@ export function useAttachments({
   };
 }
 
-export type AttachmentsState = ReturnType<typeof useAttachments>;
+type AttachmentsState = ReturnType<typeof useAttachments>;
 
 /** A clickable image thumbnail that opens the large preview */
 export function Thumb({ src, name, anchor, className }: { src: string; name: string; anchor: string; className?: string }) {

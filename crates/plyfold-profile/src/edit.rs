@@ -315,15 +315,6 @@ pub fn describe(name: &str, def: &ProfileDef) -> ProfileForm {
     }
 }
 
-/// Converts a stored profile definition into the UI form, checking whether each MCP secret exists in the keychain.
-/// Secret values are never returned.
-pub fn describe_with_secrets(name: &str, def: &ProfileDef, secrets: &dyn SecretStore) -> ProfileForm {
-    let mut form = describe(name, def);
-    let scope = McpScope::Profile(name.to_string());
-    form.mcp = def.mcp.iter().map(|server| mcp_form_with_secrets(server, &scope, secrets)).collect();
-    form
-}
-
 /// Converts a stored MCP server definition into the UI form and populates `bearer_set` / `has_value` from the keychain.
 /// Secret values are never returned.
 pub fn mcp_form_with_secrets(server: &McpServerDef, scope: &McpScope, secrets: &dyn SecretStore) -> McpForm {

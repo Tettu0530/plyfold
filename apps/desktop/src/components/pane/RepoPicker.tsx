@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
 import { api, inTauri } from "@/lib/api";
+import { baseName } from "@/lib/paths";
 import type { DirCandidate } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore, isListedRecord } from "@/state/store";
@@ -14,8 +15,6 @@ import { Keys } from "../Keys";
 import { isImeKey } from "@/lib/keys";
 import { useT } from "@/i18n";
 import { isMac, isWindows } from "@/lib/platform";
-
-const baseName = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
 /** Recent repositories: session repositories, newest first (deduplicated; used by a session, so treated as git repositories) */
 function useRecent(current: string): DirCandidate[] {

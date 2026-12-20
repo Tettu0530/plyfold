@@ -7,7 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { t } from "@/i18n";
 import { inTauri } from "./api";
 
-export interface Note {
+interface Note {
   /** The session's title */
   title: string;
   body: string;
@@ -16,7 +16,7 @@ export interface Note {
 }
 
 /** How long to wait for more before posting */
-export const GATHER_MS = 1500;
+const GATHER_MS = 1500;
 /** Lines a combined notification lists before "and N more" */
 const LISTED = 3;
 

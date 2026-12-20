@@ -100,7 +100,7 @@ export function normalizeUrl(input: string): string | null {
   }
 }
 
-export interface FileLinkTarget {
+interface FileLinkTarget {
   path: string;
   /** 1-based starting line number from `#L10` / `#L10-L20` */
   line?: number;

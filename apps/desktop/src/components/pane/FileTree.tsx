@@ -5,11 +5,11 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
+import { isImagePath } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import type { TouchedFile } from "@/state/paneData";
 import { relative } from "./PaneTools";
 
-const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const INDENT_PX = 12;
 
 interface DirNode {
@@ -23,7 +23,7 @@ interface DirNode {
 const newDir = (rel: string): DirNode => ({ rel, dirs: new Map(), files: [], count: 0 });
 
 /** Files under `base` go into the tree by their relative path; the rest (outside the folder) are returned apart */
-export function buildTree(files: TouchedFile[], base: string | null): { root: DirNode; outside: TouchedFile[] } {
+function buildTree(files: TouchedFile[], base: string | null): { root: DirNode; outside: TouchedFile[] } {
   const root = newDir("");
   const outside: TouchedFile[] = [];
   for (const file of files) {
@@ -128,7 +128,7 @@ export function FileTree({ files, base, onPick }: { files: TouchedFile[]; base: 
     >
       {f.edited ? (
         <Pencil className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileEdited")} />
-      ) : IMAGE.test(f.path) ? (
+      ) : isImagePath(f.path) ? (
         <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
       ) : (
         <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />

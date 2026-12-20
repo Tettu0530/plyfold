@@ -807,7 +807,7 @@ export const ToolCalls = memo(function ToolCalls({
 });
 
 /** A file diff in the transcript. Click the header to collapse */
-export const DiffBlock = memo(function DiffBlock({ d }: { d: DiffPreview }) {
+const DiffBlock = memo(function DiffBlock({ d }: { d: DiffPreview }) {
   const t = useT();
   const [open, setOpen] = useState(true);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);

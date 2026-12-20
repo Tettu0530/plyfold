@@ -8,7 +8,10 @@ import type {
   ApprovalMode,
   Category,
   CandidateChecks,
+  CandidateComparison,
   CandidateEvidence,
+  CombineOutcome,
+  CombinePick,
   CheckReport,
   CheckResult,
   DailyLimit,
@@ -96,8 +99,11 @@ export const api = {
     invoke<string>("compare_verdict", { group, profile, instruction, facts }),
   compareSummary: (group: string, profile: string, instruction: string) => invoke<ComparisonSummary>("compare_summary", { group, profile, instruction }),
   comparisonSelection: (id: string) => invoke<{ tree: string; files: string[] }>("comparison_selection", { id }),
-  combineComparison: (base: string, source: string, sourceTree: string, paths: string[]) =>
-    invoke<SessionRecord>("combine_comparison", { base, source, sourceTree, paths }),
+  combineComparison: (base: string, source: string, sourceTree: string, picks: CombinePick[]) =>
+    invoke<SessionRecord>("combine_comparison", { base, source, sourceTree, picks }),
+  compareCandidates: (base: string, source: string) => invoke<CandidateComparison>("compare_candidates", { base, source }),
+  previewCombine: (base: string, source: string, sourceTree: string, picks: CombinePick[]) =>
+    invoke<CombineOutcome[]>("preview_combine", { base, source, sourceTree, picks }),
   comparisonReview: (id: string, profile: string) => invoke<string | null>("comparison_review", { id, profile }),
   candidateEvidence: (id: string) => invoke<CandidateEvidence>("candidate_evidence", { id }),
   comparisonRevision: (id: string) => invoke<string>("comparison_revision", { id }),
@@ -219,7 +225,7 @@ export const api = {
 };
 
 /** What a browser pane's webview reports (see browser.rs) */
-export interface BrowserEvent {
+interface BrowserEvent {
   label: string;
   kind: "navigated" | "loading" | "loaded" | "title" | "new_window";
   url: string | null;

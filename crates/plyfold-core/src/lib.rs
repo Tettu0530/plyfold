@@ -3994,17 +3994,8 @@ impl Engine {
         Ok(plyfold_worktree::combine::selection(&worktree)?)
     }
 
-    pub fn comparison_revision(&self, id: &str) -> Result<String, CoreError> {
-        let (_, wt) = self.comparison_worktree(id)?;
-        let revision = plyfold_worktree::candidate_revision(&wt)?;
-        self.comparison_worktree(id)?;
-        Ok(revision)
-    }
-
-    /// Create a new comparison candidate from selected files, leaving both source candidates intact.
-    pub fn combine_comparison(&self, base_id: &str, source_id: &str, source_tree: &str, paths: &[String]) -> Result<SessionRecord, CoreError> {
-        let _base_starting = self.reserve_turn_start(base_id)?;
-        let _source_starting = self.reserve_turn_start(source_id)?;
+    /// Two candidates of the same comparison, checked as combine needs them: same comparison, same start, different folders
+    fn combine_pair(&self, base_id: &str, source_id: &str) -> Result<(SessionRecord, Worktree, Worktree), CoreError> {
         let (base, base_wt) = self.comparison_worktree(base_id)?;
         let (source, source_wt) = self.comparison_worktree(source_id)?;
         if base.run_group != source.run_group || base_wt.repo != source_wt.repo || base_wt.base != source_wt.base || base_wt.path == source_wt.path {
@@ -4020,6 +4011,56 @@ impl Engine {
             ))
             .into());
         }
+        Ok((base, base_wt, source_wt))
+    }
+
+    /// What the source candidate changed, file by file and hunk by hunk, against the base candidate
+    pub fn compare_candidates(&self, base_id: &str, source_id: &str) -> Result<plyfold_worktree::combine::Comparison, CoreError> {
+        let _base_starting = self.reserve_turn_start(base_id)?;
+        let _source_starting = self.reserve_turn_start(source_id)?;
+        let (_, base_wt, source_wt) = self.combine_pair(base_id, source_id)?;
+        Ok(plyfold_worktree::combine::compare(&base_wt, &source_wt)?)
+    }
+
+    /// Whether each picked file applies on top of the base candidate, without changing either candidate
+    pub fn preview_combine(
+        &self,
+        base_id: &str,
+        source_id: &str,
+        source_tree: &str,
+        picks: &[plyfold_worktree::combine::Pick],
+    ) -> Result<Vec<plyfold_worktree::combine::Outcome>, CoreError> {
+        let _base_starting = self.reserve_turn_start(base_id)?;
+        let _source_starting = self.reserve_turn_start(source_id)?;
+        let (_, base_wt, source_wt) = self.combine_pair(base_id, source_id)?;
+        Ok(plyfold_worktree::combine::preview(&base_wt, &source_wt, source_tree, picks)?)
+    }
+
+    pub fn comparison_revision(&self, id: &str) -> Result<String, CoreError> {
+        let (_, wt) = self.comparison_worktree(id)?;
+        let revision = plyfold_worktree::candidate_revision(&wt)?;
+        self.comparison_worktree(id)?;
+        Ok(revision)
+    }
+
+    /// Create a new comparison candidate from selected files, leaving both source candidates intact.
+    pub fn combine_comparison(&self, base_id: &str, source_id: &str, source_tree: &str, paths: &[String]) -> Result<SessionRecord, CoreError> {
+        let picks: Vec<plyfold_worktree::combine::Pick> =
+            paths.iter().map(|path| plyfold_worktree::combine::Pick { path: path.clone(), hunks: None }).collect();
+        self.combine_picks(base_id, source_id, source_tree, &picks)
+    }
+
+    /// Create a new comparison candidate from selected files and hunks, leaving both source candidates intact.
+    pub fn combine_picks(
+        &self,
+        base_id: &str,
+        source_id: &str,
+        source_tree: &str,
+        picks: &[plyfold_worktree::combine::Pick],
+    ) -> Result<SessionRecord, CoreError> {
+        let _base_starting = self.reserve_turn_start(base_id)?;
+        let _source_starting = self.reserve_turn_start(source_id)?;
+        let (base, base_wt, source_wt) = self.combine_pair(base_id, source_id)?;
         let inner = &self.inner;
         let rec = inner.store.create_session(NewSession {
             title: plyfold_i18n::tr!(
@@ -4044,7 +4085,7 @@ impl Engine {
             }
         };
         let prepare = || -> Result<SessionRecord, CoreError> {
-            plyfold_worktree::combine::apply(&base_wt, &source_wt, source_tree, paths, &wt)?;
+            plyfold_worktree::combine::apply_picks(&base_wt, &source_wt, source_tree, picks, &wt)?;
             inner.store.set_workspace(&rec.id, Some(&wt.repo.display().to_string()), Some(&wt.path.display().to_string()), Some(&wt.branch), Some(&wt.base))?;
             inner.store.set_run_group(&rec.id, base.run_group.as_deref())?;
             inner.store.set_status(&rec.id, SessionStatus::Closed)?;

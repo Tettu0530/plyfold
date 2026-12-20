@@ -16,7 +16,7 @@ export function isImeKey(e: AnyKeyEvent): boolean {
   return n.isComposing || n.keyCode === 229 || performance.now() - lastCompositionEnd < 80;
 }
 
-export type SendKey = "enter" | "cmd_enter";
+type SendKey = "enter" | "cmd_enter";
 
 /**
  * Whether the key sends. enter: Enter sends, Shift+Enter inserts a newline (⌘Enter also sends).

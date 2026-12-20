@@ -3,7 +3,7 @@
 // section, or `group:<key>`) with [data-reorder-head] and [data-reorder-row] (a session id) inside, and
 // [data-group-key] around each repository group.
 import { useStore } from "@/state/store";
-import { CHAT_GROUP, groupKeyOf, PINNED_ZONE, placeGroup, placeIn, zoneOfGroup } from "@/state/sidebarOrder";
+import { groupKeyOf, PINNED_ZONE, placeGroup, placeIn, zoneOfGroup } from "@/state/sidebarOrder";
 import type { DragItem } from "./pane/dnd";
 
 export interface ReorderTarget {
@@ -87,5 +87,3 @@ function groupTarget(_x: number, y: number, key: string): ReorderTarget | null {
       }),
   };
 }
-
-export { CHAT_GROUP };
