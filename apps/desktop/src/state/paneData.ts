@@ -101,7 +101,7 @@ export function previewUrls(items: TranscriptItem[]): string[] {
   const out: string[] = [];
   const all = tools(items);
   for (let i = all.length - 1; i >= 0; i--) {
-    for (const url of localUrls(`${all[i].stream}\n${all[i].result}`)) {
+    for (const url of toolUrls(all[i])) {
       if (!seen.has(url)) {
         seen.add(url);
         out.push(url);
@@ -109,4 +109,18 @@ export function previewUrls(items: TranscriptItem[]): string[] {
     }
   }
   return out;
+}
+
+/**
+ * The local URLs in one tool's output. A tool item is replaced, not changed, when an update arrives, so the scan is
+ * kept per item: a new tool event rescans only the tool it touched, not every output in every shown session
+ */
+const urlsByTool = new WeakMap<ToolCall, string[]>();
+function toolUrls(tool: ToolCall): string[] {
+  let urls = urlsByTool.get(tool);
+  if (!urls) {
+    urls = localUrls(`${tool.stream}\n${tool.result}`);
+    urlsByTool.set(tool, urls);
+  }
+  return urls;
 }

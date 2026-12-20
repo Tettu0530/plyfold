@@ -3223,6 +3223,11 @@ async function readSession(id: string) {
   const v = useStore.getState().sessions[id];
   if (!v) return;
   touchLoadedSession(id);
+  // The log, the agent's details and the approval mode are read at the same time: each fills in its own part
+  await Promise.all([readHistory(id, v), readInfo(id, v), readApprovalMode(id, v)]);
+}
+
+async function readHistory(id: string, v: SessionView) {
   if (!v.historyLoaded) {
     const restored = await restoreTranscript(id);
     const commands = restored.commands;
@@ -3294,6 +3299,9 @@ async function readSession(id: string) {
     });
     evictInactiveTranscripts();
   }
+}
+
+async function readInfo(id: string, v: SessionView) {
   if (v.info === null) {
     const info = await api.sessionInfo(id);
     if (info) {
@@ -3307,6 +3315,9 @@ async function readSession(id: string) {
       });
     }
   }
+}
+
+async function readApprovalMode(id: string, v: SessionView) {
   if (v.record.chat || (v.record.side_of && !v.record.review)) {
     const mode = await api.getApprovalMode(id).catch(() => null);
     if (mode) useStore.setState((st) => (st.sessions[id] ? { approvalModes: { ...st.approvalModes, [id]: mode } } : st));

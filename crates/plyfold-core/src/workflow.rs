@@ -127,6 +127,9 @@ pub(crate) struct Running {
     answer: Mutex<Option<tokio::sync::oneshot::Sender<Value>>>,
     /// The size of each shared value as JSON, so a change is checked without writing out the whole state
     state_sizes: Mutex<HashMap<String, usize>>,
+    /// Tokens counted so far for the budget, by session, and where each count got to in the session's log. Held
+    /// while counting, so two turns that end at once do not count the same results twice
+    tokens: Arc<Mutex<HashMap<String, (plyfold_store::ResultCursor, u64)>>>,
 }
 
 pub(crate) type Registry = Mutex<HashMap<String, Arc<Running>>>;
@@ -322,6 +325,7 @@ impl Engine {
             stopped_because: Mutex::new(None),
             answer: Mutex::new(None),
             state_sizes: Mutex::new(record.state.iter().map(|(k, v)| (k.clone(), entry_size(k, v))).collect()),
+            tokens: Arc::default(),
         });
         self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
         let (script, inputs) = (std::mem::take(&mut record.script), std::mem::take(&mut record.inputs));
@@ -959,12 +963,27 @@ impl Engine {
             (w.created_at, sessions, w.governance.budget_tokens)
         };
         let engine = self.clone();
-        let Ok(Ok(mine)) = tokio::task::spawn_blocking(move || engine.store().usage_events_of(&sessions)).await else { return };
-        let used: u64 =
-            crate::usage::summarize_with_currency(&mine, since, None).iter().map(|row| row.input.unwrap_or(0).saturating_add(row.output.unwrap_or(0))).sum();
+        let counts = running.tokens.clone();
+        // Only the results recorded since the last count are read
+        let counted = tokio::task::spawn_blocking(move || {
+            let mut counts = counts.lock().unwrap();
+            for session in &sessions {
+                let (cursor, tokens) = counts.entry(session.clone()).or_default();
+                engine.store().read_turn_results(session, since, cursor, |payload| {
+                    let Ok(msg) = serde_json::from_str::<Value>(payload) else { return };
+                    if let Some((input, output)) = crate::usage::result_tokens(&msg) {
+                        *tokens = tokens.saturating_add(input).saturating_add(output);
+                    }
+                })?;
+            }
+            Ok::<u64, plyfold_store::StoreError>(sessions.iter().filter_map(|s| counts.get(s)).map(|(_, t)| *t).fold(0, u64::saturating_add))
+        })
+        .await;
+        let Ok(Ok(used)) = counted else { return };
         let over = budget.filter(|b| used >= *b);
         self.change_workflow(running, |w| {
-            w.tokens = used;
+            // Counts only grow: one that finished counting earlier but arrives later does not undo a newer one
+            w.tokens = w.tokens.max(used);
             if let Some(b) = over {
                 push_audit(w, "budget", None, format!("{used} of {b} tokens used"));
             }

@@ -483,6 +483,7 @@ function FullMarkdown({
 export const Markdown = memo(function Markdown({
   text,
   streaming,
+  incremental,
   base,
   openRelativeLinks,
   needle,
@@ -490,6 +491,8 @@ export const Markdown = memo(function Markdown({
 }: {
   text: string;
   streaming?: boolean;
+  /** The text is still growing: parse only its last block on each update, without the typing indicator or fade */
+  incremental?: boolean;
   base?: string;
   /** Resolve relative links (e.g. `./guide.md`) against `base` and open them in a file pane */
   openRelativeLinks?: boolean;
@@ -500,7 +503,7 @@ export const Markdown = memo(function Markdown({
   const finding = !!needle && needle.trim().length >= 2;
   const reduced = useReducedMotion();
   const animate = !reduced && !finding;
-  const blocks = streaming && !finding ? splitStreamingBlocks(text) : null;
+  const blocks = (streaming || incremental) && !finding ? splitStreamingBlocks(text) : null;
   const body = useRef<HTMLDivElement>(null);
   useNewLineFade(body, !!streaming && animate);
   return (
@@ -514,7 +517,7 @@ export const Markdown = memo(function Markdown({
                   {blocks.slice(0, -1).map((block, i) => (
                     <StaticBlock key={i} text={block} />
                   ))}
-                  <StreamingTail key={blocks.length - 1} text={blocks[blocks.length - 1]} animate={animate} />
+                  <StreamingTail key={blocks.length - 1} text={blocks[blocks.length - 1]} animate={animate && !!streaming} />
                 </>
               ) : (
                 <FullMarkdown text={text} streaming={streaming} finding={finding} needle={needle} activeOccurrence={activeOccurrence} animate={animate} />

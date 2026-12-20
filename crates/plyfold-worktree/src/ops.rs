@@ -21,10 +21,15 @@ fn fail(msg: impl Into<String>) -> WorktreeError {
     WorktreeError::Op(msg.into())
 }
 
+/// The merge target: the branch checked out in the original repository. None for a detached HEAD
+pub fn target(wt: &Worktree) -> Option<String> {
+    git(&wt.repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 pub fn status(wt: &Worktree) -> Result<WtStatus, WorktreeError> {
     crate::verify(wt)?;
     let dirty = !git(&wt.path, &["status", "--porcelain"])?.trim().is_empty();
-    let target = git(&wt.repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let target = target(wt);
     let on_branch = crate::on_session_branch(wt);
     let base = if on_branch { wt.base.as_str() } else { target.as_deref().unwrap_or(&wt.base) };
     let commits = git(&wt.path, &["rev-list", "--count", &format!("{base}..HEAD")])?.trim().parse().unwrap_or(0);

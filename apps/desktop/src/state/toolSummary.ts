@@ -30,6 +30,23 @@ export function namedTool(tool: Pick<ToolCall, "toolName" | "title">): string {
   return tool.toolName ?? (tool.title.split(/\s+/)[0] || "tool");
 }
 
+type ToolDiff = ToolCall["diffs"][number];
+
+/**
+ * Lines added and removed by one diff. A diff object is kept as is while other tools in its group update, so the line
+ * diff is worked out once per diff instead of again for the whole group on every streamed tool event
+ */
+const statByDiff = new WeakMap<ToolDiff, { added: number; removed: number }>();
+function diffStat(diff: ToolDiff): { added: number; removed: number } {
+  let stat = statByDiff.get(diff);
+  if (!stat) {
+    const { added, removed } = lineDiff(diff.oldText, diff.newText, 0);
+    stat = { added, removed };
+    statByDiff.set(diff, stat);
+  }
+  return stat;
+}
+
 export function summarizeTools(tools: ToolCall[], tasks: BackgroundTaskResult[] = []): ToolSummary {
   const out: ToolSummary = {
     created: [],
@@ -56,7 +73,7 @@ export function summarizeTools(tools: ToolCall[], tasks: BackgroundTaskResult[] 
     if (tool.diffs.length > 0) {
       for (const diff of tool.diffs) {
         touch((diff.omitted ? diff.omitted.created : diff.oldText === null) ? out.created : out.edited, diff.path);
-        const stat = diff.omitted ?? lineDiff(diff.oldText, diff.newText, 0);
+        const stat = diff.omitted ?? diffStat(diff);
         out.added += stat.added;
         out.removed += stat.removed;
       }

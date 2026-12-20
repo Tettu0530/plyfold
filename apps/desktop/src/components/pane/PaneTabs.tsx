@@ -50,7 +50,10 @@ export const panelDomId = (id: string) => `panel-${encodeURIComponent(id)}`;
 function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; selected: boolean; hasOtherTabs: boolean }) {
   const t = useT();
   const record = useStore((s) => s.sessions[id]?.record);
-  const subagent = useStore((s) => (isSubagent(id) ? s.subagents[id] : undefined));
+  // Only the subagent's info and whether it asks for permission: its transcript changes on every streamed chunk
+  const subagentInfo = useStore((s) => (isSubagent(id) ? s.subagents[id]?.info : undefined));
+  const subagentAsks = useStore((s) => (isSubagent(id) ? (s.subagents[id]?.permissions.length ?? 0) > 0 : false));
+  const subagent = subagentInfo ? { info: subagentInfo, asks: subagentAsks } : undefined;
   const subagentParent = useStore((s) => {
     const target = subagentTargetOf(id);
     return target ? s.records[target.parentId]?.title : undefined;
@@ -138,7 +141,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   const tabLabel = attention === "question" ? t("pane.tabQuestion", { title }) : attention ? t("pane.tabAttention", { title }) : title;
   const profile = record && agentName(record.agent);
   const subagentStateText = subagent
-    ? t(subagentStateLabelKey(subagent.info.state, subagent.info.stop_reason, subagent.permissions.length > 0, subagent.info.handed_back))
+    ? t(subagentStateLabelKey(subagent.info.state, subagent.info.stop_reason, subagent.asks, subagent.info.handed_back))
     : null;
   const detail =
     record && profile
@@ -229,14 +232,11 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
               {isSubagent(id) && <Bot className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
               {isSubagent(id) &&
                 subagent &&
-                (subagent.info.state === "running" ||
-                  subagent.info.state === "waiting" ||
-                  subagent.info.state === "requires_action" ||
-                  subagent.permissions.length > 0) && (
+                (subagent.info.state === "running" || subagent.info.state === "waiting" || subagent.info.state === "requires_action" || subagent.asks) && (
                   <SubagentStateIcon
                     state={subagent.info.state}
                     stopReason={subagent.info.stop_reason}
-                    hasPermission={subagent.permissions.length > 0}
+                    hasPermission={subagent.asks}
                     handedBack={subagent.info.handed_back}
                     className="size-3"
                   />

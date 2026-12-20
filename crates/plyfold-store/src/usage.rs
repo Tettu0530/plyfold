@@ -44,7 +44,41 @@ pub struct UsageEvent {
     pub payload: String,
 }
 
+/// Where a running count of a session's turn results got to (see `Store::read_turn_results`)
+#[derive(Debug, Default, Clone)]
+pub struct ResultCursor {
+    last_id: i64,
+    /// Inside history that session/load resent, which is not usage
+    replaying: bool,
+}
+
 impl Store {
+    /// Hand `add` the payload of each turn result (`stopReason`) the session recorded at or after `since` and after
+    /// the cursor, skipping replayed history as `usage_events` does, and move the cursor past them. A running total
+    /// reads only what is new rather than the whole log each time
+    pub fn read_turn_results(&self, session_id: &str, since: i64, cursor: &mut ResultCursor, mut add: impl FnMut(&str)) -> Result<(), StoreError> {
+        self.flush();
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, ts, kind, payload FROM events
+             WHERE session_id = ?1 AND id > ?2 AND usage_kind IS NOT NULL AND usage_kind IN ('stop', 'replay')
+             ORDER BY id",
+        )?;
+        let mut rows = stmt.query(params![session_id, cursor.last_id])?;
+        while let Some(row) = rows.next()? {
+            let (id, ts): (i64, i64) = (row.get(0)?, row.get(1)?);
+            let kind = EventKind::parse(row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?);
+            let payload = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+            match replay_mark(kind, payload) {
+                Some(replaying) => cursor.replaying = replaying,
+                None if !cursor.replaying && ts >= since => add(payload),
+                None => {}
+            }
+            cursor.last_id = id;
+        }
+        Ok(())
+    }
+
     /// Prompt, turn-result and usage-update events of sessions active since `since`, oldest first.
     /// Include older costs as baselines for cumulative totals. Skip history replayed by session/load.
     pub fn usage_events(&self, since: i64) -> Result<Vec<UsageEvent>, StoreError> {
@@ -60,25 +94,6 @@ impl Store {
         let mut events = Self::read_usage_events(&tx, since)?;
         events.extend(usage_archive::events(&tx, since)?);
         tx.commit()?;
-        Ok(events)
-    }
-
-    /// The usage events of these sessions only (a Superweave's), by the index on each session's events
-    pub fn usage_events_of(&self, sessions: &[String]) -> Result<Vec<UsageEvent>, StoreError> {
-        self.flush();
-        let conn = self.read_conn();
-        let mut stmt = conn.prepare_cached(
-            "SELECT e.session_id, COALESCE(e.profile, s.profile), s.agent, e.ts, e.kind,
-                    CASE e.usage_kind WHEN 'prompt' THEN ?2 ELSE e.payload END
-             FROM events e JOIN sessions s ON s.id = e.session_id
-             WHERE e.session_id = ?1 AND e.usage_kind IS NOT NULL AND e.usage_kind <> 'fork_prompt'
-             ORDER BY e.id",
-        )?;
-        let mut events = Vec::new();
-        for session in sessions {
-            let rows = stmt.query_map(params![session, PROMPT_STUB], usage_row)?;
-            Self::without_replays(rows, &mut events)?;
-        }
         Ok(events)
     }
 

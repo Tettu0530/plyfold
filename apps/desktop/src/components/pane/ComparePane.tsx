@@ -1,6 +1,6 @@
 // The sessions started together from one prompt, side by side in numbers: how each did (state, time, tokens, cost,
 // diff), and a way to take the one you want into the repository and put the rest in the trash
-import { useVisible } from "@/lib/visibility";
+import { useHeldSelector, useVisible } from "@/lib/visibility";
 import { Check, ExternalLink, GitBranch, GitMerge, Scale, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -11,7 +11,7 @@ import { money, seconds, tokens } from "@/lib/format";
 import type { CandidateEvidence, VerifyResult, ComparisonRecord, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { verdictChoice } from "@/lib/verdict";
-import { COMPARISON_HISTORY_PANE, compareGroupOf, isAsking, listedRecords, loadSession, useStore, type SessionView } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, compareGroupOf, isAsking, listedRecords, loadSession, useStore, type SessionView, type State } from "@/state/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ProfileOption, ProviderLogo, Spinner, STATUS, StatusIcon, statusLabelKey } from "../icons";
 import { settled } from "@/lib/checks";
@@ -93,10 +93,11 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
         .map((record) => record.id),
     [group, listed],
   );
-  const members = useStore(useShallow((s) => memberIds.flatMap((id) => (s.sessions[id] ? [s.sessions[id]] : []))));
+  // Held while the tab is hidden, so a comparison behind another tab skips every candidate's stream updates
+  const members = useStore(useShallow(useHeldSelector((s: State) => memberIds.flatMap((id) => (s.sessions[id] ? [s.sessions[id]] : [])))));
   // The verdict on this comparison, if one was asked for: which run it names to take
   const verdictId = useStore((s) => s.verdicts[group]);
-  const verdictView = useStore((s) => (verdictId ? s.sessions[verdictId] : undefined));
+  const verdictView = useStore(useHeldSelector((s: State) => (verdictId ? s.sessions[verdictId] : undefined)));
   const answer = useMemo(() => (verdictView?.transcript.items ?? []).flatMap((it) => (it.kind === "agent" ? [it.text] : [])).join("\n"), [verdictView]);
   // Not answered yet; a conversation that is not loaded (after a restart) is opened from the button instead
   const verdictPending = !!verdictView && (verdictView.transcript.inTurn || (answer === "" && verdictView.historyLoaded));

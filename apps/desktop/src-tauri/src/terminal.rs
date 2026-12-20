@@ -3,6 +3,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tauri::{State, Webview, ipc::Channel};
@@ -24,6 +25,51 @@ struct Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         let _ = self.killer.kill();
+    }
+}
+
+/// The shortest gap between two output messages of one terminal
+const COALESCE_WINDOW: Duration = Duration::from_millis(16);
+/// The most output one message carries
+const MAX_COALESCED_BYTES: usize = 64 * 1024;
+
+/// Pass what `rx` receives on to `send`, merged: output after a quiet spell goes at once (a key's echo is not held
+/// back), and output that follows within COALESCE_WINDOW of the last message waits for the window to end, up to
+/// MAX_COALESCED_BYTES. Ends when `rx` closes or `send` returns false
+fn coalesce(rx: std::sync::mpsc::Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) -> bool) {
+    use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+    let mut last_sent: Option<Instant> = None;
+    loop {
+        let Ok(mut pending) = rx.recv() else { return };
+        let deadline = last_sent.map(|at| at + COALESCE_WINDOW);
+        let mut closed = false;
+        while pending.len() < MAX_COALESCED_BYTES {
+            let wait = deadline.map_or(Duration::ZERO, |d| d.saturating_duration_since(Instant::now()));
+            // Past the window: take only what is already queued
+            let next = if wait.is_zero() {
+                rx.try_recv().map_err(|e| match e {
+                    TryRecvError::Empty => RecvTimeoutError::Timeout,
+                    TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                })
+            } else {
+                rx.recv_timeout(wait)
+            };
+            match next {
+                Ok(more) => pending.extend_from_slice(&more),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    closed = true;
+                    break;
+                }
+            }
+        }
+        if !send(pending) {
+            return;
+        }
+        last_sent = Some(Instant::now());
+        if closed {
+            return;
+        }
     }
 }
 
@@ -79,12 +125,20 @@ pub async fn start_terminal(
 
     let sessions = Arc::downgrade(&state.terminals.sessions);
     std::thread::spawn(move || {
+        // A PTY read often returns a line or less, so a burst of output (a build log, cat) arrives as thousands of
+        // reads. The forwarder merges them into one message per ~16 ms or 64 KiB, like the chunk forwarder does
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
+        let forwarder = {
+            let output = output.clone();
+            std::thread::spawn(move || coalesce(rx, |bytes| output.send(tauri::ipc::Response::new(bytes)).is_ok()))
+        };
         let mut buffer = [0u8; 16384];
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(count) => {
-                    if output.send(tauri::ipc::Response::new(buffer[..count].to_vec())).is_err() {
+                    // Fails once the forwarder stopped because the window is gone
+                    if tx.send(buffer[..count].to_vec()).is_err() {
                         break;
                     }
                 }
@@ -92,6 +146,9 @@ pub async fn start_terminal(
                 Err(_) => break,
             }
         }
+        drop(tx);
+        // Everything read goes out before the end of the stream
+        let _ = forwarder.join();
         if let Some(sessions) = sessions.upgrade() {
             sessions.lock().unwrap().remove(&id);
         }
@@ -127,4 +184,40 @@ pub async fn stop_terminal(window: Webview, state: State<'_, AppState>, terminal
     require_main(&window)?;
     state.terminals.sessions.lock().unwrap().remove(&terminal);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_after_a_quiet_spell_goes_at_once_and_a_burst_is_merged() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
+        let sent = Arc::new(Mutex::new(Vec::<(Instant, Vec<u8>)>::new()));
+        let forwarder = {
+            let sent = sent.clone();
+            std::thread::spawn(move || {
+                coalesce(rx, |bytes| {
+                    sent.lock().unwrap().push((Instant::now(), bytes));
+                    true
+                })
+            })
+        };
+        let start = Instant::now();
+        tx.send(b"a".to_vec()).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(sent.lock().unwrap().len(), 1, "a key's echo is not held back");
+        for _ in 0..1000 {
+            tx.send(vec![b'x'; 100]).unwrap();
+        }
+        drop(tx);
+        forwarder.join().unwrap();
+        let sent = sent.lock().unwrap();
+        assert!(sent[0].0 - start < COALESCE_WINDOW);
+        let total: usize = sent.iter().map(|(_, b)| b.len()).sum();
+        assert_eq!(total, 1 + 100_000);
+        // 100 kB in messages of at most 64 KiB, not a thousand
+        assert!(sent.len() <= 4, "{} messages", sent.len());
+        assert!(sent.iter().all(|(_, b)| b.len() <= MAX_COALESCED_BYTES + 100));
+    }
 }

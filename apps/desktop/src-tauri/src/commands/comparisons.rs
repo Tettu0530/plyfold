@@ -100,19 +100,19 @@ pub(crate) async fn check_report(
 }
 
 #[tauri::command]
-pub(crate) fn save_candidate_checks(state: State<'_, AppState>, id: String, checks: plyfold_store::CandidateChecks) -> CmdResult<()> {
-    state.engine.store().save_candidate_checks(&id, &checks).map_err(err)
+pub(crate) async fn save_candidate_checks(state: State<'_, AppState>, id: String, checks: plyfold_store::CandidateChecks) -> CmdResult<()> {
+    blocking(&state, move |engine| Ok(engine.store().save_candidate_checks(&id, &checks)?)).await
 }
 
 /// Keep the record of a comparison once a run was taken (its runs' numbers are copied, so they outlive the sessions)
 #[tauri::command]
-pub(crate) fn record_comparison(state: State<'_, AppState>, record: plyfold_store::ComparisonRecord) -> CmdResult<()> {
-    state.engine.store().save_comparison(&record).map_err(err)
+pub(crate) async fn record_comparison(state: State<'_, AppState>, record: plyfold_store::ComparisonRecord) -> CmdResult<()> {
+    blocking(&state, move |engine| Ok(engine.store().save_comparison(&record)?)).await
 }
 
 #[tauri::command]
-pub(crate) fn comparison_history(state: State<'_, AppState>, filter: plyfold_store::ComparisonFilter) -> CmdResult<plyfold_store::ComparisonHistory> {
-    state.engine.store().comparison_history(&filter, 25).map_err(err)
+pub(crate) async fn comparison_history(state: State<'_, AppState>, filter: plyfold_store::ComparisonFilter) -> CmdResult<plyfold_store::ComparisonHistory> {
+    blocking(&state, move |engine| engine.store().comparison_history(&filter, 25).map_err(Into::into)).await
 }
 
 #[tauri::command]

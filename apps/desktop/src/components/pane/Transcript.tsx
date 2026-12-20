@@ -216,7 +216,7 @@ function TurnStatsRow({
   );
 }
 
-const Thought = memo(function Thought({ text }: { text: string }) {
+const Thought = memo(function Thought({ text, growing }: { text: string; growing: boolean }) {
   const t = useT();
   // Settings → Thinking: start expanded or collapsed
   const [open, setOpen] = useState(() => useStore.getState().settings.thoughts_expanded === true);
@@ -235,7 +235,7 @@ const Thought = memo(function Thought({ text }: { text: string }) {
           included, so it stays a side note */}
       {open && (
         <div className="mt-1 border-l pl-3 text-xs leading-relaxed text-muted-foreground [&_:is(h3,h4,h5,h6)]:text-xs [&_:is(h3,h4,h5,h6)]:text-foreground/80">
-          <Markdown text={text} />
+          <Markdown text={text} incremental={growing} />
         </div>
       )}
     </div>
@@ -725,7 +725,10 @@ function useLazyApi(root: HTMLElement | null, stick: Stick): LazyApi | null {
         const moved = anchor.getBoundingClientRect().top - root.getBoundingClientRect().top - offset;
         if (Math.abs(moved) > 0.5) root.scrollTop += moved;
       }
-      mark();
+      // While following the end the anchor is not used, and following scrolls (which schedules a mark) on each frame:
+      // a streamed line then costs one mark per frame, outside this callback, instead of a layout read and hit test here
+      if (stick.pinned()) scheduleMark();
+      else mark();
     });
     const api: LazyApi = {
       watch(el, onNear) {
@@ -982,7 +985,7 @@ const Segment = memo(
                 );
               }
               case "thought":
-                return <Thought key={b.itemIndex} text={b.text} />;
+                return <Thought key={b.itemIndex} text={b.text} growing={streaming && b.itemIndex === lastItem} />;
               case "tools":
                 if (b.delegate) return <DelegateCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;
                 if (b.workflow) return <WorkflowCall key={b.itemIndex} tool={b.tools[0].tool} parentId={sessionId} />;

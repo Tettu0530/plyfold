@@ -1,9 +1,10 @@
 import { isStopped } from "@/lib/types";
 import { X } from "lucide-react";
-import { lazy, Suspense, useContext, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef } from "react";
 
 import { useT } from "@/i18n";
-import type { Category } from "@/lib/types";
+import type { ApprovalMode, Category } from "@/lib/types";
+import type { Attached } from "@/lib/attachments";
 import { cn } from "@/lib/utils";
 import { PaneVisibleContext, useHeldSelector } from "@/lib/visibility";
 import {
@@ -191,6 +192,39 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const canSendToSession = !!view && isListedRecord(view.record);
   const recipients = useMemo(() => (canSendToSession ? listed.filter((peer) => peer.id !== id) : []), [canSendToSession, id, listed]);
   const paneRef = useRef<HTMLElement>(null);
+  // The session view is replaced on every streamed chunk; the composer's props are derived from the parts that
+  // stay the same between chunks, so the memoized Composer (and its slash and mention menus) skips those renders
+  const status = view?.record.status;
+  const recordModel = view?.record.model;
+  const recordEffort = view?.record.effort;
+  const liveInfo = view?.info;
+  const pending = view?.pending;
+  const composerInfo = useMemo(() => {
+    if (!status) return null;
+    // While not running, show the last known values (remembered for this profile) with the session's saved & pending choices applied on top
+    const base = isStopped(status) || status === "starting" ? (liveInfo ?? cached ?? null) : (liveInfo ?? null);
+    const useSaved = isStopped(status) || (status === "starting" && !liveInfo);
+    const savedChoices: Partial<Record<Category, string>> = {};
+    if (useSaved) {
+      if (recordModel) savedChoices.model = recordModel;
+      const eff = recordEffort ?? savedEffort;
+      if (eff !== undefined && eff !== null) savedChoices.thought_level = eff;
+    }
+    const choices = { ...savedChoices, ...pending };
+    return base && Object.keys(choices).length > 0 ? withChoices(base, choices) : base;
+  }, [status, liveInfo, cached, recordModel, recordEffort, savedEffort, pending]);
+  const onSend = useCallback((text: string, attachments: Attached[]) => submitPrompt(id, text, attachments), [submitPrompt, id]);
+  const onSendToSession = useCallback(
+    (peer: string, text: string, attachments: Attached[]) => useStore.getState().sendToSession(id, peer, text, attachments),
+    [id],
+  );
+  const onStop = useCallback(() => void cancel(id), [cancel, id]);
+  const onUnqueue = useCallback((k: string) => unqueue(id, k), [unqueue, id]);
+  const onSendQueued = useCallback((key: string) => sendQueuedNow(id, key), [sendQueuedNow, id]);
+  const onShell = useCallback((command: string) => void runShell(id, command), [runShell, id]);
+  const onCd = useCallback((path: string) => useStore.getState().changeFolder(id, path), [id]);
+  const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(id, mode), [setApprovalMode, id]);
+  const onSet = useCallback((c: Category, v: string) => void setCategory(id, c, v), [setCategory, id]);
 
   if (!view) return null;
   const r = view.record;
@@ -255,19 +289,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
           <Composer
             scope={id}
             agent={r.agent}
-            info={(() => {
-              // While not running, show the last known values (remembered for this profile) with the session's saved & pending choices applied on top
-              const base = isStopped(r.status) || r.status === "starting" ? (view.info ?? cached ?? null) : view.info;
-              const useSaved = isStopped(r.status) || (r.status === "starting" && !view.info);
-              const savedChoices: Partial<Record<Category, string>> = {};
-              if (useSaved) {
-                if (r.model) savedChoices.model = r.model;
-                const eff = r.effort ?? savedEffort;
-                if (eff !== undefined && eff !== null) savedChoices.thought_level = eff;
-              }
-              const choices = { ...savedChoices, ...view.pending };
-              return base && Object.keys(choices).length > 0 ? withChoices(base, choices) : base;
-            })()}
+            info={composerInfo}
             disabled={!!startup || !!view.sendingFirstPrompt}
             busy={view.transcript.inTurn && !startup}
             placeholder={
@@ -281,22 +303,22 @@ function SessionPane({ index, id }: { index: number; id: string }) {
                       ? t("pane.placeholderWorking")
                       : t("pane.placeholder")
             }
-            onSend={(text, attachments) => submitPrompt(id, text, attachments)}
+            onSend={onSend}
             sessionRecipients={recipients}
-            onSendToSession={(peer, text, attachments) => useStore.getState().sendToSession(id, peer, text, attachments)}
-            onStop={() => void cancel(id)}
+            onSendToSession={onSendToSession}
+            onStop={onStop}
             queue={queue ?? EMPTY_QUEUE}
-            onUnqueue={(k) => unqueue(id, k)}
-            onSendQueued={(key) => sendQueuedNow(id, key)}
-            onShell={(command) => void runShell(id, command)}
-            onCd={!r.worktree_path && r.repo_path && !r.chat && !r.side_of ? (path) => useStore.getState().changeFolder(id, path) : undefined}
+            onUnqueue={onUnqueue}
+            onSendQueued={onSendQueued}
+            onShell={onShell}
+            onCd={!r.worktree_path && r.repo_path && !r.chat && !r.side_of ? onCd : undefined}
             root={r.worktree_path ?? r.repo_path}
             // The running agent's list, else the last one in this session's log, else the one remembered for the profile
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
             approvalMode={r.chat ? approvalMode : undefined}
             approvalHint={r.chat ? (approvalMode === "auto" ? t("composer.approvalChatAutoHint") : t("composer.approvalChatAskHint")) : undefined}
-            onApprovalMode={r.chat ? (mode) => void setApprovalMode(id, mode) : undefined}
-            onSet={(c, v) => void setCategory(id, c, v)}
+            onApprovalMode={r.chat ? onApprovalMode : undefined}
+            onSet={onSet}
           />
         </div>
         {legacyPanels ? (

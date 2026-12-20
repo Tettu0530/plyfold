@@ -343,7 +343,9 @@ function SubagentPanelTab({
   const t = useT();
   const delegated = delegatedSessionOf(activeSubId);
   const activePaneId = activeSubId ? subagentPaneOf(mainId, activeSubId) : null;
-  const activeSub = useStore((s) => (activePaneId ? s.subagents[activePaneId] : undefined));
+  // Only the header's fields: the transcript below subscribes on its own and changes on every streamed chunk
+  const activeInfo = useStore((s) => (activePaneId ? s.subagents[activePaneId]?.info : undefined));
+  const activeHasPermission = useStore((s) => (activePaneId ? (s.subagents[activePaneId]?.permissions.length ?? 0) > 0 : false));
   const parentAgent = useStore((s) => s.records[mainId]?.agent);
   const { openSidePanel, cancelSubagent } = useStore.getState();
   // Children still working (or waiting for permission) go on top, the finished ones fold away below
@@ -363,11 +365,11 @@ function SubagentPanelTab({
 
   if (delegated) return <DelegatedSessionView mainId={mainId} sessionId={delegated} />;
 
-  if (activeSub && activeSubId) {
-    const { info } = activeSub;
+  if (activeInfo && activeSubId) {
+    const info = activeInfo;
     const title = info.title || t("subagent.defaultTitle");
     const active = isSubagentActive(info.state);
-    const hasPermission = activeSub.permissions.length > 0;
+    const hasPermission = activeHasPermission;
     const showDescription = !!info.description && info.description !== info.title;
     return (
       <div className="flex min-h-0 grow flex-col">

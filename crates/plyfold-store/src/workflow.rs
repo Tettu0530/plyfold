@@ -308,6 +308,13 @@ impl Store {
         Ok(stmt.query_map([session_id], workflow_row)?.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Whether the session has a workflow waiting to be allowed or running, read by the index without loading any
+    pub fn has_unfinished_workflow(&self, session_id: &str) -> Result<bool, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM workflows WHERE session_id = ?1 AND status IN ('pending', 'running'))")?;
+        Ok(stmt.query_row([session_id], |r| r.get(0))?)
+    }
+
     /// Workflows left running or waiting when Plyfold last closed: their programs are gone
     pub fn fail_unfinished_workflows(&self, reason: &str) -> Result<Vec<WorkflowRecord>, StoreError> {
         let ids: Vec<String> = {

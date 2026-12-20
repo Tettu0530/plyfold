@@ -1765,6 +1765,32 @@ describe("saved transcripts", () => {
     historyLoaded,
   });
 
+  it("asks for a session's details and approval mode while its log is still loading", async () => {
+    const original = useStore.getState();
+    let release: (pages: null) => void = () => {};
+    const pagesSpy = vi.spyOn(api, "transcriptPages").mockReturnValue(new Promise((resolve) => (release = resolve)));
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0 });
+    const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
+    const modeSpy = vi.spyOn(api, "getApprovalMode").mockResolvedValue("auto");
+    const view = closedView(false);
+    useStore.setState({ sessions: { saved: { ...view, record: { ...view.record, chat: true } } } });
+    try {
+      const load = loadSession("saved");
+      await vi.waitFor(() => expect(useStore.getState().approvalModes.saved).toBe("auto"));
+      expect(infoSpy).toHaveBeenCalledWith("saved");
+      expect(useStore.getState().sessions.saved.historyLoaded).toBe(false);
+      release(null);
+      await load;
+      expect(useStore.getState().sessions.saved.historyLoaded).toBe(true);
+    } finally {
+      pagesSpy.mockRestore();
+      historySpy.mockRestore();
+      infoSpy.mockRestore();
+      modeSpy.mockRestore();
+      useStore.setState(original);
+    }
+  });
+
   it("opens a session from its saved pages without reading the log", async () => {
     const original = useStore.getState();
     const pages = [

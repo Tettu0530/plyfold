@@ -1,7 +1,7 @@
 // The files a session touched, as a folder tree like Finder's. The folders git tracks are listed even when nothing in
 // them was touched (they open empty), so the tree reads like the project; a search box narrows it to matching files
 import { ChevronRight, FileText, Folder, FolderOpen, ImageIcon, Pencil, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
@@ -63,6 +63,21 @@ function touchedDirs(node: DirNode, into: Set<string>): Set<string> {
   return into;
 }
 
+/**
+ * The folders in `want` still to be asked for: not listed yet and not already being asked for. They are marked as
+ * asked for in `inflight` (keyed by base and folder), so a re-run while answers arrive asks for each folder once
+ */
+export function claimDirs(want: readonly string[], base: string, listed: Record<string, string[]>, inflight: Set<string>): string[] {
+  const out: string[] = [];
+  for (const rel of want) {
+    const key = `${base}\0${rel}`;
+    if (rel in listed || inflight.has(key)) continue;
+    inflight.add(key);
+    out.push(rel);
+  }
+  return out;
+}
+
 export function FileTree({ files, base, onPick }: { files: TouchedFile[]; base: string | null; onPick: (f: TouchedFile) => void }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -102,20 +117,25 @@ export function FileTree({ files, base, onPick }: { files: TouchedFile[]; base: 
     for (const rel of opened) if (!closed.has(rel)) out.push(rel);
     return out;
   }, [q, base, opened, closed]);
+  // Read through refs so an arriving answer does not re-run the effect (and ask again for every folder still pending)
+  const listedRef = useRef(listed);
+  listedRef.current = listed;
+  const baseRef = useRef(base);
+  baseRef.current = base;
+  const inflight = useRef(new Set<string>());
   useEffect(() => {
     if (!base) return;
-    let alive = true;
-    for (const rel of want) {
-      if (rel in listed) continue;
+    for (const rel of claimDirs(want, base, listedRef.current, inflight.current)) {
       void api
         .trackedDirs(base, rel)
         .catch(() => [] as string[])
-        .then((names) => alive && setListed((prev) => (rel in prev ? prev : { ...prev, [rel]: names })));
+        .then((names) => {
+          inflight.current.delete(`${base}\0${rel}`);
+          // An answer for a folder of the previous base is dropped
+          if (baseRef.current === base) setListed((prev) => (rel in prev ? prev : { ...prev, [rel]: names }));
+        });
     }
-    return () => {
-      alive = false;
-    };
-  }, [want, base, listed]);
+  }, [want, base]);
 
   const fileRow = (name: string, f: TouchedFile, depth: number, title?: string) => (
     <button

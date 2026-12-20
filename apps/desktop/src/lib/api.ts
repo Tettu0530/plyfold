@@ -204,7 +204,7 @@ export const api = {
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
   createPr: (id: string) => invoke<string>("create_pr", { id }),
-  gitInfo: (id: string, original = false) => invoke<GitInfo>("git_info", { id, original }),
+  gitInfo: (id: string, original = false, generation?: string) => invoke<GitInfo>("git_info", { id, original, generation }),
   gitHistory: (id: string) => invoke<GitHistory>("git_history", { id }),
   gitCheckout: (id: string, target: GitCheckout) => invoke<void>("git_checkout", { id, target }),
   gitFetch: (id: string) => invoke<void>("git_fetch", { id }),
