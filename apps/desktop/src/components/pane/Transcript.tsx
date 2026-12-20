@@ -147,18 +147,10 @@ function TimeDivider({ at }: { at: number }) {
 const hhmm = (ms: number) => dateFormatters(currentLang()).hhmm.format(ms);
 const fullTime = (ms: number) => dateFormatters(currentLang()).fullTime.format(ms);
 
-/** When a message was sent: beside its bubble, on hover (or always with the turn stats setting) */
+/** When a message was sent: beside its bubble */
 function SentAt({ at }: { at: number }) {
-  const always = useStore((s) => s.settings.turn_stats_always === true);
   return (
-    <time
-      dateTime={new Date(at).toISOString()}
-      title={fullTime(at)}
-      className={cn(
-        "shrink-0 pb-1.5 font-mono text-xs text-muted-foreground tabular",
-        !always && "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none",
-      )}
-    >
+    <time dateTime={new Date(at).toISOString()} title={fullTime(at)} className="shrink-0 pb-1.5 font-mono text-xs text-muted-foreground tabular">
       {hhmm(at)}
     </time>
   );
@@ -228,21 +220,14 @@ export function TurnStatsRow({
 }) {
   const t = useT();
   const openChanges = useContext(TurnChangesContext);
-  const always = useStore((s) => s.settings.turn_stats_always === true);
   if (error) return <p className="text-xs text-error">{error}</p>;
-  // The time, the numbers and what the turn changed wait for the pointer (or focus) on the answer, unless the turn is
-  // still going or the setting keeps them in view
-  const onHover =
-    !always && startedAt == null
-      ? "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none"
-      : undefined;
   const changed = changes && openChanges && (
     <button
       type="button"
       onClick={() => openChanges(changes)}
       title={t("transcript.openTurnChanges")}
       aria-label={t("transcript.openTurnChanges")}
-      className={cn("flex h-6 items-center gap-1.5 rounded-md px-1.5 hover:bg-accent hover:text-foreground", onHover)}
+      className={cn("flex h-6 items-center gap-1.5 rounded-md px-1.5 hover:bg-accent hover:text-foreground")}
     >
       <FileDiff className="size-3.5" aria-hidden />
       <span>{changes.files}</span>
@@ -255,7 +240,7 @@ export function TurnStatsRow({
       {(endedAt || actions || changed) && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {endedAt ? (
-            <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)} className={cn("whitespace-nowrap", onHover)}>
+            <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)} className="whitespace-nowrap">
               {hhmm(endedAt)}
             </time>
           ) : null}
@@ -263,7 +248,7 @@ export function TurnStatsRow({
           {changed}
         </div>
       )}
-      <div className={cn("ml-auto flex w-max max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 empty:hidden", onHover)}>
+      <div className="ml-auto flex w-max max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 empty:hidden">
         {stats?.tokens_per_sec != null || showMissingRate ? (
           <Stat icon={Gauge} title={stats?.estimated && !showMissingRate ? t("transcript.tokPerSecEstimated") : t("transcript.tokPerSec")}>
             {stats?.tokens_per_sec == null ? "-" : `${stats.estimated ? "~" : ""}${Math.round(stats.tokens_per_sec)} tok/s`}

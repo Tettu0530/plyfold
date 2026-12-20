@@ -4672,6 +4672,13 @@ fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
         .collect()
 }
 
+/// The files an edit, delete or move is about. Like a read, Claude Code may name the file only in its input
+/// (`rawInput.file_path`) and leave `locations` empty; without this, such an edit inside the workspace looked like one
+/// outside it. Empty when nothing names a path, which no policy allows
+fn edit_locations(v: &Value, cwd: &Path) -> Vec<PathBuf> {
+    read_locations(v, cwd).unwrap_or_default()
+}
+
 /// Requests an everyday conversation allows automatically in `ApprovalMode::Auto`.
 fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     if is_artifact_tool(v) {
@@ -4680,7 +4687,7 @@ fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     match effective_kind(v) {
         Some("fetch" | "think") => true,
         Some("read" | "search") => chat_roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| inside(&paths, chat_roots)),
-        Some("edit" | "delete" | "move") => inside(&locations(v), chat_roots),
+        Some("edit" | "delete" | "move") => chat_roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), chat_roots)),
         Some("execute") => false,
         _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
     }
@@ -4696,7 +4703,7 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf]) 
     match effective_kind(v) {
         Some("fetch" | "think") => true,
         Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| paths.is_empty() || inside(&paths, roots)),
-        Some("edit" | "delete" | "move") => access != Access::Read && !roots.is_empty() && inside(&locations(v), roots),
+        Some("edit" | "delete" | "move") => access != Access::Read && roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), roots)),
         _ => access == Access::Commands,
     }
 }
@@ -4722,7 +4729,7 @@ fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path)
             let cwd = read_roots.first().map_or(artifact_dir, PathBuf::as_path);
             read_locations(v, cwd).is_some_and(|paths| paths.is_empty() || inside(&paths, read_roots))
         }
-        Some("edit" | "delete" | "move") => inside(&locations(v), &[artifact_dir.to_path_buf()]),
+        Some("edit" | "delete" | "move") => inside(&edit_locations(v, artifact_dir), &[artifact_dir.to_path_buf()]),
         // ACP agents run commands in their own environment. Command text does not prove
         // that its executable, configuration, or inputs are safe to approve.
         Some("execute") => false,
@@ -5242,7 +5249,9 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                     Policy::SideChat => {
                         let artifact_dir = self_artifact_dir(inner, id);
                         // Side chats share the active worktree with the main session: never edit workspace files.
-                        if matches!(effective_kind(&v), Some("edit" | "delete" | "move")) && !inside(&locations(&v), std::slice::from_ref(&artifact_dir)) {
+                        if matches!(effective_kind(&v), Some("edit" | "delete" | "move"))
+                            && !inside(&edit_locations(&v, &artifact_dir), std::slice::from_ref(&artifact_dir))
+                        {
                             let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
                             inner.notice(
                                 id,
@@ -5288,7 +5297,10 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                         {
                             let kind = effective_kind(&v);
                             let roots: Vec<PathBuf> = [rec.worktree_path.as_deref(), Some(repo)].into_iter().flatten().map(PathBuf::from).collect();
-                            let within = || inside(&locations(&v), &roots);
+                            let within = || match kind {
+                                Some("read" | "search") => read_locations(&v, &roots[0]).is_some_and(|paths| inside(&paths, &roots)),
+                                _ => inside(&edit_locations(&v, &roots[0]), &roots),
+                            };
                             let rule = inner.repos.get(repo);
                             let ok = rule.allows(kind)
                                 && match kind {
@@ -6077,6 +6089,25 @@ mod background_tests {
 #[cfg(test)]
 mod policy_tests {
     use super::*;
+
+    #[test]
+    fn an_edit_named_only_in_its_input_is_judged_by_that_path() {
+        use plyfold_store::Access;
+        let root = std::env::temp_dir().join(format!("plyfold-edit-locations-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let roots = [root.clone()];
+        // What Claude Code sends for an edit: the kind from its tool_call, the file only in rawInput
+        let edit = |path: &str| serde_json::json!({ "toolCall": { "title": "Edit src/a.rs", "kind": "edit", "rawInput": { "file_path": path } } });
+        let inner = root.join("src/a.rs").display().to_string();
+        assert!(workflow_allows(Access::Edit, &edit(&inner), &roots));
+        assert!(workflow_allows(Access::Commands, &edit("src/a.rs"), &roots), "a relative path is read from the workspace");
+        assert!(!workflow_allows(Access::Read, &edit(&inner), &roots));
+        assert!(!workflow_allows(Access::Edit, &edit("/etc/hosts"), &roots));
+        assert!(!workflow_allows(Access::Edit, &edit("../outside.rs"), &roots));
+        assert!(!workflow_allows(Access::Edit, &serde_json::json!({ "toolCall": { "kind": "edit" } }), &roots), "no path, no edit");
+        assert!(chat_auto_allows(&edit(&inner), &roots));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn session_message_tools_skip_the_agents_own_prompt() {
