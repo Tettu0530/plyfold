@@ -93,7 +93,7 @@ export function parsePatch(patch: string): FilePatch[] {
   return files;
 }
 
-export interface SplitRow {
+interface SplitRow {
   kind: "hunk" | "pair";
   left: PatchLine | null;
   right: PatchLine | null;

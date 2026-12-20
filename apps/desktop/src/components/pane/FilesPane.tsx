@@ -17,6 +17,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
+import { isImagePath } from "@/lib/paths";
 import type { TextFile } from "@/lib/types";
 import { fileNameOf, parentDirOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
@@ -32,7 +33,6 @@ import { Markdown } from "./Markdown";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
 
-const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const MARKDOWN = /\.(md|markdown)$/i;
 /** Lines shown at most; a longer file says so (rendering more makes scrolling heavy) */
 const MAX_LINES = 5000;
@@ -340,7 +340,7 @@ export function FileList({
           >
             {f.edited ? (
               <Pencil className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileEdited")} />
-            ) : IMAGE.test(f.path) ? (
+            ) : isImagePath(f.path) ? (
               <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
             ) : (
               <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
@@ -408,7 +408,7 @@ export function FileView({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const image = IMAGE.test(path);
+  const image = isImagePath(path);
   const markdown = !image && isMarkdownPath(path);
   const refreshKey = useFileRefreshKey(refreshVersion);
   // Markdown opens in rich view by default unless jumping to a specific `#L...` line anchor

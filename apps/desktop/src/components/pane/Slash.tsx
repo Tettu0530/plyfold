@@ -227,7 +227,7 @@ export function useSlash({ commands, models = [], dirs = [], text, setText, text
   };
 }
 
-export type SlashState = ReturnType<typeof useSlash>;
+type SlashState = ReturnType<typeof useSlash>;
 
 /** The list itself. Rendered next to the composer; anchored to the composer box */
 export function SlashMenu({ m, boxRef }: { m: SlashState; boxRef: React.RefObject<HTMLElement | null> }) {

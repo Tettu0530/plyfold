@@ -1,0 +1,43 @@
+//! Superweave runs a session asked for
+
+use tauri::State;
+
+use crate::{AppState, CmdResult, blocking, err};
+
+#[tauri::command]
+pub(crate) fn workflows(state: State<'_, AppState>, session: String) -> CmdResult<Vec<plyfold_store::WorkflowRecord>> {
+    state.engine.workflows(&session).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn workflow_script(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    state.engine.workflow(&id).map(|w| w.script).map_err(err)
+}
+
+/// Reads session events: off the main thread
+#[tauri::command]
+pub(crate) async fn workflow_activity(state: State<'_, AppState>, id: String) -> CmdResult<std::collections::HashMap<String, plyfold_store::ToolActivity>> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.workflow_activity(&id).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn approve_workflow(state: State<'_, AppState>, id: String, access: Option<plyfold_store::Access>) -> CmdResult<()> {
+    state.engine.approve_workflow(&id, access).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn deny_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.deny_workflow(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn answer_workflow(state: State<'_, AppState>, id: String, answer: serde_json::Value) -> CmdResult<()> {
+    // It saves the workflow: not on the main thread
+    blocking(&state, move |e| e.answer_workflow(&id, answer)).await
+}
+
+#[tauri::command]
+pub(crate) async fn stop_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.stop_workflow(&id).await.map_err(err)
+}

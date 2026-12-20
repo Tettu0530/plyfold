@@ -36,7 +36,6 @@ import type {
   SessionInfo,
   SessionRecord,
   ShellEvent,
-  SubagentInfo,
 } from "@/lib/types";
 import {
   addNotice,
@@ -44,7 +43,6 @@ import {
   applySubagentHandbackMessage,
   applySubagentPromptMessage,
   applySubagentSpawnedToChild,
-  applySubagentWaitingEvent,
   applyUpdate,
   beginTurn,
   cancelPendingQuestions,
@@ -52,7 +50,6 @@ import {
   emptyTranscript,
   endTurn,
   fromHistoryWithSubagents,
-  INTERRUPTED,
   interruptSubagentCalls,
   isBackgroundTaskOutcome,
   promptItem,
@@ -67,6 +64,38 @@ import {
   updateShell,
   waitingOnSubagents,
 } from "./transcript";
+import {
+  ARTIFACT_LIBRARY_PANE,
+  comparePaneOf,
+  diffPaneOf,
+  diffSessionOf,
+  filePaneOf,
+  filesPaneOf,
+  filesSessionOf,
+  gitPaneOf,
+  gitSessionOf,
+  isArtifact,
+  isCompare,
+  isDiff,
+  isDraft,
+  isFile,
+  isFiles,
+  isGit,
+  isPreview,
+  isSubagent,
+  isTerminal,
+  subagentPaneOf,
+  subagentTargetOf,
+  terminalNumberOf,
+  terminalPaneOf,
+  terminalSessionOf,
+  turnDiffPaneOf,
+} from "./paneIds";
+import { ensureSubagentEntry, reduceSubagentEvent, type SubagentView } from "./subagentViews";
+
+// Re-exported so components get these from the same import as the store they read them with
+export * from "./paneIds";
+export type { SubagentView } from "./subagentViews";
 
 interface BackgroundNotice {
   sessionId: string;
@@ -105,7 +134,7 @@ export function listedRecords(records: Record<string, SessionRecord>): SessionRe
  */
 export const isDelegatedUnder = (r: SessionRecord, records: Record<string, SessionRecord>) => !!r.delegate_of && !!records[r.delegate_of];
 /** In the side panel's subagent tab, a delegated session is named by this prefix and its session id */
-export const DELEGATED = "session:";
+const DELEGATED = "session:";
 /** The subagent tab's list itself, chosen with the back button (null opens the only child directly when there is one) */
 export const CHILD_LIST = "";
 export const delegatedPaneId = (sessionId: string) => `${DELEGATED}${sessionId}`;
@@ -134,8 +163,6 @@ export const isBusyStatus = (status: SessionRecord["status"]) => status === "sta
 /** In the trash (restorable; shown in the sidebar's trash group) */
 export const isTrashedRecord = (r: SessionRecord) => !r.side_of && !!r.trashed_at;
 export const isListed = (v: SessionView) => isListedRecord(v.record);
-export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
-/** Waiting on a user question form (rather than a tool permission prompt) */
 /** Whether a session waits for the person to allow a Superweave or a message to another session it asked for: shown
  * like a permission request */
 export const awaitsWorkflow = (s: Pick<State, "workflows" | "workflowsBySession" | "mailAsks">, sessionId: string) =>
@@ -220,74 +247,6 @@ export function useIsGitFolder(path: string | null | undefined): boolean {
   return known !== false;
 }
 
-export const isDraft = (id: string | null | undefined): id is string => !!id && id.startsWith("draft:");
-/** A pane showing a web page (a dev server the agent started, or any URL) */
-export const isPreview = (id: string | null | undefined): id is string => !!id && id.startsWith("preview:");
-/** A dedicated pane for Open Artifact (separate from the general web browser pane) */
-export const isArtifact = (id: string | null | undefined): id is string => !!id && id.startsWith("artifact:");
-export const ARTIFACT_LIBRARY_PANE = "artifact:library";
-
-/** A pane showing a session's Git and changes ("git:<session id>") */
-export const isGit = (id: string | null | undefined): id is string => !!id && id.startsWith("git:");
-export const gitSessionOf = (id: string) => id.slice("git:".length);
-export const gitPaneOf = (sessionId: string) => `git:${sessionId}`;
-export const diffPaneOf = (id: string, scope: "working" | "session" = "working") => `diff:${scope}:${id}`;
-/** A pane showing what one turn changed ("diff:turn:<before>.<after>:<session id>") */
-export const turnDiffPaneOf = (id: string, before: string, after: string) => `diff:turn:${before}.${after}:${id}`;
-export const turnOfDiff = (pane: string): { before: string; after: string } | null => {
-  const m = /^diff:turn:([0-9a-f]+)\.([0-9a-f]+):/.exec(pane);
-  return m ? { before: m[1], after: m[2] } : null;
-};
-export const isDiff = (id: string | null | undefined): id is string => !!id && id.startsWith("diff:");
-/** The session a diff pane belongs to: the last part, after the scope and, for a turn, its commits */
-export const diffSessionOf = (id: string) => id.slice(id.lastIndexOf(":") + 1);
-export const isSessionDiff = (id: string) => id.startsWith("diff:session:");
-
-/** A pane comparing the sessions started together from one prompt ("compare:<run group>") */
-export const isCompare = (id: string | null | undefined): id is string => !!id && id.startsWith("compare:");
-export const compareGroupOf = (id: string) => id.slice("compare:".length);
-export const comparePaneOf = (group: string) => `compare:${group}`;
-export const COMPARISON_HISTORY_PANE = comparePaneOf("history");
-/** At most this many sessions run side by side from one prompt */
-export const COMPARE_MAX = 4;
-
-/** A pane listing the files a session read or edited, with the picked one's contents ("files:<session id>") */
-export const isFiles = (id: string | null | undefined): id is string => !!id && id.startsWith("files:");
-export const filesSessionOf = (id: string) => id.slice("files:".length);
-export const filesPaneOf = (sessionId: string) => `files:${sessionId}`;
-
-/** A pane viewing a single local file opened from a `file://` link ("file:<path>") */
-export const isFile = (id: string | null | undefined): id is string => !!id && id.startsWith("file:");
-export const filePathOf = (id: string) => id.slice("file:".length);
-export const filePaneOf = (path: string) => `file:${path}`;
-
-export const isTerminal = (id: string | null | undefined): id is string => !!id && id.startsWith("terminal:");
-/** The terminal that is in no session's folder: it opens in the home folder (the id after "terminal:") */
-export const HOME_TERMINAL = "~";
-/** One shell is one tab: `terminal:<session>#<n>` (n counts the shells of that session that are open) */
-export const terminalPaneOf = (sessionId: string, n = 1) => `terminal:${sessionId}#${n}`;
-export const terminalSessionOf = (id: string) => id.slice("terminal:".length).replace(/#\d+$/, "");
-export const terminalNumberOf = (id: string) => Number(/#(\d+)$/.exec(id)?.[1] ?? 1);
-
-/** A read-only pane peeking at a child subagent ("subagent:<parent session id>:<subagent session id>") */
-export const isSubagent = (id: string | null | undefined): id is string => !!id && id.startsWith("subagent:");
-export const subagentPaneOf = (parentId: string, subagentId: string) => `subagent:${parentId}:${subagentId}`;
-export function subagentTargetOf(id: string): { parentId: string; subagentId: string } | null {
-  if (!isSubagent(id)) return null;
-  const rest = id.slice("subagent:".length);
-  const sep = rest.indexOf(":");
-  if (sep <= 0 || sep >= rest.length - 1) return null;
-  return { parentId: rest.slice(0, sep), subagentId: rest.slice(sep + 1) };
-}
-
-export interface SubagentView {
-  paneId: string;
-  parentId: string;
-  info: SubagentInfo;
-  transcript: Transcript;
-  permissions: PendingPermission[];
-}
-
 export interface FilePage {
   path: string;
   /** 1-based starting line number from `#L10` */
@@ -315,7 +274,7 @@ export interface ArtifactPage {
   anchor: string;
 }
 
-/** A pane listing the files a session read or edited, with the picked one's contents ("files:<session id>") */ const LAST_REPO_KEY = "plyfold.lastRepo";
+const LAST_REPO_KEY = "plyfold.lastRepo";
 const VERDICTS_KEY = "plyfold.verdicts";
 const SUMMARIES_KEY = "plyfold.comparisonSummaries";
 function readComparisonSessions<T>(key: string): Record<string, T> {
@@ -444,143 +403,8 @@ async function deliverSteer(id: string, batch: Queued[], text: string, attachmen
   else if (delivered) scheduleSteering(id);
 }
 
-function defaultSubagentInfo(id: string): SubagentInfo {
-  return {
-    id,
-    title: null,
-    description: null,
-    can_cancel: false,
-    state: "running",
-    stop_reason: null,
-    cwd: null,
-    model: null,
-    mode: null,
-    handed_back: false,
-  };
-}
-
-function ensureSubagentEntry(
-  subagents: Record<string, SubagentView>,
-  subagentsByParent: Record<string, string[]>,
-  parentId: string,
-  rawSubagentId: string,
-): { subagents: Record<string, SubagentView>; subagentsByParent: Record<string, string[]>; paneId: string; entry: SubagentView } {
-  const subagentId = canonicalSubagentId(rawSubagentId);
-  const paneId = subagentPaneOf(parentId, subagentId);
-  const existing = subagents[paneId];
-  if (existing) return { subagents, subagentsByParent, paneId, entry: existing };
-  const entry: SubagentView = {
-    paneId,
-    parentId,
-    info: defaultSubagentInfo(subagentId),
-    transcript: emptyTranscript(),
-    permissions: [],
-  };
-  const prevIds = subagentsByParent[parentId] ?? [];
-  const nextByParent = prevIds.includes(paneId) ? subagentsByParent : { ...subagentsByParent, [parentId]: [...prevIds, paneId] };
-  return {
-    subagents: { ...subagents, [paneId]: entry },
-    subagentsByParent: nextByParent,
-    paneId,
-    entry,
-  };
-}
-
-function reduceSubagentEvent(
-  baseSubagents: Record<string, SubagentView>,
-  baseByParent: Record<string, string[]>,
-  e: EngineEvent,
-): { subagents: Record<string, SubagentView>; subagentsByParent: Record<string, string[]> } {
-  let subagents = baseSubagents;
-  let subagentsByParent = baseByParent;
-  switch (e.type) {
-    case "subagent_updated": {
-      const canonicalId = canonicalSubagentId(e.subagent.id);
-      const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, canonicalId);
-      const prevState = ensured.entry.info.state;
-      const nextInfo: SubagentInfo = { ...e.subagent, id: canonicalId };
-      const transcript =
-        prevState !== "waiting" && nextInfo.state === "waiting" ? applySubagentWaitingEvent(ensured.entry.transcript, Date.now()) : ensured.entry.transcript;
-      subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, info: nextInfo, transcript } };
-      subagentsByParent = ensured.subagentsByParent;
-      return { subagents, subagentsByParent };
-    }
-    case "permission_requested": {
-      if (!e.subagent_id) return { subagents, subagentsByParent };
-      const canonicalId = canonicalSubagentId(e.subagent_id);
-      const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, canonicalId);
-      const perm: PendingPermission = {
-        permissionId: e.permission_id,
-        title: e.title,
-        toolCall: e.tool_call,
-        options: e.options,
-        subagentId: canonicalId,
-      };
-      subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, permissions: [...ensured.entry.permissions, perm] } };
-      subagentsByParent = ensured.subagentsByParent;
-      return { subagents, subagentsByParent };
-    }
-    case "permission_resolved": {
-      if (e.subagent_id) {
-        const paneId = subagentPaneOf(e.session_id, canonicalSubagentId(e.subagent_id));
-        const cur = subagents[paneId];
-        if (!cur) return { subagents, subagentsByParent };
-        const permissions = cur.permissions.filter((p) => p.permissionId !== e.permission_id);
-        if (permissions.length === cur.permissions.length) return { subagents, subagentsByParent };
-        return { subagents: { ...subagents, [paneId]: { ...cur, permissions } }, subagentsByParent };
-      }
-      const ids = subagentsByParent[e.session_id];
-      if (!ids?.length) return { subagents, subagentsByParent };
-      let changed = false;
-      const next = { ...subagents };
-      for (const paneId of ids) {
-        const cur = next[paneId];
-        if (!cur || !cur.permissions.length) continue;
-        const permissions = cur.permissions.filter((p) => p.permissionId !== e.permission_id);
-        if (permissions.length !== cur.permissions.length) {
-          next[paneId] = { ...cur, permissions };
-          changed = true;
-        }
-      }
-      return { subagents: changed ? next : subagents, subagentsByParent };
-    }
-    case "status": {
-      if (!isStopped(e.status)) return { subagents, subagentsByParent };
-      const ids = subagentsByParent[e.session_id];
-      if (!ids?.length) return { subagents, subagentsByParent };
-      let changed = false;
-      const next = { ...subagents };
-      for (const paneId of ids) {
-        const cur = next[paneId];
-        if (!cur) continue;
-        const needsStop = cur.info.state === "running" || cur.info.state === "waiting" || cur.info.state === "requires_action";
-        if (!needsStop && !cur.permissions.length) continue;
-        next[paneId] = {
-          ...cur,
-          permissions: [],
-          info: needsStop ? { ...cur.info, state: "idle", stop_reason: INTERRUPTED } : cur.info,
-        };
-        changed = true;
-      }
-      return { subagents: changed ? next : subagents, subagentsByParent };
-    }
-    case "turn_ended": {
-      const ids = subagentsByParent[e.session_id];
-      if (!ids?.length) return { subagents, subagentsByParent };
-      let changed = false;
-      const next = { ...subagents };
-      for (const paneId of ids) {
-        const cur = next[paneId];
-        if (!cur || !cur.permissions.length) continue;
-        next[paneId] = { ...cur, permissions: [] };
-        changed = true;
-      }
-      return { subagents: changed ? next : subagents, subagentsByParent };
-    }
-    default:
-      return { subagents, subagentsByParent };
-  }
-}
+/** An ACP update field that should be a string, or "" when the agent left it out or sent something else */
+const stringField = (v: unknown) => (typeof v === "string" ? v : "");
 
 type StreamEvent = Extract<EngineEvent, { type: "update" | "subagent_update" }>;
 
@@ -623,11 +447,11 @@ function applyStreamEvents(
       let deliveredReply: string | null = null;
       if (e.update.sessionUpdate === "session_message" || e.update.sessionUpdate === "session_message_chunk") {
         const msgText = sessionMessageText(e.update);
-        const rawSender = typeof e.update.senderSessionId === "string" ? e.update.senderSessionId : "";
-        const rawRecipient = typeof e.update.recipientSessionId === "string" ? e.update.recipientSessionId : "";
+        const rawSender = stringField(e.update.senderSessionId);
+        const rawRecipient = stringField(e.update.recipientSessionId);
         const isChunk = e.update.sessionUpdate === "session_message_chunk";
         if (msgText && rawSender && canonicalSubagentId(rawSender) === canonicalId && (!rawRecipient || rawRecipient === parentAcpSid)) {
-          const msgId = typeof e.update.messageId === "string" && e.update.messageId ? e.update.messageId : `handback-${transcript.items.length}`;
+          const msgId = stringField(e.update.messageId) || `handback-${transcript.items.length}`;
           transcript = applySubagentHandbackMessage(transcript, msgId, msgText, isChunk, Date.now());
           deliveredReply = msgText;
         } else if (msgText && rawRecipient && canonicalSubagentId(rawRecipient) === canonicalId) {
@@ -636,7 +460,7 @@ function applyStreamEvents(
       } else {
         transcript = applyUpdate(transcript, e.update);
         if (e.update.sessionUpdate === "tool_call" || e.update.sessionUpdate === "tool_call_update") {
-          const toolId = typeof e.update.toolCallId === "string" ? e.update.toolCallId : "";
+          const toolId = stringField(e.update.toolCallId);
           if (toolId) {
             for (let i = transcript.items.length - 1; i >= 0; i--) {
               const it = transcript.items[i];
@@ -667,7 +491,7 @@ function applyStreamEvents(
     const before = sessions[e.session_id];
     sessions = reduceEvent(sessions, e);
     if (e.update.sessionUpdate === "subagent_spawned") {
-      const rawChildId = typeof e.update.subagentSessionId === "string" ? e.update.subagentSessionId : "";
+      const rawChildId = stringField(e.update.subagentSessionId);
       if (rawChildId) {
         const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawChildId);
         const transcript = applySubagentSpawnedToChild(ensured.entry.transcript, e.update, Date.now());
@@ -677,8 +501,8 @@ function applyStreamEvents(
         }
       }
     } else if (e.update.sessionUpdate === "session_message" || e.update.sessionUpdate === "session_message_chunk") {
-      const rawSender = typeof e.update.senderSessionId === "string" ? e.update.senderSessionId : "";
-      const rawRecipient = typeof e.update.recipientSessionId === "string" ? e.update.recipientSessionId : "";
+      const rawSender = stringField(e.update.senderSessionId);
+      const rawRecipient = stringField(e.update.recipientSessionId);
       const msgText = sessionMessageText(e.update);
       const parentAcpSid = before?.record.acp_session_id;
       const isChunk = e.update.sessionUpdate === "session_message_chunk";
@@ -689,7 +513,7 @@ function applyStreamEvents(
         ((parentAcpSid && rawSender !== parentAcpSid && rawRecipient === parentAcpSid) || (!parentAcpSid && subagents[senderSubKey]))
       ) {
         const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawSender);
-        const msgId = typeof e.update.messageId === "string" && e.update.messageId ? e.update.messageId : `handback-${ensured.entry.transcript.items.length}`;
+        const msgId = stringField(e.update.messageId) || `handback-${ensured.entry.transcript.items.length}`;
         const transcript = applySubagentHandbackMessage(ensured.entry.transcript, msgId, msgText, isChunk, Date.now());
         subagentsByParent = ensured.subagentsByParent;
         const info = ensured.entry.info.handed_back ? ensured.entry.info : { ...ensured.entry.info, handed_back: true };
@@ -802,7 +626,7 @@ let initStarted = false;
 
 // Pane layout and the sessions shown in panes (restored at launch)
 const LAYOUT_KEY = "plyfold.layout";
-export interface Layout extends PaneTabs {
+interface Layout extends PaneTabs {
   /** The split tree (state/layout.ts) */
   layout: LayoutNode;
   /** The focused slot */
@@ -813,7 +637,7 @@ export interface Layout extends PaneTabs {
 
 /** Sidebar width bounds and default (px) */
 export const SIDEBAR_MIN = 200;
-export const SIDEBAR_MAX = 420;
+const SIDEBAR_MAX = 420;
 export const SIDEBAR_DEFAULT = 240;
 const clampSidebar = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) ? Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, v))) : SIDEBAR_DEFAULT;
@@ -3268,7 +3092,7 @@ function forgetSessions(ids: readonly string[]) {
 }
 
 /** Maximum number of closed, inactive sessions whose transcripts remain cached in memory */
-export const MAX_LOADED_INACTIVE = 4;
+const MAX_LOADED_INACTIVE = 4;
 
 /** Tracks recently loaded/accessed session ids from oldest to newest for transcript LRU eviction */
 const loadedSessionOrder = new Set<string>();

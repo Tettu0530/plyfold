@@ -13,7 +13,7 @@ export interface DropTarget {
   onDrop: (paths: string[]) => void;
 }
 
-export interface DropPointEnv {
+interface DropPointEnv {
   /** OS display scale factor from the Tauri window (excludes webview zoom) */
   osScale: number | null;
   /** window.devicePixelRatio (includes zoom on WebView2, excludes it on WKWebView/WebKitGTK) */

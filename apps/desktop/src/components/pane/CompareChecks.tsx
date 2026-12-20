@@ -16,7 +16,7 @@ import { stopVerification, useVerification, verifyComparison, type Verification 
 import { useStore, type SessionView } from "@/state/store";
 import { Spinner } from "../icons";
 
-export interface CompareChecks extends Verification {
+interface CompareChecks extends Verification {
   evidence: Record<string, CandidateEvidence>;
   refreshEvidence: () => void;
   commands: string[];

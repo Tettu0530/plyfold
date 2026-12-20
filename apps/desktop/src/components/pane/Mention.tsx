@@ -83,9 +83,9 @@ interface Options {
 
 type MentionHit = { kind: "session"; session: SessionRecord; address: string } | { kind: "file"; file: FileHit };
 
-export const MENTION_DEBOUNCE_MS = 150;
+const MENTION_DEBOUNCE_MS = 150;
 
-export interface FileSearchResult {
+interface FileSearchResult {
   root: string | null;
   tokenStart: number;
   query: string;
@@ -266,7 +266,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, exc
   };
 }
 
-export type MentionState = ReturnType<typeof useMention>;
+type MentionState = ReturnType<typeof useMention>;
 
 const separatorAt = (p: string) => Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
 const dirOf = (p: string) => p.slice(0, Math.max(0, separatorAt(p)));

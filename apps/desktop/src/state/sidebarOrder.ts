@@ -7,7 +7,7 @@ export const CHAT_GROUP = "\0chat";
 /** Zone name of the pinned section (group zones are `group:<key>`) */
 export const PINNED_ZONE = "pinned";
 
-export type SidebarSort = "recent" | "manual";
+type SidebarSort = "recent" | "manual";
 
 export const groupKeyOf = (r: SessionRecord) => (r.chat ? CHAT_GROUP : (r.repo_path ?? ""));
 export const zoneOfGroup = (key: string) => `group:${key}`;
@@ -67,7 +67,7 @@ export function orderGroups(keys: string[], saved: string[]): string[] {
 }
 
 /** One session's new state after a drop */
-export interface Arrangement {
+interface Arrangement {
   id: string;
   pinned: boolean;
   rank: number | null;

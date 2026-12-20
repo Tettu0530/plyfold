@@ -50,7 +50,7 @@ const PROVIDER_LOGOS = new Map([
   ["opencode", opencodeLogo],
 ]);
 
-export const AGENT_NAMES: Record<string, string> = {
+const AGENT_NAMES: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",

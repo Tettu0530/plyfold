@@ -15,7 +15,7 @@ import { useStore } from "@/state/store";
 import { ProviderLogo } from "../icons";
 import { sidebarTarget, type ReorderTarget } from "../sidebarDrop";
 
-export type Zone = Edge | "center";
+type Zone = Edge | "center";
 export type DragItem =
   | { kind: "session"; id: string; title: string; agent: string }
   | { kind: "tab"; id: string; title: string; agent?: string }

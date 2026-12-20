@@ -21,9 +21,9 @@ export function sortQuotaProfiles<T extends { name: string; agent: string }>(
 export type QuotaSummaryWindow = "five_hour" | "week" | "lower" | "both";
 export const QUOTA_SUMMARY_WINDOWS: QuotaSummaryWindow[] = ["five_hour", "week", "lower", "both"];
 export const DEFAULT_QUOTA_SUMMARY_WINDOW: QuotaSummaryWindow = "lower";
-export const WEEK_MINUTES = 7 * 24 * 60;
+const WEEK_MINUTES = 7 * 24 * 60;
 
-export interface SummaryWindow {
+interface SummaryWindow {
   kind: "five_hour" | "week";
   /** The limit's own name when the provider reports one per model */
   window: string | null;

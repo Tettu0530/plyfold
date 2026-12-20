@@ -13,8 +13,8 @@ export const ROW: Record<PatchLine["kind"], string> = {
   note: "text-muted-foreground",
 };
 
-export const LINE_HEIGHT = 20;
-export const HUNK_HEIGHT = 28;
+const LINE_HEIGHT = 20;
+const HUNK_HEIGHT = 28;
 
 /** Where each row starts, in pixels, as Unified and the split view lay them out (a hunk after the first has a gap above) */
 export function rowTops(kinds: PatchLine["kind"][]): number[] {

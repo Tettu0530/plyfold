@@ -15,7 +15,6 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Fixed
 
 - A Superweave workflow in the side panel scrolls again when its records, log or result are longer than the panel. The card used to shrink to the panel's height and cut them off.
-
 ## [0.25.1] - 2026-12-20
 
 ### Fixed

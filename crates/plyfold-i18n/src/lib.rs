@@ -56,10 +56,6 @@ pub fn lang() -> Lang {
     }
 }
 
-pub fn is_en() -> bool {
-    lang() == Lang::En
-}
-
 /// Formats the text for the current language with format!. `tr!(ja, en, zh, es, pt, fr, ko, ru, args...)` (none of the eight texts may be omitted)
 #[macro_export]
 macro_rules! tr {

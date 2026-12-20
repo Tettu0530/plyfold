@@ -35,7 +35,7 @@ export function useProviders(agent: string): Provider[] {
   return family ? providers.filter((p) => !!p.endpoints[family]) : [];
 }
 
-export function ProviderIcon({ provider, className = "size-3.5" }: { provider: Provider; className?: string }) {
+function ProviderIcon({ provider, className = "size-3.5" }: { provider: Provider; className?: string }) {
   // As an image, so nothing in the SVG can run
   return provider.icon_svg ? <img src={`data:image/svg+xml;utf8,${encodeURIComponent(provider.icon_svg)}`} alt="" className={className} /> : null;
 }

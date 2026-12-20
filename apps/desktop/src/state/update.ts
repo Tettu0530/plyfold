@@ -8,7 +8,7 @@ import { isWindows } from "@/lib/platform";
 
 type Update = Awaited<ReturnType<typeof import("@tauri-apps/plugin-updater").check>>;
 
-export type UpdateState =
+type UpdateState =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "current" }
