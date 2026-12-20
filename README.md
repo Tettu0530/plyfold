@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml/badge.svg)](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml)
 
-Plyfold is a desktop app for running coding agents side by side and comparing what they produce. It drives existing agent CLIs (Claude Code, Codex, OpenCode and Antigravity) over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). It runs on macOS, and in preview on Windows and Linux.
+Plyfold is a desktop app for running coding agents side by side and comparing what they produce. It drives existing agent CLIs (Claude Code, Codex, OpenCode and Antigravity) over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). It runs on macOS and Windows, and in preview on Linux.
 
 Plyfold does not implement its own agent loop. The agent CLI does the model calls, tool use and file edits. Plyfold launches it, shows what it does, answers its permission requests and handles the git side.
 
