@@ -1,0 +1,349 @@
+//! Sessions: starting, prompting, answering and closing them, their transcripts and usage, and messages between them
+
+use std::path::PathBuf;
+
+use plyfold_core::{ApprovalMode, Category, CliSession, SessionInfo, StartSession};
+use plyfold_store::SessionRecord;
+use tauri::State;
+
+use crate::{AppState, CmdResult, blocking, err, expand_home, notifications};
+
+#[tauri::command]
+pub(crate) fn list_sessions(state: State<'_, AppState>) -> CmdResult<Vec<SessionRecord>> {
+    state.engine.store().list_sessions().map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn usage_summary(state: State<'_, AppState>, days: Option<u32>, since: Option<i64>) -> CmdResult<Vec<plyfold_core::ProfileUsage>> {
+    let since = since.unwrap_or_else(|| plyfold_store::now_ms() - i64::from(days.unwrap_or(30)) * 86_400_000);
+    blocking(&state, move |engine| {
+        let events = engine.store().usage_events(since)?;
+        Ok(plyfold_core::usage::summarize(&events, since))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn session_history(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_store::History> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.store().history(&id).map_err(err)).await.map_err(err)?
+}
+
+/// An image the user sent in a prompt, as a data: URL: block `index` of the prompt in log event `event`. A restored
+/// transcript refers to images this way instead of holding them
+#[tauri::command]
+pub(crate) async fn prompt_image(state: State<'_, AppState>, event: i64, index: usize) -> CmdResult<Option<String>> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(ev) = engine.store().event(event).map_err(err)? else { return Ok(None) };
+        if !matches!(ev.kind, plyfold_store::EventKind::FrameOut | plyfold_store::EventKind::ForkOut) {
+            return Ok(None);
+        }
+        let Ok(msg) = serde_json::from_str::<serde_json::Value>(&ev.payload) else { return Ok(None) };
+        let block = &msg["params"]["prompt"][index];
+        if block["type"] != "image" {
+            return Ok(None);
+        }
+        let (Some(data), mime) = (block["data"].as_str(), block["mimeType"].as_str().unwrap_or("image/png")) else { return Ok(None) };
+        Ok(Some(format!("data:{mime};base64,{data}")))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// A saved transcript is tied to the app version as well as the window's own format number, so a release that
+/// changes how the transcript is built never shows one built the old way
+fn transcript_format(format: u32) -> String {
+    format!("{}:{format}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The transcript the window saved for this session, as one JSON array of its pages, when it is still current
+#[tauri::command]
+pub(crate) async fn transcript_pages(state: State<'_, AppState>, id: String, format: u32) -> CmdResult<Option<Box<serde_json::value::RawValue>>> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(pages) = engine.store().transcript_pages(&id, &transcript_format(format)).map_err(err)? else { return Ok(None) };
+        // The pages are JSON already: join them as they are instead of parsing and writing them again
+        let joined = format!("[{}]", pages.join(","));
+        serde_json::value::RawValue::from_string(joined).map(Some).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Save the transcript the window built from the log up to event `upto`. Each page is a JSON text
+#[tauri::command]
+pub(crate) async fn save_transcript_pages(state: State<'_, AppState>, id: String, format: u32, upto: i64, pages: Vec<String>) -> CmdResult<bool> {
+    if pages.iter().any(|p| serde_json::from_str::<serde::de::IgnoredAny>(p).is_err()) {
+        return Err("invalid transcript page".into());
+    }
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.store().save_transcript_pages(&id, &transcript_format(format), upto, &pages).map_err(err))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn start_session(
+    state: State<'_, AppState>,
+    profile: String,
+    repo: String,
+    title: String,
+    worktree: bool,
+    created: tauri::ipc::Channel<SessionRecord>,
+) -> CmdResult<SessionRecord> {
+    let repo = PathBuf::from(expand_home(&repo));
+    state
+        .engine
+        .start_session_with_created(StartSession { profile, title, repo, worktree }, |record| {
+            let _ = created.send(record.clone());
+        })
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn reopen_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.reopen_session(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn change_folder(state: State<'_, AppState>, id: String, path: String) -> CmdResult<SessionRecord> {
+    state.engine.change_folder(&id, &expand_home(&path)).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn fork_session(state: State<'_, AppState>, id: String, new_worktree: bool) -> CmdResult<SessionRecord> {
+    state.engine.fork_session(&id, new_worktree).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn start_chat(
+    state: State<'_, AppState>,
+    profile: String,
+    title: String,
+    created: tauri::ipc::Channel<SessionRecord>,
+) -> CmdResult<SessionRecord> {
+    state
+        .engine
+        .start_chat_with_created(&profile, &title, |record| {
+            let _ = created.send(record.clone());
+        })
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn open_side_chat(state: State<'_, AppState>, id: String) -> CmdResult<SessionRecord> {
+    state.engine.open_side_chat(&id).await.map_err(err)
+}
+
+/// Sessions whose prompt waits for a usage limit to lift, and when it goes out (ms)
+#[tauri::command]
+pub(crate) fn scheduled_resumes(state: State<'_, AppState>) -> Vec<(String, i64)> {
+    state.engine.scheduled_resumes()
+}
+
+#[tauri::command]
+pub(crate) async fn resume_now(state: State<'_, AppState>, id: String) -> CmdResult<bool> {
+    Ok(state.engine.resume_now(&id).await)
+}
+
+#[tauri::command]
+pub(crate) fn cancel_resume(state: State<'_, AppState>, id: String) -> bool {
+    state.engine.cancel_resume(&id)
+}
+
+/// Hand the session over to another profile in the same workspace (see Engine::hand_over)
+#[tauri::command]
+pub(crate) async fn hand_over(state: State<'_, AppState>, id: String, profile: String) -> CmdResult<SessionRecord> {
+    state.engine.hand_over(&id, &profile).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn set_reviewer(state: State<'_, AppState>, id: String, profile: Option<String>) -> CmdResult<SessionRecord> {
+    state.engine.set_reviewer(&id, profile.as_deref()).await.map_err(err)
+}
+
+/// Review the session's current diff now, even if it was reviewed already (None: there is no diff)
+#[tauri::command]
+pub(crate) async fn review_now(state: State<'_, AppState>, id: String) -> CmdResult<Option<String>> {
+    state.engine.review(&id, None, true).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn close_side_chat(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.close_side_chat(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn list_cli_sessions(state: State<'_, AppState>, profile: String, repo: String) -> CmdResult<Vec<CliSession>> {
+    let repo = PathBuf::from(expand_home(&repo));
+    state.engine.list_cli_sessions(&profile, &repo).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn adopt_cli_session(
+    state: State<'_, AppState>,
+    profile: String,
+    repo: String,
+    acp_session_id: String,
+    title: String,
+    worktree: bool,
+    created: tauri::ipc::Channel<SessionRecord>,
+) -> CmdResult<SessionRecord> {
+    let repo = PathBuf::from(expand_home(&repo));
+    state
+        .engine
+        .adopt_session_with_created(&profile, &repo, &acp_session_id, &title, worktree, |record| {
+            let _ = created.send(record.clone());
+        })
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn close_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.close_session(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn trash_session(state: State<'_, AppState>, id: String) -> CmdResult<SessionRecord> {
+    state.engine.trash_session(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn set_run_group(state: State<'_, AppState>, id: String, group: Option<String>) -> CmdResult<SessionRecord> {
+    state.engine.set_run_group(&id, group.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn arrange_session(state: State<'_, AppState>, id: String, pinned: bool, sort_rank: Option<f64>) -> CmdResult<SessionRecord> {
+    state.engine.arrange_session(&id, pinned, sort_rank).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn restore_session(state: State<'_, AppState>, id: String) -> CmdResult<SessionRecord> {
+    state.engine.restore_session(&id).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn empty_trash(state: State<'_, AppState>, remove_worktree: bool) -> CmdResult<Vec<String>> {
+    state.engine.empty_trash(remove_worktree).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree: bool) -> CmdResult<()> {
+    state.engine.delete_session(&id, remove_worktree).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn prompt(state: State<'_, AppState>, id: String, text: String, attachments: Option<Vec<plyfold_core::Attachment>>) -> CmdResult<()> {
+    state.engine.prompt_with(&id, &text, &attachments.unwrap_or_default()).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn steer_prompt(state: State<'_, AppState>, id: String, text: String, attachments: Vec<plyfold_core::Attachment>) -> CmdResult<bool> {
+    state.engine.steer(&id, &text, &attachments).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn prepare_session_message(state: State<'_, AppState>, from: String, to: String, text: String) -> CmdResult<String> {
+    state.engine.prepare_session_message(&from, &to, &text).map_err(err)
+}
+
+/// Messages agents asked to send to sessions they chose, waiting for the person: (sending session, message)
+#[tauri::command]
+pub(crate) fn mail_asks(state: State<'_, AppState>) -> Vec<(String, plyfold_core::mailbox::MailAsk)> {
+    state.engine.mail_asks()
+}
+
+/// Allow or decline a message an agent asked to send to a session it chose
+#[tauri::command]
+pub(crate) fn answer_mail_ask(state: State<'_, AppState>, session: String, ask: String, allow: bool) -> CmdResult<()> {
+    state.engine.answer_mail_ask(&session, &ask, allow).map_err(err)
+}
+
+/// Messages from other sessions that are waiting for their recipient: (recipient session, message)
+#[tauri::command]
+pub(crate) fn waiting_mail(state: State<'_, AppState>) -> Vec<(String, plyfold_core::mailbox::PendingMail)> {
+    state.engine.waiting_mail()
+}
+
+#[tauri::command]
+pub(crate) async fn send_mail_now(state: State<'_, AppState>, session: String, mail: String) -> CmdResult<()> {
+    state.engine.send_mail_now(&session, &mail).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn drop_mail(state: State<'_, AppState>, session: String, mail: String) -> CmdResult<()> {
+    state.engine.drop_mail(&session, &mail).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn cancel(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.cancel(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn cancel_subagent(state: State<'_, AppState>, id: String, subagent_id: String) -> CmdResult<()> {
+    state.engine.cancel_subagent(&id, &subagent_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn answer_form(state: State<'_, AppState>, id: String, form_id: String, answer: plyfold_core::FormAnswer) -> CmdResult<()> {
+    state.engine.answer_form(&id, &form_id, answer).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn respond_permission(state: State<'_, AppState>, id: String, permission_id: String, option_id: Option<String>) -> CmdResult<()> {
+    state.engine.respond_permission(&id, &permission_id, option_id.as_deref()).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn set_by_category(state: State<'_, AppState>, id: String, category: Category, value: String) -> CmdResult<()> {
+    state.engine.set_by_category(&id, category, &value).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn get_approval_mode(state: State<'_, AppState>, id: String) -> ApprovalMode {
+    state.engine.approval_mode(&id)
+}
+
+#[tauri::command]
+pub(crate) async fn set_approval_mode(state: State<'_, AppState>, id: String, mode: ApprovalMode) -> CmdResult<()> {
+    state.engine.set_approval_mode(&id, mode).await.map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn session_info(state: State<'_, AppState>, id: String) -> Option<SessionInfo> {
+    state.engine.session_info(&id)
+}
+
+/// Rename a session
+#[tauri::command]
+pub(crate) fn rename_session(state: State<'_, AppState>, id: String, title: String) -> CmdResult<()> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(plyfold_i18n::tr!(
+            "名前が空です",
+            "The name is empty",
+            "名称为空",
+            "El nombre está vacío",
+            "O nome está vazio",
+            "Le nom est vide",
+            "이름이 비어 있습니다",
+            "Имя не указано"
+        ));
+    }
+    state.engine.store().rename_by_user(&id, title).map_err(err)?;
+    if let Some(runtime) = &state.artifact {
+        runtime.sync_session_renamed(&id, title);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn notify(app: tauri::AppHandle, notice: notifications::Notice) {
+    notifications::post(&app, notice);
+}
