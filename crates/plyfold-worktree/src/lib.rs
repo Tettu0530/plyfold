@@ -236,6 +236,15 @@ impl Worktrees {
             }
             match git(&wt.repo, &["worktree", "remove", "--force", &path]) {
                 Ok(_) => return Ok(()),
+                // A round that deleted the folder's .git but not the rest (or anything else that removed it) leaves a
+                // folder git no longer calls a worktree: finish it by hand, only under Plyfold's own worktree root
+                Err(e) if not_a_worktree(&e) && wt.path != wt.repo && wt.path.starts_with(&self.root) => {
+                    if std::fs::remove_dir_all(&wt.path).is_ok() || !wt.path.exists() {
+                        let _ = git(&wt.repo, &["worktree", "prune"]);
+                        return Ok(());
+                    }
+                    last = Some(e);
+                }
                 Err(e) if attempts > 1 && folder_in_use(&e) => {
                     // git may have deleted part of it (and its .git file with it), so the next round may need to finish
                     // by hand; only ever a folder under Plyfold's own worktree root
@@ -257,6 +266,12 @@ impl Worktrees {
 
 const REMOVE_ATTEMPTS: u32 = 20;
 const REMOVE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// git will not remove the folder as a worktree: its .git is gone, or git does not match the path to its record (on
+/// Windows a temp path may come in its short 8.3 form)
+fn not_a_worktree(e: &WorktreeError) -> bool {
+    matches!(e, WorktreeError::Git { stderr, .. } if stderr.contains("is not a working tree") || stderr.contains("validation failed, cannot remove working tree"))
+}
 
 /// The removal failed because something still has a file or the folder open (Windows)
 fn folder_in_use(e: &WorktreeError) -> bool {
@@ -961,6 +976,15 @@ mod tests {
         assert!(git(&repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", a.branch)]).is_err());
         // Removing it again is harmless
         wts.remove(&a, true).unwrap();
+
+        // Half removed, as a removal stopped by a file in use on Windows leaves it: the .git file is gone, the rest is
+        // not, so git no longer calls it a worktree. It is finished by hand
+        let c = wts.create(&repo, "c", None).unwrap();
+        std::fs::remove_file(c.path.join(".git")).unwrap();
+        assert!(c.path.exists());
+        wts.remove(&c, true).unwrap();
+        assert!(!c.path.exists());
+        assert!(git(&repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", c.branch)]).is_err());
 
         // The repository is gone: the worktree's folder under Plyfold's root is removed, nothing else
         let b = wts.create(&repo, "b", None).unwrap();

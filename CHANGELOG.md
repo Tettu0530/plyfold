@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a session on Windows could fail with "is not a working tree" when an earlier try had removed the worktree's `.git` but not the rest of its folder. Plyfold now finishes removing such a folder itself, only ever under its own worktree folder.
+
 ### Added
 
 - Combine changes (Compare) now works hunk by hunk. Loading a source candidate's changes shows, for each file, whether the base candidate has the same change, left the file untouched, or changed it too, with counts of each. A file with several hunks opens to show them, and each hunk can be picked on its own. While picking, Plyfold tries the picked changes on a throwaway copy of the base candidate and marks each file as applying, conflicting or not applying; the combined candidate can be created once nothing conflicts. Both candidates stay as they were.
