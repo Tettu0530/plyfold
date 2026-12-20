@@ -230,12 +230,17 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
         }
         // "autonomous": after this turn, start another one without a prompt, the way claude-agent-acp does when a
         // background task wakes Claude Code (an async task of type "turn", then its end)
+        // "autonomous-hang": the same, but the turn never ends (as claude-agent-acp did once after a reopen)
         if text.contains("autonomous") {
+            let hang = text.contains("autonomous-hang");
             let (st2, sid2) = (st.clone(), sid.clone());
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 let task = "autonomous-turn-1";
                 st2.update(&sid2, json!({"sessionUpdate": "async_task_spawned", "asyncTaskId": task, "name": "Claude is working", "taskType": "turn", "description": "A background task finished", "showInTranscript": false}));
+                if hang {
+                    return;
+                }
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 st2.update(&sid2, text_chunk("agent_message_chunk", "woke up on my own"));
                 tokio::time::sleep(Duration::from_millis(200)).await;

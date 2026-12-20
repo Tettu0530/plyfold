@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- A session could refuse every prompt as "in the middle of a turn" for hours. On reopening a session, Claude Code can start a turn of its own (to deliver an old background-task notice) and never end it, and Plyfold waited for that turn. A prompt from you now goes in anyway: the hanging turn is ended as stopped, and Claude Code queues the prompt if it is still working.
+
 ### Changed
 
 - Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.

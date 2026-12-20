@@ -1948,6 +1948,26 @@ async fn a_turn_the_agent_starts_on_its_own_shows_as_work_and_ends() {
 }
 
 #[tokio::test]
+async fn a_prompt_goes_in_while_a_turn_the_agent_started_itself_hangs() {
+    let base = tmp("autonomous-hang");
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    eng.prompt(&s.id, "start a background job autonomous-hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
+    // The agent starts a turn of its own and never ends it
+    wait_for(&mut rx, |e| is_status(e, Status::Working)).await;
+    // The person's prompt is not refused: the hanging turn is ended as stopped, and the prompt runs
+    eng.prompt(&s.id, "are you there").await.unwrap();
+    let yielded = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    assert!(matches!(yielded, EngineEvent::TurnEnded { stop_reason: Some(ref r), .. } if r == "cancelled"));
+    let answered = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    assert!(matches!(answered, EngineEvent::TurnEnded { stop_reason: Some(ref r), error: None, .. } if r == "end_turn"));
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn sessions_a_finished_workflow_did_not_wait_for_are_stopped() {
     use plyfold_store::WorkflowStatus;
     let root = tmp("workflow-unawaited");
