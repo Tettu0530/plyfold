@@ -21,7 +21,7 @@ import { Transcript } from "./Transcript";
 const EMPTY: never[] = [];
 
 /** "Codex 仕事用 · gpt-6.3-astra": which profile the session runs under, and its model when it reports one */
-export function useProfileLine(sessionId: string): { agent: string; text: string } | null {
+function useProfileLine(sessionId: string): { agent: string; text: string } | null {
   const record = useStore((s) => s.records[sessionId]);
   const profileLabel = useStore((s) => {
     const r = s.records[sessionId];

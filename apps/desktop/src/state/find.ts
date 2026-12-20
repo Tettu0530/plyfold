@@ -10,12 +10,12 @@ export const MIN_QUERY = 2;
 /** Matches kept per message. A repeated token in a long answer does not produce an unbounded list */
 const MAX_SPANS = 50;
 
-export interface Span {
+interface Span {
   start: number;
   end: number;
 }
 
-export interface FindMatch {
+interface FindMatch {
   itemIndex: number;
   /** Which match inside that message, in order */
   occurrence: number;
@@ -79,7 +79,7 @@ export function excerptAround(text: string, start: number, end: number): string 
   return slice;
 }
 
-export interface ItemHit {
+interface ItemHit {
   itemIndex: number;
   /** Index into `findMatches` for this transcript and query */
   matchIndex: number;

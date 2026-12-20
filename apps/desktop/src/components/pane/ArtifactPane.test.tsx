@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { currentLang } from "@/i18n";
 import { ARTIFACT_LIBRARY_PANE } from "@/state/store";
-import { ArtifactPaneView, buildHostHello, isArtifactEditorUrl, parseArtifactMessage, withPlyfoldParam } from "./ArtifactPane";
+import { ArtifactPaneView, isArtifactEditorUrl } from "./ArtifactPane";
+import { buildHostHello, parseArtifactMessage, withPlyfoldParam } from "./artifactBridge";
 
 describe("ArtifactPane", () => {
   it("renders the page for both library and detail views, with its actions left to the tab strip", () => {

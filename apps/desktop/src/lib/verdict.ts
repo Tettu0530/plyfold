@@ -3,7 +3,7 @@
 const TAKE = /^\s*[#>*\-\s]*(?:採用|采用|take|adopt)\s*[:：]\s*(.+)$/im;
 
 /** The run's name as the reviewer was shown it: the profile, or the agent for a default profile */
-export const runLabel = (r: { profile: string; agent: string }) => (r.profile === r.agent ? r.agent : r.profile);
+const runLabel = (r: { profile: string; agent: string }) => (r.profile === r.agent ? r.agent : r.profile);
 
 const plain = (s: string) =>
   s

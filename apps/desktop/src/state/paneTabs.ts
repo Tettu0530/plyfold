@@ -40,7 +40,7 @@ export function replaceTab(s: TabLayout, from: string, to: string): PaneTabs {
   );
 }
 
-export function detachTab(s: TabLayout, slot: number, id: string) {
+function detachTab(s: TabLayout, slot: number, id: string) {
   return detachTabs(s, slot, [id]);
 }
 

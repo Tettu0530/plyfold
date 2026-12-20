@@ -25,7 +25,7 @@ const PERMISSIONS: Record<Exclude<PluginPermission, `network:${string}`>, { labe
 };
 
 /** The events a plugin's hooks run at, each once and in a fixed order */
-export function hookEvents(p: PluginInfo): HookEvent[] {
+function hookEvents(p: PluginInfo): HookEvent[] {
   const on = new Set((p.hooks ?? []).map((h) => h.on));
   return (Object.keys(HOOKS) as HookEvent[]).filter((e) => on.has(e));
 }
@@ -46,7 +46,7 @@ export function DetailGrid({ children }: { children: ReactNode }) {
 }
 
 /** Whether a plugin runs any code: hooks or sources */
-export function runsCode(p: PluginInfo): boolean {
+function runsCode(p: PluginInfo): boolean {
   return hookEvents(p).length > 0 || (p.sources ?? []).length > 0;
 }
 

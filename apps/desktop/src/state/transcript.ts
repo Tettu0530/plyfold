@@ -31,7 +31,7 @@ export interface DiffPreview {
 }
 
 /** The most of a file's old and new text an edit keeps in the transcript; a bigger edit keeps only its counts */
-export const DIFF_KEEP = 200_000;
+const DIFF_KEEP = 200_000;
 
 /** An edit as the transcript keeps it: whole while small, its line counts only when large */
 export function keptDiff(path: string, oldText: string | null, newText: string): DiffPreview {
@@ -361,7 +361,7 @@ function recordBackgroundResult(items: TranscriptItem[], task: BackgroundTask, r
 }
 
 /** Strip wrappers like `/bin/zsh -lc 'cat a'` */
-export function unwrapShell(cmd: string): string {
+function unwrapShell(cmd: string): string {
   const m = cmd.match(/^\/bin\/(?:ba|z)?sh -l?c '([\s\S]*)'$/);
   return m ? m[1].replace(/'\\''/g, "'") : cmd;
 }
@@ -850,7 +850,7 @@ function mergeTool(prev: ToolCall | null, update: AcpUpdate, now: number | null)
  * How much of a tool's output the transcript keeps. A file read or a test log can be megabytes, the view shows a
  * few screens of it, and every open session holds its whole transcript
  */
-export const OUTPUT_KEEP = 64_000;
+const OUTPUT_KEEP = 64_000;
 
 /** The start and the end of a long output (where a file begins and where a failure is printed), with the middle left out */
 export function capOutput(text: string, keep = OUTPUT_KEEP): string {
@@ -874,12 +874,12 @@ export function canonicalSubagentId(id: string): string {
   return base || id;
 }
 
-export function isSubagentGeneration(id: string): boolean {
+function isSubagentGeneration(id: string): boolean {
   return GENERATION_SUFFIX.test(id) && canonicalSubagentId(id) !== id;
 }
 
 /** Parse `<task-notification>...</task-notification>` XML injected when a background task wakes a subagent. */
-export function parseTaskNotification(raw: string): { taskId: string | null; status: string | null; summary: string | null } | null {
+function parseTaskNotification(raw: string): { taskId: string | null; status: string | null; summary: string | null } | null {
   const trimmed = raw.trimStart();
   if (!trimmed.startsWith("<task-notification>")) return null;
   const tag = (name: string) => {
@@ -1123,7 +1123,7 @@ export function applySubagentWaitingEvent(t: Transcript, at: number | null, repl
 }
 
 /** Record that a subagent resumed after receiving a background task/event notification. */
-export function applySubagentResumedEvent(t: Transcript, summary: string | null, at: number | null, replay = false): Transcript {
+function applySubagentResumedEvent(t: Transcript, summary: string | null, at: number | null, replay = false): Transcript {
   const last = t.items[t.items.length - 1];
   if (last?.kind === "subagent_event" && last.event === "resumed" && last.summary === summary) return t;
   const item: SubagentEventItem = { kind: "subagent_event", event: "resumed", summary, at };
@@ -1361,7 +1361,7 @@ export interface TurnChanges {
   removed: number;
 }
 
-export function parseTurnChanges(v: unknown): TurnChanges | null {
+function parseTurnChanges(v: unknown): TurnChanges | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   const id = (x: unknown) => typeof x === "string" && /^[0-9a-f]{40,64}$/.test(x);
@@ -1370,7 +1370,7 @@ export function parseTurnChanges(v: unknown): TurnChanges | null {
 }
 
 /** Put a turn's changes on its stats row (the last one: the note comes right after the turn ends) */
-export function attachTurnChanges(t: Transcript, changes: TurnChanges, replay = false): Transcript {
+function attachTurnChanges(t: Transcript, changes: TurnChanges, replay = false): Transcript {
   for (let i = t.items.length - 1; i >= 0; i--) {
     const it = t.items[i];
     if (it.kind === "user" || it.kind === "session_received") break;
@@ -1443,8 +1443,8 @@ export const INTERRUPTED = "interrupted";
 
 /** Rebuild the conversation from the saved ACP traffic (readable even when the agent is stopped) */
 /** Event-log notes written by the engine around a session/load history resend (plyfold-core REPLAY_BEGIN / REPLAY_END) */
-export const REPLAY_BEGIN = "replay:begin";
-export const REPLAY_END = "replay:end";
+const REPLAY_BEGIN = "replay:begin";
+const REPLAY_END = "replay:end";
 
 function requestKey(id: unknown): string | null {
   return id === undefined || id === null ? null : JSON.stringify(id);
@@ -1503,7 +1503,7 @@ function emptySubagentInfo(id: string): SubagentInfo {
   };
 }
 
-export function hasActiveBackgroundTasks(t: Transcript): boolean {
+function hasActiveBackgroundTasks(t: Transcript): boolean {
   return t.backgroundTasks.some((task) => !isBackgroundTaskOutcome(task.state));
 }
 

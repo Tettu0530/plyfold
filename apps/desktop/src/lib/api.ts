@@ -225,7 +225,7 @@ export const api = {
 };
 
 /** What a browser pane's webview reports (see browser.rs) */
-export interface BrowserEvent {
+interface BrowserEvent {
   label: string;
   kind: "navigated" | "loading" | "loaded" | "title" | "new_window";
   url: string | null;

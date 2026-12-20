@@ -1,6 +1,7 @@
 // What a run of tool calls did, in words a person can scan: which files were written, how many commands ran, which
 // tools were used. This replaces a bare "N tool calls" in the transcript.
 import { lineDiff } from "@/lib/lineDiff";
+import { fileNameOf } from "@/lib/urls";
 import type { BackgroundTaskResult, ToolCall } from "./transcript";
 
 export interface ToolSummary {
@@ -19,8 +20,6 @@ export interface ToolSummary {
   tasksDone: number;
   tasksFailed: number;
 }
-
-const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /** A readable name for a tool that is not one of the built-in kinds: the MCP server, or the tool's own name */
 export function namedTool(tool: Pick<ToolCall, "toolName" | "title">): string {
@@ -48,7 +47,7 @@ export function summarizeTools(tools: ToolCall[], tasks: BackgroundTaskResult[] 
   };
   const files = new Set<string>();
   const touch = (list: string[], path: string) => {
-    const name = baseName(path);
+    const name = fileNameOf(path);
     if (files.has(name)) return;
     files.add(name);
     list.push(name);

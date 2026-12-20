@@ -44,7 +44,7 @@ export interface BackgroundShell {
 }
 
 /** Extract the background ID from result text (e.g. "Command running in background with ID: bash_1") */
-export function backgroundId(result: string): string | null {
+function backgroundId(result: string): string | null {
   return /\bID\b[:：]?\s*`?([A-Za-z0-9_-]{3,})/i.exec(result)?.[1] ?? null;
 }
 
@@ -81,7 +81,7 @@ export function backgroundShells(items: TranscriptItem[], alive: boolean): Backg
     });
 }
 
-export interface PlanEntry {
+interface PlanEntry {
   content: string;
   status: string;
 }
