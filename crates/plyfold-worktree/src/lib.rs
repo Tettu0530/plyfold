@@ -754,6 +754,75 @@ mod tests {
         assert_eq!(std::fs::read_to_string(source.path.join("a.txt")).unwrap(), "new source\ntwo\n");
     }
 
+    /// A repository whose long.txt has twenty numbered lines, so changes at the top and the bottom are separate hunks
+    fn long_repo(name: &str) -> (PathBuf, Worktrees) {
+        let root = tmp(name);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(repo.join("long.txt"), lines).unwrap();
+        for args in [&["add", "long.txt"][..], &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "long"]] {
+            assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success(), "git {args:?}");
+        }
+        (repo, Worktrees::new(root.join("trees")))
+    }
+
+    fn edit(path: &Path, f: impl Fn(&str) -> String) {
+        let text = std::fs::read_to_string(path).unwrap();
+        std::fs::write(path, f(&text)).unwrap();
+    }
+
+    #[test]
+    fn a_comparison_splits_files_into_hunks_and_marks_what_the_base_shares() {
+        let (repo, manager) = long_repo("combine-compare");
+        let base = manager.create(&repo, "base", None).unwrap();
+        let source = manager.create(&repo, "source", None).unwrap();
+        // The same edit in both, a file only the source touches, and a file both change differently
+        std::fs::write(base.path.join("same.txt"), "shared\n").unwrap();
+        std::fs::write(source.path.join("same.txt"), "shared\n").unwrap();
+        edit(&source.path.join("long.txt"), |t| t.replace("line 1\n", "first\n").replace("line 20\n", "last\n"));
+        std::fs::write(base.path.join("a.txt"), "base\ntwo\n").unwrap();
+        std::fs::write(source.path.join("a.txt"), "source\ntwo\n").unwrap();
+        let cmp = combine::compare(&base, &source).unwrap();
+        let file = |p: &str| cmp.files.iter().find(|f| f.path == p).unwrap();
+        assert_eq!(file("same.txt").relation, combine::Relation::Same);
+        assert_eq!(file("same.txt").status, "added");
+        assert_eq!(file("long.txt").relation, combine::Relation::BaseUntouched);
+        assert_eq!(file("long.txt").hunks.len(), 2);
+        assert_eq!((file("long.txt").hunks[0].added, file("long.txt").hunks[0].removed), (1, 1));
+        assert_eq!(file("a.txt").relation, combine::Relation::BothChanged);
+    }
+
+    #[test]
+    fn combining_takes_single_hunks_and_previews_conflicts_per_file() {
+        let (repo, manager) = long_repo("combine-hunks");
+        let base = manager.create(&repo, "base", None).unwrap();
+        let source = manager.create(&repo, "source", None).unwrap();
+        edit(&source.path.join("long.txt"), |t| t.replace("line 1\n", "first\n").replace("line 20\n", "last\n"));
+        std::fs::write(base.path.join("a.txt"), "base\ntwo\n").unwrap();
+        std::fs::write(source.path.join("a.txt"), "source\ntwo\n").unwrap();
+        let source_status = git(&source.path, &["status", "--porcelain"]).unwrap();
+        let cmp = combine::compare(&base, &source).unwrap();
+
+        let second_only = [combine::Pick { path: "long.txt".into(), hunks: Some(vec![1]) }];
+        let outcomes = combine::preview(&base, &source, &cmp.tree, &[second_only[0].clone(), combine::Pick { path: "a.txt".into(), hunks: None }]).unwrap();
+        assert_eq!(outcomes.iter().find(|o| o.path == "long.txt").map(|o| (o.applies, o.conflict)), Some((true, false)));
+        assert_eq!(outcomes.iter().find(|o| o.path == "a.txt").map(|o| (o.applies, o.conflict)), Some((false, true)));
+
+        let result = manager.create(&repo, "result", None).unwrap();
+        combine::apply_picks(&base, &source, &cmp.tree, &second_only, &result).unwrap();
+        let taken = std::fs::read_to_string(result.path.join("long.txt")).unwrap();
+        assert!(taken.starts_with("line 1\n") && taken.ends_with("last\n"), "only the second hunk is taken: {taken}");
+        assert_eq!(std::fs::read_to_string(result.path.join("a.txt")).unwrap(), "base\ntwo\n");
+        // Neither candidate changes
+        assert_eq!(git(&source.path, &["status", "--porcelain"]).unwrap(), source_status);
+        assert_eq!(git(&base.path, &["diff", "--cached", "--name-only"]).unwrap(), "");
+        // A hunk index the file does not have is a stale selection
+        let bad = [combine::Pick { path: "long.txt".into(), hunks: Some(vec![5]) }];
+        assert!(combine::preview(&base, &source, &cmp.tree, &bad).is_err());
+    }
+
     #[test]
     fn checkout_and_history_keep_the_workspace_and_remote_refs_distinct() {
         use history::Checkout;

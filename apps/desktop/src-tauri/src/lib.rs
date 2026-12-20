@@ -805,8 +805,30 @@ async fn comparison_selection(state: State<'_, AppState>, id: String) -> CmdResu
 }
 
 #[tauri::command]
-async fn combine_comparison(state: State<'_, AppState>, base: String, source: String, source_tree: String, paths: Vec<String>) -> CmdResult<SessionRecord> {
-    blocking(&state, move |engine| engine.combine_comparison(&base, &source, &source_tree, &paths)).await
+async fn combine_comparison(
+    state: State<'_, AppState>,
+    base: String,
+    source: String,
+    source_tree: String,
+    picks: Vec<plyfold_worktree::combine::Pick>,
+) -> CmdResult<SessionRecord> {
+    blocking(&state, move |engine| engine.combine_picks(&base, &source, &source_tree, &picks)).await
+}
+
+#[tauri::command]
+async fn compare_candidates(state: State<'_, AppState>, base: String, source: String) -> CmdResult<plyfold_worktree::combine::Comparison> {
+    blocking(&state, move |engine| engine.compare_candidates(&base, &source)).await
+}
+
+#[tauri::command]
+async fn preview_combine(
+    state: State<'_, AppState>,
+    base: String,
+    source: String,
+    source_tree: String,
+    picks: Vec<plyfold_worktree::combine::Pick>,
+) -> CmdResult<Vec<plyfold_worktree::combine::Outcome>> {
+    blocking(&state, move |engine| engine.preview_combine(&base, &source, &source_tree, &picks)).await
 }
 
 #[tauri::command]
@@ -2180,6 +2202,8 @@ pub fn run() {
             compare_summary,
             comparison_selection,
             combine_comparison,
+            compare_candidates,
+            preview_combine,
             comparison_review,
             candidate_evidence,
             comparison_revision,

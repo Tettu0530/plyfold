@@ -334,7 +334,15 @@ async fn combined_candidate_is_saved_in_its_own_worktree() {
     std::fs::write(source_path.join("extra.txt"), "extra").unwrap();
     std::fs::write(source_path.join("omit.txt"), "omit").unwrap();
     let preview = eng.comparison_selection(&source.id).unwrap();
-    let result = eng.combine_comparison(&base.id, &source.id, &preview.tree, &["extra.txt".into()]).unwrap();
+    let compared = eng.compare_candidates(&base.id, &source.id).unwrap();
+    assert_eq!(compared.tree, preview.tree);
+    assert_eq!(compared.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["extra.txt", "omit.txt"]);
+    let picks = [plyfold_worktree::combine::Pick { path: "extra.txt".into(), hunks: None }];
+    let outcomes = eng.preview_combine(&base.id, &source.id, &compared.tree, &picks).unwrap();
+    assert!(outcomes.iter().all(|o| o.applies));
+    // Candidates of different comparisons are refused
+    assert!(eng.compare_candidates(&base.id, &base.id).is_err());
+    let result = eng.combine_picks(&base.id, &source.id, &compared.tree, &picks).unwrap();
     assert_eq!(result.run_group.as_deref(), Some("comparison"));
     assert_eq!(result.status, Status::Closed);
     assert!(!eng.is_running(&result.id));
