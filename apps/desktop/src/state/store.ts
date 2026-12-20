@@ -134,8 +134,6 @@ export const isBusyStatus = (status: SessionRecord["status"]) => status === "sta
 /** In the trash (restorable; shown in the sidebar's trash group) */
 export const isTrashedRecord = (r: SessionRecord) => !r.side_of && !!r.trashed_at;
 export const isListed = (v: SessionView) => isListedRecord(v.record);
-export const isTrashed = (v: SessionView) => isTrashedRecord(v.record);
-/** Waiting on a user question form (rather than a tool permission prompt) */
 /** Whether a session waits for the person to allow a Superweave or a message to another session it asked for: shown
  * like a permission request */
 export const awaitsWorkflow = (s: Pick<State, "workflows" | "workflowsBySession" | "mailAsks">, sessionId: string) =>
