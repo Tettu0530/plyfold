@@ -7,6 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Changed
 
 - A notice that a session stopped with an error, stalled or waits for you leaves the notification list once you mark it read, and stays read after a restart or a rename. It comes back only if the session leaves that state and returns to it.
+- What you type in a session's input or a new session's draft, with its recipients and attachments, is kept when you switch tabs, close the pane or restart Plyfold. A new session's draft is kept until you start it or close its tab, but not across a restart.
 - A turn's changed-files button shows on hover, like the copy and other buttons beside it. The time and the numbers stay in view.
 - Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.
 

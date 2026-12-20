@@ -11,6 +11,7 @@ import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
+import { dropComposerDrafts } from "./composerDrafts";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
@@ -1851,6 +1852,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             if (placed.length > 0) return { sessions };
             const drafts = { ...s.drafts };
             delete drafts[id];
+            dropComposerDrafts([id]);
             return { sessions, drafts, ...replaceTab(s, id, rec.id) };
           });
           if (placed.length > 0) {
@@ -2555,6 +2557,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const tabs = replaceTab(s, id, rec.id);
           const drafts = { ...s.drafts };
           delete drafts[id];
+          dropComposerDrafts([id]);
           // The view may already be there from SessionCreated, made before the workspace was set: keep it, with this record
           const cur = s.sessions[rec.id];
           const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
@@ -2647,6 +2650,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const cur = s.sessions[rec.id] ?? newView(rec);
           const drafts = { ...s.drafts };
           delete drafts[draftId];
+          dropComposerDrafts([draftId]);
           return { drafts, sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
         });
         if (createdId) await loadSession(rec.id);
@@ -3010,6 +3014,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     if (sideChats === s.sideChats) sideChats = { ...s.sideChats };
     delete sideChats[mainId];
   }
+  dropComposerDrafts(removed);
   const patch: Partial<State> = {
     sessions: withoutKeys(s.sessions, removed),
     subagents,
@@ -3390,7 +3395,10 @@ function withoutTabResources(s: State, ids: readonly string[]) {
   const artifacts = { ...s.artifacts };
   const filePages = { ...s.filePages };
   for (const id of ids) {
-    if (isDraft(id)) delete drafts[id];
+    if (isDraft(id)) {
+      delete drafts[id];
+      dropComposerDrafts([id]);
+    }
     if (isPreview(id)) delete previews[id];
     if (isArtifact(id)) delete artifacts[id];
     if (isFile(id)) delete filePages[id];
