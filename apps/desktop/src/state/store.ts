@@ -403,6 +403,9 @@ async function deliverSteer(id: string, batch: Queued[], text: string, attachmen
   else if (delivered) scheduleSteering(id);
 }
 
+/** An ACP update field that should be a string, or "" when the agent left it out or sent something else */
+const stringField = (v: unknown) => (typeof v === "string" ? v : "");
+
 type StreamEvent = Extract<EngineEvent, { type: "update" | "subagent_update" }>;
 
 const STREAM_FLUSH_MS = 40;
@@ -444,11 +447,11 @@ function applyStreamEvents(
       let deliveredReply: string | null = null;
       if (e.update.sessionUpdate === "session_message" || e.update.sessionUpdate === "session_message_chunk") {
         const msgText = sessionMessageText(e.update);
-        const rawSender = typeof e.update.senderSessionId === "string" ? e.update.senderSessionId : "";
-        const rawRecipient = typeof e.update.recipientSessionId === "string" ? e.update.recipientSessionId : "";
+        const rawSender = stringField(e.update.senderSessionId);
+        const rawRecipient = stringField(e.update.recipientSessionId);
         const isChunk = e.update.sessionUpdate === "session_message_chunk";
         if (msgText && rawSender && canonicalSubagentId(rawSender) === canonicalId && (!rawRecipient || rawRecipient === parentAcpSid)) {
-          const msgId = typeof e.update.messageId === "string" && e.update.messageId ? e.update.messageId : `handback-${transcript.items.length}`;
+          const msgId = stringField(e.update.messageId) || `handback-${transcript.items.length}`;
           transcript = applySubagentHandbackMessage(transcript, msgId, msgText, isChunk, Date.now());
           deliveredReply = msgText;
         } else if (msgText && rawRecipient && canonicalSubagentId(rawRecipient) === canonicalId) {
@@ -457,7 +460,7 @@ function applyStreamEvents(
       } else {
         transcript = applyUpdate(transcript, e.update);
         if (e.update.sessionUpdate === "tool_call" || e.update.sessionUpdate === "tool_call_update") {
-          const toolId = typeof e.update.toolCallId === "string" ? e.update.toolCallId : "";
+          const toolId = stringField(e.update.toolCallId);
           if (toolId) {
             for (let i = transcript.items.length - 1; i >= 0; i--) {
               const it = transcript.items[i];
@@ -488,7 +491,7 @@ function applyStreamEvents(
     const before = sessions[e.session_id];
     sessions = reduceEvent(sessions, e);
     if (e.update.sessionUpdate === "subagent_spawned") {
-      const rawChildId = typeof e.update.subagentSessionId === "string" ? e.update.subagentSessionId : "";
+      const rawChildId = stringField(e.update.subagentSessionId);
       if (rawChildId) {
         const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawChildId);
         const transcript = applySubagentSpawnedToChild(ensured.entry.transcript, e.update, Date.now());
@@ -498,8 +501,8 @@ function applyStreamEvents(
         }
       }
     } else if (e.update.sessionUpdate === "session_message" || e.update.sessionUpdate === "session_message_chunk") {
-      const rawSender = typeof e.update.senderSessionId === "string" ? e.update.senderSessionId : "";
-      const rawRecipient = typeof e.update.recipientSessionId === "string" ? e.update.recipientSessionId : "";
+      const rawSender = stringField(e.update.senderSessionId);
+      const rawRecipient = stringField(e.update.recipientSessionId);
       const msgText = sessionMessageText(e.update);
       const parentAcpSid = before?.record.acp_session_id;
       const isChunk = e.update.sessionUpdate === "session_message_chunk";
@@ -510,7 +513,7 @@ function applyStreamEvents(
         ((parentAcpSid && rawSender !== parentAcpSid && rawRecipient === parentAcpSid) || (!parentAcpSid && subagents[senderSubKey]))
       ) {
         const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawSender);
-        const msgId = typeof e.update.messageId === "string" && e.update.messageId ? e.update.messageId : `handback-${ensured.entry.transcript.items.length}`;
+        const msgId = stringField(e.update.messageId) || `handback-${ensured.entry.transcript.items.length}`;
         const transcript = applySubagentHandbackMessage(ensured.entry.transcript, msgId, msgText, isChunk, Date.now());
         subagentsByParent = ensured.subagentsByParent;
         const info = ensured.entry.info.handed_back ? ensured.entry.info : { ...ensured.entry.info, handed_back: true };
