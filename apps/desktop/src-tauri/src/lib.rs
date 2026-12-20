@@ -182,7 +182,6 @@ fn get_settings(state: State<'_, AppState>) -> SettingsView {
     }
 }
 
-/// Switch the language of engine messages (errors, notices) to match the UI language
 #[derive(Serialize)]
 struct AgentLaunch {
     id: String,
@@ -231,6 +230,7 @@ fn app_info(state: State<'_, AppState>) -> AppInfo {
     }
 }
 
+/// Switch the language of engine messages (errors, notices) to match the UI language
 #[tauri::command]
 fn set_ui_lang(app: tauri::AppHandle, lang: String) {
     plyfold_i18n::set_lang(&lang);
@@ -1110,7 +1110,6 @@ async fn diff_branches(state: State<'_, AppState>, id: String) -> CmdResult<(Opt
     blocking(&state, move |e| e.diff_branches(&id)).await
 }
 
-/// Completion for the repository picker (dirs.rs)
 /// An image file as a data: URL, for thumbnails and previews of attached images that were added by path
 /// (dropped or picked). Only common image types, up to 20 MB
 #[tauri::command]
@@ -1325,6 +1324,7 @@ async fn tracked_dirs(root: String, rel: String) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// Completion for the repository picker (dirs.rs)
 #[tauri::command]
 async fn complete_dirs(input: String) -> Vec<dirs::DirCandidate> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1361,6 +1361,19 @@ fn resolve_mock_agent(config: &mut Config) {
     }
 }
 
+fn profile_not_found(name: &str) -> String {
+    plyfold_i18n::tr!(
+        "プロファイル '{name}' はありません",
+        "Profile '{name}' not found",
+        "配置 '{name}' 不存在",
+        "No se encontró el perfil '{name}'",
+        "Perfil '{name}' não encontrado",
+        "Profil '{name}' introuvable",
+        "프로필 ‘{name}’을 찾을 수 없습니다",
+        "Профиль «{name}» не найден"
+    )
+}
+
 #[derive(Serialize)]
 struct ProfileDetail {
     form: ProfileForm,
@@ -1382,18 +1395,7 @@ struct ProfileDetail {
 async fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<ProfileDetail> {
     let (supported, mut form, mcp_defs, account, shared_with, config_dir_env) = {
         let cfg = state.config.read().unwrap();
-        let def = cfg.profiles.get(&name).ok_or_else(|| {
-            plyfold_i18n::tr!(
-                "プロファイル '{name}' はありません",
-                "Profile '{name}' not found",
-                "配置 '{name}' 不存在",
-                "No se encontró el perfil '{name}'",
-                "Perfil '{name}' não encontrado",
-                "Profil '{name}' introuvable",
-                "프로필 ‘{name}’을 찾을 수 없습니다",
-                "Профиль «{name}» не найден"
-            )
-        })?;
+        let def = cfg.profiles.get(&name).ok_or_else(|| profile_not_found(&name))?;
         let form = edit::describe(&name, def);
         let mcp_defs = def.mcp.clone();
         let account = edit::key_account(&name, def);
@@ -1514,16 +1516,7 @@ async fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: O
 fn save_daily_limit(state: State<'_, AppState>, name: String, limit: DailyLimit) -> CmdResult<()> {
     let cfg = state.config.read().unwrap();
     if !cfg.agents.contains_key(&name) && !cfg.profiles.contains_key(&name) {
-        return Err(plyfold_i18n::tr!(
-            "プロファイル '{name}' はありません",
-            "Profile '{name}' not found",
-            "配置 '{name}' 不存在",
-            "No se encontró el perfil '{name}'",
-            "Perfil '{name}' não encontrado",
-            "Profil '{name}' introuvable",
-            "프로필 ‘{name}’을 찾을 수 없습니다",
-            "Профиль «{name}» не найден"
-        ));
+        return Err(profile_not_found(&name));
     }
     drop(cfg);
     edit::set_daily_limit(&state.config_path, &name, &limit).map_err(err)?;
@@ -1573,18 +1566,7 @@ async fn set_profile_key(state: State<'_, AppState>, name: String, value: String
     }
     let account = {
         let cfg = state.config.read().unwrap();
-        let def = cfg.profiles.get(&name).ok_or_else(|| {
-            plyfold_i18n::tr!(
-                "プロファイル '{name}' はありません",
-                "Profile '{name}' not found",
-                "配置 '{name}' 不存在",
-                "No se encontró el perfil '{name}'",
-                "Perfil '{name}' não encontrado",
-                "Profil '{name}' introuvable",
-                "프로필 ‘{name}’을 찾을 수 없습니다",
-                "Профиль «{name}» не найден"
-            )
-        })?;
+        let def = cfg.profiles.get(&name).ok_or_else(|| profile_not_found(&name))?;
         let (_, account) = edit::key_account(&name, def).ok_or_else(|| {
             plyfold_i18n::tr!(
                 "このプロファイルはキーを使いません",
@@ -1608,18 +1590,7 @@ async fn set_profile_key(state: State<'_, AppState>, name: String, value: String
 async fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<()> {
     let (own, old_mcp) = {
         let cfg = state.config.read().unwrap();
-        let def = cfg.profiles.get(&name).ok_or_else(|| {
-            plyfold_i18n::tr!(
-                "プロファイル '{name}' はありません",
-                "Profile '{name}' not found",
-                "配置 '{name}' 不存在",
-                "No se encontró el perfil '{name}'",
-                "Perfil '{name}' não encontrado",
-                "Profil '{name}' introuvable",
-                "프로필 ‘{name}’을 찾을 수 없습니다",
-                "Профиль «{name}» не найден"
-            )
-        })?;
+        let def = cfg.profiles.get(&name).ok_or_else(|| profile_not_found(&name))?;
         (edit::key_account(&name, def).filter(|(var, a)| *a == format!("{name}/{var}")), def.mcp.clone())
     };
     let secrets = state.secrets.clone();
@@ -1932,10 +1903,11 @@ fn emit_coalesced_chunk(handle: &tauri::AppHandle, session_id: String, subagent_
     let _ = handle.emit_to("main", ENGINE_EVENT, &event);
 }
 
-fn flush_stream_chunks(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk>, session_id: &str, subagent_id: Option<&str>) {
+/// Emit, in order, the pending chunks `matches` selects, keeping the rest
+fn flush_chunks_where(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk>, matches: impl Fn(&PendingChunk) -> bool) {
     let mut i = 0;
     while i < pending.len() {
-        if pending[i].0 == session_id && pending[i].1.as_deref() == subagent_id {
+        if matches(&pending[i]) {
             let (sid, sub, kind, text) = pending.remove(i);
             emit_coalesced_chunk(handle, sid, sub, kind, text);
         } else {
@@ -1944,16 +1916,14 @@ fn flush_stream_chunks(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk
     }
 }
 
+/// Emit the pending chunks of one stream (a session's own, or one of its subagents')
+fn flush_stream_chunks(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk>, session_id: &str, subagent_id: Option<&str>) {
+    flush_chunks_where(handle, pending, |(sid, sub, ..)| sid == session_id && sub.as_deref() == subagent_id);
+}
+
+/// Emit the pending chunks of every stream of a session
 fn flush_session_chunks(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk>, session_id: &str) {
-    let mut i = 0;
-    while i < pending.len() {
-        if pending[i].0 == session_id {
-            let (sid, sub, kind, text) = pending.remove(i);
-            emit_coalesced_chunk(handle, sid, sub, kind, text);
-        } else {
-            i += 1;
-        }
-    }
+    flush_chunks_where(handle, pending, |(sid, ..)| sid == session_id);
 }
 
 fn flush_all_chunks(handle: &tauri::AppHandle, pending: &mut Vec<PendingChunk>) {
