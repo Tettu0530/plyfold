@@ -538,8 +538,7 @@ impl Engine {
     }
 
     fn workflow_profile_exists(&self, profile: &str) -> Result<(), CoreError> {
-        let config = self.inner.config.read().unwrap();
-        if config.profiles.contains_key(profile) || config.agents.contains_key(profile) {
+        if self.inner.profile_exists(profile) {
             Ok(())
         } else {
             Err(refused(&format!("There is no profile named {profile}. Call list_profiles for the names.")))
@@ -830,7 +829,7 @@ impl Engine {
 
         let mut notes = Vec::new();
         // A mode that asks before acting, so Plyfold's answers by access apply (a mode that never asks would skip them)
-        if let Some(mode) = self.session_info(&child.id).as_ref().and_then(crate::workflow_mode)
+        if let Some(mode) = self.session_info(&child.id).as_ref().and_then(crate::options::workflow_mode)
             && let Err(e) = self.set_by_category(&child.id, Category::Mode, &mode).await
         {
             notes.push(format!("mode {mode}: {e}"));
@@ -851,7 +850,7 @@ impl Engine {
         if matches!(rec.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled) {
             return Err(format!("Session \"{session}\" is still working; start from it once its turn has ended."));
         }
-        let wt = crate::worktree_of(&rec).ok_or_else(|| format!("Session \"{session}\" has no worktree to start from."))?;
+        let wt = crate::git::worktree_of(&rec).ok_or_else(|| format!("Session \"{session}\" has no worktree to start from."))?;
         plyfold_worktree::snapshot_commit(&wt).map_err(|e| e.to_string())
     }
 

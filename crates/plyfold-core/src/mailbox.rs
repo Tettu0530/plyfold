@@ -16,7 +16,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
-use crate::{CoreError, Engine, EngineEvent, Policy};
+use crate::live::Policy;
+use crate::{CoreError, Engine, EngineEvent};
 
 const SERVER: &str = "plyfold-mailbox";
 const MAX_FRAME: usize = 256 * 1024;

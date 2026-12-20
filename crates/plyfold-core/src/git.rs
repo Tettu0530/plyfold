@@ -1,0 +1,480 @@
+//! Git in a session's workspace: its diffs, history and branches, commits, merges, pull requests and the worktree's
+//! lifecycle
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use plyfold_store::{SessionRecord, SessionStatus};
+use plyfold_worktree::{Diff, DiffStats, Worktree};
+
+use crate::turn::turn_dir;
+use crate::{CoreError, Engine, EngineEvent, Inner, NoticeLevel};
+
+/// Which changes a diff covers
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffView {
+    /// Everything since the session's base, committed or not
+    All,
+    /// Staged and unstaged changes since HEAD
+    Working,
+    /// The candidate's changes on its own branch
+    Session,
+    /// Commits on HEAD since it left this branch (a full ref)
+    Branch(String),
+    /// What one turn changed: the folder's trees before and after it, as the session's log noted them
+    Turn { before: String, after: String },
+}
+
+impl Engine {
+    /// The changes since the base commit for a worktree session. A session working in the repository itself shows its
+    /// uncommitted changes (against HEAD); committing, merging and discarding stay with worktree sessions
+    pub fn diff(&self, id: &str) -> Result<Diff, CoreError> {
+        Ok(plyfold_worktree::diff(&self.diff_worktree(id)?)?)
+    }
+
+    pub fn diff_stats(&self, id: &str, working_only: bool) -> Result<DiffStats, CoreError> {
+        if working_only {
+            let (_, dir) = self.git_workspace(id)?;
+            return Ok(plyfold_worktree::working_diff_stats(&dir)?);
+        }
+        Ok(plyfold_worktree::diff_stats(&self.diff_worktree(id)?)?)
+    }
+
+    fn diff_worktree(&self, id: &str) -> Result<Worktree, CoreError> {
+        let rec = self.reconcile_workspace(id)?;
+        // A conversation and a side chat have no repository: their folder is not one, and git would walk up from it to
+        // whatever repository contains it
+        if rec.chat || rec.side_of.is_some() {
+            return Err(CoreError::NoWorkspace(id.into()));
+        }
+        Ok(match worktree_of(&rec) {
+            Some(wt) => wt,
+            None => {
+                let dir = PathBuf::from(rec.repo_path.as_deref().ok_or_else(|| CoreError::NoWorkspace(id.into()))?);
+                let head = plyfold_worktree::head(&dir).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+                Worktree { repo: dir.clone(), path: dir, branch: String::new(), base: head }
+            }
+        })
+    }
+
+    /// The session's record, after checking that its worktree still exists. One removed outside Plyfold (by hand, or by
+    /// an agent running `git worktree remove`) would leave every Git action failing on a missing folder; the session
+    /// then continues in the original repository, as after a cleanup, and the UI is told
+    pub(crate) fn reconcile_workspace(&self, id: &str) -> Result<SessionRecord, CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        let Some(wt) = rec.worktree_path.as_deref() else { return Ok(rec) };
+        if Path::new(wt).exists() {
+            return Ok(rec);
+        }
+        // Removed through git (git worktree remove, or Plyfold's cleanup): continue in the repository. A folder that
+        // vanished while git still lists it (deleted from inside, by the agent for one) is not taken as permission to
+        // work in the repository itself
+        if let Some(repo) = rec.repo_path.as_deref()
+            && plyfold_worktree::is_registered(Path::new(repo), Path::new(wt))
+        {
+            return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
+                "worktree {wt} のフォルダがありませんが、git にはまだ登録されています。元のリポジトリで続けるなら、リポジトリで git worktree prune を実行してから開き直してください",
+                "The folder of the worktree {wt} is gone, but git still lists it. To continue in the original repository, run git worktree prune in it and open the session again",
+                "worktree {wt} 的文件夹不存在，但 git 中仍有登记。若要在原仓库中继续，请在仓库中运行 git worktree prune 后重新打开会话",
+                "La carpeta del worktree {wt} ya no existe, pero git todavía la registra. Para continuar en el repositorio original, ejecuta git worktree prune en él y vuelve a abrir la sesión",
+                "A pasta do worktree {wt} desapareceu, mas o git ainda a lista. Para continuar no repositório original, execute git worktree prune nele e abra a sessão novamente",
+                "Le dossier du worktree {wt} n'existe plus, mais git le référence toujours. Pour continuer dans le dépôt d'origine, exécutez git worktree prune dedans puis rouvrez la session", "worktree {wt}의 폴더는 사라졌지만, git에서는 여전히 그 폴더가 목록에 표시됩니다. 원래의 리포지터리에서 작업을 계속 진행하려면, git worktree prune 명령을 실행하고 세션을 다시 열어주세요.", "Папка worktree {wt} исчезла, но git все еще указывает на нее. Чтобы продолжить работу в оригинальном репозитории, выполните команду git worktree prune и снова откройте сеанс."
+            ))
+            .into());
+        }
+        self.inner.store.set_workspace(id, rec.repo_path.as_deref(), None, None, None)?;
+        self.inner.notice(
+            id,
+            plyfold_i18n::tr!(
+                "worktree {wt} が見つからないので、元のリポジトリで続けます",
+                "The worktree {wt} is gone, so this session continues in the original repository",
+                "找不到 worktree {wt}，此会话将在原仓库中继续",
+                "El worktree {wt} ya no existe, por lo que esta sesión continúa en el repositorio original",
+                "O worktree {wt} desapareceu, portanto esta sessão continua no repositório original",
+                "Le worktree {wt} n'existe plus ; cette session continue donc dans le dépôt d'origine",
+                "worktree {wt}이 사라졌으므로, 이 세션은 원래의 리포지터리에서 계속 진행됩니다.",
+                "Репозиторий {wt} больше нет, поэтому сеанс продолжается в оригинальном репозитории."
+            ),
+        );
+        let rec = self.inner.store.get_session(id)?;
+        self.inner.emit(EngineEvent::WorkspaceChanged { session: rec.clone() });
+        Ok(rec)
+    }
+
+    pub(crate) fn idle_worktree(&self, id: &str) -> Result<Worktree, CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        if matches!(rec.status, SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled | SessionStatus::Starting) {
+            return Err(CoreError::Busy(id.into()));
+        }
+        worktree_of(&rec).ok_or_else(|| CoreError::NoWorkspace(id.into()))
+    }
+
+    /// The session's working directory, verifying a managed worktree before running Git in it.
+    pub(crate) fn git_workspace(&self, id: &str) -> Result<(SessionRecord, PathBuf), CoreError> {
+        let rec = self.reconcile_workspace(id)?;
+        // As with diff: a conversation's folder is not a repository, and git would find the one around it
+        if rec.chat || rec.side_of.is_some() {
+            return Err(CoreError::NoWorkspace(id.into()));
+        }
+        if let Some(wt) = worktree_of(&rec) {
+            plyfold_worktree::verify(&wt)?;
+            return Ok((rec, wt.path));
+        }
+        let dir = PathBuf::from(rec.repo_path.as_deref().ok_or_else(|| CoreError::NoWorkspace(id.into()))?);
+        Ok((rec, dir))
+    }
+
+    /// The working directory and its comparison branch.
+    fn git_dir(&self, id: &str) -> Result<(PathBuf, Option<String>), CoreError> {
+        let (rec, dir) = self.git_workspace(id)?;
+        let base = match worktree_of(&rec) {
+            // Only the target is wanted: one symbolic-ref, not a full status walk
+            Some(wt) => plyfold_worktree::ops::target(&wt),
+            None => plyfold_worktree::remote::remote_default(&dir),
+        };
+        Ok((dir, base))
+    }
+
+    pub fn git_history(&self, id: &str) -> Result<plyfold_worktree::history::History, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::history::history(&dir)?)
+    }
+
+    pub fn working_diff(&self, id: &str) -> Result<Diff, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::working_diff(&dir)?)
+    }
+
+    pub fn candidate_diff_snapshot(&self, id: &str) -> Result<(String, Diff), CoreError> {
+        let record = self.reconcile_workspace(id)?;
+        let wt = worktree_of(&record).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        Ok(plyfold_worktree::candidate_review_diff(&wt)?)
+    }
+
+    /// A diff as the Git pane shows it: which changes, and how they are read
+    pub fn view_diff(&self, id: &str, scope: DiffView, options: plyfold_worktree::DiffOptions) -> Result<Diff, CoreError> {
+        match scope {
+            DiffView::All => Ok(plyfold_worktree::diff_with(&self.diff_worktree(id)?, options)?),
+            DiffView::Working => {
+                let (_, dir) = self.git_workspace(id)?;
+                Ok(plyfold_worktree::working_diff_with(&dir, options)?)
+            }
+            DiffView::Session => {
+                let record = self.reconcile_workspace(id)?;
+                let wt = worktree_of(&record).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+                Ok(plyfold_worktree::candidate_diff_with(&wt, options)?)
+            }
+            DiffView::Branch(target) => {
+                let (_, dir) = self.git_workspace(id)?;
+                Ok(plyfold_worktree::branch_diff_with(&dir, &target, options)?)
+            }
+            DiffView::Turn { before, after } => {
+                let dir = turn_dir(&self.inner, id).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+                Ok(plyfold_worktree::turns::changes(&dir, &before, &after, true, options)?)
+            }
+        }
+    }
+
+    pub fn diff_branches(&self, id: &str) -> Result<(Option<String>, Vec<plyfold_worktree::history::Branch>), CoreError> {
+        let (dir, base) = self.git_dir(id)?;
+        Ok((base, plyfold_worktree::history::branches(&dir)?))
+    }
+
+    pub fn git_checkout(&self, id: &str, target: plyfold_worktree::history::Checkout) -> Result<(), CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        self.with_idle_git_workspace(id, &dir, || plyfold_worktree::history::checkout(&dir, target))
+    }
+
+    /// Run a change to a checkout only while no session is working in it and no other change to it is running
+    fn with_idle_git_workspace<T>(&self, id: &str, dir: &Path, operation: impl FnOnce() -> Result<T, plyfold_worktree::WorktreeError>) -> Result<T, CoreError> {
+        struct CheckoutGuard<'a> {
+            set: &'a Mutex<HashSet<PathBuf>>,
+            root: PathBuf,
+        }
+        impl Drop for CheckoutGuard<'_> {
+            fn drop(&mut self) {
+                self.set.lock().unwrap().remove(&self.root);
+            }
+        }
+        let root = plyfold_worktree::repo_root(dir)?;
+        let root = root.canonicalize().unwrap_or(root);
+        let _guard = {
+            let mut checkouts = self.inner.checkouts.lock().unwrap();
+            if checkouts.contains(&root)
+                || self.inner.store.list_sessions()?.iter().any(|record| {
+                    matches!(record.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled)
+                        && session_in_workspace(record, &root)
+                })
+            {
+                return Err(CoreError::Busy(id.into()));
+            }
+            checkouts.insert(root.clone());
+            CheckoutGuard { set: &self.inner.checkouts, root }
+        };
+        operation().map_err(Into::into)
+    }
+
+    pub fn git_info(&self, id: &str) -> Result<plyfold_worktree::remote::GitInfo, CoreError> {
+        let (dir, base) = self.git_dir(id)?;
+        Ok(plyfold_worktree::remote::info(&dir, base.as_deref())?)
+    }
+
+    /// Read the checkout that the session was opened from, without changing its workspace.
+    pub fn git_original_info(&self, id: &str) -> Result<plyfold_worktree::remote::GitInfo, CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        let dir = rec.repo_path.as_deref().filter(|_| !rec.chat && rec.side_of.is_none()).map(Path::new).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        let base = plyfold_worktree::remote::remote_default(dir);
+        Ok(plyfold_worktree::remote::info(dir, base.as_deref())?)
+    }
+
+    pub fn git_fetch(&self, id: &str) -> Result<(), CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::remote::fetch(&dir)?)
+    }
+
+    pub fn git_push(&self, id: &str) -> Result<String, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        let upstream = plyfold_worktree::remote::push(&dir)?;
+        self.inner.notice_at(
+            NoticeLevel::Push,
+            id,
+            plyfold_i18n::tr!(
+                "{upstream} に push しました",
+                "Pushed to {upstream}",
+                "已推送到 {upstream}",
+                "Se hizo push a {upstream}",
+                "Push feito para {upstream}",
+                "Push effectué vers {upstream}",
+                "{upstream}에 push했습니다",
+                "Отправлено в {upstream}"
+            ),
+        );
+        Ok(upstream)
+    }
+
+    /// Pull (fast-forward only). Not mid-turn: it changes files under the agent
+    pub fn git_pull(&self, id: &str) -> Result<(), CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        if matches!(rec.status, SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled | SessionStatus::Starting) {
+            return Err(CoreError::Busy(id.into()));
+        }
+        let (_, dir) = self.git_workspace(id)?;
+        plyfold_worktree::remote::pull(&dir)?;
+        self.inner.notice_at(
+            NoticeLevel::Pull,
+            id,
+            plyfold_i18n::tr!(
+                "リモートの新しいコミットを pull しました",
+                "Pulled the new commits from the remote",
+                "已拉取远程的新提交",
+                "Se hizo pull de los nuevos commits del remoto",
+                "Pull feito dos novos commits do remoto",
+                "Pull des nouveaux commits depuis le dépôt distant effectué",
+                "원격 저장소에서 새 커밋을 가져왔습니다",
+                "Новые коммиты получены из удалённого репозитория"
+            ),
+        );
+        Ok(())
+    }
+
+    pub fn pull_request(&self, id: &str) -> Result<Option<plyfold_worktree::remote::PullRequest>, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::remote::pull_request(&dir)?)
+    }
+
+    pub fn worktree_status(&self, id: &str) -> Result<plyfold_worktree::WtStatus, CoreError> {
+        let rec = self.reconcile_workspace(id)?;
+        let wt = worktree_of(&rec).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        Ok(plyfold_worktree::ops::status(&wt)?)
+    }
+
+    /// Commit every change in the working tree (not allowed mid-turn)
+    pub fn commit(&self, id: &str, message: &str) -> Result<String, CoreError> {
+        self.commit_paths(id, message, None)
+    }
+
+    /// Commit the changes to the given files only (relative to the checkout), or all of them with None
+    pub fn commit_paths(&self, id: &str, message: &str, paths: Option<&[String]>) -> Result<String, CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        let hash = if rec.worktree_path.is_some() {
+            let wt = self.idle_worktree(id)?;
+            plyfold_worktree::verify(&wt)?;
+            self.with_idle_git_workspace(id, &wt.path, || plyfold_worktree::ops::commit_paths(&wt.path, message, paths))?
+        } else {
+            // A session working in the repository itself commits there once nothing is running in it
+            let (_, dir) = self.git_workspace(id)?;
+            self.with_idle_git_workspace(id, &dir, || plyfold_worktree::ops::commit_paths(&dir, message, paths))?
+        };
+        self.inner.notice_at(
+            NoticeLevel::Commit,
+            id,
+            plyfold_i18n::tr!(
+                "コミットしました: {hash} {}",
+                "Committed: {hash} {}",
+                "已提交：{hash} {}",
+                "Commit realizado: {hash} {}",
+                "Commit feito: {hash} {}",
+                "Commit effectué : {hash} {}",
+                "커밋했습니다: {hash} {}",
+                "Создан коммит {hash} {}",
+                message.lines().next().unwrap_or("")
+            ),
+        );
+        Ok(hash)
+    }
+
+    /// Merge into the branch currently checked out in the original repository
+    pub fn merge(&self, id: &str) -> Result<String, CoreError> {
+        let wt = self.idle_worktree(id)?;
+        let target = plyfold_worktree::ops::merge(&wt)?;
+        self.inner.notice_at(
+            NoticeLevel::Merge,
+            id,
+            plyfold_i18n::tr!(
+                "{} を {target} にマージしました",
+                "Merged {} into {target}",
+                "已将 {} 合并到 {target}",
+                "Se fusionó {} en {target}",
+                "Mesclado {} em {target}",
+                "Fusion de {} dans {target} effectuée",
+                "{0}을 {target}과 결합했습니다",
+                "Слияние {0} в {target}",
+                wt.branch
+            ),
+        );
+        Ok(target)
+    }
+
+    /// Push the branch and open a PR with the given title and body (the session's title and a default body when
+    /// absent). Returns its URL
+    pub fn create_pr_with(&self, id: &str, title: Option<String>, body: Option<String>) -> Result<String, CoreError> {
+        let wt = self.idle_worktree(id)?;
+        let title = match title {
+            Some(t) => t,
+            None => self.inner.store.get_session(id)?.title,
+        };
+        let url = plyfold_worktree::ops::create_pr(&wt, &title, body.as_deref())?;
+        self.inner.notice_at(
+            NoticeLevel::PullRequest,
+            id,
+            plyfold_i18n::tr!(
+                "PR を作りました: {url}",
+                "Created a PR: {url}",
+                "已创建 PR：{url}",
+                "Se creó un PR: {url}",
+                "PR criado: {url}",
+                "PR créée : {url}",
+                "PR 생성됨: {url}",
+                "Создан PR: {url}"
+            ),
+        );
+        Ok(url)
+    }
+
+    pub fn open_in_editor(&self, id: &str, prefer: &str) -> Result<String, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::ops::open_path_in_editor(&dir, prefer)?)
+    }
+
+    /// Cleanup after merging: stop the agent and delete the worktree and branch. The record stays; reopening runs in the original repository.
+    /// Returns whether the worktree was actually removed. It is kept, and this session stays on it, while another session still uses it
+    pub async fn cleanup_worktree(&self, id: &str) -> Result<bool, CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        let wt = worktree_of(&rec).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        let others = rec.worktree_path.as_deref().map(|path| sessions_sharing_worktree(&self.inner, id, path)).transpose()?.unwrap_or_default();
+        self.close_session(id).await?;
+        if !others.is_empty() {
+            self.inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "別のセッションが同じ worktree を使っているので、worktree とブランチは保持しました",
+                    "Kept the worktree and branch, because another session still uses them",
+                    "另一个会话仍在使用同一 worktree，因此保留了 worktree 和分支",
+                    "Se conservaron el worktree y la rama porque otra sesión aún los usa",
+                    "O worktree e a branch foram mantidos porque outra sessão ainda os usa",
+                    "Le worktree et la branche ont été conservés car une autre session les utilise encore",
+                    "작업 트리와 브랜치를 유지했습니다. 다른 세션에서 여전히 이를 사용하고 있기 때문입니다.",
+                    "Были сохранены worktree и branch, так как другая сессия все еще использует их."
+                ),
+            );
+            return Ok(false);
+        }
+        self.inner.worktrees.remove(&wt, true)?;
+        self.inner.store.set_workspace(id, rec.repo_path.as_deref(), None, None, None)?;
+        self.inner.notice(
+            id,
+            plyfold_i18n::tr!(
+                "worktree とブランチ {} を削除しました",
+                "Removed the worktree and branch {}",
+                "已清理 worktree 和分支 {}",
+                "Se eliminaron el worktree y la rama {}",
+                "Worktree e branch {} removidos",
+                "Worktree et branche {} supprimés",
+                "worktree와 branch {0}을 제거했습니다",
+                "Удалено worktree и ветка {0}",
+                wt.branch
+            ),
+        );
+        Ok(true)
+    }
+
+    /// Reset the working tree to the base commit. Refused while another session uses the same worktree, so its files are not wiped
+    pub fn discard(&self, id: &str) -> Result<(), CoreError> {
+        let rec = self.inner.store.get_session(id)?;
+        if let Some(path) = rec.worktree_path.as_deref()
+            && !sessions_sharing_worktree(&self.inner, id, path)?.is_empty()
+        {
+            return Err(CoreError::SharedWorktree);
+        }
+        let wt = self.idle_worktree(id)?;
+        plyfold_worktree::ops::discard(&wt)?;
+        self.inner.notice(
+            id,
+            plyfold_i18n::tr!(
+                "変更を破棄して、{} に戻しました",
+                "Discarded the changes and reset to {}",
+                "已放弃更改，并恢复到 {}",
+                "Se descartaron los cambios y se restableció a {}",
+                "Alterações descartadas e redefinido para {}",
+                "Modifications annulées et réinitialisation à {}",
+                "변경 사항을 취소하고 {0}으로 재설정합니다",
+                "Отброшенные изменения, сброс на значение {0}",
+                &wt.base[..wt.base.len().min(7)]
+            ),
+        );
+        Ok(())
+    }
+}
+
+/// Other sessions whose worktree is this directory. A store error is returned rather than treated as "nobody",
+/// which would otherwise delete a worktree that is still in use
+pub(crate) fn sessions_sharing_worktree(inner: &Inner, id: &str, worktree_path: &str) -> Result<Vec<String>, CoreError> {
+    Ok(inner
+        .store
+        .list_sessions()?
+        .into_iter()
+        .filter(|s| s.id != id && s.side_of.is_none() && s.worktree_path.as_deref() == Some(worktree_path))
+        .map(|s| s.id)
+        .collect())
+}
+
+pub(crate) fn worktree_of(rec: &SessionRecord) -> Option<Worktree> {
+    Some(Worktree {
+        repo: PathBuf::from(rec.repo_path.as_ref()?),
+        path: PathBuf::from(rec.worktree_path.as_ref()?),
+        branch: rec.branch.clone()?,
+        base: rec.base_ref.clone()?,
+    })
+}
+
+pub(crate) fn session_in_workspace(rec: &SessionRecord, root: &Path) -> bool {
+    if rec.chat {
+        return false;
+    }
+    let Some(dir) = rec.worktree_path.as_deref().or(rec.repo_path.as_deref()) else { return false };
+    let Ok(canonical) = Path::new(dir).canonicalize() else { return false };
+    canonical == root
+        || (canonical.starts_with(root)
+            && plyfold_worktree::repo_root(Path::new(dir)).ok().and_then(|top| top.canonicalize().ok()).is_some_and(|top| top == root))
+}

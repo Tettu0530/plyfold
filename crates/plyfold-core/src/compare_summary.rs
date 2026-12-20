@@ -1,6 +1,8 @@
 //! Gather the evidence for a comparison summary without running tools in the candidate worktrees.
 
-use super::{CoreError, Engine, REVIEW_DIFF_MAX, SessionRecord, SessionStatus, worktree_of};
+use super::review::REVIEW_DIFF_MAX;
+use super::{CoreError, Engine, SessionRecord, SessionStatus};
+use crate::git::worktree_of;
 use serde::Serialize;
 use serde_json::json;
 
