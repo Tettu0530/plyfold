@@ -36,7 +36,6 @@ import type {
   SessionInfo,
   SessionRecord,
   ShellEvent,
-  SubagentInfo,
 } from "@/lib/types";
 import {
   addNotice,
@@ -44,7 +43,6 @@ import {
   applySubagentHandbackMessage,
   applySubagentPromptMessage,
   applySubagentSpawnedToChild,
-  applySubagentWaitingEvent,
   applyUpdate,
   beginTurn,
   cancelPendingQuestions,
@@ -52,7 +50,6 @@ import {
   emptyTranscript,
   endTurn,
   fromHistoryWithSubagents,
-  INTERRUPTED,
   interruptSubagentCalls,
   isBackgroundTaskOutcome,
   promptItem,
@@ -94,9 +91,11 @@ import {
   terminalSessionOf,
   turnDiffPaneOf,
 } from "./paneIds";
+import { ensureSubagentEntry, reduceSubagentEvent, type SubagentView } from "./subagentViews";
 
-// Re-exported so components get pane ids from the same import as the store they read them with
+// Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
+export type { SubagentView } from "./subagentViews";
 
 interface BackgroundNotice {
   sessionId: string;
@@ -246,14 +245,6 @@ export function useIsGitFolder(path: string | null | undefined): boolean {
     if (path && known === undefined) void useStore.getState().checkGitFolder(path);
   }, [path, known]);
   return known !== false;
-}
-
-export interface SubagentView {
-  paneId: string;
-  parentId: string;
-  info: SubagentInfo;
-  transcript: Transcript;
-  permissions: PendingPermission[];
 }
 
 export interface FilePage {
@@ -410,144 +401,6 @@ async function deliverSteer(id: string, batch: Queued[], text: string, attachmen
   }
   if (request.sendAfterTurn) useStore.getState().sendQueued(id);
   else if (delivered) scheduleSteering(id);
-}
-
-function defaultSubagentInfo(id: string): SubagentInfo {
-  return {
-    id,
-    title: null,
-    description: null,
-    can_cancel: false,
-    state: "running",
-    stop_reason: null,
-    cwd: null,
-    model: null,
-    mode: null,
-    handed_back: false,
-  };
-}
-
-function ensureSubagentEntry(
-  subagents: Record<string, SubagentView>,
-  subagentsByParent: Record<string, string[]>,
-  parentId: string,
-  rawSubagentId: string,
-): { subagents: Record<string, SubagentView>; subagentsByParent: Record<string, string[]>; paneId: string; entry: SubagentView } {
-  const subagentId = canonicalSubagentId(rawSubagentId);
-  const paneId = subagentPaneOf(parentId, subagentId);
-  const existing = subagents[paneId];
-  if (existing) return { subagents, subagentsByParent, paneId, entry: existing };
-  const entry: SubagentView = {
-    paneId,
-    parentId,
-    info: defaultSubagentInfo(subagentId),
-    transcript: emptyTranscript(),
-    permissions: [],
-  };
-  const prevIds = subagentsByParent[parentId] ?? [];
-  const nextByParent = prevIds.includes(paneId) ? subagentsByParent : { ...subagentsByParent, [parentId]: [...prevIds, paneId] };
-  return {
-    subagents: { ...subagents, [paneId]: entry },
-    subagentsByParent: nextByParent,
-    paneId,
-    entry,
-  };
-}
-
-function reduceSubagentEvent(
-  baseSubagents: Record<string, SubagentView>,
-  baseByParent: Record<string, string[]>,
-  e: EngineEvent,
-): { subagents: Record<string, SubagentView>; subagentsByParent: Record<string, string[]> } {
-  let subagents = baseSubagents;
-  let subagentsByParent = baseByParent;
-  switch (e.type) {
-    case "subagent_updated": {
-      const canonicalId = canonicalSubagentId(e.subagent.id);
-      const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, canonicalId);
-      const prevState = ensured.entry.info.state;
-      const nextInfo: SubagentInfo = { ...e.subagent, id: canonicalId };
-      const transcript =
-        prevState !== "waiting" && nextInfo.state === "waiting" ? applySubagentWaitingEvent(ensured.entry.transcript, Date.now()) : ensured.entry.transcript;
-      subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, info: nextInfo, transcript } };
-      subagentsByParent = ensured.subagentsByParent;
-      return { subagents, subagentsByParent };
-    }
-    case "permission_requested": {
-      if (!e.subagent_id) return { subagents, subagentsByParent };
-      const canonicalId = canonicalSubagentId(e.subagent_id);
-      const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, canonicalId);
-      const perm: PendingPermission = {
-        permissionId: e.permission_id,
-        title: e.title,
-        toolCall: e.tool_call,
-        options: e.options,
-        subagentId: canonicalId,
-      };
-      subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, permissions: [...ensured.entry.permissions, perm] } };
-      subagentsByParent = ensured.subagentsByParent;
-      return { subagents, subagentsByParent };
-    }
-    case "permission_resolved": {
-      if (e.subagent_id) {
-        const paneId = subagentPaneOf(e.session_id, canonicalSubagentId(e.subagent_id));
-        const cur = subagents[paneId];
-        if (!cur) return { subagents, subagentsByParent };
-        const permissions = cur.permissions.filter((p) => p.permissionId !== e.permission_id);
-        if (permissions.length === cur.permissions.length) return { subagents, subagentsByParent };
-        return { subagents: { ...subagents, [paneId]: { ...cur, permissions } }, subagentsByParent };
-      }
-      const ids = subagentsByParent[e.session_id];
-      if (!ids?.length) return { subagents, subagentsByParent };
-      let changed = false;
-      const next = { ...subagents };
-      for (const paneId of ids) {
-        const cur = next[paneId];
-        if (!cur || !cur.permissions.length) continue;
-        const permissions = cur.permissions.filter((p) => p.permissionId !== e.permission_id);
-        if (permissions.length !== cur.permissions.length) {
-          next[paneId] = { ...cur, permissions };
-          changed = true;
-        }
-      }
-      return { subagents: changed ? next : subagents, subagentsByParent };
-    }
-    case "status": {
-      if (!isStopped(e.status)) return { subagents, subagentsByParent };
-      const ids = subagentsByParent[e.session_id];
-      if (!ids?.length) return { subagents, subagentsByParent };
-      let changed = false;
-      const next = { ...subagents };
-      for (const paneId of ids) {
-        const cur = next[paneId];
-        if (!cur) continue;
-        const needsStop = cur.info.state === "running" || cur.info.state === "waiting" || cur.info.state === "requires_action";
-        if (!needsStop && !cur.permissions.length) continue;
-        next[paneId] = {
-          ...cur,
-          permissions: [],
-          info: needsStop ? { ...cur.info, state: "idle", stop_reason: INTERRUPTED } : cur.info,
-        };
-        changed = true;
-      }
-      return { subagents: changed ? next : subagents, subagentsByParent };
-    }
-    case "turn_ended": {
-      const ids = subagentsByParent[e.session_id];
-      if (!ids?.length) return { subagents, subagentsByParent };
-      let changed = false;
-      const next = { ...subagents };
-      for (const paneId of ids) {
-        const cur = next[paneId];
-        if (!cur || !cur.permissions.length) continue;
-        next[paneId] = { ...cur, permissions: [] };
-        changed = true;
-      }
-      return { subagents: changed ? next : subagents, subagentsByParent };
-    }
-    default:
-      return { subagents, subagentsByParent };
-  }
 }
 
 type StreamEvent = Extract<EngineEvent, { type: "update" | "subagent_update" }>;
