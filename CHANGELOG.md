@@ -8,6 +8,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.
 
+### Fixed
+
+- Deleting a session on Windows could fail with "is not a working tree" when an earlier try had removed the worktree's `.git` but not the rest of its folder. Plyfold now finishes removing such a folder itself, only ever under its own worktree folder.
+
 ## [0.26.0] - 2026-12-20
 
 ### Added
