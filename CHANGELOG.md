@@ -8,6 +8,13 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Combine changes (Compare) now works hunk by hunk. Loading a source candidate's changes shows, for each file, whether the base candidate has the same change, left the file untouched, or changed it too, with counts of each. A file with several hunks opens to show them, and each hunk can be picked on its own. While picking, Plyfold tries the picked changes on a throwaway copy of the base candidate and marks each file as applying, conflicting or not applying; the combined candidate can be created once nothing conflicts. Both candidates stay as they were.
 
+### Changed
+
+- Each message's time and each turn's numbers (end time, tok/s, tokens, cost, time taken, changed files) are always shown, instead of on hover. The setting that chose between the two is gone.
+
+### Fixed
+
+- A Superweave workflow in the side panel scrolls again when its records, log or result are longer than the panel. The card used to shrink to the panel's height and cut them off.
 ## [0.25.1] - 2026-12-20
 
 ### Fixed

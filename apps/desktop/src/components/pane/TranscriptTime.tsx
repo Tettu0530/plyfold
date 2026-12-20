@@ -2,8 +2,6 @@
 // time for every message on each render.
 
 import { currentLang } from "@/i18n";
-import { cn } from "@/lib/utils";
-import { useStore } from "@/state/store";
 
 /** Local calendar day of a time, as a number that changes at midnight */
 export const dayOf = (ms: number) => {
@@ -64,18 +62,10 @@ export function TimeDivider({ at }: { at: number }) {
 export const hhmm = (ms: number) => dateFormatters(currentLang()).hhmm.format(ms);
 export const fullTime = (ms: number) => dateFormatters(currentLang()).fullTime.format(ms);
 
-/** When a message was sent: beside its bubble, on hover (or always with the turn stats setting) */
+/** When a message was sent: beside its bubble */
 export function SentAt({ at }: { at: number }) {
-  const always = useStore((s) => s.settings.turn_stats_always === true);
   return (
-    <time
-      dateTime={new Date(at).toISOString()}
-      title={fullTime(at)}
-      className={cn(
-        "shrink-0 pb-1.5 font-mono text-xs text-muted-foreground tabular",
-        !always && "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none",
-      )}
-    >
+    <time dateTime={new Date(at).toISOString()} title={fullTime(at)} className="shrink-0 pb-1.5 font-mono text-xs text-muted-foreground tabular">
       {hhmm(at)}
     </time>
   );
