@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.
+
 ## [0.26.0] - 2026-12-20
 
 ### Added
