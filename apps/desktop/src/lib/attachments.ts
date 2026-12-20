@@ -1,5 +1,7 @@
 // Prompt attachments (images, files): the wire format (same as the engine's Attachment) and the preview shown in the UI
 
+import { baseName, isImagePath } from "./paths";
+
 /** Shape sent to the engine (Attachment in crates/plyfold-core/src/attach.rs) */
 export type AttachmentWire = { kind: "image"; data: string; mime: string; name: string | null } | { kind: "file"; path: string };
 
@@ -35,8 +37,6 @@ export interface Attached {
 }
 
 let seq = 0;
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
-const baseName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 
 /** Read a pasted image (a file from the clipboard) */
 export function readImage(file: File): Promise<Attached> {
@@ -55,7 +55,7 @@ export function readImage(file: File): Promise<Attached> {
 
 /** A dropped file. Image files show only their name, since previews can't be loaded from Tauri assets */
 export function fromPath(path: string): Attached {
-  return { key: `a${++seq}`, wire: { kind: "file", path }, preview: { kind: IMAGE_EXT.test(path) ? "image" : "file", name: baseName(path), path } };
+  return { key: `a${++seq}`, wire: { kind: "file", path }, preview: { kind: isImagePath(path) ? "image" : "file", name: baseName(path), path } };
 }
 
 /** Rebuild previews from sent session/prompt blocks (when rebuilding a conversation from the log) */
@@ -73,7 +73,7 @@ export function previewsOfPrompt(blocks: unknown[], event?: number): AttachmentP
           : { kind: "image", name, src: `data:${o.mimeType ?? "image/png"};base64,${o.data}` },
       );
     } else if (o?.type === "resource_link" && typeof o.name === "string") {
-      out.push({ kind: IMAGE_EXT.test(o.name) ? "image" : "file", name: o.name, ...(path ? { path } : {}) });
+      out.push({ kind: isImagePath(o.name) ? "image" : "file", name: o.name, ...(path ? { path } : {}) });
     }
   }
   return out;
