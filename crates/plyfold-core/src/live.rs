@@ -1,0 +1,126 @@
+//! A running agent: its connection and what Plyfold keeps about it while it runs, and the policy for its kind of
+//! session
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use plyfold_acp::AcpClient;
+use plyfold_store::SessionRecord;
+
+use crate::info::TurnClock;
+use crate::permissions::{Announced, Pending};
+use crate::subagents::SubagentEntry;
+use crate::{Attachment, EngineEvent, Inner, SessionInfo, elicitation};
+
+pub(crate) struct Live {
+    pub(crate) client: AcpClient,
+    pub(crate) antigravity: bool,
+    pub(crate) acp_sid: Mutex<String>,
+    /// canonical child ACP session_id → latest subagent state & routing metadata (O(1) routing)
+    pub(crate) subagents: Mutex<HashMap<String, SubagentEntry>>,
+    /// permission_id → the request waiting for an answer
+    pub(crate) permissions: Mutex<HashMap<String, Pending>>,
+    pub(crate) forms: Mutex<HashMap<String, elicitation::PendingForm>>,
+    pub(crate) last_activity: Mutex<Instant>,
+    pub(crate) watchdog_changed: tokio::sync::Notify,
+    pub(crate) in_turn: AtomicBool,
+    /// Where the current turn's prompt is: 0 not sent yet (the folder is being read), 1 sent, 2 cancelled before it
+    /// was sent. A cancel that comes before the prompt is sent ends the turn instead of reaching an idle agent
+    pub(crate) prompt_stage: Mutex<u8>,
+    /// Accepted follow-ups and the acknowledgement currently being awaited for this turn.
+    pub(crate) turn_followups: tokio::sync::Mutex<Vec<(String, Vec<Attachment>)>>,
+    pub(crate) stalled: AtomicBool,
+    pub(crate) closing: AtomicBool,
+    /// Number of AgentMessages the pump has finished processing (compared against a barrier)
+    pub(crate) processed: AtomicU64,
+    pub(crate) progress: tokio::sync::Notify,
+    pub(crate) info: Mutex<SessionInfo>,
+    pub(crate) clock: Mutex<Option<TurnClock>>,
+    pub(crate) last_live_emit: Mutex<Instant>,
+    /// True while session/load is resending the conversation history. Those updates are recorded and still update
+    /// SessionInfo, but are not sent to the UI: it already has the conversation from the event log, and showing the
+    /// resend would duplicate it and push the message being sent above the earlier output
+    pub(crate) replaying: AtomicBool,
+    /// False while launch() is opening the session and restoring saved model/effort. While false, pump still applies
+    /// updates to live.info, but defers emitting EngineEvent::Info and writing back to SQLite so agent startup
+    /// defaults (e.g. Claude Code resetting to Opus on session/load) never clobber saved choices or infoCache
+    pub(crate) ready: AtomicBool,
+    /// Saved (model, effort) still waiting to be applied if the agent did not provide configOptions during launch
+    pub(crate) pending_restore: Mutex<(Option<String>, Option<String>)>,
+    /// The start of this turn's answer, to tell a rate or usage limit reported as a message (see hit_limit)
+    pub(crate) turn_text: Mutex<String>,
+    /// A turn the agent started on its own (Claude Code, woken by a background task or an event), by the async task
+    /// that stands for it. While it runs the session works like in a prompted turn
+    pub(crate) autonomous_turn: Mutex<Option<String>>,
+    /// Background tasks of the main agent (async tasks other than turns) that have not ended. Stopping the agent
+    /// would end them, so the session is not suspended while any run
+    pub(crate) tasks: Mutex<HashSet<String>>,
+    /// The kind and tool name each tool call was announced with, by toolCallId. Some agents (Claude Code) leave
+    /// both out of the permission request that follows, and the approval policies need them
+    pub(crate) tool_calls: Mutex<HashMap<String, Announced>>,
+    /// Permission policy for this session kind
+    pub(crate) policy: Policy,
+    /// The mailbox token handed to this agent; released when the agent stops
+    pub(crate) mailbox_token: Mutex<Option<String>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Policy {
+    /// Normal repository coding session
+    Coding,
+    /// Everyday conversation (chat folder + artifacts auto-allowed in Auto mode; commands/external ask)
+    Chat,
+    /// Interactive side chat (workspace reads and artifacts auto-allowed in Auto mode;
+    /// other commands ask; workspace edits declined to avoid racing with the main session)
+    SideChat,
+    /// Background automatic reviewer (non-interactive; declines all permission requests)
+    DeclineAll,
+}
+
+impl Policy {
+    pub(crate) fn of(rec: &SessionRecord) -> Self {
+        if rec.review {
+            Policy::DeclineAll
+        } else if rec.side_of.is_some() {
+            Policy::SideChat
+        } else if rec.chat {
+            Policy::Chat
+        } else {
+            Policy::Coding
+        }
+    }
+
+    pub(crate) fn locks_mode(self) -> bool {
+        !matches!(self, Policy::Coding)
+    }
+}
+
+impl Live {
+    /// Wait until the pump has processed every AgentMessage up to the barrier (with a safety timeout)
+    pub(crate) async fn wait_processed(&self, barrier: u64) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let notified = self.progress.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.processed.load(Ordering::SeqCst) >= barrier || Instant::now() >= deadline {
+                return;
+            }
+            let _ = tokio::time::timeout(Duration::from_millis(200), notified).await;
+        }
+    }
+
+    pub(crate) fn touch(&self) {
+        *self.last_activity.lock().unwrap() = Instant::now();
+    }
+    pub(crate) fn sid(&self) -> String {
+        self.acp_sid.lock().unwrap().clone()
+    }
+}
+
+pub(crate) fn emit_info(inner: &Inner, id: &str, live: &Live) {
+    let info = live.info.lock().unwrap().clone();
+    inner.emit(EngineEvent::Info { session_id: id.into(), info: Box::new(info) });
+}

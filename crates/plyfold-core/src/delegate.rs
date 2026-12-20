@@ -125,11 +125,8 @@ impl Engine {
         if req.prompt.trim().is_empty() || req.prompt.len() > MAX_PROMPT {
             return Err(refused("The prompt is empty or too long."));
         }
-        {
-            let config = self.inner.config.read().unwrap();
-            if !config.profiles.contains_key(&req.profile) && !config.agents.contains_key(&req.profile) {
-                return Err(refused(&format!("There is no profile named {}. Call list_profiles for the names.", req.profile)));
-            }
+        if !self.inner.profile_exists(&req.profile) {
+            return Err(refused(&format!("There is no profile named {}. Call list_profiles for the names.", req.profile)));
         }
         let active = store
             .list_sessions()?

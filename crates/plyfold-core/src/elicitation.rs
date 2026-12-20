@@ -8,7 +8,8 @@ use plyfold_acp::schema::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{CoreError, Engine, EngineEvent, Inner, Live, SessionStatus};
+use crate::live::Live;
+use crate::{CoreError, Engine, EngineEvent, Inner, SessionStatus};
 
 pub(super) struct PendingForm {
     request_id: Value,
