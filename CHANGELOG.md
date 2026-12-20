@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- A Superweave session allowed to edit files could have its edits declined as "beyond its access". Claude Code names the file of an edit only in the tool's input at times, and Plyfold read only the separate location list, so an edit inside the worktree looked like one outside it. Edits are now judged by the file they name either way, in Superweave, conversations and side chats.
+
 ## [0.25.0] - 2026-12-20
 
 ### Added
