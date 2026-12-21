@@ -92,7 +92,7 @@ it("marks selected notifications as read without clearing newer or unrelated not
     markNotificationsRead([
       { kind: "turn", sessionId: "s1", at: 19 },
       { kind: "background", sessionId: "s1", taskId: "a", at: 22 },
-      { kind: "attention", sessionId: "s1", status: "stalled", at: 29 },
+      { kind: "attention", sessionId: "s1", status: "error", at: 29 },
     ]);
     expect(useStore.getState().unread.s1.at).toBe(20);
     expect(useStore.getState().backgroundNotices.map((notice) => notice.taskId)).toEqual(["b"]);
@@ -109,6 +109,24 @@ it("marks selected notifications as read without clearing newer or unrelated not
     expect(useStore.getState().sessions.s1.record.status).toBe("stalled");
   } finally {
     useStore.setState({ sessions, unread, backgroundNotices, readAttention });
+  }
+});
+
+it("keeps a read attention notice read until its session leaves that status", () => {
+  const original = useStore.getState();
+  const failed = { ...record, status: "error" as const, updated_at: 30 };
+  useStore.setState({ ready: true, sessions: reduceEvent({}, { type: "session_created", session: failed }), records: { s1: failed }, readAttention: {} });
+  try {
+    useStore.getState().markNotificationsRead([{ kind: "attention", sessionId: "s1", status: "error", at: 30 }]);
+    expect(useStore.getState().readAttention.s1?.status).toBe("error");
+    // A rename moves updated_at but not the status: still read
+    useStore.setState({ records: { s1: { ...failed, title: "renamed", updated_at: 40 } } });
+    expect(useStore.getState().readAttention.s1?.status).toBe("error");
+    // Back to idle, the mark goes, so a later error is a new notice
+    useStore.setState({ records: { s1: { ...failed, status: "idle", updated_at: 50 } } });
+    expect(useStore.getState().readAttention.s1).toBeUndefined();
+  } finally {
+    useStore.setState(original);
   }
 });
 

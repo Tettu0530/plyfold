@@ -11,6 +11,8 @@ import { agentName, profileTitle, ProviderLogo } from "../icons";
 import { CommandLayer, ControlRow } from "./Composer";
 import { Transcript } from "./Transcript";
 import { InitGitButton } from "./InitGit";
+import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
+
 import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, removeMention, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
@@ -124,9 +126,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const waiting = useStore((s) => s.tasks.length);
   // Shown for a moment after a prompt went into the queue
   const [queued, setQueued] = useState(false);
-  const [text, setText] = useState(draft?.retryInput?.text ?? "");
+  // A prompt that failed to start comes back first; else what was typed here before the pane was hidden
+  const [saved] = useState(() => draft?.retryInput ?? readComposerDraft(id));
+  const [text, setText] = useState(saved?.text ?? "");
   // The session a first message is addressed to ("@name" at the start of the text); the rest of the text is what is sent
-  const [recipients, setRecipients] = useState<SessionRecipient[]>(draft?.retryInput?.recipients ?? []);
+  const [recipients, setRecipients] = useState<SessionRecipient[]>(saved?.recipients ?? []);
   const range = recipients.length ? recipientMentions(text, recipients) : null;
   const updateText = (value: string) => {
     setText(value);
@@ -139,13 +143,14 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   // A chip added with @ and its "@path" in the text are kept together: removing either removes the other
   const att = useAttachments({
     scope: id,
-    initialItems: draft?.retryInput?.attachments,
+    initialItems: saved?.attachments,
     onMentionRemoved: (path) =>
       setText((cur) => {
         const lead = recipients.length ? (recipientMentions(cur, recipients)?.leadEnd ?? 0) : 0;
         return cur.slice(0, lead) + removeMention(cur.slice(lead), path);
       }),
   });
+  useEffect(() => saveComposerDraft(id, { text, recipients, attachments: att.items }), [id, text, recipients, att.items]);
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const textRef = useAutoGrow(text);
   // Narrows the profile list (name, agent and sign-in kind)

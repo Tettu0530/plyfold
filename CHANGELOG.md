@@ -4,19 +4,23 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- A notice that a session stopped with an error, stalled or waits for you leaves the notification list once you mark it read, and stays read after a restart or a rename. It comes back only if the session leaves that state and returns to it.
+- What you type in a session's input or a new session's draft, with its recipients and attachments, is kept when you switch tabs, close the pane or restart Plyfold. A new session's draft is kept until you start it or close its tab, but not across a restart.
+- A turn's changed-files button shows on hover, like the copy and other buttons beside it. The time and the numbers stay in view.
+- A queued prompt takes one line too: the start of its text and any attachments, with send-now, edit and remove as icon buttons. Open the line to read the whole prompt; double-click it, or press edit, to change it.
+- A message waiting for this session to finish takes one line: its sender and the start of the text, with send-now and drop as icon buttons. Open the line to read the whole message.
+
 ### Fixed
 
 - A message from another session failed with "in the middle of a turn" when the recipient's turn ran longer than five minutes. It now waits until that turn ends, shown in the recipient's pane, where you can send it now or drop it.
 - A session could refuse every prompt as "in the middle of a turn" for hours. On reopening a session, Claude Code can start a turn of its own (to deliver an old background-task notice) and never end it, and Plyfold waited for that turn. A prompt from you now goes in anyway: the hanging turn is ended as stopped, and Claude Code queues the prompt if it is still working.
-
-### Changed
-
-- A queued prompt takes one line too: the start of its text and any attachments, with send-now, edit and remove as icon buttons. Open the line to read the whole prompt; double-click it, or press edit, to change it.
-- A message waiting for this session to finish takes one line: its sender and the start of the text, with send-now and drop as icon buttons. Open the line to read the whole message.
 - Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.
 
 ### Fixed
 
+- A session could refuse every prompt as "in the middle of a turn" for hours. On reopening a session, Claude Code can start a turn of its own (to deliver an old background-task notice) and never end it, and Plyfold waited for that turn. A prompt from you now goes in anyway: the hanging turn is ended as stopped, and Claude Code queues the prompt if it is still working.
 - Deleting a session on Windows could fail with "is not a working tree" when an earlier try had removed the worktree's `.git` but not the rest of its folder. Plyfold now finishes removing such a folder itself, only ever under its own worktree folder.
 
 ## [0.26.0] - 2026-12-20

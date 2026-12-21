@@ -159,7 +159,8 @@ function TurnStatsRow({
       onClick={() => openChanges(changes)}
       title={t("transcript.openTurnChanges")}
       aria-label={t("transcript.openTurnChanges")}
-      className={cn("flex h-6 items-center gap-1.5 rounded-md px-1.5 hover:bg-accent hover:text-foreground")}
+      // An action like the buttons beside it: shown on hover or focus, as they are
+      className="flex h-6 items-center gap-1.5 rounded-md px-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 motion-reduce:transition-none"
     >
       <FileDiff className="size-3.5" aria-hidden />
       <span>{changes.files}</span>
