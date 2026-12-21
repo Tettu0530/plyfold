@@ -138,7 +138,9 @@ struct Inner {
     /// A delegated session's last answer, by session, with the log position it was read at (see delegate::full_answer)
     answers: Mutex<HashMap<String, delegate::CachedAnswer>>,
     /// Sessions a running workflow started: what they may do, and the workflow. Plyfold answers their tool requests
-    workflow_access: Mutex<HashMap<String, (plyfold_store::Access, String)>>,
+    /// Sessions Plyfold answers for by access instead of asking the person: a workflow's sessions (with the workflow's
+    /// id) and delegated sessions (None). Their mode stays the one that asks, so the answers apply
+    workflow_access: Mutex<HashMap<String, (plyfold_store::Access, Option<String>)>>,
     /// Sessions whose running turn a plugin hook started: its end runs no turn_end hooks
     hook_prompts: Mutex<HashSet<String>>,
     /// Plugins found for a set of repositories, and when: sessions read them at every turn end
@@ -365,7 +367,10 @@ impl Engine {
 
     /// Current session info (None if the agent is not running)
     pub fn session_info(&self, id: &str) -> Option<SessionInfo> {
-        self.inner.live(id).ok().map(|l| l.info.lock().unwrap().clone())
+        let live = self.inner.live(id).ok()?;
+        let mut info = live.info.lock().unwrap().clone();
+        info.mode_locked = live.policy.locks_mode() || self.inner.workflow_access.lock().unwrap().contains_key(id);
+        Some(info)
     }
 
     /// Change the no-response timeout, including for turns already in progress.

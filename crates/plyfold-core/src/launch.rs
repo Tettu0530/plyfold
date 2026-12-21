@@ -18,6 +18,9 @@ use crate::options::{restore_saved_config, side_session_meta};
 use crate::pump::{pump, watchdog};
 use crate::{CoreError, Engine, Inner, SessionInfo};
 
+/// The skill file Antigravity writes into its working folder on start (`git` sees it as a new file)
+const ANTIGRAVITY_SKILL: &str = "/skills/system/run-workflow/";
+
 /// How the agent session is opened
 pub(crate) enum Resume {
     New,
@@ -190,6 +193,11 @@ impl Engine {
             });
             // Start receiving first so the history resent by session/load is captured
             tokio::spawn(pump(inner.clone(), id.to_string(), live.clone(), rx));
+            // Antigravity writes its own skill into the working folder when it starts: keep it out of the diff
+            if live.antigravity {
+                let dir = cwd.to_path_buf();
+                let _ = tokio::task::spawn_blocking(move || plyfold_worktree::exclude(&dir, ANTIGRAVITY_SKILL)).await;
+            }
 
             let artifact = inner.artifact_mcp.read().unwrap().clone().filter(|_| live.policy != Policy::DeclineAll);
             if let Some(server) = &artifact {

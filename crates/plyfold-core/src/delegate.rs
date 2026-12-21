@@ -42,6 +42,9 @@ pub struct DelegateRequest {
     pub effort: Option<String>,
     #[serde(default)]
     pub wait_seconds: Option<u64>,
+    /// What the session may do without asking anyone; Plyfold answers its requests by it (default: commands)
+    #[serde(default)]
+    pub access: plyfold_store::Access,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -142,14 +145,25 @@ impl Engine {
 
         let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
         let worktree = plyfold_worktree::head(std::path::Path::new(&repo)).is_some();
+        // Without a worktree it would work in the repository itself: then it only reads
+        let access = if worktree { req.access } else { plyfold_store::Access::Read };
+        let access_map = &self.inner.workflow_access;
         let child = self
             .start_session_with_created(StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree }, |rec| {
                 // Before the workspace event, so the window learns the parent with the rest of the record
                 let _ = store.set_delegate_of(&rec.id, parent);
+                // Before its agent can ask anything, so no request reaches the person
+                access_map.lock().unwrap().insert(rec.id.clone(), (access, None));
             })
             .await?;
 
         let mut notes = Vec::new();
+        // A mode that asks before acting, so Plyfold's answers by access apply (a mode that never asks would skip them)
+        if let Some(mode) = self.session_info(&child.id).as_ref().and_then(crate::options::workflow_mode)
+            && let Err(e) = self.set_category(&child.id, Category::Mode, &mode).await
+        {
+            notes.push(format!("mode {mode}: {e}"));
+        }
         for (category, value) in [(Category::Model, &req.model), (Category::ThoughtLevel, &req.effort)] {
             if let Some(value) = value
                 && let Err(e) = self.set_by_category(&child.id, category, value).await

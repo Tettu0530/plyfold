@@ -10,6 +10,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Superweave and delegated sessions work on their own by default: their access starts at running commands (still only inside their worktree; you can lower it when allowing a Superweave, and `delegate` takes an `access` too). Plyfold answers their requests by that access instead of asking you, and keeps their mode on one that asks Plyfold first, so switching them to a mode such as Antigravity's YOLO can no longer bypass it.
+- Antigravity's own skill file (`skills/system/run-workflow/`), which it writes into the working folder when it starts, no longer shows in the diff: Plyfold adds it to the repository's `.git/info/exclude`.
 - A message from another session joins the recipient's running turn at its next break, as your own follow-up does, when the agent takes input during a turn (Claude Code). Other agents still get it when the turn ends.
 
 ## [0.26.1] - 2026-12-21

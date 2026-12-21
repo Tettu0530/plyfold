@@ -550,7 +550,7 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                     "inputSchema":{"type":"object","properties":{}}
                 },{
                     "name":"delegate",
-                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation.",
+                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. It never asks the person for permission: Plyfold answers by access and declines the rest. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation.",
                     "inputSchema":{
                         "type":"object",
                         "properties":{
@@ -559,7 +559,8 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                             "title":{"type":"string","description":"A short title for the session"},
                             "model":{"type":"string","description":"Optional: a model the profile offers"},
                             "effort":{"type":"string","description":"Optional: a reasoning effort the profile offers"},
-                            "wait_seconds":{"type":"integer","minimum":0,"maximum":55}
+                            "wait_seconds":{"type":"integer","minimum":0,"maximum":55},
+                            "access":{"type":"string","enum":["read","edit","commands"],"description":"What the session may do without asking anyone: read (read and search only), edit (also edit files in its worktree) or commands (also run commands; default). Plyfold answers its requests by this and declines the rest"}
                         },
                         "required":["profile","prompt"]
                     }
@@ -586,7 +587,7 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                             "inputs":{"description":"Optional JSON value the script reads as `inputs`"},
                             "profile":{"type":"string","description":"Optional: the profile plyfold.agent uses when a call names none (default: this session's)"},
                             "concurrency":{"type":"integer","minimum":1,"maximum":8,"description":"Sessions working at once (default 4)"},
-                            "access":{"type":"string","enum":["read","edit","commands"],"description":"What its sessions may do without asking: read (read and search only), edit (also edit files in their worktree; default) or commands (also run commands). The person can change it when they allow the workflow"},
+                            "access":{"type":"string","enum":["read","edit","commands"],"description":"What its sessions may do without asking: read (read and search only), edit (also edit files in their worktree) or commands (also run commands; default). The person can change it when they allow the workflow"},
                             "profiles":{"type":"array","items":{"type":"string"},"description":"Optional: the only profiles plyfold.agent may use"},
                             "max_sessions":{"type":"integer","minimum":1,"maximum":50,"description":"Sessions it may start in all (default 50)"},
                             "budget_tokens":{"type":"integer","minimum":1,"description":"Optional: tokens its sessions may use in all; past it the workflow stops"},

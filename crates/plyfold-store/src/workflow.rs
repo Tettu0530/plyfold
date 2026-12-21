@@ -111,8 +111,9 @@ pub struct WorkflowOption {
 #[serde(rename_all = "snake_case")]
 pub enum Access {
     Read,
-    #[default]
     Edit,
+    /// Sessions a workflow or delegate starts work on their own: Plyfold answers everything inside their worktree
+    #[default]
     Commands,
 }
 

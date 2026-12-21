@@ -124,6 +124,7 @@ impl Live {
 }
 
 pub(crate) fn emit_info(inner: &Inner, id: &str, live: &Live) {
-    let info = live.info.lock().unwrap().clone();
+    let mut info = live.info.lock().unwrap().clone();
+    info.mode_locked = live.policy.locks_mode() || inner.workflow_access.lock().unwrap().contains_key(id);
     inner.emit(EngineEvent::Info { session_id: id.into(), info: Box::new(info) });
 }

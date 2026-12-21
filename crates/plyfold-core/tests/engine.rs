@@ -1739,6 +1739,38 @@ async fn delegate_starts_another_profile_in_its_own_worktree_and_returns_its_ans
 }
 
 #[tokio::test]
+async fn a_delegated_session_is_answered_by_its_access_and_keeps_its_mode() {
+    use plyfold_core::delegate::DelegateStatus;
+    let root = tmp("delegate-access");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+
+    // By default it may run commands: Plyfold allows the request, and nothing waits for the person
+    let run = eng.delegate(&parent.id, delegate_request("mock", "permission run-test", Some(30))).await.unwrap();
+    assert_eq!(run.status, DelegateStatus::Done);
+    assert!(run.answer.as_deref().unwrap_or_default().contains("ran cargo test"), "{:?}", run.answer);
+    // Its mode stays the one that asks, so the answers keep applying
+    assert!(eng.session_info(&run.session).unwrap().mode_locked);
+    assert!(eng.set_by_category(&run.session, plyfold_core::Category::Mode, "default").await.is_err());
+
+    // Given only editing, a command is declined
+    let mut req = delegate_request("mock", "permission run-test", Some(30));
+    req.access = plyfold_store::Access::Edit;
+    let edit = eng.delegate(&parent.id, req).await.unwrap();
+    assert_eq!(edit.status, DelegateStatus::Done);
+    assert!(edit.answer.as_deref().unwrap_or_default().contains("permission rejected"), "{:?}", edit.answer);
+
+    // An everyday session's mode is still the person's
+    assert!(!eng.session_info(&parent.id).unwrap().mode_locked);
+    for id in [&run.session, &edit.session, &parent.id] {
+        eng.close_session(id).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn delegate_hands_a_late_answer_back_as_a_message() {
     use plyfold_core::delegate::DelegateStatus;
     let root = tmp("delegate-late");

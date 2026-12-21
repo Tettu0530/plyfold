@@ -422,7 +422,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         return;
     }
 
-    // A workflow's session never asks the person: Plyfold answers by the access the workflow was allowed
+    // A workflow's or delegated session never asks the person: Plyfold answers by the access it was given
     let workflow_child = inner.workflow_access.lock().unwrap().get(id).cloned();
     if let Some((access, workflow_id)) = workflow_child {
         let roots: Vec<PathBuf> =
@@ -434,6 +434,23 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             return;
         }
         let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
+        let level = access.as_str();
+        let Some(workflow_id) = workflow_id else {
+            inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "委任したセッションの権限（{level}）を超えるため、断りました: {title}",
+                    "Declined, because it goes beyond the delegated session's access ({level}): {title}",
+                    "超出委派会话的权限（{level}），已拒绝：{title}",
+                    "Rechazado, porque supera el acceso de la sesión delegada ({level}): {title}",
+                    "Recusado, porque excede o acesso da sessão delegada ({level}): {title}",
+                    "Refusé, car cela dépasse l'accès de la session déléguée ({level}) : {title}",
+                    "위임한 세션의 권한({level})을 넘어서 거부했습니다: {title}",
+                    "Отклонено: выходит за пределы доступа делегированного сеанса ({level}): {title}"
+                ),
+            );
+            return;
+        };
         let level = access.as_str();
         inner.notice(
             id,

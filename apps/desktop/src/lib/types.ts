@@ -101,6 +101,8 @@ export interface SessionInfo {
   total: TokenUsage;
   live: LiveTurn | null;
   supports_steering?: boolean;
+  /** The mode stays as Plyfold set it (a side chat, reviewer, Superweave or delegated session) */
+  mode_locked?: boolean;
   /** Slash commands the agent offers (missing in info remembered by older versions) */
   commands?: SlashCommand[];
 }
