@@ -13,6 +13,7 @@ import type {
   CombineOutcome,
   CombinePick,
   CheckReport,
+  ContextBreakdown,
   CheckResult,
   DailyLimit,
   ComparisonRecord,
@@ -107,6 +108,8 @@ export const api = {
   candidateEvidence: (id: string) => invoke<CandidateEvidence>("candidate_evidence", { id }),
   comparisonRevision: (id: string) => invoke<string>("comparison_revision", { id }),
   saveCandidateChecks: (id: string, checks: CandidateChecks) => invoke<void>("save_candidate_checks", { id, checks }),
+  hasContextBreakdown: (session: string) => invoke<boolean>("has_context_breakdown", { session }),
+  contextBreakdown: (session: string) => invoke<ContextBreakdown | null>("context_breakdown", { session }),
   checkReport: (session: string, command: string, exitCode: number | null, output: string) =>
     invoke<CheckReport | null>("check_report", { session, command, exitCode, output }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),

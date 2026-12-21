@@ -16,6 +16,8 @@ pub(crate) type FoundPlugins = (std::time::Instant, Arc<Vec<plugins::PluginInfo>
 /// How long plugins found stay current, and how many sets of repositories are kept
 const PLUGIN_CACHE_FOR: Duration = Duration::from_secs(3);
 const PLUGIN_CACHE_KEYS: usize = 64;
+/// How long a turn Plyfold runs for itself may take
+const QUIET_TURN_WAIT: Duration = Duration::from_secs(30);
 
 impl Engine {
     pub(crate) fn plugin_approvals_path(&self) -> PathBuf {
@@ -68,6 +70,61 @@ impl Engine {
         let input = serde_json::json!({ "command": command, "exit_code": exit_code, "output": output, "files": files });
         let out = plugins::run_transform(&dir, &spec.transform, input).await.map_err(CoreError::Plugin)?;
         plugins::report_from_transform(&spec.name, &out).map(Some).map_err(CoreError::Plugin)
+    }
+
+    /// The plugin that reads this session's agent's context breakdown, if one is loaded
+    async fn context_reader(&self, session: &str) -> Result<Option<(PathBuf, plugins::ContextSpec)>, CoreError> {
+        let record = self.inner.store.get_session(session)?;
+        let agent = self.inner.agent_of(&record.profile);
+        let repos: Vec<String> = record.repo_path.iter().cloned().collect();
+        let engine = self.clone();
+        tokio::task::spawn_blocking(move || plugins::context_for(&engine.cached_plugins(&repos), &agent)).await.map_err(|e| CoreError::Plugin(e.to_string()))
+    }
+
+    /// Whether a plugin can read this session's context breakdown
+    pub async fn has_context_breakdown(&self, session: &str) -> Result<bool, CoreError> {
+        Ok(self.context_reader(session).await?.is_some())
+    }
+
+    /// What fills the session's context window. The plugin's command goes to the agent in a turn kept out of the
+    /// transcript and the usage numbers, and its transform reads the answer. None when no plugin reads this agent
+    pub async fn context_breakdown(&self, session: &str) -> Result<Option<plugins::ContextBreakdown>, CoreError> {
+        let Some((dir, spec)) = self.context_reader(session).await? else { return Ok(None) };
+        let answer = self.ask_quietly(session, spec.command.trim()).await?;
+        let input = serde_json::json!({ "command": spec.command.trim(), "output": answer });
+        let out = plugins::run_transform(&dir, &spec.transform, input).await.map_err(CoreError::Plugin)?;
+        plugins::context_from_transform(&out).map(Some).map_err(CoreError::Plugin)
+    }
+
+    /// Send `text` to the agent and return its answer, without showing the turn. Refused while a turn runs
+    async fn ask_quietly(&self, session: &str, text: &str) -> Result<String, CoreError> {
+        let blocks =
+            crate::attach::prompt_blocks(text, &[], false, &self.inner.data_dir.join("attachments")).map_err(|e| CoreError::Attachment(e.to_string()))?;
+        let starting = self.reserve_turn_start(session)?;
+        if !self.is_running(session) {
+            self.reopen_session(session).await?;
+        }
+        let live = self.inner.live(session)?;
+        if live.in_turn.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Busy(session.into()));
+        }
+        *live.quiet.lock().unwrap() = Some(String::new());
+        let result = tokio::time::timeout(QUIET_TURN_WAIT, live.client.prompt_blocks(&live.sid(), blocks)).await;
+        if let Ok(Ok(turn)) = &result {
+            live.wait_processed(turn.barrier).await;
+        }
+        let answer = live.quiet.lock().unwrap().take().unwrap_or_default();
+        live.in_turn.store(false, std::sync::atomic::Ordering::SeqCst);
+        live.watchdog_changed.notify_one();
+        drop(starting);
+        match result {
+            Ok(Ok(_)) => Ok(answer),
+            Ok(Err(e)) => Err(e.into()),
+            Err(_) => {
+                let _ = live.client.cancel(&live.sid()).await;
+                Err(CoreError::Plugin(format!("the agent did not answer {text} within {} seconds", QUIET_TURN_WAIT.as_secs())))
+            }
+        }
     }
 
     /// Trust a repository plugin with exactly this content. Any later change to its files asks again

@@ -286,6 +286,8 @@ pub fn run() {
             commands::comparisons::comparison_revision,
             commands::comparisons::save_candidate_checks,
             commands::comparisons::check_report,
+            commands::plugins::has_context_breakdown,
+            commands::plugins::context_breakdown,
             commands::comparisons::record_comparison,
             commands::comparisons::comparison_history,
             commands::comparisons::set_comparison_reason,

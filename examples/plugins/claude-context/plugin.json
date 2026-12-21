@@ -1,0 +1,14 @@
+{
+  "schema": 6,
+  "id": "claude-context",
+  "name": "Claude Code context",
+  "version": "0.1.0",
+  "description": "Read what fills a Claude Code session's context window from its /context command",
+  "context": [
+    {
+      "agents": ["claude"],
+      "command": "/context",
+      "transform": "context.js"
+    }
+  ]
+}

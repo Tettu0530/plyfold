@@ -165,7 +165,17 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
     let text: String = params["prompt"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
     st.update(&sid, text_chunk("user_message_chunk", &text));
 
-    let stop = if text == "wait for follow-up" {
+    let stop = if text == "/context" {
+        // As Claude Code answers its local /context command: a Markdown table, no tokens used
+        st.update(
+            &sid,
+            text_chunk(
+                "agent_message_chunk",
+                "## Context Usage\n\n**Tokens:** 12k / 100k (12%)\n\n### Estimated usage by category\n\n| Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 2.5k | 2.5% |\n| Messages | 9.5k | 9.5% |\n| Free space | 88k | 88% |\n",
+            ),
+        );
+        "end_turn"
+    } else if text == "wait for follow-up" {
         let (tx, rx) = oneshot::channel();
         st.steering.lock().unwrap().insert(sid.clone(), tx);
         st.update(&sid, text_chunk("agent_message_chunk", "ready for follow-up"));

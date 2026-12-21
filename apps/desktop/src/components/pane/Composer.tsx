@@ -1,13 +1,29 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ArrowUp, ChevronRight, Hand, ListOrdered, ListPlus, Mail, Minimize2, Paperclip, Pencil, Repeat, Reply, Square, Terminal, X } from "lucide-react";
+import {
+  ArrowUp,
+  ChevronRight,
+  Hand,
+  ListOrdered,
+  ListTree,
+  ListPlus,
+  Mail,
+  Minimize2,
+  Paperclip,
+  Pencil,
+  Repeat,
+  Reply,
+  Square,
+  Terminal,
+  X,
+} from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { money, tokens } from "@/lib/format";
-import type { ApprovalMode, Category, ConfigOption, PendingMail, SessionDetails, SessionRecord, SlashCommand } from "@/lib/types";
+import type { ApprovalMode, Category, ConfigOption, ContextBreakdown, PendingMail, SessionDetails, SessionRecord, SlashCommand } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { isDangerMode, ModeIcon, modeLabel } from "../icons";
+import { isDangerMode, ModeIcon, modeLabel, Spinner } from "../icons";
 import { Keys } from "../Keys";
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP, SESSION_MENTION } from "./chip";
 import type { Attached } from "@/lib/attachments";
@@ -22,7 +38,7 @@ import { useStore, type Queued } from "@/state/store";
 import { api, inTauri } from "@/lib/api";
 import { mergeCommands, pluginCommandAt, usePluginCommands } from "@/state/plugins";
 import { mailboxPrompt, recipientMentions, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
-import { useT } from "@/i18n";
+import { useT, type MessageKey } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
 
 function option(info: SessionDetails | null, c: Category): ConfigOption | undefined {
@@ -39,8 +55,102 @@ function modeChoices(info: SessionDetails | null): string[] {
   return info?.modes.map((m) => m.value) ?? [];
 }
 
+/** Names of the rows a context plugin marks with a known id */
+const CONTEXT_ROW_LABELS: Record<string, MessageKey> = {
+  system_prompt: "composer.ctxSystemPrompt",
+  system_tools: "composer.ctxSystemTools",
+  mcp_tools: "composer.ctxMcpTools",
+  mcp_instructions: "composer.ctxMcpInstructions",
+  custom_agents: "composer.ctxCustomAgents",
+  memory_files: "composer.ctxMemoryFiles",
+  skills: "composer.ctxSkills",
+  messages: "composer.ctxMessages",
+  free_space: "composer.ctxFreeSpace",
+  autocompact_buffer: "composer.ctxAutocompactBuffer",
+  compact_buffer: "composer.ctxCompactBuffer",
+};
+
+/**
+ * What fills the context window, read by a plugin when asked (the agent answers in a turn kept out of the transcript).
+ * Shown only when a plugin reads this session's agent
+ */
+function ContextBreakdownView({ session, size, disabled }: { session: string; size: number; disabled?: boolean }) {
+  const t = useT();
+  const [available, setAvailable] = useState(false);
+  const [state, setState] = useState<{ loading?: boolean; data?: ContextBreakdown; error?: string }>({});
+  useEffect(() => {
+    let alive = true;
+    api
+      .hasContextBreakdown(session)
+      .then((v) => alive && setAvailable(v))
+      .catch(() => alive && setAvailable(false));
+    return () => {
+      alive = false;
+    };
+  }, [session]);
+  if (!available) return null;
+  const load = () => {
+    setState({ loading: true });
+    api
+      .contextBreakdown(session)
+      .then((data) => setState(data ? { data } : {}))
+      .catch((e: unknown) => setState({ error: String(e) }));
+  };
+  const data = state.data;
+  if (!data) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <button
+          type="button"
+          disabled={disabled || state.loading}
+          onClick={load}
+          className="flex items-center justify-center gap-1.5 rounded-md border border-input px-2 py-1.5 hover:bg-accent disabled:opacity-40"
+        >
+          {state.loading ? <Spinner className="size-3.5" aria-hidden /> : <ListTree className="size-3.5" aria-hidden />}
+          {state.loading ? t("composer.contextBreakdownLoading") : t("composer.contextBreakdown")}
+        </button>
+        {state.error && <p className="text-error">{t("composer.contextBreakdownFailed", { error: state.error })}</p>}
+      </div>
+    );
+  }
+  const whole = data.size ?? size;
+  const order = { used: 0, buffer: 1, free: 2 } as const;
+  const rows = [...data.rows].sort((a, b) => order[a.kind] - order[b.kind] || (a.kind === "used" ? b.tokens - a.tokens : 0));
+  return (
+    <ul className="flex flex-col gap-1 border-t pt-2">
+      {rows.map((r, i) => {
+        const label = r.id && CONTEXT_ROW_LABELS[r.id] ? t(CONTEXT_ROW_LABELS[r.id]) : r.name;
+        const pct = whole > 0 ? Math.min(100, (r.tokens / whole) * 100) : 0;
+        return (
+          <li key={`${r.name}-${i}`} className="grid grid-cols-[1fr_3rem_auto] items-center gap-2">
+            <span className={cn("truncate", r.kind !== "used" && "text-muted-foreground")} title={label}>
+              {label}
+            </span>
+            <span className="block h-1 overflow-hidden rounded-sm bg-muted">
+              <span className={cn("block h-full", r.kind === "used" ? "bg-foreground" : "bg-muted-foreground/50")} style={{ width: `${pct}%` }} />
+            </span>
+            <span className="text-right font-mono tabular">{tokens(r.tokens)}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** Context usage. Click to show the breakdown */
-function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: SessionDetails; pct: number; onCompact?: () => void; compactDisabled?: boolean }) {
+function ContextMeter({
+  info,
+  pct,
+  session,
+  onCompact,
+  compactDisabled,
+}: {
+  info: SessionDetails;
+  pct: number;
+  session?: string;
+  onCompact?: () => void;
+  compactDisabled?: boolean;
+}) {
   const t = useT();
   const total = info.total;
   const rows: [string, string][] = [
@@ -73,7 +183,7 @@ function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: Session
           {pct}%
         </button>
       </PopoverTrigger>
-      <PopoverContent inset="normal" side="top" align="end" className={cn("z-[58] flex w-60 flex-col gap-2 text-xs")}>
+      <PopoverContent inset="normal" side="top" align="end" className={cn("z-[58] flex w-64 flex-col gap-2 text-xs")}>
         <div className="flex items-baseline justify-between">
           <span className="font-medium">{t("composer.context")}</span>
           <span className="font-mono tabular">
@@ -91,6 +201,7 @@ function ContextMeter({ info, pct, onCompact, compactDisabled }: { info: Session
             </div>
           ))}
         </dl>
+        {session && <ContextBreakdownView session={session} size={info.context_size ?? 0} disabled={compactDisabled} />}
         {info.reported_model && (
           <p className="text-muted-foreground">
             {t("composer.reportedModel")} <span className="font-mono text-foreground">{info.reported_model}</span>
@@ -121,6 +232,7 @@ export const ControlRow = memo(function ControlRow({
   noPickers = false,
   noMode = false,
   showContext = true,
+  session,
   onCompact,
   compactDisabled,
   approvalMode,
@@ -138,6 +250,8 @@ export const ControlRow = memo(function ControlRow({
   noMode?: boolean;
   /** Hide context usage while composing a new session */
   showContext?: boolean;
+  /** The session, for its context breakdown */
+  session?: string;
   onCompact?: () => void;
   compactDisabled?: boolean;
   /** Auto vs Ask approval mode toggle (for everyday chats and side chats) */
@@ -207,7 +321,9 @@ export const ControlRow = memo(function ControlRow({
       )}
       {empty && !model && !effort && modes.length === 0 && <span className="px-1.5 text-muted-foreground">{empty}</span>}
       <span className="grow" />
-      {showContext && ctxPct != null && info && <ContextMeter info={info} pct={ctxPct} onCompact={onCompact} compactDisabled={compactDisabled} />}
+      {showContext && ctxPct != null && info && (
+        <ContextMeter info={info} pct={ctxPct} session={session} onCompact={onCompact} compactDisabled={compactDisabled} />
+      )}
     </div>
   );
 });
@@ -768,6 +884,7 @@ export const Composer = memo(function Composer({
         approvalMode={approvalMode}
         approvalHint={approvalHint}
         onApprovalMode={onApprovalMode}
+        session={scope}
         onCompact={supportsCompaction ? handleCompact : undefined}
         compactDisabled={disabled || busy}
       />

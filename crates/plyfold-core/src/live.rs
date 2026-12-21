@@ -51,6 +51,9 @@ pub(crate) struct Live {
     pub(crate) pending_restore: Mutex<(Option<String>, Option<String>)>,
     /// The start of this turn's answer, to tell a rate or usage limit reported as a message (see hit_limit)
     pub(crate) turn_text: Mutex<String>,
+    /// While Plyfold asks the agent something for itself (a context breakdown), the answer collects here and the turn
+    /// stays out of the transcript
+    pub(crate) quiet: Mutex<Option<String>>,
     /// A turn the agent started on its own (Claude Code, woken by a background task or an event), by the async task
     /// that stands for it. While it runs the session works like in a prompted turn
     pub(crate) autonomous_turn: Mutex<Option<String>>,

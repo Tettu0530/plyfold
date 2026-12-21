@@ -4,7 +4,8 @@ This guide walks through making a plugin, from a one-file slash command to a hoo
 with a reference of everything a plugin can declare and call. The design and its reasoning are in
 [plugins.md](plugins.md); the working examples are in [examples/plugins](../examples/plugins).
 
-Requires Plyfold 0.25 or later for everything below. Each section names the `schema` it needs.
+Requires Plyfold 0.25 or later for everything below, and 0.27 for a context breakdown (schema 6). Each section names
+the `schema` it needs.
 
 ## What a plugin is
 
@@ -19,9 +20,10 @@ A plugin is a folder with a `plugin.json` and the files it names. It can add:
 | Hooks | Run when something happens to a session: a turn ends, a merge starts, a pull request opens | 3 |
 | Integrations | Let hooks reach declared hosts on the network, with keys Plyfold keeps | 4 |
 | Sources | List items from a service (open issues) to start a session from | 5 |
+| Context | Read what fills an agent's context window, shown under the context meter | 6 |
 
 Plyfold never runs native code from a plugin. Commands and providers are declarations only. Scripts (transforms,
-reports, hooks, sources) are JavaScript run in a QuickJS sandbox with no files, timers or keys, and no network beyond
+reports, hooks, sources, context readers) are JavaScript run in a QuickJS sandbox with no files, timers or keys, and no network beyond
 the hosts the plugin declares. What a plugin may do is shown to the person before it is installed.
 
 ## Set up
@@ -281,6 +283,42 @@ async function handle(event) {
 
 A source is about no session, so `plyfold.fetch` is the only call it may make.
 
+## Step 8: a context breakdown
+
+ACP reports how much of the context window a session uses, not what fills it. A context reader fills that gap for
+one agent (schema 6): when the person presses Show breakdown under the context meter, Plyfold sends the reader's
+command to the agent in a turn kept out of the transcript and the usage numbers, and the transform reads the answer.
+
+```json
+"context": [{ "agents": ["claude"], "command": "/context", "transform": "context.js" }]
+```
+
+```js
+function transform(input) {
+  // input: { command, output }, output being the agent's whole answer as text
+  return {
+    used: 45000,
+    size: 400000,
+    rows: [
+      { id: "system_prompt", name: "System prompt", kind: "used", tokens: 2700 },
+      { id: "free_space", name: "Free space", kind: "free", tokens: 322000 },
+    ],
+  };
+}
+```
+
+- `agents` names agents as profiles do (`claude`, `codex`). The first loaded plugin that names a session's agent
+  reads it; Show breakdown appears only then.
+- `command` is one slash command the agent answers by itself, without using tokens, such as Claude Code's
+  `/context`. It is refused while a turn runs, and gives up after 30 seconds.
+- Each row has a `name`, `tokens` and a `kind`: `used`, `free` or `buffer` (space the agent keeps for compaction).
+  Rows of another kind are left out, as are rows past the 32nd. `used` and `size` are optional.
+- An `id` Plyfold knows names the row in the window's language: `system_prompt`, `system_tools`, `mcp_tools`,
+  `mcp_instructions`, `custom_agents`, `memory_files`, `skills`, `messages`, `free_space`, `autocompact_buffer`,
+  `compact_buffer`. Other rows show their `name`.
+
+See [examples/plugins/claude-context](../examples/plugins/claude-context), which reads Claude Code's `/context`.
+
 ## Share it
 
 A `.plyfold-plugin` file is a zip of the plugin folder. From inside the folder:
@@ -305,7 +343,7 @@ checker (`node scripts/check.mjs`) and a packer (`scripts/pack.sh <id>`). Pull r
 
 | Field | Rule |
 | --- | --- |
-| `schema` | 1 to 5. Plyfold refuses a schema newer than it understands, and says so |
+| `schema` | 1 to 6. Plyfold refuses a schema newer than it understands, and says so |
 | `id` | Lowercase letters, digits and hyphens. Unique within a scope |
 | `name`, `version`, `description` | Shown in Settings and the install dialog |
 | `permissions` | Empty before schema 3. An unknown kind is rejected, not ignored |
@@ -315,6 +353,7 @@ checker (`node scripts/check.mjs`) and a packer (`scripts/pack.sh <id>`). Pull r
 | `hooks[]` | `on`, `script` (schema 3) |
 | `secrets[]` | `name` (lowercase letters, digits, underscores), `label`, `url?`. Needs a `network:` permission (schema 4) |
 | `sources[]` | `id`, `name` (up to 80 characters), `script`. At most 8 (schema 5) |
+| `context[]` | `agents` (1 to 8 agent names), `command` (one slash command), `transform`. At most 8 (schema 6) |
 
 Every path is relative to the plugin folder and stays inside it: no `..`, no absolute paths, no links leading out.
 
@@ -369,11 +408,11 @@ No paths are passed: `repo` is the repository folder's name.
   HTTPS only, no redirects, 15 seconds per request, 256 KB sent, 1 MB read, 20 requests per run.
 - `network:<host>` names one public DNS name in lowercase: no scheme, port, path, wildcard, IP address or local name.
   Declare one permission per host.
-- Transforms and reports have no `plyfold` object at all.
+- Transforms, reports and context readers have no `plyfold` object at all.
 
 ### Limits
 
-| | Transform, report | Hook | Source |
+| | Transform, report, context | Hook | Source |
 | --- | --- | --- | --- |
 | Script size | 64 KB | 64 KB | 64 KB |
 | Compute at a time | 2 s | 2 s | 2 s |

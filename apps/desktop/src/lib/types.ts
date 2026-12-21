@@ -806,6 +806,13 @@ export interface VerifyResult {
   report?: CheckReport | null;
 }
 
+/** What fills a session's context window, as a plugin read it (see docs/plugin-guide.md) */
+export interface ContextBreakdown {
+  rows: { id: string | null; name: string; kind: "used" | "free" | "buffer"; tokens: number }[];
+  used: number | null;
+  size: number | null;
+}
+
 /** Counts and failures a plugin's report transform read from a check (see docs/plugins.md) */
 export interface CheckReport {
   name: string;

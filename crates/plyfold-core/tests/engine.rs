@@ -2564,3 +2564,56 @@ async fn a_workflow_refuses_bad_command_lists() {
     }
     eng.close_session(&parent.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_context_plugin_reads_the_breakdown_in_a_turn_kept_out_of_the_transcript() {
+    let base = tmp("context-breakdown");
+    git_repo(&base);
+    let state = base.join("state");
+    let eng = engine(&state, 60_000);
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    // No plugin reads this agent yet
+    assert!(!eng.has_context_breakdown(&s.id).await.unwrap());
+    assert!(eng.context_breakdown(&s.id).await.unwrap().is_none());
+
+    let dir = state.join("plugins/mock-context");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        r#"{"schema":6,"id":"mock-context","name":"Mock context","context":[{"agents":["mock"],"command":"/context","transform":"context.js"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("context.js"),
+        r#"function transform(input) {
+  const ids = { "System prompt": "system_prompt", "Messages": "messages", "Free space": "free_space" };
+  const num = (t) => parseFloat(t) * (t.endsWith("k") ? 1000 : 1);
+  const rows = [];
+  for (const m of input.output.matchAll(/^\| ([^|]+?) \| ([\d.]+k?) \| [\d.]+% \|$/gm)) {
+    rows.push({ id: ids[m[1]], name: m[1], kind: m[1] === "Free space" ? "free" : "used", tokens: num(m[2]) });
+  }
+  return { rows, used: 12000, size: 100000 };
+}"#,
+    )
+    .unwrap();
+    eng.list_plugins(&s.repo_path.iter().cloned().collect::<Vec<_>>());
+    assert!(eng.has_context_breakdown(&s.id).await.unwrap());
+
+    let mut rx = eng.subscribe();
+    let breakdown = eng.context_breakdown(&s.id).await.unwrap().unwrap();
+    let rows: Vec<(&str, &str, u64)> = breakdown.rows.iter().map(|r| (r.name.as_str(), r.kind.as_str(), r.tokens)).collect();
+    assert_eq!(rows, vec![("System prompt", "used", 2500), ("Messages", "used", 9500), ("Free space", "free", 88000)]);
+    assert_eq!(breakdown.rows[0].id.as_deref(), Some("system_prompt"));
+    assert_eq!((breakdown.used, breakdown.size), (Some(12000), Some(100000)));
+    // Nothing of that turn reached the window: no text, no turn end
+    while let Ok(e) = rx.try_recv() {
+        match e {
+            EngineEvent::Update { update, .. } => assert!(update["content"]["text"].is_null(), "{update}"),
+            EngineEvent::TurnEnded { .. } => panic!("the quiet turn was reported"),
+            _ => {}
+        }
+    }
+    // The session takes prompts as before
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+}
