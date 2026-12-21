@@ -11,6 +11,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- A queued prompt takes one line too: the start of its text and any attachments, with send-now, edit and remove as icon buttons. Open the line to read the whole prompt; double-click it, or press edit, to change it.
 - A message waiting for this session to finish takes one line: its sender and the start of the text, with send-now and drop as icon buttons. Open the line to read the whole message.
 - Windows is no longer a preview: the Windows build is supported like the macOS one. Linux stays in preview.
 

@@ -1,21 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  ArrowUp,
-  ChevronRight,
-  CornerDownRight,
-  Hand,
-  ListOrdered,
-  ListPlus,
-  Mail,
-  Minimize2,
-  Paperclip,
-  Pencil,
-  Repeat,
-  Reply,
-  Square,
-  Terminal,
-  X,
-} from "lucide-react";
+import { ArrowUp, ChevronRight, Hand, ListOrdered, ListPlus, Mail, Minimize2, Paperclip, Pencil, Repeat, Reply, Square, Terminal, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -242,7 +226,6 @@ const QueueList = memo(function QueueList({
   onSendNow: (key: string) => void;
 }) {
   const t = useT();
-  const { editQueued, saveQueued } = useStore.getState();
   const held = items[0]?.editing;
   const label = items[0]?.deliveryUncertain
     ? t("composer.queueUnconfirmed")
@@ -253,97 +236,137 @@ const QueueList = memo(function QueueList({
           ? t("composer.queuedFollowups")
           : t("composer.queueSendAfterTurn")
         : t("composer.queueUnsent");
+  if (items.length === 0) return null;
   return (
-    items.length > 0 && (
-      <div
-        key="queue"
-        data-composer-queue
-
-        className="overflow-hidden"
-      >
-        <div className="mb-2 flex flex-col gap-2 nested-surface-2.5 border bg-card/60">
-          <div className="flex items-center gap-1.5 px-0.5 text-xs text-muted-foreground">
-            <ListOrdered className="size-3.5" aria-hidden />
-            {label}
-            <span className="font-mono tabular">{items.length}</span>
-          </div>
-
-          {items.map((q) => {
-            const handoff = q.ownTurn ? mailboxPrompt(q.text) : null;
-            const body = handoff?.text ?? q.text;
-            return (
-              <div
-                key={q.key}
-
-                className={cn("flex flex-col gap-2 rounded-lg border bg-background px-3 py-2", q.editing && "outline outline-ring")}
-              >
-                <div className="flex items-start gap-2">
-                  <CornerDownRight className="mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                  {q.editing ? (
-                    <QueueEdit
-                      initial={body}
-                      onSave={(text) => saveQueued(scope, q.key, (handoff?.header ?? "") + text)}
-                      onCancel={() => editQueued(scope, q.key, false)}
-                    />
-                  ) : (
-                    <span
-                      className="line-clamp-4 min-w-0 grow cursor-text leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
-                      title={t("composer.editQueued")}
-                      onDoubleClick={() => editQueued(scope, q.key, true)}
-                    >
-                      {handoff && (
-                        <>
-                          <span className={SESSION_MENTION}>@{sessionAddress(handoff.peer)}</span>{" "}
-                        </>
-                      )}
-                      {body || q.attachments.map((a) => a.preview.name).join(" ")}
-                    </span>
-                  )}
-                </div>
-                {!q.editing && (
-                  <div className="flex items-center gap-1 text-xs">
-                    {q.attachments.length > 0 && (
-                      <span className="mr-1 flex items-center gap-1 text-muted-foreground">
-                        <Paperclip className="size-3" aria-hidden />
-                        {t("composer.attachmentsCount", { count: q.attachments.length })}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onSendNow(q.key)}
-                      disabled={q.now}
-                      title={busy ? t("composer.sendNowInterruptHint") : undefined}
-                      className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-foreground hover:bg-accent disabled:opacity-50"
-                    >
-                      <ArrowUp className="size-3" aria-hidden />
-                      {busy ? t("composer.sendNowInterrupt") : t("composer.sendNow")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => editQueued(scope, q.key, true)}
-                      className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      <Pencil className="size-3" aria-hidden />
-                      {t("composer.editQueued")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRemove(q.key)}
-                      className="flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      <X className="size-3" aria-hidden />
-                      {t("composer.removeFromQueue")}
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+    <div data-composer-queue className="mb-2 overflow-hidden rounded-lg border bg-card/60">
+      <div className="flex h-7 items-center gap-1.5 px-2.5 text-xs text-muted-foreground">
+        <ListOrdered className="size-3.5" aria-hidden />
+        {label}
+        <span className="font-mono tabular">{items.length}</span>
       </div>
-    )
+      {items.map((q) => (
+        <QueueRow key={q.key} scope={scope} item={q} busy={busy} onRemove={onRemove} onSendNow={onSendNow} />
+      ))}
+    </div>
   );
 });
+
+/** One queued prompt: a single line that opens to the whole text; editing replaces the line with the text box */
+function QueueRow({
+  scope,
+  item: q,
+  busy,
+  onRemove,
+  onSendNow,
+}: {
+  scope: string;
+  item: Queued;
+  busy: boolean;
+  onRemove: (key: string) => void;
+  onSendNow: (key: string) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const { editQueued, saveQueued } = useStore.getState();
+  const handoff = q.ownTurn ? mailboxPrompt(q.text) : null;
+  const body = handoff?.text ?? q.text;
+  const line = body.split("\n", 1)[0] || q.attachments.map((a) => a.preview.name).join(" ");
+  const sendLabel = busy ? t("composer.sendNowInterrupt") : t("composer.sendNow");
+  if (q.editing) {
+    return (
+      <div className="flex items-start gap-1.5 border-t px-2.5 py-1 outline outline-ring">
+        <Pencil className="mt-2 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <QueueEdit
+          initial={body}
+          onSave={(text) => saveQueued(scope, q.key, (handoff?.header ?? "") + text)}
+          onCancel={() => editQueued(scope, q.key, false)}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="border-t">
+      <div className="flex h-8 items-center gap-1 pr-1 pl-1.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="flex h-7 min-w-0 grow items-center gap-1.5 rounded-md px-1 text-left hover:bg-accent"
+        >
+          <ChevronRight
+            className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
+            aria-hidden
+          />
+          {handoff && <span className={cn(SESSION_MENTION, "max-w-[40%] shrink-0 truncate")}>@{sessionAddress(handoff.peer)}</span>}
+          <span className="min-w-0 truncate">{line}</span>
+          {q.attachments.length > 0 && (
+            <span
+              className="ml-auto flex shrink-0 items-center gap-1 pl-1 text-xs text-muted-foreground"
+              aria-label={t("composer.attachmentsCount", { count: q.attachments.length })}
+            >
+              <Paperclip className="size-3" aria-hidden />
+              <span className="font-mono tabular">{q.attachments.length}</span>
+            </span>
+          )}
+        </button>
+        <RowAction label={sendLabel} hint={busy ? t("composer.sendNowInterruptHint") : undefined} disabled={q.now} onClick={() => onSendNow(q.key)} strong>
+          <ArrowUp className="size-3.5" aria-hidden />
+        </RowAction>
+        <RowAction label={t("composer.editQueued")} onClick={() => editQueued(scope, q.key, true)}>
+          <Pencil className="size-3.5" aria-hidden />
+        </RowAction>
+        <RowAction label={t("composer.removeFromQueue")} onClick={() => onRemove(q.key)}>
+          <X className="size-3.5" aria-hidden />
+        </RowAction>
+      </div>
+      {open && (
+        <div
+          className="max-h-48 cursor-text overflow-y-auto px-3 pb-2 pl-8 leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
+          onDoubleClick={() => editQueued(scope, q.key, true)}
+        >
+          {body}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An icon-only button in a queue or mail row, named by its tooltip and aria-label */
+function RowAction({
+  label,
+  hint,
+  disabled,
+  strong,
+  onClick,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  strong?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          disabled={disabled}
+          onClick={onClick}
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent disabled:opacity-50",
+            strong ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{hint ?? label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 /**
  * Messages from other sessions that are waiting for this one to finish what it is doing. They go in by themselves once it
@@ -391,34 +414,19 @@ function MailRow({ scope, mail, busy }: { scope: string; mail: PendingMail; busy
           <span className={cn(SESSION_MENTION, "max-w-[40%] shrink-0 truncate")}>@{sessionAddress(mail.from)}</span>
           <span className="min-w-0 truncate text-muted-foreground">{mail.text.split("\n", 1)[0]}</span>
         </button>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label={sendLabel}
-              onClick={() => void sendMailNow(scope, mail.id).catch(() => {})}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-accent"
-            >
-              <ArrowUp className="size-3.5" aria-hidden />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>{busy ? t("composer.sendNowInterruptHint") : sendLabel}</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label={t("composer.mailDrop")}
-              onClick={() => void dropMail(scope, mail.id).catch(() => {})}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <X className="size-3.5" aria-hidden />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>{t("composer.mailDrop")}</TooltipContent>
-        </Tooltip>
+        <RowAction
+          label={sendLabel}
+          hint={busy ? t("composer.sendNowInterruptHint") : undefined}
+          onClick={() => void sendMailNow(scope, mail.id).catch(() => {})}
+          strong
+        >
+          <ArrowUp className="size-3.5" aria-hidden />
+        </RowAction>
+        <RowAction label={t("composer.mailDrop")} onClick={() => void dropMail(scope, mail.id).catch(() => {})}>
+          <X className="size-3.5" aria-hidden />
+        </RowAction>
       </div>
-      {open && <div className="max-h-48 overflow-y-auto px-3 pb-2 pl-12 leading-relaxed wrap-anywhere whitespace-pre-wrap select-text">{mail.text}</div>}
+      {open && <div className="max-h-48 overflow-y-auto px-3 pb-2 pl-8 leading-relaxed wrap-anywhere whitespace-pre-wrap select-text">{mail.text}</div>}
     </div>
   );
 }
