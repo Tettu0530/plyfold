@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-21
+
 ### Added
 
 - What fills a session's context window: Show breakdown under the context meter lists the system prompt, tools, MCP, skills, the conversation, free space and the compaction reserve, with their tokens. A plugin reads it (schema 6, a context reader): Plyfold sends the plugin's command to the agent in a turn kept out of the transcript and the usage numbers. The `claude-context` example reads Claude Code's `/context`; see the plugin guide.
@@ -916,6 +918,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.27.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.27.0
 [0.26.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.26.1
 [0.26.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.26.0
 [0.25.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.25.1
