@@ -20,7 +20,7 @@ const record = (script: string, status: WorkflowRecord["status"]): WorkflowRecor
   error: null,
   created_at: 1,
   finished_at: null,
-  governance: { access: "edit", profiles: [], max_sessions: 50, budget_tokens: null },
+  governance: { access: "workspace_write", profiles: [], max_sessions: 50, budget_tokens: null },
   audit: [],
   tokens: 0,
 });

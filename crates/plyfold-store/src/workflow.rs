@@ -105,23 +105,30 @@ pub struct WorkflowOption {
     pub description: Option<String>,
 }
 
-/// What a workflow's sessions may do without asking: read only, edit their own folder, or also run commands.
-/// Plyfold answers their tool requests by this; nothing outside it reaches the person
+/// What a workflow's or delegated session may do without asking, as a sandbox level. Plyfold answers their tool
+/// requests by it; nothing outside it reaches the person, and nothing outside their worktree is ever allowed.
+/// The old names (read, edit, commands) are still read, from records saved before the rename and from older agents
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
-    Read,
+    /// Read and search files
+    #[serde(alias = "read")]
+    ReadOnly,
+    /// Also edit files inside the session's worktree
+    #[serde(alias = "edit")]
+    WorkspaceWrite,
+    /// Also run commands: the session works on its own
     #[default]
-    Edit,
-    Commands,
+    #[serde(alias = "commands")]
+    FullAccess,
 }
 
 impl Access {
     pub fn as_str(self) -> &'static str {
         match self {
-            Access::Read => "read",
-            Access::Edit => "edit",
-            Access::Commands => "commands",
+            Access::ReadOnly => "read_only",
+            Access::WorkspaceWrite => "workspace_write",
+            Access::FullAccess => "full_access",
         }
     }
 }
@@ -332,5 +339,23 @@ impl Store {
             out.push(w);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Access;
+
+    #[test]
+    fn access_reads_its_old_names_and_writes_the_sandbox_ones() {
+        for (old, new, access) in
+            [("read", "read_only", Access::ReadOnly), ("edit", "workspace_write", Access::WorkspaceWrite), ("commands", "full_access", Access::FullAccess)]
+        {
+            assert_eq!(serde_json::from_value::<Access>(serde_json::json!(old)).unwrap(), access);
+            assert_eq!(serde_json::from_value::<Access>(serde_json::json!(new)).unwrap(), access);
+            assert_eq!(serde_json::to_value(access).unwrap(), serde_json::json!(new));
+            assert_eq!(access.as_str(), new);
+        }
+        assert_eq!(Access::default(), Access::FullAccess);
     }
 }

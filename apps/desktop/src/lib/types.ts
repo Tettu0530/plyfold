@@ -101,6 +101,8 @@ export interface SessionInfo {
   total: TokenUsage;
   live: LiveTurn | null;
   supports_steering?: boolean;
+  /** The mode stays as Plyfold set it (a side chat, reviewer, Superweave or delegated session) */
+  mode_locked?: boolean;
   /** Slash commands the agent offers (missing in info remembered by older versions) */
   commands?: SlashCommand[];
 }
@@ -363,7 +365,7 @@ export interface WorkflowQuestion {
 }
 
 /** What a workflow's sessions may do without asking */
-export type WorkflowAccess = "read" | "edit" | "commands";
+export type WorkflowAccess = "read_only" | "workspace_write" | "full_access";
 
 export interface WorkflowGovernance {
   access: WorkflowAccess;

@@ -351,6 +351,29 @@ fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     }
 }
 
+/// The sandbox level as the person sees it in the window
+fn access_label(access: plyfold_store::Access) -> String {
+    use plyfold_store::Access;
+    match access {
+        Access::ReadOnly => {
+            plyfold_i18n::tr!("読み取り専用", "Read-only", "只读", "Solo lectura", "Somente leitura", "Lecture seule", "읽기 전용", "Только чтение")
+        }
+        Access::WorkspaceWrite => plyfold_i18n::tr!(
+            "worktree への書き込み",
+            "Workspace write",
+            "工作区写入",
+            "Escritura en el worktree",
+            "Escrita no worktree",
+            "Écriture dans le worktree",
+            "worktree 쓰기",
+            "Запись в worktree"
+        ),
+        Access::FullAccess => {
+            plyfold_i18n::tr!("フルアクセス", "Full access", "完全访问", "Acceso completo", "Acesso total", "Accès complet", "전체 액세스", "Полный доступ")
+        }
+    }
+}
+
 /// What a workflow's session may do without the person: reading inside its folders always; editing inside them from
 /// `Edit`; commands and other tools only with `Commands`
 fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf]) -> bool {
@@ -361,8 +384,8 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf]) 
     match effective_kind(v) {
         Some("fetch" | "think") => true,
         Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| paths.is_empty() || inside(&paths, roots)),
-        Some("edit" | "delete" | "move") => access != Access::Read && roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), roots)),
-        _ => access == Access::Commands,
+        Some("edit" | "delete" | "move") => access != Access::ReadOnly && roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), roots)),
+        _ => access == Access::FullAccess,
     }
 }
 
@@ -422,7 +445,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         return;
     }
 
-    // A workflow's session never asks the person: Plyfold answers by the access the workflow was allowed
+    // A workflow's or delegated session never asks the person: Plyfold answers by the access it was given
     let workflow_child = inner.workflow_access.lock().unwrap().get(id).cloned();
     if let Some((access, workflow_id)) = workflow_child {
         let roots: Vec<PathBuf> =
@@ -434,7 +457,23 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             return;
         }
         let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
-        let level = access.as_str();
+        let level = access_label(access);
+        let Some(workflow_id) = workflow_id else {
+            inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "委任したセッションの権限（{level}）を超えるため、断りました: {title}",
+                    "Declined, because it goes beyond the delegated session's access ({level}): {title}",
+                    "超出委派会话的权限（{level}），已拒绝：{title}",
+                    "Rechazado, porque supera el acceso de la sesión delegada ({level}): {title}",
+                    "Recusado, porque excede o acesso da sessão delegada ({level}): {title}",
+                    "Refusé, car cela dépasse l'accès de la session déléguée ({level}) : {title}",
+                    "위임한 세션의 권한({level})을 넘어서 거부했습니다: {title}",
+                    "Отклонено: выходит за пределы доступа делегированного сеанса ({level}): {title}"
+                ),
+            );
+            return;
+        };
         inner.notice(
             id,
             plyfold_i18n::tr!(
@@ -616,12 +655,12 @@ mod policy_tests {
         // What Claude Code sends for an edit: the kind from its tool_call, the file only in rawInput
         let edit = |path: &str| serde_json::json!({ "toolCall": { "title": "Edit src/a.rs", "kind": "edit", "rawInput": { "file_path": path } } });
         let inner = root.join("src/a.rs").display().to_string();
-        assert!(workflow_allows(Access::Edit, &edit(&inner), &roots));
-        assert!(workflow_allows(Access::Commands, &edit("src/a.rs"), &roots), "a relative path is read from the workspace");
-        assert!(!workflow_allows(Access::Read, &edit(&inner), &roots));
-        assert!(!workflow_allows(Access::Edit, &edit("/etc/hosts"), &roots));
-        assert!(!workflow_allows(Access::Edit, &edit("../outside.rs"), &roots));
-        assert!(!workflow_allows(Access::Edit, &serde_json::json!({ "toolCall": { "kind": "edit" } }), &roots), "no path, no edit");
+        assert!(workflow_allows(Access::WorkspaceWrite, &edit(&inner), &roots));
+        assert!(workflow_allows(Access::FullAccess, &edit("src/a.rs"), &roots), "a relative path is read from the workspace");
+        assert!(!workflow_allows(Access::ReadOnly, &edit(&inner), &roots));
+        assert!(!workflow_allows(Access::WorkspaceWrite, &edit("/etc/hosts"), &roots));
+        assert!(!workflow_allows(Access::WorkspaceWrite, &edit("../outside.rs"), &roots));
+        assert!(!workflow_allows(Access::WorkspaceWrite, &serde_json::json!({ "toolCall": { "kind": "edit" } }), &roots), "no path, no edit");
         assert!(chat_auto_allows(&edit(&inner), &roots));
         let _ = std::fs::remove_dir_all(&root);
     }

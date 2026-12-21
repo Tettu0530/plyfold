@@ -123,6 +123,22 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     Ok(bytes_to_string(out.stdout))
 }
 
+/// Keep `pattern` out of git's view in the repository `dir` belongs to, through its `info/exclude` (shared by its
+/// worktrees, never committed). Nothing changes if the line is already there or `dir` is not in a repository
+pub fn exclude(dir: &Path, pattern: &str) -> Result<(), WorktreeError> {
+    let common = git(dir, &["rev-parse", "--git-common-dir"])?;
+    let common = dir.join(common.trim());
+    let file = common.join("info").join("exclude");
+    let current = std::fs::read_to_string(&file).unwrap_or_default();
+    if current.lines().any(|line| line.trim() == pattern) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(common.join("info"))?;
+    let sep = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
+    std::fs::write(&file, format!("{current}{sep}{pattern}\n"))?;
+    Ok(())
+}
+
 /// Exit code 1 also counts as success (`git diff --no-index` returns 1 when there are differences)
 fn git_diff_ok(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     let out = git_command().args(args).current_dir(dir).output()?;
@@ -670,6 +686,20 @@ mod tests {
         }
         assert_eq!(read_untracked_file(&d, "open", None).unwrap().added, 2);
         assert_eq!(read_untracked_file(&d, "long", None).unwrap().added, 40_000);
+    }
+
+    #[test]
+    fn an_excluded_folder_stays_out_of_the_diff_in_every_worktree() {
+        let d = tmp("exclude");
+        init(&d).unwrap();
+        let wt = Worktrees::new(d.join(".wt")).create(&d, "s1", None).unwrap();
+        std::fs::create_dir_all(wt.path.join("skills/system/run-workflow")).unwrap();
+        std::fs::write(wt.path.join("skills/system/run-workflow/SKILL.md"), "x").unwrap();
+        exclude(&wt.path, "/skills/system/run-workflow/").unwrap();
+        exclude(&d, "/skills/system/run-workflow/").unwrap();
+        let file = std::fs::read_to_string(d.join(".git/info/exclude")).unwrap();
+        assert_eq!(file.lines().filter(|l| *l == "/skills/system/run-workflow/").count(), 1, "added once: {file}");
+        assert!(diff(&wt).unwrap().files.is_empty());
     }
 
     #[test]

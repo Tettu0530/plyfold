@@ -21,7 +21,7 @@ impl Engine {
     /// A side chat's or automatic reviewer's mode option stays as Plyfold set it (see set_by_category).
     pub async fn set_config_option(&self, id: &str, config_id: &str, value: &str) -> Result<(), CoreError> {
         let is_mode = self.inner.live(id)?.info.lock().unwrap().option(Category::Mode).is_some_and(|o| o.id == config_id);
-        if is_mode && Policy::of(&self.inner.store.get_session(id)?).locks_mode() {
+        if is_mode && mode_locked(&self.inner, id, &self.inner.store.get_session(id)?) {
             return Err(CoreError::ModeLocked);
         }
         self.apply_config_option(id, config_id, value).await
@@ -52,7 +52,7 @@ impl Engine {
     /// A side chat or automatic reviewer keeps the read-only mode Plyfold chose for it.
     pub async fn set_by_category(&self, id: &str, category: Category, value: &str) -> Result<(), CoreError> {
         let rec = self.inner.store.get_session(id)?;
-        if category == Category::Mode && Policy::of(&rec).locks_mode() {
+        if category == Category::Mode && mode_locked(&self.inner, id, &rec) {
             return Err(CoreError::ModeLocked);
         }
         if !self.is_running(id) {
@@ -88,7 +88,7 @@ impl Engine {
 
     /// The legacy session/set_mode. Locked for side chats and automatic reviewers, like set_by_category.
     pub async fn set_mode(&self, id: &str, mode_id: &str) -> Result<(), CoreError> {
-        if Policy::of(&self.inner.store.get_session(id)?).locks_mode() {
+        if mode_locked(&self.inner, id, &self.inner.store.get_session(id)?) {
             return Err(CoreError::ModeLocked);
         }
         self.apply_mode(id, mode_id).await
@@ -101,6 +101,12 @@ impl Engine {
         emit_info(&self.inner, id, &live);
         Ok(())
     }
+}
+
+/// Whether the mode stays as Plyfold set it: a side chat's or reviewer's, and a session Plyfold answers for by access
+/// (a workflow's or a delegated one), where a mode that never asks would skip those answers
+pub(crate) fn mode_locked(inner: &Inner, id: &str, rec: &plyfold_store::SessionRecord) -> bool {
+    Policy::of(rec).locks_mode() || inner.workflow_access.lock().unwrap().contains_key(id)
 }
 
 /// The ids of the modes the agent offers: its mode config option's choices, else the legacy mode list

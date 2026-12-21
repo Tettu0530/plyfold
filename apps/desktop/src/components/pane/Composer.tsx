@@ -266,7 +266,7 @@ export const ControlRow = memo(function ControlRow({
   const effort = noPickers ? null : option(info, "thought_level");
   const approvalOnly = !!(approvalMode && onApprovalMode);
   const mode = approvalOnly ? approvalMode : currentMode(info);
-  const modes: readonly string[] = approvalOnly ? ["ask", "auto"] : noPickers || noMode ? [] : modeChoices(info);
+  const modes: readonly string[] = approvalOnly ? ["ask", "auto"] : noPickers || noMode || info?.mode_locked ? [] : modeChoices(info);
   const ctxPct = info?.context_used != null && info.context_size ? Math.round((info.context_used / info.context_size) * 100) : null;
   const renderModeIcon = (m: string | null) =>
     approvalOnly ? m === "auto" ? <Repeat className="size-3 shrink-0" aria-hidden /> : <Hand className="size-3 shrink-0" aria-hidden /> : <ModeIcon mode={m} />;
@@ -867,7 +867,7 @@ export const Composer = memo(function Composer({
     updateText("");
     att.clear();
   };
-  const modes = noPickers || noMode ? [] : modeChoices(info);
+  const modes = noPickers || noMode || info?.mode_locked ? [] : modeChoices(info);
   const mode = currentMode(info);
 
   return (

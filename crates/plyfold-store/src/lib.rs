@@ -865,7 +865,7 @@ mod tests {
             created_at: 1,
             finished_at: None,
             governance: WorkflowGovernance {
-                access: Access::Read,
+                access: Access::ReadOnly,
                 profiles: vec!["claude".into()],
                 max_sessions: 3,
                 budget_tokens: Some(1000),

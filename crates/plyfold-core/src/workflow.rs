@@ -500,7 +500,7 @@ impl Engine {
 
     /// The running workflow a session belongs to, if it was started by one
     pub(crate) fn workflow_of_session(&self, session: &str) -> Option<Arc<Running>> {
-        let id = self.inner.workflow_access.lock().unwrap().get(session).map(|(_, id)| id.clone())?;
+        let id = self.inner.workflow_access.lock().unwrap().get(session).and_then(|(_, id)| id.clone())?;
         self.inner.workflows.lock().unwrap().get(&id).cloned()
     }
 
@@ -621,7 +621,17 @@ impl Engine {
                 tallies.remove(&agent.session);
             }
             // Also a session whose start failed after it was given access (it never joined the agents)
-            access.retain(|_, (_, workflow)| *workflow != record.id);
+            let ended: Vec<String> = access.iter().filter(|(_, (_, w))| w.as_deref() == Some(record.id.as_str())).map(|(id, _)| id.clone()).collect();
+            for id in &ended {
+                access.remove(id);
+            }
+            drop(access);
+            // Their mode is the person's to change again
+            for id in &ended {
+                if let Ok(live) = self.inner.live(id) {
+                    crate::live::emit_info(&self.inner, id, &live);
+                }
+            }
         }
         self.hand_back_workflow(&record).await;
     }
@@ -716,7 +726,7 @@ impl Engine {
         }
         let repo = asking.repo_path.clone().ok_or("The session that asked has no repository.")?;
         // Shared and empty folders are read only: sessions working at once must not edit the same files
-        let access = if workspace == Workspace::Worktree { governance.access } else { plyfold_store::Access::Read };
+        let access = if workspace == Workspace::Worktree { governance.access } else { plyfold_store::Access::ReadOnly };
 
         // Queued beyond the concurrency; the place counts against the session limit from the call
         let placeholder = format!("pending:{}", crate::mailbox::token().unwrap_or_default());
@@ -803,7 +813,7 @@ impl Engine {
             .start_session_from(StartSession { profile: profile.clone(), title, repo: dir, worktree }, base, |rec| {
                 let _ = store.set_delegate_of(&rec.id, &parent);
                 // Before its agent can ask anything, so no request reaches the person
-                access_map.lock().unwrap().insert(rec.id.clone(), (access, workflow_id.clone()));
+                access_map.lock().unwrap().insert(rec.id.clone(), (access, Some(workflow_id.clone())));
             })
             .await;
         let child = match started {
@@ -830,7 +840,7 @@ impl Engine {
         let mut notes = Vec::new();
         // A mode that asks before acting, so Plyfold's answers by access apply (a mode that never asks would skip them)
         if let Some(mode) = self.session_info(&child.id).as_ref().and_then(crate::options::workflow_mode)
-            && let Err(e) = self.set_by_category(&child.id, Category::Mode, &mode).await
+            && let Err(e) = self.set_category(&child.id, Category::Mode, &mode).await
         {
             notes.push(format!("mode {mode}: {e}"));
         }
