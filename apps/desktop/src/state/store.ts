@@ -11,6 +11,7 @@ import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
+import { dropComposerDrafts } from "./composerDrafts";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
@@ -275,6 +276,8 @@ export interface ArtifactPage {
 const LAST_REPO_KEY = "plyfold.lastRepo";
 const VERDICTS_KEY = "plyfold.verdicts";
 const SUMMARIES_KEY = "plyfold.comparisonSummaries";
+/** Attention notices (error, stalled, waiting) the person has read: kept across restarts */
+const READ_ATTENTION_KEY = "plyfold.readAttention";
 function readComparisonSessions<T>(key: string): Record<string, T> {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -1431,7 +1434,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     effort: loadEffort(),
     unread: {},
     backgroundNotices: [],
-    readAttention: {},
+    readAttention: readComparisonSessions<{ status: SessionRecord["status"]; at: number }>(READ_ATTENTION_KEY),
     markNotificationsRead: (targets) =>
       set((s) => {
         if (!targets.length) return s;
@@ -1448,8 +1451,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
               backgroundNotices = backgroundNotices.filter((notice) => notice.sessionId !== sessionId || notice.taskId !== target.taskId || notice.at !== at);
               break;
             case "attention": {
+              // Read until the session leaves this status: a rename or a restart does not bring it back
               const record = s.sessions[sessionId]?.record;
-              if (record?.status === target.status && record.updated_at === at) readAttention[sessionId] = { status: target.status, at };
+              if (record?.status === target.status) readAttention[sessionId] = { status: target.status, at };
               break;
             }
           }
@@ -1848,6 +1852,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             if (placed.length > 0) return { sessions };
             const drafts = { ...s.drafts };
             delete drafts[id];
+            dropComposerDrafts([id]);
             return { sessions, drafts, ...replaceTab(s, id, rec.id) };
           });
           if (placed.length > 0) {
@@ -2552,6 +2557,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const tabs = replaceTab(s, id, rec.id);
           const drafts = { ...s.drafts };
           delete drafts[id];
+          dropComposerDrafts([id]);
           // The view may already be there from SessionCreated, made before the workspace was set: keep it, with this record
           const cur = s.sessions[rec.id];
           const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
@@ -2644,6 +2650,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const cur = s.sessions[rec.id] ?? newView(rec);
           const drafts = { ...s.drafts };
           delete drafts[draftId];
+          dropComposerDrafts([draftId]);
           return { drafts, sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
         });
         if (createdId) await loadSession(rec.id);
@@ -3007,6 +3014,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     if (sideChats === s.sideChats) sideChats = { ...s.sideChats };
     delete sideChats[mainId];
   }
+  dropComposerDrafts(removed);
   const patch: Partial<State> = {
     sessions: withoutKeys(s.sessions, removed),
     subagents,
@@ -3312,6 +3320,29 @@ function saveLayout() {
 }
 if (typeof window !== "undefined") window.addEventListener("pagehide", saveLayout);
 
+// A read attention notice comes back once its session leaves that status and returns to it (stopped with an error
+// again, say): drop the mark when the status changes, or the session is gone. Saved so a restart keeps it
+useStore.subscribe((st, prev) => {
+  if (!st.ready || (st.records === prev.records && st.readAttention === prev.readAttention)) return;
+  let readAttention = st.readAttention;
+  for (const id in st.readAttention) {
+    if (st.records[id]?.status !== st.readAttention[id].status) {
+      if (readAttention === st.readAttention) readAttention = { ...st.readAttention };
+      delete readAttention[id];
+    }
+  }
+  if (readAttention !== st.readAttention) {
+    useStore.setState({ readAttention });
+    return;
+  }
+  if (st.readAttention === prev.readAttention) return;
+  try {
+    localStorage.setItem(READ_ATTENTION_KEY, JSON.stringify(st.readAttention));
+  } catch {
+    // Unavailable storage: the marks last until the app quits
+  }
+});
+
 useStore.subscribe((st, prev) => {
   if (
     !st.ready ||
@@ -3364,7 +3395,10 @@ function withoutTabResources(s: State, ids: readonly string[]) {
   const artifacts = { ...s.artifacts };
   const filePages = { ...s.filePages };
   for (const id of ids) {
-    if (isDraft(id)) delete drafts[id];
+    if (isDraft(id)) {
+      delete drafts[id];
+      dropComposerDrafts([id]);
+    }
     if (isPreview(id)) delete previews[id];
     if (isArtifact(id)) delete artifacts[id];
     if (isFile(id)) delete filePages[id];

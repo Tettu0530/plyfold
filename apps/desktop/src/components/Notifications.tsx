@@ -70,8 +70,8 @@ export function Notifications() {
     if (!isListedRecord(record)) continue;
     const asking = !!allSessions && isAsking(allSessions[record.id]);
     const u = URGENT[record.status];
-    if (u) {
-      const seen = readAttention[record.id];
+    // Read ones leave the list: they come back only if the session leaves this status and returns to it
+    if (u && readAttention[record.id]?.status !== record.status) {
       items.push({
         id: record.id,
         title: record.title,
@@ -79,7 +79,7 @@ export function Notifications() {
         asking,
         at: record.updated_at,
         urgent: true,
-        read: seen?.status === record.status && seen.at === record.updated_at,
+        read: false,
         target: { kind: "attention", sessionId: record.id, status: record.status, at: record.updated_at },
         reason: t(record.status === "awaiting_permission" && asking ? "notifications.awaitingAnswer" : u.reasonKey),
         color: u.color,

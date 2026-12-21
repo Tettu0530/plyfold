@@ -11,6 +11,8 @@ import { isDangerMode, ModeIcon, modeLabel } from "../icons";
 import { Keys } from "../Keys";
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP, SESSION_MENTION } from "./chip";
 import type { Attached } from "@/lib/attachments";
+import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
+
 import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, removeMention, useMention } from "./Mention";
 import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
@@ -540,9 +542,11 @@ export const Composer = memo(function Composer({
   onApprovalMode?: (mode: ApprovalMode) => void;
 }) {
   const t = useT();
-  const [text, setText] = useState("");
+  // What was typed here and not sent comes back when the input shows again (another tab, a reopened pane, a restart)
+  const [saved] = useState(() => readComposerDraft(scope));
+  const [text, setText] = useState(saved?.text ?? "");
   // The sessions a message is addressed to: each one picked with @ and still mentioned somewhere in the text
-  const [recipients, setRecipients] = useState<SessionRecipient[]>([]);
+  const [recipients, setRecipients] = useState<SessionRecipient[]>(saved?.recipients ?? []);
   const [recipientError, setRecipientError] = useState<string | null>(null);
   const [sendingToSession, setSendingToSession] = useState(false);
   const range = recipients.length ? recipientMentions(text, recipients) : null;
@@ -561,6 +565,7 @@ export const Composer = memo(function Composer({
   // A chip added with @ and its "@path" in the text are kept together: removing either removes the other
   const att = useAttachments({
     scope,
+    initialItems: noAttachments ? undefined : saved?.attachments,
     disabled: noAttachments,
     onMentionRemoved: (path) =>
       setText((cur) => {
@@ -568,6 +573,7 @@ export const Composer = memo(function Composer({
         return cur.slice(0, lead) + removeMention(cur.slice(lead), path);
       }),
   });
+  useEffect(() => saveComposerDraft(scope, { text, recipients, attachments: att.items }), [scope, text, recipients, att.items]);
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const steer = useStore((s) => s.settings.steer_while_working !== false) && !!info?.supports_steering;
   const textRef = useAutoGrow(text);
