@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-21
+
 ### Changed
 
 - A notice that a session stopped with an error, stalled or waits for you leaves the notification list once you mark it read, and stays read after a restart or a rename. It comes back only if the session leaves that state and returns to it.
@@ -904,6 +906,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.26.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.26.1
 [0.26.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.26.0
 [0.25.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.25.1
 [0.25.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.25.0
