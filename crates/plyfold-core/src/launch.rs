@@ -181,6 +181,7 @@ impl Engine {
                 ready: AtomicBool::new(false),
                 pending_restore: Mutex::new((None, None)),
                 turn_text: Mutex::new(String::new()),
+                quiet: Mutex::new(None),
                 autonomous_turn: Mutex::new(None),
                 tasks: Mutex::new(HashSet::new()),
                 tool_calls: Mutex::new(HashMap::new()),

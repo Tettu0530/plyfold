@@ -1,7 +1,7 @@
 # Local plugins
 
 Status: commands, providers and packages since 0.21; transforms and reports since 0.21.1; hooks (schema 3) and integrations (schema 4) since 0.22; permission,
-pull request and branch status hooks and sources (schema 5) since 0.25.
+pull request and branch status hooks and sources (schema 5) since 0.25; context readers (schema 6) since 0.27.
 
 This is the design. To write a plugin, start with [plugin-guide.md](plugin-guide.md).
 
@@ -400,7 +400,12 @@ earlier ones working and is gated by the manifest `schema`.
    see Integrations. Schema 5 hooks post permission waits (`permission_request`), fill a pull request
    (`pr_create`) and show a branch's CI status (`branch_status`). Sources list a tracker's issues to start a
    session or a comparison from.
-5. **Views.** A side panel tab, a small status on a tab, annotations on diff lines (coverage, lint) and actions on a
+5. **Context readers (schema 6, done).** ACP reports how much of the context window is used, not what fills it. A
+   reader names an agent, a slash command the agent answers without tokens (Claude Code's `/context`) and a transform.
+   Plyfold sends the command in a turn kept out of the transcript and draws the rows under the context meter. Reading
+   the answer lives in a plugin so a change to the agent's output is fixed without a release; if an adapter sends the
+   breakdown itself one day, Plyfold uses that instead.
+6. **Views.** A side panel tab, a small status on a tab, annotations on diff lines (coverage, lint) and actions on a
    changed file. A plugin returns tables, cards and badges as data and Plyfold draws them with its own tokens.
    Free-form HTML, if ever needed, runs in an isolated frame that talks to Plyfold only through messages.
 

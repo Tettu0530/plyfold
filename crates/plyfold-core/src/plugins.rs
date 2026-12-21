@@ -15,7 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The manifest schema this Plyfold understands
-pub const SCHEMA: u32 = 5;
+pub const SCHEMA: u32 = 6;
 /// Files a plugin folder may hold, and their total size, so hashing and reading stay cheap
 const MAX_FILES: usize = 200;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -75,6 +75,41 @@ pub struct PluginInfo {
     pub hooks_enabled: bool,
     /// Values its hooks send to the hosts they may reach (schema 4), kept in the keychain
     pub secrets: Vec<SecretSpec>,
+    /// How it reads an agent's context breakdown (schema 6)
+    pub context: Vec<ContextSpec>,
+}
+
+/// How a plugin reads an agent's context breakdown (schema 6): Plyfold sends `command` to the agent in a turn kept out
+/// of the transcript, and the transform turns the agent's answer into rows
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextSpec {
+    /// The agents it reads, as profiles name them ("claude", "codex")
+    pub agents: Vec<String>,
+    /// What Plyfold sends, such as `/context`
+    pub command: String,
+    /// Path of the transform in the plugin folder
+    pub transform: String,
+}
+
+/// What fills an agent's context window, as a context transform read it
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextBreakdown {
+    pub rows: Vec<ContextRow>,
+    /// Tokens in use and the window's size, when the agent's answer gave them
+    pub used: Option<u64>,
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextRow {
+    /// A known kind of content ("system_prompt", "messages", ...), which the window names in its own language
+    pub id: Option<String>,
+    /// The agent's own name for the row, shown when the id is unknown
+    pub name: String,
+    /// `used`, `free` or `buffer`
+    pub kind: String,
+    pub tokens: u64,
 }
 
 /// A value a plugin needs, such as a webhook URL or a token, that the person enters in Settings → Plugins. A hook writes
@@ -323,6 +358,8 @@ struct Manifest {
     sources: Vec<SourceSpec>,
     #[serde(default)]
     secrets: Vec<SecretSpec>,
+    #[serde(default)]
+    context: Vec<ContextSpec>,
 }
 
 #[derive(Deserialize)]
@@ -566,6 +603,7 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
         sources: Vec::new(),
         hooks_enabled: !approvals.hooks_off.contains(&dir_key(dir)),
         secrets: Vec::new(),
+        context: Vec::new(),
     };
     match read(dir, &folder) {
         Ok((manifest, hash)) => {
@@ -581,6 +619,7 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
             info.hooks = manifest.hooks;
             info.sources = manifest.sources;
             info.secrets = manifest.secrets;
+            info.context = manifest.context;
             if let (Scope::Repo, Some(repo)) = (scope, repo)
                 && !approvals.allows(repo, &info.id, &info.hash)
             {
@@ -722,6 +761,15 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
             return Err(format!("provider \"{}\" is declared twice", p.id));
         }
     }
+    if m.schema < 6 && !m.context.is_empty() {
+        return Err(format!("context needs schema 6 (this plugin has schema {})", m.schema));
+    }
+    if m.context.len() > 8 {
+        return Err("at most 8 context readers".into());
+    }
+    for (i, c) in m.context.iter().enumerate() {
+        check_context(dir, c).map_err(|e| format!("context {}: {e}", i + 1))?;
+    }
     let mut report_ids = BTreeSet::new();
     for rep in &m.reports {
         check_report(dir, rep).map_err(|e| format!("report \"{}\": {e}", rep.id))?;
@@ -810,6 +858,54 @@ fn check_report(dir: &Path, rep: &ReportSpec) -> Result<(), String> {
         }
     }
     check_transform(dir, &rep.transform).map_err(|e| format!("transform: {e}"))
+}
+
+fn check_context(dir: &Path, c: &ContextSpec) -> Result<(), String> {
+    if c.agents.is_empty() || c.agents.len() > 8 || c.agents.iter().any(|a| !valid_name(a)) {
+        return Err("agents needs 1 to 8 agent names (lowercase letters, digits and hyphens)".into());
+    }
+    let command = c.command.trim();
+    if !command.starts_with('/') || command.len() > 80 || command.contains(['\n', '\r']) {
+        return Err("command must be one slash command of at most 80 characters, such as /context".into());
+    }
+    check_transform(dir, &c.transform).map_err(|e| format!("transform: {e}"))
+}
+
+/// The first loaded plugin that reads this agent's context breakdown, with the plugin's folder
+pub fn context_for(plugins: &[PluginInfo], agent: &str) -> Option<(PathBuf, ContextSpec)> {
+    plugins
+        .iter()
+        .filter(|p| p.state == PluginState::Loaded)
+        .find_map(|p| p.context.iter().find(|c| c.agents.iter().any(|a| a == agent)).map(|c| (PathBuf::from(&p.dir), c.clone())))
+}
+
+/// What a context transform returned: `{ used?, size?, rows: [{ id?, name, kind, tokens }] }`
+pub fn context_from_transform(v: &Value) -> Result<ContextBreakdown, String> {
+    let Some(list) = v.get("rows").and_then(Value::as_array) else {
+        return Err("the context transform must return { rows: [...] }".into());
+    };
+    let text = |x: Option<&Value>, max: usize| x.and_then(Value::as_str).map(|s| s.trim().chars().take(max).collect::<String>()).filter(|s| !s.is_empty());
+    let rows: Vec<ContextRow> = list
+        .iter()
+        .filter_map(|r| {
+            let kind = text(r.get("kind"), 16).unwrap_or_else(|| "used".into());
+            if !matches!(kind.as_str(), "used" | "free" | "buffer") {
+                return None;
+            }
+            Some(ContextRow {
+                id: text(r.get("id"), 40).filter(|id| id.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')),
+                name: text(r.get("name"), 80)?,
+                kind,
+                tokens: r.get("tokens").and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0)? as u64,
+            })
+        })
+        .take(32)
+        .collect();
+    if rows.is_empty() {
+        return Err("the context transform returned no rows".into());
+    }
+    let number = |k: &str| v.get(k).and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u64);
+    Ok(ContextBreakdown { rows, used: number("used"), size: number("size") })
 }
 
 /// Whether a report reads this command: the same command, or the command followed by more arguments
@@ -1427,7 +1523,7 @@ mod tests {
                 PluginState::Invalid(r) => r,
                 other => panic!("{id}: {other:?}"),
             };
-        assert!(reason("newer", serde_json::json!({ "schema": 6, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
+        assert!(reason("newer", serde_json::json!({ "schema": 7, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
         assert!(reason("perm", serde_json::json!({ "schema": 1, "id": "perm", "name": "x", "permissions": ["net"] }), &[]).contains("permissions"));
         assert!(reason("other", serde_json::json!({ "schema": 1, "id": "mismatch", "name": "x" }), &[]).contains("folder name"));
         let escape = serde_json::json!({ "schema": 1, "id": "escape", "name": "x", "commands": [{ "name": "a", "prompt": "../secret.md" }] });
@@ -1759,6 +1855,48 @@ mod tests {
         outside["providers"][0]["usage"]["transform"] = "../usage.js".into();
         let bad = plugin(&root, "spend", outside, &files);
         assert!(matches!(load(&bad, Scope::User, None, &Approvals::default()).state, PluginState::Invalid(_)));
+    }
+
+    #[tokio::test]
+    async fn the_claude_context_example_reads_the_context_command() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+        let found = scan(&examples, Scope::User, None, &Approvals::default());
+        assert!(context_for(&found, "codex").is_none());
+        let (dir, spec) = context_for(&found, "claude").unwrap();
+        assert_eq!(spec.command, "/context");
+        // Claude Code's answer, as claude-agent-acp 0.117 sends it (the tool list cut short)
+        let output = "## Context Usage\n\n**Model:** claude-opus-5-5  \n**Tokens:** 45k / 400k (11%)\n\n### Estimated usage by category\n\n| Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 2.7k | 0.7% |\n| System tools | 8.8k | 2.2% |\n| MCP tools | 724 | 0.2% |\n| MCP server instructions | 5.4k | 1.4% |\n| MCP tools (deferred) | 542.5k | 135.6% |\n| System tools (deferred) | 20.6k | 5.2% |\n| Skills | 10k | 2.5% |\n| Messages | 17.4k | 4.3% |\n| Free space | 322k | 80.5% |\n| Autocompact buffer | 33k | 8.3% |\n\n### MCP Tools\n\n| Tool | Server | Tokens |\n|------|--------|--------|\n| mcp__docs__read | docs | 311 |\n";
+        let out = run_transform(&dir, &spec.transform, serde_json::json!({ "command": "/context", "output": output })).await.unwrap();
+        let breakdown = context_from_transform(&out).unwrap();
+        let rows: Vec<(Option<&str>, &str, u64)> = breakdown.rows.iter().map(|r| (r.id.as_deref(), r.kind.as_str(), r.tokens)).collect();
+        assert_eq!(
+            rows,
+            vec![
+                (Some("system_prompt"), "used", 2700),
+                (Some("system_tools"), "used", 8800),
+                (Some("mcp_tools"), "used", 724),
+                (Some("mcp_instructions"), "used", 5400),
+                (Some("skills"), "used", 10000),
+                (Some("messages"), "used", 17400),
+                (Some("free_space"), "free", 322_000),
+                (Some("autocompact_buffer"), "buffer", 33000),
+            ]
+        );
+        assert_eq!((breakdown.used, breakdown.size), (Some(45000), Some(400_000)));
+        // Rows of another kind are left out, and no rows at all is an error
+        let odd =
+            context_from_transform(&serde_json::json!({ "rows": [{ "name": "Tools", "kind": "deferred", "tokens": 5 }, { "name": "Chat", "tokens": 7 }] }))
+                .unwrap();
+        assert_eq!(odd.rows.iter().map(|r| (r.name.as_str(), r.kind.as_str())).collect::<Vec<_>>(), [("Chat", "used")]);
+        assert!(context_from_transform(&serde_json::json!({ "rows": [] })).is_err());
+        assert!(context_from_transform(&serde_json::json!([1])).is_err());
+
+        // context came with schema 6
+        let root = tmp("context-schema");
+        let mut manifest: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("plugin.json")).unwrap()).unwrap();
+        manifest["schema"] = 5.into();
+        let old = plugin(&root, "claude-context", manifest, &[("context.js", "function transform(i) { return { rows: [] }; }")]);
+        assert!(matches!(load(&old, Scope::User, None, &Approvals::default()).state, PluginState::Invalid(ref e) if e.contains("schema 6")));
     }
 
     #[tokio::test]

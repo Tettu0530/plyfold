@@ -16,6 +16,9 @@ use crate::permissions::{permission_request, remember_tool_call};
 use crate::turn::{autonomous_turn, track_task};
 use crate::{EngineEvent, Inner, elicitation, subagents};
 
+/// Most of an answer Plyfold keeps from a turn it runs for itself
+const MAX_QUIET_ANSWER: usize = 512 * 1024;
+
 pub(crate) async fn pump(inner: Arc<Inner>, id: String, live: Arc<Live>, mut rx: mpsc::UnboundedReceiver<AgentMessage>) {
     while let Some(msg) = rx.recv().await {
         let closed = matches!(msg, AgentMessage::Closed);
@@ -45,6 +48,18 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
             }
             let update = &raw["update"];
             let update_kind = update["sessionUpdate"].as_str();
+            // A turn Plyfold runs for itself: keep the answer, show nothing of it
+            if matches!(update_kind, Some("agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk" | "tool_call" | "tool_call_update" | "plan"))
+                && let Some(quiet) = live.quiet.lock().unwrap().as_mut()
+            {
+                if update_kind == Some("agent_message_chunk")
+                    && let Some(t) = update["content"]["text"].as_str()
+                    && quiet.len() < MAX_QUIET_ANSWER
+                {
+                    quiet.push_str(t);
+                }
+                return;
+            }
             if !live.replaying.load(Ordering::SeqCst) {
                 autonomous_turn(inner, id, live, update);
                 track_task(live, update);

@@ -155,3 +155,15 @@ pub(crate) async fn source_items(
 ) -> CmdResult<Vec<plyfold_core::plugins::SourceItem>> {
     state.engine.source_items(&dir, repo.as_deref(), &source, &query).await.map_err(err)
 }
+
+/// Whether a plugin reads this session's context breakdown
+#[tauri::command]
+pub(crate) async fn has_context_breakdown(state: State<'_, AppState>, session: String) -> CmdResult<bool> {
+    state.engine.has_context_breakdown(&session).await.map_err(err)
+}
+
+/// What fills the session's context window, read by a plugin in a turn kept out of the transcript
+#[tauri::command]
+pub(crate) async fn context_breakdown(state: State<'_, AppState>, session: String) -> CmdResult<Option<plyfold_core::plugins::ContextBreakdown>> {
+    state.engine.context_breakdown(&session).await.map_err(err)
+}

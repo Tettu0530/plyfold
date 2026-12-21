@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- What fills a session's context window: Show breakdown under the context meter lists the system prompt, tools, MCP, skills, the conversation, free space and the compaction reserve, with their tokens. A plugin reads it (schema 6, a context reader): Plyfold sends the plugin's command to the agent in a turn kept out of the transcript and the usage numbers. The `claude-context` example reads Claude Code's `/context`; see the plugin guide.
+
 ### Changed
 
 - A notice that a session stopped with an error, stalled or waits for you leaves the notification list once you mark it read, and stays read after a restart or a rename. It comes back only if the session leaves that state and returns to it.

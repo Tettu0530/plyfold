@@ -9,6 +9,8 @@ Copy a folder into Plyfold's plugin folder (Settings → Plugins → Open folder
   the agent (a hook).
 - `slack-on-turn-end`: posts to a Slack channel when a turn ends (a hook that reaches `hooks.slack.com` with a
   webhook URL kept as a secret).
+- `claude-context`: reads Claude Code's `/context` answer into the context breakdown under the context meter (a
+  context reader, schema 6).
 - `github-issues`: lists a repository's open issues in the new session draft (From an issue), to start a session
   or a comparison from one (a source that reaches `api.github.com`).
 
