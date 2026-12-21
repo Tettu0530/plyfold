@@ -22,7 +22,10 @@ use crate::{CoreError, Engine, EngineEvent};
 const SERVER: &str = "plyfold-mailbox";
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_MESSAGE: usize = 12_000;
-const DELIVERY_WAIT: Duration = Duration::from_secs(300);
+/// How long a message waits for a busy recipient. A turn can run for hours, so the message waits for it to end; the
+/// recipient's pane shows the waiting message, where the person can send it now or drop it. The cap only frees a
+/// delivery whose recipient never becomes free.
+const DELIVERY_WAIT: Duration = Duration::from_secs(24 * 3600);
 const SOCKET_WAIT: Duration = Duration::from_secs(3);
 /// A delegate call starts an agent and waits for part of its turn (see delegate::MAX_WAIT)
 const DELEGATE_WAIT: Duration = Duration::from_secs(120);

@@ -58,7 +58,7 @@ export const composer: Record<keyof typeof source, string> = {
   approvalChatAskHint: "默认：每次操作都请求确认",
   approvalSideAutoHint: "自动：允许读取文件和操作产物。运行命令需要确认，修改工作区文件的请求会被拒绝。",
   approvalSideAskHint: "默认：读取与命令也会逐次请求确认（始终拒绝修改工作区文件）",
-  mailWaiting: "来自其他会话的消息，正在等待此会话完成",
+  mailWaiting: "此会话完成后送达的消息",
   mailRequest: "发来了消息",
   mailReply: "回复了",
   mailDrop: "不投递",
