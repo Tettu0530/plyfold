@@ -308,6 +308,11 @@ impl Engine {
         let result = loop {
             match self.try_deliver(&to.id, &body).await {
                 Err(CoreError::Busy(_) | CoreError::AlreadyRunning(_)) if Instant::now() < end => {
+                    // An agent that takes input during a turn gets the message at its next break, as a person's
+                    // follow-up does; otherwise it waits for the turn to end
+                    if self.mail_choice(&mail_id) == Choice::Wait && matches!(self.steer(&to.id, &body, &[]).await, Ok(true)) {
+                        break Ok(());
+                    }
                     if !shown {
                         shown = true;
                         self.mail_waiting(

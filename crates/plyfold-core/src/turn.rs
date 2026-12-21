@@ -36,7 +36,12 @@ impl Engine {
     pub async fn steer(&self, id: &str, text: &str, attachments: &[Attachment]) -> Result<bool, CoreError> {
         let Ok(live) = self.inner.live(id) else { return Ok(false) };
         let mut followups = live.turn_followups.lock().await;
-        if !live.in_turn.load(Ordering::SeqCst) || live.closing.load(Ordering::SeqCst) || !live.client.supports_steering() {
+        // A turn Plyfold runs for itself (a context breakdown) takes no input
+        if !live.in_turn.load(Ordering::SeqCst)
+            || live.closing.load(Ordering::SeqCst)
+            || !live.client.supports_steering()
+            || live.quiet.lock().unwrap().is_some()
+        {
             return Ok(false);
         }
         let blocks = attach::prompt_blocks(text, attachments, live.client.supports_images(), &self.inner.data_dir.join("attachments"))

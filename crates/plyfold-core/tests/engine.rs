@@ -258,8 +258,8 @@ async fn a_message_for_a_busy_session_waits_and_can_be_sent_now_or_dropped() {
         }
     };
 
-    // The reviewer is in the middle of a turn
-    eng.prompt(&target.id, "wait for follow-up").await.unwrap();
+    // The reviewer is in the middle of a turn that takes no input
+    eng.prompt(&target.id, "hang").await.unwrap();
     wait_for(&mut events, |event| is_status(event, Status::Working)).await;
 
     // A message to a busy session waits, and the pane is told
@@ -296,6 +296,67 @@ async fn a_message_for_a_busy_session_waits_and_can_be_sent_now_or_dropped() {
     assert!(text.contains("Review this patch") && !text.contains("Never mind"));
     wait_for(&mut events, |event| matches!(event, EngineEvent::MailResolved { mail_id, .. } if *mail_id == first.id)).await;
     assert!(eng.waiting_mail().is_empty());
+    eng.close_session(&source.id).await.unwrap();
+    eng.close_session(&target.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_message_goes_into_a_turn_that_takes_input_like_a_follow_up() {
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let root = tmp("session-mailbox-steer");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
+    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let source = start("Author").await.unwrap();
+    let target = start("Reviewer").await.unwrap();
+    let mut events = eng.subscribe();
+    let args: Vec<String> = eng
+        .store()
+        .events(&source.id, None, 100)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .find_map(|value| {
+            let servers = value["params"]["mcpServers"].as_array()?;
+            let server = servers.iter().find(|server| server["name"] == "plyfold-mailbox")?;
+            serde_json::from_value(server["args"].clone()).ok()
+        })
+        .unwrap();
+
+    eng.prompt(&target.id, "wait for follow-up").await.unwrap();
+    wait_for(&mut events, |e| matches!(e, EngineEvent::Update { update, .. } if update["content"]["text"] == "ready for follow-up")).await;
+
+    let mut socket = tokio::net::TcpStream::connect(format!("127.0.0.1:{}", args[1])).await.unwrap();
+    let message = json!({"op":"message","session":args[2],"token":args[3],"request":{"to":target.id,"text":"Check the tests too"}});
+    socket.write_all(format!("{message}\n").as_bytes()).await.unwrap();
+    let mut result = String::new();
+    BufReader::new(socket).read_line(&mut result).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&result).unwrap()["session_id"], target.id);
+
+    // It joins the running turn, without waiting for it to end and without a waiting card
+    let mut injected = false;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(30), events.recv()).await.unwrap().unwrap() {
+            EngineEvent::MailWaiting { .. } => panic!("the message waited for the turn to end"),
+            EngineEvent::Update { session_id, update } if session_id == target.id && update["sessionUpdate"] == "plyfold_prompt_injected" => {
+                assert!(update["prompt"][0]["text"].as_str().unwrap().contains("Check the tests too"));
+                injected = true;
+            }
+            EngineEvent::Update { session_id, update }
+                if session_id == target.id && update["content"]["text"].as_str().is_some_and(|t| t.starts_with("follow-up:")) =>
+            {
+                assert!(update["content"]["text"].as_str().unwrap().contains("Check the tests too"));
+            }
+            EngineEvent::TurnEnded { session_id, .. } if session_id == target.id => break,
+            _ => {}
+        }
+    }
+    assert!(injected);
     eng.close_session(&source.id).await.unwrap();
     eng.close_session(&target.id).await.unwrap();
 }
