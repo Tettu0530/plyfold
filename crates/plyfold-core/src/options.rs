@@ -161,7 +161,8 @@ async fn restore_category_option(store: &Store, id: &str, live: &Live, sid: &str
     };
     if let Some(want) = saved {
         if current.as_deref() != Some(want)
-            && (choices.is_empty() || choices.iter().any(|c| c.value == want))
+            // A model may be one typed in by hand that the list does not name: the agent decides
+            && (category == Category::Model || choices.is_empty() || choices.iter().any(|c| c.value == want))
             && let Ok(opts) = live.client.set_config_option(sid, &opt_id, want).await
         {
             live.info.lock().unwrap().set_config(&opts);

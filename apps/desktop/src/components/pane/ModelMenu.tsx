@@ -1,6 +1,6 @@
 // Model and effort in one chip and one menu: the models, then "Effort ›" opening the effort levels to the side.
 // Agents with only one of the two get just that list.
-import { Check, ChevronRight, ChevronsUpDown, Search } from "lucide-react";
+import { Check, ChevronRight, ChevronsUpDown, CornerDownLeft, Search } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useState } from "react";
 
@@ -16,7 +16,8 @@ const MAX_HEIGHT = "max-h-[min(var(--radix-dropdown-menu-content-available-heigh
 const SCROLL = "min-h-0 flex-1 overflow-y-auto overscroll-contain";
 const CONTENT = "z-[58] min-w-[11rem] flex flex-col overflow-hidden nested-surface-1 border bg-popover text-popover-foreground shadow-md";
 /** The search box appears once the list is long enough to need it */
-const SEARCH_FROM = 8;
+/** What a model id looks like: no spaces, as API model ids and aliases are (claude-opus-5-6, gpt-6.1, opus[1m]) */
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,127}$/;
 const ITEM =
   "relative flex h-8 w-full shrink-0 cursor-default items-center gap-2 rounded-md pr-8 pl-2 text-sm outline-hidden select-none data-[highlighted]:bg-accent data-[state=open]:bg-accent";
 
@@ -26,11 +27,21 @@ const focusOnMount = (el: HTMLInputElement | null) => {
 };
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-function Choices({ option, onPick, query = "" }: { option: ConfigOption; onPick: (v: string) => void; query?: string }) {
+function Choices({
+  option,
+  onPick,
+  query = "",
+  hideEmpty = false,
+}: {
+  option: ConfigOption;
+  onPick: (v: string) => void;
+  query?: string;
+  hideEmpty?: boolean;
+}) {
   const t = useT();
   const needle = query.trim().toLowerCase();
   const choices = needle ? option.choices.filter((c) => `${c.name} ${c.value}`.toLowerCase().includes(needle)) : option.choices;
-  if (choices.length === 0) return <p className="px-2 py-2 text-sm text-muted-foreground">{t("composer.modelEmpty")}</p>;
+  if (choices.length === 0) return hideEmpty ? null : <p className="px-2 py-2 text-sm text-muted-foreground">{t("composer.modelEmpty")}</p>;
   return (
     <DropdownMenu.RadioGroup value={option.current ?? ""} onValueChange={onPick}>
       {choices.map((c) => (
@@ -60,7 +71,10 @@ export function ModelMenu({
   const [query, setQuery] = useState("");
 
   if (!model && !effort) return null;
-  const searchable = !!model && model.choices.length >= SEARCH_FROM;
+  // The search line is also where a model id the agent does not list is typed in (one newer than its list, say)
+  const searchable = !!model;
+  const typed = query.trim();
+  const customId = model && MODEL_ID.test(typed) && !model.choices.some((c) => c.value === typed) ? typed : null;
   const modelName = model ? (model.choices.find((c) => c.value === model.current)?.name ?? model.current) : null;
   const effortName = effort?.current ? capitalize(effort.current) : effort?.current;
   const label = [model && t("composer.modelLabel"), effort && t("composer.effortLabel")].filter(Boolean).join(" / ");
@@ -104,8 +118,9 @@ export function ModelMenu({
                   e.stopPropagation();
                   if (e.key === "Enter" && model) {
                     const first = model.choices.find((c) => `${c.name} ${c.value}`.toLowerCase().includes(query.trim().toLowerCase()));
-                    if (first) {
-                      onSet("model", first.value);
+                    const pick = first?.value ?? customId;
+                    if (pick) {
+                      onSet("model", pick);
                       e.currentTarget.blur();
                     }
                   }
@@ -115,7 +130,15 @@ export function ModelMenu({
           )}
           <div className={SCROLL}>
             {model ? (
-              <Choices option={model} query={query} onPick={(v) => onSet("model", v)} />
+              <>
+                <Choices option={model} query={query} onPick={(v) => onSet("model", v)} hideEmpty={!!customId} />
+                {customId && (
+                  <DropdownMenu.Item className={ITEM} onSelect={() => onSet("model", customId)}>
+                    <CornerDownLeft className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="truncate">{t("composer.modelUseId", { id: customId })}</span>
+                  </DropdownMenu.Item>
+                )}
+              </>
             ) : (
               effort && <Choices option={effort} onPick={(v) => onSet("thought_level", v)} />
             )}

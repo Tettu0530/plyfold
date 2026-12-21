@@ -18,6 +18,7 @@ export const store: Record<keyof typeof source, string> = {
   skippedLines: "… {count, plural, one {# línea} other {# líneas}}",
   newChatTitle: "Nueva conversación",
   startModelFailed: "No se pudo cambiar a {model}. Revisa el modelo antes de enviar el prompt en cola.",
+  modelSwitchFailed: "No se pudo cambiar a {model}: {error}",
   startModeFailed: "No se pudo cambiar a {mode}. Revisa el modo de permisos antes de enviar el prompt en cola.",
   compareStartFailed: "No se pudo iniciar una de las sesiones iniciadas en paralelo: {error}",
   rerunUnavailable: "Esta sesión no tiene worktree ni primera instrucción, así que no puede ejecutarse de nuevo.",
