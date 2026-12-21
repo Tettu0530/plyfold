@@ -146,7 +146,7 @@ impl Engine {
         let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
         let worktree = plyfold_worktree::head(std::path::Path::new(&repo)).is_some();
         // Without a worktree it would work in the repository itself: then it only reads
-        let access = if worktree { req.access } else { plyfold_store::Access::Read };
+        let access = if worktree { req.access } else { plyfold_store::Access::ReadOnly };
         let access_map = &self.inner.workflow_access;
         let child = self
             .start_session_with_created(StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree }, |rec| {

@@ -1,6 +1,6 @@
 // What a Superweave run may do: the access its sessions get (chosen when it is allowed), its limits, and the record of
 // what happened under them
-import { SquareTerminal } from "lucide-react";
+import { Check, FilePen, FileSearch, FolderX, SquareTerminal, X } from "lucide-react";
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "@/state/store";
@@ -9,14 +9,25 @@ import { tokens } from "@/lib/format";
 import type { AuditEntry, WorkflowAccess, WorkflowRecord } from "@/lib/types";
 import { Segmented } from "../Segmented";
 
-const ACCESS: WorkflowAccess[] = ["read", "edit", "commands"];
-const ACCESS_LABEL = { read: "subagent.wfAccessRead", edit: "subagent.wfAccessEdit", commands: "subagent.wfAccessCommands" } as const;
-const ACCESS_HINT = { read: "subagent.wfAccessReadHint", edit: "subagent.wfAccessEditHint", commands: "subagent.wfAccessCommandsHint" } as const;
+const ACCESS: WorkflowAccess[] = ["read_only", "workspace_write", "full_access"];
+const ACCESS_LABEL = {
+  read_only: "subagent.wfAccessReadOnly",
+  workspace_write: "subagent.wfAccessWorkspaceWrite",
+  full_access: "subagent.wfAccessFullAccess",
+} as const;
+/** What a sandbox level allows: each row from the level at `from` up (anything outside the worktree, never) */
+const CAPABILITIES = [
+  { label: "subagent.wfCapRead", Icon: FileSearch, from: 0 },
+  { label: "subagent.wfCapEdit", Icon: FilePen, from: 1 },
+  { label: "subagent.wfCapRun", Icon: SquareTerminal, from: 2 },
+  { label: "subagent.wfCapOutside", Icon: FolderX, from: ACCESS.length },
+] as const;
 
 export function AccessPicker({ value, onChange }: { value: WorkflowAccess; onChange: (v: WorkflowAccess) => void }) {
   const t = useT();
+  const level = ACCESS.indexOf(value);
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-2">
       <Segmented
         label={t("subagent.wfAccess")}
         value={value}
@@ -24,7 +35,22 @@ export function AccessPicker({ value, onChange }: { value: WorkflowAccess; onCha
         className="w-fit"
         options={ACCESS.map((a) => ({ value: a, label: t(ACCESS_LABEL[a]) }))}
       />
-      <p className="m-0 text-xs text-muted-foreground">{t(ACCESS_HINT[value])}</p>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+        {CAPABILITIES.map(({ label, Icon, from }) => {
+          const allowed = level >= from;
+          return (
+            <li key={label} className="flex items-center gap-2 text-xs">
+              <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className={allowed ? "text-foreground" : "text-muted-foreground"}>{t(label)}</span>
+              {allowed ? (
+                <Check className="ml-auto size-3.5 shrink-0 text-working" aria-label={t("subagent.wfCapAllowed")} />
+              ) : (
+                <X className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-label={t("subagent.wfCapDeclined")} />
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

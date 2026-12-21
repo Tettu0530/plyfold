@@ -726,7 +726,7 @@ impl Engine {
         }
         let repo = asking.repo_path.clone().ok_or("The session that asked has no repository.")?;
         // Shared and empty folders are read only: sessions working at once must not edit the same files
-        let access = if workspace == Workspace::Worktree { governance.access } else { plyfold_store::Access::Read };
+        let access = if workspace == Workspace::Worktree { governance.access } else { plyfold_store::Access::ReadOnly };
 
         // Queued beyond the concurrency; the place counts against the session limit from the call
         let placeholder = format!("pending:{}", crate::mailbox::token().unwrap_or_default());

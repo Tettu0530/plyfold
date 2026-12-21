@@ -131,7 +131,7 @@ A workflow runs under limits the agent proposes in `run_workflow` and the person
 
 | Argument | What it limits | Default |
 | --- | --- | --- |
-| `access` | What its sessions may do without asking: `read` (read and search files), `edit` (also edit inside their own worktree) or `commands` (also run commands). The approval card lets the person pick another level | `commands` |
+| `access` | The sandbox its sessions run in, without asking: `read_only` (read and search files), `workspace_write` (also edit inside their own worktree) or `full_access` (also run commands). Nothing outside the worktree is allowed at any level. The approval card shows what each level allows and lets the person pick another. The old names `read`, `edit` and `commands` are still accepted | `full_access` |
 | `profiles` | The only profiles `plyfold.agent` may use | any |
 | `max_sessions` | Sessions it may start in all | 50 |
 | `budget_tokens` | Tokens its sessions may use in all, counted from their usage after each turn; past it nothing more starts and the workflow fails with the reason | none |
@@ -142,7 +142,7 @@ declined at every level, and so is editing outside the worktree. Where the agent
 (Claude Code's `default`, Codex's `read-only`, Antigravity's `default`), Plyfold switches the session to it, so every
 action comes to Plyfold to answer, and keeps it there: while the workflow runs, the session's mode cannot be changed
 (a mode that never asks, such as `yolo`, would skip Plyfold's answers). Sessions started with `delegate` work the same
-way, with the access the caller gives (`commands` by default).
+way, with the sandbox the caller gives (`full_access` by default).
 
 Each workflow keeps a record (up to 1,000 lines): when it was allowed and with which limits, each session started and
 ended, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the

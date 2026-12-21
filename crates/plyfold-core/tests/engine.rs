@@ -1758,7 +1758,7 @@ async fn a_delegated_session_is_answered_by_its_access_and_keeps_its_mode() {
 
     // Given only editing, a command is declined
     let mut req = delegate_request("mock", "permission run-test", Some(30));
-    req.access = plyfold_store::Access::Edit;
+    req.access = plyfold_store::Access::WorkspaceWrite;
     let edit = eng.delegate(&parent.id, req).await.unwrap();
     assert_eq!(edit.status, DelegateStatus::Done);
     assert!(edit.answer.as_deref().unwrap_or_default().contains("permission rejected"), "{:?}", edit.answer);
@@ -2248,9 +2248,9 @@ async fn a_workflow_answers_its_sessions_requests_by_access_and_keeps_an_audit()
     }))
     .unwrap();
     let w = eng.request_workflow(&parent.id, req).await.unwrap();
-    assert_eq!(w.governance.access, Access::Commands);
+    assert_eq!(w.governance.access, Access::FullAccess);
     // The person narrows it to reading
-    eng.approve_workflow(&w.id, Some(Access::Read)).unwrap();
+    eng.approve_workflow(&w.id, Some(Access::ReadOnly)).unwrap();
 
     let done = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
@@ -2273,7 +2273,7 @@ async fn a_workflow_answers_its_sessions_requests_by_access_and_keeps_an_audit()
     assert!(result["fourth"].as_str().unwrap().contains("at most 3 sessions"), "{result}");
     let kinds: Vec<&str> = done.audit.iter().map(|a| a.kind.as_str()).collect();
     assert_eq!(kinds.first(), Some(&"allowed"));
-    assert!(done.audit[0].text.contains("access read"));
+    assert!(done.audit[0].text.contains("access read_only"));
     assert_eq!(kinds.iter().filter(|k| **k == "started").count(), 3);
     assert_eq!(kinds.iter().filter(|k| **k == "declined").count(), 2, "{kinds:?}");
     assert_eq!(kinds.last(), Some(&"done"));
