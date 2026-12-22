@@ -2771,7 +2771,25 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         }
         return;
       }
-      await api.setByCategory(id, category, value);
+      try {
+        await api.setByCategory(id, category, value);
+      } catch (e) {
+        // A model id typed in by hand may be one the agent does not run: say so in the transcript
+        if (category !== "model") throw e;
+        const error = String(e).replace(/^Error: /, "");
+        set((s) => {
+          const view = s.sessions[id];
+          return view
+            ? {
+                sessions: {
+                  ...s.sessions,
+                  [id]: { ...view, transcript: addNotice(view.transcript, t("store.modelSwitchFailed", { model: value, error }), "warning") },
+                },
+              }
+            : s;
+        });
+        return;
+      }
       if (category === "thought_level" && v) rememberEffort(v.record, value, true);
     },
 
