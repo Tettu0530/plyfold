@@ -245,4 +245,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitRenamedBranch: "A branch foi renomeada para {branch}",
   gitRenameBranchPushed: "Não é possível renomear uma branch que já foi enviada por push",
   gitMergeOtherBranch: "A pasta original está em {current}, então nada foi mesclado. Para mesclar em {target}, faça checkout de {target} na pasta original",
+  gitMergedOffer: "Mesclado. Remover o worktree?",
+  gitNotNow: "Agora não",
 };

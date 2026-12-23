@@ -247,4 +247,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitRenamedBranch: "브랜치 이름을 {branch}(으)로 바꿨습니다",
   gitRenameBranchPushed: "push한 브랜치는 이름을 바꿀 수 없습니다",
   gitMergeOtherBranch: "원래 폴더에서 {current}이(가) 체크아웃되어 있어 병합하지 않았습니다. {target}에 병합하려면 원래 폴더에서 {target}을(를) 체크아웃하세요",
+  gitMergedOffer: "병합되었습니다. worktree를 삭제할까요?",
+  gitNotNow: "나중에",
 };

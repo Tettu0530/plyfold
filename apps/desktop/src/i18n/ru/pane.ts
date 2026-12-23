@@ -248,4 +248,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitRenameBranchPushed: "Ветку, которая уже отправлена, нельзя переименовать",
   gitMergeOtherBranch:
     "В исходной папке выбрана ветка {current}, поэтому слияние не выполнено. Чтобы влить изменения в {target}, переключитесь на {target} в исходной папке",
+  gitMergedOffer: "Слито. Удалить worktree?",
+  gitNotNow: "Не сейчас",
 };

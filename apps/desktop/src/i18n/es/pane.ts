@@ -246,4 +246,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitRenameBranchPushed: "No se puede cambiar el nombre de una rama que ya se envió con push",
   gitMergeOtherBranch:
     "La carpeta original tiene {current} activa, así que no se fusionó nada. Para fusionar en {target}, cambia a {target} en la carpeta original",
+  gitMergedOffer: "Fusionado. ¿Eliminar el worktree?",
+  gitNotNow: "Ahora no",
 };

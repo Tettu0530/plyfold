@@ -248,4 +248,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitRenameBranchPushed: "Une branche déjà poussée ne peut pas être renommée",
   gitMergeOtherBranch:
     "Le dossier d'origine est sur {current}, rien n'a donc été fusionné. Pour fusionner dans {target}, basculez sur {target} dans le dossier d'origine",
+  gitMergedOffer: "Fusionné. Supprimer le worktree ?",
+  gitNotNow: "Plus tard",
 };

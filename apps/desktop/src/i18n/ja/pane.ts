@@ -244,4 +244,6 @@ export const pane = {
   gitRenameBranchPushed: "push 済みのブランチは名前を変更できません",
   gitMergeOtherBranch:
     "元のフォルダでは {current} がチェックアウトされているので、マージしません。{target} にマージするには、元のフォルダで {target} をチェックアウトしてください",
+  gitMergedOffer: "マージ済みです。worktree を削除しますか？",
+  gitNotNow: "今はしない",
 } satisfies Record<string, string>;

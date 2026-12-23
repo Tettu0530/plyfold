@@ -245,4 +245,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitRenamedBranch: "已将分支重命名为 {branch}",
   gitRenameBranchPushed: "已推送的分支不能重命名",
   gitMergeOtherBranch: "原文件夹当前检出的是 {current}，因此未合并。要合并到 {target}，请先在原文件夹中检出 {target}",
+  gitMergedOffer: "已合并。要删除 worktree 吗？",
+  gitNotNow: "暂不",
 };

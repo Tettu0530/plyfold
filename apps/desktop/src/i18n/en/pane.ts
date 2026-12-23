@@ -246,4 +246,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitRenameBranchPushed: "A branch that has been pushed cannot be renamed",
   gitMergeOtherBranch:
     "The original folder has {current} checked out, so nothing was merged. To merge into {target}, check out {target} in the original folder",
+  gitMergedOffer: "Merged. Remove the worktree?",
+  gitNotNow: "Not now",
 };

@@ -32,6 +32,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { type MessageKey, useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { nextGitStep, type NoStepReason } from "@/lib/gitNextStep";
+import { dismissMergedOffer, mergedOfferDismissed } from "@/lib/mergedOffer";
 import { fixChecksPrompt, resolvePrompt } from "@/lib/gitPrompts";
 import type { BranchStatus, FileStat, GitInfo, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -194,6 +195,8 @@ function CheckoutOverview({
   const [syncOutput, setSyncOutput] = useState<string | null>(null);
   const [running, setRunning] = useState<Action | null>(null);
   const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
+  // "Not now" on the offer to remove a merged session's worktree (asked once per session)
+  const [offerDismissed, setOfferDismissed] = useState(() => mergedOfferDismissed(r.id));
   const operation = useRef(false);
   const managed = !!r.worktree_path && !original;
   const branch = info?.branch;
@@ -325,7 +328,7 @@ function CheckoutOverview({
   // Renamed only while the branch is on this machine alone: not pushed, so no pull request either
   const canRename = managed && onSessionBranch && !conflict && !!branch && !info.upstream && !info.upstream_gone && !pr;
   const canDiscard = managed && onSessionBranch && !conflict && !!worktree && (worktree.dirty || worktree.commits > 0);
-  const step = nextGitStep({
+  const offered = nextGitStep({
     info,
     busy: busy || inTurn,
     managed,
@@ -334,6 +337,9 @@ function CheckoutOverview({
     pr: prKnown ? prResult.pr : undefined,
     prFailed,
   });
+  // Once the offer is turned down it is not made again; the removal moves to the menu
+  const step: typeof offered = offered.kind === "cleanUp" && offerDismissed ? { kind: "none", reason: "merged" } : offered;
+  const prMerged = pr?.state === "MERGED";
 
   const push: ActionItem = { id: "push", label: t("pane.gitPush"), Icon: ArrowUp, disabled: !canPush || busy, hint: t("pane.gitPushHint") };
   const pull: ActionItem = { id: "pull", label: t("pane.gitPull"), Icon: ArrowDown, disabled: !canPull || busy, hint: t("pane.gitPullHint") };
@@ -390,6 +396,7 @@ function CheckoutOverview({
     { id: "editor", label: t("diff.openInEditor"), Icon: ExternalLink },
     ...(branchUrl ? [{ id: "openBranch", label: t("pane.gitOpenWeb"), Icon: ExternalLink } as const] : []),
     ...(canDiscard ? [{ id: "discard", label: t("diff.discard"), Icon: Trash2, disabled: busy } as const] : []),
+    ...(offered.kind === "cleanUp" && offerDismissed ? [{ id: "cleanUp", label: t("pane.gitCleanUp"), Icon: Trash2, disabled: busy } as const] : []),
   ];
   const menu = actions.filter((item) => item.id !== primary?.id);
 
@@ -727,7 +734,7 @@ function CheckoutOverview({
                 <div className="flex flex-wrap items-center gap-2">
                   {step.kind === "cleanUp" && (
                     <p className="w-full text-xs text-muted-foreground">
-                      {worktree?.merged && target ? t("diff.alreadyMerged", { target }) : t("pane.gitWhyMerged")}
+                      {prMerged ? t("pane.gitMergedOffer") : worktree?.merged && target ? t("diff.alreadyMerged", { target }) : t("pane.gitWhyMerged")}
                     </p>
                   )}
                   {primary ? (
@@ -736,7 +743,24 @@ function CheckoutOverview({
                       {primary.label}
                     </button>
                   ) : (
-                    step.kind === "none" && <p className="min-w-0 grow text-xs text-muted-foreground">{t(WHY[step.reason])}</p>
+                    step.kind === "none" && (
+                      <p className="min-w-0 grow text-xs text-muted-foreground">
+                        {step.reason === "merged" && !prMerged && worktree?.merged && target ? t("diff.alreadyMerged", { target }) : t(WHY[step.reason])}
+                      </p>
+                    )
+                  )}
+                  {step.kind === "cleanUp" && (
+                    <button
+                      type="button"
+                      className={BUTTON}
+                      disabled={!!running}
+                      onClick={() => {
+                        dismissMergedOffer(r.id);
+                        setOfferDismissed(true);
+                      }}
+                    >
+                      {t("pane.gitNotNow")}
+                    </button>
                   )}
                   <DropdownMenu.Root>
                     <DropdownMenu.Trigger asChild>
@@ -758,7 +782,7 @@ function CheckoutOverview({
                           <DropdownMenu.Item
                             key={id}
                             title={hint}
-                            className={cn(ITEM, id === "discard" && "text-error")}
+                            className={cn(ITEM, (id === "discard" || id === "cleanUp") && "text-error")}
                             disabled={disabled}
                             onSelect={() => choose(id)}
                           >
