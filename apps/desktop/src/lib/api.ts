@@ -107,6 +107,7 @@ export const api = {
   stopShell: (run: number) => invoke<void>("stop_shell", { run }),
   reopenSession: (id: string) => invoke<void>("reopen_session", { id }),
   suspendSession: (id: string) => invoke<void>("suspend_session", { id }),
+  restartSession: (id: string) => invoke<void>("restart_session", { id }),
   changeFolder: (id: string, path: string) => invoke<SessionRecord>("change_folder", { id, path }),
   forkSession: (id: string, newWorktree: boolean) => invoke<SessionRecord>("fork_session", { id, newWorktree }),
   /** A new session that carries on from one of `id`'s messages: `turns` are the exchanges before it, and with `files`

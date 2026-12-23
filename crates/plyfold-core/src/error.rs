@@ -183,6 +183,9 @@ pub enum CoreError {
     /// Suspending now would lose something (see Engine::suspend_session)
     #[error("{0}")]
     CannotSuspend(crate::SuspendBlock),
+    /// Restarting the agent now would lose something (see Engine::restart_session)
+    #[error("{}", crate::lifecycle::restart_refusal(.0))]
+    CannotRestart(crate::SuspendBlock),
     #[error(
         "{}",
         plyfold_i18n::tr!(

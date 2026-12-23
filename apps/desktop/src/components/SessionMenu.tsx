@@ -1,5 +1,5 @@
 import { isStopped } from "@/lib/types";
-import { ArrowRightLeft, BrushCleaning, GitFork, ListRestart, Moon, Pencil, Pin, PinOff, Play, Repeat2, Square, Trash2 } from "lucide-react";
+import { ArrowRightLeft, BrushCleaning, GitFork, ListRestart, Moon, Pencil, Pin, PinOff, Play, Repeat2, RotateCw, Square, Trash2 } from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import { useRef, useState } from "react";
 
@@ -18,7 +18,7 @@ export const MENU_ITEM =
 export const Shortcut = ({ k }: { k: string }) => <Keys keys={[k]} className="ml-auto pl-4 opacity-70" />;
 
 /**
- * Keys that pick menu items while the menu is open: R rename, S stop, Z suspend or resume, F fork, C clean up worktrees, D delete. In the fork options N uses a new
+ * Keys that pick menu items while the menu is open: R rename, S stop, Z suspend or resume, E restart the agent, F fork, C clean up worktrees, D delete. In the fork options N uses a new
  * worktree and W keeps this workspace. In the delete options W also removes the worktree, D deletes the record only
  * (pressing D twice keeps the worktree) and esc goes back. A key clicks the item marked with data-key, so it behaves
  * exactly like choosing it with the pointer
@@ -40,9 +40,10 @@ function dismiss(el: HTMLElement | null) {
 /** Context menu for sidebar rows: rename, stop, suspend or resume, delete (with a choice to keep the worktree) */
 export function SessionMenu({ record, onRename, children }: { record: SessionRecord; onRename: () => void; children: React.ReactNode }) {
   const t = useT();
-  const { stopSession, suspendSession, reopen, trashSession, forkSession, handOver, rerunSession, arrangeSessions } = useStore.getState();
+  const { stopSession, suspendSession, restartSession, reopen, trashSession, forkSession, handOver, rerunSession, arrangeSessions } = useStore.getState();
   const content = useRef<HTMLDivElement>(null);
   const [suspending, setSuspending] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const profiles = useStore((s) => s.profiles);
   const [view, setView] = useState<"main" | "fork" | "hand" | "rerun" | "model" | "confirm">("main");
   // What is waiting for a yes in the confirm view, and the view a no goes back to
@@ -157,6 +158,26 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                   <Shortcut k="z" />
                 </ContextMenu.Item>
               )}
+              <ContextMenu.Item
+                data-key="e"
+                className={MENU_ITEM}
+                disabled={inTurn || restarting}
+                title={t("sessionMenu.restartHint")}
+                onSelect={(e) => {
+                  // Like suspending: the menu stays open until the agent is back, to say why if it cannot restart now
+                  e.preventDefault();
+                  setError(null);
+                  setRestarting(true);
+                  void restartSession(record.id)
+                    .then(() => dismiss(content.current))
+                    .catch((err) => setError(String(err)))
+                    .finally(() => setRestarting(false));
+                }}
+              >
+                <RotateCw className="size-3.5 text-muted-foreground" aria-hidden />
+                {restarting ? t("sessionMenu.restarting") : t("sessionMenu.restart")}
+                <Shortcut k="e" />
+              </ContextMenu.Item>
               <ContextMenu.Item
                 data-key="f"
                 className={MENU_ITEM}

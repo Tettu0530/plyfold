@@ -285,6 +285,7 @@ pub fn run() {
             commands::sessions::reopen_session,
             commands::sessions::suspend_session,
             commands::sessions::resume_session,
+            commands::sessions::restart_session,
             commands::sessions::change_folder,
             commands::sessions::fork_session,
             commands::sessions::rewind_session,

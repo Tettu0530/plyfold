@@ -131,6 +131,12 @@ pub(crate) async fn resume_session(state: State<'_, AppState>, id: String) -> Cm
     state.engine.resume_session(&id).await.map_err(err)
 }
 
+/// Restart a session's agent and reopen its conversation, so it loads its MCP servers again
+#[tauri::command]
+pub(crate) async fn restart_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.restart_session(&id).await.map_err(err)
+}
+
 #[tauri::command]
 pub(crate) async fn change_folder(state: State<'_, AppState>, id: String, path: String) -> CmdResult<SessionRecord> {
     state.engine.change_folder(&id, &expand_home(&path)).await.map_err(err)

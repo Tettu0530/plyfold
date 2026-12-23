@@ -1011,6 +1011,8 @@ export interface State extends PaneTabs {
   stopSession: (id: string) => Promise<void>;
   /** Stop an idle session's agent now, as the idle timer would (refused, with the reason, while work is going on) */
   suspendSession: (id: string) => Promise<void>;
+  /** Restart the agent and reopen the same conversation, so it loads its MCP servers and settings again */
+  restartSession: (id: string) => Promise<void>;
   /** Delete along with the log. With removeWorktree, also delete the worktree and branch */
   /** Sessions whose prompt waits for a usage limit to lift, and when it goes out (ms) */
   resumes: Record<string, number>;
@@ -3057,6 +3059,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     suspendSession: async (id) => {
       await api.suspendSession(id);
+    },
+
+    restartSession: async (id) => {
+      await api.restartSession(id);
     },
 
     switchToSession: async (id) => {

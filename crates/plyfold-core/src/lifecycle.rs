@@ -50,6 +50,52 @@ pub enum SuspendBlock {
     CannotReload,
 }
 
+/// Why the agent cannot be restarted now, in the person's language (the same cases as suspending)
+pub(crate) fn restart_refusal(block: &SuspendBlock) -> String {
+    match block {
+        SuspendBlock::Turn => plyfold_i18n::tr!(
+            "ターンの実行中はエージェントを再起動できません。終わるのを待つか、停止してから再起動してください",
+            "Cannot restart the agent while a turn is running. Wait for it to end, or stop it first",
+            "轮次进行中无法重启代理。请等待其结束，或先停止",
+            "No se puede reiniciar el agente mientras un turno está en curso. Espera a que termine o detenlo primero",
+            "Não é possível reiniciar o agente enquanto um turno está em andamento. Aguarde terminar ou pare-o primeiro",
+            "Impossible de redémarrer l'agent pendant un tour. Attendez qu'il se termine ou arrêtez-le d'abord",
+            "턴이 진행 중일 때는 에이전트를 다시 시작할 수 없습니다. 끝날 때까지 기다리거나 먼저 중지하세요",
+            "Нельзя перезапустить агента, пока идёт ход. Дождитесь его окончания или сначала остановите"
+        ),
+        SuspendBlock::Request => plyfold_i18n::tr!(
+            "許可や質問への回答待ちがあるため再起動できません。先に回答してください",
+            "Cannot restart the agent while a permission request or question is waiting. Answer it first",
+            "有待答复的权限请求或问题，无法重启代理。请先答复",
+            "No se puede reiniciar el agente mientras hay una solicitud de permiso o una pregunta pendiente. Respóndela primero",
+            "Não é possível reiniciar o agente enquanto há uma solicitação de permissão ou pergunta pendente. Responda primeiro",
+            "Impossible de redémarrer l'agent tant qu'une demande d'autorisation ou une question attend. Répondez d'abord",
+            "권한 요청이나 질문이 답변을 기다리고 있어 에이전트를 다시 시작할 수 없습니다. 먼저 답변하세요",
+            "Нельзя перезапустить агента, пока ждёт запрос разрешения или вопрос. Сначала ответьте"
+        ),
+        SuspendBlock::Background => plyfold_i18n::tr!(
+            "サブエージェントやバックグラウンドの処理がまだ動いているため再起動できません。終わってから再起動してください",
+            "Cannot restart the agent while subagents or background work are still running. Restart it once they finish",
+            "子代理或后台任务仍在运行，无法重启代理。请在其完成后再重启",
+            "No se puede reiniciar el agente mientras subagentes o tareas en segundo plano siguen en marcha. Reinícialo cuando terminen",
+            "Não é possível reiniciar o agente enquanto subagentes ou tarefas em segundo plano ainda estão em execução. Reinicie quando terminarem",
+            "Impossible de redémarrer l'agent tant que des sous-agents ou des tâches en arrière-plan tournent. Redémarrez-le quand ils auront fini",
+            "하위 에이전트나 백그라운드 작업이 아직 실행 중이어서 에이전트를 다시 시작할 수 없습니다. 끝난 뒤에 다시 시작하세요",
+            "Нельзя перезапустить агента, пока работают субагенты или фоновые задачи. Перезапустите после их завершения"
+        ),
+        SuspendBlock::CannotReload => plyfold_i18n::tr!(
+            "このエージェントは会話を開き直せない (session/load がない) ので、会話を保ったまま再起動できません",
+            "This agent cannot reopen a conversation (no session/load), so it cannot be restarted with the conversation kept",
+            "此代理无法重新打开对话（不支持 session/load），因此无法在保留对话的情况下重启",
+            "Este agente no puede reabrir una conversación (sin session/load), así que no se puede reiniciar conservando la conversación",
+            "Este agente não consegue reabrir uma conversa (sem session/load), então não pode ser reiniciado mantendo a conversa",
+            "Cet agent ne peut pas rouvrir une conversation (pas de session/load), donc il ne peut pas redémarrer en gardant la conversation",
+            "이 에이전트는 대화를 다시 열 수 없어서(session/load 없음) 대화를 유지한 채 다시 시작할 수 없습니다",
+            "Этот агент не умеет заново открывать разговор (нет session/load), поэтому его нельзя перезапустить с сохранением разговора"
+        ),
+    }
+}
+
 impl std::fmt::Display for SuspendBlock {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
@@ -215,6 +261,22 @@ impl Engine {
             return Err(CoreError::CannotSuspend(SuspendBlock::Turn));
         }
         Ok(())
+    }
+
+    /// Restart a session's agent and reopen the same conversation with session/load, so the agent reads its MCP
+    /// servers and settings again (the profile's and its own, such as Claude Code's MCP config). Refused, saying why,
+    /// in the same cases as suspend_session. A session whose agent is not running is simply reopened
+    pub async fn restart_session(&self, id: &str) -> Result<(), CoreError> {
+        let live = self.inner.live.lock().unwrap().get(id).cloned();
+        if let Some(live) = live {
+            if let Some(block) = self.suspend_block(id, &live) {
+                return Err(CoreError::CannotRestart(block));
+            }
+            if !self.suspend(id, &live).await {
+                return Err(CoreError::CannotRestart(SuspendBlock::Turn));
+            }
+        }
+        self.reopen_session(id).await
     }
 
     /// Reopen a suspended session now (its next prompt would also do it). Other sessions are left as they are

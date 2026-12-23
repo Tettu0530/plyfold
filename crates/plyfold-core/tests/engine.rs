@@ -2293,6 +2293,42 @@ async fn a_session_is_suspended_by_hand_only_when_nothing_would_be_lost() {
 }
 
 #[tokio::test]
+async fn restarting_the_agent_keeps_the_conversation_and_is_refused_mid_turn() {
+    use plyfold_core::{CoreError, SuspendBlock};
+    let base = tmp("restart-agent");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "restart".into(), repo: base.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
+
+    // Refused in a turn, with a message about restarting
+    eng.prompt(&s.id, "hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
+    let refused = eng.restart_session(&s.id).await;
+    assert!(matches!(refused, Err(CoreError::CannotRestart(SuspendBlock::Turn))));
+    assert!(!refused.unwrap_err().to_string().is_empty());
+    eng.cancel(&s.id).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+
+    // Idle, after a finished turn: the agent comes back on the same conversation
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+    let acp = eng.store().get_session(&s.id).unwrap().acp_session_id;
+    eng.restart_session(&s.id).await.unwrap();
+    assert!(eng.is_running(&s.id));
+    assert_eq!(eng.store().get_session(&s.id).unwrap().acp_session_id, acp);
+
+    // A suspended session is simply reopened
+    eng.suspend_session(&s.id).await.unwrap();
+    eng.restart_session(&s.id).await.unwrap();
+    assert!(eng.is_running(&s.id));
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     let base = tmp("cd");
     git_repo(&base);
