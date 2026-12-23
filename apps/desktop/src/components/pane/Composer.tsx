@@ -551,6 +551,9 @@ function MailRow({ scope, mail, busy }: { scope: string; mail: PendingMail; busy
 
 const EMPTY_QUEUE: Queued[] = [];
 const EMPTY_COMMANDS: SlashCommand[] = [];
+/** Plyfold's own command that opens the form for an Ultra Workflow, and a line that runs it */
+const ULTRA_COMMAND = "ultra-workflow";
+const ULTRA_LINE = /^\/ultra-workflow(?:\s+([\s\S]*))?$/;
 const EMPTY_MODELS: string[] = [];
 
 /** Editing a queued message in place: ⏎ saves (⇧⏎ for a new line), esc cancels, leaving the field saves */
@@ -658,6 +661,7 @@ export const Composer = memo(function Composer({
   onSendQueued,
   onShell,
   onCd,
+  onUltraWorkflow,
   root = null,
   commands,
   noPickers = false,
@@ -686,6 +690,8 @@ export const Composer = memo(function Composer({
   onShell?: (command: string) => void;
   /** `/cd folder` moves the session to another folder (only for a session working in a folder directly); the error, if any */
   onCd?: (path: string) => Promise<string | null>;
+  /** /ultra-workflow opens the form that starts an Ultra Workflow from this session, with what was typed after it */
+  onUltraWorkflow?: (goal: string) => void;
   /** Working directory for @-mentions (the session's worktree or repository) */
   root?: string | null;
   /** Slash commands to complete after "/" */
@@ -756,15 +762,20 @@ export const Composer = memo(function Composer({
     () => (onCd ? { name: "cd", description: t("composer.cdDescription"), hint: t("composer.cdHint"), local: true } : null),
     [onCd, t],
   );
+  const ultraCommand = useMemo<SlashCommand | null>(
+    () => (onUltraWorkflow ? { name: ULTRA_COMMAND, description: t("composer.ultraDescription"), hint: t("composer.ultraHint"), local: true } : null),
+    [onUltraWorkflow, t],
+  );
   const cmds = useMemo(() => {
     const merged = mergeCommands(commands ?? info?.commands ?? EMPTY_COMMANDS, pluginCommands);
-    return cdCommand
+    const own = [cdCommand, ultraCommand].filter((c): c is SlashCommand => c !== null);
+    return own.length
       ? mergeCommands(
-          [cdCommand],
-          merged.filter((c) => c.name !== "cd"),
+          own,
+          merged.filter((c) => !own.some((o) => o.name === c.name)),
         )
       : merged;
-  }, [commands, info?.commands, pluginCommands, cdCommand]);
+  }, [commands, info?.commands, pluginCommands, cdCommand, ultraCommand]);
   // Folders for what is typed after /cd, relative to the session's folder unless it starts with / or ~
   const cdQuery = cdCommand && !shellMode ? (/^\/cd\s+(\S*)$/.exec(text)?.[1] ?? null) : null;
   const [dirs, setDirs] = useState<string[]>([]);
@@ -791,7 +802,15 @@ export const Composer = memo(function Composer({
   const handleRemoveQueued = useCallback((k: string) => onUnqueue?.(k), [onUnqueue]);
   const handleSendQueued = useCallback((key: string) => onSendQueued?.(key), [onSendQueued]);
   const handleCompact = useCallback(() => onSend("/compact", []), [onSend]);
-  const slash = useSlash({ commands: cmds, models, dirs, text: shellMode ? "" : text, setText, textRef });
+  const runLocal = useCallback(
+    (c: SlashCommand, rest: string) => {
+      if (!c.local || c.name !== ULTRA_COMMAND || !onUltraWorkflow) return false;
+      onUltraWorkflow(rest);
+      return true;
+    },
+    [onUltraWorkflow],
+  );
+  const slash = useSlash({ commands: cmds, models, dirs, text: shellMode ? "" : text, setText, textRef, onRun: runLocal });
   // A whole command at the start is shown in blue, and its input hint faintly after "/name " (see CommandLayer)
   const command = shellMode ? null : commandAt(text, cmds);
   // In shell mode the command's name is coloured the same way
@@ -831,6 +850,14 @@ export const Composer = memo(function Composer({
         setRecipientError(error);
         return;
       }
+      updateText("");
+      att.clear();
+      return;
+    }
+    // /ultra-workflow opens its form with the goal typed after it; nothing is sent to the agent
+    const ultra = ultraCommand ? ULTRA_LINE.exec(typed) : null;
+    if (ultra && onUltraWorkflow) {
+      onUltraWorkflow((ultra[1] ?? "").trim());
       updateText("");
       att.clear();
       return;

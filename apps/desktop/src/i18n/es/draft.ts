@@ -71,4 +71,6 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchLoading: "Cargando ramas",
   startBranchNone: "Ninguna rama coincide",
   startBranchTitle: "Rama de inicio: {branch}",
+  modeUltra: "Flujo de trabajo Ultra",
+  ultraDetail: "El perfil elegido ejecuta el orquestador. Al empezar se pide aprobación.",
 };

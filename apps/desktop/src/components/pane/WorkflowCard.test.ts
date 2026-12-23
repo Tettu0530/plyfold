@@ -29,6 +29,7 @@ describe("workflow calls", () => {
   it("recognizes run_workflow however the agent names the tool", () => {
     expect(isWorkflowCall({ toolName: "mcp__plyfold-mailbox__run_workflow", title: "" })).toBe(true);
     expect(isWorkflowCall({ toolName: null, title: "plyfold-mailbox.run_workflow" })).toBe(true);
+    expect(isWorkflowCall({ toolName: "mcp__plyfold-mailbox__run_ultra_workflow", title: "" })).toBe(true);
     expect(isWorkflowCall({ toolName: "mcp__plyfold-mailbox__delegate", title: "" })).toBe(false);
   });
 

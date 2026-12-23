@@ -297,6 +297,11 @@ fn is_artifact_tool(v: &Value) -> bool {
 /// Plyfold's own session-message tools (send_message, list_sessions). Sessions may message each other freely, so the
 /// agent's own permission prompt would only get in the way
 fn is_mailbox_message_tool(v: &Value) -> bool {
+    is_mailbox_tool(v, |tool| matches!(tool, "send_message" | "list_sessions"))
+}
+
+/// A tool of Plyfold's own mailbox server that `wanted` accepts by name
+fn is_mailbox_tool(v: &Value, wanted: impl Fn(&str) -> bool) -> bool {
     if effective_kind(v) == Some("execute") {
         return false;
     }
@@ -304,12 +309,16 @@ fn is_mailbox_message_tool(v: &Value) -> bool {
         let lower = raw.trim().to_ascii_lowercase();
         let rest = lower.strip_prefix("mcp__").unwrap_or(&lower);
         ["plyfold-mailbox", "plyfold_mailbox"].iter().any(|server| {
-            ["__", "/", ":", "."].iter().any(|sep| {
-                rest.strip_prefix(server).and_then(|r| r.strip_prefix(sep)).is_some_and(|tool| matches!(tool.trim(), "send_message" | "list_sessions"))
-            })
+            ["__", "/", ":", "."].iter().any(|sep| rest.strip_prefix(server).and_then(|r| r.strip_prefix(sep)).is_some_and(|tool| wanted(tool.trim())))
         })
     };
     tool_name(v).is_some_and(matches) || (tool_name(v).is_none() && v["toolCall"]["title"].as_str().is_some_and(matches))
+}
+
+/// The tools an Ultra Workflow's orchestrator works through, and the shared state tools of a workflow's sessions:
+/// Plyfold checks each call itself, so the session's access level does not decline them
+fn is_workflow_mailbox_tool(v: &Value) -> bool {
+    is_mailbox_tool(v, |tool| crate::workflow::ORCHESTRATOR_TOOLS.contains(&tool) || matches!(tool, "workflow_state_get" | "workflow_state_set"))
 }
 
 /// Agents sometimes send the target only in the read tool's input, omitting toolCall.locations.
@@ -455,7 +464,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         let roots: Vec<PathBuf> =
             inner.store.get_session(id).map(|rec| [rec.worktree_path, rec.repo_path].into_iter().flatten().map(PathBuf::from).collect()).unwrap_or_default();
         let prompts = crate::prompt_file::state_prompts(&inner.state_dir, id);
-        if workflow_allows(access, &v, &roots, &prompts)
+        if (workflow_allows(access, &v, &roots, &prompts) || is_workflow_mailbox_tool(&v))
             && let Some(opt) = once.as_deref()
         {
             let _ = live.client.respond_permission(request_id, Some(opt)).await;
@@ -716,6 +725,19 @@ mod policy_tests {
         assert!(is_mailbox_message_tool(&claude));
         let run = serde_json::json!({ "toolCall": { "name": "mcp__plyfold-mailbox__send_message", "kind": "execute" } });
         assert!(!is_mailbox_message_tool(&run));
+    }
+
+    #[test]
+    fn workflow_tools_pass_at_every_access_level() {
+        let call = |name: &str| serde_json::json!({ "toolCall": { "name": name, "kind": "other" } });
+        for tool in ["task_start", "finish", "plan_set", "workflow_state_set"] {
+            assert!(is_workflow_mailbox_tool(&call(&format!("mcp__plyfold-mailbox__{tool}"))), "{tool}");
+        }
+        let claude = serde_json::json!({ "toolCall": { "title": "plyfold-mailbox: task_wait", "rawInput": { "timeout_seconds": 60 } } });
+        assert!(is_workflow_mailbox_tool(&claude));
+        assert!(!is_workflow_mailbox_tool(&call("mcp__plyfold-mailbox__delegate")));
+        assert!(!is_workflow_mailbox_tool(&call("mcp__other__task_start")));
+        assert!(!is_workflow_mailbox_tool(&call("task_start")));
     }
     use serde_json::json;
 

@@ -1,6 +1,6 @@
 import { isStopped } from "@/lib/types";
 import { GitFork, History, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import type { ApprovalMode, Category } from "@/lib/types";
@@ -30,6 +30,7 @@ import { withChoices } from "@/state/infoCache";
 import { Keys } from "../Keys";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
+import { UltraWorkflowStart } from "./UltraWorkflowStart";
 import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
 import { WorkflowQuestions } from "./WorkflowQuestion";
@@ -247,9 +248,18 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const onCd = useCallback((path: string) => useStore.getState().changeFolder(id, path), [id]);
   const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(id, mode), [setApprovalMode, id]);
   const onSet = useCallback((c: Category, v: string) => void setCategory(id, c, v), [setCategory, id]);
+  // The form that starts an Ultra Workflow, with the goal typed after /ultra-workflow; a new key each time it opens
+  const [ultraGoal, setUltraGoal] = useState<string | null>(null);
+  const [ultraKey, setUltraKey] = useState(0);
+  const openUltra = useCallback((goal: string) => {
+    setUltraGoal(goal);
+    setUltraKey((k) => k + 1);
+  }, []);
 
   if (!view) return null;
   const r = view.record;
+  // As the engine allows: a coding session in a repository, not started by another session or a workflow
+  const canRunWorkflow = !!r.repo_path && !r.chat && !r.side_of && !r.delegate_of && !r.trashed_at;
   // The first prompt and a "Starting" line show while the agent starts, or while a stopped session reopens to take a prompt
   const startup = view.reopening ? "reopening" : r.status === "starting" || view.startingPrompt ? "starting" : undefined;
 
@@ -307,6 +317,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             <QuestionForms session={id} forms={view.forms} />
             <WorkflowQuestions sessionId={id} />
             <SetupBar sessionId={id} />
+            {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} goal={ultraGoal} onClose={() => setUltraGoal(null)} />}
           </div>
 
           <ResumeBar id={id} />
@@ -336,6 +347,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             onSendQueued={onSendQueued}
             onShell={onShell}
             onCd={!r.worktree_path && r.repo_path && !r.chat && !r.side_of ? onCd : undefined}
+            onUltraWorkflow={canRunWorkflow ? openUltra : undefined}
             root={r.worktree_path ?? r.repo_path}
             // The running agent's list, else the last one in this session's log, else the one remembered for the profile
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}

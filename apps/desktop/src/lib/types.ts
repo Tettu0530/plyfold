@@ -236,6 +236,8 @@ export interface AgentForm {
   id: string;
   message: string;
   schema: { properties: Record<string, FormField>; required?: string[] };
+  /** When it arrived (ms; set by the app, not the engine) */
+  at?: number;
 }
 
 export interface FormChoice {
@@ -349,6 +351,10 @@ export interface WorkflowAgent {
   started_at: number | null;
   /** When its latest turn ended; null while one is under way */
   finished_at: number | null;
+  /** Times it was asked again because its answer did not match the schema the program gave */
+  reasks?: number;
+  /** Times it was told to continue after a failed turn (`retries`) */
+  retries?: number;
 }
 
 /** What a session did with its tools: calls by kind (read, edit, execute, …), and files read and changed */
@@ -385,6 +391,66 @@ export interface WorkflowRecord {
   state?: Record<string, unknown>;
   /** A question `plyfold.ask` put to the person, while the program waits for the answer */
   question?: WorkflowQuestion | null;
+  /** An Ultra Workflow: an orchestrator session plans and runs the work instead of a script */
+  ultra?: UltraState | null;
+}
+
+/** What starting an Ultra Workflow takes (run_ultra_workflow's arguments); absent fields take the engine's defaults */
+export interface UltraRequest {
+  goal: string;
+  title?: string;
+  /** The orchestrator's profile */
+  profile?: string;
+  /** The only profiles its tasks may use; absent for any */
+  profiles?: string[];
+  /** The access ceiling */
+  access?: WorkflowAccess;
+  commands?: string[];
+  budget_tokens?: number;
+  max_sessions?: number;
+  concurrency?: number;
+}
+
+/** What an Ultra Workflow keeps besides a workflow's record */
+export interface UltraState {
+  goal: string;
+  /** The profile the orchestrator runs on */
+  orchestrator_profile: string;
+  /** The orchestrator's session, once it started */
+  orchestrator: string | null;
+  tasks: UltraTask[];
+  /** When the wall-clock limit passes */
+  deadline_at: number | null;
+  /** Times Plyfold restarted, woke and nudged the orchestrator */
+  restarts: number;
+  wakes: number;
+  nudges: number;
+}
+
+export type UltraTaskStatus = "planned" | "running" | "ended" | "done" | "skipped";
+
+/** One task of an Ultra Workflow's plan */
+export interface UltraTask {
+  id: string;
+  title: string;
+  detail: string;
+  depends_on: string[];
+  profile: string | null;
+  access: WorkflowAccess | null;
+  workspace: string | null;
+  status: UltraTaskStatus;
+  /** The session working on it (the latest, when it was started again) */
+  session: string | null;
+  /** How its latest run ended: "done", "failed" or "stopped" */
+  outcome: string | null;
+  error: string | null;
+  data: unknown;
+  branch: string | null;
+  changes: unknown;
+  /** The orchestrator's note from task_done */
+  note: string | null;
+  unreported: boolean;
+  runs: number;
 }
 
 /** A question a workflow's program asks the person */

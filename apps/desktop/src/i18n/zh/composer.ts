@@ -77,4 +77,6 @@ export const composer: Record<keyof typeof source, string> = {
   ctxFreeSpace: "剩余",
   ctxAutocompactBuffer: "自动压缩预留",
   ctxCompactBuffer: "压缩预留",
+  ultraDescription: "交给编排者一个目标，由它计划并执行",
+  ultraHint: "[目标]",
 };

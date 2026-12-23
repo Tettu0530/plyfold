@@ -70,4 +70,6 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchLoading: "Carregando branches",
   startBranchNone: "Nenhuma branch corresponde",
   startBranchTitle: "Branch inicial: {branch}",
+  modeUltra: "Fluxo de trabalho Ultra",
+  ultraDetail: "O perfil escolhido executa o orquestrador. Ao iniciar, a aprovação é pedida antes.",
 };

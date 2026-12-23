@@ -69,4 +69,6 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchLoading: "正在读取分支",
   startBranchNone: "没有匹配的分支",
   startBranchTitle: "起始分支：{branch}",
+  modeUltra: "Ultra 工作流",
+  ultraDetail: "所选配置运行编排者。开始后会先请求审批。",
 };

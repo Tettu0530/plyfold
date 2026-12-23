@@ -156,6 +156,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbSideChat: "侧边对话",
   kbQuickOpen: "快速打开文件",
   kbMarkdownSource: "在 Markdown 编辑和源码之间切换",
+  kbInbox: "打开待处理",
   update: "更新",
   updateDetail: "检查是否有新版本。启动后以及每 6 小时也会自动检查",
   updateCheck: "检查更新",

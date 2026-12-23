@@ -18,7 +18,7 @@ import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
 import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
-import type { KeptBranch, SlashCommand } from "@/lib/types";
+import type { KeptBranch, SlashCommand, UltraRequest } from "@/lib/types";
 import type {
   AgentForm,
   AppSettings,
@@ -863,7 +863,10 @@ export interface State extends PaneTabs {
   loadUsage: () => Promise<void>;
   updateDraft: (id: string, patch: Partial<Draft>) => void;
   /** Start a draft as a real session (swapped in place in the same pane) */
-  startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[]) => Promise<void>;
+  /** Start the draft's session (with a first prompt, if any); the new session's id, or null when it did not start */
+  startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[], title?: string) => Promise<string | null>;
+  /** Start the draft's session without a prompt and ask it for an Ultra Workflow (the approval card follows) */
+  startUltraDraft: (id: string, request: UltraRequest) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen. With `file`, that file's diff is shown in it */
   openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;
@@ -998,6 +1001,9 @@ export interface State extends PaneTabs {
   workflows: Record<string, WorkflowRecord>;
   /** Workflow ids by the session that asked, so per-session lookups do not scan every workflow */
   workflowsBySession: Record<string, string[]>;
+  /** Workflows seen failing while the app ran, and when: the inbox lists them until the person sets them aside */
+  failedWorkflows: Record<string, number>;
+  dismissFailedWorkflow: (id: string) => void;
   loadWorkflows: (sessionId: string) => Promise<void>;
   reopen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
@@ -1258,6 +1264,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
           toolCall: e.tool_call,
           options: e.options,
           ...(e.subagent_id ? { subagentId: e.subagent_id } : {}),
+          at: Date.now(),
         },
       ];
       break;
@@ -1265,7 +1272,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       next.permissions = v.permissions.filter((permission) => permission.permissionId !== e.permission_id);
       break;
     case "form_requested":
-      next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema }];
+      next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema, at: Date.now() }];
       next.transcript = recordFormRequested(v.transcript, {
         id: e.form_id,
         toolCallId: e.tool_call_id ?? null,
@@ -1517,6 +1524,14 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     approvalModes: {},
     workflows: {},
     workflowsBySession: {},
+    failedWorkflows: {},
+    dismissFailedWorkflow: (id) =>
+      set((s) => {
+        if (!(id in s.failedWorkflows)) return s;
+        const failedWorkflows = { ...s.failedWorkflows };
+        delete failedWorkflows[id];
+        return { failedWorkflows };
+      }),
     diffVersion: 0,
     bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
     diffFile: null,
@@ -1637,18 +1652,20 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const before = get().workflows[e.workflow.id];
           const { notify_permission, notify_workflow } = get().settings;
           const asking = get().sessions[e.workflow.session_id]?.record.title ?? t("store.fallbackTitle");
-          const note = (body: string) => notify({ title: asking, body, session: e.workflow.session_id });
+          const note = (body: string, quiet = false) => notify({ title: asking, body, session: e.workflow.session_id, quiet });
           if (e.workflow.status === "pending" && before?.status !== "pending" && notify_permission !== false) note(t("subagent.wfRequested"));
           if (e.workflow.question && e.workflow.question.question !== before?.question?.question && notify_permission !== false)
             note(t("subagent.wfQuestionAsked", { title: e.workflow.title }));
           // Stopped is the person's own doing
           if (before?.status === "running" && notify_workflow !== false) {
-            if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }));
+            if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }), true);
             if (e.workflow.status === "failed") note(t("store.notifyWorkflowFailed", { title: e.workflow.title }));
           }
+          const failedNow = before?.status === "running" && e.workflow.status === "failed";
           set((s) => ({
             workflows: { ...s.workflows, [e.workflow.id]: mergeWorkflow(s.workflows[e.workflow.id], e.workflow) },
             workflowsBySession: indexWorkflows(s.workflowsBySession, [e.workflow]),
+            ...(failedNow ? { failedWorkflows: { ...s.failedWorkflows, [e.workflow.id]: e.workflow.finished_at ?? Date.now() } } : {}),
           }));
           return;
         }
@@ -1702,7 +1719,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           if (subject?.record.side_of) return Object.keys(patch).length ? patch : s;
           const title = subject?.record.title ?? t("store.fallbackTitle");
           const sessionId = (e as { session_id?: string }).session_id;
-          const note = (body: string) => notify({ title, body, session: sessionId });
+          // A turn that finished well posts without a sound: nothing waits on the person
+          const note = (body: string, quiet = false) => notify({ title, body, session: sessionId, quiet });
           const { notify_permission, notify_turn_end, notify_delegate, notify_limit, notify_stalled } = get().settings;
           if (e.type === "permission_requested" && notify_permission !== false) note(t("store.notifyPermission"));
           if (e.type === "form_requested" && notify_permission !== false) note(t("permission.question"));
@@ -1717,9 +1735,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             } else if (inWorkflow) {
               // nothing
             } else if (delegated) {
-              if (notify_delegate !== false) note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyDelegateDone"));
+              if (notify_delegate !== false) note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyDelegateDone"), !e.error);
             } else if (notify_turn_end !== false) {
-              note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"));
+              note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"), !e.error);
             }
           }
           // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)
@@ -2597,19 +2615,34 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
-    startDraft: async (id, prompt, attachments = [], recipients = []) => {
+    startUltraDraft: async (id, request) => {
+      // Titled by the goal's first line, as a first prompt would title it
+      const session = await get().startDraft(id, "", [], [], request.title ?? request.goal.trim().split("\n")[0].slice(0, 40));
+      if (!session) return;
+      try {
+        await api.requestUltraWorkflow(session, request);
+      } catch (e) {
+        // The session is there: say why nothing waits for approval, where the person now looks
+        set((s) => {
+          const view = s.sessions[session];
+          return view ? { sessions: { ...s.sessions, [session]: { ...view, transcript: addNotice(view.transcript, String(e), "error") } } } : s;
+        });
+      }
+    },
+
+    startDraft: async (id, prompt, attachments = [], recipients = [], title) => {
       const { drafts, infoCache, sessions } = get();
       const d = drafts[id];
-      if (!d?.profile || d.busy) return;
+      if (!d?.profile || d.busy) return null;
       // A first message to other sessions: "@a @b text". The addresses are not part of what is sent
       const range = recipients.length ? recipientMentions(prompt, recipients) : null;
       const body = range ? prompt.slice(range.leadEnd).trim() : prompt;
       if (recipients.length) {
         if (!range?.all || recipients.some((r) => !sessions[r.id] || !isListed(sessions[r.id]))) {
           get().updateDraft(id, { error: t("composer.sessionRecipientUnavailable") });
-          return;
+          return null;
         }
-        if (!body && attachments.length === 0) return;
+        if (!body && attachments.length === 0) return null;
       }
       const recipient = recipients[0];
       const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
@@ -2637,7 +2670,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         // A folder that is not a git repository has no worktree to start in
         if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
           get().updateDraft(id, { worktree: false, compare: null, busy: false, error: t("draft.notGit"), startingPrompt: undefined });
-          return;
+          return null;
         }
         try {
           if (!d.chat) localStorage.setItem(LAST_REPO_KEY, d.repo);
@@ -2645,11 +2678,11 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         } catch {
           // Continue even if saving fails
         }
-        const title = body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
+        const sessionTitle = title || body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
         const rec = d.chat
-          ? await api.startChat(d.profile, title, showSession)
+          ? await api.startChat(d.profile, sessionTitle, showSession)
           : await api.startSession(
-              { profile: d.profile, repo: d.repo, title, worktree: d.worktree, branch: d.worktree ? { base: d.base, hint: body } : undefined },
+              { profile: d.profile, repo: d.repo, title: sessionTitle, worktree: d.worktree, branch: d.worktree ? { base: d.base, hint: body } : undefined },
               showSession,
             );
         if (!createdId) showSession(rec);
@@ -2678,6 +2711,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           return { ...tabs, drafts, sessions };
         });
         await sendStartingPrompt(rec.id, firstPrompt, attachments, choiceError, !!recipient);
+        return rec.id;
       } catch (e) {
         const session = createdId;
         if (session) {
@@ -2693,6 +2727,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           });
         }
         get().updateDraft(id, { busy: false, error: String(e), startingPrompt: undefined });
+        return null;
       } finally {
         const session = createdId;
         if (session) {

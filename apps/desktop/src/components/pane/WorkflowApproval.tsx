@@ -11,6 +11,7 @@ import { useStore } from "@/state/store";
 import { Keys } from "../Keys";
 import { newestPending, openWorkflowPanel } from "./WorkflowCard";
 import { AccessPicker, CommandList, GovernanceLimits } from "./WorkflowGovernance";
+import { OrchestratorProfile, UltraGoal } from "./WorkflowPlan";
 import type { WorkflowAccess } from "@/lib/types";
 
 export function WorkflowApproval({ sessionId }: { sessionId: string }) {
@@ -29,6 +30,8 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
   const [error, setError] = useState<string | null>(null);
   const focusAllow = useCallback((button: HTMLButtonElement | null) => button?.focus({ preventScroll: true }), []);
   if (!workflow) return null;
+  // An Ultra Workflow has a goal and an orchestrator instead of a script
+  const ultra = workflow.ultra ?? null;
 
   const act = (allow: boolean) => {
     setBusy(true);
@@ -49,24 +52,27 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
             <Network className="mt-0.5 size-4 shrink-0 text-permission" aria-hidden />
             <span className="min-w-0 font-medium wrap-anywhere">{t("subagent.wfAskTitle", { title: workflow.title })}</span>
           </div>
-          <p className="m-0 text-xs text-muted-foreground">{t("subagent.wfAsk")}</p>
+          <p className="m-0 text-xs text-muted-foreground">{t(ultra ? "subagent.wfUltraAsk" : "subagent.wfAsk")}</p>
+          {ultra && <UltraGoal goal={ultra.goal} />}
           <span className="flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground tabular">
             <span>{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
-            {defaultProfile && <span>{t("subagent.wfDefaultProfile", { profile: defaultProfile })}</span>}
+            {ultra ? <OrchestratorProfile ultra={ultra} /> : defaultProfile && <span>{t("subagent.wfDefaultProfile", { profile: defaultProfile })}</span>}
           </span>
           <GovernanceLimits workflow={workflow} />
           <CommandList workflow={workflow} />
           <AccessPicker value={access ?? workflow.governance.access} onChange={setAccess} />
-          <button
-            type="button"
-            aria-expanded={showScript}
-            onClick={() => setShowScript((v) => !v)}
-            className="flex w-fit items-center gap-1 rounded-md px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <ChevronRight className={cn("size-3.5 transition-transform motion-reduce:transition-none", showScript && "rotate-90")} aria-hidden />
-            {t("subagent.wfScript")}
-          </button>
-          {workflow.inputs != null && (
+          {!ultra && (
+            <button
+              type="button"
+              aria-expanded={showScript}
+              onClick={() => setShowScript((v) => !v)}
+              className="flex w-fit items-center gap-1 rounded-md px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <ChevronRight className={cn("size-3.5 transition-transform motion-reduce:transition-none", showScript && "rotate-90")} aria-hidden />
+              {t("subagent.wfScript")}
+            </button>
+          )}
+          {!ultra && workflow.inputs != null && (
             <>
               <button
                 type="button"
@@ -84,7 +90,7 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
               )}
             </>
           )}
-          {showScript && (
+          {!ultra && showScript && (
             <pre className="m-0 shrink-0 rounded-lg bg-background px-2.5 py-1.5 font-mono text-xs leading-relaxed whitespace-pre-wrap">
               {workflow.script || "—"}
             </pre>

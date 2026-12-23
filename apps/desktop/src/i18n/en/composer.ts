@@ -77,4 +77,6 @@ export const composer: Record<keyof typeof source, string> = {
   ctxFreeSpace: "Free",
   ctxAutocompactBuffer: "Auto-compact reserve",
   ctxCompactBuffer: "Compact reserve",
+  ultraDescription: "Hand a goal to an orchestrator that plans and runs the work",
+  ultraHint: "[goal]",
 };

@@ -67,4 +67,6 @@ export const draft = {
   startBranchLoading: "ブランチを読み込み中",
   startBranchNone: "一致するブランチがありません",
   startBranchTitle: "開始ブランチ: {branch}",
+  modeUltra: "Ultra ワークフロー",
+  ultraDetail: "選んだプロファイルがオーケストレーターになります。開始すると承認の確認が出ます。",
 } satisfies Record<string, string>;

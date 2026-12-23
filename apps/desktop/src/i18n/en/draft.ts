@@ -69,4 +69,6 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchLoading: "Loading branches",
   startBranchNone: "No branches match",
   startBranchTitle: "Start branch: {branch}",
+  modeUltra: "Ultra Workflow",
+  ultraDetail: "The chosen profile runs the orchestrator. Starting asks for approval first.",
 };

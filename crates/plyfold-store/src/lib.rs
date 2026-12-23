@@ -26,7 +26,10 @@ pub use history::History;
 pub use tool_activity::{ToolActivity, ToolTally};
 pub(crate) use usage::usage_kind;
 pub use usage::{ResultCursor, UsageEvent};
-pub use workflow::{Access, AuditEntry, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion, WorkflowRecord, WorkflowStatus};
+pub use workflow::{
+    Access, AuditEntry, UltraState, UltraTask, UltraTaskStatus, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion, WorkflowRecord,
+    WorkflowStatus,
+};
 
 /// Notes around the updates sent to rebuild a session's existing transcript.
 pub const REPLAY_BEGIN: &str = "replay:begin";
@@ -971,6 +974,7 @@ mod tests {
                 other: true,
             }),
             state: serde_json::json!({ "claimed": ["a.rs"], "count": 2 }).as_object().unwrap().clone(),
+            ultra: None,
         };
         store.insert_workflow(&w).unwrap();
         assert_eq!(store.get_workflow("w1").unwrap(), w);
@@ -980,6 +984,13 @@ mod tests {
         w.agents.push(WorkflowAgent { session: "s9".into(), ..Default::default() });
         w.audit.push(AuditEntry { at: 2, kind: "started".into(), session: Some("s9".into()), text: "claude".into() });
         w.tokens = 420;
+        w.ultra = Some(UltraState {
+            goal: "Ship it".into(),
+            orchestrator_profile: "claude".into(),
+            orchestrator: Some("s8".into()),
+            tasks: vec![UltraTask { id: "a".into(), depends_on: vec!["b".into()], status: UltraTaskStatus::Ended, unreported: true, ..Default::default() }],
+            ..Default::default()
+        });
         store.update_workflow(&w).unwrap();
         assert_eq!(store.workflows_of(&rec.id).unwrap(), vec![w.clone()]);
         let failed = store.fail_unfinished_workflows("closed").unwrap();

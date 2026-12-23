@@ -165,6 +165,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbSideChat: "Discussion annexe",
   kbQuickOpen: "Ouverture rapide",
   kbMarkdownSource: "Basculer Markdown entre édition et source",
+  kbInbox: "Ouvrir ce qui vous attend",
   update: "Mises à jour",
   updateDetail: "Recherche une version plus récente. Plyfold vérifie aussi peu après son lancement et toutes les six heures.",
   updateCheck: "Rechercher des mises à jour",

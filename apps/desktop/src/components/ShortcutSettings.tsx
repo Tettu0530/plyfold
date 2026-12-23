@@ -31,6 +31,7 @@ const LABEL: Record<Action, MessageKey> = {
   sideChat: "settings.kbSideChat",
   quickOpen: "settings.kbQuickOpen",
   markdownSource: "settings.kbMarkdownSource",
+  inbox: "settings.kbInbox",
 };
 
 export function ShortcutSettings({ onError }: { onError: (e: string) => void }) {

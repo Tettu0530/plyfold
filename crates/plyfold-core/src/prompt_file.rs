@@ -100,6 +100,12 @@ pub(crate) fn deliverable(place: &Place, prompt: &str) -> io::Result<String> {
     Ok(short_prompt(&path, prompt))
 }
 
+/// Write a long text (an Ultra Workflow task's answer) where a long prompt to that session would go, so it can read
+/// the whole of it; the file's absolute path. Blocking
+pub(crate) fn write_text(place: &Place, text: &str) -> io::Result<PathBuf> {
+    write(place, text)
+}
+
 /// Write `prompt` to the next free `<n>.md` of the place's folder; the file's absolute path
 fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
     let dir = place.dir();

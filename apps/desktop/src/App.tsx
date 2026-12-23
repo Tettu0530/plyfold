@@ -10,6 +10,8 @@ import { onNotificationOpened } from "@/lib/notify";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ImagePreview } from "./components/ImagePreview";
 import { Notifications } from "./components/Notifications";
+import { Inbox } from "./components/Inbox";
+import { setInboxOpen, useInboxUi } from "./state/inbox";
 import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { PluginInstallDialog } from "./components/PluginInstallDialog";
@@ -156,6 +158,7 @@ function useShortcuts() {
           const r = sid ? s.records[sid] : undefined;
           if (sid && r && !r.chat && (r.worktree_path ?? r.repo_path)) s.setQuickOpen(sid);
         },
+        inbox: () => setInboxOpen(!useInboxUi.getState().open),
       };
       run[action]();
     };
@@ -240,6 +243,7 @@ export default function App() {
             <ArtifactLibraryButton />
             <TerminalButton />
             <BrowserButton />
+            <Inbox />
             <Notifications />
           </div>
         </header>

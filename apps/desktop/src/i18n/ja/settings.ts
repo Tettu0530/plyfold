@@ -157,6 +157,7 @@ export const settings = {
   kbSideChat: "サイドチャット",
   kbQuickOpen: "ファイルを開く",
   kbMarkdownSource: "Markdown の編集とソースを切り替え",
+  kbInbox: "対応待ちを開く",
   update: "アップデート",
   updateDetail: "新しいバージョンを確認します。起動後と 6 時間ごとにも自動で確認します",
   updateCheck: "更新を確認",

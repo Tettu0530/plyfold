@@ -21,6 +21,17 @@ pub(crate) async fn workflow_activity(state: State<'_, AppState>, id: String) ->
     tauri::async_runtime::spawn_blocking(move || engine.workflow_activity(&id).map_err(err)).await.map_err(err)?
 }
 
+/// The person asks for an Ultra Workflow from the window (the draft or the composer's "/" menu): recorded as if the
+/// session's agent had called run_ultra_workflow, so it waits on the same approval card
+#[tauri::command]
+pub(crate) async fn request_ultra_workflow(
+    state: State<'_, AppState>,
+    session: String,
+    request: plyfold_core::workflow::UltraRequest,
+) -> CmdResult<plyfold_store::WorkflowRecord> {
+    state.engine.request_ultra_workflow(&session, request).await.map_err(err)
+}
+
 #[tauri::command]
 pub(crate) async fn approve_workflow(state: State<'_, AppState>, id: String, access: Option<plyfold_store::Access>) -> CmdResult<()> {
     state.engine.approve_workflow(&id, access).map_err(err)

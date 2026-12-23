@@ -71,4 +71,6 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchLoading: "Chargement des branches",
   startBranchNone: "Aucune branche ne correspond",
   startBranchTitle: "Branche de départ : {branch}",
+  modeUltra: "Workflow Ultra",
+  ultraDetail: "Le profil choisi exécute l'orchestrateur. Le démarrage demande d'abord l'autorisation.",
 };

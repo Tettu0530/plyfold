@@ -159,6 +159,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbSideChat: "Side chat",
   kbQuickOpen: "Quick open",
   kbMarkdownSource: "Switch Markdown between edit and source",
+  kbInbox: "Open Needs you",
   update: "Updates",
   updateDetail: "Looks for a newer version. Plyfold also checks a little after it starts and every six hours",
   updateCheck: "Check for updates",

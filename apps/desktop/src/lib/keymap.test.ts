@@ -54,6 +54,13 @@ describe("keymap", () => {
     expect(rebind({ search: "cmd+p" }, "search", "cmd+k").overrides).toEqual({});
   });
 
+  it("gives every default its own combo, none of them reserved", () => {
+    const bound = Object.values(DEFAULT_BINDINGS).filter(Boolean);
+    expect(new Set(bound).size).toBe(bound.length);
+    for (const combo of bound) expect(comboProblem(combo)).toBeNull();
+    expect(actionFor(ev("KeyI", { metaKey: true, shiftKey: true }), DEFAULT_BINDINGS, true)).toBe("inbox");
+  });
+
   it("uses Ctrl as the primary modifier on Windows", () => {
     expect(comboOf(ev("KeyK", { ctrlKey: true }), false)).toBe("cmd+k");
     // The Windows key is not a modifier there

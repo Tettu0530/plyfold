@@ -408,3 +408,10 @@ pub(crate) fn rename_session(state: State<'_, AppState>, id: String, title: Stri
 pub(crate) fn notify(app: tauri::AppHandle, notice: notifications::Notice) {
     notifications::post(&app, notice);
 }
+
+/// The number of things waiting on the person (permission requests, questions, workflow requests, errors), shown on
+/// the app's icon; 0 clears it
+#[tauri::command]
+pub(crate) fn set_attention_badge(app: tauri::AppHandle, count: u32) {
+    notifications::set_badge(&app, count);
+}
