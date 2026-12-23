@@ -255,6 +255,24 @@ pub(crate) async fn unmerged_commits(state: State<'_, AppState>, ids: Vec<String
     blocking(&state, move |engine| engine.unmerged_commits(&ids)).await
 }
 
+/// Entries walked before a worktree's size is given up as too costly to count
+const SIZE_WALK_LIMIT: usize = 20_000;
+
+/// The bytes each session's worktree takes, or None where counting would walk too many files (or the folder is gone)
+#[tauri::command]
+pub(crate) async fn worktree_sizes(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<(String, Option<u64>)>> {
+    blocking(&state, move |engine| {
+        let mut out = Vec::new();
+        for id in ids {
+            let rec = engine.store().get_session(&id)?;
+            let size = rec.worktree_path.as_deref().and_then(|p| plyfold_worktree::disk_size(std::path::Path::new(p), SIZE_WALK_LIMIT));
+            out.push((id, size));
+        }
+        Ok(out)
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn prompt(state: State<'_, AppState>, id: String, text: String, attachments: Option<Vec<plyfold_core::Attachment>>) -> CmdResult<()> {
     state.engine.prompt_with(&id, &text, &attachments.unwrap_or_default()).await.map_err(err)

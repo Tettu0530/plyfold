@@ -300,6 +300,7 @@ pub fn run() {
             commands::sessions::close_session,
             commands::sessions::delete_session,
             commands::sessions::unmerged_commits,
+            commands::sessions::worktree_sizes,
             commands::sessions::prompt,
             commands::sessions::steer_prompt,
             commands::sessions::prepare_session_message,
