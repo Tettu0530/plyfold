@@ -234,6 +234,17 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     });
     return { files, total };
   }, [data]);
+  // A file asked for from elsewhere (the Git pane's list of changed files): shown once this diff has it
+  const diffFile = useStore((s) => (s.diffFile?.pane === id ? s.diffFile : null));
+  useEffect(() => {
+    if (!diffFile || !data) return;
+    const i = files.findIndex((f) => f.stat.path === diffFile.path);
+    if (i < 0) return;
+    useStore.setState({ diffFile: null });
+    setQuery("");
+    setSel(i);
+    if (narrow) setReading(true);
+  }, [diffFile, data, files, narrow]);
   const found = useMemo(() => searchDiff(files, query), [files, query]);
   const searching = query.trim() !== "";
   // A reload (every few seconds while the agent works) can change the matches: start over rather than point elsewhere

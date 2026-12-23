@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { Spinner } from "./icons";
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useId, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
@@ -37,9 +37,8 @@ import {
   isBusyStatus,
 } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
-import type { KeptBranch, SessionRecord, UnmergedBranch } from "@/lib/types";
-import { api } from "@/lib/api";
-import { unmergedBranches } from "@/lib/branches";
+import type { KeptBranch, SessionRecord } from "@/lib/types";
+import { useUnmerged } from "./useUnmerged";
 import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
@@ -116,8 +115,8 @@ export function Sidebar() {
     [records],
   );
   // Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed)
-  const [kept, setKept] = useState<KeptBranch[]>([]);
-  const addKept = (more: KeptBranch[]) => more.length > 0 && setKept((k) => [...k.filter((b) => !more.some((m) => m.branch === b.branch)), ...more]);
+  const kept = useStore((s) => s.keptBranches);
+  const { noteKeptBranches: addKept, dismissKeptBranches } = useStore.getState();
 
   return (
     <nav data-sidebar aria-label={t("sidebar.label")} style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r bg-sidebar">
@@ -200,7 +199,7 @@ export function Sidebar() {
 
       <div className="flex flex-col border-t p-2">
         <UpdateRow />
-        {kept.length > 0 && <KeptBranches items={kept} onDismiss={() => setKept([])} />}
+        {kept.length > 0 && <KeptBranches items={kept} onDismiss={dismissKeptBranches} />}
         {trashed.length > 0 && <TrashGroup items={trashed} onKept={addKept} />}
         <button
           type="button"
@@ -649,27 +648,6 @@ function TrashGroup({ items, onKept }: { items: SessionRecord[]; onKept: (kept: 
       )}
     </div>
   );
-}
-
-/**
- * The branches among the sessions' that hold unmerged commits (what "delete worktree and branch" would keep). Empty
- * while the count is loading or cannot be made
- */
-function useUnmerged(ids: string[]): UnmergedBranch[] {
-  const key = ids.join("\0");
-  const [found, setFound] = useState<{ key: string; list: UnmergedBranch[] }>({ key: "", list: [] });
-  useEffect(() => {
-    if (!key) return;
-    let live = true;
-    api
-      .unmergedCommits(key.split("\0"))
-      .then((list) => live && setFound({ key, list: unmergedBranches(list) }))
-      .catch(() => live && setFound({ key, list: [] }));
-    return () => {
-      live = false;
-    };
-  }, [key]);
-  return key && found.key === key ? found.list : [];
 }
 
 /** Branches kept when their worktree was deleted, with how to delete them by hand */

@@ -796,8 +796,14 @@ export interface State extends PaneTabs {
   /** Start a draft as a real session (swapped in place in the same pane) */
   startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[]) => Promise<void>;
   closePane: (pane: number) => void;
-  /** Diff screen */
-  openDiff: (id: string, scope?: "working" | "session" | "git") => void;
+  /** Diff screen. With `file`, that file's diff is shown in it */
+  openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;
+  /** The file a diff pane was asked to show (by openDiff), until it has shown it */
+  diffFile: { pane: string; path: string; seq: number } | null;
+  /** Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed) */
+  keptBranches: KeptBranch[];
+  noteKeptBranches: (more: KeptBranch[]) => void;
+  dismissKeptBranches: () => void;
   /** What one turn changed, next to the session */
   openTurnDiff: (id: string, before: string, after: string) => void;
   /** The files the session read or edited, as a pane beside it */
@@ -1427,6 +1433,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     workflowsBySession: {},
     diffVersion: 0,
     bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
+    diffFile: null,
+    keptBranches: [],
+    noteKeptBranches: (more) => {
+      if (more.length > 0) set((s) => ({ keptBranches: [...s.keptBranches.filter((b) => !more.some((m) => m.branch === b.branch)), ...more] }));
+    },
+    dismissKeptBranches: () => set({ keptBranches: [] }),
     comparisonHistoryVersion: 0,
     refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
     profilesView: null,
@@ -1766,9 +1778,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       void get().openInPane(pane, slot);
     },
 
-    openDiff: (id, scope = "working") => {
+    openDiff: (id, scope = "working", file) => {
       const s = get();
       const pane = scope === "git" ? gitPaneOf(id) : diffPaneOf(id, scope);
+      if (file && scope !== "git") set((st) => ({ diffFile: { pane, path: file, seq: (st.diffFile?.seq ?? 0) + 1 } }));
       const shown = paneOf(s, pane);
       if (shown !== undefined) {
         get().selectTab(pane, shown);
