@@ -1208,6 +1208,57 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_is_restored_to_the_tree_kept_before_a_turn() {
+        let repo = tmp("rewind");
+        init_repo(&repo);
+        std::fs::write(repo.join(".gitignore"), "build/\n").unwrap();
+        git(&repo, &["add", ".gitignore"]).unwrap();
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "ignore"]).unwrap();
+        // Before the turn: a tracked file edited, an untracked one, and a tracked one deleted
+        std::fs::write(repo.join("a.txt"), "before\n").unwrap();
+        std::fs::write(repo.join("draft.txt"), "draft\n").unwrap();
+        let before = turns::tree(&repo).unwrap();
+        turns::keep(&repo, "s1", &[&before]).unwrap();
+        // The turn: more edits, a new file, a commit, and an ignored build output
+        std::fs::write(repo.join("a.txt"), "after\n").unwrap();
+        std::fs::remove_file(repo.join("draft.txt")).unwrap();
+        std::fs::write(repo.join("extra.txt"), "x\n").unwrap();
+        std::fs::create_dir_all(repo.join("build")).unwrap();
+        std::fs::write(repo.join("build/out"), "o\n").unwrap();
+        git(&repo, &["add", "extra.txt"]).unwrap();
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "in the turn"]).unwrap();
+        std::fs::write(repo.join("loose.txt"), "l\n").unwrap();
+
+        // A fresh worktree from where the session is now, rewound to the tree before the turn
+        let root = tmp("rewind-wt");
+        let wt = Worktrees::new(&root).create(&repo, "s2", head(&repo).as_deref()).unwrap();
+        std::fs::create_dir_all(wt.path.join("build")).unwrap();
+        std::fs::write(wt.path.join("build/out"), "o\n").unwrap();
+        std::fs::write(wt.path.join("stray.txt"), "s\n").unwrap();
+        turns::restore(&wt.path, &before).unwrap();
+
+        assert_eq!(std::fs::read_to_string(wt.path.join("a.txt")).unwrap(), "before\n");
+        assert_eq!(std::fs::read_to_string(wt.path.join("draft.txt")).unwrap(), "draft\n");
+        assert!(!wt.path.join("extra.txt").exists());
+        assert!(!wt.path.join("stray.txt").exists());
+        assert!(!wt.path.join("loose.txt").exists());
+        // Ignored files stay, and the folder now reads as the tree it was restored to
+        assert!(wt.path.join("build/out").exists());
+        assert_eq!(turns::tree(&wt.path).unwrap(), before);
+        // The branch is unchanged: the rewind shows as uncommitted changes, nothing is staged
+        assert_eq!(head(&wt.path), head(&repo));
+        let status = git(&wt.path, &["status", "--porcelain"]).unwrap();
+        assert!(status.contains(" M a.txt") && status.contains(" D extra.txt") && status.contains("?? draft.txt"), "{status}");
+        // The source folder is untouched
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "after\n");
+        assert!(repo.join("loose.txt").exists());
+
+        assert!(turns::restore(&wt.path, "HEAD").is_err());
+        let commit = head(&repo).unwrap();
+        assert!(turns::restore(&wt.path, &commit).is_err());
+    }
+
+    #[test]
     fn not_a_repo() {
         let d = tmp("norepo");
         assert!(matches!(Worktrees::new(d.join("w")).create(&d, "s", None), Err(WorktreeError::NotARepo(_))));
