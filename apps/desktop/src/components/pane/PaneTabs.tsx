@@ -67,7 +67,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   });
   const asking = useStore((s) => isAsking(s.sessions[id]));
   const resting = useStore((s) => isResting(s.sessions[id]));
-  // A Superweave waiting to be allowed reads as a permission request
+  // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, id));
   const status = allowing ? "awaiting_permission" : record?.status;
   const attention = useStore((s): "permission" | "question" | null => {

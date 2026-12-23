@@ -1,4 +1,4 @@
-// A Superweave run waiting to be allowed, asked like a tool permission: above the composer, until the person allows or
+// A workflow run waiting to be allowed, asked like a tool permission: above the composer, until the person allows or
 // declines it. The transcript card shows the same request
 import { useCallback, useState } from "react";
 import { ChevronRight, Network } from "lucide-react";

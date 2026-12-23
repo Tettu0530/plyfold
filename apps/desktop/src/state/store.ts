@@ -163,7 +163,7 @@ export const isBusyStatus = (status: SessionRecord["status"]) => status === "sta
 /** In the trash (restorable; shown in the sidebar's trash group) */
 export const isTrashedRecord = (r: SessionRecord) => !r.side_of && !!r.trashed_at;
 export const isListed = (v: SessionView) => isListedRecord(v.record);
-/** Whether a session waits for the person to allow a Superweave or answer its question: shown like a permission
+/** Whether a session waits for the person to allow a workflow or answer its question: shown like a permission
  * request */
 export const awaitsWorkflow = (s: Pick<State, "workflows" | "workflowsBySession">, sessionId: string) =>
   (s.workflowsBySession[sessionId] ?? []).some((id) => {
@@ -704,7 +704,7 @@ export type SessionSidePanel =
   | { tab: "shells" }
   | { tab: "sideChat" }
   | { tab: "review" }
-  /** Superweave: a workflow (null: the list), and one of its sessions opened from it */
+  /** Workflows: one of them (null: the list), and one of its sessions opened from it */
   | { tab: "workflow"; workflowId: string | null; sessionId: string | null };
 
 export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpanel" | "hybrid" | "legacy" {
@@ -909,7 +909,7 @@ export interface State extends PaneTabs {
   /** Per-session approval mode for everyday chats and side chats (default "ask") */
   approvalModes: Record<string, ApprovalMode>;
   setApprovalMode: (id: string, mode: ApprovalMode) => Promise<void>;
-  /** Superweave workflows by id (loaded per session, then kept current by events) */
+  /** Workflows by id (loaded per session, then kept current by events) */
   workflows: Record<string, WorkflowRecord>;
   /** Workflow ids by the session that asked, so per-session lookups do not scan every workflow */
   workflowsBySession: Record<string, string[]>;
@@ -1605,7 +1605,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           if (e.type === "status" && e.status === "stalled" && subject && subject.record.status !== "stalled" && notify_stalled !== false)
             note(t("store.notifyStalled"));
           if (e.type === "turn_ended") {
-            // A Superweave's sessions report through the workflow; a delegated session has its own switch
+            // A workflow's sessions report through the workflow; a delegated session has its own switch
             const inWorkflow = Object.values(s.workflows).some((w) => w.agents.some((a) => a.session === e.session_id));
             const delegated = !!subject?.record.delegate_of;
             if (e.limited) {
@@ -3155,7 +3155,7 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
         delete subagentsByParent[id];
       }
     }
-    // Finished Superweave records of those sessions (they can be large) are read again when their card is shown
+    // Finished workflow records of those sessions (they can be large) are read again when their card is shown
     let workflows = st.workflows;
     let workflowsBySession = st.workflowsBySession;
     for (let i = 0; i < excess; i++) {

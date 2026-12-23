@@ -1,4 +1,4 @@
-//! Superweave runs a session asked for
+//! Workflow runs a session asked for
 
 use tauri::State;
 

@@ -1,9 +1,9 @@
-# Superweave
+# Workflows
 
-Status: phases 1 and 2 are in (0.20.0); see [Phases](#phases). Superweave is the name shown to people; the code keeps the generic name `workflow`
-(`run_workflow`, `plyfold-workflow`) so the name can change without renaming code.
+Status: phases 1 and 2 are in (0.20.0); see [Phases](#phases). The feature was shown to people as "Superweave" until
+it took the plain name "workflow", which the code (`run_workflow`, `plyfold-workflow`) always used.
 
-Superweave lets an agent take on work too large for one conversation. The agent writes a short JavaScript program.
+A workflow lets an agent take on work too large for one conversation. The agent writes a short JavaScript program.
 Plyfold runs it in an isolated runtime. The program starts many Plyfold sessions in parallel, waits for them, and
 combines what they report. Some agents have a similar feature of their own; Plyfold's differs in three ways:
 
@@ -18,12 +18,20 @@ combines what they report. Some agents have a similar feature of their own; Plyf
 
 1. **Writing.** The parent session gets a `run_workflow` tool from the `plyfold-mailbox` MCP server it already has. The
    tool takes `script` (JavaScript source), an optional `title`, and an optional `inputs` object.
-2. **Approval.** Plyfold shows the script to the person as a permission card: the source, the profiles it names, and the
+2. **Check.** Before the person sees it, Plyfold compiles the script and runs it once against stand-ins that start
+   nothing and answer at once: `plyfold.agent` and `plyfold.reply` resolve to a finished session (`dry-run-1`, ...,
+   status `done`, empty text), `plyfold.ask` to the first option, `plyfold.run` to a passed command, and
+   `plyfold.state` keeps its values in memory. Each call is checked as for real (profiles, `workspace`, `from`, the
+   declared commands, state keys and sizes), and the limits on computing between awaits are the real ones. The run
+   counts as passed after 500 calls or 2 seconds (a script may loop on results that never change). A syntax error, an
+   uncaught error (with its line when known) or a run that ends without calling `plyfold.agent` goes back to the agent
+   as the tool's error, and nothing is recorded.
+3. **Approval.** Plyfold shows the script to the person as a permission card: the source, the profiles it names, and the
    limits it will run under. Nothing runs until the person allows it. An option allows workflows from this session
    without asking again.
-3. **Running.** The script runs in an embedded QuickJS runtime (`rquickjs`) inside the engine. It has no file system,
+4. **Running.** The script runs in an embedded QuickJS runtime (`rquickjs`) inside the engine. It has no file system,
    network, timers beyond `sleep`, or process access. Its only way out is the `plyfold` API below.
-4. **Result.** `run_workflow` returns at once with a workflow id. When the script finishes, Plyfold delivers its
+5. **Result.** `run_workflow` returns at once with a workflow id. When the script finishes, Plyfold delivers its
    result to the parent session as a message, the same way messages between sessions are delivered now (after the
    current turn, or right away if idle). MCP tool calls have timeouts, and a workflow may run for hours, so the
    result does not wait inside the tool call.
@@ -84,6 +92,23 @@ Where a session works:
 | `"shared"` | The asking session's folder (its worktree, or the repository) | Read only, so sessions working at once do not edit the same files |
 | `"none"` | An empty folder of its own, outside the repository | Read only |
 
+### Long prompts
+
+A prompt (of `plyfold.agent`, `plyfold.reply` or `delegate`) of up to 60,000 bytes goes to the agent as it is. A
+longer one, such as a survey that passes earlier sessions' answers on, is written whole to a Markdown file, and the
+agent gets a short prompt instead: the file's absolute path and size, an instruction to read the whole file before it
+starts, and the first 2,000 characters of the prompt, marked as the start of the file, so the transcript still shows
+the title and first lines. Where the file goes depends on the session's folder:
+
+| Folder | File |
+| --- | --- |
+| Its own worktree (`"worktree"`, also with `from`, and `delegate`) | `.plyfold/prompts/<n>.md` in the worktree, kept out of git through the repository's `info/exclude`, so it never shows in diffs, combines or commits; it goes with the worktree |
+| An empty folder (`"none"`) | `.plyfold/prompts/<n>.md` in that folder; removed when the workflow's record is deleted |
+| The person's folder (`"shared"`, or `delegate` in a repository without a commit) | `prompts/<session>/<n>.md` under Plyfold's state directory, never in the person's files. The session may read that folder at every access level (and not edit it); it is removed when the session is deleted, or the workflow's record |
+
+A prompt over 4 MiB is refused with its size, the limit, and a suggestion to write the material to files in the
+repository or pass a summary. The check before the person is asked applies the same limits and writes no file.
+
 A workflow declares at most 10 commands of up to 500 bytes each. The person sees them in the approval card before
 allowing the workflow, whatever access they choose for its sessions, and each run is noted in the record with its
 status. A command that was not declared, or a session the workflow did not start, makes `plyfold.run` throw.
@@ -105,6 +130,7 @@ workflow and noted in its record with the session that made it, and the side pan
 | CPU between awaits | 5 seconds, then the script is stopped | runtime interrupt handler |
 | `phase` and `log` calls | 10,000 per run; later ones are dropped | runtime |
 | `inputs` | 100 KB as JSON | engine |
+| A prompt | 60,000 bytes sent as it is; up to 4 MiB delivered as a file (see Long prompts) | engine |
 | Result kept | 1 MB (the asking agent gets the first 20 KB with a note; `read_result` gives the rest in pages of 20 KB by default; the window shows up to 64 KB) | engine |
 | A session's answer | whole to the script (up to 1 MB); 20 KB in a `delegate` result, the rest through `read_result` once its turn has ended | engine |
 | Requests waiting to be allowed | 1 per session | engine |
@@ -182,7 +208,7 @@ Delegation (`delegate`, `list_profiles`) is already in: a session started this w
    and limits, the `run_workflow` MCP tool, result delivery, and tests with the mock agent.
 2. Done: the window. Plyfold asks the person to allow the script above the composer, like a tool permission (the
    script, `inputs` and the default profile on request; Allow and Deny are Plyfold's own, so an agent's
-   auto-approval cannot run it). The Superweave tab of the side panel shows the phases, each session (state, profile,
+   auto-approval cannot run it). The Workflows tab of the side panel shows the phases, each session (state, profile,
    model, effort, time, tool use, and on expanding, its prompt and the files it read and changed), the log, the
    result and Stop; the transcript keeps a short card and the outcome as a fold. Sessions a workflow starts are children of the parent
    (`delegate_of`), so the sidebar groups them like delegated sessions.

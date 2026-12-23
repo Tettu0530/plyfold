@@ -21,7 +21,7 @@ describe("combine", () => {
 
   it("opens the one session they are all about", () => {
     const notes = [
-      { title: "x", body: "Superweave done", session: "s1" },
+      { title: "x", body: "Workflow done", session: "s1" },
       { title: "x", body: "Turn ended", session: "s1" },
     ];
     expect(combine(notes)!.session).toBe("s1");

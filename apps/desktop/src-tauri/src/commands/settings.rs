@@ -33,7 +33,7 @@ pub(crate) struct AppSettings {
     pub(crate) notify_turn_end: bool,
     /// Notify when an agent asks for permission in a session you are not looking at
     pub(crate) notify_permission: bool,
-    /// Notify when a Superweave finishes or fails
+    /// Notify when a workflow finishes or fails
     pub(crate) notify_workflow: bool,
     /// Notify when a delegated session finishes its turn
     pub(crate) notify_delegate: bool,

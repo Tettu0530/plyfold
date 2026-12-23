@@ -1,4 +1,4 @@
-//! Superweave: an agent hands Plyfold a JavaScript program (the `run_workflow` tool of the plyfold-mailbox MCP
+//! Workflows: an agent hands Plyfold a JavaScript program (the `run_workflow` tool of the plyfold-mailbox MCP
 //! server). The person allows it from the workflow card; then the program runs in `plyfold-workflow`'s isolated
 //! runtime, starts sessions with `plyfold.agent`, and its return value comes back to the session that asked as a
 //! message. Every session it starts is an ordinary session, the child of the asking one (`delegate_of`), so the
@@ -30,7 +30,6 @@ pub const MAX_CONCURRENCY: u32 = 8;
 const MAX_LOG: usize = 200;
 /// What the result may take up in the asking agent's context; read_result gives the rest
 const MAX_RESULT: usize = crate::delegate::MAX_ANSWER;
-const MAX_PROMPT: usize = 60_000;
 /// How long run_workflow waits for the person to allow the workflow, by what the asking agent tolerates
 pub const APPROVAL_WAIT_LONG: Duration = Duration::from_secs(600);
 pub const APPROVAL_WAIT_SHORT: Duration = Duration::from_secs(50);
@@ -218,10 +217,26 @@ impl Engine {
         if store.workflows_of(parent)?.iter().any(|w| w.status == WorkflowStatus::Pending) {
             return Err(refused("A workflow of this session is already waiting to be allowed; wait for the person's answer."));
         }
+        let governance = WorkflowGovernance {
+            access: req.access.unwrap_or_default(),
+            profiles,
+            max_sessions: req.max_sessions.unwrap_or(MAX_SESSIONS as u32).clamp(1, MAX_SESSIONS as u32),
+            budget_tokens: req.budget_tokens.filter(|b| *b > 0),
+            commands,
+        };
+        // A script with a mistake is sent back to the agent before the person sees it, with nothing recorded
+        let inner = self.inner.clone();
+        let stub = DryRunHost::new(Arc::new(move |p: &str| inner.profile_exists(p)), &asking.profile, req.profile.clone(), governance.clone());
+        if let Err(error) = dry_run(&req.script, req.inputs.clone().unwrap_or(Value::Null), stub).await {
+            return Err(refused(&format!(
+                "The script failed a check Plyfold runs before showing a workflow to the person, so they were not asked and nothing ran: {}. Fix the script and call run_workflow again.",
+                error.trim_end_matches('.')
+            )));
+        }
         let record = WorkflowRecord {
             id: format!("w{}", crate::mailbox::token().unwrap_or_default()),
             session_id: parent.to_string(),
-            title: req.title.filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| "Superweave".into()),
+            title: req.title.filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| "Workflow".into()),
             script: req.script,
             inputs: req.inputs.unwrap_or(Value::Null),
             profile: req.profile,
@@ -234,13 +249,7 @@ impl Engine {
             error: None,
             created_at: now_ms(),
             finished_at: None,
-            governance: WorkflowGovernance {
-                access: req.access.unwrap_or_default(),
-                profiles,
-                max_sessions: req.max_sessions.unwrap_or(MAX_SESSIONS as u32).clamp(1, MAX_SESSIONS as u32),
-                budget_tokens: req.budget_tokens.filter(|b| *b > 0),
-                commands,
-            },
+            governance,
             audit: Vec::new(),
             tokens: 0,
             question: None,
@@ -409,37 +418,15 @@ impl Engine {
     /// `plyfold.state` and the state tools of its sessions: `{ op: "get", key? }` or `{ op: "set", key, value }`.
     /// `by` is the session that asked, or none for the program
     fn workflow_state(&self, running: &Arc<Running>, request: &Value, by: Option<&str>) -> Result<Value, String> {
-        let key = match &request["key"] {
-            Value::Null => None,
-            Value::String(k) if !k.is_empty() && k.chars().count() <= MAX_STATE_KEY => Some(k.clone()),
-            _ => return Err(format!("A key is a string of 1 to {MAX_STATE_KEY} characters.")),
-        };
-        match request["op"].as_str() {
-            Some("get") => {
+        match state_call(request)? {
+            StateCall::Get(key) => {
                 let w = running.record.lock().unwrap();
-                Ok(match key {
-                    Some(key) => w.state.get(&key).cloned().unwrap_or(Value::Null),
-                    None => Value::Object(w.state.clone()),
-                })
+                Ok(read_state(&w.state, key))
             }
-            Some("set") => {
-                let key = key.ok_or("Setting a value needs a key.")?;
-                let value = request.get("value").cloned().unwrap_or(Value::Null);
+            StateCall::Set(key, value) => {
                 {
                     let mut sizes = running.state_sizes.lock().unwrap();
-                    let mut next = sizes.clone();
-                    if value.is_null() {
-                        next.remove(&key);
-                    } else {
-                        next.insert(key.clone(), entry_size(&key, &value));
-                    }
-                    if next.len() > MAX_STATE_KEYS {
-                        return Err(format!("The shared state holds at most {MAX_STATE_KEYS} keys."));
-                    }
-                    if 2 + next.values().sum::<usize>() > MAX_STATE_BYTES {
-                        return Err(format!("The shared state holds at most {} KB.", MAX_STATE_BYTES / 1024));
-                    }
-                    *sizes = next;
+                    *sizes = resized(&sizes, &key, &value)?;
                 }
                 let text = if value.is_null() { format!("{key} cleared") } else { format!("{key} = {}", clip(&value.to_string(), 200)) };
                 self.change_workflow_soon(running, |w| {
@@ -452,34 +439,28 @@ impl Engine {
                 });
                 Ok(Value::Null)
             }
-            _ => Err("The op is get or set.".into()),
         }
     }
 
     /// `plyfold.run`: one of the declared commands, in the folder of a session the workflow started (or, without one,
     /// the asking session's), sharing the place checks wait for
     async fn workflow_run(&self, running: &Arc<Running>, request: Value) -> Result<Value, String> {
-        let command = request["command"].as_str().unwrap_or_default().trim().to_string();
         let (declared, parent, own) = {
             let w = running.record.lock().unwrap();
             (w.governance.commands.clone(), w.session_id.clone(), w.agents.iter().map(|a| a.session.clone()).collect::<Vec<_>>())
         };
-        if !declared.contains(&command) {
-            let list = if declared.is_empty() { "none were declared".to_string() } else { declared.join(", ") };
-            return Err(format!("\"{command}\" is not one of the workflow's commands ({list}). Declare it in run_workflow's commands."));
-        }
-        let session = match request["session"].as_str() {
-            Some(s) if own.iter().any(|o| o == s) => {
+        let (command, session) = run_call(&request, &declared, &own)?;
+        let session = match session {
+            Some(s) => {
                 if self
                     .store()
-                    .get_session(s)
+                    .get_session(&s)
                     .is_ok_and(|r| matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission))
                 {
                     return Err("That session is still working; run the command after its turn ends.".into());
                 }
-                s.to_string()
+                s
             }
-            Some(_) => return Err("plyfold.run takes a session this workflow started.".into()),
             None => parent,
         };
         let (_, dir) = self.git_workspace(&session).map_err(|e| e.to_string())?;
@@ -506,7 +487,7 @@ impl Engine {
 
     /// The state tools of a session a workflow started
     pub fn session_workflow_state(&self, session: &str, request: &Value) -> Result<Value, CoreError> {
-        let running = self.workflow_of_session(session).ok_or_else(|| refused("This session was not started by a running Superweave workflow."))?;
+        let running = self.workflow_of_session(session).ok_or_else(|| refused("This session was not started by a running workflow."))?;
         self.workflow_state(&running, request, Some(session)).map_err(|e| refused(&e))
     }
 
@@ -538,11 +519,7 @@ impl Engine {
     }
 
     fn workflow_profile_exists(&self, profile: &str) -> Result<(), CoreError> {
-        if self.inner.profile_exists(profile) {
-            Ok(())
-        } else {
-            Err(refused(&format!("There is no profile named {profile}. Call list_profiles for the names.")))
-        }
+        if self.inner.profile_exists(profile) { Ok(()) } else { Err(refused(&no_profile(profile))) }
     }
 
     fn save_workflow(&self, record: WorkflowRecord) {
@@ -643,7 +620,7 @@ impl Engine {
         // Shown as from the workflow, not from a session
         let mut from = to.clone();
         from.id = record.id.clone();
-        from.title = format!("Superweave: {}", record.title);
+        from.title = format!("Workflow: {}", record.title);
         self.deliver_delegate_result(from, to, text).await;
     }
 
@@ -688,41 +665,20 @@ impl Engine {
     }
 
     async fn workflow_agent(&self, running: &Running, request: Value) -> Result<Value, String> {
-        let req: AgentRequest = serde_json::from_value(request).map_err(|e| format!("Invalid plyfold.agent arguments: {e}"))?;
-        if req.prompt.trim().is_empty() || req.prompt.len() > MAX_PROMPT {
-            return Err("The prompt is empty or too long.".into());
-        }
-        let workspace = match req.workspace.as_deref().unwrap_or("worktree") {
-            "worktree" => Workspace::Worktree,
-            "shared" => Workspace::Shared,
-            "none" => Workspace::None,
-            other => return Err(format!("workspace is \"worktree\", \"shared\" or \"none\", not \"{other}\".")),
-        };
-        if req.from.is_some() && workspace != Workspace::Worktree {
-            return Err("from only works with a worktree of its own.".into());
-        }
-        if let Some(from) = &req.from
-            && !running.record.lock().unwrap().agents.iter().any(|a| &a.session == from)
-        {
-            return Err("from takes a session this workflow started.".into());
-        }
-        let (parent, default_profile, governance, tokens) = {
+        let (parent, default_profile, governance, tokens, started) = {
             let w = running.record.lock().unwrap();
-            if w.agents.len() >= session_limit(&w.governance) {
-                return Err(format!("This workflow may start at most {} sessions.", session_limit(&w.governance)));
-            }
-            (w.session_id.clone(), w.profile.clone(), w.governance.clone(), w.tokens)
+            (w.session_id.clone(), w.profile.clone(), w.governance.clone(), w.tokens, w.agents.iter().map(|a| a.session.clone()).collect::<Vec<_>>())
         };
+        let asking = self.store().get_session(&parent).map_err(|e| e.to_string())?;
+        let AgentCall { req, workspace, profile, title } =
+            agent_call(request, &started, default_profile, &governance, &asking.profile, &|p| self.inner.profile_exists(p))?;
+        if started.len() >= session_limit(&governance) {
+            return Err(format!("This workflow may start at most {} sessions.", session_limit(&governance)));
+        }
         if let Some(budget) = governance.budget_tokens
             && tokens >= budget
         {
             return Err(format!("The workflow's budget of {budget} tokens is used up."));
-        }
-        let asking = self.store().get_session(&parent).map_err(|e| e.to_string())?;
-        let profile = req.profile.clone().or(default_profile).unwrap_or_else(|| governance.profiles.first().cloned().unwrap_or_else(|| asking.profile.clone()));
-        self.workflow_profile_exists(&profile).map_err(|e| e.to_string())?;
-        if !governance.profiles.is_empty() && !governance.profiles.contains(&profile) {
-            return Err(format!("This workflow may only use the profiles {}.", governance.profiles.join(", ")));
         }
         let repo = asking.repo_path.clone().ok_or("The session that asked has no repository.")?;
         // Shared and empty folders are read only: sessions working at once must not edit the same files
@@ -730,7 +686,6 @@ impl Engine {
 
         // Queued beyond the concurrency; the place counts against the session limit from the call
         let placeholder = format!("pending:{}", crate::mailbox::token().unwrap_or_default());
-        let title = req.title.clone().filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| title_of(&req.prompt));
         {
             let mut w = running.record.lock().unwrap();
             if w.agents.len() >= session_limit(&w.governance) {
@@ -799,7 +754,7 @@ impl Engine {
             }
             Workspace::Shared => (std::path::PathBuf::from(asking.worktree_path.clone().unwrap_or(repo.clone())), false, None),
             Workspace::None => {
-                let dir = self.inner.state_dir.join("superweave").join(&workflow_id);
+                let dir = crate::prompt_file::empty_folder(&self.inner.state_dir, &workflow_id);
                 if let Err(e) = std::fs::create_dir_all(&dir) {
                     unplace(None);
                     return Err(format!("Cannot make an empty folder: {e}"));
@@ -865,12 +820,8 @@ impl Engine {
     }
 
     async fn workflow_reply(&self, running: &Running, session: String, prompt: String) -> Result<Value, String> {
-        if !running.record.lock().unwrap().agents.iter().any(|a| a.session == session) {
-            return Err("plyfold.reply only takes a session this workflow started.".into());
-        }
-        if prompt.trim().is_empty() || prompt.len() > MAX_PROMPT {
-            return Err("The prompt is empty or too long.".into());
-        }
+        let started: Vec<String> = running.record.lock().unwrap().agents.iter().map(|a| a.session.clone()).collect();
+        reply_call(&started, &session, &prompt)?;
         let Ok(_slot) = running.slots.clone().acquire_owned().await else { return Err("The workflow was stopped.".into()) };
         if running.stop.stopped() {
             return Err("The workflow was stopped.".into());
@@ -894,10 +845,16 @@ impl Engine {
             return Err("The workflow was stopped.".into());
         }
         self.mark_agent(running, id, None);
-        // Listen before sending, so a quick turn cannot end unseen
-        let mut events = self.subscribe();
-        let end = match self.prompt(id, prompt).await {
-            Ok(()) => turn_end(self, &mut events, id).await,
+        // A long prompt goes to a file where the session can read it (see prompt_file)
+        let end = match self.prompt_to_send(id, prompt).await {
+            Ok(prompt) => {
+                // Listen before sending, so a quick turn cannot end unseen
+                let mut events = self.subscribe();
+                match self.prompt(id, &prompt).await {
+                    Ok(()) => turn_end(self, &mut events, id).await,
+                    Err(e) => TurnEnd::Ended { stop_reason: None, error: Some(e.to_string()) },
+                }
+            }
             Err(e) => TurnEnd::Ended { stop_reason: None, error: Some(e.to_string()) },
         };
         self.mark_agent(running, id, Some(now_ms()));
@@ -1175,6 +1132,243 @@ fn session_limit(g: &WorkflowGovernance) -> usize {
 
 const NO_SESSIONS: &str = "This script never calls plyfold.agent, so it would start no session. Do not run a workflow to inspect the API: the run_workflow description is all of it. plyfold.agent({ prompt, profile?, title?, model?, effort?, workspace?: 'worktree' | 'shared' | 'none', from?: session }) resolves to { session, title, profile, status, text, branch, changes, error }; plyfold.reply(session, prompt) sends a follow-up; plyfold.ask(question or { question, options?, multiple?, other? }) asks the person and resolves to their answer; plyfold.phase(text) and plyfold.log(...values) show progress; inputs is the inputs argument; the return value is the result.";
 
+fn no_profile(profile: &str) -> String {
+    format!("There is no profile named {profile}. Call list_profiles for the names.")
+}
+
+/// A `plyfold.agent` call, checked: where the session works, its profile and title
+struct AgentCall {
+    req: AgentRequest,
+    workspace: Workspace,
+    profile: String,
+    title: String,
+}
+
+/// The checks on a `plyfold.agent` call that need nothing started, shared by the real run and the dry run. `started`
+/// are the sessions the workflow started so far
+fn agent_call(
+    request: Value,
+    started: &[String],
+    default_profile: Option<String>,
+    governance: &WorkflowGovernance,
+    asking_profile: &str,
+    known: &dyn Fn(&str) -> bool,
+) -> Result<AgentCall, String> {
+    let req: AgentRequest = serde_json::from_value(request).map_err(|e| format!("Invalid plyfold.agent arguments: {e}"))?;
+    // A long prompt is handed over as a file when it is sent (see prompt_file); only one over the cap is refused
+    crate::prompt_file::check_prompt(&req.prompt)?;
+    let workspace = match req.workspace.as_deref().unwrap_or("worktree") {
+        "worktree" => Workspace::Worktree,
+        "shared" => Workspace::Shared,
+        "none" => Workspace::None,
+        other => return Err(format!("workspace is \"worktree\", \"shared\" or \"none\", not \"{other}\".")),
+    };
+    if req.from.is_some() && workspace != Workspace::Worktree {
+        return Err("from only works with a worktree of its own.".into());
+    }
+    if let Some(from) = &req.from
+        && !started.contains(from)
+    {
+        return Err("from takes a session this workflow started.".into());
+    }
+    let profile = req.profile.clone().or(default_profile).unwrap_or_else(|| governance.profiles.first().cloned().unwrap_or_else(|| asking_profile.to_string()));
+    if !known(&profile) {
+        return Err(no_profile(&profile));
+    }
+    if !governance.profiles.is_empty() && !governance.profiles.contains(&profile) {
+        return Err(format!("This workflow may only use the profiles {}.", governance.profiles.join(", ")));
+    }
+    let title = req.title.clone().filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| title_of(&req.prompt));
+    Ok(AgentCall { req, workspace, profile, title })
+}
+
+/// The checks on a `plyfold.reply` call
+fn reply_call(started: &[String], session: &str, prompt: &str) -> Result<(), String> {
+    if !started.iter().any(|s| s == session) {
+        return Err("plyfold.reply only takes a session this workflow started.".into());
+    }
+    crate::prompt_file::check_prompt(prompt)
+}
+
+/// The checks on a `plyfold.run` call: the command as declared, and the session it runs in (none: the asking one's)
+fn run_call(request: &Value, declared: &[String], started: &[String]) -> Result<(String, Option<String>), String> {
+    let command = request["command"].as_str().unwrap_or_default().trim().to_string();
+    if !declared.contains(&command) {
+        let list = if declared.is_empty() { "none were declared".to_string() } else { declared.join(", ") };
+        return Err(format!("\"{command}\" is not one of the workflow's commands ({list}). Declare it in run_workflow's commands."));
+    }
+    match request["session"].as_str() {
+        Some(s) if started.iter().any(|o| o == s) => Ok((command, Some(s.to_string()))),
+        Some(_) => Err("plyfold.run takes a session this workflow started.".into()),
+        None => Ok((command, None)),
+    }
+}
+
+/// A `plyfold.state` call, checked
+enum StateCall {
+    Get(Option<String>),
+    Set(String, Value),
+}
+
+fn state_call(request: &Value) -> Result<StateCall, String> {
+    let key = match &request["key"] {
+        Value::Null => None,
+        Value::String(k) if !k.is_empty() && k.chars().count() <= MAX_STATE_KEY => Some(k.clone()),
+        _ => return Err(format!("A key is a string of 1 to {MAX_STATE_KEY} characters.")),
+    };
+    match request["op"].as_str() {
+        Some("get") => Ok(StateCall::Get(key)),
+        Some("set") => Ok(StateCall::Set(key.ok_or("Setting a value needs a key.")?, request.get("value").cloned().unwrap_or(Value::Null))),
+        _ => Err("The op is get or set.".into()),
+    }
+}
+
+fn read_state(state: &serde_json::Map<String, Value>, key: Option<String>) -> Value {
+    match key {
+        Some(key) => state.get(&key).cloned().unwrap_or(Value::Null),
+        None => Value::Object(state.clone()),
+    }
+}
+
+/// The sizes of the shared values once `key` is set to `value` (null removes it), if that stays within the limits
+fn resized(sizes: &HashMap<String, usize>, key: &str, value: &Value) -> Result<HashMap<String, usize>, String> {
+    let mut next = sizes.clone();
+    if value.is_null() {
+        next.remove(key);
+    } else {
+        next.insert(key.to_string(), entry_size(key, value));
+    }
+    if next.len() > MAX_STATE_KEYS {
+        return Err(format!("The shared state holds at most {MAX_STATE_KEYS} keys."));
+    }
+    if 2 + next.values().sum::<usize>() > MAX_STATE_BYTES {
+        return Err(format!("The shared state holds at most {} KB.", MAX_STATE_BYTES / 1024));
+    }
+    Ok(next)
+}
+
+/// Check a script before the person is asked to allow it: compile it and run it against [`DryRunHost`] (see
+/// `plyfold_workflow::dry_run`). The error says what went wrong, with the line when known
+async fn dry_run(script: &str, inputs: Value, host: DryRunHost) -> Result<(), String> {
+    let script = script.to_string();
+    // QuickJS is not Send: like a real run, the check gets a thread and a runtime of its own
+    tokio::task::spawn_blocking(move || {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().map_err(|e| e.to_string())?;
+        rt.block_on(plyfold_workflow::dry_run(&script, inputs, Arc::new(host), Limits::default()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The stub a dry run calls instead of the engine: it starts nothing and answers at once, with the same checks on
+/// each call as the real one and results of the same shape
+struct DryRunHost {
+    known: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    asking_profile: String,
+    default_profile: Option<String>,
+    governance: WorkflowGovernance,
+    made: Mutex<DryRun>,
+}
+
+/// What a dry run made so far: its pretend sessions (id, title, profile) and the shared values
+#[derive(Default)]
+struct DryRun {
+    sessions: Vec<(String, String, String)>,
+    state: serde_json::Map<String, Value>,
+    sizes: HashMap<String, usize>,
+}
+
+impl DryRunHost {
+    fn new(known: Arc<dyn Fn(&str) -> bool + Send + Sync>, asking_profile: &str, default_profile: Option<String>, governance: WorkflowGovernance) -> Self {
+        Self { known, asking_profile: asking_profile.to_string(), default_profile, governance, made: Mutex::default() }
+    }
+
+    fn started(&self) -> Vec<String> {
+        self.made.lock().unwrap().sessions.iter().map(|(id, _, _)| id.clone()).collect()
+    }
+
+    /// What `plyfold.agent` and `plyfold.reply` resolve to, as the real `child_value` shapes it
+    fn session_value(id: &str, title: &str, profile: &str) -> Value {
+        json!({
+            "session": id,
+            "title": title,
+            "profile": profile,
+            "status": "done",
+            "text": "",
+            "branch": format!("plyfold/{id}"),
+            "changes": { "files": 0, "added": 0, "removed": 0 },
+            "error": null,
+            "notes": [],
+        })
+    }
+
+    fn agent_now(&self, request: Value) -> Result<Value, String> {
+        let call = agent_call(request, &self.started(), self.default_profile.clone(), &self.governance, &self.asking_profile, &*self.known)?;
+        let mut made = self.made.lock().unwrap();
+        let id = format!("dry-run-{}", made.sessions.len() + 1);
+        made.sessions.push((id.clone(), call.title.clone(), call.profile.clone()));
+        Ok(Self::session_value(&id, &call.title, &call.profile))
+    }
+
+    fn reply_now(&self, session: &str, prompt: &str) -> Result<Value, String> {
+        reply_call(&self.started(), session, prompt)?;
+        let made = self.made.lock().unwrap();
+        let (id, title, profile) = made.sessions.iter().find(|(id, _, _)| id == session).cloned().unwrap_or_default();
+        Ok(Self::session_value(&id, &title, &profile))
+    }
+
+    fn state_now(&self, request: &Value) -> Result<Value, String> {
+        let mut made = self.made.lock().unwrap();
+        match state_call(request)? {
+            StateCall::Get(key) => Ok(read_state(&made.state, key)),
+            StateCall::Set(key, value) => {
+                made.sizes = resized(&made.sizes, &key, &value)?;
+                if value.is_null() {
+                    made.state.remove(&key);
+                } else {
+                    made.state.insert(key, value);
+                }
+                Ok(Value::Null)
+            }
+        }
+    }
+}
+
+impl Host for DryRunHost {
+    fn agent(&self, request: Value) -> Answer {
+        let answer = self.agent_now(request);
+        Box::pin(async move { answer })
+    }
+
+    fn reply(&self, session: String, prompt: String) -> Answer {
+        let answer = self.reply_now(&session, &prompt);
+        Box::pin(async move { answer })
+    }
+
+    fn ask(&self, question: Value) -> Answer {
+        // The first choice, as the person might pick it
+        let answer = question_of(question).map(|q| match q.options.first() {
+            None => Value::String(String::new()),
+            Some(first) if q.multiple => json!([first.label]),
+            Some(first) => Value::String(first.label.clone()),
+        });
+        Box::pin(async move { answer })
+    }
+
+    fn state(&self, request: Value) -> Answer {
+        let answer = self.state_now(&request);
+        Box::pin(async move { answer })
+    }
+
+    fn run(&self, request: Value) -> Answer {
+        let answer = run_call(&request, &self.governance.commands, &self.started())
+            .map(|(command, _)| json!({ "command": command, "status": "passed", "exit_code": 0, "output": "", "truncated": false, "duration_ms": 0 }));
+        Box::pin(async move { answer })
+    }
+
+    fn progress(&self, _: Progress) {}
+}
+
 /// Whether a script calls plyfold.agent (directly or after taking it out of plyfold)
 fn starts_sessions(script: &str) -> bool {
     let bytes = script.as_bytes();
@@ -1191,7 +1385,7 @@ fn starts_sessions(script: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::starts_sessions;
+    use super::*;
 
     #[test]
     fn a_script_must_call_agent() {
@@ -1201,5 +1395,199 @@ mod tests {
         assert!(!starts_sessions("return { src: String(plyfold.agent), arity: plyfold.agent.length };"));
         assert!(!starts_sessions("return reagent(1);"));
         assert!(!starts_sessions("return agents(1);"));
+    }
+
+    fn stub(profiles: &[&str], commands: &[&str]) -> DryRunHost {
+        let governance = WorkflowGovernance {
+            access: Access::default(),
+            profiles: profiles.iter().map(|p| p.to_string()).collect(),
+            max_sessions: MAX_SESSIONS as u32,
+            budget_tokens: None,
+            commands: commands.iter().map(|c| c.to_string()).collect(),
+        };
+        DryRunHost::new(Arc::new(|p: &str| ["claude", "codex"].contains(&p)), "claude", None, governance)
+    }
+
+    async fn check(script: &str, host: DryRunHost) -> Result<(), String> {
+        dry_run(script, json!({ "files": ["a.rs", "b.rs"] }), host).await
+    }
+
+    #[tokio::test]
+    async fn a_valid_script_passes() {
+        let script = r#"
+            plyfold.phase("Fan out");
+            const results = await Promise.all(inputs.files.map((f) => plyfold.agent({ prompt: `Test ${f}`, profile: "codex" })));
+            const fixed = await plyfold.reply(results[0].session, "Fix it");
+            const next = await plyfold.agent({ prompt: "Go on", from: fixed.session });
+            const picked = await plyfold.ask({ question: "Which?", options: ["a", "b"] });
+            await plyfold.state.set("done", results.map((r) => r.branch));
+            const check = await plyfold.run("npm test", { session: next.session });
+            plyfold.log(picked, check.status, results[0].changes.files);
+            return { status: results.map((r) => r.status), text: next.text };
+        "#;
+        assert_eq!(check(script, stub(&[], &["npm test"])).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn the_stub_results_have_the_real_shape() {
+        let host = stub(&[], &["npm test"]);
+        let agent = host.agent_now(json!({ "prompt": "Add tests", "title": "Tests" })).unwrap();
+        assert_eq!(
+            agent,
+            json!({ "session": "dry-run-1", "title": "Tests", "profile": "claude", "status": "done", "text": "", "branch": "plyfold/dry-run-1",
+                    "changes": { "files": 0, "added": 0, "removed": 0 }, "error": null, "notes": [] })
+        );
+        assert_eq!(host.agent_now(json!({ "prompt": "More" })).unwrap()["session"], "dry-run-2");
+        let run = host.run(json!({ "command": "npm test" })).await.unwrap();
+        assert_eq!(run, json!({ "command": "npm test", "status": "passed", "exit_code": 0, "output": "", "truncated": false, "duration_ms": 0 }));
+        assert_eq!(host.ask(json!({ "question": "Go?" })).await.unwrap(), json!(""));
+        assert_eq!(host.ask(json!({ "question": "Which?", "options": ["x", "y"], "multiple": true })).await.unwrap(), json!(["x"]));
+    }
+
+    #[tokio::test]
+    async fn a_syntax_error_fails_with_its_line() {
+        let script = "const a = 1;\nconst b = (;\nawait plyfold.agent({ prompt: 'x' });";
+        let error = check(script, stub(&[], &[])).await.unwrap_err();
+        assert!(error.contains("line 2, column"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_api_member_fails_with_its_line() {
+        let script = "const r = await plyfold.agent({ prompt: 'x' });\nawait plyfold.agnet({ prompt: 'y' });";
+        let error = check(script, stub(&[], &[])).await.unwrap_err();
+        assert!(error.contains("not a function") && error.contains("line 2"), "{error}");
+        // A property read on undefined
+        let error = check("const r = await plyfold.agent({ prompt: 'x' });\nreturn r.result.text;", stub(&[], &[])).await.unwrap_err();
+        assert!(error.contains("cannot read property") && error.contains("line 2"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_undeclared_command_fails() {
+        let script = "const s = await plyfold.agent({ prompt: 'x' });\nawait plyfold.run('npm run lint', { session: s.session });\nreturn 1;";
+        let error = check(script, stub(&[], &["npm test"])).await.unwrap_err();
+        assert!(error.contains("not one of the workflow's commands"), "{error}");
+        // Refused as for real: a script that catches the refusal goes on
+        let script = "await plyfold.agent({ prompt: 'x' });\ntry { await plyfold.run('npm run lint'); } catch (e) { return String(e); }";
+        assert_eq!(check(script, stub(&[], &["npm test"])).await, Ok(()));
+        // Declared exactly as written
+        let script = "const s = await plyfold.agent({ prompt: 'x' });\nawait plyfold.run('npm run lint', { session: s.session });";
+        assert_eq!(check(script, stub(&[], &["npm run lint"])).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn bad_agent_arguments_fail() {
+        let unknown = check("await plyfold.agent({ prompt: 'x', profile: 'gemini' });", stub(&[], &[])).await.unwrap_err();
+        assert!(unknown.contains("no profile named gemini"), "{unknown}");
+        let outside = check("await plyfold.agent({ prompt: 'x', profile: 'codex' });", stub(&["claude"], &[])).await.unwrap_err();
+        assert!(outside.contains("may only use the profiles claude"), "{outside}");
+        let empty = check("await plyfold.agent({ prompt: '  ' });", stub(&[], &[])).await.unwrap_err();
+        assert!(empty.contains("prompt is empty"), "{empty}");
+        let workspace = check("await plyfold.agent({ prompt: 'x', workspace: 'tmp' });", stub(&[], &[])).await.unwrap_err();
+        assert!(workspace.contains("workspace is"), "{workspace}");
+        let from = check("await plyfold.agent({ prompt: 'x', from: 's123' });", stub(&[], &[])).await.unwrap_err();
+        assert!(from.contains("from takes a session"), "{from}");
+    }
+
+    #[tokio::test]
+    async fn long_prompts_pass_the_check_and_only_those_over_the_cap_fail() {
+        use crate::prompt_file::{MAX_INLINE_PROMPT, MAX_PROMPT};
+        // Built in the script, as a survey builds them from earlier answers
+        let long = format!(
+            "const r = await plyfold.agent({{ prompt: 'あ'.repeat({}) }});\nawait plyfold.reply(r.session, 'x'.repeat({}));",
+            MAX_INLINE_PROMPT, MAX_PROMPT
+        );
+        assert_eq!(check(&long, stub(&[], &[])).await, Ok(()));
+        let over = format!("await plyfold.agent({{ prompt: 'x'.repeat({}) }});", MAX_PROMPT + 1);
+        let error = check(&over, stub(&[], &[])).await.unwrap_err();
+        assert!(error.contains("over the limit") && error.contains("summary"), "{error}");
+        let over_reply = format!("const r = await plyfold.agent({{ prompt: 'x' }});\nawait plyfold.reply(r.session, 'x'.repeat({}));", MAX_PROMPT + 1);
+        let error = check(&over_reply, stub(&[], &[])).await.unwrap_err();
+        assert!(error.contains("over the limit"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_check_before_asking_writes_no_prompt_file() {
+        let dir = std::env::temp_dir().join(format!("plyfold-dry-run-prompts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (state, repo) = (dir.join("state"), dir.join("repo"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let engine = Engine::open(crate::EngineOptions {
+            state_dir: state.clone(),
+            data_dir: None,
+            config: plyfold_profile::Config::from_toml("[agents.mock]\ncommand = \"mock\"\n").unwrap(),
+            secrets: Arc::new(plyfold_profile::MemoryStore::default()),
+            stall_after: Duration::from_secs(60),
+        })
+        .unwrap();
+        let asking = engine
+            .store()
+            .create_session(plyfold_store::NewSession {
+                title: "t".into(),
+                profile: "mock".into(),
+                agent: "mock".into(),
+                repo_path: Some(repo.display().to_string()),
+                worktree_path: None,
+                branch: None,
+                base_ref: None,
+                side_of: None,
+                chat: false,
+                review: false,
+                model: None,
+                effort: None,
+                delegate_of: None,
+            })
+            .unwrap();
+        let request = |script: String| WorkflowRequest {
+            script,
+            title: None,
+            inputs: None,
+            profile: None,
+            concurrency: None,
+            access: None,
+            profiles: None,
+            max_sessions: None,
+            budget_tokens: None,
+            commands: None,
+        };
+        let script = |size: usize, workspace: &str| format!("await plyfold.agent({{ prompt: 'x'.repeat({size}), workspace: '{workspace}' }});");
+
+        let over = engine.request_workflow(&asking.id, request(script(crate::prompt_file::MAX_PROMPT + 1, "shared"))).await.unwrap_err();
+        assert!(over.to_string().contains("over the limit"), "{over}");
+        for workspace in ["worktree", "shared", "none"] {
+            let size = crate::prompt_file::MAX_INLINE_PROMPT * 4;
+            let record = engine.request_workflow(&asking.id, request(script(size, workspace))).await.unwrap();
+            assert_eq!(record.status, WorkflowStatus::Pending);
+            // Answered, so the next request is not refused as a second one waiting
+            assert!(engine.store().transition_workflow(&record.id, WorkflowStatus::Pending, WorkflowStatus::Denied).unwrap());
+        }
+        assert!(!state.join("prompts").exists() && !state.join("superweave").exists(), "nothing under the state directory");
+        assert!(!repo.join(".plyfold").exists(), "nothing in the person's folder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_script_that_loops_until_a_check_passes_is_cut_and_passes() {
+        // The stub's text never says DONE, so this would loop for ever
+        let script = r#"
+            let r = await plyfold.agent({ prompt: "Fix the tests" });
+            while (!r.text.includes("DONE")) {
+                await plyfold.run("npm test", { session: r.session });
+                r = await plyfold.reply(r.session, "Not yet: go on");
+            }
+            return r.text;
+        "#;
+        let started = Instant::now();
+        assert_eq!(check(script, stub(&[], &["npm test"])).await, Ok(()));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_script_that_throws_or_starts_nothing_fails() {
+        let thrown = check("await plyfold.agent({ prompt: 'x' });\nthrow new Error('boom');", stub(&[], &[])).await.unwrap_err();
+        assert!(thrown.contains("boom") && thrown.contains("line 2"), "{thrown}");
+        // Calls agent only on a path the run never takes
+        let none = check("if (inputs.files.length > 5) await plyfold.agent({ prompt: 'x' });\nreturn 0;", stub(&[], &[])).await.unwrap_err();
+        assert!(none.contains("without calling plyfold.agent"), "{none}");
     }
 }

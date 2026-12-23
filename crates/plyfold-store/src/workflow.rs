@@ -1,11 +1,11 @@
-//! Superweave runs: the program, the sessions it started, and the limits it runs under
+//! Workflow runs: the program, the sessions it started, and the limits it runs under
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{Store, StoreError, now_ms};
 
-/// Where a Superweave run is
+/// Where a workflow run is
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkflowStatus {
@@ -45,7 +45,7 @@ impl WorkflowStatus {
     }
 }
 
-/// A Superweave run: a program an agent wrote, the sessions it started and what it returned
+/// A workflow run: a program an agent wrote, the sessions it started and what it returned
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WorkflowRecord {
     pub id: String,

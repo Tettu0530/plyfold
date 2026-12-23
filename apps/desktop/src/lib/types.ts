@@ -101,7 +101,7 @@ export interface SessionInfo {
   total: TokenUsage;
   live: LiveTurn | null;
   supports_steering?: boolean;
-  /** The mode stays as Plyfold set it (a side chat, reviewer, Superweave or delegated session) */
+  /** The mode stays as Plyfold set it (a side chat, reviewer, workflow or delegated session) */
   mode_locked?: boolean;
   /** Slash commands the agent offers (missing in info remembered by older versions) */
   commands?: SlashCommand[];
@@ -294,12 +294,12 @@ export type EngineEvent =
   | { type: "plugin_notify"; session_id: string; plugin: string; title: string; body: string }
   /** Approval mode for a conversation or side chat changed */
   | { type: "approval_mode"; session_id: string; mode: ApprovalMode }
-  /** A Superweave workflow was requested or changed (the script only while it waits to be allowed) */
+  /** A workflow was requested or changed (the script only while it waits to be allowed) */
   | { type: "workflow"; workflow: WorkflowRecord };
 
 export type WorkflowStatus = "pending" | "running" | "done" | "failed" | "stopped" | "denied";
 
-/** A Superweave run: a program an agent wrote, the sessions it started and what it returned */
+/** A workflow run: a program an agent wrote, the sessions it started and what it returned */
 /** One plyfold.agent call of a workflow */
 export interface WorkflowAgent {
   /** The session it started; "pending:…" while it waits for a free place */
@@ -428,7 +428,7 @@ export interface AppSettings {
   notify_turn_end: boolean;
   /** Notify when an agent asks for permission in a session you are not looking at */
   notify_permission: boolean;
-  /** Notify when a Superweave finishes or fails */
+  /** Notify when a workflow finishes or fails */
   notify_workflow: boolean;
   /** Notify when a delegated session finishes its turn */
   notify_delegate: boolean;

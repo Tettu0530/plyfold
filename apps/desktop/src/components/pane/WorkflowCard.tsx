@@ -1,4 +1,4 @@
-// Superweave: in the asking session's transcript the run_workflow call becomes a card that asks the person to allow the
+// Workflows: in the asking session's transcript the run_workflow call becomes a card that asks the person to allow the
 // script and then points to the side panel, where the workflow shows its phases, sessions, log and result
 import { memo, useEffect, useState } from "react";
 import {
@@ -598,10 +598,12 @@ export function workflowOutcome(text: string): { id: string | null; status: Work
 }
 
 /**
- * A message from a workflow (rather than a session): Superweave hands its outcome back this way, from the workflow's id
- * ("w…"; sessions are "s…"), so a session titled like one is not taken for it
+ * A message from a workflow (rather than a session): a workflow hands its outcome back this way, from the workflow's id
+ * ("w…"; sessions are "s…"), so a session titled like one is not taken for it. Messages stored before the rename carry
+ * the old "Superweave: " prefix.
  */
-export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && peer.title.startsWith("Superweave: ");
+const WORKFLOW_SENDER = /^(?:Workflow|Superweave): /;
+export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && WORKFLOW_SENDER.test(peer.title);
 
 /** A finished workflow's outcome in the transcript: what it returned, folded, and a way to its side panel */
 export function WorkflowDone({ sessionId, peer, text, at }: { sessionId?: string; peer: { id: string; title: string }; text: string; at: number | null }) {
@@ -614,7 +616,7 @@ export function WorkflowDone({ sessionId, peer, text, at }: { sessionId?: string
     if (!workflow && sessionId) void useStore.getState().loadWorkflows(sessionId);
   }, [workflow, sessionId]);
   const status = workflow?.status ?? outcome.status ?? "done";
-  const title = workflow?.title ?? peer.title.replace(/^Superweave: /, "");
+  const title = workflow?.title ?? peer.title.replace(WORKFLOW_SENDER, "");
   const starts = (workflow?.agents ?? []).map((a) => a.started_at).filter((v): v is number => v !== null);
   const took = workflow?.finished_at && starts.length ? workflow.finished_at - Math.min(...starts) : null;
   const result = outcome.result ?? workflow?.result ?? null;

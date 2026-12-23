@@ -100,7 +100,7 @@ impl Engine {
         if rec.status != SessionStatus::Idle || rec.acp_session_id.is_none() {
             return false;
         }
-        // Sessions it delegated to and Superweave runs it started report back to it (indexed lookups: this runs every
+        // Sessions it delegated to and workflows it started report back to it (indexed lookups: this runs every
         // half minute for each idle session)
         let Ok(child_busy) = inner.store.has_busy_delegate(id) else { return false };
         let workflow_busy = inner.store.has_unfinished_workflow(id).unwrap_or(true);
@@ -225,6 +225,20 @@ impl Engine {
             let dir = self.inner.chat_dir(id);
             let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
         }
+        // Long prompts Plyfold wrote under its state directory (see prompt_file): this session's, and those of the
+        // workflows it asked for, whose records go with it
+        let workflows = self.inner.store.workflows_of(id).unwrap_or_default();
+        let (state_dir, session) = (self.inner.state_dir.clone(), id.to_string());
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::prompt_file::forget(&state_dir, &session);
+            for workflow in workflows {
+                crate::prompt_file::forget_workflow(&state_dir, &workflow.id);
+                for agent in workflow.agents.iter().filter(|a| !a.queued()) {
+                    crate::prompt_file::forget(&state_dir, &agent.session);
+                }
+            }
+        })
+        .await;
         self.forget_session(id);
         self.inner.store.delete_session(id)?;
         Ok(())
@@ -311,6 +325,48 @@ mod tests {
         assert!(inner.reviews.lock().unwrap().contains_key(&kept.id));
         assert!(inner.tool_tallies.lock().unwrap().contains_key(&kept.id));
         assert!(mailbox.knows(&kept.id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_session_removes_its_prompt_files_and_its_workflows() {
+        use crate::prompt_file::{empty_folder, state_prompts};
+        let dir = std::env::temp_dir().join(format!("plyfold-prompt-cleanup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = Engine::open(EngineOptions {
+            state_dir: dir.clone(),
+            data_dir: None,
+            config: plyfold_profile::Config::from_toml("").unwrap(),
+            secrets: Arc::new(plyfold_profile::MemoryStore::default()),
+            stall_after: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (parent, child, kept) = (session(&engine, "parent"), session(&engine, "child"), session(&engine, "kept"));
+        let mut workflow: plyfold_store::WorkflowRecord = serde_json::from_value(serde_json::json!({
+            "id": "w1", "session_id": parent.id, "title": "t", "script": "", "inputs": null, "concurrency": 1, "status": "done",
+            "log": [], "agents": [], "created_at": 0,
+        }))
+        .unwrap();
+        workflow.agents.push(serde_json::from_value(serde_json::json!({ "session": child.id })).unwrap());
+        engine.inner.store.insert_workflow(&workflow).unwrap();
+        let files = [
+            state_prompts(&dir, &parent.id).join("1.md"),
+            state_prompts(&dir, &child.id).join("1.md"),
+            empty_folder(&dir, "w1").join(".plyfold/prompts/1.md"),
+            state_prompts(&dir, &kept.id).join("1.md"),
+        ];
+        for file in &files {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "prompt").unwrap();
+        }
+
+        // The workflow's record goes with the session that asked for it, and its sessions' prompt files with it
+        engine.delete_session(&parent.id, false).await.unwrap();
+        assert!(!files[0].exists() && !files[1].exists() && !files[2].exists());
+        assert!(files[3].exists(), "another session keeps its files");
+        engine.delete_session(&kept.id, false).await.unwrap();
+        assert!(!files[3].exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

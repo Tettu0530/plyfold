@@ -245,7 +245,7 @@ const SessionRow = memo(function SessionRow({
   const t = useT();
   const asking = useStore((s) => isAsking(s.sessions[r.id]));
   const resting = useStore((s) => isResting(s.sessions[r.id]));
-  // A Superweave waiting to be allowed reads as a permission request
+  // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, r.id));
   const status = allowing ? "awaiting_permission" : r.status;
   const st = resting && status === "working" ? { ...STATUS.working, color: "text-muted-foreground" } : STATUS[status];
