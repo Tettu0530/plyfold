@@ -13,6 +13,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - "Have the agent fix failing checks" when an open PR's checks fail: the session gets the failing checks by name, with their links, and is asked to fix and commit.
 - Start branch for a new session's worktree. The workspace popover lists the local and remote branches, with the remote's default branch (origin/HEAD, for example origin/main) picked; the draft shows the branch it will start from. Before the worktree is made, Plyfold fetches the remote briefly; offline, or without a remote, the session starts from what is known locally (the branch checked out in the folder when there is no remote). Sessions started together for a comparison share one fetch, so they start from the same commit.
 - Rename branch in the Git pane's ⋯ menu, while the branch has not been pushed (and so has no PR).
+- Git state in the sidebar. A session row with a worktree shows one icon when its branch needs a look: a conflict, a merged PR, an open PR (red when its checks fail), uncommitted changes or commits to push. The tooltip lists each of them. It reuses what the Git pane reads and reads on its own only on focus or after a change, never on a timer and not during a turn.
+- Settings → Worktrees, also under "Clean up worktrees" in a session's right-click menu: every session worktree with its branch, last activity, size (when it is cheap to count), and whether its commits are merged or how many are not. Select several, or all merged ones, and delete them with their sessions. As when deleting one session, a branch with unmerged commits is kept and reported.
+- When a session's PR is merged, the Git pane asks once: "Merged. Remove the worktree?" Not now hides the question for that session, and Clean up stays in the ⋯ menu.
 
 ### Changed
 
