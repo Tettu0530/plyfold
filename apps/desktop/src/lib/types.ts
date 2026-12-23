@@ -45,6 +45,14 @@ export interface SessionRecord {
   effort?: string | null;
   /** The session whose agent started this one through Plyfold's delegate tool */
   delegate_of?: string | null;
+  /** The session this one was rewound from: it carries on that conversation from an earlier message */
+  rewound_from?: string | null;
+}
+
+/** One exchange before the message a session is rewound to: what the person sent and the agent's last answer */
+export interface RewindTurn {
+  user: string;
+  agent: string;
 }
 
 export type Category = "model" | "thought_level" | "mode" | "other";

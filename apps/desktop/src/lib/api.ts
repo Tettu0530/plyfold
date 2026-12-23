@@ -3,6 +3,7 @@ import type { AttachmentWire } from "./attachments";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type {
+  RewindTurn,
   AppInfo,
   AppSettings,
   ApprovalMode,
@@ -83,6 +84,9 @@ export const api = {
   reopenSession: (id: string) => invoke<void>("reopen_session", { id }),
   changeFolder: (id: string, path: string) => invoke<SessionRecord>("change_folder", { id, path }),
   forkSession: (id: string, newWorktree: boolean) => invoke<SessionRecord>("fork_session", { id, newWorktree }),
+  /** A new session that carries on from one of `id`'s messages: `turns` are the exchanges before it, and with `files`
+   * its worktree is reset to `tree` (the folder before that turn; the folder as it is now when null) */
+  rewindSession: (id: string, turns: RewindTurn[], tree: string | null, files: boolean) => invoke<SessionRecord>("rewind_session", { id, turns, tree, files }),
   openSideChat: (id: string) => invoke<SessionRecord>("open_side_chat", { id }),
   closeSideChat: (id: string) => invoke<void>("close_side_chat", { id }),
   setReviewer: (id: string, profile: string | null) => invoke<SessionRecord>("set_reviewer", { id, profile }),

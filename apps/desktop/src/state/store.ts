@@ -11,7 +11,8 @@ import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
-import { dropComposerDrafts } from "./composerDrafts";
+import { dropComposerDrafts, saveComposerDraft } from "./composerDrafts";
+import { rewindPoint } from "./rewind";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
@@ -853,6 +854,10 @@ export interface State extends PaneTabs {
   /** Hand the session over to another profile in the same workspace; the new session replaces it in its pane */
   handOver: (id: string, profile: string) => Promise<void>;
   forkSession: (id: string, newWorktree: boolean) => Promise<void>;
+  /** Rewind to the person's message at `itemIndex`: a new session continues the conversation from just before it,
+   * with the message back in its input. `files` also resets its worktree to the folder before that turn. The source
+   * session is left as it is; a failure is noted on it */
+  rewindSession: (id: string, itemIndex: number, files: boolean, attachments?: Attached[]) => Promise<void>;
   /** Side chats, by the session they belong to. `id` is null while the fork starts */
   sideChats: Record<string, SideChat>;
   /** Open (or show again) the side chat of a session */
@@ -2623,6 +2628,31 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     forkSession: async (id, newWorktree) => {
       const rec = await api.forkSession(id, newWorktree);
       // SessionCreated marks history as loaded, but the copied conversation is only in the log
+      set((s) => {
+        const cur = s.sessions[rec.id] ?? newView(rec);
+        return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
+      });
+      await get().openInPane(rec.id, undefined, `session:${id}`);
+    },
+
+    rewindSession: async (id, itemIndex, files, attachments = []) => {
+      const view = get().sessions[id];
+      const point = view ? rewindPoint(view.transcript.items, itemIndex) : null;
+      if (!view || !point) return;
+      let rec: SessionRecord;
+      try {
+        rec = await api.rewindSession(id, point.turns, point.tree, files);
+      } catch (e) {
+        set((s) => {
+          const v = s.sessions[id];
+          return v
+            ? { sessions: { ...s.sessions, [id]: { ...v, transcript: addNotice(v.transcript, t("store.rewindFailed", { error: String(e) }), "error") } } }
+            : {};
+        });
+        return;
+      }
+      // The message goes back in the new session's input, to be edited and sent again
+      saveComposerDraft(rec.id, { text: point.text, attachments });
       set((s) => {
         const cur = s.sessions[rec.id] ?? newView(rec);
         return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
