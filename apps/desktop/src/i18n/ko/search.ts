@@ -13,8 +13,11 @@ export const search: Record<keyof typeof source, string> = {
   commands: "명령어",
   close: "검색 종료",
   label: "검색",
-  placeholder: "세션 검색, 메시지 및 명령어 검색",
+  placeholder: "세션, 비교, 파일, 메시지, 명령어 검색",
   noResults: "결과 없음",
   navigate: "이동하기",
   open: "열기",
+  comparisons: "비교",
+  files: "최근 파일",
+  comparisonCount: "세션 {count}개",
 };

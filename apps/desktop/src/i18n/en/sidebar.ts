@@ -35,4 +35,6 @@ export const sidebar: Record<keyof typeof source, string> = {
   unmergedKeptMany: "{count, plural, one {# branch has} other {# branches have}} unmerged commits and will be kept.",
   keptBranch:
     "Kept the branch {branch}: {against} does not have {count, plural, one {# of its commits} other {# of its commits}}. If you no longer need it, delete it with git branch -D {branch}",
+  hideSuspended: "Hide suspended sessions",
+  suspendedHidden: "{count} suspended sessions hidden",
 };

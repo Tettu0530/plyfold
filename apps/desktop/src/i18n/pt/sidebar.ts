@@ -35,4 +35,6 @@ export const sidebar: Record<keyof typeof source, string> = {
   unmergedKeptMany: "{count, plural, one {# branch tem} other {# branches têm}} commits não mesclados e serão mantidas.",
   keptBranch:
     "A branch {branch} foi mantida: {against} não tem {count, plural, one {# de seus commits} other {# de seus commits}}. Se não precisar mais dela, exclua-a com git branch -D {branch}",
+  hideSuspended: "Ocultar sessões suspensas",
+  suspendedHidden: "{count} sessões suspensas ocultas",
 };

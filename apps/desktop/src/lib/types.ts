@@ -474,6 +474,8 @@ export interface AppSettings {
   chat_group_name?: string;
   /** Order of sessions inside a sidebar group: latest activity first, or placed by hand */
   sidebar_sort?: "recent" | "manual";
+  /** Leave suspended sessions out of the sidebar (pinned ones and those open in a pane stay) */
+  sidebar_hide_suspended?: boolean;
   /** Sidebar groups in the order the user placed them (repository paths) */
   sidebar_group_order?: string[];
   /** Maximum number of 5-hour balances in the header */

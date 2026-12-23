@@ -1,5 +1,5 @@
 import { isStopped } from "@/lib/types";
-import { ArrowRightLeft, GitFork, Pencil, Pin, PinOff, Repeat2, Square, Trash2 } from "lucide-react";
+import { ArrowRightLeft, GitFork, Moon, Pencil, Pin, PinOff, Play, Repeat2, Square, Trash2 } from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import { useRef, useState } from "react";
 
@@ -17,7 +17,7 @@ export const MENU_ITEM =
 export const Shortcut = ({ k }: { k: string }) => <Keys keys={[k]} className="ml-auto pl-4 opacity-70" />;
 
 /**
- * Keys that pick menu items while the menu is open: R rename, S stop, F fork, D delete. In the fork options N uses a new
+ * Keys that pick menu items while the menu is open: R rename, S stop, Z suspend or resume, F fork, D delete. In the fork options N uses a new
  * worktree and W keeps this workspace. In the delete options W also removes the worktree, D deletes the record only
  * (pressing D twice keeps the worktree) and esc goes back. A key clicks the item marked with data-key, so it behaves
  * exactly like choosing it with the pointer
@@ -31,10 +31,17 @@ export function pickByKey(e: React.KeyboardEvent<HTMLDivElement>) {
   item.click();
 }
 
-/** Context menu for sidebar rows: rename, stop, delete (with a choice to keep the worktree) */
+/** Close an open Radix menu as the esc key would (the menu has no controlled open state) */
+function dismiss(el: HTMLElement | null) {
+  el?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+}
+
+/** Context menu for sidebar rows: rename, stop, suspend or resume, delete (with a choice to keep the worktree) */
 export function SessionMenu({ record, onRename, children }: { record: SessionRecord; onRename: () => void; children: React.ReactNode }) {
   const t = useT();
-  const { stopSession, trashSession, forkSession, handOver, rerunSession, arrangeSessions } = useStore.getState();
+  const { stopSession, suspendSession, reopen, trashSession, forkSession, handOver, rerunSession, arrangeSessions } = useStore.getState();
+  const content = useRef<HTMLDivElement>(null);
+  const [suspending, setSuspending] = useState(false);
   const profiles = useStore((s) => s.profiles);
   const [view, setView] = useState<"main" | "fork" | "hand" | "rerun" | "model" | "confirm">("main");
   // What is waiting for a yes in the confirm view, and the view a no goes back to
@@ -73,6 +80,7 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content
+          ref={content}
           className={cn("z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]")}
           onCloseAutoFocus={(e) => {
             if (!renamePicked.current) return;
@@ -121,6 +129,33 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 {t("sessionMenu.stop")}
                 <Shortcut k="s" />
               </ContextMenu.Item>
+              {record.status === "suspended" ? (
+                <ContextMenu.Item data-key="z" className={MENU_ITEM} onSelect={() => run(() => reopen(record.id))}>
+                  <Play className="size-3.5 text-muted-foreground" aria-hidden />
+                  {t("sessionMenu.resume")}
+                  <Shortcut k="z" />
+                </ContextMenu.Item>
+              ) : (
+                <ContextMenu.Item
+                  data-key="z"
+                  className={MENU_ITEM}
+                  disabled={!running || suspending}
+                  onSelect={(e) => {
+                    // The menu stays open until the agent has stopped, to say why if it cannot be suspended now
+                    e.preventDefault();
+                    setError(null);
+                    setSuspending(true);
+                    void suspendSession(record.id)
+                      .then(() => dismiss(content.current))
+                      .catch((err) => setError(String(err)))
+                      .finally(() => setSuspending(false));
+                  }}
+                >
+                  <Moon className="size-3.5 text-muted-foreground" aria-hidden />
+                  {t("sessionMenu.suspend")}
+                  <Shortcut k="z" />
+                </ContextMenu.Item>
+              )}
               <ContextMenu.Item
                 data-key="f"
                 className={MENU_ITEM}

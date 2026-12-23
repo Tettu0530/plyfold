@@ -95,3 +95,11 @@ export function placeGroup(keys: string[], key: string, index: number): string[]
   others.splice(Math.max(0, Math.min(index, others.length)), 0, key);
   return others;
 }
+
+/**
+ * Rows the "Hide suspended" filter leaves out: suspended sessions, except pinned ones and those open in a pane (the
+ * filter tidies the list; it never hides what is on screen or what was pinned to stay in sight)
+ */
+export function hiddenBySuspendFilter(records: readonly SessionRecord[], open: ReadonlySet<string>): Set<string> {
+  return new Set(records.filter((r) => r.status === "suspended" && r.pinned_at == null && !open.has(r.id)).map((r) => r.id));
+}

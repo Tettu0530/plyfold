@@ -180,6 +180,9 @@ pub enum CoreError {
         )
     )]
     CannotReload,
+    /// Suspending now would lose something (see Engine::suspend_session)
+    #[error("{0}")]
+    CannotSuspend(crate::SuspendBlock),
     #[error(
         "{}",
         plyfold_i18n::tr!(

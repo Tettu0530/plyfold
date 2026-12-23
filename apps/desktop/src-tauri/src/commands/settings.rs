@@ -57,6 +57,8 @@ pub(crate) struct AppSettings {
     pub(crate) chat_group_name: String,
     /// How sessions are ordered inside a sidebar group: "recent" (latest activity first) / "manual" (placed by hand)
     pub(crate) sidebar_sort: String,
+    /// Leave suspended sessions out of the sidebar (pinned ones and those open in a pane stay)
+    pub(crate) sidebar_hide_suspended: bool,
     /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
     pub(crate) sidebar_group_order: Vec<String>,
     /// Maximum number of profiles whose 5-hour balance appears in the header
@@ -104,6 +106,7 @@ impl Default for AppSettings {
             default_mode: String::new(),
             chat_group_name: String::new(),
             sidebar_sort: "recent".into(),
+            sidebar_hide_suspended: false,
             sidebar_group_order: Vec::new(),
             quota_summary_count: 2,
             quota_summary_window: "lower".into(),

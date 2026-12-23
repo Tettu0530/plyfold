@@ -2250,6 +2250,46 @@ async fn an_idle_session_is_suspended_and_wakes_on_the_next_prompt() {
 }
 
 #[tokio::test]
+async fn a_session_is_suspended_by_hand_only_when_nothing_would_be_lost() {
+    use plyfold_core::{CoreError, SuspendBlock};
+    let base = tmp("suspend-by-hand");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "hand".into(), repo: base.clone(), worktree: true }).await.unwrap();
+
+    // Refused in a turn, and while a permission request waits (named as such, since that is what to act on)
+    eng.prompt(&s.id, "hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
+    assert!(matches!(eng.suspend_session(&s.id).await, Err(CoreError::CannotSuspend(SuspendBlock::Turn))));
+    eng.cancel(&s.id).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+    eng.prompt(&s.id, "permission").await.unwrap();
+    let asked = wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &s.id)).await;
+    let EngineEvent::PermissionRequested { permission_id, .. } = asked else { unreachable!() };
+    let refused = eng.suspend_session(&s.id).await;
+    assert!(matches!(refused, Err(CoreError::CannotSuspend(SuspendBlock::Request))));
+    assert!(!refused.unwrap_err().to_string().is_empty());
+    assert!(eng.is_running(&s.id));
+    eng.respond_permission(&s.id, &permission_id, None).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+
+    // Idle: suspended at once, whatever the idle setting (off here)
+    eng.suspend_session(&s.id).await.unwrap();
+    assert!(!eng.is_running(&s.id));
+    assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::Suspended);
+    // Again: nothing to do
+    eng.suspend_session(&s.id).await.unwrap();
+
+    // Resuming reopens the same conversation
+    let acp = eng.store().get_session(&s.id).unwrap().acp_session_id;
+    eng.resume_session(&s.id).await.unwrap();
+    assert!(eng.is_running(&s.id));
+    assert_eq!(eng.store().get_session(&s.id).unwrap().acp_session_id, acp);
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     let base = tmp("cd");
     git_repo(&base);

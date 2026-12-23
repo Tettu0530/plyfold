@@ -28,4 +28,6 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunConfirm: "Run the same instruction as “{title}” with “{target}” in a new worktree?",
   handOverRun: "Hand over",
   rerunRun: "Run again",
+  suspend: "Suspend",
+  resume: "Resume",
 };

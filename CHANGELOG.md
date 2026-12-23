@@ -18,6 +18,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - ⌘⇧M (Ctrl+Shift+M) switches a Markdown file between Edit and Source. The shortcut can be changed in Settings.
 
 ### Changed
+- Suspend and Resume in a session's right-click menu in the sidebar. Suspend stops the agent now, as the idle timer would; it is refused, saying why, while a turn runs, a permission request or question waits, or subagents and background work are still going. Resume reconnects the agent, as the next prompt does. The filter button beside Comparison history hides suspended sessions (pinned ones and those open in a pane stay).
+- Each session keeps its own working view. Opening a session from the sidebar or ⌘K saves the panes around the one you leave (its Git, Files and diff panes, previews, file viewers and terminal tabs, and its side panel) and brings back the ones you had around the session you open. Terminals of a view you leave keep running out of sight until you come back or quit Plyfold; after a restart the view comes back without them. A session without a saved view opens in the current layout, without the panes of the session you left.
+- ⌘K finds sessions by repository and branch as well as by title, comparisons, and files opened lately, besides messages and commands. Enter jumps there.
 
 - Manage agents from Profiles: an agent's default profile shows how it starts (command, arguments, environment variables) and its version. Built-in agents (Claude Code, Codex, OpenCode, Antigravity) can move to the ACP Registry's newer version, be started another way, and be reset to Plyfold's own launch. The registry is read when the screen opens; nothing updates on its own.
 - Add an ACP agent that is not in the ACP Registry by its command (Profiles → Add agents → Custom), and remove agents added by hand.

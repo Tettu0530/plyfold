@@ -19,6 +19,7 @@ import { useVirtualRange } from "@/lib/virtual";
 import { MIN_QUERY, spansIn } from "@/state/find";
 import { currentBindings } from "@/state/keys";
 import { filePathOf, filesSessionOf, useStore } from "@/state/store";
+import { joinPath } from "@/state/recentFiles";
 import { useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
@@ -190,6 +191,16 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   const sidebarLabel = t(sidebarOpen ? "pane.hideFileList" : "pane.showFileList");
   const explorer = base ? (
     <FileExplorer base={base} refreshVersion={refreshVersion} selected={opened?.rel ?? null} onPick={open} />
+    <FileExplorer
+      base={base}
+      refreshVersion={refreshVersion}
+      selected={opened?.rel ?? null}
+      onPick={(rel, state) => {
+        setOpened({ rel, state });
+        if (narrow) setReading(true);
+        useStore.getState().noteRecentFile(joinPath(base, rel), sid);
+      }}
+    />
   ) : (
     <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>
   );
@@ -265,6 +276,18 @@ export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
     return <div className="flex min-h-0 grow flex-col">{openedView(sessionId, base, opened, refreshVersion, () => setReading(false))}</div>;
   }
   return <FileExplorer base={base} refreshVersion={refreshVersion} selected={opened?.rel ?? null} onPick={open} />;
+  return (
+    <FileExplorer
+      base={base}
+      refreshVersion={refreshVersion}
+      selected={opened?.rel ?? null}
+      onPick={(rel, state) => {
+        setOpened({ rel, state });
+        setReading(true);
+        useStore.getState().noteRecentFile(joinPath(base, rel), sessionId);
+      }}
+    />
+  );
 }
 
 /** A single local file opened from a `file://` link, sharing the same viewer as the touched-files pane */
