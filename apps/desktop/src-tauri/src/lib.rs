@@ -202,6 +202,7 @@ pub fn run() {
             quit::quit_answered,
             quit::quit_now,
             commands::sessions::notify,
+            commands::sessions::set_attention_badge,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_show,

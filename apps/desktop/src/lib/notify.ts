@@ -13,6 +13,8 @@ interface Note {
   body: string;
   /** The session a click opens */
   session?: string;
+  /** Posted without a sound: something finished well and nothing waits on the person */
+  quiet?: boolean;
 }
 
 /** How long to wait for more before posting */
@@ -48,6 +50,8 @@ export function combine(notes: Note[]): Note | null {
     body: lines.join("\n"),
     // A click opens the session when they are all about one; otherwise the newest
     session: sessions.size === 1 ? notes[0].session : notes[notes.length - 1].session,
+    // One sound when any of them needs the person
+    quiet: notes.every((n) => n.quiet),
   };
 }
 
