@@ -47,6 +47,10 @@ export interface SessionRecord {
   delegate_of?: string | null;
   /** The branch its worktree started from ("origin/main"), which it merges into; null for sessions from before it was kept */
   base_branch?: string | null;
+  /** The session this one was rewound from: it carries on that conversation from an earlier message */
+  rewound_from?: string | null;
+  /** The session this one was forked from at one of its agent's replies: it carries on that conversation from there */
+  forked_from?: string | null;
 }
 
 /** A session branch kept when its worktree was deleted, because it holds commits found nowhere else */
@@ -66,6 +70,12 @@ export interface UnmergedBranch extends KeptBranch {
 export interface EmptiedTrash {
   deleted: string[];
   kept: KeptBranch[];
+}
+
+/** One exchange before the message a session is rewound to: what the person sent and the agent's last answer */
+export interface RewindTurn {
+  user: string;
+  agent: string;
 }
 
 export type Category = "model" | "thought_level" | "mode" | "other";

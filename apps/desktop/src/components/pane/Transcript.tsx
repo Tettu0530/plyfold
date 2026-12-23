@@ -47,7 +47,7 @@ import { MailCall, isMailCall } from "./MailCall";
 import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
-import { ActionRow, AskSideButton, CopyButton, EditBox, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
+import { ActionRow, AskSideButton, CopyButton, EditBox, ForkButton, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
 import { BackgroundTaskCall, QuestionCall, SubagentCall, SubagentEventCard, SubagentHandbackCall, ToolCalls } from "./ToolCall";
 import { isListed, type State, useStore } from "@/state/store";
 import { useHeldSelector } from "@/lib/visibility";
@@ -845,6 +845,17 @@ const Segment = memo(
       const record = sessionId ? s.sessions[sessionId]?.record : undefined;
       return !!record && !record.side_of && !record.review;
     });
+    // A main session can be rewound to a message; its files too only in a worktree of its own
+    const canRewindFiles = useStore((s) => {
+      const record = sessionId ? s.sessions[sessionId]?.record : undefined;
+      return !!record && !!record.worktree_path && !record.chat;
+    });
+    // A fork runs on any profile; several only beside a workspace (a conversation has no worktree to compare)
+    const ownProfile = useStore((s) => (sessionId ? s.sessions[sessionId]?.record.profile : undefined));
+    const canCompareForks = useStore((s) => {
+      const record = sessionId ? s.sessions[sessionId]?.record : undefined;
+      return !!record && !record.chat && !!record.repo_path;
+    });
     const lazy = useContext(LazyContext);
     const ref = useRef<HTMLDivElement>(null);
     const key = blocks[0].itemIndex;
@@ -936,7 +947,25 @@ const Segment = memo(
                             />
                           </div>
                         )}
-                        {onResend && <UserActions text={b.text} busy={busy} onEdit={() => setEditing(b.itemIndex)} onResend={() => void resend(b.text)} />}
+                        {onResend && (
+                          <UserActions
+                            text={b.text}
+                            busy={busy}
+                            onEdit={() => setEditing(b.itemIndex)}
+                            onResend={() => void resend(b.text)}
+                            rewind={
+                              canAsk && sessionId && !b.recipient
+                                ? {
+                                    files: canRewindFiles,
+                                    onRewind: (files) =>
+                                      void resendable(b.attachments ?? [], loadPromptImage).then((attachments) =>
+                                        useStore.getState().rewindSession(sessionId, b.itemIndex, files, attachments),
+                                      ),
+                                  }
+                                : undefined
+                            }
+                          />
+                        )}
                       </>
                     )}
                   </div>
@@ -954,6 +983,14 @@ const Segment = memo(
                     <CopyButton text={b.text} />
                     {canAsk && sessionId && (
                       <AskSideButton text={b.text} label={tr("side.ask")} onAsk={(text) => void useStore.getState().askSideChat(sessionId, text)} />
+                    )}
+                    {canAsk && sessionId && ownProfile && (
+                      <ForkButton
+                        busy={busy}
+                        profile={ownProfile}
+                        compare={canCompareForks}
+                        onFork={(profiles, prompt) => void useStore.getState().forkAtReply(sessionId, b.itemIndex, profiles, prompt)}
+                      />
                     )}
                     {onQuote && <QuoteButton text={b.text} label={onQuote.label} onQuote={onQuote.run} />}
                     {onSendBack && <SendBackButton text={b.text} label={onSendBack.label} onSend={onSendBack.run} />}

@@ -21,4 +21,6 @@ export const store = {
   compareStartFailed: "並列比較で開始したセッションのうち 1 件を開始できませんでした: {error}",
   rerunUnavailable: "このセッションには worktree または最初のプロンプトがないため、再実行できません",
   rerunFailed: "再実行を開始できませんでした: {error}",
+  rewindFailed: "巻き戻せませんでした: {error}",
+  forkFailed: "分岐できませんでした: {error}",
 } satisfies Record<string, string>;

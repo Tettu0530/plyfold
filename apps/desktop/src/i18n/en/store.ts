@@ -23,4 +23,6 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "One of the sessions started side by side could not start: {error}",
   rerunUnavailable: "This session has no worktree or first instruction, so it cannot be run again",
   rerunFailed: "Could not start the run again: {error}",
+  rewindFailed: "Could not rewind: {error}",
+  forkFailed: "Could not fork: {error}",
 };

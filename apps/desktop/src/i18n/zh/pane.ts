@@ -344,4 +344,7 @@ export const pane: Record<keyof typeof source, string> = {
   setupRerun: "重新运行",
   setupDismiss: "关闭",
   setupOutput: "输出",
+  rewoundFrom: "回退自 {title}",
+  rewoundFromHint: "打开原会话",
+  forkedFrom: "分叉自 {title}",
 };

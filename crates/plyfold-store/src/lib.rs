@@ -163,6 +163,12 @@ pub struct SessionRecord {
     /// repository has checked out
     #[serde(default)]
     pub base_branch: Option<String>,
+    /// The session this one was rewound from: it carries on that conversation from an earlier message
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewound_from: Option<String>,
+    /// The session this one was forked from at one of its agent's replies: it carries on that conversation from there
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -302,13 +308,13 @@ fn new_id() -> String {
 /// The columns `row_to_session` reads, in its order
 macro_rules! session_columns {
     () => {
-        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of, base_branch"
+        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of, base_branch, rewound_from, forked_from"
     };
 }
 const INSERT_SESSION_SQL: &str = concat!(
     "INSERT INTO sessions (",
     session_columns!(),
-    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
 );
 const SELECT_SESSION_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions WHERE id = ?1");
 const LIST_SESSIONS_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions ORDER BY updated_at DESC, id DESC");
@@ -340,6 +346,8 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         effort: r.get(22)?,
         delegate_of: r.get(23)?,
         base_branch: r.get(24)?,
+        rewound_from: r.get(25)?,
+        forked_from: r.get(26)?,
     })
 }
 
@@ -439,6 +447,8 @@ impl Store {
             effort: s.effort,
             delegate_of: s.delegate_of,
             base_branch: s.base_branch,
+            rewound_from: None,
+            forked_from: None,
         };
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(INSERT_SESSION_SQL)?;
@@ -467,7 +477,9 @@ impl Store {
             rec.model,
             rec.effort,
             rec.delegate_of,
-            rec.base_branch
+            rec.base_branch,
+            rec.rewound_from,
+            rec.forked_from
         ])?;
         Ok(rec)
     }
@@ -639,6 +651,30 @@ impl Store {
     /// Remember that the session `parent`'s agent started this one (see plyfold-core's delegate)
     pub fn set_delegate_of(&self, id: &str, parent: &str) -> Result<(), StoreError> {
         self.update_session(id, "UPDATE sessions SET delegate_of = ?1 WHERE id = ?2", params![parent, id])
+    }
+
+    /// Mark the session as rewound from `from`, with the context its first prompt carries (a summary of the
+    /// conversation up to the message it was rewound to)
+    pub fn set_rewind(&self, id: &str, from: &str, context: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET rewound_from = ?1, rewind_context = ?2 WHERE id = ?3", params![from, context, id])
+    }
+
+    /// Mark the session as forked from `from` at one of its agent's replies, with the context its first prompt carries
+    /// (a summary of the conversation up to that reply). It goes out like a rewound session's
+    pub fn set_fork(&self, id: &str, from: &str, context: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET forked_from = ?1, rewind_context = ?2 WHERE id = ?3", params![from, context, id])
+    }
+
+    /// The context a rewound or forked session's first prompt still has to carry (None once it has been sent)
+    pub fn rewind_context(&self, id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT rewind_context FROM sessions WHERE id = ?1")?;
+        Ok(stmt.query_row([id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten())
+    }
+
+    /// The rewound session's first prompt went out with its context
+    pub fn clear_rewind_context(&self, id: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET rewind_context = NULL WHERE id = ?1", params![id])
     }
 
     /// A title from the agent. Applied unless the user has renamed the session (sort order is unchanged). Returns true if applied
@@ -863,6 +899,40 @@ mod tests {
 
     fn new(store: &Store, title: &str) -> SessionRecord {
         store.create_session(NewSession { title: title.into(), profile: "p".into(), agent: "mock".into(), ..Default::default() }).unwrap()
+    }
+
+    #[test]
+    fn a_rewound_session_names_its_source_and_carries_its_context_once() {
+        let store = Store::open_in_memory().unwrap();
+        let src = new(&store, "source");
+        let rec = new(&store, "rewound");
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from, None);
+        assert_eq!(store.rewind_context(&rec.id).unwrap(), None);
+        store.set_rewind(&rec.id, &src.id, "summary").unwrap();
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from.as_deref(), Some(src.id.as_str()));
+        assert_eq!(store.rewind_context(&rec.id).unwrap().as_deref(), Some("summary"));
+        store.clear_rewind_context(&rec.id).unwrap();
+        assert_eq!(store.rewind_context(&rec.id).unwrap(), None);
+        // The link stays after the context has gone out
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from.as_deref(), Some(src.id.as_str()));
+        assert!(store.set_rewind("missing", &src.id, "x").is_err());
+    }
+
+    #[test]
+    fn a_forked_session_names_its_source_apart_from_a_rewind_and_carries_its_context_once() {
+        let store = Store::open_in_memory().unwrap();
+        let src = new(&store, "source");
+        let rec = new(&store, "fork");
+        assert_eq!(store.get_session(&rec.id).unwrap().forked_from, None);
+        store.set_fork(&rec.id, &src.id, "summary").unwrap();
+        let got = store.get_session(&rec.id).unwrap();
+        assert_eq!(got.forked_from.as_deref(), Some(src.id.as_str()));
+        assert_eq!(got.rewound_from, None);
+        assert_eq!(store.rewind_context(&rec.id).unwrap().as_deref(), Some("summary"));
+        store.clear_rewind_context(&rec.id).unwrap();
+        assert_eq!(store.rewind_context(&rec.id).unwrap(), None);
+        assert_eq!(store.list_sessions().unwrap().into_iter().find(|s| s.id == rec.id).unwrap().forked_from.as_deref(), Some(src.id.as_str()));
+        assert!(store.set_fork("missing", &src.id, "x").is_err());
     }
 
     #[test]

@@ -53,6 +53,21 @@ pub fn forget(dir: &Path, session: &str) {
     }
 }
 
+/// Make the folder's files match a tree kept for a turn (rewinding to it). Untracked files that are not in the tree
+/// are removed and ignored ones are left alone; the branch and its commits stay, so the difference shows as
+/// uncommitted changes. Meant for a fresh worktree: anything uncommitted in `dir` is lost
+pub fn restore(dir: &Path, tree: &str) -> Result<(), WorktreeError> {
+    let tree = object_id(tree)?;
+    if git(dir, &["cat-file", "-t", tree])?.trim() != "tree" {
+        return Err(WorktreeError::Op(format!("not a tree: {tree}")));
+    }
+    git(dir, &["clean", "-fdq"])?;
+    git(dir, &["read-tree", "--reset", "-u", tree])?;
+    // Back to the branch's index: what the tree adds over the branch shows as untracked or modified, as it was
+    git(dir, &["reset", "-q"])?;
+    Ok(())
+}
+
 /// What changed between two trees of the same repository. With `include_patch` false, only the counts
 pub fn changes(dir: &Path, before: &str, after: &str, include_patch: bool, options: DiffOptions) -> Result<Diff, WorktreeError> {
     diff_from(dir, object_id(before)?, Some(object_id(after)?), include_patch, options)

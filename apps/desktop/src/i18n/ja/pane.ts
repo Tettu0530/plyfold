@@ -344,4 +344,7 @@ export const pane = {
   setupRerun: "再実行",
   setupDismiss: "閉じる",
   setupOutput: "出力",
+  rewoundFrom: "{title} から巻き戻し",
+  rewoundFromHint: "元のセッションを開く",
+  forkedFrom: "{title} から分岐",
 } satisfies Record<string, string>;

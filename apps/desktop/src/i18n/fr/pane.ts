@@ -349,4 +349,7 @@ export const pane: Record<keyof typeof source, string> = {
   setupRerun: "Relancer",
   setupDismiss: "Fermer",
   setupOutput: "Sortie",
+  rewoundFrom: "Rembobinée depuis {title}",
+  rewoundFromHint: "Ouvrir la session d'origine",
+  forkedFrom: "Bifurquée de {title}",
 };

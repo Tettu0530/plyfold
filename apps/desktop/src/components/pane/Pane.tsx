@@ -1,5 +1,5 @@
 import { isStopped } from "@/lib/types";
-import { X } from "lucide-react";
+import { GitFork, History, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef } from "react";
 
 import { useT } from "@/i18n";
@@ -155,6 +155,28 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
   return <SessionPane index={index} id={id} />;
 }
 
+/** "Rewound from <title>" or "Forked from <title>": opens the session this one carries on from. Nothing once that
+ * session is gone */
+function CarriedOnFrom({ id, from, forked }: { id: string; from: string; forked: boolean }) {
+  const t = useT();
+  const title = useStore((s) => s.records[from]?.title);
+  if (title === undefined) return null;
+  const Icon = forked ? GitFork : History;
+  return (
+    <div className="flex px-[max(0.75rem,calc((100%_-_53rem)/2))] pt-2">
+      <button
+        type="button"
+        title={t("pane.rewoundFromHint")}
+        onClick={() => void useStore.getState().openInPane(from, undefined, `session:${id}`)}
+        className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{forked ? t("pane.forkedFrom", { title }) : t("pane.rewoundFrom", { title })}</span>
+      </button>
+    </div>
+  );
+}
+
 function SessionPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   // A tab behind another keeps what it last showed and skips stream updates until it is selected again
@@ -240,6 +262,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
     >
       <div className="flex min-h-0 grow">
         <div data-drop-scope className="flex min-w-0 grow flex-col">
+          {r.rewound_from && <CarriedOnFrom id={id} from={r.rewound_from} forked={false} />}
+          {r.forked_from && <CarriedOnFrom id={id} from={r.forked_from} forked />}
           <Transcript
             items={view.transcript.items}
             info={view.info}

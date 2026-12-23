@@ -347,4 +347,7 @@ export const pane: Record<keyof typeof source, string> = {
   setupRerun: "Rerun",
   setupDismiss: "Dismiss",
   setupOutput: "Output",
+  rewoundFrom: "Rewound from {title}",
+  rewoundFromHint: "Open the original session",
+  forkedFrom: "Forked from {title}",
 };

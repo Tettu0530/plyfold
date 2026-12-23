@@ -350,4 +350,7 @@ export const pane: Record<keyof typeof source, string> = {
   setupRerun: "Повторить",
   setupDismiss: "Закрыть",
   setupOutput: "Вывод",
+  rewoundFrom: "Откат из {title}",
+  rewoundFromHint: "Открыть исходный сеанс",
+  forkedFrom: "Ответвление от {title}",
 };

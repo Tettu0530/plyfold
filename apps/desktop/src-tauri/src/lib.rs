@@ -286,6 +286,8 @@ pub fn run() {
             commands::sessions::resume_session,
             commands::sessions::change_folder,
             commands::sessions::fork_session,
+            commands::sessions::rewind_session,
+            commands::sessions::fork_session_at,
             commands::sessions::start_chat,
             commands::sessions::open_side_chat,
             commands::sessions::close_side_chat,

@@ -347,4 +347,7 @@ export const pane: Record<keyof typeof source, string> = {
   setupRerun: "다시 실행",
   setupDismiss: "닫기",
   setupOutput: "출력",
+  rewoundFrom: "{title}에서 되감음",
+  rewoundFromHint: "원래 세션 열기",
+  forkedFrom: "{title}에서 분기",
 };
