@@ -6,10 +6,13 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Needs you: an inbox in the title bar for everything waiting on you across sessions. Permission requests, agent questions, workflows waiting to be allowed, workflow questions, sessions that stopped with an error and comparison candidates whose checks failed are grouped by comparison or workflow, then by session, with when each arrived. Allow once, always allow or deny, pick the answer to a single-choice question, or allow or decline a workflow without leaving where you are; anything else opens the session at the request. Allow all answers a group's requests of one tool kind after a confirmation that lists them. ⌘⇧I opens it (change it in Settings → Keyboard), the arrow keys move and Enter opens. On macOS the Dock badge shows how many things wait on you.
+
 - A workflow script is checked before you are asked to allow it. Plyfold compiles it and runs it once against stand-ins that start no session, run no command and spend no tokens; a syntax error, a misspelt `plyfold` function, a command it did not declare, an unknown profile or an error it throws goes back to the agent with the line when known, to fix and send again. You only see scripts that passed.
 
 ### Changed
 
+- A turn that finishes well posts its notification without a sound and never counts toward the Dock badge; it only marks the session unread. Permission requests, questions and errors still play one.
 - Long prompts are delivered as a file instead of refused. A `delegate`, `plyfold.agent` or `plyfold.reply` prompt over 60,000 bytes (about 20,000 Japanese characters), as surveys build from earlier answers, is written whole to a Markdown file the session reads, and the agent gets a short prompt that points to it and shows its first 2,000 characters. In a session's own worktree or empty folder the file is `.plyfold/prompts/<n>.md`, kept out of git through `.git/info/exclude` so it never shows in diffs, combines or commits; for a shared, read-only folder it goes under Plyfold's state directory, which the session may read at every access level, and is removed when the session is deleted. A prompt over 4 MiB is still refused, with its size and what to do instead. The workflow check before you are asked accepts long prompts the same way and writes nothing.
 - Superweave is now called a workflow everywhere you and the agent read it: the approval card, the side panel tab, notifications, settings, the `run_workflow` tool description and its messages, in every language. Nothing else changes: settings, stored workflows and the tool's name stay as they were.
 

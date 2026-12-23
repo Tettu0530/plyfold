@@ -180,6 +180,10 @@ record, the access level and the tokens used.
   last line). Each row opens its session. The card has a Stop button, which stops the script and every session it
   started.
 - **Sidebar**: the sessions a workflow started are grouped under it, collapsed by default.
+- **Needs you**: a workflow waiting to be allowed, a `plyfold.ask` question, and the permission requests and errors of
+  the sessions it started are listed under the workflow in the title bar's inbox, with every other request waiting on
+  the person. Allowing in place gives the sessions the access the workflow asked for (open it to choose another); a
+  question with options that takes one answer is answered in place, other questions open the asking session.
 - **Comparison**: sessions started on one task are tagged with the workflow id. The comparison and merge tools can
   take them as candidates.
 
