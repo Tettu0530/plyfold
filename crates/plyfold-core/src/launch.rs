@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::error::background_session;
 use crate::live::{Live, Policy, emit_info};
-use crate::options::{restore_saved_config, side_session_meta};
+use crate::options::{delegate_meta, is_claude_adapter, restore_saved_config, side_session_meta};
 use crate::pump::{pump, watchdog};
 use crate::{CoreError, Engine, Inner, SessionInfo};
 
@@ -214,6 +214,7 @@ impl Engine {
                 server.args.push(id.to_string());
                 mcp_servers.push(McpServer::Stdio(server));
             }
+            let mailbox_on = mailbox.is_some();
             if let Some((server, _)) = mailbox {
                 mcp_servers.push(McpServer::Stdio(server));
             }
@@ -223,7 +224,20 @@ impl Engine {
 
             // A side chat or reviewer does not edit the workspace: the agents that take a list of tools to leave out
             // (Claude Code) get one without the edit tools
-            let side_meta = inner.store.get_session(id).ok().filter(|r| r.side_of.is_some()).map(|_| side_session_meta());
+            let record = inner.store.get_session(id).ok();
+            // A coding session that may delegate gets Plyfold sessions in place of Claude Code's own subagents
+            let claude = resolved.agent == "claude" || live.client.init.agent_info.as_ref().is_some_and(|a| is_claude_adapter(&a.name));
+            let delegates = claude
+                && mailbox_on
+                && inner.subagents_via_plyfold.load(Ordering::SeqCst)
+                && record.as_ref().is_some_and(|r| r.side_of.is_none() && !r.chat && r.delegate_of.is_none() && r.repo_path.is_some());
+            let side_meta = if record.as_ref().is_some_and(|r| r.side_of.is_some()) {
+                Some(side_session_meta())
+            } else if delegates {
+                Some(delegate_meta())
+            } else {
+                None
+            };
             let opened: Result<String, CoreError> = async {
                 if let Resume::Fork(old) = &resume {
                     if !live.client.supports_fork() {

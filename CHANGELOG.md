@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Add an ACP agent that is not in the ACP Registry by its command (Profiles → Add agents → Custom), and remove agents added by hand.
 ### Changed
 - The Files panel is now a file explorer of the session's working folder instead of the list of files the agent touched. It shows the whole tree a folder at a time, marks each file git sees as changed (M), added (A), untracked (U), deleted (D), renamed (R) or in conflict (C), and dots the folders that hold changes; ignored folders are dimmed. Changes only narrows the tree to changed files, and search finds a file by name. A changed file opens on its change against the last commit, with its contents one click away. Drag a file onto an input to attach it; right-click to open it in the editor, show it in Finder or copy its path.
+- Claude Code sessions run their subagents as Plyfold sessions: the Agent and Task tools are taken away and the agent hands work to `delegate` with its own profile. A foreground subagent used to hold the turn, so messages sent meanwhile waited in the queue until it ended; now the turn stays free and they arrive right away. Children start from the latest commit in their own worktree. Settings → Sessions turns it off.
 
 ## [0.27.1] - 2026-12-22
 

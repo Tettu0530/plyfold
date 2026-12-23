@@ -239,6 +239,9 @@ export const settings: Record<keyof typeof source, string> = {
   sharedMcpHint:
     "Los servidores MCP configurados aquí se pasan a sesiones de todos los perfiles. Si un perfil tiene su propio servidor con el mismo nombre, se usa ese. Aplica a sesiones iniciadas o reabiertas en adelante.",
   sharedMcpSave: "Guardar",
+  subagentsViaPlyfold: "Ejecutar subagentes como sesiones de Plyfold",
+  subagentsViaPlyfoldDetail:
+    "Claude Code delega el trabajo en sesiones hijas con el mismo perfil en lugar de usar sus propios subagentes. El turno queda libre mientras se ejecutan, así que los mensajes que envíes llegan de inmediato. Las sesiones hijas parten del último commit y no ven los cambios sin confirmar. Se aplica a las sesiones que se abran a partir de ahora",
   resumeAfterLimit: "Reanudar cuando se levante un límite",
   resumeAfterLimitDetail:
     "Un prompt detenido por un límite de uso se reenvía con la misma clave cuando se levanta el límite. Si se desconoce la hora, se reintenta a los 30 minutos. Si hay un perfil alternativo, tiene prioridad.",

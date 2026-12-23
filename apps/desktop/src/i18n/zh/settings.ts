@@ -230,6 +230,9 @@ export const settings: Record<keyof typeof source, string> = {
   pluginSecretFailed: "无法保存：{error}",
   sharedMcpHint: "在此设置的 MCP 服务器会传给所有配置文件的会话。若配置文件中有同名服务器，则使用配置文件中的那个。对之后新开始或重新打开的会话生效",
   sharedMcpSave: "保存",
+  subagentsViaPlyfold: "以 Plyfold 会话运行子代理",
+  subagentsViaPlyfoldDetail:
+    "Claude Code 不使用自身的子代理，而是把工作交给同一配置文件的子会话。子代理运行期间回合保持空闲，发送的消息会立即送达。子会话从最新提交开始，看不到未提交的更改。对之后打开的会话生效",
   resumeAfterLimit: "上限解除后继续",
   resumeAfterLimitDetail: "因用量上限而停止的指令，会在上限解除时用同一密钥自动重新发送。不知道解除时间时，30 分钟后重试。若设置了切换目标配置文件，则优先切换",
   sidebarSort: "会话顺序",

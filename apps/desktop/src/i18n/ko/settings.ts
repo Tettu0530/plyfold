@@ -220,6 +220,9 @@ export const settings: Record<keyof typeof source, string> = {
   sharedMcpHint:
     "여기 설정된 MCP 서버들은 모든 프로필의 세션에 전달됩니다. 프로필 자체의 동일한 이름을 가진 서버가 사용됩니다. 이제부터 시작되거나 다시 열리는 세션에도 적용됩니다.",
   sharedMcpSave: "저장",
+  subagentsViaPlyfold: "서브에이전트를 Plyfold 세션으로 실행",
+  subagentsViaPlyfoldDetail:
+    "Claude Code가 자체 서브에이전트 대신 같은 프로필의 하위 세션에 작업을 맡깁니다. 실행 중에도 턴이 비어 있어 보낸 메시지가 바로 전달됩니다. 하위 세션은 최신 커밋에서 시작하므로 커밋하지 않은 변경은 보이지 않습니다. 이후에 여는 세션부터 적용됩니다",
   resumeAfterLimit: "한도가 해제되면 재개",
   resumeAfterLimitDetail:
     "한도가 해제되면 중단한 메시지를 같은 키로 다시 보냅니다. 해제 시점을 모르면 30분 후 재시도합니다. 대체 프로필이 설정되어 있으면 이를 먼저 사용합니다.",
