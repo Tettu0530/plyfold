@@ -6,7 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
-- Diff comments work for every session, not only the runs of a comparison: open Comments in a session's diff, pick lines, write what to fix, and send them to that session. A comment is sent only while the diff it was written on is still the one shown. In a comparison they work as before.
+- Diff comments work for every session, not only the runs of a comparison: open Diff comments in a session's diff, pick lines, write what to fix, and send them to that session. A comment is sent only while the diff it was written on is still the one shown. In a comparison they work as before.
 
 ### Changed
 
