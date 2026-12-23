@@ -29,4 +29,5 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   handOverRun: "인계",
   rerunRun: "다시 실행",
   cleanUpWorktrees: "worktree 정리",
+  rerunSetup: "준비 다시 실행",
 };

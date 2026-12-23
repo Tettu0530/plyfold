@@ -38,6 +38,8 @@ export function currentResults(evidence: CandidateEvidence | undefined): VerifyR
 /** The repository's verification commands, which of them are picked, and the results of running them per session */
 export function useCompareChecks(group: string, repo: string | null, members: SessionView[], active: boolean): CompareChecks {
   const [settings, setSettings] = useState<RepoSettings | null>(null);
+  /** Checks from the repository's .plyfold.yaml, used while Settings lists none */
+  const [fileChecks, setFileChecks] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [serialNext, setSerialNext] = useState(false);
   const limit = useStore((s) => s.settings.max_parallel_checks ?? 2);
@@ -86,12 +88,14 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
   useEffect(() => {
     if (!inTauri || !repo) return;
     let alive = true;
-    void api.listRepos().then(
-      (all) => {
+    // Checks saved in Settings come first; without any, the repository's .plyfold.yaml supplies them
+    void Promise.all([api.listRepos(), api.repoFileConfig(repo).catch(() => null)]).then(
+      ([all, file]) => {
         const mine = all.find((r) => r.path === repo)?.settings;
         if (!alive) return;
         setSettings(mine ?? null);
-        setSelected(new Set(mine?.checks ?? []));
+        setFileChecks(file?.checks ?? []);
+        setSelected(new Set(mine?.checks?.length ? mine.checks : (file?.checks ?? [])));
       },
       () => {},
     );
@@ -100,7 +104,7 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
     };
   }, [repo]);
 
-  const commands = settings?.checks ?? [];
+  const commands = settings?.checks?.length ? settings.checks : fileChecks;
   const save = useCallback(
     (checks: string[]) => {
       if (!repo) return;

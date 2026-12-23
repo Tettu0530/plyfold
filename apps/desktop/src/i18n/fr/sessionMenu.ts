@@ -30,4 +30,5 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   handOverRun: "Transférer",
   rerunRun: "Relancer",
   cleanUpWorktrees: "Nettoyer les worktrees",
+  rerunSetup: "Relancer la préparation",
 };

@@ -28,4 +28,5 @@ export const sessionMenu = {
   handOverRun: "引き継ぐ",
   rerunRun: "再実行する",
   cleanUpWorktrees: "worktree を整理",
+  rerunSetup: "準備を再実行",
 } satisfies Record<string, string>;

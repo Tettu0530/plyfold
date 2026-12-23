@@ -93,6 +93,7 @@ import {
 } from "./paneIds";
 import { ensureSubagentEntry, reduceSubagentEvent, type SubagentView } from "./subagentViews";
 import { forgetGitStatus } from "./gitStatus";
+import { setSetupProgress } from "./setups";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -1527,6 +1528,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             else delete resumes[e.session_id];
             return { resumes };
           });
+        }
+        if (e.type === "setup") {
+          setSetupProgress(e.session_id, e.progress);
+          return;
         }
         if (e.type === "mail_waiting") {
           set((s) => ({ mail: { ...s.mail, [e.session_id]: [...(s.mail[e.session_id] ?? []).filter((m) => m.id !== e.mail.id), e.mail] } }));

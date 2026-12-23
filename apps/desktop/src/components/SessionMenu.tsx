@@ -1,9 +1,10 @@
 import { isStopped } from "@/lib/types";
-import { ArrowRightLeft, BrushCleaning, GitFork, Pencil, Pin, PinOff, Repeat2, Square, Trash2 } from "lucide-react";
+import { ArrowRightLeft, BrushCleaning, GitFork, ListRestart, Pencil, Pin, PinOff, Repeat2, Square, Trash2 } from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import { useRef, useState } from "react";
 
 import { useT } from "@/i18n";
+import { api } from "@/lib/api";
 import type { SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
@@ -161,6 +162,12 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 {t("sessionMenu.rerun")}
                 <Shortcut k="a" />
               </ContextMenu.Item>
+              {record.worktree_path && !record.chat && (
+                <ContextMenu.Item className={MENU_ITEM} onSelect={() => run(() => api.rerunSetup(record.id))}>
+                  <ListRestart className="size-3.5 text-muted-foreground" aria-hidden />
+                  {t("sessionMenu.rerunSetup")}
+                </ContextMenu.Item>
+              )}
               {record.worktree_path && !record.chat && (
                 <ContextMenu.Item data-key="c" className={MENU_ITEM} onSelect={() => useStore.getState().openSettings("worktrees")}>
                   <BrushCleaning className="size-3.5 text-muted-foreground" aria-hidden />

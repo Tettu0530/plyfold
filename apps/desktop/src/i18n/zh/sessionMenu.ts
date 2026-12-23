@@ -29,4 +29,5 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   handOverRun: "交接",
   rerunRun: "再运行",
   cleanUpWorktrees: "清理 worktree",
+  rerunSetup: "重新运行准备",
 };

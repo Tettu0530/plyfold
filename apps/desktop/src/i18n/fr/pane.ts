@@ -250,4 +250,16 @@ export const pane: Record<keyof typeof source, string> = {
     "Le dossier d'origine est sur {current}, rien n'a donc été fusionné. Pour fusionner dans {target}, basculez sur {target} dans le dossier d'origine",
   gitMergedOffer: "Fusionné. Supprimer le worktree ?",
   gitNotNow: "Plus tard",
+  setupAskTitle: "Le .plyfold.yaml de ce dépôt demande à lancer des commandes de préparation",
+  setupAsk:
+    "Elles s'exécutent dans ce worktree avant le démarrage de l'agent. Une fois autorisées, elles s'exécutent sans demander dans les nouveaux worktrees de ce dépôt tant que la liste ne change pas.",
+  setupCommands: "Commandes de préparation",
+  setupAllow: "Lancer et mémoriser",
+  setupSkip: "Ignorer",
+  setupRunning: "Préparation {step}/{total}",
+  setupFailed: "Échec de la commande de préparation {step}/{total}",
+  setupTimedOut: "Délai dépassé pour la commande de préparation {step}/{total}",
+  setupRerun: "Relancer",
+  setupDismiss: "Fermer",
+  setupOutput: "Sortie",
 };

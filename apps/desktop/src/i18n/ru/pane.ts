@@ -250,4 +250,16 @@ export const pane: Record<keyof typeof source, string> = {
     "В исходной папке выбрана ветка {current}, поэтому слияние не выполнено. Чтобы влить изменения в {target}, переключитесь на {target} в исходной папке",
   gitMergedOffer: "Слито. Удалить worktree?",
   gitNotNow: "Не сейчас",
+  setupAskTitle: ".plyfold.yaml этого репозитория просит запустить команды подготовки",
+  setupAsk:
+    "Они выполняются в этом worktree до запуска агента. После разрешения они выполняются без вопросов в новых worktree этого репозитория, пока список не изменится.",
+  setupCommands: "Команды подготовки",
+  setupAllow: "Запустить и запомнить",
+  setupSkip: "Пропустить",
+  setupRunning: "Подготовка {step}/{total}",
+  setupFailed: "Команда подготовки {step}/{total} завершилась с ошибкой",
+  setupTimedOut: "Команда подготовки {step}/{total} превысила время",
+  setupRerun: "Повторить",
+  setupDismiss: "Закрыть",
+  setupOutput: "Вывод",
 };

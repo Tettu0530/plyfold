@@ -40,6 +40,7 @@ import { PlyfoldMark } from "../Logo";
 import { ResumeBar } from "./ResumeBar";
 import { ReviewColumn } from "./Review";
 import { SessionSidePanel } from "./SessionSidePanel";
+import { SetupBar } from "./SetupBar";
 import { SideChatColumn } from "./SideChat";
 import type { SlashCommand } from "@/lib/types";
 import type { Queued, State } from "@/state/store";
@@ -281,6 +282,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             {view.permissions.length === 0 && <WorkflowApproval sessionId={id} />}
             <QuestionForms session={id} forms={view.forms} />
             <WorkflowQuestions sessionId={id} />
+            <SetupBar sessionId={id} />
           </div>
 
           <ResumeBar id={id} />

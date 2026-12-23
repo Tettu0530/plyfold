@@ -248,4 +248,16 @@ export const pane: Record<keyof typeof source, string> = {
     "La carpeta original tiene {current} activa, así que no se fusionó nada. Para fusionar en {target}, cambia a {target} en la carpeta original",
   gitMergedOffer: "Fusionado. ¿Eliminar el worktree?",
   gitNotNow: "Ahora no",
+  setupAskTitle: "El .plyfold.yaml de este repositorio pide ejecutar comandos de preparación",
+  setupAsk:
+    "Se ejecutan en este worktree antes de que empiece el agente. Una vez permitidos, se ejecutan sin preguntar en los worktrees nuevos de este repositorio hasta que la lista cambie.",
+  setupCommands: "Comandos de preparación",
+  setupAllow: "Ejecutar y recordar",
+  setupSkip: "Omitir",
+  setupRunning: "Preparando {step}/{total}",
+  setupFailed: "Falló el comando de preparación {step}/{total}",
+  setupTimedOut: "Se agotó el tiempo del comando de preparación {step}/{total}",
+  setupRerun: "Volver a ejecutar",
+  setupDismiss: "Cerrar",
+  setupOutput: "Salida",
 };
