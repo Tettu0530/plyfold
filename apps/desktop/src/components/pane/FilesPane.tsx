@@ -1,34 +1,22 @@
-import {
-  ArrowLeft,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Code,
-  Copy,
-  Eye,
-  FileText,
-  ImageIcon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelTopOpen,
-  Pencil,
-} from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Code, Copy, Eye, PanelLeftClose, PanelLeftOpen, PanelTopOpen } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isImagePath } from "@/lib/paths";
-import type { TextFile } from "@/lib/types";
+import { parsePatch } from "@/lib/patch";
+import type { GitFileState, TextFile } from "@/lib/types";
 import { fileNameOf, parentDirOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { useVisible } from "@/lib/visibility";
 import { useVirtualRange } from "@/lib/virtual";
-import { touchedFiles, type TouchedFile } from "@/state/paneData";
 import { filePathOf, filesSessionOf, useStore } from "@/state/store";
-import { isImagePreviewOpen, useFileImage } from "../ImagePreview";
+import { useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
-import { FileTree } from "./FileTree";
+import { FileExplorer } from "./FileExplorer";
+import { Unified } from "../PatchLines";
+import { Segmented } from "../Segmented";
 import { Markdown } from "./Markdown";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
@@ -92,19 +80,43 @@ function useFileRefreshKey(version: string | number): number {
   return key;
 }
 
+/** The file opened from the explorer, with its change when it has one */
+interface Opened {
+  rel: string;
+  state: GitFileState | null;
+}
+
+/** A session's change marker for the explorer: tools ran, or the session's status moved */
+function useSessionRefresh(sid: string): string {
+  return useStore((s) => {
+    const v = s.sessions[sid];
+    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}:${v.record.status}` : "";
+  });
+}
+
+function openedView(base: string, opened: Opened, refreshVersion: string, onBack?: () => void) {
+  const path = `${base.replace(/[\\/]+$/, "")}/${opened.rel}`;
+  return (
+    <FileView
+      key={opened.rel}
+      path={path}
+      base={base}
+      refreshVersion={refreshVersion}
+      onBack={onBack}
+      change={opened.state ? { root: base, rel: opened.rel, state: opened.state } : undefined}
+    />
+  );
+}
+
 /**
- * The files a session read or edited, as a pane beside it (it opens out of the touched-files button).
- * Wide: the list in a resizable column, the picked file's contents beside it. Narrow: the list, then the file in its
- * place. Markdown files toggle between rich and raw views; any file can be opened in the editor or its path copied.
+ * A session's working folder as a pane beside it: the file explorer in a resizable column, the opened file beside it.
+ * Narrow: the explorer, then the file in its place.
  */
 export function FilesPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const sid = filesSessionOf(id);
   const r = useStore((s) => s.records[sid]);
-  const toolsKey = useStore((s) => {
-    const v = s.sessions[sid];
-    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
-  });
+  const refreshVersion = useSessionRefresh(sid);
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane, closeTab } = useStore.getState();
   const pane = useRef<HTMLElement>(null);
@@ -113,12 +125,7 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   const [columnWidth, setColumnWidth] = useColumnWidth("plyfold.filesColumnWidth");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const sidebarId = useId();
-  const files = useMemo(() => {
-    void toolsKey;
-    const items = useStore.getState().sessions[sid]?.transcript.items;
-    return items ? touchedFiles(items) : [];
-  }, [sid, toolsKey]);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Opened | null>(null);
   const [reading, setReading] = useState(false);
 
   if (!r) {
@@ -132,32 +139,19 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
     );
   }
   const base = r.worktree_path ?? r.repo_path;
-  const current = files.find((f) => f.path === picked) ?? files[0];
-  const pick = (f: TouchedFile) => {
-    setPicked(f.path);
-    if (narrow) setReading(true);
-  };
-  const at = current ? files.findIndex((f) => f.path === current.path) : -1;
-  // Previous or next file in the list (stops at the ends)
-  const step = (d: number) => {
-    const next = files[at + d];
-    if (next) setPicked(next.path);
-  };
-  const stepping = { index: at, count: files.length, onStep: step };
   const sidebarLabel = t(sidebarOpen ? "pane.hideFileList" : "pane.showFileList");
-
-  const list = (
-    <FileList
-      files={files}
+  const explorer = base ? (
+    <FileExplorer
       base={base}
-      sel={narrow ? null : (current?.path ?? null)}
-      onPick={pick}
-      onMove={(d) => {
-        const i = files.findIndex((f) => f.path === current?.path);
-        const next = files[Math.min(files.length - 1, Math.max(0, i + d))];
-        if (next) setPicked(next.path);
+      refreshVersion={refreshVersion}
+      selected={opened?.rel ?? null}
+      onPick={(rel, state) => {
+        setOpened({ rel, state });
+        if (narrow) setReading(true);
       }}
     />
+  ) : (
+    <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>
   );
 
   return (
@@ -167,10 +161,8 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
       onMouseDown={() => focusPane(index)}
       className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
     >
-      {focused && (!narrow || reading) && <StepKeys onStep={step} />}
       <PaneActions slot={index} id={id}>
-        {files.length > 0 && <span className="shrink-0 px-1 font-mono text-xs text-muted-foreground tabular">{files.length}</span>}
-        {!narrow && files.length > 0 && (
+        {!narrow && (
           <button
             type="button"
             aria-label={sidebarLabel}
@@ -185,13 +177,11 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
         )}
       </PaneActions>
 
-      {files.length === 0 ? (
-        <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>
-      ) : narrow ? (
-        reading && current ? (
-          <FileView path={current.path} base={base} refreshVersion={`${toolsKey}:${r.status}`} onBack={() => setReading(false)} {...stepping} />
+      {narrow ? (
+        reading && opened && base ? (
+          openedView(base, opened, refreshVersion, () => setReading(false))
         ) : (
-          <div className="flex min-h-0 grow flex-col overflow-y-auto pt-2">{list}</div>
+          explorer
         )
       ) : (
         <div className="flex min-h-0 grow">
@@ -201,13 +191,13 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
             className={cn("relative shrink-0", sidebarOpen && "flex")}
             style={{ width: Math.min(columnWidth, Math.round(width * 0.6)) }}
           >
-            <aside aria-label={t("pane.files")} className="flex min-w-0 grow flex-col overflow-y-auto border-r pt-2">
-              {list}
+            <aside aria-label={t("pane.files")} className="flex min-w-0 grow flex-col border-r">
+              {explorer}
             </aside>
             <ColumnResizer width={columnWidth} onChange={setColumnWidth} />
           </div>
           <div className="flex min-w-0 grow flex-col">
-            {current ? <FileView path={current.path} base={base} refreshVersion={`${toolsKey}:${r.status}`} {...stepping} /> : null}
+            {opened && base ? openedView(base, opened, refreshVersion) : <p className="p-4 text-xs text-muted-foreground">{t("pane.filesPick")}</p>}
           </div>
         </div>
       )}
@@ -215,56 +205,27 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   );
 }
 
-/** Compact touched-files browser embedded inside a session's right subpanel (list ⇔ file viewer). */
+/** The file explorer inside a session's side panel (explorer ⇔ file viewer) */
 export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
   const t = useT();
   const r = useStore((s) => s.records[sessionId]);
-  const toolsKey = useStore((s) => {
-    const v = s.sessions[sessionId];
-    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
-  });
-  const files = useMemo(() => {
-    void toolsKey;
-    const items = useStore.getState().sessions[sessionId]?.transcript.items;
-    return items ? touchedFiles(items) : [];
-  }, [sessionId, toolsKey]);
-  const [picked, setPicked] = useState<string | null>(null);
+  const refreshVersion = useSessionRefresh(sessionId);
+  const [opened, setOpened] = useState<Opened | null>(null);
   const [reading, setReading] = useState(false);
 
   if (!r) return null;
-  if (files.length === 0) {
-    return <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>;
-  }
   const base = r.worktree_path ?? r.repo_path;
-  const current = files.find((f) => f.path === picked) ?? files[0];
-  const at = current ? files.findIndex((f) => f.path === current.path) : -1;
-  const step = (d: number) => {
-    const next = files[at + d];
-    if (next) setPicked(next.path);
-  };
-
-  if (reading && current) {
-    return (
-      <div className="flex min-h-0 grow flex-col">
-        <FileView
-          path={current.path}
-          base={base}
-          refreshVersion={`${toolsKey}:${r.status}`}
-          onBack={() => setReading(false)}
-          index={at}
-          count={files.length}
-          onStep={step}
-        />
-      </div>
-    );
+  if (!base) return <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>;
+  if (reading && opened) {
+    return <div className="flex min-h-0 grow flex-col">{openedView(base, opened, refreshVersion, () => setReading(false))}</div>;
   }
-
   return (
-    <FileTree
-      files={files}
+    <FileExplorer
       base={base}
-      onPick={(f) => {
-        setPicked(f.path);
+      refreshVersion={refreshVersion}
+      selected={opened?.rel ?? null}
+      onPick={(rel, state) => {
+        setOpened({ rel, state });
         setReading(true);
       }}
     />
@@ -299,84 +260,6 @@ export function FilePane({ index, id }: { index: number; id: string }) {
   );
 }
 
-export function FileList({
-  files,
-  base,
-  sel,
-  onPick,
-  onMove,
-}: {
-  files: TouchedFile[];
-  base: string | null;
-  sel: string | null;
-  onPick: (f: TouchedFile) => void;
-  onMove: (d: number) => void;
-}) {
-  const t = useT();
-  return (
-    <div
-      role="listbox"
-      aria-label={t("pane.files")}
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if (sel !== null && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-          e.preventDefault();
-          onMove(e.key === "ArrowDown" ? 1 : -1);
-        }
-      }}
-      className="flex flex-col gap-0.5 px-2 pb-2 outline-none"
-    >
-      {files.map((f) => {
-        const { name, dir } = splitDisplayPath(f.path, base);
-        return (
-          <button
-            key={f.path}
-            type="button"
-            role="option"
-            aria-selected={f.path === sel}
-            title={f.path}
-            onClick={() => onPick(f)}
-            className={cn("flex h-7 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent", f.path === sel && "bg-muted")}
-          >
-            {f.edited ? (
-              <Pencil className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileEdited")} />
-            ) : isImagePath(f.path) ? (
-              <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
-            ) : (
-              <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
-            )}
-            <span className="flex min-w-0 grow items-baseline gap-1.5 font-mono text-xs">
-              <span className="max-w-full shrink-0 truncate">{name}</span>
-              {dir && <span className="min-w-0 truncate text-muted-foreground">{dir}</span>}
-            </span>
-            {f.count > 1 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{f.count}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/** ← and → step through the files while this pane is focused, unless typing or the image preview has them */
-function StepKeys({ onStep }: { onStep: (d: number) => void }) {
-  const latest = useRef(onStep);
-  latest.current = onStep;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      const el = e.target instanceof Element ? e.target : null;
-      if (el?.closest("input, textarea, [contenteditable=true]") || isImagePreviewOpen()) return;
-      // Text selected in the file: the arrows are left alone
-      if (window.getSelection()?.toString()) return;
-      e.preventDefault();
-      latest.current(e.key === "ArrowLeft" ? -1 : 1);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  return null;
-}
-
 /** One file: its path and actions, then an image, rendered Markdown (with rich/raw toggle), or text with line numbers. */
 export function FileView({
   path,
@@ -390,6 +273,7 @@ export function FileView({
   navSeq = 0,
   refreshVersion = 0,
   initialFile,
+  change,
 }: {
   path: string;
   base: string | null;
@@ -404,6 +288,8 @@ export function FileView({
   refreshVersion?: string | number;
   /** Optional preloaded file content (used by tests) */
   initialFile?: TextFile;
+  /** The file differs from the last commit: its change can be shown in place of its contents */
+  change?: { root: string; rel: string; state: GitFileState };
 }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -413,6 +299,9 @@ export function FileView({
   const refreshKey = useFileRefreshKey(refreshVersion);
   // Markdown opens in rich view by default unless jumping to a specific `#L...` line anchor
   const [raw, setRaw] = useState(() => line != null);
+  // A changed file opens on its change; a deleted one has nothing else to show
+  const [showChange, setShowChange] = useState(change !== undefined);
+  const changeOnly = change?.state === "deleted";
   useEffect(() => {
     setCopied(false);
     setError(null);
@@ -454,7 +343,18 @@ export function FileView({
             </Action>
           </span>
         )}
-        {markdown && (
+        {change && !changeOnly && (
+          <Segmented<"file" | "change">
+            label={t("pane.fileViewMode")}
+            value={showChange ? "change" : "file"}
+            options={[
+              { value: "change", label: t("pane.fileChange") },
+              { value: "file", label: t("pane.fileContents") },
+            ]}
+            onChange={(v) => setShowChange(v === "change")}
+          />
+        )}
+        {markdown && !(change && (showChange || changeOnly)) && (
           <Action label={t(raw ? "pane.showRich" : "pane.showRaw")} pressed={raw} onClick={() => setRaw((v) => !v)}>
             {raw ? <Eye className="size-3.5" aria-hidden /> : <Code className="size-3.5" aria-hidden />}
           </Action>
@@ -479,7 +379,9 @@ export function FileView({
         </Action>
       </div>
       {error && <p className="px-4 pt-3 text-xs whitespace-pre-wrap text-error">{error}</p>}
-      {image ? (
+      {change && (showChange || changeOnly) ? (
+        <ChangeView root={change.root} rel={change.rel} refreshKey={refreshKey} />
+      ) : image ? (
         <ImageView path={path} refreshKey={refreshKey} />
       ) : (
         <TextView
@@ -523,6 +425,37 @@ function Action({
     >
       {children}
     </button>
+  );
+}
+
+/** One file's change against the last commit */
+function ChangeView({ root, rel, refreshKey }: { root: string; rel: string; refreshKey: number }) {
+  const t = useT();
+  const [patch, setPatch] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void api.filePatch(root, rel).then(
+      (p) => {
+        if (!alive) return;
+        setPatch(p);
+        setError(null);
+      },
+      (e) => alive && setError(String(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [root, rel, refreshKey]);
+  const lines = useMemo(() => (patch ? (parsePatch(patch)[0]?.lines ?? []) : []), [patch]);
+  if (error) return <p className="px-4 pt-3 text-xs whitespace-pre-wrap text-error">{error}</p>;
+  if (patch === null) return null;
+  if (lines.length === 0) return <p className="p-4 text-xs text-muted-foreground">{t("pane.fileNoChange")}</p>;
+  return (
+    <div ref={setScrollEl} className="min-h-0 grow overflow-auto py-2 font-mono text-xs leading-5">
+      <Unified lines={lines} scrollEl={scrollEl} />
+    </div>
   );
 }
 

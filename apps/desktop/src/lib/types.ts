@@ -870,6 +870,23 @@ export interface ComparisonHistoryPage {
 /** Events of a `!command` run */
 export type ShellEvent = { kind: "output"; data: string } | { kind: "exit"; code: number | null; truncated: boolean };
 
+/** One entry of a folder in the file explorer (plyfold-worktree explore.rs) */
+export interface DirEntry {
+  name: string;
+  dir: boolean;
+  /** Ignored by git */
+  ignored: boolean;
+}
+
+export type GitFileState = "modified" | "added" | "untracked" | "deleted" | "renamed" | "conflict";
+
+/** What git thinks of one changed or new file, against the last commit */
+export interface FileState {
+  /** Relative to the folder, with `/` */
+  path: string;
+  state: GitFileState;
+}
+
 export interface FileHit {
   directory?: boolean;
   /** Relative to the session's working directory */

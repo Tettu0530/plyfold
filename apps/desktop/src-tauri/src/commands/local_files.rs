@@ -129,28 +129,26 @@ pub(crate) async fn search_files(root: Option<String>, query: String, exact: boo
     .unwrap_or_default()
 }
 
-/// The folders git tracks directly inside `rel` (relative to `root`, "" for the top), for the touched-files tree.
-/// Ignored folders (node_modules, target…) never show; a folder that is not a repository lists nothing
+/// One folder's entries for the file explorer (`rel` relative to `root`, "" for the top)
 #[tauri::command]
-pub(crate) async fn tracked_dirs(root: String, rel: String) -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let rel = rel.trim_matches('/').to_string();
-        if rel.split('/').any(|part| part == "..") {
-            return Vec::new();
-        }
-        let mut cmd = plyfold_worktree::git_command();
-        cmd.arg("-C").arg(&root).args(["ls-tree", "-d", "--name-only", "-z", "HEAD"]);
-        if !rel.is_empty() {
-            cmd.arg("--").arg(format!("{rel}/"));
-        }
-        let Ok(out) = cmd.output() else { return Vec::new() };
-        if !out.status.success() {
-            return Vec::new();
-        }
-        String::from_utf8_lossy(&out.stdout).split('\0').filter(|p| !p.is_empty()).filter_map(|p| p.rsplit('/').next().map(str::to_string)).collect()
-    })
-    .await
-    .unwrap_or_default()
+pub(crate) async fn list_dir(root: String, rel: String) -> CmdResult<Vec<plyfold_worktree::explore::DirEntry>> {
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::explore::list_dir(std::path::Path::new(&root), &rel).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// What git thinks of each changed or new file in `root`, for the file explorer's marks
+#[tauri::command]
+pub(crate) async fn file_states(root: String) -> Vec<plyfold_worktree::explore::FileState> {
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::explore::file_states(std::path::Path::new(&root))).await.unwrap_or_default()
+}
+
+/// One file's change against the last commit, as a unified patch
+#[tauri::command]
+pub(crate) async fn file_patch(root: String, rel: String) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::explore::file_patch(std::path::Path::new(&root), &rel).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Completion for the repository picker (dirs.rs)
