@@ -117,4 +117,8 @@ export const subagent: Record<keyof typeof source, string> = {
   wfState: "공유 값",
   wfCommands: "실행할 수 있는 명령",
   wfAuditCommand: "명령 실행",
+  wfAuditReask: "다시 질문",
+  wfAuditRetry: "재시도",
+  wfReasks: "스키마 불일치로 다시 질문 {count}회",
+  wfRetries: "실패 후 재시도 {count}회",
 };

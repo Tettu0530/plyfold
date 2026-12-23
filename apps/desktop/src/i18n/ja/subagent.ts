@@ -115,4 +115,8 @@ export const subagent = {
   wfState: "共有の値",
   wfCommands: "実行できるコマンド",
   wfAuditCommand: "コマンドを実行",
+  wfAuditReask: "再質問",
+  wfAuditRetry: "再試行",
+  wfReasks: "スキーマに合わず再質問 {count} 回",
+  wfRetries: "失敗後の再試行 {count} 回",
 } satisfies Record<string, string>;

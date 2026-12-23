@@ -115,6 +115,8 @@ const KIND_LABEL: Record<string, MessageKey> = {
   answered: "subagent.wfAuditAnswered",
   state: "subagent.wfAuditState",
   command: "subagent.wfAuditCommand",
+  reask: "subagent.wfAuditReask",
+  retry: "subagent.wfAuditRetry",
   done: "subagent.wfStatusDone",
   failed: "subagent.wfStatusFailed",
   stopped: "subagent.wfStatusStopped",

@@ -117,4 +117,9 @@ export const subagent: Record<keyof typeof source, string> = {
   wfState: "Общие значения",
   wfCommands: "Разрешённые команды",
   wfAuditCommand: "Запуск команды",
+  wfAuditReask: "Повторный вопрос",
+  wfAuditRetry: "Повтор",
+  wfReasks:
+    "{count, plural, one {Переспрошено # раз по схеме} few {Переспрошено # раза по схеме} many {Переспрошено # раз по схеме} other {Переспрошено # раза по схеме}}",
+  wfRetries: "{count, plural, one {# повтор после сбоя} few {# повтора после сбоя} many {# повторов после сбоя} other {# повтора после сбоя}}",
 };

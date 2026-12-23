@@ -117,4 +117,8 @@ export const subagent: Record<keyof typeof source, string> = {
   wfState: "Valores compartilhados",
   wfCommands: "Comandos que pode executar",
   wfAuditCommand: "Comando executado",
+  wfAuditReask: "Perguntado de novo",
+  wfAuditRetry: "Nova tentativa",
+  wfReasks: "{count, plural, one {Perguntada de novo # vez pelo esquema} other {Perguntada de novo # vezes pelo esquema}}",
+  wfRetries: "{count, plural, one {# nova tentativa após uma falha} other {# novas tentativas após uma falha}}",
 };

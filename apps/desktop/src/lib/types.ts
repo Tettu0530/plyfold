@@ -316,6 +316,10 @@ export interface WorkflowAgent {
   started_at: number | null;
   /** When its latest turn ended; null while one is under way */
   finished_at: number | null;
+  /** Times it was asked again because its answer did not match the schema the program gave */
+  reasks?: number;
+  /** Times it was told to continue after a failed turn (`retries`) */
+  retries?: number;
 }
 
 /** What a session did with its tools: calls by kind (read, edit, execute, …), and files read and changed */

@@ -117,4 +117,8 @@ export const subagent: Record<keyof typeof source, string> = {
   wfState: "共享值",
   wfCommands: "可运行的命令",
   wfAuditCommand: "运行命令",
+  wfAuditReask: "重新询问",
+  wfAuditRetry: "重试",
+  wfReasks: "因不符合 schema 重新询问 {count} 次",
+  wfRetries: "失败后重试 {count} 次",
 };

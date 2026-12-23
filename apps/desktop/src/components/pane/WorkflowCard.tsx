@@ -3,6 +3,7 @@
 import { memo, useEffect, useState } from "react";
 import {
   ArrowUpRight,
+  Braces,
   ChevronRight,
   Circle,
   CircleCheck,
@@ -13,6 +14,7 @@ import {
   MessageCircleQuestionMark,
   Network,
   PanelRight,
+  RotateCcw,
   ShieldQuestion,
   Square,
   Wrench,
@@ -297,6 +299,7 @@ const AgentRow = memo(
                 {toolCount}
               </span>
             )}
+            <FollowUps agent={agent} />
             <span className="w-12 shrink-0 text-right font-mono text-muted-foreground tabular">
               {queued ? t("subagent.wfWaiting") : agent.started_at !== null ? <Elapsed start={agent.started_at} end={end} /> : "—"}
             </span>
@@ -319,15 +322,57 @@ const AgentRow = memo(
   (a, b) => a.onOpen === b.onOpen && a.activity === b.activity && sameAgent(a.agent, b.agent),
 );
 
+/** The follow-ups Plyfold sent a session on its own: re-asks for the schema and retries after a failed turn. Only
+ * those it took show, as an icon and a count; the sentence is in the tooltip and the details */
+function FollowUps({ agent }: { agent: WorkflowAgent }) {
+  const t = useT();
+  const reasks = agent.reasks ?? 0;
+  const retries = agent.retries ?? 0;
+  return (
+    <>
+      {retries > 0 && (
+        <span className="flex shrink-0 items-center gap-0.5 font-mono text-muted-foreground tabular" title={t("subagent.wfRetries", { count: retries })}>
+          <RotateCcw className="size-3" aria-hidden />
+          {retries}
+        </span>
+      )}
+      {reasks > 0 && (
+        <span className="flex shrink-0 items-center gap-0.5 font-mono text-muted-foreground tabular" title={t("subagent.wfReasks", { count: reasks })}>
+          <Braces className="size-3" aria-hidden />
+          {reasks}
+        </span>
+      )}
+    </>
+  );
+}
+
 function AgentDetails({ agent, activity }: { agent: WorkflowAgent; activity?: ToolActivity }) {
   const t = useT();
   const kinds = Object.entries(activity?.tools ?? {}).sort((a, b) => b[1] - a[1]);
+  const reasks = agent.reasks ?? 0;
+  const retries = agent.retries ?? 0;
   return (
     <div className="flex flex-col gap-2 py-1 pr-2 pb-2 pl-8">
       <div className="flex flex-col gap-1">
         <span className="text-muted-foreground">{t("subagent.wfPrompt")}</span>
         <p className="m-0 max-h-40 overflow-auto rounded-md bg-muted p-2 wrap-anywhere whitespace-pre-wrap text-foreground">{agent.prompt || "—"}</p>
       </div>
+      {(retries > 0 || reasks > 0) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          {retries > 0 && (
+            <span className="flex items-center gap-1">
+              <RotateCcw className="size-3" aria-hidden />
+              {t("subagent.wfRetries", { count: retries })}
+            </span>
+          )}
+          {reasks > 0 && (
+            <span className="flex items-center gap-1">
+              <Braces className="size-3" aria-hidden />
+              {t("subagent.wfReasks", { count: reasks })}
+            </span>
+          )}
+        </div>
+      )}
       {activity && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           {kinds.length === 0 && <span>{t("subagent.wfNoTools")}</span>}
