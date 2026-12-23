@@ -250,13 +250,103 @@ record, the access level and the tokens used.
 - **Comparison**: sessions started on one task are tagged with the workflow id. The comparison and merge tools can
   take them as candidates.
 
+## Ultra Workflows
+
+An Ultra Workflow is a workflow whose coordinator is an agent session instead of a script. The person (through an
+agent) gives a goal; Plyfold always starts one orchestrator session, which plans and runs everything through tools of
+its own while Plyfold enforces the rules. It is a workflow of another kind, not a separate system: the record, the
+approval card, the access levels, the declared commands, the budget, the session limit, the concurrency queue and the
+sessions it starts are a script workflow's. Use it for a large goal whose steps cannot be written down in advance; use
+`run_workflow` when they can.
+
+### Starting
+
+`run_ultra_workflow` (in `plyfold-mailbox`, for the same sessions as `run_workflow`) takes:
+
+| Argument | What it is | Default |
+| --- | --- | --- |
+| `goal` | What the work must achieve, standing alone (up to 20,000 bytes) | required |
+| `title` | Shown on the workflow card | the start of the goal |
+| `profile` | The orchestrator's profile | the asking session's |
+| `profiles` | The only profiles its tasks may use | any |
+| `access` | The ceiling: the most any of its sessions (the orchestrator too) may do | `full_access` |
+| `commands` | The commands `run_check` may run, exactly as written | none |
+| `budget_tokens` | Tokens all its sessions may use, the orchestrator's included | none |
+| `max_sessions` | Sessions it may start besides the orchestrator | 50 |
+| `concurrency` | Task sessions working at once (the orchestrator takes no place) | 4, at most 8 |
+
+The person allows it on the same approval card as a workflow. Instead of a script, the card shows the goal and the
+orchestrator's profile, with the allowed profiles, the access ceiling (which the person can lower), the commands and
+the limits. Nothing is checked by a dry run, since there is no script. Once allowed, Plyfold starts the orchestrator
+in a worktree of its own, a child of the asking session like any workflow session, and sends it the instructions
+below, the limits and the goal.
+
+### The orchestrator's tools
+
+Only the orchestrator of a running Ultra Workflow gets these tools (and not the `workflow_state_*` tools its task
+sessions get). Each call is noted in the workflow's record as a `tool` line, a refused one with why.
+
+| Tool | What it does |
+| --- | --- |
+| `plan_set({ tasks: [{ id, title, detail, depends_on, profile?, access?, workspace? }] })` | Replaces the plan the person sees. A task keeps its state by id. A task that was started (running, ended or done) cannot be removed. Dependencies must name tasks of the same plan, without a cycle; profiles must be allowed. Returns the plan and the tasks ready to start |
+| `task_start({ id, prompt, profile?, model?, effort?, access?, workspace?, from_task?, schema?, retries? })` | Starts a session for a planned task (or one whose run ended, again) once every task it depends on is done; otherwise it refuses and names the tasks that are not. The plan's `profile`, `access` and `workspace` apply unless the call gives others. `from_task` starts its worktree from a task's finished work (as `from` does). Beyond the concurrency the task waits for a free place (status `queued`). Returns at once |
+| `task_wait({ ids?, any?, timeout_seconds })` | Waits for started tasks to end: by default every running task and the ended ones not yet reported; with `any: true` until the first ends. Returns `{ tasks, running, timed_out }`, each task with its status, `outcome` (`done`, `failed` or `stopped`), `answer`, `data` (with a schema), `branch`, `changes` and `error`. An answer over 20,000 bytes is written to a file where the orchestrator can read it, as long prompts are, and comes as `answer_file` with its size and start. The wait is at most what the orchestrator's agent waits for a tool (10 minutes for Claude Code, 50 seconds for others) |
+| `task_reply({ id, prompt, schema? })` | A follow-up in a task's session once its run ended and before it was judged |
+| `task_done({ id, outcome: "done" \| "skipped", note })` | The orchestrator's judgment. Only done tasks count as met dependencies |
+| `run_check({ command, task? })` | Runs a declared command in a task's worktree once its run ended, or in the orchestrator's own; the result is `plyfold.run`'s |
+| `state_get({ key? })`, `state_set({ key, value })` | The workflow's shared state, as `plyfold.state` |
+| `ask_person({ question, options? })` | Asks the person (the inbox and the composer show it, as `plyfold.ask`). Returns the answer if it comes while the call waits, else `status: "waiting"`; the answer then arrives in the next message, or in `task_wait`'s `answers` |
+| `finish({ summary, result?, branches? })` | Ends the workflow: its result is `{ summary, result, branches }`, and the summary goes to the session that started it as a workflow's result does. Tasks still running are stopped. The orchestrator should end its turn; one still working 10 seconds later is stopped |
+
+### What Plyfold enforces
+
+- **Dependencies**: `task_start` refuses a task until every task it depends on is done.
+- **Access ceiling**: a task asking for more than the workflow's access gets the workflow's access; a `shared` or
+  `none` workspace is read only, as for `plyfold.agent`.
+- **Profiles, commands, budget, sessions, concurrency**: as for a script workflow. The budget counts the orchestrator's
+  tokens too; the session limit does not count the orchestrator.
+- **Time**: 4 hours from when the person allowed it; then the workflow stops as failed.
+- **Record**: every tool call, each task session started and ended, restarts, wake-ups and reminders.
+
+Plyfold also keeps the orchestrator going:
+
+- If its turn fails (an agent error, a crash), Plyfold restarts it once in the same session with a prompt that quotes
+  the error and lists the plan with each task's state. A second failure fails the workflow.
+- If its turn ends without `finish` while tasks are still running (or a question waits for the person), Plyfold waits
+  and wakes it when one ends, with what ended (as `task_wait` reports it) and any answers.
+- If its turn ends without `finish` and nothing is running, Plyfold asks it once to continue or finish. If the next turn
+  also ends that way, the workflow stops as failed.
+
+The orchestrator's agent stops between turns, like any workflow session, and is reopened for the next one.
+
+### Orchestrator instructions
+
+The first prompt is `ORCHESTRATOR_INSTRUCTIONS` (in `crates/plyfold-core/src/workflow/ultra.rs`), then the limits and
+the goal. It names the tools above and asks the orchestrator to:
+
+1. plan first, with dependencies, before starting any task, keeping tasks small and independent where it can;
+2. start every task whose dependencies are done, and build on finished work with `from_task` instead of redoing it;
+3. verify with `run_check` (and the answer and changes) before calling a task done, and `task_reply` or start it again
+   when it falls short;
+4. prefer typed results (`schema`) for anything it must compare or count;
+5. integrate the final work into one branch, with a last task that starts from the right predecessor and brings in
+   the others;
+6. call `finish` with what changed and where: the branch to merge, what was verified and what is left.
+
+### In the window
+
+The workflow side panel shows the goal and the plan (one row per task with its state; the detail, dependencies and
+the orchestrator's note on hover; a task with a session opens it), then the sessions as for any workflow, the
+orchestrator first. Starting one from the window comes next.
+
 ## Where it lives in the code
 
 - `crates/plyfold-workflow` (new): the QuickJS runtime, the `plyfold` API bindings, limits, and the queue. It talks to
   the engine through a small trait (`start`, `reply`, `wait`, `stop`), so it can be tested with a fake engine.
 - `plyfold-core`: workflow records (`workflows` table: id, parent session, script, state, result), the
   `workflow_of` column on sessions, delivery of the result, and the `run_workflow` and `workflow_status` tools in the
-  mailbox MCP server.
+  mailbox MCP server. Ultra Workflows live in `workflow/ultra.rs` (the orchestrator, its tools and its supervision);
+  their goal and plan are the `ultra` column of the `workflows` table.
 - Desktop: the approval card, the workflow card, sidebar grouping, and settings for the limits.
 
 ## Phases
