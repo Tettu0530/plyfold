@@ -125,6 +125,70 @@ describe("collectInbox", () => {
   });
 });
 
+describe("collectInbox: Ultra Workflows", () => {
+  const ultra = (tasks: NonNullable<WorkflowRecord["ultra"]>["tasks"]): WorkflowRecord["ultra"] => ({
+    goal: "g",
+    orchestrator_profile: "p",
+    orchestrator: "orch",
+    tasks,
+    deadline_at: null,
+    restarts: 0,
+    wakes: 0,
+    nudges: 0,
+  });
+  const task = (id: string, patch: Partial<NonNullable<WorkflowRecord["ultra"]>["tasks"][number]>) => ({
+    id,
+    title: `task ${id}`,
+    detail: "",
+    depends_on: [],
+    profile: null,
+    access: null,
+    workspace: null,
+    status: "ended" as const,
+    session: null,
+    outcome: "failed",
+    error: "boom",
+    data: null,
+    branch: null,
+    changes: null,
+    note: null,
+    unreported: true,
+    runs: 1,
+    ...patch,
+  });
+
+  it("lists a failed task run under its workflow until it is judged or set aside", () => {
+    const records = { parent: record("parent", { status: "idle" }), s1: record("s1", { status: "idle" }), s2: record("s2", { status: "error" }) };
+    const w = workflow("w1", "parent", {
+      ultra: ultra([
+        task("a", { session: "s1" }),
+        task("b", { session: "s2" }),
+        task("c", { outcome: "done", session: "s1" }),
+        task("d", { status: "done" }),
+        task("e", {}),
+      ]),
+    });
+    const items = collectInbox(source({ records, workflows: { w1: w } }));
+    const failedTasks = items.filter((i) => i.kind === "taskFailed");
+    // b's session stopped with an error, which is listed as that; e never got a session, so it points at the orchestrator
+    expect(failedTasks.map((i) => [i.sessionId, i.kind === "taskFailed" && i.taskId])).toEqual([
+      ["s1", "a"],
+      ["orch", "e"],
+    ]);
+    expect(failedTasks.every((i) => i.group?.kind === "workflow" && i.group.id === "w1")).toBe(true);
+    const dismissed = collectInbox(source({ records, workflows: { w1: w }, dismissedTasks: { "task:w1:a:1": true } }));
+    expect(dismissed.filter((i) => i.kind === "taskFailed").map((i) => i.kind === "taskFailed" && i.taskId)).toEqual(["e"]);
+  });
+
+  it("lists a workflow that failed while the app ran, until set aside", () => {
+    const records = { parent: record("parent", { status: "idle" }) };
+    const workflows = { w1: workflow("w1", "parent", { status: "failed", error: "time limit" }), w2: workflow("w2", "parent", { status: "failed" }) };
+    const items = collectInbox(source({ records, workflows, failedWorkflows: { w1: 50 } }));
+    expect(items.map((i) => i.key)).toEqual(["failed:w1"]);
+    expect(collectInbox(source({ records, workflows, failedWorkflows: {} }))).toEqual([]);
+  });
+});
+
 describe("groupInbox", () => {
   it("groups by comparison or workflow, then by session, newest group first", () => {
     const items = collectInbox(

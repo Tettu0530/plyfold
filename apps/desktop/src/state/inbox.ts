@@ -11,7 +11,7 @@ import { useVerifications, type Verification } from "./compareChecks";
 import { useStore, type State } from "./store";
 import type { PendingPermission } from "./transcript";
 
-export type InboxKind = "permission" | "question" | "workflowApproval" | "workflowQuestion" | "error" | "checkFailed";
+export type InboxKind = "permission" | "question" | "workflowApproval" | "workflowQuestion" | "taskFailed" | "workflowFailed" | "error" | "checkFailed";
 
 /** What an item belongs to beside its session: a comparison (run_group) or a workflow */
 export type InboxGroupRef = { kind: "comparison"; id: string } | { kind: "workflow"; id: string } | null;
@@ -31,6 +31,10 @@ export type InboxItem = ItemBase &
     | { kind: "question"; form: AgentForm }
     | { kind: "workflowApproval"; workflowId: string }
     | { kind: "workflowQuestion"; workflowId: string; question: WorkflowQuestion }
+    /** A task of a running Ultra Workflow whose run failed, until the orchestrator judges or restarts it */
+    | { kind: "taskFailed"; workflowId: string; taskId: string; title: string; error: string | null }
+    /** A workflow that failed while the app ran */
+    | { kind: "workflowFailed"; workflowId: string; error: string | null }
     | { kind: "error"; status: SessionRecord["status"] }
     | { kind: "checkFailed"; commands: string[]; results: VerifyResult[] }
   );
@@ -45,6 +49,10 @@ export interface InboxSource {
   verifications: Record<string, Pick<Verification, "results" | "current">>;
   /** Failed checks set aside: the results that were showing when the person did */
   dismissedChecks: Record<string, VerifyResult[]>;
+  /** Workflows seen failing (id → when), until set aside */
+  failedWorkflows?: Record<string, number>;
+  /** Failed task runs set aside, by item key */
+  dismissedTasks?: Record<string, true>;
 }
 
 const checkKey = (group: string, session: string) => `${group}\0${session}`;
@@ -103,6 +111,22 @@ export function collectInbox(src: InboxSource): InboxItem[] {
     const group: InboxGroupRef = { kind: "workflow", id: w.id };
     if (w.status === "pending")
       items.push({ kind: "workflowApproval", key: `workflow:${w.id}`, sessionId: w.session_id, group, at: w.created_at, workflowId: w.id });
+    if (w.status === "running" && w.ultra) {
+      for (const task of w.ultra.tasks) {
+        if (task.status !== "ended" || !task.outcome || task.outcome === "done") continue;
+        // A session that stopped with an error is listed as that already
+        if (task.session && src.records[task.session]?.status === "error") continue;
+        const key = `task:${w.id}:${task.id}:${task.runs}`;
+        if (src.dismissedTasks?.[key]) continue;
+        const sessionId = task.session ?? w.ultra.orchestrator ?? w.session_id;
+        const at = (task.session ? src.records[task.session]?.updated_at : undefined) ?? w.created_at;
+        items.push({ kind: "taskFailed", key, sessionId, group, at, workflowId: w.id, taskId: task.id, title: task.title, error: task.error });
+      }
+    }
+    const failedAt = src.failedWorkflows?.[w.id];
+    if (w.status === "failed" && failedAt !== undefined) {
+      items.push({ kind: "workflowFailed", key: `failed:${w.id}`, sessionId: w.session_id, group, at: failedAt, workflowId: w.id, error: w.error });
+    }
     if (w.status === "running" && w.question) {
       items.push({
         kind: "workflowQuestion",
@@ -242,10 +266,14 @@ export const simpleWorkflowQuestion = (q: WorkflowQuestion) => !q.multiple && q.
 interface InboxUi {
   open: boolean;
   dismissedChecks: Record<string, VerifyResult[]>;
+  dismissedTasks: Record<string, true>;
 }
 
-/** Whether the inbox is open (the shortcut toggles it) and the failed checks set aside */
-export const useInboxUi = create<InboxUi>(() => ({ open: false, dismissedChecks: {} }));
+/** Whether the inbox is open (the shortcut toggles it), and the failed checks and task runs set aside */
+export const useInboxUi = create<InboxUi>(() => ({ open: false, dismissedChecks: {}, dismissedTasks: {} }));
+
+/** Set aside a failed task run (a new run of the task that fails is listed again) */
+export const dismissTask = (key: string) => useInboxUi.setState((s) => ({ dismissedTasks: { ...s.dismissedTasks, [key]: true } }));
 
 export const setInboxOpen = (open: boolean) => useInboxUi.setState({ open });
 
@@ -274,6 +302,8 @@ export function useInboxItems(): InboxItem[] {
   const readAttention = useStore((s) => s.readAttention);
   const verifications = useVerifications();
   const dismissedChecks = useInboxUi((s) => s.dismissedChecks);
+  const dismissedTasks = useInboxUi((s) => s.dismissedTasks);
+  const failedWorkflows = useStore((s) => s.failedWorkflows);
   return useMemo(() => {
     let pending = NO_PENDING;
     if (refs.length) {
@@ -281,6 +311,6 @@ export function useInboxItems(): InboxItem[] {
       for (let i = 0; i < refs.length; i += 3)
         pending[refs[i] as string] = { permissions: refs[i + 1] as PendingPermission[], forms: refs[i + 2] as AgentForm[] };
     }
-    return collectInbox({ records, pending, workflows, readAttention, verifications, dismissedChecks });
-  }, [refs, records, workflows, readAttention, verifications, dismissedChecks]);
+    return collectInbox({ records, pending, workflows, readAttention, verifications, dismissedChecks, dismissedTasks, failedWorkflows });
+  }, [refs, records, workflows, readAttention, verifications, dismissedChecks, dismissedTasks, failedWorkflows]);
 }

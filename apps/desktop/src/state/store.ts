@@ -916,6 +916,9 @@ export interface State extends PaneTabs {
   workflows: Record<string, WorkflowRecord>;
   /** Workflow ids by the session that asked, so per-session lookups do not scan every workflow */
   workflowsBySession: Record<string, string[]>;
+  /** Workflows seen failing while the app ran, and when: the inbox lists them until the person sets them aside */
+  failedWorkflows: Record<string, number>;
+  dismissFailedWorkflow: (id: string) => void;
   loadWorkflows: (sessionId: string) => Promise<void>;
   reopen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
@@ -1428,6 +1431,14 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     approvalModes: {},
     workflows: {},
     workflowsBySession: {},
+    failedWorkflows: {},
+    dismissFailedWorkflow: (id) =>
+      set((s) => {
+        if (!(id in s.failedWorkflows)) return s;
+        const failedWorkflows = { ...s.failedWorkflows };
+        delete failedWorkflows[id];
+        return { failedWorkflows };
+      }),
     diffVersion: 0,
     bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
     comparisonHistoryVersion: 0,
@@ -1546,9 +1557,11 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }), true);
             if (e.workflow.status === "failed") note(t("store.notifyWorkflowFailed", { title: e.workflow.title }));
           }
+          const failedNow = before?.status === "running" && e.workflow.status === "failed";
           set((s) => ({
             workflows: { ...s.workflows, [e.workflow.id]: mergeWorkflow(s.workflows[e.workflow.id], e.workflow) },
             workflowsBySession: indexWorkflows(s.workflowsBySession, [e.workflow]),
+            ...(failedNow ? { failedWorkflows: { ...s.failedWorkflows, [e.workflow.id]: e.workflow.finished_at ?? Date.now() } } : {}),
           }));
           return;
         }

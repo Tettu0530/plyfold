@@ -15,6 +15,7 @@ import {
   allowAllTargets,
   allowOnce,
   dismissCheck,
+  dismissTask,
   groupInbox,
   inboxCount,
   permissionText,
@@ -40,6 +41,8 @@ function openItem(item: InboxItem) {
   if (item.kind === "checkFailed" && item.group?.kind === "comparison") return s.openCompare(item.group.id, item.sessionId);
   if (item.kind === "error") s.markNotificationsRead([{ kind: "attention", sessionId: item.sessionId, status: "error", at: item.at }]);
   void s.openInPane(item.sessionId);
+  // A failed workflow shows why in its side panel
+  if (item.kind === "workflowFailed") s.openSidePanel(item.sessionId, { tab: "workflow", workflowId: item.workflowId, sessionId: null });
 }
 
 /** Arrow keys move between rows; Enter on a row opens it (the row is a button) */
@@ -199,7 +202,7 @@ function SessionSection({ sessionId, items }: { sessionId: string; items: InboxI
 /** One request: a row that opens it, and the choices it can be answered with in place */
 function ItemRow({ item }: { item: InboxItem }) {
   const t = useT();
-  const workflow = useStore((s) => (item.kind === "workflowApproval" || item.kind === "workflowQuestion" ? s.workflows[item.workflowId] : undefined));
+  const workflow = useStore((s) => ("workflowId" in item ? s.workflows[item.workflowId] : undefined));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const run = (action: () => Promise<unknown>) => {
@@ -274,6 +277,22 @@ function ItemRow({ item }: { item: InboxItem }) {
             {o.label}
           </Choice>
         ));
+      break;
+    }
+    case "taskFailed": {
+      icon = <CircleX className="mt-0.5 size-3.5 shrink-0 text-error" aria-hidden />;
+      text = t("notifications.inboxTaskFailed", { title: item.title });
+      detail = item.error ?? undefined;
+      const key = item.key;
+      actions = <Choice onClick={() => dismissTask(key)}>{t("notifications.markRead")}</Choice>;
+      break;
+    }
+    case "workflowFailed": {
+      icon = <CircleX className="mt-0.5 size-3.5 shrink-0 text-error" aria-hidden />;
+      text = workflow ? t("notifications.inboxWorkflowFailed", { title: workflow.title }) : t("subagent.wfStatusFailed");
+      detail = item.error ?? undefined;
+      const id = item.workflowId;
+      actions = <Choice onClick={() => useStore.getState().dismissFailedWorkflow(id)}>{t("notifications.markRead")}</Choice>;
       break;
     }
     case "error": {
