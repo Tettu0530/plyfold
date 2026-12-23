@@ -4,7 +4,9 @@
 //! Diffs come from git rather than ACP diffs (Codex and OpenCode do not return diffs).
 
 pub mod combine;
+pub mod config;
 pub mod history;
+pub mod include;
 pub mod ops;
 pub mod remote;
 pub mod start;
