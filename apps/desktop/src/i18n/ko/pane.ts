@@ -199,4 +199,5 @@ export const pane: Record<keyof typeof source, string> = {
   fileLabel: "파일: {name}",
   rewoundFrom: "{title}에서 되감음",
   rewoundFromHint: "원래 세션 열기",
+  forkedFrom: "{title}에서 분기",
 };

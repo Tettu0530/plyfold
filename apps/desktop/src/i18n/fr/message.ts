@@ -24,4 +24,16 @@ export const message: Record<keyof typeof source, string> = {
   rewindFilesHint: "Remet aussi les fichiers du worktree dans leur état d'avant ce message",
   rewindNeedsWorktree: "Seuls les fichiers d'une session avec worktree peuvent être rembobinés",
   rewindBusy: "Rembobinez une fois le tour terminé",
+  fork: "Bifurquer d'ici",
+  forkHint:
+    "Une nouvelle session reprend après cette réponse, avec les fichiers tels qu'ils étaient à la fin de son tour. La session d'origine reste telle quelle.",
+  forkProfiles: "Profils",
+  forkProfilesHint: "Choisissez-en plusieurs pour les lancer en comparaison",
+  forkPrompt: "Message à envoyer ensuite",
+  forkPromptOptional: "Message à envoyer ensuite (facultatif)",
+  forkPromptRequired: "Message pour chaque session",
+  forkStart: "Bifurquer",
+  forkCompare: "Lancer la comparaison",
+  forkBusy: "Bifurquez une fois le tour terminé",
+  forkCurrent: "Actuel",
 };

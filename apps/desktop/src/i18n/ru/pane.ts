@@ -199,4 +199,5 @@ export const pane: Record<keyof typeof source, string> = {
   fileLabel: "Файл: {name}",
   rewoundFrom: "Откат из {title}",
   rewoundFromHint: "Открыть исходный сеанс",
+  forkedFrom: "Ответвление от {title}",
 };

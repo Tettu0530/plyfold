@@ -197,4 +197,5 @@ export const pane: Record<keyof typeof source, string> = {
   artifactShared: "Compartido en tu red",
   rewoundFrom: "Rebobinada desde {title}",
   rewoundFromHint: "Abrir la sesión original",
+  forkedFrom: "Bifurcada de {title}",
 };

@@ -7,6 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Rewind to a message: Rewind to here, in a message's actions, starts a new session that continues from just before that message. Its first prompt carries a summary of the conversation up to there, and the message waits in its input to be edited and sent. Conversation and files also resets the new session's worktree to how the folder was before that turn (worktree sessions only). The original session stays as it is, and the new one links back to it with Rewound from.
+- Fork from here, in an agent reply's actions, starts a new session that continues after that reply. Its first prompt carries a summary of the conversation up to and including the reply, and it gets a worktree holding the files as they were when that reply's turn ended (also when the original session works in its folder directly). It runs on the session's own profile by default; any other can be picked, along with a message to send it first. Picking several profiles starts them side by side from that same point as a comparison, each sent the same message, to judge and combine as usual. The new sessions link back with Forked from.
 
 ## [0.27.1] - 2026-12-22
 

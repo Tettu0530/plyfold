@@ -195,4 +195,5 @@ export const pane = {
   artifactShared: "ネットワーク共有中",
   rewoundFrom: "{title} から巻き戻し",
   rewoundFromHint: "元のセッションを開く",
+  forkedFrom: "{title} から分岐",
 } satisfies Record<string, string>;
