@@ -45,7 +45,10 @@ fn engine(state: &Path) -> Engine {
     let toml = format!(
         r#"
 [agents.mock]
-command = '{}'
+command = '{0}'
+
+[agents.other]
+command = '{0}'
 "#,
         mock_agent().display()
     );
@@ -150,4 +153,48 @@ async fn rewinding_without_files_keeps_the_folder_as_it_is_now() {
     let shared = eng.rewind_session(&in_place.id, &[], None, false).await.unwrap();
     assert_eq!(shared.worktree_path, None);
     assert_eq!(shared.repo_path, in_place.repo_path);
+}
+
+#[tokio::test]
+async fn forking_at_a_reply_starts_a_worktree_on_the_folder_after_that_turn_on_any_profile() {
+    let base = tmp("fork");
+    let repo = repo(&base);
+    let eng = engine(&base.join("state"));
+    let mut rx = eng.subscribe();
+    let src = eng.start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let src_wt = PathBuf::from(src.worktree_path.clone().unwrap());
+
+    // The folder after the reply's turn, then later edits the fork should not see
+    std::fs::write(src_wt.join("a.txt"), "after the reply\n").unwrap();
+    let after = plyfold_worktree::turns::tree(&src_wt).unwrap();
+    std::fs::write(src_wt.join("a.txt"), "later\n").unwrap();
+    std::fs::write(src_wt.join("later.txt"), "x\n").unwrap();
+
+    let turns = [RewindTurn { user: "question".into(), agent: "the reply".into() }];
+    let fork = eng.fork_session_at(&src.id, &turns, Some(&after), None).await.unwrap();
+    assert_eq!(fork.forked_from.as_deref(), Some(src.id.as_str()));
+    assert_eq!(fork.rewound_from, None);
+    assert_eq!(fork.profile, "mock");
+    let wt = PathBuf::from(fork.worktree_path.clone().unwrap());
+    assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "after the reply\n");
+    assert!(!wt.join("later.txt").exists());
+    assert_eq!(std::fs::read_to_string(src_wt.join("a.txt")).unwrap(), "later\n");
+    assert!(eng.store().rewind_context(&fork.id).unwrap().is_some_and(|c| c.contains(REWIND_CONTEXT_TAG) && c.contains("the reply")));
+
+    // Another profile runs its own agent from the same point, in a worktree of its own
+    let other = eng.fork_session_at(&src.id, &turns, Some(&after), Some("other")).await.unwrap();
+    assert_eq!(other.profile, "other");
+    assert_eq!(other.forked_from.as_deref(), Some(src.id.as_str()));
+    assert_ne!(other.worktree_path, fork.worktree_path);
+    assert_eq!(std::fs::read_to_string(PathBuf::from(other.worktree_path.clone().unwrap()).join("a.txt")).unwrap(), "after the reply\n");
+    assert!(eng.fork_session_at(&src.id, &turns, None, Some("missing")).await.is_err());
+
+    // A session working in a folder directly forks into a worktree too, holding the folder as it is now
+    let in_place = eng.start_session(StartSession { profile: "mock".into(), title: "here".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    std::fs::write(repo.join("a.txt"), "in place\n").unwrap();
+    let from_folder = eng.fork_session_at(&in_place.id, &[], None, None).await.unwrap();
+    let folder_wt = PathBuf::from(from_folder.worktree_path.clone().unwrap());
+    assert_ne!(folder_wt, repo);
+    assert_eq!(std::fs::read_to_string(folder_wt.join("a.txt")).unwrap(), "in place\n");
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Idle } if *session_id == from_folder.id)).await;
 }
