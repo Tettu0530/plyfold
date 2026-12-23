@@ -1,6 +1,6 @@
 //! Relays messages between Plyfold sessions: one the person addressed with @, or one an agent addressed itself. Any
 //! running session may message any other open one, with no grant or approval; the recipient can always answer.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::PathBuf;
@@ -40,6 +40,8 @@ pub struct Mailbox {
     /// (who owes an answer, to whom): a request makes the next message back its reply, delivered as information, so
     /// two agents do not keep answering each other
     owed: Mutex<HashMap<(String, String), Instant>>,
+    /// Each recipient's messages in the order they were sent: only the first is delivered, so they arrive in order
+    order: Mutex<HashMap<String, VecDeque<String>>>,
 }
 
 /// How long an unanswered request keeps the next message back marked as its reply
@@ -54,6 +56,8 @@ struct Delivery {
     from: SessionRecord,
     to: SessionRecord,
     text: String,
+    /// Its place in the recipient's line (see Mailbox::order)
+    mail_id: String,
     /// A request the recipient handles and answers; otherwise information to pass on (a reply, a delegate's answer)
     request: bool,
 }
@@ -123,6 +127,27 @@ fn introduction(record: &SessionRecord) -> Value {
 }
 
 impl Mailbox {
+    /// Put a message at the end of its recipient's line
+    fn enqueue(&self, to: &str, mail: &str) {
+        self.order.lock().unwrap().entry(to.into()).or_default().push_back(mail.into());
+    }
+
+    /// Whether a message is first in its recipient's line
+    fn is_next(&self, to: &str, mail: &str) -> bool {
+        self.order.lock().unwrap().get(to).and_then(|line| line.front()).is_none_or(|first| first == mail)
+    }
+
+    /// Take a message out of its recipient's line, delivered or not
+    fn dequeue(&self, to: &str, mail: &str) {
+        let mut order = self.order.lock().unwrap();
+        if let Some(line) = order.get_mut(to) {
+            line.retain(|m| m != mail);
+            if line.is_empty() {
+                order.remove(to);
+            }
+        }
+    }
+
     /// The mailbox server for a session's agent, and the token it was given
     pub(crate) fn server(&self, id: &str, policy: Policy) -> Option<(McpServerStdio, String)> {
         if !matches!(policy, Policy::Coding | Policy::Chat) {
@@ -147,7 +172,8 @@ impl Engine {
     pub async fn enable_session_mailbox(&self, executable: PathBuf) -> io::Result<()> {
         let listener = TcpListener::bind(address(0)).await?;
         let port = listener.local_addr()?.port();
-        *self.inner.mailbox.write().unwrap() = Some(Mailbox { executable, port, clients: Mutex::default(), waiting: Mutex::default(), owed: Mutex::default() });
+        *self.inner.mailbox.write().unwrap() =
+            Some(Mailbox { executable, port, clients: Mutex::default(), waiting: Mutex::default(), owed: Mutex::default(), order: Mutex::default() });
         let engine = std::sync::Arc::downgrade(&self.inner);
         let connections = std::sync::Arc::new(Semaphore::new(16));
         tokio::spawn(async move {
@@ -230,8 +256,10 @@ impl Engine {
                 true
             }
         };
+        // Taking its place in line now, before the delivery task starts, keeps the order they were sent in
+        let mail_id = self.enqueue_mail(&to.id);
         let engine = self.clone();
-        tokio::spawn(async move { engine.deliver_session_message(Delivery { from, to, text, request }).await });
+        tokio::spawn(async move { engine.deliver_session_message(Delivery { from, to, text, mail_id, request }).await });
         Ok(())
     }
 
@@ -284,7 +312,20 @@ impl Engine {
         self.inner.emit(EngineEvent::MailResolved { session_id: to.into(), mail_id: mail.into() });
     }
 
-    async fn deliver_session_message(&self, Delivery { from, to, text, request }: Delivery) {
+    fn enqueue_mail(&self, to: &str) -> String {
+        let mail_id = token().unwrap_or_default();
+        if let Some(mailbox) = self.inner.mailbox.read().unwrap().as_ref() {
+            mailbox.enqueue(to, &mail_id);
+        }
+        mail_id
+    }
+
+    /// Whether a message may go in: it is first in line, or the person chose to send it now
+    fn mail_turn(&self, to: &str, mail: &str) -> bool {
+        self.mail_choice(mail) == Choice::Now || self.inner.mailbox.read().unwrap().as_ref().is_none_or(|m| m.is_next(to, mail))
+    }
+
+    async fn deliver_session_message(&self, Delivery { from, to, text, mail_id, request }: Delivery) {
         let shown_text = text.clone();
         let body = if request {
             format!(
@@ -302,15 +343,17 @@ impl Engine {
             )
         };
         let end = Instant::now() + DELIVERY_WAIT;
-        let mail_id = token().unwrap_or_default();
         let mut shown = false;
         let mut dropped = false;
         let result = loop {
-            match self.try_deliver(&to.id, &body).await {
+            // A message sent later waits behind the ones before it, as if the recipient were busy
+            let turn = self.mail_turn(&to.id, &mail_id);
+            let attempt = if turn { self.try_deliver(&to.id, &body).await } else { Err(CoreError::Busy(to.id.clone())) };
+            match attempt {
                 Err(CoreError::Busy(_) | CoreError::AlreadyRunning(_)) if Instant::now() < end => {
                     // An agent that takes input during a turn gets the message at its next break, as a person's
                     // follow-up does; otherwise it waits for the turn to end
-                    if self.mail_choice(&mail_id) == Choice::Wait && matches!(self.steer(&to.id, &body, &[]).await, Ok(true)) {
+                    if turn && self.mail_choice(&mail_id) == Choice::Wait && matches!(self.steer(&to.id, &body, &[]).await, Ok(true)) {
                         break Ok(());
                     }
                     if !shown {
@@ -340,6 +383,9 @@ impl Engine {
                 result => break result,
             }
         };
+        if let Some(mailbox) = self.inner.mailbox.read().unwrap().as_ref() {
+            mailbox.dequeue(&to.id, &mail_id);
+        }
         if shown {
             self.mail_resolved(&mail_id, &to.id);
         }
@@ -379,7 +425,8 @@ impl Engine {
 
     /// A delegated session's answer, to the session that delegated it (as a reply: information, not a request)
     pub(crate) async fn deliver_delegate_result(&self, from: SessionRecord, to: SessionRecord, text: String) {
-        self.deliver_session_message(Delivery { from, to, text, request: false }).await;
+        let mail_id = self.enqueue_mail(&to.id);
+        self.deliver_session_message(Delivery { from, to, text, mail_id, request: false }).await;
     }
 
     async fn try_deliver(&self, id: &str, body: &str) -> Result<(), CoreError> {
@@ -671,7 +718,14 @@ mod tests {
 
     #[test]
     fn a_stopped_agent_releases_only_its_own_token() {
-        let mailbox = Mailbox { executable: "plyfold".into(), port: 1, clients: Mutex::default(), waiting: Mutex::default(), owed: Mutex::default() };
+        let mailbox = Mailbox {
+            executable: "plyfold".into(),
+            port: 1,
+            clients: Mutex::default(),
+            waiting: Mutex::default(),
+            owed: Mutex::default(),
+            order: Mutex::default(),
+        };
         let (_, old) = mailbox.server("s", Policy::Coding).unwrap();
         // Reopened before the old agent's release ran
         let (_, new) = mailbox.server("s", Policy::Coding).unwrap();
@@ -683,5 +737,36 @@ mod tests {
         mailbox.forget("s", None);
         assert!(!mailbox.knows("s"));
         assert!(mailbox.server("side", Policy::DeclineAll).is_none());
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn messages_to_one_session_go_in_the_order_they_were_sent() {
+        let mailbox = Mailbox {
+            executable: "plyfold".into(),
+            port: 1,
+            clients: Mutex::default(),
+            waiting: Mutex::default(),
+            owed: Mutex::default(),
+            order: Mutex::default(),
+        };
+        mailbox.enqueue("b", "1");
+        mailbox.enqueue("b", "2");
+        mailbox.enqueue("c", "3");
+        assert!(mailbox.is_next("b", "1"));
+        assert!(!mailbox.is_next("b", "2"));
+        // Another recipient's line is separate
+        assert!(mailbox.is_next("c", "3"));
+        mailbox.dequeue("b", "1");
+        assert!(mailbox.is_next("b", "2"));
+        // A dropped message leaves the line wherever it is
+        mailbox.enqueue("b", "4");
+        mailbox.dequeue("b", "4");
+        mailbox.dequeue("b", "2");
+        assert!(mailbox.order.lock().unwrap().get("b").is_none());
     }
 }
