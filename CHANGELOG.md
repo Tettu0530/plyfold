@@ -4,6 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- The Files tab of a session's side panel was empty; it shows the file explorer again.
+- Picking a content search hit in the Files panel opens the file at the matching line again, not at its top.
+
 ## [0.28.0] - 2026-12-23
 
 ### Added

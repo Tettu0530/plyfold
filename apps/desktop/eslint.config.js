@@ -16,6 +16,8 @@ export default tseslint.config(
       "react-hooks/exhaustive-deps": "warn",
       // Unused values are errors, except ones named _x (kept on purpose)
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" }],
+      // JSX written as a statement is a lost `return`: the component renders nothing
+      "@typescript-eslint/no-unused-expressions": ["error", { enforceForJSX: true }],
     },
   },
 );
