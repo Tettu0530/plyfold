@@ -218,6 +218,7 @@ impl Engine {
             worktree_path: rec.worktree_path.clone(),
             branch: rec.branch.clone(),
             base_ref: rec.base_ref.clone(),
+            base_branch: rec.base_branch.clone(),
             side_of: Some(rec.id.clone()),
             chat: false,
             review: true,

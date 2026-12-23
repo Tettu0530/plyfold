@@ -21,9 +21,16 @@ describe("combine", () => {
 
   it("opens the one session they are all about", () => {
     const notes = [
-      { title: "x", body: "Superweave done", session: "s1" },
+      { title: "x", body: "Workflow done", session: "s1" },
       { title: "x", body: "Turn ended", session: "s1" },
     ];
     expect(combine(notes)!.session).toBe("s1");
+  });
+
+  it("stays quiet only when every one finished well", () => {
+    const done = { title: "x", body: "Turn ended", session: "s1", quiet: true };
+    const asking = { title: "y", body: "Permission", session: "s2" };
+    expect(combine([done, { ...done, session: "s3" }])!.quiet).toBe(true);
+    expect(combine([done, asking])!.quiet).toBe(false);
   });
 });

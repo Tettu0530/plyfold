@@ -4,8 +4,8 @@ export const store = {
   notifyPermission: "権限の確認待ちです",
   notifyError: "エラーで停止しました: {error}",
   notifyTurnEnded: "ターンが完了しました",
-  notifyWorkflowDone: "Superweave「{title}」が完了しました",
-  notifyWorkflowFailed: "Superweave「{title}」が失敗しました",
+  notifyWorkflowDone: "ワークフロー「{title}」が完了しました",
+  notifyWorkflowFailed: "ワークフロー「{title}」が失敗しました",
   notifyDelegateDone: "委任したセッションのターンが完了しました",
   notifyLimited: "使用量の上限で止まりました",
   notifyStalled: "停滞しています",
@@ -21,4 +21,6 @@ export const store = {
   compareStartFailed: "並列比較で開始したセッションのうち 1 件を開始できませんでした: {error}",
   rerunUnavailable: "このセッションには worktree または最初のプロンプトがないため、再実行できません",
   rerunFailed: "再実行を開始できませんでした: {error}",
+  rewindFailed: "巻き戻せませんでした: {error}",
+  forkFailed: "分岐できませんでした: {error}",
 } satisfies Record<string, string>;

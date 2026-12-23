@@ -45,6 +45,37 @@ export interface SessionRecord {
   effort?: string | null;
   /** The session whose agent started this one through Plyfold's delegate tool */
   delegate_of?: string | null;
+  /** The branch its worktree started from ("origin/main"), which it merges into; null for sessions from before it was kept */
+  base_branch?: string | null;
+  /** The session this one was rewound from: it carries on that conversation from an earlier message */
+  rewound_from?: string | null;
+  /** The session this one was forked from at one of its agent's replies: it carries on that conversation from there */
+  forked_from?: string | null;
+}
+
+/** A session branch kept when its worktree was deleted, because it holds commits found nowhere else */
+export interface KeptBranch {
+  branch: string;
+  /** Commits on the branch that `against` lacks */
+  commits: number;
+  /** The branch's upstream, or the branch checked out in the original repository */
+  against: string;
+}
+
+/** A session's branch and how many of its commits are not merged (what deleting it would keep the branch for) */
+export interface UnmergedBranch extends KeptBranch {
+  id: string;
+}
+
+export interface EmptiedTrash {
+  deleted: string[];
+  kept: KeptBranch[];
+}
+
+/** One exchange before the message a session is rewound to: what the person sent and the agent's last answer */
+export interface RewindTurn {
+  user: string;
+  agent: string;
 }
 
 export type Category = "model" | "thought_level" | "mode" | "other";
@@ -101,7 +132,7 @@ export interface SessionInfo {
   total: TokenUsage;
   live: LiveTurn | null;
   supports_steering?: boolean;
-  /** The mode stays as Plyfold set it (a side chat, reviewer, Superweave or delegated session) */
+  /** The mode stays as Plyfold set it (a side chat, reviewer, workflow or delegated session) */
   mode_locked?: boolean;
   /** Slash commands the agent offers (missing in info remembered by older versions) */
   commands?: SlashCommand[];
@@ -205,6 +236,8 @@ export interface AgentForm {
   id: string;
   message: string;
   schema: { properties: Record<string, FormField>; required?: string[] };
+  /** When it arrived (ms; set by the app, not the engine) */
+  at?: number;
 }
 
 export interface FormChoice {
@@ -279,6 +312,8 @@ export type EngineEvent =
   | { type: "form_resolved"; session_id: string; form_id: string; outcome?: FormOutcome }
   | { type: "turn_ended"; session_id: string; stop_reason: string | null; error: string | null; limited?: boolean }
   | { type: "notice"; session_id: string; message: string; level?: NoticeLevel }
+  /** The repository's declared setup (.plyfold.yaml) moved on; null when there is nothing to show */
+  | { type: "setup"; session_id: string; progress: SetupProgress | null }
   /** A message from another session is waiting for this session to finish what it is doing */
   | { type: "mail_waiting"; session_id: string; mail: PendingMail }
   | { type: "mail_resolved"; session_id: string; mail_id: string }
@@ -294,12 +329,12 @@ export type EngineEvent =
   | { type: "plugin_notify"; session_id: string; plugin: string; title: string; body: string }
   /** Approval mode for a conversation or side chat changed */
   | { type: "approval_mode"; session_id: string; mode: ApprovalMode }
-  /** A Superweave workflow was requested or changed (the script only while it waits to be allowed) */
+  /** A workflow was requested or changed (the script only while it waits to be allowed) */
   | { type: "workflow"; workflow: WorkflowRecord };
 
 export type WorkflowStatus = "pending" | "running" | "done" | "failed" | "stopped" | "denied";
 
-/** A Superweave run: a program an agent wrote, the sessions it started and what it returned */
+/** A workflow run: a program an agent wrote, the sessions it started and what it returned */
 /** One plyfold.agent call of a workflow */
 export interface WorkflowAgent {
   /** The session it started; "pending:…" while it waits for a free place */
@@ -316,6 +351,10 @@ export interface WorkflowAgent {
   started_at: number | null;
   /** When its latest turn ended; null while one is under way */
   finished_at: number | null;
+  /** Times it was asked again because its answer did not match the schema the program gave */
+  reasks?: number;
+  /** Times it was told to continue after a failed turn (`retries`) */
+  retries?: number;
 }
 
 /** What a session did with its tools: calls by kind (read, edit, execute, …), and files read and changed */
@@ -352,6 +391,66 @@ export interface WorkflowRecord {
   state?: Record<string, unknown>;
   /** A question `plyfold.ask` put to the person, while the program waits for the answer */
   question?: WorkflowQuestion | null;
+  /** An Ultra Workflow: an orchestrator session plans and runs the work instead of a script */
+  ultra?: UltraState | null;
+}
+
+/** What starting an Ultra Workflow takes (run_ultra_workflow's arguments); absent fields take the engine's defaults */
+export interface UltraRequest {
+  goal: string;
+  title?: string;
+  /** The orchestrator's profile */
+  profile?: string;
+  /** The only profiles its tasks may use; absent for any */
+  profiles?: string[];
+  /** The access ceiling */
+  access?: WorkflowAccess;
+  commands?: string[];
+  budget_tokens?: number;
+  max_sessions?: number;
+  concurrency?: number;
+}
+
+/** What an Ultra Workflow keeps besides a workflow's record */
+export interface UltraState {
+  goal: string;
+  /** The profile the orchestrator runs on */
+  orchestrator_profile: string;
+  /** The orchestrator's session, once it started */
+  orchestrator: string | null;
+  tasks: UltraTask[];
+  /** When the wall-clock limit passes */
+  deadline_at: number | null;
+  /** Times Plyfold restarted, woke and nudged the orchestrator */
+  restarts: number;
+  wakes: number;
+  nudges: number;
+}
+
+export type UltraTaskStatus = "planned" | "running" | "ended" | "done" | "skipped";
+
+/** One task of an Ultra Workflow's plan */
+export interface UltraTask {
+  id: string;
+  title: string;
+  detail: string;
+  depends_on: string[];
+  profile: string | null;
+  access: WorkflowAccess | null;
+  workspace: string | null;
+  status: UltraTaskStatus;
+  /** The session working on it (the latest, when it was started again) */
+  session: string | null;
+  /** How its latest run ended: "done", "failed" or "stopped" */
+  outcome: string | null;
+  error: string | null;
+  data: unknown;
+  branch: string | null;
+  changes: unknown;
+  /** The orchestrator's note from task_done */
+  note: string | null;
+  unreported: boolean;
+  runs: number;
 }
 
 /** A question a workflow's program asks the person */
@@ -428,7 +527,7 @@ export interface AppSettings {
   notify_turn_end: boolean;
   /** Notify when an agent asks for permission in a session you are not looking at */
   notify_permission: boolean;
-  /** Notify when a Superweave finishes or fails */
+  /** Notify when a workflow finishes or fails */
   notify_workflow: boolean;
   /** Notify when a delegated session finishes its turn */
   notify_delegate: boolean;
@@ -453,6 +552,8 @@ export interface AppSettings {
   chat_group_name?: string;
   /** Order of sessions inside a sidebar group: latest activity first, or placed by hand */
   sidebar_sort?: "recent" | "manual";
+  /** Leave suspended sessions out of the sidebar (pinned ones and those open in a pane stay) */
+  sidebar_hide_suspended?: boolean;
   /** Sidebar groups in the order the user placed them (repository paths) */
   sidebar_group_order?: string[];
   /** Maximum number of 5-hour balances in the header */
@@ -468,9 +569,15 @@ export interface AppSettings {
   suspend_after_minutes?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */
   resume_after_limit?: boolean;
+  subagents_via_plyfold?: boolean;
   /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */
   panel_mode?: PanelMode;
+  /** How a Markdown file opens in the file view */
+  markdown_mode?: MarkdownMode;
 }
+
+/** A Markdown file's view: rendered, the rich editor, or its text */
+export type MarkdownMode = "preview" | "edit" | "source";
 
 /** Settings → Info (src-tauri app_info) */
 export interface AppInfo {
@@ -494,9 +601,24 @@ export interface SettingsView {
 export interface WtStatus {
   dirty: boolean;
   commits: number;
+  /** Merge target: the local name of the start branch (or, for older sessions, what the original folder has checked out) */
   target: string | null;
+  /** The branch checked out in the original folder; a merge runs only when it is the target */
+  checked_out: string | null;
   merged: boolean;
   on_session_branch: boolean;
+}
+
+/** The branches a new session can start from (crates/plyfold-worktree/src/start.rs) */
+export interface StartBranches {
+  /** Picked unless another is: the remote's default branch, else the branch checked out in the folder */
+  default: string | null;
+  /** The branch checked out in the folder */
+  current: string | null;
+  local: string[];
+  remote: string[];
+  /** The remote was fetched just now */
+  fetched: boolean;
 }
 
 /** crates/plyfold-worktree/src/remote.rs */
@@ -523,6 +645,21 @@ export interface GitInfo {
   remote_url: string | null;
   web_url: string | null;
   fetched_at: number | null;
+  /** A merge or rebase that stopped on conflicts in this checkout */
+  conflict: GitConflict | null;
+}
+
+/** A merge or rebase that stopped part way (crates/plyfold-worktree/src/remote.rs) */
+export interface GitConflict {
+  operation: "merge" | "rebase";
+  /** Files with unresolved conflicts; empty once all are resolved and staged */
+  files: string[];
+}
+
+/** What a sync (pull with rebase, then push) did: pushed, or stopped on conflicts left in the worktree */
+export interface SyncOutcome {
+  pushed: string | null;
+  stopped: { conflict: GitConflict; output: string } | null;
 }
 
 /** crates/plyfold-worktree/src/history.rs */
@@ -546,6 +683,9 @@ export interface GitHistory {
 
 export type GitCheckout = { kind: "local" | "remote" | "new_branch"; name: string } | { kind: "commit"; sha: string };
 
+/** Whether a PR can be opened with gh from a session's folder */
+export type GhStatus = { state: "ready" } | { state: "missing" } | { state: "no_remote" } | { state: "signed_out"; host: string };
+
 export interface PullRequest {
   number: number;
   url: string;
@@ -554,6 +694,8 @@ export interface PullRequest {
   draft: boolean;
   review: string | null;
   checks: { passed: number; failed: number; pending: number };
+  /** The failed checks by name, with a link to their details when the host gave one */
+  failing: { name: string; url: string | null }[];
 }
 
 export interface Diff {
@@ -684,6 +826,31 @@ export interface ProfileSummary {
   provider?: string | null;
 }
 
+/** An agent Plyfold can start, as the agents screen shows it (src-tauri/src/registry.rs AgentInfo) */
+export interface AgentInfo {
+  id: string;
+  name: string | null;
+  /** built_in, registry (added from the ACP Registry) or custom (added by hand) */
+  kind: "built_in" | "registry" | "custom";
+  /** A built-in agent whose launch config.toml replaces: Reset puts it back */
+  changed: boolean;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  version: string | null;
+  /** The ACP Registry's version, when it has this agent */
+  latest: string | null;
+  used_by: string[];
+}
+
+/** How an agent starts, as saved from the agents screen */
+export interface AgentLaunch {
+  name?: string | null;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
 /** An agent in the ACP Registry (src-tauri/src/registry.rs) */
 export interface RegistryAgent {
   id: string;
@@ -736,6 +903,23 @@ export interface RepoSettings {
   checks: string[];
 }
 
+/** Where a session's repository setup (the setup commands of .plyfold.yaml) stands */
+export type SetupProgress =
+  | { state: "asking"; commands: string[] }
+  | { state: "running"; commands: string[]; current: number }
+  | { state: "done"; commands: string[]; seconds: number }
+  | { state: "failed"; commands: string[]; failed: number; output: string; timed_out: boolean }
+  | { state: "skipped"; commands: string[] };
+
+/** What a repository's .plyfold.yaml declares (all empty without the file) */
+export interface RepoFileConfig {
+  setup: string[];
+  start_branch: string | null;
+  checks: string[];
+  /** Why the file could not be read */
+  error: string | null;
+}
+
 export interface RepoEntry {
   path: string;
   settings: RepoSettings;
@@ -761,7 +945,12 @@ export interface TextFile {
   size: number;
   /** Only the first MiB was read */
   truncated: boolean;
+  /** Hash of the bytes read: a save is refused when the file on disk no longer has it */
+  hash?: string;
 }
+
+/** What a save did (src-tauri write_text_file) */
+export type WriteOutcome = { kind: "written"; hash: string } | { kind: "changed"; hash: string | null };
 
 /** One run of a recorded comparison: its numbers as they were when it was taken */
 export interface ComparisonRun {
@@ -869,6 +1058,41 @@ export interface ComparisonHistoryPage {
 
 /** Events of a `!command` run */
 export type ShellEvent = { kind: "output"; data: string } | { kind: "exit"; code: number | null; truncated: boolean };
+
+/** One entry of a folder in the file explorer (plyfold-worktree explore.rs) */
+export interface DirEntry {
+  name: string;
+  dir: boolean;
+  /** Ignored by git */
+  ignored: boolean;
+}
+
+export type GitFileState = "modified" | "added" | "untracked" | "deleted" | "renamed" | "conflict";
+
+/** What git thinks of one changed or new file, against the last commit */
+export interface FileState {
+  /** Relative to the folder, with `/` */
+  path: string;
+  state: GitFileState;
+}
+
+/** One matching line of a content search (plyfold-worktree search.rs) */
+export interface ContentMatch {
+  /** Relative to the folder, with `/` */
+  path: string;
+  /** 1-based */
+  line: number;
+  /** The line without its leading white space, cut around the first match when long */
+  text: string;
+  /** Matches in `text`, as UTF-16 offsets [start, end) */
+  ranges: [number, number][];
+}
+
+export interface ContentSearch {
+  matches: ContentMatch[];
+  /** More lines matched than were returned */
+  capped: boolean;
+}
 
 export interface FileHit {
   directory?: boolean;

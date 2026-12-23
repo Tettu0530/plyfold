@@ -4,9 +4,15 @@
 //! Diffs come from git rather than ACP diffs (Codex and OpenCode do not return diffs).
 
 pub mod combine;
+pub mod config;
+pub mod edit;
+pub mod explore;
 pub mod history;
+pub mod include;
 pub mod ops;
 pub mod remote;
+pub mod search;
+pub mod start;
 pub mod turns;
 
 /// A command to run. On Windows the program is looked up the way a shell would (`gh` finds `gh.exe`, `code` finds
@@ -80,6 +86,11 @@ pub struct Worktree {
     pub branch: String,
     /// The commit at creation time (the diff base)
     pub base: String,
+    /// The branch the session started from ("origin/main" or "main"), which its work is merged into. None for
+    /// sessions from before it was kept, and worktrees started from a commit: those merge into whatever the original
+    /// repository has checked out
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -192,9 +203,16 @@ impl Worktrees {
         Self { root: root.into() }
     }
 
-    /// Without `base`, branches off the current HEAD
+    /// A worktree on the branch `plyfold/<session_id>`. Without `base` (a commit or ref), branches off the current HEAD.
+    /// New sessions use [`Worktrees::create_session`], which picks a start branch and a readable branch name
     pub fn create(&self, repo: &Path, session_id: &str, base: Option<&str>) -> Result<Worktree, WorktreeError> {
         let repo = repo_root(repo)?;
+        self.add(&repo, session_id, base, format!("plyfold/{session_id}"), None)
+    }
+
+    /// `git worktree add -b branch` in the repository root `repo`, from `base` (HEAD without one)
+    fn add(&self, repo: &Path, session_id: &str, base: Option<&str>, branch: String, base_branch: Option<String>) -> Result<Worktree, WorktreeError> {
+        let repo = repo.to_path_buf();
         let base_expr = format!("{}^{{commit}}", base.unwrap_or("HEAD"));
         let base = git(&repo, &["rev-parse", "--verify", &base_expr])
             .map_err(|e| if base.is_none() && head(&repo).is_none() { WorktreeError::NoCommits } else { e })?
@@ -203,13 +221,25 @@ impl Worktrees {
         let name = repo.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "repo".into());
         let path = self.root.join(format!("{name}-{}", short_hash(&repo.display().to_string()))).join(session_id);
         std::fs::create_dir_all(path.parent().unwrap())?;
-        let branch = format!("plyfold/{session_id}");
+        // From the commit, not the ref: a branch started from a remote-tracking ref would track it
         git(&repo, &["worktree", "add", "-q", "-b", &branch, &path.display().to_string(), &base])?;
-        Ok(Worktree { repo, path, branch, base })
+        Ok(Worktree { repo, path, branch, base, base_branch })
     }
 
-    /// Removes the worktree. With `delete_branch`, also deletes the branch (the work is lost)
-    pub fn remove(&self, wt: &Worktree, delete_branch: bool) -> Result<(), WorktreeError> {
+    /// Removes the worktree. With `delete_branch`, also deletes the branch, but only once its commits are safe elsewhere
+    /// (`git branch -d`): a branch with commits that neither the original checkout's branch nor its upstream has is kept,
+    /// and returned so the person can be told. Use [`Worktrees::remove_forced`] for Plyfold's own temporary branches
+    pub fn remove(&self, wt: &Worktree, delete_branch: bool) -> Result<Option<KeptBranch>, WorktreeError> {
+        self.remove_worktree(wt, if delete_branch { BranchRemoval::IfMerged } else { BranchRemoval::Keep })
+    }
+
+    /// Removes the worktree and its branch, whatever the branch holds (`git branch -D`). Only for branches Plyfold made
+    /// for itself, such as the temporary worktree of a combination that failed
+    pub fn remove_forced(&self, wt: &Worktree) -> Result<(), WorktreeError> {
+        self.remove_worktree(wt, BranchRemoval::Force).map(|_| ())
+    }
+
+    fn remove_worktree(&self, wt: &Worktree, branch: BranchRemoval) -> Result<Option<KeptBranch>, WorktreeError> {
         let repo_alive = wt.repo.is_dir() && git(&wt.repo, &["rev-parse", "--git-dir"]).is_ok();
         if !repo_alive {
             // The repository was moved or deleted, so git cannot be asked: only the worktree's own folder is left.
@@ -217,7 +247,7 @@ impl Worktrees {
             if wt.path != wt.repo && wt.path.starts_with(&self.root) && wt.path.exists() {
                 std::fs::remove_dir_all(&wt.path)?;
             }
-            return Ok(());
+            return Ok(None);
         }
         if wt.path.exists() {
             self.remove_folder(wt)?;
@@ -226,11 +256,97 @@ impl Worktrees {
             let _ = git(&wt.repo, &["worktree", "prune"]);
         }
         // A branch that is already gone needs no deleting
-        if delete_branch && git(&wt.repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", wt.branch)]).is_ok() {
-            git(&wt.repo, &["branch", "-D", &wt.branch])?;
+        if branch == BranchRemoval::Keep || !branch_exists(&wt.repo, &wt.branch) {
+            return Ok(None);
         }
-        Ok(())
+        if branch == BranchRemoval::Force {
+            git(&wt.repo, &["branch", "-D", &wt.branch])?;
+            return Ok(None);
+        }
+        match git(&wt.repo, &["branch", "-d", &wt.branch]) {
+            Ok(_) => Ok(None),
+            // git refuses to delete a branch whose commits are not merged (its message depends on the locale, so the
+            // branch is checked instead): keep it and say so
+            Err(e) => match unmerged(&wt.repo, &wt.branch) {
+                Some(kept) if branch_exists(&wt.repo, &wt.branch) && kept.commits > 0 => Ok(Some(kept)),
+                _ => Err(e),
+            },
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BranchRemoval {
+    Keep,
+    IfMerged,
+    Force,
+}
+
+/// A session branch left in place because it holds commits found nowhere else
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeptBranch {
+    pub branch: String,
+    /// Commits on the branch that `against` lacks
+    pub commits: u32,
+    /// What it was compared with: the branch's upstream when it has one, otherwise the branch checked out in the
+    /// original repository (or "HEAD" when that is detached), as `git branch -d` does
+    pub against: String,
+}
+
+fn branch_exists(repo: &Path, branch: &str) -> bool {
+    git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok()
+}
+
+/// The commits on `branch` that `git branch -d` would not find merged: those missing from its upstream when it has one,
+/// otherwise from the original repository's HEAD. None when the branch is gone or there is nothing to compare with
+fn unmerged(repo: &Path, branch: &str) -> Option<KeptBranch> {
+    if !branch_exists(repo, branch) {
+        return None;
+    }
+    let upstream = git(repo, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", &format!("{branch}@{{upstream}}")])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let (reference, against) = match upstream {
+        Some(up) => (up.clone(), up),
+        None => ("HEAD".to_string(), current_branch(repo).unwrap_or_else(|| "HEAD".into())),
+    };
+    let commits = git(repo, &["rev-list", "--count", &format!("{reference}..refs/heads/{branch}")]).ok()?.trim().parse().ok()?;
+    Some(KeptBranch { branch: branch.to_string(), commits, against })
+}
+
+/// How many commits the worktree's branch holds that deleting it with "delete worktree and branch" would keep it for
+/// (see [`Worktrees::remove`]). None when the repository or branch is gone, or the count cannot be made
+pub fn unmerged_commits(wt: &Worktree) -> Option<KeptBranch> {
+    if wt.branch.is_empty() || !wt.repo.is_dir() {
+        return None;
+    }
+    unmerged(&wt.repo, &wt.branch)
+}
+
+/// The bytes the files under `dir` take, when they can be counted cheaply: None once more than `limit` entries have
+/// been walked (a worktree with `node_modules` or `target`), or when `dir` cannot be read. Symbolic links are not
+/// followed
+pub fn disk_size(dir: &Path, limit: usize) -> Option<u64> {
+    let mut total = 0u64;
+    let mut seen = 0usize;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next).ok()? {
+            let Ok(entry) = entry else { continue };
+            seen += 1;
+            if seen > limit {
+                return None;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if kind.is_file() {
+                total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    Some(total)
 }
 
 impl Worktrees {
@@ -673,6 +789,19 @@ mod tests {
     }
 
     #[test]
+    fn disk_size_counts_files_and_gives_up_past_the_limit() {
+        let d = tmp("disk-size");
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        std::fs::write(d.join("one"), b"12345").unwrap();
+        std::fs::write(d.join("a/two"), b"123").unwrap();
+        std::fs::write(d.join("a/b/three"), b"1").unwrap();
+        // Five entries: one, a, a/two, a/b, a/b/three
+        assert_eq!(disk_size(&d, 5), Some(9));
+        assert_eq!(disk_size(&d, 4), None);
+        assert_eq!(disk_size(&d.join("missing"), 10), None);
+    }
+
+    #[test]
     fn untracked_counts_match_with_and_without_the_patch() {
         let d = tmp("untracked-counts");
         let long = "x\n".repeat(40_000);
@@ -992,6 +1121,53 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_worktree_keeps_a_branch_with_unmerged_commits() {
+        let base = tmp("remove-unmerged");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        let wts = Worktrees::new(base.join("wts"));
+        let commit = |dir: &Path, file: &str| {
+            std::fs::write(dir.join(file), file).unwrap();
+            git(dir, &["add", "-A"]).unwrap();
+            git(dir, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", file]).unwrap();
+        };
+
+        // Two commits main does not have: the worktree goes, the branch stays and is reported
+        let wt = wts.create(&repo, "kept", None).unwrap();
+        commit(&wt.path, "one.txt");
+        commit(&wt.path, "two.txt");
+        let expected = KeptBranch { branch: wt.branch.clone(), commits: 2, against: "main".into() };
+        assert_eq!(unmerged_commits(&wt), Some(expected.clone()));
+        assert_eq!(wts.remove(&wt, true).unwrap(), Some(expected));
+        assert!(!wt.path.exists());
+        assert!(branch_exists(&repo, &wt.branch));
+        // The work is still reachable
+        assert_eq!(git(&repo, &["rev-list", "--count", &format!("main..{}", wt.branch)]).unwrap().trim(), "2");
+
+        // Once main has the commits, the branch is deleted as before
+        let merged = wts.create(&repo, "merged", None).unwrap();
+        commit(&merged.path, "three.txt");
+        assert_eq!(unmerged_commits(&merged).map(|k| k.commits), Some(1));
+        git(&repo, &["merge", "-q", "--ff-only", &merged.branch]).unwrap();
+        assert_eq!(unmerged_commits(&merged).map(|k| k.commits), Some(0));
+        assert_eq!(wts.remove(&merged, true).unwrap(), None);
+        assert!(!branch_exists(&repo, &merged.branch));
+
+        // Keeping the branch on purpose reports nothing
+        let keep = wts.create(&repo, "keep", None).unwrap();
+        commit(&keep.path, "four.txt");
+        assert_eq!(wts.remove(&keep, false).unwrap(), None);
+        assert!(branch_exists(&repo, &keep.branch));
+
+        // Plyfold's own temporary branches can still be dropped with their commits
+        let temp = wts.create(&repo, "temp", None).unwrap();
+        commit(&temp.path, "five.txt");
+        wts.remove_forced(&temp).unwrap();
+        assert!(!branch_exists(&repo, &temp.branch));
+    }
+
+    #[test]
     fn removing_a_worktree_works_when_the_repository_or_the_folder_is_gone() {
         let base = tmp("remove-gone");
         let repo = base.join("repo");
@@ -1026,7 +1202,7 @@ mod tests {
         // A path outside the worktree root is never deleted
         let outside = base.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
-        let stray = Worktree { repo: repo.clone(), path: outside.clone(), branch: "x".into(), base: "main".into() };
+        let stray = Worktree { repo: repo.clone(), path: outside.clone(), branch: "x".into(), base: "main".into(), base_branch: None };
         wts.remove(&stray, true).unwrap();
         assert!(outside.exists());
     }
@@ -1205,6 +1381,57 @@ mod tests {
         assert!(git(&dir, &["rev-parse", "-q", "--verify", "refs/plyfold/turns/s1"]).is_err());
         assert!(turns::keep(&dir, "../x", &[&after]).is_err());
         assert!(turns::changes(&dir, "HEAD", &after, false, DiffOptions::default()).is_err());
+    }
+
+    #[test]
+    fn a_worktree_is_restored_to_the_tree_kept_before_a_turn() {
+        let repo = tmp("rewind");
+        init_repo(&repo);
+        std::fs::write(repo.join(".gitignore"), "build/\n").unwrap();
+        git(&repo, &["add", ".gitignore"]).unwrap();
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "ignore"]).unwrap();
+        // Before the turn: a tracked file edited, an untracked one, and a tracked one deleted
+        std::fs::write(repo.join("a.txt"), "before\n").unwrap();
+        std::fs::write(repo.join("draft.txt"), "draft\n").unwrap();
+        let before = turns::tree(&repo).unwrap();
+        turns::keep(&repo, "s1", &[&before]).unwrap();
+        // The turn: more edits, a new file, a commit, and an ignored build output
+        std::fs::write(repo.join("a.txt"), "after\n").unwrap();
+        std::fs::remove_file(repo.join("draft.txt")).unwrap();
+        std::fs::write(repo.join("extra.txt"), "x\n").unwrap();
+        std::fs::create_dir_all(repo.join("build")).unwrap();
+        std::fs::write(repo.join("build/out"), "o\n").unwrap();
+        git(&repo, &["add", "extra.txt"]).unwrap();
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "in the turn"]).unwrap();
+        std::fs::write(repo.join("loose.txt"), "l\n").unwrap();
+
+        // A fresh worktree from where the session is now, rewound to the tree before the turn
+        let root = tmp("rewind-wt");
+        let wt = Worktrees::new(&root).create(&repo, "s2", head(&repo).as_deref()).unwrap();
+        std::fs::create_dir_all(wt.path.join("build")).unwrap();
+        std::fs::write(wt.path.join("build/out"), "o\n").unwrap();
+        std::fs::write(wt.path.join("stray.txt"), "s\n").unwrap();
+        turns::restore(&wt.path, &before).unwrap();
+
+        assert_eq!(std::fs::read_to_string(wt.path.join("a.txt")).unwrap(), "before\n");
+        assert_eq!(std::fs::read_to_string(wt.path.join("draft.txt")).unwrap(), "draft\n");
+        assert!(!wt.path.join("extra.txt").exists());
+        assert!(!wt.path.join("stray.txt").exists());
+        assert!(!wt.path.join("loose.txt").exists());
+        // Ignored files stay, and the folder now reads as the tree it was restored to
+        assert!(wt.path.join("build/out").exists());
+        assert_eq!(turns::tree(&wt.path).unwrap(), before);
+        // The branch is unchanged: the rewind shows as uncommitted changes, nothing is staged
+        assert_eq!(head(&wt.path), head(&repo));
+        let status = git(&wt.path, &["status", "--porcelain"]).unwrap();
+        assert!(status.contains(" M a.txt") && status.contains(" D extra.txt") && status.contains("?? draft.txt"), "{status}");
+        // The source folder is untouched
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "after\n");
+        assert!(repo.join("loose.txt").exists());
+
+        assert!(turns::restore(&wt.path, "HEAD").is_err());
+        let commit = head(&repo).unwrap();
+        assert!(turns::restore(&wt.path, &commit).is_err());
     }
 
     #[test]

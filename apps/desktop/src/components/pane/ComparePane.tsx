@@ -1,14 +1,15 @@
 // The sessions started together from one prompt, side by side in numbers: how each did (state, time, tokens, cost,
 // diff), and a way to take the one you want into the repository and put the rest in the trash
 import { useHeldSelector, useVisible } from "@/lib/visibility";
-import { Check, ExternalLink, GitBranch, GitMerge, Scale, Trash2 } from "lucide-react";
+import { Check, ExternalLink, GitBranch, GitMerge, GitPullRequest, Scale, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { money, seconds, tokens } from "@/lib/format";
-import type { CandidateEvidence, VerifyResult, ComparisonRecord, SessionRecord } from "@/lib/types";
+import type { CandidateEvidence, VerifyResult, ComparisonRecord, PullRequest, SessionRecord } from "@/lib/types";
+import { comparisonPrDraft } from "@/lib/comparePr";
 import { cn } from "@/lib/utils";
 import { verdictChoice } from "@/lib/verdict";
 import { COMPARISON_HISTORY_PANE, compareGroupOf, isAsking, listedRecords, loadSession, useStore, type SessionView, type State } from "@/state/store";
@@ -21,6 +22,7 @@ import { CompareAction as Action } from "./CompareAction";
 import { CompareSummary } from "./CompareSummary";
 import { CombineCandidates } from "./CombineCandidates";
 import { CompareReview } from "./CompareReview";
+import { CandidatePrForm, CandidatePrState, useCandidatePr } from "./ComparePr";
 import { Textarea } from "@/components/ui/textarea";
 
 const BUSY = new Set(["starting", "working", "awaiting_permission", "stalled"]);
@@ -78,6 +80,27 @@ function useDiff(id: string, status: string, active: boolean): DiffSum | null {
   return sum;
 }
 
+/**
+ * The branch a candidate would merge into: the one checked out in the original repository, which all the candidates
+ * share. Null until known, or when that checkout is not on a branch
+ */
+function useMergeTarget(id: string | undefined, active: boolean): string | null {
+  const version = useStore((s) => s.diffVersion);
+  const [target, setTarget] = useState<{ id: string; name: string | null } | null>(null);
+  useEffect(() => {
+    if (!id || !active) return;
+    let alive = true;
+    void api.worktreeStatus(id).then(
+      (st) => alive && setTarget({ id, name: st.target ?? null }),
+      () => alive && setTarget({ id, name: null }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [id, active, version]);
+  return target && target.id === id ? target.name : null;
+}
+
 export function ComparePane({ index, id, active }: { index: number; id: string; active: boolean }) {
   const t = useT();
   const group = compareGroupOf(id);
@@ -112,6 +135,7 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
     [answer, members],
   );
   const checks = useCompareChecks(group, members[0]?.record.repo_path ?? null, members, active);
+  const mergeTarget = useMergeTarget(members[0]?.record.id, active);
   // After one is merged: which, and where it went
   const [merged, setMerged] = useState<{ id: string; target: string } | null>(null);
   const [merging, setMerging] = useState(false);
@@ -119,6 +143,8 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
   const [mergeError, setMergeError] = useState<string | null>(null);
   const [recordError, setRecordError] = useState<{ record: ComparisonRecord; message: string } | null>(null);
   const [retrying, setRetrying] = useState(false);
+  // Candidates made by combining others in this view: choosing them happened when they were made
+  const [combined, setCombined] = useState<ReadonlySet<string>>(new Set());
 
   // Capture diff metrics before committing or cleaning up the selected worktree.
   const snapshot = async (taken: string, reason: string): Promise<ComparisonRecord> => {
@@ -210,6 +236,25 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
       setRetrying(false);
     }
   };
+  // The PR title and body for a candidate: the prompt, which candidate was taken and why, its checks and diff size
+  const prDraft = async (id: string, reason: string, checks: VerifyResult[], diff: DiffSum | null) => {
+    const head = members[0];
+    if (head && !head.historyLoaded) await loadSession(head.record.id).catch(() => {});
+    const first = head ? (useStore.getState().sessions[head.record.id] ?? head).transcript.items.find((it) => it.kind === "user") : undefined;
+    const names = members.map((m, i) => t("compare.summaryCandidate", { number: i + 1, profile: runName(m.record) }));
+    const index = members.findIndex((m) => m.record.id === id);
+    return comparisonPrDraft(t, {
+      title: head?.record.title ?? "",
+      prompt: first?.kind === "user" ? first.text : "",
+      candidate: names[index] ?? "",
+      candidates: names,
+      combined: combined.has(id),
+      verdictBy: choice === id && verdictView ? runName(verdictView.record) : null,
+      reason,
+      checks,
+      diff,
+    });
+  };
   const title = historyOnly ? t("compare.history") : (members[0]?.record.title ?? t("compare.title"));
   const label = historyOnly ? title : t("compare.paneLabel", { title });
   const working = members.some((m) => BUSY.has(m.record.status));
@@ -229,7 +274,15 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
           />
         )}
         {members.length >= 2 && <ChecksBar checks={checks} busy={merging || combining || working} />}
-        {!merged && <CombineCandidates key={`combine:${group}`} members={members} blocked={changing || working} onBusy={setCombining} />}
+        {!merged && (
+          <CombineCandidates
+            key={`combine:${group}`}
+            members={members}
+            blocked={changing || working}
+            onBusy={setCombining}
+            onCombined={(record) => setCombined((old) => new Set([...old, record.id]))}
+          />
+        )}
         {members.map((v, position) => (
           <Row
             key={v.record.id}
@@ -246,7 +299,10 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
             number={position + 1}
             title={v.record.title !== title ? v.record.title : undefined}
             mergeBlocked={changing}
+            mergeTarget={mergeTarget}
             onMerge={(reason) => merge(v.record.id, reason)}
+            combined={combined.has(v.record.id)}
+            prDraft={(reason, results, diff) => prDraft(v.record.id, reason, results, diff)}
           />
         ))}
         {mergeError && (
@@ -384,7 +440,10 @@ function Row({
   number,
   title,
   mergeBlocked,
+  mergeTarget,
   onMerge,
+  combined,
+  prDraft,
 }: {
   active: boolean;
   v: SessionView;
@@ -401,7 +460,12 @@ function Row({
   number: number;
   title?: string;
   mergeBlocked: boolean;
+  /** Where a merge goes (the branch checked out in the original repository), once known */
+  mergeTarget: string | null;
   onMerge: (reason: string) => Promise<boolean>;
+  /** Made by combining other candidates here, so already chosen: a PR can be opened without the merge step */
+  combined: boolean;
+  prDraft: (reason: string, checks: VerifyResult[], diff: DiffSum | null) => Promise<{ title: string; body: string }>;
 }) {
   const t = useT();
   const r = v.record;
@@ -410,12 +474,33 @@ function Row({
   const busy = BUSY.has(r.status);
   const asking = isAsking(v);
   const st = STATUS[r.status];
-  const [confirm, setConfirm] = useState(false);
+  // Taking this candidate: by merging (asks for a reason first) or by opening a PR
+  const [panel, setPanel] = useState<"merge" | "pr" | null>(null);
+  const confirm = panel === "merge";
+  const setConfirm = (on: boolean) => setPanel(on ? "merge" : null);
+  // The PR made here: its link, and its state when the lookup found it
+  const [created, setCreated] = useState<{ url: string; pr: PullRequest | null } | null>(null);
+  const pr = useCandidatePr(r, active, created?.pr ?? null);
   const [reason, setReason] = useState("");
   const { openInPane, openDiff } = useStore.getState();
   const isMerged = merged?.id === r.id;
   const profile = runName(r);
   const outdatedChecks = !verifying && evidence?.checks && evidence.checks.revision !== evidence.revision;
+  // The same words as the Git pane's merge
+  const mergeLabel = mergeTarget ? t("diff.mergeInto", { target: mergeTarget }) : t("compare.merge");
+  const nothing = !diff || diff.files === 0;
+  // Offered once this candidate is chosen (the merge step is open) or was made by combining, while it has no PR
+  const canPr = !merged && !pr && !created && !!r.worktree_path;
+  const prAction = (
+    <Action
+      icon={<GitPullRequest className="size-3.5" aria-hidden />}
+      onClick={() => setPanel("pr")}
+      disabled={mergeBlocked || busy || nothing}
+      title={busy ? t("compare.prBusy") : nothing ? t("compare.mergeNothing") : undefined}
+    >
+      {t("pane.gitCreatePr")}
+    </Action>
+  );
 
   return (
     <div className={cn("flex flex-col gap-2 nested-surface-3 border", (isMerged || recommended) && "border-working/40")}>
@@ -478,6 +563,7 @@ function Row({
         </p>
       )}
       <CheckResults results={checks} current={checking} historical={!!outdatedChecks} />
+      {(pr || created) && <CandidatePrState pr={pr} url={created?.url ?? null} title={r.title} />}
       <div className="flex flex-wrap items-center gap-1">
         <Action icon={<ExternalLink className="size-3.5" aria-hidden />} onClick={() => void openInPane(r.id, undefined, `session:${r.id}`)}>
           {t("compare.open")}
@@ -486,7 +572,20 @@ function Row({
           {t("compare.diff")}
         </Action>
         <span className="grow" />
-        {!merged &&
+        {panel === "pr" && canPr ? (
+          <CandidatePrForm
+            r={r}
+            base={mergeTarget}
+            draft={() => prDraft(reason, checks, diff)}
+            blocked={mergeBlocked || busy}
+            onCancel={() => setPanel(null)}
+            onCreated={(url, found) => {
+              setCreated({ url, pr: found });
+              setPanel(null);
+            }}
+          />
+        ) : (
+          !merged &&
           (confirm ? (
             <div className="flex basis-full flex-wrap items-center gap-2 border-t pt-2">
               <label className="flex w-full flex-col gap-1 text-xs">
@@ -504,23 +603,28 @@ function Row({
                 disabled={mergeBlocked || busy}
                 primary
               >
-                {t("compare.mergeYes")}
+                {mergeLabel}
               </Action>
+              {canPr && prAction}
               <Action onClick={() => setConfirm(false)} disabled={mergeBlocked}>
                 {t("sessionMenu.cancel")}
               </Action>
             </div>
           ) : (
-            <Action
-              icon={<GitMerge className="size-3.5" aria-hidden />}
-              onClick={() => setConfirm(true)}
-              primary={recommended}
-              disabled={mergeBlocked || busy || !diff || diff.files === 0}
-              title={busy ? t("compare.mergeBusy") : !diff || diff.files === 0 ? t("compare.mergeNothing") : undefined}
-            >
-              {t("compare.merge")}
-            </Action>
-          ))}
+            <>
+              {combined && canPr && prAction}
+              <Action
+                icon={<GitMerge className="size-3.5" aria-hidden />}
+                onClick={() => setConfirm(true)}
+                primary={recommended}
+                disabled={mergeBlocked || busy || nothing}
+                title={busy ? t("compare.mergeBusy") : nothing ? t("compare.mergeNothing") : undefined}
+              >
+                {mergeLabel}
+              </Action>
+            </>
+          ))
+        )}
       </div>
       <CompareReview candidate={r} evidence={evidence} onEvidenceChanged={refreshEvidence} blocked={mergeBlocked || busy || !!merged || !r.worktree_path} />
     </div>

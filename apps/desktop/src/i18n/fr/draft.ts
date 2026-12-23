@@ -25,10 +25,10 @@ export const draft: Record<keyof typeof source, string> = {
   modeParallel: "Comparaison parallèle",
   modeContinue: "Reprendre une session",
   chooseSession: "Choisir une session à reprendre",
-  worktree: "worktree",
+  worktree: "Travailler dans un worktree",
   notGit:
     "Ce dossier n'est pas un dépôt git. L'agent travaille directement dans le dossier, et Git, la revue ainsi que la comparaison parallèle ne sont pas disponibles.",
-  inPlace: "Sur place",
+  inPlace: "Travailler dans le dossier d’origine",
   worktreeDetail: "Travaille dans un worktree sur une nouvelle branche. Le dossier reste intact",
   inPlaceDetail: "Travaille directement dans ce dossier. Les modifications s'y appliquent",
   choicesAfterStart: "Choisissez le modèle et l'effort après le démarrage de l'agent",
@@ -63,4 +63,14 @@ export const draft: Record<keyof typeof source, string> = {
   queue: "Ajouter à la file d'attente",
   queueHint:
     "Mettre en file d'attente plutôt que de démarrer maintenant. Les prompts en file démarrent dans l'ordre tant que moins de sessions que le nombre défini sont actives ({count} en attente).",
+  startBranch: "Branche de départ",
+  startBranchSearch: "Rechercher une branche",
+  startBranchLocal: "Locales",
+  startBranchRemote: "Distantes",
+  startBranchDefault: "Par défaut",
+  startBranchLoading: "Chargement des branches",
+  startBranchNone: "Aucune branche ne correspond",
+  startBranchTitle: "Branche de départ : {branch}",
+  modeUltra: "Workflow Ultra",
+  ultraDetail: "Le profil choisi exécute l'orchestrateur. Le démarrage demande d'abord l'autorisation.",
 };

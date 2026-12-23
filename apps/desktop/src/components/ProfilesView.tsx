@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronLeft, CircleAlert, CircleCheck, Coins, Plus, RotateCw, Save, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpCircle, ChevronLeft, CircleAlert, CircleCheck, Coins, Plus, RotateCw, Save, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,7 @@ import { type MessageKey, useT, currentLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { money, seconds, tokens } from "@/lib/format";
 import { usagePeriodStart, type UsagePeriod } from "@/lib/profileUsage";
-import type { AuthKind, CheckResult, DailyLimit, ProfileDetail, ProfileForm, ProfileSummary, ProfileUsage } from "@/lib/types";
+import type { AgentInfo, AuthKind, CheckResult, DailyLimit, ProfileDetail, ProfileForm, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore, isListedRecord } from "@/state/store";
 import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
@@ -17,6 +17,7 @@ import { ProviderChoice, ProviderKeyLink, useProviderModels, useProviders, provi
 import { Segmented } from "./Segmented";
 import { QuotaSection, supportsQuota } from "./QuotaSection";
 import { RegistryList } from "./RegistryList";
+import { AgentSettings, hasUpdate } from "./AgentSettings";
 import { McpEditor } from "./McpEditor";
 
 const AUTH_LABEL: Record<AuthKind, MessageKey> = { api: "profiles.authApi", login: "profiles.authLogin", custom: "profiles.authCustom" };
@@ -54,6 +55,16 @@ function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof use
   const [checks, setChecks] = useState<Record<string, CheckResult>>({});
   // The ACP Registry list in place of the agent's profiles
   const [registry, setRegistry] = useState(false);
+  // How each agent starts and the ACP Registry's version of it, read when the screen opens
+  const [agentInfo, setAgentInfo] = useState<AgentInfo[] | null>(null);
+  const loadAgents = () =>
+    api.agents().then(
+      (list) => setAgentInfo(list),
+      () => setAgentInfo([]),
+    );
+  useEffect(() => {
+    void loadAgents();
+  }, []);
   const [usageRequest, setUsageRequest] = useState<{ period: UsagePeriod }>({ period: "today" });
   const [usageResponse, setUsageResponse] = useState<{
     view: typeof view;
@@ -137,6 +148,9 @@ function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof use
             >
               <ProviderLogo agent={a} className="size-3.5" />
               <span className="grow text-left">{agentName(a)}</span>
+              {agentInfo?.some((i) => i.id === a && hasUpdate(i)) && (
+                <ArrowUpCircle className="size-3.5 text-muted-foreground" aria-label={t("profiles.agentUpdateAvailable")} />
+              )}
               <span className="font-mono text-xs text-muted-foreground tabular">{profiles.filter((p) => p.agent === a).length}</span>
             </button>
           ))}
@@ -154,7 +168,12 @@ function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof use
         </nav>
 
         {registry ? (
-          <RegistryList onAdded={(id) => pickAgent(id)} />
+          <RegistryList
+            onAdded={(id) => {
+              void loadAgents();
+              pickAgent(id);
+            }}
+          />
         ) : (
           <>
             <section aria-label={t("profiles.agentProfiles", { agent: agentName(agent) })} className="flex w-[340px] shrink-0 flex-col border-r">
@@ -255,7 +274,16 @@ function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof use
 
             <main className="min-w-0 grow overflow-y-auto">
               {selected === agent ? (
-                <DefaultProfile key={agent} agent={agent} />
+                <DefaultProfile
+                  key={agent}
+                  agent={agent}
+                  info={agentInfo?.find((i) => i.id === agent)}
+                  onAgentChanged={loadAgents}
+                  onAgentRemoved={() => {
+                    void loadAgents();
+                    pickAgent("claude");
+                  }}
+                />
               ) : (
                 <Editor
                   key={selected ?? `new:${agent}`}
@@ -302,7 +330,17 @@ function ProfileUsageRow({ usage }: { usage: ProfileUsage | undefined }) {
   );
 }
 
-function DefaultProfile({ agent }: { agent: string }) {
+function DefaultProfile({
+  agent,
+  info,
+  onAgentChanged,
+  onAgentRemoved,
+}: {
+  agent: string;
+  info: AgentInfo | undefined;
+  onAgentChanged: () => Promise<void>;
+  onAgentRemoved: () => void;
+}) {
   const t = useT();
   return (
     <div className="mx-auto flex max-w-[640px] flex-col gap-2 px-6 py-8">
@@ -316,6 +354,12 @@ function DefaultProfile({ agent }: { agent: string }) {
       <div className="mt-4">
         <DailyLimitEditor name={agent} />
       </div>
+      {info && (
+        <div className="mt-4">
+          {/* Keyed by what was saved, so the fields show the launch again after an update or a reset */}
+          <AgentSettings key={`${info.command}\n${info.args.join("\n")}\n${info.version}`} agent={info} onChanged={onAgentChanged} onRemoved={onAgentRemoved} />
+        </div>
+      )}
     </div>
   );
 }

@@ -11,8 +11,11 @@ export const search = {
   commands: "コマンド",
   close: "検索を閉じる",
   label: "検索",
-  placeholder: "セッション、メッセージ、コマンドを検索",
+  placeholder: "セッション、比較、ファイル、メッセージ、コマンドを検索",
   noResults: "該当なし",
   navigate: "移動",
   open: "開く",
+  comparisons: "比較",
+  files: "最近のファイル",
+  comparisonCount: "{count} 件",
 } satisfies Record<string, string>;

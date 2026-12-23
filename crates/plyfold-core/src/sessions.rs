@@ -12,6 +12,7 @@ use crate::launch::{Resume, session_port, stop_agent};
 use crate::options::{chat_mode, read_only_mode};
 use crate::{Category, CoreError, Engine, EngineEvent, plugins, repos};
 
+#[derive(Debug, Clone, Default)]
 pub struct StartSession {
     /// Profile name or agent name
     pub profile: String,
@@ -20,6 +21,11 @@ pub struct StartSession {
     pub repo: PathBuf,
     /// If true, create a dedicated worktree for the session (repo must be a git repository)
     pub worktree: bool,
+    /// The branch the worktree starts from ("main", "origin/main"). None: the remote's default branch, else the branch
+    /// checked out in the repository (see plyfold_worktree::start)
+    pub base: Option<String>,
+    /// What the worktree's branch is named after (the first prompt). None: the title
+    pub branch_hint: Option<String>,
 }
 
 impl Engine {
@@ -31,7 +37,7 @@ impl Engine {
         self.start_session_from(req, None, created).await
     }
 
-    /// A session whose worktree starts from `base` (a commit or branch) instead of the repository's HEAD
+    /// A session whose worktree starts from `base` (a commit) instead of a start branch (see [`StartSession::base`])
     pub(crate) async fn start_session_from(
         &self,
         req: StartSession,
@@ -40,6 +46,8 @@ impl Engine {
     ) -> Result<SessionRecord, CoreError> {
         let inner = &self.inner;
         let agent = inner.agent_of(&req.profile);
+        let name_from = req.branch_hint.clone().unwrap_or_else(|| req.title.clone());
+        let start_branch = req.base.clone();
         let rec = inner.store.create_session(NewSession { title: req.title, profile: req.profile.clone(), agent, ..Default::default() })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         created(&rec);
@@ -49,7 +57,13 @@ impl Engine {
             let (inner, repo, id, worktree) = (inner.clone(), req.repo.clone(), rec.id.clone(), req.worktree);
             tokio::task::spawn_blocking(move || {
                 if worktree {
-                    let wt = inner.worktrees.create(&repo, &id, base.as_deref())?;
+                    // From a commit (a workflow's child that continues another session's work), or from a start branch,
+                    // fetched first, with a branch named after the session
+                    let wt = match base.as_deref() {
+                        Some(commit) => inner.worktrees.create(&repo, &id, Some(commit))?,
+                        None => inner.worktrees.create_session(&repo, &id, &plyfold_worktree::start::SessionStart { base: start_branch, name_from })?,
+                    };
+                    inner.store.set_base_branch(&id, wt.base_branch.as_deref())?;
                     inner.store.set_workspace(
                         &id,
                         Some(&wt.repo.display().to_string()),
@@ -113,8 +127,9 @@ impl Engine {
         }
     }
 
-    /// A new worktree gets the repository's untracked files it needs and runs its setup script, before the agent
-    /// starts. Problems are reported in the conversation; the session starts anyway
+    /// A new worktree gets the repository's untracked files it needs (Settings → Repositories, and `.worktreeinclude`)
+    /// and runs its setup script and the setup commands of `.plyfold.yaml`, before the agent starts. Problems are
+    /// reported in the conversation; the session starts anyway
     async fn prepare_worktree(&self, id: &str, repo: &Path, worktree: &Path) {
         let inner = &self.inner;
         let settings = inner.repos.get(&repo.display().to_string());
@@ -152,10 +167,18 @@ impl Engine {
                 );
             }
         }
-        let script = settings.setup.trim().to_string();
+        inner.copy_included(id, repo, worktree);
+        self.run_settings_script(id, repo, worktree, settings.setup.trim()).await;
+        self.run_repo_setup(id, repo, worktree).await;
+    }
+
+    /// The setup script saved in Plyfold's settings for the repository (Settings → Repositories)
+    async fn run_settings_script(&self, id: &str, repo: &Path, worktree: &Path, script: &str) {
+        let inner = &self.inner;
         if script.is_empty() {
             return;
         }
+        let script = script.to_string();
         inner.notice(
             id,
             plyfold_i18n::tr!(

@@ -83,6 +83,15 @@ pub(crate) async fn save_transcript_pages(state: State<'_, AppState>, id: String
         .map_err(err)?
 }
 
+/// Where a new session's worktree starts and what its branch is named after
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct StartBranch {
+    /// The branch to start from; None: the remote's default branch
+    base: Option<String>,
+    /// The text the branch is named after (the first prompt)
+    hint: Option<String>,
+}
+
 #[tauri::command]
 pub(crate) async fn start_session(
     state: State<'_, AppState>,
@@ -90,12 +99,15 @@ pub(crate) async fn start_session(
     repo: String,
     title: String,
     worktree: bool,
+    branch: Option<StartBranch>,
     created: tauri::ipc::Channel<SessionRecord>,
 ) -> CmdResult<SessionRecord> {
     let repo = PathBuf::from(expand_home(&repo));
+    let StartBranch { base, hint: branch_hint } = branch.unwrap_or_default();
+    let base = base.filter(|b| !b.trim().is_empty());
     state
         .engine
-        .start_session_with_created(StartSession { profile, title, repo, worktree }, |record| {
+        .start_session_with_created(StartSession { profile, title, repo, worktree, base, branch_hint }, |record| {
             let _ = created.send(record.clone());
         })
         .await
@@ -107,6 +119,24 @@ pub(crate) async fn reopen_session(state: State<'_, AppState>, id: String) -> Cm
     state.engine.reopen_session(&id).await.map_err(err)
 }
 
+/// Stop a session's agent now, as the idle timer would. Refused, saying why, mid-turn or with work still running
+#[tauri::command]
+pub(crate) async fn suspend_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.suspend_session(&id).await.map_err(err)
+}
+
+/// Reopen a suspended session's agent now (its next prompt would also do it)
+#[tauri::command]
+pub(crate) async fn resume_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.resume_session(&id).await.map_err(err)
+}
+
+/// Restart a session's agent and reopen its conversation, so it loads its MCP servers again
+#[tauri::command]
+pub(crate) async fn restart_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.restart_session(&id).await.map_err(err)
+}
+
 #[tauri::command]
 pub(crate) async fn change_folder(state: State<'_, AppState>, id: String, path: String) -> CmdResult<SessionRecord> {
     state.engine.change_folder(&id, &expand_home(&path)).await.map_err(err)
@@ -115,6 +145,31 @@ pub(crate) async fn change_folder(state: State<'_, AppState>, id: String, path: 
 #[tauri::command]
 pub(crate) async fn fork_session(state: State<'_, AppState>, id: String, new_worktree: bool) -> CmdResult<SessionRecord> {
     state.engine.fork_session(&id, new_worktree).await.map_err(err)
+}
+
+/// A new session that carries on `id`'s conversation from one of its messages (see plyfold-core's rewind)
+#[tauri::command]
+pub(crate) async fn rewind_session(
+    state: State<'_, AppState>,
+    id: String,
+    turns: Vec<plyfold_core::rewind::RewindTurn>,
+    tree: Option<String>,
+    files: bool,
+) -> CmdResult<SessionRecord> {
+    state.engine.rewind_session(&id, &turns, tree.as_deref(), files).await.map_err(err)
+}
+
+/// A new session that carries on `id`'s conversation from one of its agent's replies, on `profile` (the session's own
+/// when None; see plyfold-core's rewind)
+#[tauri::command]
+pub(crate) async fn fork_session_at(
+    state: State<'_, AppState>,
+    id: String,
+    turns: Vec<plyfold_core::rewind::RewindTurn>,
+    tree: Option<String>,
+    profile: Option<String>,
+) -> CmdResult<SessionRecord> {
+    state.engine.fork_session_at(&id, &turns, tree.as_deref(), profile.as_deref()).await.map_err(err)
 }
 
 #[tauri::command]
@@ -228,13 +283,37 @@ pub(crate) async fn restore_session(state: State<'_, AppState>, id: String) -> C
 }
 
 #[tauri::command]
-pub(crate) async fn empty_trash(state: State<'_, AppState>, remove_worktree: bool) -> CmdResult<Vec<String>> {
+pub(crate) async fn empty_trash(state: State<'_, AppState>, remove_worktree: bool) -> CmdResult<plyfold_core::EmptiedTrash> {
     state.engine.empty_trash(remove_worktree).await.map_err(err)
 }
 
 #[tauri::command]
-pub(crate) async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree: bool) -> CmdResult<()> {
+pub(crate) async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree: bool) -> CmdResult<Option<plyfold_worktree::KeptBranch>> {
     state.engine.delete_session(&id, remove_worktree).await.map_err(err)
+}
+
+/// The commits each session's branch holds that deleting its worktree and branch would keep the branch for
+#[tauri::command]
+pub(crate) async fn unmerged_commits(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<plyfold_core::UnmergedBranch>> {
+    blocking(&state, move |engine| engine.unmerged_commits(&ids)).await
+}
+
+/// Entries walked before a worktree's size is given up as too costly to count
+const SIZE_WALK_LIMIT: usize = 20_000;
+
+/// The bytes each session's worktree takes, or None where counting would walk too many files (or the folder is gone)
+#[tauri::command]
+pub(crate) async fn worktree_sizes(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<(String, Option<u64>)>> {
+    blocking(&state, move |engine| {
+        let mut out = Vec::new();
+        for id in ids {
+            let rec = engine.store().get_session(&id)?;
+            let size = rec.worktree_path.as_deref().and_then(|p| plyfold_worktree::disk_size(std::path::Path::new(p), SIZE_WALK_LIMIT));
+            out.push((id, size));
+        }
+        Ok(out)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -334,4 +413,11 @@ pub(crate) fn rename_session(state: State<'_, AppState>, id: String, title: Stri
 #[tauri::command]
 pub(crate) fn notify(app: tauri::AppHandle, notice: notifications::Notice) {
     notifications::post(&app, notice);
+}
+
+/// The number of things waiting on the person (permission requests, questions, workflow requests, errors), shown on
+/// the app's icon; 0 clears it
+#[tauri::command]
+pub(crate) fn set_attention_badge(app: tauri::AppHandle, count: u32) {
+    notifications::set_badge(&app, count);
 }

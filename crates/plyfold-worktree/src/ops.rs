@@ -10,8 +10,13 @@ pub struct WtStatus {
     pub dirty: bool,
     /// Number of commits made on top of the base commit
     pub commits: u32,
-    /// Merge target (the branch currently checked out in the original repository). None for a detached HEAD
+    /// Merge target: the local name of the branch the session started from ("main" for "origin/main"). For sessions
+    /// from before that was kept, the branch checked out in the original repository (None for a detached HEAD)
     pub target: Option<String>,
+    /// The branch checked out in the original repository (None for a detached HEAD). A merge only runs when it is the
+    /// target
+    #[serde(default)]
+    pub checked_out: Option<String>,
     /// All commits made are already in the merge target
     pub merged: bool,
     pub on_session_branch: bool,
@@ -21,24 +26,45 @@ fn fail(msg: impl Into<String>) -> WorktreeError {
     WorktreeError::Op(msg.into())
 }
 
-/// The merge target: the branch checked out in the original repository. None for a detached HEAD
-pub fn target(wt: &Worktree) -> Option<String> {
+/// The branch checked out in the original repository. None for a detached HEAD
+pub fn checked_out(wt: &Worktree) -> Option<String> {
     git(&wt.repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// The merge target: the local name of the session's start branch, or (for sessions from before it was kept) the
+/// branch checked out in the original repository. None for a detached HEAD there
+pub fn target(wt: &Worktree) -> Option<String> {
+    match wt.base_branch.as_deref() {
+        Some(base) => Some(crate::start::merge_target(&wt.repo, base)),
+        None => checked_out(wt),
+    }
+}
+
+fn is_ancestor(dir: &std::path::Path, commit: &str, of: &str) -> bool {
+    crate::git_command().args(["merge-base", "--is-ancestor", commit, of]).current_dir(dir).status().is_ok_and(|s| s.success())
 }
 
 pub fn status(wt: &Worktree) -> Result<WtStatus, WorktreeError> {
     crate::verify(wt)?;
     let dirty = !git(&wt.path, &["status", "--porcelain"])?.trim().is_empty();
-    let target = target(wt);
+    let checked_out = checked_out(wt);
+    let target = match wt.base_branch.as_deref() {
+        Some(base) => Some(crate::start::merge_target(&wt.repo, base)),
+        None => checked_out.clone(),
+    };
     let on_branch = crate::on_session_branch(wt);
-    let base = if on_branch { wt.base.as_str() } else { target.as_deref().unwrap_or(&wt.base) };
+    let other = wt.base_branch.as_deref().or(target.as_deref());
+    let base = if on_branch { wt.base.as_str() } else { other.unwrap_or(&wt.base) };
     let commits = git(&wt.path, &["rev-list", "--count", &format!("{base}..HEAD")])?.trim().parse().unwrap_or(0);
+    // In the local target, or (once a pull request was merged and fetched) in the remote branch it started from
+    let local_target = target.as_ref().filter(|t| git(&wt.path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{t}")]).is_ok());
     let merged = on_branch
         && commits > 0
-        && target
-            .as_ref()
-            .is_some_and(|t| crate::git_command().args(["merge-base", "--is-ancestor", "HEAD", t]).current_dir(&wt.path).status().is_ok_and(|s| s.success()));
-    Ok(WtStatus { dirty, commits, target, merged, on_session_branch: on_branch })
+        && local_target
+            .into_iter()
+            .chain(wt.base_branch.as_ref())
+            .any(|t| git(&wt.path, &["rev-parse", "--verify", "--quiet", t]).is_ok() && is_ancestor(&wt.path, "HEAD", t));
+    Ok(WtStatus { dirty, commits, target, checked_out, merged, on_session_branch: on_branch })
 }
 
 /// Commits all changes in the working tree. Returns the short hash
@@ -158,8 +184,9 @@ fn session_branch_error() -> WorktreeError {
     ))
 }
 
-/// Merges the session branch into the branch currently checked out in the original repository. Returns the target's name.
-/// On a conflict, aborts the merge and restores the original repository to its previous state
+/// Merges the session branch into its target (see [`target`]) in the original repository, which must have that branch
+/// checked out. Returns the target's name. On a conflict, aborts the merge and restores the original repository to its
+/// previous state
 pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
     let st = status(wt)?;
     if !st.on_session_branch {
@@ -201,6 +228,21 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
             "В оригинальном репозитории не установлена версия HEAD, поэтому нет цели для слияния."
         ))
     })?;
+    // A session that started from a branch merges into that branch only: with another branch checked out in the
+    // original folder, the merge would land somewhere unexpected
+    if wt.base_branch.is_some() && st.checked_out.as_deref() != Some(target.as_str()) {
+        let current = st.checked_out.clone().unwrap_or_else(|| "HEAD".into());
+        return Err(fail(plyfold_i18n::tr!(
+            "元のフォルダでは {current} がチェックアウトされているので、マージしません。{target} にマージするには、元のフォルダで {target} をチェックアウトしてください",
+            "The original folder has {current} checked out, so nothing was merged. To merge into {target}, check out {target} in the original folder",
+            "原文件夹当前检出的是 {current}，因此未合并。要合并到 {target}，请先在原文件夹中检出 {target}",
+            "La carpeta original tiene {current} activa, así que no se fusionó nada. Para fusionar en {target}, cambia a {target} en la carpeta original",
+            "A pasta original está em {current}, então nada foi mesclado. Para mesclar em {target}, faça checkout de {target} na pasta original",
+            "Le dossier d'origine est sur {current}, rien n'a donc été fusionné. Pour fusionner dans {target}, basculez sur {target} dans le dossier d'origine",
+            "원래 폴더에서 {current}이(가) 체크아웃되어 있어 병합하지 않았습니다. {target}에 병합하려면 원래 폴더에서 {target}을(를) 체크아웃하세요",
+            "В исходной папке выбрана ветка {current}, поэтому слияние не выполнено. Чтобы влить изменения в {target}, переключитесь на {target} в исходной папке"
+        )));
+    }
     if st.merged {
         return Err(fail(plyfold_i18n::tr!(
             "{target} にはすでにマージ済みです",
@@ -264,29 +306,45 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
             "Нет коммитов для PR"
         )));
     }
-    if !has("gh") {
-        return Err(fail(plyfold_i18n::tr!(
-            "gh（GitHub CLI）が見つかりません。brew install gh で入れて、gh auth login してください",
-            "gh (GitHub CLI) not found. Install it with brew install gh, then run gh auth login",
-            "找不到 gh（GitHub CLI）。请用 brew install gh 安装，然后运行 gh auth login",
-            "No se encontró gh (GitHub CLI). Instálalo con brew install gh y luego ejecuta gh auth login",
-            "gh (GitHub CLI) não encontrado. Instale com brew install gh e depois execute gh auth login",
-            "gh (GitHub CLI) introuvable. Installez-le avec brew install gh, puis exécutez gh auth login",
-            "GitHub CLI가 찾을 수 없습니다. brew install gh 명령으로 설치한 후, gh auth login을 실행하세요.",
-            "gh (GitHub CLI) не найден. Установите его с помощью команды brew install gh, затем выполните команду gh auth login."
-        )));
-    }
-    if git(&wt.repo, &["remote", "get-url", "origin"]).is_err() {
-        return Err(fail(plyfold_i18n::tr!(
-            "このリポジトリには origin がありません",
-            "This repository has no origin remote",
-            "此仓库没有 origin",
-            "Este repositorio no tiene un remoto origin",
-            "Este repositório não tem o remoto origin",
-            "Ce dépôt n'a pas de dépôt distant origin",
-            "이 리포지엄에는 원래의 원격 저장소가 없습니다",
-            "В этом репозитории нет исходного кода"
-        )));
+    // Before pushing: a push that cannot become a PR only leaves a remote branch behind
+    match crate::remote::gh_status(&wt.repo) {
+        crate::remote::GhStatus::Ready => {}
+        crate::remote::GhStatus::Missing => {
+            return Err(fail(plyfold_i18n::tr!(
+                "gh（GitHub CLI）が見つかりません。brew install gh で入れて、gh auth login してください",
+                "gh (GitHub CLI) not found. Install it with brew install gh, then run gh auth login",
+                "找不到 gh（GitHub CLI）。请用 brew install gh 安装，然后运行 gh auth login",
+                "No se encontró gh (GitHub CLI). Instálalo con brew install gh y luego ejecuta gh auth login",
+                "gh (GitHub CLI) não encontrado. Instale com brew install gh e depois execute gh auth login",
+                "gh (GitHub CLI) introuvable. Installez-le avec brew install gh, puis exécutez gh auth login",
+                "GitHub CLI가 찾을 수 없습니다. brew install gh 명령으로 설치한 후, gh auth login을 실행하세요.",
+                "gh (GitHub CLI) не найден. Установите его с помощью команды brew install gh, затем выполните команду gh auth login."
+            )));
+        }
+        crate::remote::GhStatus::NoRemote => {
+            return Err(fail(plyfold_i18n::tr!(
+                "このリポジトリには origin がありません",
+                "This repository has no origin remote",
+                "此仓库没有 origin",
+                "Este repositorio no tiene un remoto origin",
+                "Este repositório não tem o remoto origin",
+                "Ce dépôt n'a pas de dépôt distant origin",
+                "이 리포지엄에는 원래의 원격 저장소가 없습니다",
+                "В этом репозитории нет исходного кода"
+            )));
+        }
+        crate::remote::GhStatus::SignedOut { host } => {
+            return Err(fail(plyfold_i18n::tr!(
+                "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、もう一度試してください",
+                "gh is not signed in to {host}. Run gh auth login --hostname {host} in a terminal, then try again",
+                "gh 未登录 {host}。请在终端运行 gh auth login --hostname {host}，然后重试",
+                "gh no ha iniciado sesión en {host}. Ejecuta gh auth login --hostname {host} en una terminal y vuelve a intentarlo",
+                "O gh não está conectado a {host}. Execute gh auth login --hostname {host} em um terminal e tente novamente",
+                "gh n'est pas connecté à {host}. Exécutez gh auth login --hostname {host} dans un terminal, puis réessayez",
+                "gh가 {host}에 로그인되어 있지 않습니다. 터미널에서 gh auth login --hostname {host}를 실행한 뒤 다시 시도하세요",
+                "gh не выполнил вход в {host}. Выполните gh auth login --hostname {host} в терминале и повторите попытку"
+            )));
+        }
     }
     git(&wt.path, &["push", "-q", "-u", "origin", &wt.branch])?;
     let default_body = plyfold_i18n::tr!(
@@ -483,7 +541,10 @@ mod tests {
     #[test]
     fn commit_then_merge() {
         let (repo, wt) = setup("merge");
-        assert_eq!(status(&wt).unwrap(), WtStatus { dirty: false, commits: 0, target: Some("main".into()), merged: false, on_session_branch: true });
+        assert_eq!(
+            status(&wt).unwrap(),
+            WtStatus { dirty: false, commits: 0, target: Some("main".into()), checked_out: Some("main".into()), merged: false, on_session_branch: true }
+        );
         assert!(commit(&wt, "x").is_err(), "nothing to commit");
         std::fs::write(wt.path.join("a.txt"), "one\ntwo\n").unwrap();
         std::fs::write(wt.path.join("new.txt"), "n\n").unwrap();
@@ -522,5 +583,22 @@ mod tests {
         assert!(!wt.path.join("b.txt").exists());
         let st = status(&wt).unwrap();
         assert!(!st.dirty && st.commits == 0);
+    }
+
+    #[test]
+    fn a_session_merges_into_its_start_branch_only_when_that_is_checked_out() {
+        let (repo, wt) = setup("base-merge");
+        let wt = Worktree { base_branch: Some("main".into()), ..wt };
+        std::fs::write(wt.path.join("a.txt"), "one\ntwo\n").unwrap();
+        commit(&wt, "two").unwrap();
+        g(&repo, &["checkout", "-q", "-b", "elsewhere"]);
+        let st = status(&wt).unwrap();
+        assert_eq!((st.target.as_deref(), st.checked_out.as_deref()), (Some("main"), Some("elsewhere")));
+        let refused = merge(&wt).unwrap_err().to_string();
+        assert!(refused.contains("elsewhere") && refused.contains("main"), "{refused}");
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "one\n");
+        g(&repo, &["checkout", "-q", "main"]);
+        assert_eq!(merge(&wt).unwrap(), "main");
+        assert!(status(&wt).unwrap().merged);
     }
 }

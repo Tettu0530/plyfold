@@ -1,45 +1,46 @@
-import {
-  ArrowLeft,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Code,
-  Copy,
-  Eye,
-  FileText,
-  ImageIcon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelTopOpen,
-  Pencil,
-} from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Code, Copy, Eye, PanelLeftClose, PanelLeftOpen, PanelTopOpen } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
-import { isImagePath } from "@/lib/paths";
-import type { TextFile } from "@/lib/types";
+import { diffAnchor, type DiffSide } from "@/lib/diffAnnotations";
+import { findInLines, firstMatchFrom, MAX_MATCHES, segmentLine, type Mark } from "@/lib/fileFind";
+import { langForPath, LineTokens } from "@/lib/highlight";
+import { actionFor } from "@/lib/keymap";
+import { excerptOf } from "@/lib/lineQuote";
+import { normalizeMath } from "@/lib/math";
+import { BYTE_KINDS, fileKindOf, findableKind } from "@/lib/fileKind";
+import { parsePatch } from "@/lib/patch";
+import type { GitFileState, MarkdownMode, TextFile } from "@/lib/types";
 import { fileNameOf, parentDirOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { useVisible } from "@/lib/visibility";
 import { useVirtualRange } from "@/lib/virtual";
-import { touchedFiles, type TouchedFile } from "@/state/paneData";
+import { MIN_QUERY, spansIn } from "@/state/find";
+import { currentBindings } from "@/state/keys";
 import { filePathOf, filesSessionOf, useStore } from "@/state/store";
-import { isImagePreviewOpen, useFileImage } from "../ImagePreview";
+import { joinPath } from "@/state/recentFiles";
+import { useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
-import { FileTree } from "./FileTree";
+import { FileExplorer } from "./FileExplorer";
+import { BytesView, OpenElsewhere, TableView } from "./FileViewers";
+import { FindBar, LineActions, RemarkTray, type PickedLines } from "./FileAsk";
+import { Unified } from "../PatchLines";
+import { Segmented } from "../Segmented";
 import { Markdown } from "./Markdown";
+import { DocBars, RichEditor } from "./MarkdownFile";
+import { SourceEditor } from "./SourceEditor";
+import { EDIT_MAX_BYTES, useEditableDoc } from "./useEditableDoc";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
 
-const MARKDOWN = /\.(md|markdown)$/i;
 /** Lines shown at most; a longer file says so (rendering more makes scrolling heavy) */
 const MAX_LINES = 5000;
 const REFRESH_DEBOUNCE_MS = 150;
 const FOCUS_DEBOUNCE_MS = 50;
 
-export const isMarkdownPath = (path: string) => MARKDOWN.test(path);
+export const isMarkdownPath = (path: string) => fileKindOf(path) === "markdown";
 
 /** Split a path (relative to `base` when inside it) into its file name and parent directory so narrow columns keep the file name readable */
 export function splitDisplayPath(path: string, base: string | null): { name: string; dir: string } {
@@ -92,19 +93,71 @@ function useFileRefreshKey(version: string | number): number {
   return key;
 }
 
+/** The file opened from the explorer, with its change when it has one, and the line to show (a content search hit) */
+interface Opened {
+  rel: string;
+  state: GitFileState | null;
+  line?: number;
+  /** Incremented on each opening, so the same line is brought into view again */
+  seq: number;
+}
+
+/** Open what quick open (⌘P) asked the session's Files view to show */
+function useFileTarget(sid: string, base: string | null, open: (rel: string, state: GitFileState | null, line?: number) => void) {
+  const target = useStore((s) => s.fileTargets[sid]);
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    if (!target || !base) return;
+    let alive = true;
+    // Its git state, so a changed file opens on its change as it does from the tree
+    void api
+      .fileStates(base)
+      .then(
+        (states) => states.find((x) => x.path === target.rel)?.state ?? null,
+        () => null,
+      )
+      .then((state) => alive && openRef.current(target.rel, state, target.line));
+    return () => {
+      alive = false;
+    };
+  }, [target, base]);
+}
+
+/** A session's change marker for the explorer: tools ran, or the session's status moved */
+function useSessionRefresh(sid: string): string {
+  return useStore((s) => {
+    const v = s.sessions[sid];
+    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}:${v.record.status}` : "";
+  });
+}
+
+function openedView(sessionId: string, base: string, opened: Opened, refreshVersion: string, onBack?: () => void) {
+  const path = `${base.replace(/[\\/]+$/, "")}/${opened.rel}`;
+  return (
+    <FileView
+      key={opened.rel}
+      sessionId={sessionId}
+      path={path}
+      base={base}
+      refreshVersion={refreshVersion}
+      onBack={onBack}
+      line={opened.line}
+      navSeq={opened.seq}
+      change={opened.state ? { root: base, rel: opened.rel, state: opened.state } : undefined}
+    />
+  );
+}
+
 /**
- * The files a session read or edited, as a pane beside it (it opens out of the touched-files button).
- * Wide: the list in a resizable column, the picked file's contents beside it. Narrow: the list, then the file in its
- * place. Markdown files toggle between rich and raw views; any file can be opened in the editor or its path copied.
+ * A session's working folder as a pane beside it: the file explorer in a resizable column, the opened file beside it.
+ * Narrow: the explorer, then the file in its place.
  */
 export function FilesPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const sid = filesSessionOf(id);
   const r = useStore((s) => s.records[sid]);
-  const toolsKey = useStore((s) => {
-    const v = s.sessions[sid];
-    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
-  });
+  const refreshVersion = useSessionRefresh(sid);
   const focused = useStore((s) => s.focusedPane === index);
   const { focusPane, closeTab } = useStore.getState();
   const pane = useRef<HTMLElement>(null);
@@ -113,13 +166,17 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   const [columnWidth, setColumnWidth] = useColumnWidth("plyfold.filesColumnWidth");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const sidebarId = useId();
-  const files = useMemo(() => {
-    void toolsKey;
-    const items = useStore.getState().sessions[sid]?.transcript.items;
-    return items ? touchedFiles(items) : [];
-  }, [sid, toolsKey]);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Opened | null>(null);
   const [reading, setReading] = useState(false);
+  const base = r ? (r.worktree_path ?? r.repo_path) : null;
+  const open = (rel: string, state: GitFileState | null, line?: number) => {
+    setOpened((prev) => ({ rel, state, line, seq: (prev?.seq ?? 0) + 1 }));
+    if (narrow) setReading(true);
+  };
+  useFileTarget(sid, base, (rel, state, line) => {
+    open(rel, state, line);
+    setSidebarOpen(true);
+  });
 
   if (!r) {
     return (
@@ -131,33 +188,19 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
       </section>
     );
   }
-  const base = r.worktree_path ?? r.repo_path;
-  const current = files.find((f) => f.path === picked) ?? files[0];
-  const pick = (f: TouchedFile) => {
-    setPicked(f.path);
-    if (narrow) setReading(true);
-  };
-  const at = current ? files.findIndex((f) => f.path === current.path) : -1;
-  // Previous or next file in the list (stops at the ends)
-  const step = (d: number) => {
-    const next = files[at + d];
-    if (next) setPicked(next.path);
-  };
-  const stepping = { index: at, count: files.length, onStep: step };
   const sidebarLabel = t(sidebarOpen ? "pane.hideFileList" : "pane.showFileList");
-
-  const list = (
-    <FileList
-      files={files}
+  const explorer = base ? (
+    <FileExplorer
       base={base}
-      sel={narrow ? null : (current?.path ?? null)}
-      onPick={pick}
-      onMove={(d) => {
-        const i = files.findIndex((f) => f.path === current?.path);
-        const next = files[Math.min(files.length - 1, Math.max(0, i + d))];
-        if (next) setPicked(next.path);
+      refreshVersion={refreshVersion}
+      selected={opened?.rel ?? null}
+      onPick={(rel, state) => {
+        open(rel, state);
+        useStore.getState().noteRecentFile(joinPath(base, rel), sid);
       }}
     />
+  ) : (
+    <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>
   );
 
   return (
@@ -167,10 +210,8 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
       onMouseDown={() => focusPane(index)}
       className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
     >
-      {focused && (!narrow || reading) && <StepKeys onStep={step} />}
       <PaneActions slot={index} id={id}>
-        {files.length > 0 && <span className="shrink-0 px-1 font-mono text-xs text-muted-foreground tabular">{files.length}</span>}
-        {!narrow && files.length > 0 && (
+        {!narrow && (
           <button
             type="button"
             aria-label={sidebarLabel}
@@ -185,13 +226,11 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
         )}
       </PaneActions>
 
-      {files.length === 0 ? (
-        <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>
-      ) : narrow ? (
-        reading && current ? (
-          <FileView path={current.path} base={base} refreshVersion={`${toolsKey}:${r.status}`} onBack={() => setReading(false)} {...stepping} />
+      {narrow ? (
+        reading && opened && base ? (
+          openedView(sid, base, opened, refreshVersion, () => setReading(false))
         ) : (
-          <div className="flex min-h-0 grow flex-col overflow-y-auto pt-2">{list}</div>
+          explorer
         )
       ) : (
         <div className="flex min-h-0 grow">
@@ -201,13 +240,13 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
             className={cn("relative shrink-0", sidebarOpen && "flex")}
             style={{ width: Math.min(columnWidth, Math.round(width * 0.6)) }}
           >
-            <aside aria-label={t("pane.files")} className="flex min-w-0 grow flex-col overflow-y-auto border-r pt-2">
-              {list}
+            <aside aria-label={t("pane.files")} className="flex min-w-0 grow flex-col border-r">
+              {explorer}
             </aside>
             <ColumnResizer width={columnWidth} onChange={setColumnWidth} />
           </div>
           <div className="flex min-w-0 grow flex-col">
-            {current ? <FileView path={current.path} base={base} refreshVersion={`${toolsKey}:${r.status}`} {...stepping} /> : null}
+            {opened && base ? openedView(sid, base, opened, refreshVersion) : <p className="p-4 text-xs text-muted-foreground">{t("pane.filesPick")}</p>}
           </div>
         </div>
       )}
@@ -215,60 +254,34 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   );
 }
 
-/** Compact touched-files browser embedded inside a session's right subpanel (list ⇔ file viewer). */
+/** The file explorer inside a session's side panel (explorer ⇔ file viewer) */
 export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
   const t = useT();
   const r = useStore((s) => s.records[sessionId]);
-  const toolsKey = useStore((s) => {
-    const v = s.sessions[sessionId];
-    return v ? `${v.historyLoaded ? 1 : 0}:${v.transcript.toolsVersion}` : "";
-  });
-  const files = useMemo(() => {
-    void toolsKey;
-    const items = useStore.getState().sessions[sessionId]?.transcript.items;
-    return items ? touchedFiles(items) : [];
-  }, [sessionId, toolsKey]);
-  const [picked, setPicked] = useState<string | null>(null);
+  const refreshVersion = useSessionRefresh(sessionId);
+  const [opened, setOpened] = useState<Opened | null>(null);
   const [reading, setReading] = useState(false);
+  const base = r ? (r.worktree_path ?? r.repo_path) : null;
+  const open = (rel: string, state: GitFileState | null, line?: number) => {
+    setOpened((prev) => ({ rel, state, line, seq: (prev?.seq ?? 0) + 1 }));
+    setReading(true);
+  };
+  useFileTarget(sessionId, base, open);
 
   if (!r) return null;
-  if (files.length === 0) {
-    return <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>;
+  if (!base) return <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>;
+  if (reading && opened) {
+    return <div className="flex min-h-0 grow flex-col">{openedView(sessionId, base, opened, refreshVersion, () => setReading(false))}</div>;
   }
-  const base = r.worktree_path ?? r.repo_path;
-  const current = files.find((f) => f.path === picked) ?? files[0];
-  const at = current ? files.findIndex((f) => f.path === current.path) : -1;
-  const step = (d: number) => {
-    const next = files[at + d];
-    if (next) setPicked(next.path);
-  };
-
-  if (reading && current) {
-    return (
-      <div className="flex min-h-0 grow flex-col">
-        <FileView
-          path={current.path}
-          base={base}
-          refreshVersion={`${toolsKey}:${r.status}`}
-          onBack={() => setReading(false)}
-          index={at}
-          count={files.length}
-          onStep={step}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <FileTree
-      files={files}
-      base={base}
-      onPick={(f) => {
-        setPicked(f.path);
-        setReading(true);
-      }}
-    />
-  );
+  <FileExplorer
+    base={base}
+    refreshVersion={refreshVersion}
+    selected={opened?.rel ?? null}
+    onPick={(rel, state) => {
+      open(rel, state);
+      useStore.getState().noteRecentFile(joinPath(base, rel), sessionId);
+    }}
+  />;
 }
 
 /** A single local file opened from a `file://` link, sharing the same viewer as the touched-files pane */
@@ -299,88 +312,20 @@ export function FilePane({ index, id }: { index: number; id: string }) {
   );
 }
 
-export function FileList({
-  files,
-  base,
-  sel,
-  onPick,
-  onMove,
-}: {
-  files: TouchedFile[];
-  base: string | null;
-  sel: string | null;
-  onPick: (f: TouchedFile) => void;
-  onMove: (d: number) => void;
-}) {
-  const t = useT();
-  return (
-    <div
-      role="listbox"
-      aria-label={t("pane.files")}
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if (sel !== null && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-          e.preventDefault();
-          onMove(e.key === "ArrowDown" ? 1 : -1);
-        }
-      }}
-      className="flex flex-col gap-0.5 px-2 pb-2 outline-none"
-    >
-      {files.map((f) => {
-        const { name, dir } = splitDisplayPath(f.path, base);
-        return (
-          <button
-            key={f.path}
-            type="button"
-            role="option"
-            aria-selected={f.path === sel}
-            title={f.path}
-            onClick={() => onPick(f)}
-            className={cn("flex h-7 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent", f.path === sel && "bg-muted")}
-          >
-            {f.edited ? (
-              <Pencil className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileEdited")} />
-            ) : isImagePath(f.path) ? (
-              <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
-            ) : (
-              <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("pane.fileRead")} />
-            )}
-            <span className="flex min-w-0 grow items-baseline gap-1.5 font-mono text-xs">
-              <span className="max-w-full shrink-0 truncate">{name}</span>
-              {dir && <span className="min-w-0 truncate text-muted-foreground">{dir}</span>}
-            </span>
-            {f.count > 1 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{f.count}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
+/** The find bar's state in a file view: shown, and how many times it was asked for (to focus it again) */
+interface FindRequest {
+  open: boolean;
+  seq: number;
 }
 
-/** ← and → step through the files while this pane is focused, unless typing or the image preview has them */
-function StepKeys({ onStep }: { onStep: (d: number) => void }) {
-  const latest = useRef(onStep);
-  latest.current = onStep;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      const el = e.target instanceof Element ? e.target : null;
-      if (el?.closest("input, textarea, [contenteditable=true]") || isImagePreviewOpen()) return;
-      // Text selected in the file: the arrows are left alone
-      if (window.getSelection()?.toString()) return;
-      e.preventDefault();
-      latest.current(e.key === "ArrowLeft" ? -1 : 1);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  return null;
-}
-
-/** One file: its path and actions, then an image, rendered Markdown (with rich/raw toggle), or text with line numbers. */
+/**
+ * One file: its path and actions, then an image, rendered Markdown (with rich/raw toggle), or text with line numbers.
+ * In a session's view, lines can be picked by their numbers to ask the session's agent about them.
+ */
 export function FileView({
   path,
   base,
+  sessionId,
   onBack,
   index = 0,
   count = 1,
@@ -390,9 +335,12 @@ export function FileView({
   navSeq = 0,
   refreshVersion = 0,
   initialFile,
+  change,
 }: {
   path: string;
   base: string | null;
+  /** The session the file belongs to. Without one, lines cannot be picked to ask about */
+  sessionId?: string;
   onBack?: () => void;
   index?: number;
   count?: number;
@@ -404,24 +352,101 @@ export function FileView({
   refreshVersion?: string | number;
   /** Optional preloaded file content (used by tests) */
   initialFile?: TextFile;
+  /** The file differs from the last commit: its change can be shown in place of its contents */
+  change?: { root: string; rel: string; state: GitFileState };
 }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const image = isImagePath(path);
-  const markdown = !image && isMarkdownPath(path);
+  const kind = fileKindOf(path);
+  const markdown = kind === "markdown";
+  // Markdown and tables can also be shown as their source text
+  const hasSource = markdown || kind === "table";
   const refreshKey = useFileRefreshKey(refreshVersion);
   // Markdown opens in rich view by default unless jumping to a specific `#L...` line anchor
   const [raw, setRaw] = useState(() => line != null);
+  // A changed file opens on its change; a deleted one has nothing else to show
+  const [showChange, setShowChange] = useState(change !== undefined);
+  const changeOnly = change?.state === "deleted";
+  const [picked, setPicked] = useState<PickedLines | null>(null);
+  // The remark just queued, so the list opens on it
+  const [queued, setQueued] = useState<string | null>(null);
+  const [find, setFind] = useState<FindRequest>({ open: false, seq: 0 });
+  // In a session's view a Markdown file can be edited: rendered, in the rich editor, or as its source text
+  const editable = markdown && !!sessionId && !!base && inTauri && initialFile === undefined;
+  const preferredMode = useStore((s): MarkdownMode => {
+    const m = s.settings.markdown_mode;
+    return m === "edit" || m === "source" ? m : "preview";
+  });
+  const [mode, setMode] = useState<MarkdownMode>(() => (line != null ? "source" : preferredMode));
+  const doc = useEditableDoc(path, sessionId ?? "", base ?? "", editable);
+  const tooLarge = (doc.file?.size ?? 0) > EDIT_MAX_BYTES;
+  const richOk = doc.file === null || (doc.editable && !tooLarge);
+  // Too large (or not text in full) for the rich editor: its source instead
+  const mdMode: MarkdownMode = mode === "edit" && !richOk ? "source" : mode;
+  // The preview shows the editor's text, saved or not
+  const heldFile = useMemo(() => doc.file && { ...doc.file, text: doc.file.text === null ? null : doc.text }, [doc.file, doc.text]);
   useEffect(() => {
     setCopied(false);
     setError(null);
     setRaw(line != null);
+    if (line != null) setMode("source");
   }, [path, line, navSeq]);
   const act = (p: Promise<unknown>) => void p.catch((e) => setError(String(e)));
   const { name, dir } = splitDisplayPath(path, base);
+  const rel = change?.rel ?? relative(path, base);
+  const lang = useMemo(() => langForPath(path), [path]);
+  const changeShown = !!change && (showChange || changeOnly);
+  const pick = sessionId ? setPicked : undefined;
+  const closeFind = useCallback(() => setFind((f) => ({ open: false, seq: f.seq })), []);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Bumped when ⌘⇧M switched the mode: the new editor takes the focus once it is there
+  const [focusSeq, setFocusSeq] = useState(0);
+  const switchMode = (v: MarkdownMode) => {
+    // The editor being left gives up its text first
+    doc.flush();
+    doc.saveNow();
+    setMode(v);
+    setPicked(null);
+  };
+  useEffect(() => {
+    if (focusSeq === 0) return;
+    let frame = 0;
+    let tries = 0;
+    const seek = () => {
+      const el = rootRef.current?.querySelector<HTMLElement>(mdMode === "edit" ? ".ProseMirror" : "textarea");
+      if (el) el.focus({ preventScroll: true });
+      // The rich editor loads on demand: wait for it a little
+      else if (tries++ < 60) frame = requestAnimationFrame(seek);
+    };
+    seek();
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per switch, for the mode it switched to
+  }, [focusSeq]);
   return (
-    <div className="flex min-h-0 min-w-0 grow flex-col">
+    <div
+      ref={rootRef}
+      className="flex min-h-0 min-w-0 grow flex-col"
+      onKeyDown={(e) => {
+        // ⌘⇧M switches a Markdown file between the rich editor and its source
+        if (editable && !changeShown && actionFor(e.nativeEvent, currentBindings()) === "markdownSource") {
+          e.preventDefault();
+          e.stopPropagation();
+          const next: MarkdownMode = mdMode === "edit" || !richOk ? "source" : "edit";
+          if (next !== mdMode) {
+            switchMode(next);
+            setFocusSeq((n) => n + 1);
+          }
+          return;
+        }
+        // ⌘F with the file focused finds in the file rather than in the session's conversation
+        const findable = (findableKind(kind) || (kind === "table" && raw)) && !(editable && mdMode !== "preview");
+        if (changeShown || !findable || actionFor(e.nativeEvent, currentBindings()) !== "find") return;
+        e.preventDefault();
+        e.stopPropagation();
+        setFind((f) => ({ open: true, seq: f.seq + 1 }));
+      }}
+    >
       <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
         {onBack && (
           <button
@@ -454,10 +479,45 @@ export function FileView({
             </Action>
           </span>
         )}
-        {markdown && (
-          <Action label={t(raw ? "pane.showRich" : "pane.showRaw")} pressed={raw} onClick={() => setRaw((v) => !v)}>
-            {raw ? <Eye className="size-3.5" aria-hidden /> : <Code className="size-3.5" aria-hidden />}
-          </Action>
+        {change && !changeOnly && (
+          <Segmented<"file" | "change">
+            label={t("pane.fileViewMode")}
+            value={showChange ? "change" : "file"}
+            options={[
+              { value: "change", label: t("pane.fileChange") },
+              { value: "file", label: t("pane.fileContents") },
+            ]}
+            onChange={(v) => {
+              setShowChange(v === "change");
+              setPicked(null);
+            }}
+          />
+        )}
+        {editable && !changeShown ? (
+          <Segmented<MarkdownMode>
+            label={t("pane.mdMode")}
+            value={mdMode}
+            options={[
+              { value: "preview", label: t("pane.mdPreview") },
+              { value: "edit", label: t("pane.mdEdit"), disabled: !richOk, title: tooLarge ? t("pane.mdTooLarge") : undefined },
+              { value: "source", label: t("pane.mdSource") },
+            ]}
+            onChange={switchMode}
+          />
+        ) : (
+          hasSource &&
+          !changeShown && (
+            <Action
+              label={t(raw ? (kind === "table" ? "pane.showTable" : "pane.showRich") : "pane.showRaw")}
+              pressed={raw}
+              onClick={() => {
+                setRaw((v) => !v);
+                setPicked(null);
+              }}
+            >
+              {raw ? <Eye className="size-3.5" aria-hidden /> : <Code className="size-3.5" aria-hidden />}
+            </Action>
+          )
         )}
         {inTauri && (
           <Action label={t("pane.openFile")} onClick={() => act(api.openFileInEditor(path))}>
@@ -479,12 +539,65 @@ export function FileView({
         </Action>
       </div>
       {error && <p className="px-4 pt-3 text-xs whitespace-pre-wrap text-error">{error}</p>}
-      {image ? (
+      {change && changeShown ? (
+        <ChangeView root={change.root} rel={change.rel} lang={lang} refreshKey={refreshKey} picked={picked} onPick={pick} />
+      ) : kind === "image" ? (
         <ImageView path={path} refreshKey={refreshKey} />
+      ) : BYTE_KINDS.has(kind) ? (
+        <BytesView key={`${path}:${navSeq}`} path={path} kind={kind} refreshKey={refreshKey} />
+      ) : kind === "office" || kind === "binary" ? (
+        <OpenElsewhere path={path} />
+      ) : editable ? (
+        <>
+          <DocBars doc={doc} />
+          {doc.error ? (
+            <p className="px-4 py-3 text-xs whitespace-pre-wrap text-error">{t("pane.fileUnreadable", { error: doc.error })}</p>
+          ) : mdMode === "edit" ? (
+            <RichEditor doc={doc} dir={parentDirOf(path) ?? null} />
+          ) : mdMode === "source" && doc.text !== null && doc.file?.text != null ? (
+            <>
+              {doc.file.truncated && <p className="px-4 pt-2 pb-1 text-xs text-muted-foreground">{t("pane.fileTruncated")}</p>}
+              <SourceEditor
+                text={doc.text}
+                seq={doc.seq}
+                readOnly={doc.readOnly}
+                label={t("pane.mdSource")}
+                rel={rel}
+                lang={lang}
+                line={line}
+                endLine={endLine}
+                picked={picked}
+                onPick={pick}
+                onEdit={doc.edit}
+                onBlur={doc.saveNow}
+              />
+            </>
+          ) : (
+            <TextView
+              key={path}
+              path={path}
+              rel={rel}
+              lang={lang}
+              isMarkdown
+              raw={false}
+              navSeq={navSeq}
+              refreshKey={refreshKey}
+              file={heldFile}
+              picked={picked}
+              onPick={pick}
+              find={find}
+              onCloseFind={closeFind}
+            />
+          )}
+        </>
+      ) : kind === "table" && !raw ? (
+        <TableView path={path} refreshKey={refreshKey} initialFile={initialFile} />
       ) : (
         <TextView
           key={path}
           path={path}
+          rel={rel}
+          lang={lang}
           isMarkdown={markdown}
           raw={raw}
           line={line}
@@ -492,8 +605,23 @@ export function FileView({
           navSeq={navSeq}
           refreshKey={refreshKey}
           initialFile={initialFile}
+          picked={picked}
+          onPick={pick}
+          find={find}
+          onCloseFind={closeFind}
         />
       )}
+      {sessionId && picked && (
+        <LineActions
+          sessionId={sessionId}
+          picked={picked}
+          onDone={(id) => {
+            setPicked(null);
+            if (id) setQueued(id);
+          }}
+        />
+      )}
+      {sessionId && <RemarkTray sessionId={sessionId} focus={queued} />}
     </div>
   );
 }
@@ -526,6 +654,77 @@ function Action({
   );
 }
 
+/** One file's change against the last commit. In a session's view, line numbers on either side can be picked */
+function ChangeView({
+  root,
+  rel,
+  lang,
+  refreshKey,
+  picked,
+  onPick,
+}: {
+  root: string;
+  rel: string;
+  lang: string | null;
+  refreshKey: number;
+  picked: PickedLines | null;
+  onPick?: (p: PickedLines | null) => void;
+}) {
+  const t = useT();
+  const [patch, setPatch] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  // Where a range started: Shift+click on the same side extends from here
+  const origin = useRef<{ side: DiffSide; number: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void api.filePatch(root, rel).then(
+      (p) => {
+        if (!alive) return;
+        setPatch(p);
+        setError(null);
+      },
+      (e) => alive && setError(String(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [root, rel, refreshKey]);
+  const lines = useMemo(() => (patch ? (parsePatch(patch)[0]?.lines ?? []) : []), [patch]);
+  if (error) return <p className="px-4 pt-3 text-xs whitespace-pre-wrap text-error">{error}</p>;
+  if (patch === null) return null;
+  if (lines.length === 0) return <p className="p-4 text-xs text-muted-foreground">{t("pane.fileNoChange")}</p>;
+  const renderNumber = onPick
+    ? (side: DiffSide, number: number) => {
+        const selected = picked?.side === side && number >= picked.start && number <= picked.end;
+        return (
+          <button
+            type="button"
+            aria-label={t(side === "old" ? "diff.commentSelectOldLine" : "diff.commentSelectNewLine", { number })}
+            aria-pressed={selected}
+            onClick={(e) => {
+              const from = e.shiftKey && origin.current?.side === side ? origin.current.number : number;
+              if (from === number) origin.current = { side, number };
+              const a = diffAnchor(lines, "", rel, side, number, from);
+              onPick({ path: rel, start: a.start, end: a.end, side, excerpt: a.excerpt, lang });
+            }}
+            className={cn(
+              "w-10 shrink-0 pr-2 text-right select-none hover:bg-accent hover:text-foreground focus-visible:bg-accent",
+              selected ? "bg-primary text-primary-foreground" : "text-muted-foreground/70",
+            )}
+          >
+            {number}
+          </button>
+        );
+      }
+    : undefined;
+  return (
+    <div ref={setScrollEl} className="min-h-0 grow overflow-auto py-2 font-mono text-xs leading-5">
+      <Unified lines={lines} scrollEl={scrollEl} renderNumber={renderNumber} />
+    </div>
+  );
+}
+
 function ImageView({ path, refreshKey }: { path: string; refreshKey: number }) {
   const t = useT();
   const src = useFileImage(path, refreshKey);
@@ -543,9 +742,21 @@ function ImageView({ path, refreshKey }: { path: string; refreshKey: number }) {
 const FILE_ROW_HEIGHT = 20;
 const FILE_VIRTUAL_THRESHOLD = 80;
 const FILE_BANNER_HEIGHT = 24;
+const NO_MARKS: Mark[] = [];
+
+/** Syntax tokens for the lines in view, made as they scroll into view. Null when the file has no grammar */
+function useLineTokens(lang: string | null, lines: readonly string[], start: number, end: number, enabled: boolean): LineTokens | null {
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const tokens = useMemo(() => (enabled && lang && lines.length > 0 ? new LineTokens(lang, lines, redraw) : null), [enabled, lang, lines]);
+  useEffect(() => () => tokens?.dispose(), [tokens]);
+  useEffect(() => tokens?.want(start, end), [tokens, start, end]);
+  return tokens;
+}
 
 function TextView({
   path,
+  rel,
+  lang,
   isMarkdown,
   raw,
   line,
@@ -553,8 +764,15 @@ function TextView({
   navSeq,
   refreshKey,
   initialFile,
+  file: held,
+  picked,
+  onPick,
+  find,
+  onCloseFind,
 }: {
   path: string;
+  rel: string;
+  lang: string | null;
   isMarkdown: boolean;
   raw: boolean;
   line?: number;
@@ -562,16 +780,31 @@ function TextView({
   navSeq: number;
   refreshKey: number;
   initialFile?: TextFile;
+  /** The file as its owner holds it (an editor's unsaved text): not read here. Null while the owner reads it */
+  file?: TextFile | null;
+  picked: PickedLines | null;
+  /** Set when lines can be picked (the file belongs to a session) */
+  onPick?: (p: PickedLines | null) => void;
+  find: FindRequest;
+  onCloseFind: () => void;
 }) {
   const t = useT();
-  const [file, setFile] = useState<TextFile | null>(initialFile ?? null);
+  const [read, setFile] = useState<TextFile | null>(initialFile ?? null);
+  const file = held !== undefined ? held : read;
   const [error, setError] = useState<string | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(-1);
+  // Bumped on each step through matches, so the same match can be brought into view again
+  const [aimSeq, setAimSeq] = useState(0);
+  // Where a drag over the line numbers started
+  const anchor = useRef<number | null>(null);
+  const dragging = useRef(false);
   // Read only what can be seen: a file behind another tab is read when its tab is shown
   const seen = useVisible();
 
   useEffect(() => {
-    if (initialFile !== undefined || !inTauri || !seen) return;
+    if (initialFile !== undefined || held !== undefined || !inTauri || !seen) return;
     let alive = true;
     api.readTextFile(path).then(
       (next) => {
@@ -584,7 +817,13 @@ function TextView({
     return () => {
       alive = false;
     };
-  }, [path, initialFile, refreshKey, navSeq, seen]);
+  }, [path, initialFile, held, refreshKey, navSeq, seen]);
+
+  useEffect(() => {
+    const stop = () => (dragging.current = false);
+    window.addEventListener("mouseup", stop);
+    return () => window.removeEventListener("mouseup", stop);
+  }, []);
 
   const lines = useMemo(() => (file?.text != null ? file.text.replace(/\r?\n$/, "").split(/\r?\n/) : []), [file]);
   const shown = useMemo(() => (lines.length > MAX_LINES ? lines.slice(0, MAX_LINES) : lines), [lines]);
@@ -593,6 +832,7 @@ function TextView({
   const hasText = file?.text != null;
   const showRich = isMarkdown && !raw;
   const hasBanner = file != null && (file.truncated || lines.length > MAX_LINES);
+  const finding = find.open && query !== "";
 
   const { start, end, topSpacer, bottomSpacer } = useVirtualRange({
     scrollEl,
@@ -603,6 +843,60 @@ function TextView({
     scrollMargin: hasBanner ? FILE_BANNER_HEIGHT : 0,
     initialIndex: line != null ? line - 1 : undefined,
   });
+  const tokens = useLineTokens(lang, shown, start, end, !showRich);
+
+  // Matches: across the text lines, or counted in the rendered Markdown (which marks them itself)
+  const matches = useMemo(() => (finding && !showRich ? findInLines(shown, query) : []), [finding, showRich, shown, query]);
+  const richCount = useMemo(() => (finding && showRich && file?.text ? spansIn(normalizeMath(file.text), query).length : 0), [finding, showRich, file, query]);
+  const count = showRich ? richCount : matches.length;
+  const current = active < count ? active : -1;
+  const marksByLine = useMemo(() => {
+    const byLine = new Map<number, Mark[]>();
+    matches.forEach((m, i) => {
+      const list = byLine.get(m.line) ?? [];
+      list.push({ start: m.start, end: m.end, current: i === current });
+      byLine.set(m.line, list);
+    });
+    return byLine;
+  }, [matches, current]);
+
+  /** The first line in view, so a new query starts from what is being read */
+  const topLine = () => (scrollEl ? Math.max(0, Math.floor((scrollEl.scrollTop - (hasBanner ? FILE_BANNER_HEIGHT : 0)) / FILE_ROW_HEIGHT)) : 0);
+  const onQuery = (q: string) => {
+    setQuery(q);
+    if (!q || showRich) {
+      setActive(q ? 0 : -1);
+    } else {
+      const found = findInLines(shown, q);
+      setActive(found.length ? firstMatchFrom(found, topLine()) : -1);
+    }
+    setAimSeq((n) => n + 1);
+  };
+  const step = (d: 1 | -1) => {
+    if (count === 0) return;
+    setActive((i) => (i < 0 || i >= count ? (d === 1 ? 0 : count - 1) : (i + d + count) % count));
+    setAimSeq((n) => n + 1);
+  };
+
+  // Bring the current match into view: scroll to its line (it may not be rendered yet), then to the mark itself
+  useEffect(() => {
+    if (!scrollEl || current < 0) return;
+    if (!showRich) {
+      const m = matches[current];
+      if (!m) return;
+      const top = (hasBanner ? FILE_BANNER_HEIGHT : 0) + m.line * FILE_ROW_HEIGHT;
+      const view = scrollEl.clientHeight || 400;
+      if (top < scrollEl.scrollTop || top + FILE_ROW_HEIGHT > scrollEl.scrollTop + view) {
+        scrollEl.scrollTop = Math.max(0, Math.round(top - view / 2 + FILE_ROW_HEIGHT / 2));
+      }
+    }
+    const frame = requestAnimationFrame(() => {
+      const el = scrollEl.querySelector<HTMLElement>(showRich ? `[data-find-hit="${current}"]` : "[data-find-current]");
+      if (typeof el?.scrollIntoView === "function") el.scrollIntoView({ block: showRich ? "center" : "nearest", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aimSeq, current, scrollEl]);
 
   useEffect(() => {
     if (showRich || line == null || !hasText || !scrollEl) return;
@@ -621,55 +915,151 @@ function TextView({
 
   if (error) return <p className="px-4 py-3 text-xs whitespace-pre-wrap text-error">{t("pane.fileUnreadable", { error })}</p>;
   if (!file) return null;
-  if (file.text === null) return <p className="px-4 py-3 text-xs text-muted-foreground">{t("pane.fileBinary")}</p>;
+  if (file.text === null) return <OpenElsewhere path={path} message={t("pane.fileBinary")} />;
   if (file.text === "") return <p className="px-4 py-3 text-xs text-muted-foreground">{t("pane.fileEmpty")}</p>;
+
+  const findBar = find.open && (
+    <FindBar
+      query={query}
+      onQuery={onQuery}
+      count={count}
+      current={current}
+      capped={showRich ? false : count >= MAX_MATCHES}
+      tooShort={showRich && query.trim().length < MIN_QUERY}
+      onStep={step}
+      onClose={() => {
+        onCloseFind();
+        setQuery("");
+        setActive(-1);
+        scrollEl?.focus({ preventScroll: true });
+      }}
+      focusSeq={find.seq}
+    />
+  );
 
   if (showRich) {
     return (
-      <div className="min-h-0 grow overflow-y-auto px-5 py-4 text-[13px] select-text">
-        {file.truncated && <p className="mb-3 text-xs text-muted-foreground">{t("pane.fileTruncated")}</p>}
-        <div className="mx-auto max-w-3xl">
-          <Markdown text={file.text} base={parentDirOf(path)} openRelativeLinks />
+      <>
+        {findBar}
+        <div ref={setScrollEl} tabIndex={0} className="min-h-0 grow overflow-y-auto px-5 py-4 text-[13px] select-text">
+          {file.truncated && <p className="mb-3 text-xs text-muted-foreground">{t("pane.fileTruncated")}</p>}
+          <div className="mx-auto max-w-3xl">
+            <Markdown
+              text={file.text}
+              base={parentDirOf(path)}
+              openRelativeLinks
+              needle={finding ? query : undefined}
+              activeOccurrence={finding ? current : null}
+            />
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
   const digits = String(shown.length).length;
   const hiEnd = endLine ?? line;
+  const selection = picked && !picked.side ? picked : null;
   const visible = start === 0 && end === shown.length ? shown : shown.slice(start, end);
+  const pickTo = (num: number, extend: boolean) => {
+    if (!onPick) return;
+    // Shift extends the current selection; with none, it starts one
+    if (!extend || anchor.current === null || !selection) anchor.current = num;
+    const from = Math.min(anchor.current, num);
+    const to = Math.max(anchor.current, num);
+    onPick({ path: rel, start: from, end: to, excerpt: excerptOf(shown, from, to), lang });
+  };
   return (
-    <div ref={setScrollEl} className="min-h-0 grow overflow-auto py-1 font-mono text-xs leading-5 select-text">
-      {hasBanner && (
-        <p className="px-4 pb-1 font-sans text-muted-foreground">
-          {lines.length > MAX_LINES ? t("pane.fileLines", { count: MAX_LINES }) : t("pane.fileTruncated")}
-        </p>
-      )}
-      <div className="w-max min-w-full">
-        {topSpacer > 0 && <div aria-hidden style={{ height: topSpacer }} />}
-        {visible.map((l, offset) => {
-          const i = start + offset;
-          const num = i + 1;
-          const highlighted = line != null && hiEnd != null && num >= line && num <= hiEnd;
-          return (
-            <div
-              key={i}
-              data-line={num}
-              data-highlighted={highlighted || undefined}
-              className={cn("flex hover:bg-white/[0.02]", highlighted && "bg-foreground/10 hover:bg-foreground/12")}
-            >
-              <span
-                className={cn("shrink-0 pr-3 pl-4 text-right tabular select-none", highlighted ? "text-foreground" : "text-muted-foreground")}
-                style={{ width: `${digits + 3}ch` }}
+    <>
+      {findBar}
+      <div ref={setScrollEl} tabIndex={0} className="min-h-0 grow overflow-auto py-1 font-mono text-xs leading-5 select-text">
+        {hasBanner && (
+          <p className="px-4 pb-1 font-sans text-muted-foreground">
+            {lines.length > MAX_LINES ? t("pane.fileLines", { count: MAX_LINES }) : t("pane.fileTruncated")}
+          </p>
+        )}
+        <div className="w-max min-w-full">
+          {topSpacer > 0 && <div aria-hidden style={{ height: topSpacer }} />}
+          {visible.map((l, offset) => {
+            const i = start + offset;
+            const num = i + 1;
+            const highlighted = line != null && hiEnd != null && num >= line && num <= hiEnd;
+            const selected = selection !== null && num >= selection.start && num <= selection.end;
+            const lineTokens = tokens?.get(i);
+            const marks = marksByLine.get(i) ?? NO_MARKS;
+            return (
+              <div
+                key={i}
+                data-line={num}
+                data-highlighted={highlighted || undefined}
+                onMouseEnter={onPick ? () => dragging.current && pickTo(num, true) : undefined}
+                className={cn("flex hover:bg-white/[0.02]", (highlighted || selected) && "bg-foreground/10 hover:bg-foreground/12")}
               >
-                {num}
-              </span>
-              <span className="pr-4 whitespace-pre">{l || " "}</span>
-            </div>
-          );
-        })}
-        {bottomSpacer > 0 && <div aria-hidden style={{ height: bottomSpacer }} />}
+                {onPick ? (
+                  <button
+                    type="button"
+                    aria-label={t("pane.selectLine", { number: num })}
+                    aria-pressed={selected}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.preventDefault();
+                      dragging.current = true;
+                      pickTo(num, e.shiftKey);
+                    }}
+                    onClick={(e) => {
+                      // A mouse press was handled on mouse down; this is Enter or Space
+                      if (e.detail === 0) pickTo(num, e.shiftKey);
+                    }}
+                    className={cn(
+                      "shrink-0 cursor-pointer pr-3 pl-4 text-right tabular select-none hover:text-foreground focus-visible:bg-accent",
+                      highlighted || selected ? "text-foreground" : "text-muted-foreground",
+                    )}
+                    style={{ width: `${digits + 3}ch` }}
+                  >
+                    {num}
+                  </button>
+                ) : (
+                  <span
+                    className={cn("shrink-0 pr-3 pl-4 text-right tabular select-none", highlighted ? "text-foreground" : "text-muted-foreground")}
+                    style={{ width: `${digits + 3}ch` }}
+                  >
+                    {num}
+                  </span>
+                )}
+                <span className="pr-4 whitespace-pre">{l ? <LineText text={l} tokens={lineTokens} marks={marks} /> : " "}</span>
+              </div>
+            );
+          })}
+          {bottomSpacer > 0 && <div aria-hidden style={{ height: bottomSpacer }} />}
+        </div>
       </div>
-    </div>
+    </>
+  );
+}
+
+/** A line's text, coloured by its tokens and with its find marks */
+function LineText({ text, tokens, marks }: { text: string; tokens: readonly { content: string; color?: string }[] | undefined; marks: readonly Mark[] }) {
+  if (!tokens && marks.length === 0) return <>{text}</>;
+  return (
+    <>
+      {segmentLine(text, tokens, marks).map((seg, i) =>
+        seg.mark ? (
+          <span
+            key={i}
+            data-find-current={seg.mark === "current" || undefined}
+            style={seg.color ? { color: seg.color } : undefined}
+            className={cn("rounded-sm bg-foreground/12", seg.mark === "current" && "bg-foreground/35 ring-1 ring-foreground/60")}
+          >
+            {seg.content}
+          </span>
+        ) : seg.color ? (
+          <span key={i} style={{ color: seg.color }}>
+            {seg.content}
+          </span>
+        ) : (
+          seg.content
+        ),
+      )}
+    </>
   );
 }

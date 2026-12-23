@@ -15,6 +15,9 @@ pub struct Notice {
     /// The session a click opens
     #[serde(default)]
     pub session: Option<String>,
+    /// Posted without a sound (a turn that finished well: nothing waits on the person)
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 /// Sent to the window when a notification is clicked
@@ -42,6 +45,27 @@ pub fn post(app: &AppHandle, notice: Notice) {
     if let Err(e) = app.notification().builder().title(&notice.title).body(&notice.body).show() {
         eprintln!("cannot show a notification: {e}");
     }
+}
+
+/// The most the Dock badge shows; more reads as this number
+const BADGE_MAX: u32 = 999;
+
+/// What the Dock badge shows for `count` items waiting on the person: nothing at zero
+pub fn badge_count(count: u32) -> Option<i64> {
+    (count > 0).then(|| i64::from(count.min(BADGE_MAX)))
+}
+
+/// Show on the app's icon how many things wait on the person. Only the macOS Dock has a number badge Plyfold uses;
+/// Windows' taskbar takes an overlay image and Linux depends on the desktop, so those show nothing
+pub fn set_badge(app: &AppHandle, count: u32) {
+    #[cfg(target_os = "macos")]
+    if let Some(w) = app.get_webview_window("main")
+        && let Err(e) = w.set_badge_count(badge_count(count))
+    {
+        eprintln!("cannot set the Dock badge: {e}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, count);
 }
 
 fn opened(app: &AppHandle, session: Option<String>) {
@@ -160,7 +184,9 @@ mod mac {
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&notice.title));
         content.setBody(&NSString::from_str(&notice.body));
-        content.setSound(Some(&UNNotificationSound::defaultSound()));
+        if !notice.quiet {
+            content.setSound(Some(&UNNotificationSound::defaultSound()));
+        }
         if let Some(session) = &notice.session {
             // Notification Center groups a session's notifications together
             content.setThreadIdentifier(&NSString::from_str(session));
@@ -179,7 +205,15 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
-    use super::{identifier, session_of};
+    use super::{badge_count, identifier, session_of};
+
+    #[test]
+    fn the_badge_is_empty_at_zero_and_capped() {
+        assert_eq!(badge_count(0), None);
+        assert_eq!(badge_count(1), Some(1));
+        assert_eq!(badge_count(42), Some(42));
+        assert_eq!(badge_count(5000), Some(999));
+    }
 
     #[test]
     fn the_identifier_carries_the_session() {

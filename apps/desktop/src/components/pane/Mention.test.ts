@@ -67,8 +67,16 @@ describe("mentions", () => {
     const text = 'see @"my doc.md"';
     expect(activeMention(text, text.length, ["my doc.md"])).toBeNull();
     expect(activeMention("see @src/a.ts", 13, ["src/a.ts"])).toBeNull();
-    // A path typed but not picked yet is still looked up (to attach it as typed)
-    expect(activeMention(text, text.length, [])).toEqual({ start: 4, query: '"my doc.md"' });
+    // A quoted path closed by hand is finished too, so the list does not come back
+    expect(activeMention(text, text.length, [])).toBeNull();
+    expect(activeMention('see @"a ""b"" c"', 16, [])).toBeNull();
+    // Still being typed: no closing quote yet, or the quote is an escaped pair
+    expect(activeMention('see @"my do', 11, [])).toEqual({ start: 4, query: '"my do' });
+    expect(activeMention('see @"a ""', 10, [])).toEqual({ start: 4, query: '"a ""' });
+    // Text typed straight after a picked path (no space, as Japanese often is) does not reopen it
+    expect(activeMention("@src/a.tsを見て", 12, ["src/a.ts"])).toBeNull();
+    // A picked folder is still browsed below
+    expect(activeMention("@src/comp", 9, ["src/"])).toEqual({ start: 0, query: "src/comp" });
   });
 
   it("replaces the token with the path and moves the caret after it", () => {

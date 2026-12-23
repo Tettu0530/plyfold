@@ -25,10 +25,10 @@ export const draft: Record<keyof typeof source, string> = {
   modeParallel: "Comparación en paralelo",
   modeContinue: "Continuar sesión",
   chooseSession: "Elige una sesión para continuar",
-  worktree: "worktree",
+  worktree: "Trabajar en un worktree",
   notGit:
     "Esta carpeta no es un repositorio git. El agente trabaja directamente en la carpeta, y Git, la revisión y la comparación en paralelo no están disponibles.",
-  inPlace: "Directo",
+  inPlace: "Trabajar en la carpeta original",
   worktreeDetail: "Trabaja en un worktree con una rama nueva. La carpeta no cambia",
   inPlaceDetail: "Trabaja directamente en esta carpeta. Los cambios se aplican aquí",
   choicesAfterStart: "Elige el modelo y el esfuerzo después de que inicie el agente",
@@ -63,4 +63,14 @@ export const draft: Record<keyof typeof source, string> = {
   queue: "Añadir a la cola",
   queueHint:
     "Pone en cola en lugar de iniciar ahora. Los prompts en cola se inician en orden mientras haya menos sesiones trabajando que el límite configurado ({count} en espera).",
+  startBranch: "Rama de inicio",
+  startBranchSearch: "Buscar ramas",
+  startBranchLocal: "Locales",
+  startBranchRemote: "Remotas",
+  startBranchDefault: "Predeterminada",
+  startBranchLoading: "Cargando ramas",
+  startBranchNone: "Ninguna rama coincide",
+  startBranchTitle: "Rama de inicio: {branch}",
+  modeUltra: "Flujo de trabajo Ultra",
+  ultraDetail: "El perfil elegido ejecuta el orquestador. Al empezar se pide aprobación.",
 };

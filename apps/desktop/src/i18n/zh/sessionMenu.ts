@@ -28,4 +28,11 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunConfirm: "用「{target}」在新 worktree 中运行与「{title}」相同的指令？",
   handOverRun: "交接",
   rerunRun: "再运行",
+  suspend: "休眠",
+  restart: "重启代理",
+  restarting: "正在重启…",
+  restartHint: "保留对话重新启动代理，用于重新加载新添加的 MCP 服务器和设置",
+  resume: "恢复",
+  cleanUpWorktrees: "清理 worktree",
+  rerunSetup: "重新运行准备",
 };

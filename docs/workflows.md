@@ -1,9 +1,9 @@
-# Superweave
+# Workflows
 
-Status: phases 1 and 2 are in (0.20.0); see [Phases](#phases). Superweave is the name shown to people; the code keeps the generic name `workflow`
-(`run_workflow`, `plyfold-workflow`) so the name can change without renaming code.
+Status: phases 1 and 2 are in (0.20.0); see [Phases](#phases). The feature was shown to people as "Superweave" until
+it took the plain name "workflow", which the code (`run_workflow`, `plyfold-workflow`) always used.
 
-Superweave lets an agent take on work too large for one conversation. The agent writes a short JavaScript program.
+A workflow lets an agent take on work too large for one conversation. The agent writes a short JavaScript program.
 Plyfold runs it in an isolated runtime. The program starts many Plyfold sessions in parallel, waits for them, and
 combines what they report. Some agents have a similar feature of their own; Plyfold's differs in three ways:
 
@@ -18,12 +18,20 @@ combines what they report. Some agents have a similar feature of their own; Plyf
 
 1. **Writing.** The parent session gets a `run_workflow` tool from the `plyfold-mailbox` MCP server it already has. The
    tool takes `script` (JavaScript source), an optional `title`, and an optional `inputs` object.
-2. **Approval.** Plyfold shows the script to the person as a permission card: the source, the profiles it names, and the
+2. **Check.** Before the person sees it, Plyfold compiles the script and runs it once against stand-ins that start
+   nothing and answer at once: `plyfold.agent` and `plyfold.reply` resolve to a finished session (`dry-run-1`, ...,
+   status `done`, empty text, and with a schema a `data` value that matches it), `plyfold.ask` to the first option, `plyfold.run` to a passed command, and
+   `plyfold.state` keeps its values in memory. Each call is checked as for real (profiles, `workspace`, `from`,
+   `schema`, `retries`, `timeout_minutes`, the declared commands, state keys and sizes), and the limits on computing between awaits are the real ones. The run
+   counts as passed after 500 calls or 2 seconds (a script may loop on results that never change). A syntax error, an
+   uncaught error (with its line when known) or a run that ends without calling `plyfold.agent` goes back to the agent
+   as the tool's error, and nothing is recorded.
+3. **Approval.** Plyfold shows the script to the person as a permission card: the source, the profiles it names, and the
    limits it will run under. Nothing runs until the person allows it. An option allows workflows from this session
    without asking again.
-3. **Running.** The script runs in an embedded QuickJS runtime (`rquickjs`) inside the engine. It has no file system,
+4. **Running.** The script runs in an embedded QuickJS runtime (`rquickjs`) inside the engine. It has no file system,
    network, timers beyond `sleep`, or process access. Its only way out is the `plyfold` API below.
-4. **Result.** `run_workflow` returns at once with a workflow id. When the script finishes, Plyfold delivers its
+5. **Result.** `run_workflow` returns at once with a workflow id. When the script finishes, Plyfold delivers its
    result to the parent session as a message, the same way messages between sessions are delivered now (after the
    current turn, or right away if idle). MCP tool calls have timeouts, and a workflow may run for hours, so the
    result does not wait inside the tool call.
@@ -40,13 +48,18 @@ const r = await plyfold.agent({
   effort: "high",             // optional
   workspace: "worktree",      // optional: "worktree" (default), "shared" or "none"
   from: survey.session,       // optional, with "worktree": start from that session's work
+  schema: { type: "object" }, // optional: a typed result, see Typed results
+  retries: 1,                 // optional, 0 to 3 (default 0): continue after a failed turn, see Retries and timeouts
+  timeout_minutes: 30,        // optional: stop its turns after this long, see Retries and timeouts
 });
 // r = { session, title, profile, status: "done" | "failed" | "stopped", text, branch, changes: { files, added, removed }, error }
+// With a schema, r also has data: the value the answer ended with, or null
 // A session that fails resolves with status "failed"; agent() throws only for an invalid call (an unknown profile,
-// more than 50 sessions, a stopped workflow)
+// more than 50 sessions, a stopped workflow, a schema outside the subset)
 
-// Send a follow-up to a session the workflow started, and wait for that turn
+// Send a follow-up to a session the workflow started, and wait for that turn; it takes a schema too
 const again = await plyfold.reply(r.session, "Also cover the error paths");
+const count = await plyfold.reply(r.session, "How many tests did you add?", { schema: { type: "integer" } });
 
 // Ask the person and wait for the answer: a string asks for written words; with options the answer is the chosen
 // label (a list of labels with multiple: true); other: true also accepts written words besides the options
@@ -84,6 +97,78 @@ Where a session works:
 | `"shared"` | The asking session's folder (its worktree, or the repository) | Read only, so sessions working at once do not edit the same files |
 | `"none"` | An empty folder of its own, outside the repository | Read only |
 
+### Typed results
+
+With `schema`, `plyfold.agent` and `plyfold.reply` resolve with `data`, a parsed value the script can use without
+reading the session's prose:
+
+```js
+const survey = await plyfold.agent({
+  prompt: "List the modules that lack tests",
+  workspace: "shared",
+  schema: {
+    type: "object",
+    required: ["modules"],
+    additionalProperties: false,
+    properties: {
+      modules: { type: "array", items: { type: "object", required: ["path"], properties: { path: { type: "string" }, risk: { enum: ["low", "high"] } } } },
+    },
+  },
+});
+await Promise.all(survey.data.modules.map((m) => plyfold.agent({ prompt: `Add tests for ${m.path}` })));
+```
+
+`schema` is a small subset of JSON Schema: `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`,
+`null`, or a list of them), `properties`, `required`, `items` (one schema for every item), `enum`,
+`additionalProperties: false` and `description`. It may be up to 20,000 bytes as JSON and nest 16 levels deep. Any
+other keyword, a type name outside the list, or a `required` name missing from `properties` makes the call throw; the
+check before the person is asked catches it with the place in the schema (`schema.properties.n.type`).
+
+1. Plyfold adds an instruction to the prompt: end the answer with one fenced `json` code block holding a value that
+   matches the schema, which follows.
+2. When the turn ends, it reads the last code block marked `json` in the answer (or, when none is marked, the last
+   unmarked one), parses it and checks it against the schema.
+3. If there is no such block, it does not parse, or it does not match, Plyfold replies in the same session with what
+   is wrong, each mismatch with its place (`$.modules[2].path: expected string, got integer`), and the schema again.
+   It does this at most 2 times.
+4. A matching value is `data`. After 2 re-asks without one, the call resolves with status `"failed"`, `data: null` and
+   an `error` naming the last mismatch.
+
+A turn that fails or is stopped is not re-asked (see retries below). The check before the person is asked resolves a
+typed call with a value that matches the schema (the first `enum` value, every property, one item per array, and empty
+strings, zeros and `false` otherwise), so a script that reads into `data` runs on.
+
+### Retries and timeouts
+
+`retries` (0 to 3, default 0) is for turns that end `"failed"`: an agent error, an agent that crashed or could not be
+reopened, a usage limit. Plyfold sends a short prompt in the same session and worktree that quotes the error and asks
+it to continue where it left off, up to that many times, and the call resolves with the last turn. A turn that ends
+`"stopped"` is not retried.
+
+`timeout_minutes` (more than 0, at most 240) bounds the whole call: its first turn and any re-asks and retries. When
+it passes, Plyfold stops the turn under way and the call resolves with status `"stopped"` and an error saying the
+timeout was reached.
+
+Each re-ask and retry is noted in the workflow's record with the session, and counted on the session's row in the side
+panel (an icon with the count; the expanded row says what it was).
+
+### Long prompts
+
+A prompt (of `plyfold.agent`, `plyfold.reply` or `delegate`) of up to 60,000 bytes goes to the agent as it is. A
+longer one, such as a survey that passes earlier sessions' answers on, is written whole to a Markdown file, and the
+agent gets a short prompt instead: the file's absolute path and size, an instruction to read the whole file before it
+starts, and the first 2,000 characters of the prompt, marked as the start of the file, so the transcript still shows
+the title and first lines. Where the file goes depends on the session's folder:
+
+| Folder | File |
+| --- | --- |
+| Its own worktree (`"worktree"`, also with `from`, and `delegate`) | `.plyfold/prompts/<n>.md` in the worktree, kept out of git through the repository's `info/exclude`, so it never shows in diffs, combines or commits; it goes with the worktree |
+| An empty folder (`"none"`) | `.plyfold/prompts/<n>.md` in that folder; removed when the workflow's record is deleted |
+| The person's folder (`"shared"`, or `delegate` in a repository without a commit) | `prompts/<session>/<n>.md` under Plyfold's state directory, never in the person's files. The session may read that folder at every access level (and not edit it); it is removed when the session is deleted, or the workflow's record |
+
+A prompt over 4 MiB is refused with its size, the limit, and a suggestion to write the material to files in the
+repository or pass a summary. The check before the person is asked applies the same limits and writes no file.
+
 A workflow declares at most 10 commands of up to 500 bytes each. The person sees them in the approval card before
 allowing the workflow, whatever access they choose for its sessions, and each run is noted in the record with its
 status. A command that was not declared, or a session the workflow did not start, makes `plyfold.run` throw.
@@ -105,10 +190,14 @@ workflow and noted in its record with the session that made it, and the side pan
 | CPU between awaits | 5 seconds, then the script is stopped | runtime interrupt handler |
 | `phase` and `log` calls | 10,000 per run; later ones are dropped | runtime |
 | `inputs` | 100 KB as JSON | engine |
+| A prompt | 60,000 bytes sent as it is; up to 4 MiB delivered as a file (see Long prompts) | engine |
 | Result kept | 1 MB (the asking agent gets the first 20 KB with a note; `read_result` gives the rest in pages of 20 KB by default; the window shows up to 64 KB) | engine |
 | A session's answer | whole to the script (up to 1 MB); 20 KB in a `delegate` result, the rest through `read_result` once its turn has ended | engine |
 | Requests waiting to be allowed | 1 per session | engine |
 | `ask` | one question at a time, up to 10 options; the question up to 2,000 bytes, a label up to 200, a written answer up to 4,000 | engine |
+| `schema` | 20,000 bytes as JSON, 16 levels deep; at most 2 re-asks per call | engine |
+| `retries` | 0 to 3 per `agent()` call | engine |
+| `timeout_minutes` | more than 0, at most 240, per `agent()` call | engine |
 
 The `run_workflow` call waits until the person allows or declines the workflow: up to 10 minutes for Claude Code and
 50 seconds for other agents (Codex gives up on a tool after a minute); past that it answers that the workflow still
@@ -145,17 +234,135 @@ action comes to Plyfold to answer, and keeps it there: while the workflow runs, 
 way, with the sandbox the caller gives (`full_access` by default).
 
 Each workflow keeps a record (up to 1,000 lines): when it was allowed and with which limits, each session started and
-ended, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the
+ended, each re-ask and retry, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the
 record, the access level and the tokens used.
 
 ## In the window
 
 - **Workflow card** in the parent's transcript: the title, the current phase, and a row per session (state, profile,
-  last line). Each row opens its session. The card has a Stop button, which stops the script and every session it
+  last line, and the re-asks and retries it took, when it took any). Each row opens its session. The card has a Stop button, which stops the script and every session it
   started.
 - **Sidebar**: the sessions a workflow started are grouped under it, collapsed by default.
+- **Needs you**: a workflow waiting to be allowed, a `plyfold.ask` question, and the permission requests and errors of
+  the sessions it started are listed under the workflow in the title bar's inbox, with every other request waiting on
+  the person. So are an Ultra Workflow's `ask_person` questions, a task whose run failed (until the orchestrator judges
+  or restarts it), and a workflow that failed while Plyfold was open; Mark read sets the last two aside. Allowing in place gives the sessions the access the workflow asked for (open it to choose another); a
+  question with options that takes one answer is answered in place, other questions open the asking session.
 - **Comparison**: sessions started on one task are tagged with the workflow id. The comparison and merge tools can
   take them as candidates.
+
+## Ultra Workflows
+
+An Ultra Workflow is a workflow whose coordinator is an agent session instead of a script. The person (through an
+agent) gives a goal; Plyfold always starts one orchestrator session, which plans and runs everything through tools of
+its own while Plyfold enforces the rules. It is a workflow of another kind, not a separate system: the record, the
+approval card, the access levels, the declared commands, the budget, the session limit, the concurrency queue and the
+sessions it starts are a script workflow's. Use it for a large goal whose steps cannot be written down in advance; use
+`run_workflow` when they can.
+
+### Starting
+
+`run_ultra_workflow` (in `plyfold-mailbox`, for the same sessions as `run_workflow`) takes:
+
+| Argument | What it is | Default |
+| --- | --- | --- |
+| `goal` | What the work must achieve, standing alone (up to 20,000 bytes) | required |
+| `title` | Shown on the workflow card | the start of the goal |
+| `profile` | The orchestrator's profile | the asking session's |
+| `profiles` | The only profiles its tasks may use | any |
+| `access` | The ceiling: the most any of its sessions (the orchestrator too) may do | `full_access` |
+| `commands` | The commands `run_check` may run, exactly as written | none |
+| `budget_tokens` | Tokens all its sessions may use, the orchestrator's included | none |
+| `max_sessions` | Sessions it may start besides the orchestrator | 50 |
+| `concurrency` | Task sessions working at once (the orchestrator takes no place) | 4, at most 8 |
+
+The person allows it on the same approval card as a workflow. Instead of a script, the card shows the goal and the
+orchestrator's profile, with the allowed profiles, the access ceiling (which the person can lower), the commands and
+the limits. Nothing is checked by a dry run, since there is no script. Once allowed, Plyfold starts the orchestrator
+in a worktree of its own, a child of the asking session like any workflow session, and sends it the instructions
+below, the limits and the goal.
+
+### The orchestrator's tools
+
+Only the orchestrator of a running Ultra Workflow gets these tools (and not the `workflow_state_*` tools its task
+sessions get). Each call is noted in the workflow's record as a `tool` line, a refused one with why.
+
+| Tool | What it does |
+| --- | --- |
+| `plan_set({ tasks: [{ id, title, detail, depends_on, profile?, access?, workspace? }] })` | Replaces the plan the person sees. A task keeps its state by id. A task that was started (running, ended or done) cannot be removed. Dependencies must name tasks of the same plan, without a cycle; profiles must be allowed. Returns the plan and the tasks ready to start |
+| `task_start({ id, prompt, profile?, model?, effort?, access?, workspace?, from_task?, schema?, retries? })` | Starts a session for a planned task (or one whose run ended, again) once every task it depends on is done; otherwise it refuses and names the tasks that are not. The plan's `profile`, `access` and `workspace` apply unless the call gives others. `from_task` starts its worktree from a task's finished work (as `from` does). Beyond the concurrency the task waits for a free place (status `queued`). Returns at once |
+| `task_wait({ ids?, any?, timeout_seconds })` | Waits for started tasks to end: by default every running task and the ended ones not yet reported; with `any: true` until the first ends. Returns `{ tasks, running, timed_out }`, each task with its status, `outcome` (`done`, `failed` or `stopped`), `answer`, `data` (with a schema), `branch`, `changes` and `error`. An answer over 20,000 bytes is written to a file where the orchestrator can read it, as long prompts are, and comes as `answer_file` with its size and start. The wait is at most what the orchestrator's agent waits for a tool (10 minutes for Claude Code, 50 seconds for others) |
+| `task_reply({ id, prompt, schema? })` | A follow-up in a task's session once its run ended and before it was judged |
+| `task_done({ id, outcome: "done" \| "skipped", note })` | The orchestrator's judgment. Only done tasks count as met dependencies |
+| `run_check({ command, task? })` | Runs a declared command in a task's worktree once its run ended, or in the orchestrator's own; the result is `plyfold.run`'s |
+| `state_get({ key? })`, `state_set({ key, value })` | The workflow's shared state, as `plyfold.state` |
+| `ask_person({ question, options? })` | Asks the person (the inbox and the composer show it, as `plyfold.ask`). Returns the answer if it comes while the call waits, else `status: "waiting"`; the answer then arrives in the next message, or in `task_wait`'s `answers` |
+| `finish({ summary, result?, branches? })` | Ends the workflow: its result is `{ summary, result, branches }`, and the summary goes to the session that started it as a workflow's result does. Tasks still running are stopped. The orchestrator should end its turn; one still working 10 seconds later is stopped |
+
+### What Plyfold enforces
+
+- **Dependencies**: `task_start` refuses a task until every task it depends on is done.
+- **Access ceiling**: a task asking for more than the workflow's access gets the workflow's access; a `shared` or
+  `none` workspace is read only, as for `plyfold.agent`.
+- **Profiles, commands, budget, sessions, concurrency**: as for a script workflow. The budget counts the orchestrator's
+  tokens too; the session limit does not count the orchestrator.
+- **Time**: 4 hours from when the person allowed it; then the workflow stops as failed.
+- **Record**: every tool call, each task session started and ended, restarts, wake-ups and reminders.
+
+Plyfold also keeps the orchestrator going:
+
+- If its turn fails (an agent error, a crash), Plyfold restarts it once in the same session with a prompt that quotes
+  the error and lists the plan with each task's state. A second failure fails the workflow.
+- If its turn ends without `finish` while tasks are still running (or a question waits for the person), Plyfold waits
+  and wakes it when one ends, with what ended (as `task_wait` reports it) and any answers.
+- If its turn ends without `finish` and nothing is running, Plyfold asks it once to continue or finish. If the next turn
+  also ends that way, the workflow stops as failed.
+
+The orchestrator's agent stops between turns, like any workflow session, and is reopened for the next one.
+
+### Orchestrator instructions
+
+The first prompt is `ORCHESTRATOR_INSTRUCTIONS` (in `crates/plyfold-core/src/workflow/ultra.rs`), then the limits and
+the goal. It names the tools above and asks the orchestrator to:
+
+1. plan first, with dependencies, before starting any task, keeping tasks small and independent where it can;
+2. start every task whose dependencies are done, and build on finished work with `from_task` instead of redoing it;
+3. verify with `run_check` (and the answer and changes) before calling a task done, and `task_reply` or start it again
+   when it falls short;
+4. prefer typed results (`schema`) for anything it must compare or count;
+5. integrate the final work into one branch, with a last task that starts from the right predecessor and brings in
+   the others;
+6. call `finish` with what changed and where: the branch to merge, what was verified and what is left.
+
+### In the window
+
+**Starting.** The person can ask for one without an agent writing the call, in two places:
+
+- A new session's draft: the start mode **Ultra Workflow** (or `/ultra-workflow` in its "/" menu, which switches to
+  it). The chosen profile runs the orchestrator, and the text is the goal.
+- A coding session's composer: `/ultra-workflow` in the "/" menu opens a form above the composer with the goal (what
+  was typed after the command, if anything) and the orchestrator's profile (the session's own by default).
+
+Both have the limits one click away, with the engine's defaults: any profile for its tasks, `full_access` as the
+ceiling, no commands, 50 sessions, 4 at once, no budget. The form checks what `run_ultra_workflow` would refuse (an
+empty goal or one over 20,000 bytes, an unknown profile, more than 10 commands or one over 500 bytes, numbers out of
+range) before sending. Sending records the request as `run_ultra_workflow` does, from that session (the draft starts
+its session first, without a prompt), so the same approval card appears above its composer; nothing runs until the
+person allows it there. The result comes back to that session as a message, as for any workflow.
+
+**Following.** The workflow side panel shows, in place of phases:
+
+- The orchestrator, pinned on top: its session's state, its profile, how often Plyfold restarted, woke or reminded
+  it, and a way to its session.
+- The plan as a task list, each task after the tasks it depends on (otherwise in plan order): its state as an icon
+  (waiting on dependencies, ready, queued, working, waiting for review, failed, stopped, done, skipped), its title,
+  its profile, the number of runs when it ran more than once, and a way to its session. Hovering a task shows its
+  state, detail, dependencies and the orchestrator's note; opening it shows the same with each dependency's state, and
+  the error of a failed run. Done and skipped tasks fold into one row, closed by default.
+- The goal, every session it started (a task's earlier runs included), the limits, the shared state and the record,
+  each folded.
+
+The sidebar groups the orchestrator and the task sessions under the session that asked, as for a script workflow.
 
 ## Where it lives in the code
 
@@ -163,10 +370,18 @@ record, the access level and the tokens used.
   the engine through a small trait (`start`, `reply`, `wait`, `stop`), so it can be tested with a fake engine.
 - `plyfold-core`: workflow records (`workflows` table: id, parent session, script, state, result), the
   `workflow_of` column on sessions, delivery of the result, and the `run_workflow` and `workflow_status` tools in the
-  mailbox MCP server.
+  mailbox MCP server. Ultra Workflows live in `workflow/ultra.rs` (the orchestrator, its tools and its supervision);
+  their goal and plan are the `ultra` column of the `workflows` table.
 - Desktop: the approval card, the workflow card, sidebar grouping, and settings for the limits.
 
 ## Phases
+
+Claude Code sessions use `delegate` in place of their own subagents by default (Settings → Sessions → Run subagents
+as Plyfold sessions). Plyfold passes `_meta` that disallows the Agent and Task tools and appends instructions to the
+system prompt: delegate with the session's own profile and a short `wait_seconds`, then keep working or end the turn.
+The reason is steering: a message the person sends mid-turn reaches Claude Code at the next tool boundary, and a
+foreground subagent is one long tool call, so the message waited until the subagent ended. Side chats, conversations
+and delegated sessions are left as they are.
 
 Delegation (`delegate`, `list_profiles`) is already in: a session started this way is the building block
 `plyfold.agent()` reuses.
@@ -175,7 +390,7 @@ Delegation (`delegate`, `list_profiles`) is already in: a session started this w
    and limits, the `run_workflow` MCP tool, result delivery, and tests with the mock agent.
 2. Done: the window. Plyfold asks the person to allow the script above the composer, like a tool permission (the
    script, `inputs` and the default profile on request; Allow and Deny are Plyfold's own, so an agent's
-   auto-approval cannot run it). The Superweave tab of the side panel shows the phases, each session (state, profile,
+   auto-approval cannot run it). The Workflows tab of the side panel shows the phases, each session (state, profile,
    model, effort, time, tool use, and on expanding, its prompt and the files it read and changed), the log, the
    result and Stop; the transcript keeps a short card and the outcome as a fold. Sessions a workflow starts are children of the parent
    (`delegate_of`), so the sidebar groups them like delegated sessions.

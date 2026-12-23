@@ -29,4 +29,11 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunConfirm: "¿Ejecutar la misma instrucción de “{title}” con “{target}” en un nuevo worktree?",
   handOverRun: "Traspasar",
   rerunRun: "Ejecutar de nuevo",
+  suspend: "Suspender",
+  restart: "Reiniciar agente",
+  restarting: "Reiniciando…",
+  restartHint: "Vuelve a iniciar el agente con la misma conversación, para que cargue los servidores MCP y ajustes que añadiste",
+  resume: "Reanudar",
+  cleanUpWorktrees: "Limpiar worktrees",
+  rerunSetup: "Volver a ejecutar la preparación",
 };

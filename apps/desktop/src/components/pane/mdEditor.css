@@ -1,0 +1,197 @@
+/* The rich Markdown editor (MarkdownEditor.tsx), styled like the rendered preview (Markdown.tsx) with the shadcn tokens */
+.md-editor {
+  outline: none;
+  line-height: 1.7;
+  caret-color: var(--foreground);
+}
+.md-editor > :first-child {
+  margin-top: 0;
+}
+.md-editor p {
+  margin: 8px 0;
+}
+.md-editor h1,
+.md-editor h2,
+.md-editor h3,
+.md-editor h4,
+.md-editor h5,
+.md-editor h6 {
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 12px 0 6px;
+}
+.md-editor h1 {
+  font-size: 16px;
+  margin: 16px 0 8px;
+}
+.md-editor h2 {
+  font-size: 14px;
+  margin: 16px 0 8px;
+}
+.md-editor ul,
+.md-editor ol {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+.md-editor ul {
+  list-style: disc;
+}
+.md-editor ol {
+  list-style: decimal;
+  padding-left: 32px;
+}
+.md-editor li::marker {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.md-editor li + li {
+  margin-top: 4px;
+}
+.md-editor li > p {
+  margin: 0;
+}
+.md-editor ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 4px;
+}
+.md-editor li[data-type="taskItem"] {
+  display: flex;
+  gap: 6px;
+}
+.md-editor li[data-type="taskItem"] > label {
+  flex-shrink: 0;
+  user-select: none;
+}
+.md-editor li[data-type="taskItem"] > label input {
+  accent-color: var(--foreground);
+  transform: translateY(1px);
+}
+.md-editor li[data-type="taskItem"] > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.md-editor blockquote {
+  margin: 8px 0;
+  border-left: 2px solid var(--border);
+  padding-left: 12px;
+  color: var(--muted-foreground);
+}
+.md-editor hr {
+  margin: 16px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.md-editor a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--muted-foreground);
+  text-underline-offset: 2px;
+}
+.md-editor strong {
+  font-weight: 600;
+}
+.md-editor code {
+  border-radius: 4px;
+  background: var(--muted);
+  padding: 1px 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.md-editor pre {
+  margin: 8px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+.md-editor pre code {
+  background: none;
+  padding: 0;
+  border-radius: 0;
+}
+.md-editor table {
+  margin: 8px 0;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 12px;
+  table-layout: fixed;
+}
+.md-editor th,
+.md-editor td {
+  padding: 6px 12px;
+  text-align: left;
+  vertical-align: top;
+  position: relative;
+}
+.md-editor th {
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+}
+.md-editor tr + tr td {
+  border-top: 1px solid var(--border);
+}
+.md-editor th > p,
+.md-editor td > p {
+  margin: 0;
+}
+.md-editor .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  pointer-events: none;
+}
+.md-editor .ProseMirror-selectednode {
+  outline: 2px solid var(--ring);
+  border-radius: 4px;
+}
+.md-editor[contenteditable="false"] {
+  caret-color: transparent;
+}
+/* A GitHub alert (> [!NOTE]): neutral, its kind shown above the content */
+.md-editor .md-callout {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 12px 4px 8px;
+}
+.md-editor .md-callout-head {
+  margin-left: -2px;
+}
+.md-editor .md-callout [data-node-view-content] > :first-child,
+.md-editor .md-callout [data-node-view-content-react] > :first-child {
+  margin-top: 0;
+}
+.md-editor .md-callout p {
+  margin: 4px 0 4px 4px;
+}
+/* The "/query" being typed while the slash menu is open */
+.md-editor .suggestion {
+  border-radius: 4px;
+  background: var(--muted);
+}
+/* The grip beside the block under the pointer (placed by @tiptap/extension-drag-handle) */
+.md-drag-handle {
+  padding-right: 4px;
+}
+.md-drag-handle[data-dragging="true"] {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .md-drag-handle button {
+    transition:
+      color 150ms,
+      background-color 150ms;
+  }
+}

@@ -24,7 +24,21 @@ export function mentionAt(text: string, caret: number): { start: number; query: 
  * quoted path, for example), which is finished */
 export function activeMention(text: string, caret: number, picked?: readonly string[]): { start: number; query: string } | null {
   const at = mentionAt(text, caret);
-  return at && picked?.includes(queryPath(at.query)) ? null : at;
+  if (!at) return null;
+  // A quoted path whose closing quote is typed is finished, picked or not
+  if (closedQuote(at.query)) return null;
+  const path = queryPath(at.query);
+  // A picked path, or one with text typed straight after it (Japanese often goes on without a space)
+  if (picked?.some((p) => path === p || (path.startsWith(p) && !p.endsWith("/")))) return null;
+  return at;
+}
+
+/** Whether a quoted query ends with its closing quote (a doubled quote inside is a literal one) */
+function closedQuote(query: string): boolean {
+  if (!query.startsWith('"') || query.length < 2) return false;
+  const inner = query.slice(1);
+  // Strip escaped pairs, then a lone quote left at the end closes it
+  return /^(?:[^"]|"")*"$/.test(inner);
 }
 
 // Quote paths with spaces or token delimiters. A doubled quote represents a literal quote.

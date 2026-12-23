@@ -1,4 +1,4 @@
-// Notifications.tsx (bell notification panel)
+// Notifications.tsx (bell notification panel) and Inbox.tsx (the "Needs you" inbox)
 import type { notifications as source } from "../ja/notifications";
 
 export const notifications: Record<keyof typeof source, string> = {
@@ -20,4 +20,18 @@ export const notifications: Record<keyof typeof source, string> = {
   title: "알림",
   empty: "알림 없음",
   awaitingAnswer: "질문에 대한 답변 대기 중",
+  inboxTitle: "확인 필요",
+  inboxLabel: "확인 필요 {count}개",
+  inboxEmpty: "기다리는 항목이 없습니다.",
+  inboxWorkflowApproval: "워크플로 허용 대기 중",
+  inboxWorkflowQuestion: "워크플로의 질문",
+  inboxCheckFailed: "검사가 실패했습니다",
+  inboxComparison: "비교",
+  inboxWorkflow: "워크플로",
+  inboxOpen: "열기",
+  inboxAllowAll: "모두 허용 ({kind})",
+  inboxAllowAllConfirm: "다음 권한 요청 {count}개를 각각 한 번만 허용합니다.",
+  inboxAllowAllGo: "{count}개 허용",
+  inboxTaskFailed: '작업 "{title}" 실패',
+  inboxWorkflowFailed: '"{title}" 실패',
 };

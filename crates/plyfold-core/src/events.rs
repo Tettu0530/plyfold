@@ -141,6 +141,11 @@ pub enum EngineEvent {
         session_id: String,
         mail_id: String,
     },
+    /// A session's repository setup (`.plyfold.yaml`) moved on: asking, running, done, failed or skipped
+    Setup {
+        session_id: String,
+        progress: Option<crate::setup::SetupProgress>,
+    },
     /// Something to tell the user (launch failures, no response, reopen results, etc.)
     Notice {
         session_id: String,
@@ -175,7 +180,7 @@ pub enum EngineEvent {
     WorkspaceChanged {
         session: SessionRecord,
     },
-    /// A Superweave workflow was requested or changed (the script only while it waits to be allowed)
+    /// A workflow was requested or changed (the script only while it waits to be allowed)
     Workflow {
         /// Shared: every listener (the window, sessions waiting on a turn) gets the same record without copying it
         workflow: Arc<plyfold_store::WorkflowRecord>,

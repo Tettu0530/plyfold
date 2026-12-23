@@ -135,7 +135,7 @@ function transform(response) {
 - `models` returns `[{ id, name?, efforts? }]`. `usage` returns `{ plan?, windows: [{ minutes?, name?, used_percent,
   resets_at? }] }`. Entries of another shape are skipped; a wrong top-level shape shows the usage as unavailable.
 - Plyfold still makes the request, to the declared URL with the profile's key, and passes only the parsed response.
-- The function runs in QuickJS, the same engine as Superweave, in a runtime of its own: no `plyfold` object, no
+- The function runs in QuickJS, the same engine as workflows, in a runtime of its own: no `plyfold` object, no
   network, files, timers or keys. It may compute for 2 seconds with 32 MB of memory; the input is capped at 2 MB and
   what it returns at 512 KB. The source is at most 64 KB.
 - A schema 1 plugin that names a transform is refused, so an older Plyfold never reads a provider it would get wrong.
@@ -386,7 +386,7 @@ earlier ones working and is gated by the manifest `schema`.
 
 1. **Packaging (0.21, done).** `.plyfold-plugin` files and the plyfold-plugins repository; see Packages.
 2. **Transforms (0.22; provider models and usage, and reports, done).** A small function that receives JSON and returns a fixed shape, run in the same QuickJS
-   sandbox as Superweave with no network, file or key access and with time and memory caps. Plyfold still makes
+   sandbox as workflows with no network, file or key access and with time and memory caps. Plyfold still makes
    every request, only to the declared URLs. Uses:
    - provider usage and model lists that need arithmetic (a share from amounts, a count against a limit, a reset
      time derived from the oldest use);

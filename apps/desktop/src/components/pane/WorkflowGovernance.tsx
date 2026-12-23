@@ -1,4 +1,4 @@
-// What a Superweave run may do: the access its sessions get (chosen when it is allowed), its limits, and the record of
+// What a workflow run may do: the access its sessions get (chosen when it is allowed), its limits, and the record of
 // what happened under them
 import { Check, FilePen, FileSearch, FolderX, SquareTerminal, X } from "lucide-react";
 import { useMemo } from "react";
@@ -115,6 +115,12 @@ const KIND_LABEL: Record<string, MessageKey> = {
   answered: "subagent.wfAuditAnswered",
   state: "subagent.wfAuditState",
   command: "subagent.wfAuditCommand",
+  reask: "subagent.wfAuditReask",
+  retry: "subagent.wfAuditRetry",
+  tool: "subagent.wfAuditTool",
+  wake: "subagent.wfAuditWake",
+  nudge: "subagent.wfAuditNudge",
+  time_limit: "subagent.wfAuditTimeLimit",
   done: "subagent.wfStatusDone",
   failed: "subagent.wfStatusFailed",
   stopped: "subagent.wfStatusStopped",
@@ -138,7 +144,13 @@ export function AuditList({ audit }: { audit: AuditEntry[] }) {
             <time dateTime={new Date(a.at).toISOString()} className="shrink-0 font-mono text-muted-foreground tabular">
               {clock(a.at)}
             </time>
-            <span className={a.kind === "declined" || a.kind === "budget" || a.kind === "failed" ? "shrink-0 text-error" : "shrink-0 text-foreground"}>
+            <span
+              className={
+                a.kind === "declined" || a.kind === "budget" || a.kind === "failed" || a.kind === "time_limit"
+                  ? "shrink-0 text-error"
+                  : "shrink-0 text-foreground"
+              }
+            >
               {label ? t(label) : a.kind}
             </span>
             {titleOf[i] && <span className="shrink-0 truncate text-foreground">{titleOf[i]}</span>}

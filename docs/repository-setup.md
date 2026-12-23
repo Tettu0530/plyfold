@@ -1,0 +1,95 @@
+# Repository setup for new worktrees
+
+A repository can tell Plyfold how to prepare the worktree of each new session with two optional files at its root.
+Both are meant to be committed, so everyone who opens the repository in Plyfold gets the same setup.
+
+- `.plyfold.yaml`: setup commands, the default start branch, and the default checks for comparisons
+- `.worktreeinclude`: untracked files (such as `.env.local`) copied from the repository folder into each new worktree
+
+Settings → Repositories still works and is kept on your machine only. When both are present, a new worktree gets the
+files listed in Settings, then the files from `.worktreeinclude`, then the setup script from Settings, then the setup
+commands from `.plyfold.yaml`.
+
+## `.plyfold.yaml`
+
+```yaml
+# Commands run one after another in each new worktree, before the agent starts
+setup:
+  - npm ci
+  - cp -n .env.example .env.local
+
+# The branch a new session starts from when none is picked
+start_branch: origin/main
+
+# Commands a comparison runs in every candidate
+checks:
+  - npm test
+  - npx tsc --noEmit
+```
+
+Every key is optional.
+
+| Key | Value | Used for |
+|---|---|---|
+| `setup` | A list of shell commands (or one command) | Run in each new worktree, in order, from the worktree's root, in your login shell. They stop at the first failure. Each command may run for up to 15 minutes. |
+| `start_branch` | A branch name (`main`, `origin/main`) | The start branch picked by default for a new session. When the branch does not exist, the usual default is used (the remote's default branch, else the branch checked out in the folder). |
+| `checks` | A list of shell commands | The checks a comparison offers. Checks saved in Settings → Repositories (or added in a comparison) take precedence. |
+
+The commands get `PLYFOLD_REPO` (the repository folder), `PLYFOLD_WORKTREE` (the new worktree) and, when the session
+has one, `PLYFOLD_PORT`.
+
+### Syntax
+
+Plyfold reads a small part of YAML: top-level keys with a plain or quoted value, a list written as `- item` lines
+under the key, or a one-line list in brackets (`[a, "b c"]`). Comments start with `#`. Quote a command that starts
+with a character YAML treats specially, or that contains ` #`. Block scalars (`|`, `>`), maps and anchors are refused
+with an error that names the line. Unknown keys are ignored with a warning in the session, so a file written for a
+newer Plyfold still loads.
+
+### Allowing the setup commands
+
+The setup commands come with the repository, so Plyfold never runs them without asking. The first time a session in
+the repository gets a new worktree, the session shows the commands and waits for "Run and remember" or "Skip". The
+agent starts after that choice.
+
+- "Run and remember" runs them and remembers the list for this repository. Later worktrees run the same list without
+  asking. When the list changes, it is asked about again.
+- "Skip" starts the session without running them.
+- When several sessions start together (a comparison), allowing the list in one session lets the others go ahead too.
+- Sessions started by a workflow or by delegation do not wait for an answer: they skip a list that was not allowed yet.
+- The `plyfold` CLI never runs a list that was not allowed: it prints the commands and skips them.
+
+Approvals are kept in `setup-approvals.json` in Plyfold's state directory.
+
+### Progress and failures
+
+While the commands run, a bar above the message box shows which one is running. When one fails (or runs past the
+limit), the bar shows the command, its last output and a Rerun button, and the transcript keeps a note with the same
+details. A failed setup does not stop the session. To run the commands again later, choose "Rerun setup" in the
+session's right-click menu in the sidebar.
+
+A file that cannot be read is reported in the session, and its setup commands do not run.
+
+## `.worktreeinclude`
+
+```gitignore
+# Local settings that git ignores
+.env.local
+apps/*/.env.local
+
+# Development certificates, at any depth
+*.pem
+!test-fixtures/**/*.pem
+```
+
+`.worktreeinclude` uses gitignore syntax:
+
+- A line is a pattern; blank lines and lines starting with `#` are skipped
+- `!` takes back a file an earlier pattern included
+- A trailing `/` matches folders only; everything inside an included folder is copied
+- A `/` at the start or in the middle anchors the pattern at the repository root; otherwise it matches at any depth
+- `*` and `?` match within one path segment, `[...]` matches one character from a set, and `**` matches any number of
+  folders
+
+Only files git does not track are copied (tracked files are already in the worktree). A file the worktree already has
+is left alone. The copied files are listed in the session.

@@ -28,4 +28,11 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunConfirm: "Run the same instruction as “{title}” with “{target}” in a new worktree?",
   handOverRun: "Hand over",
   rerunRun: "Run again",
+  suspend: "Suspend",
+  restart: "Restart agent",
+  restarting: "Restarting…",
+  restartHint: "Start the agent again with the same conversation, so it loads MCP servers and settings you added",
+  resume: "Resume",
+  cleanUpWorktrees: "Clean up worktrees",
+  rerunSetup: "Rerun setup",
 };

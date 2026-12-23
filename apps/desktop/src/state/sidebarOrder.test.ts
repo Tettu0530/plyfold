@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SessionRecord } from "@/lib/types";
-import { CHAT_GROUP, groupsOf, orderGroups, pinnedOf, placeGroup, placeIn } from "./sidebarOrder";
+import { CHAT_GROUP, groupsOf, hiddenBySuspendFilter, orderGroups, pinnedOf, placeGroup, placeIn } from "./sidebarOrder";
 
 const rec = (id: string, over: Partial<SessionRecord> = {}): SessionRecord =>
   ({ id, repo_path: "/r/a", updated_at: 0, pinned_at: null, sort_rank: null, chat: false, ...over }) as SessionRecord;
@@ -46,5 +46,17 @@ describe("sidebar order", () => {
   it("moves a group among the others", () => {
     expect(placeGroup(["a", "b", "c"], "a", 2)).toEqual(["b", "c", "a"]);
     expect(placeGroup(["a", "b", "c"], "c", 0)).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("hiding suspended sessions", () => {
+  it("hides suspended sessions, but not pinned ones or ones open in a pane", () => {
+    const list = [
+      rec("idle", { status: "idle" }),
+      rec("asleep", { status: "suspended" }),
+      rec("pinned", { status: "suspended", pinned_at: 1 }),
+      rec("shown", { status: "suspended" }),
+    ];
+    expect([...hiddenBySuspendFilter(list, new Set(["shown"]))]).toEqual(["asleep"]);
   });
 });

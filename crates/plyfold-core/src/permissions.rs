@@ -297,6 +297,11 @@ fn is_artifact_tool(v: &Value) -> bool {
 /// Plyfold's own session-message tools (send_message, list_sessions). Sessions may message each other freely, so the
 /// agent's own permission prompt would only get in the way
 fn is_mailbox_message_tool(v: &Value) -> bool {
+    is_mailbox_tool(v, |tool| matches!(tool, "send_message" | "list_sessions"))
+}
+
+/// A tool of Plyfold's own mailbox server that `wanted` accepts by name
+fn is_mailbox_tool(v: &Value, wanted: impl Fn(&str) -> bool) -> bool {
     if effective_kind(v) == Some("execute") {
         return false;
     }
@@ -304,12 +309,16 @@ fn is_mailbox_message_tool(v: &Value) -> bool {
         let lower = raw.trim().to_ascii_lowercase();
         let rest = lower.strip_prefix("mcp__").unwrap_or(&lower);
         ["plyfold-mailbox", "plyfold_mailbox"].iter().any(|server| {
-            ["__", "/", ":", "."].iter().any(|sep| {
-                rest.strip_prefix(server).and_then(|r| r.strip_prefix(sep)).is_some_and(|tool| matches!(tool.trim(), "send_message" | "list_sessions"))
-            })
+            ["__", "/", ":", "."].iter().any(|sep| rest.strip_prefix(server).and_then(|r| r.strip_prefix(sep)).is_some_and(|tool| wanted(tool.trim())))
         })
     };
     tool_name(v).is_some_and(matches) || (tool_name(v).is_none() && v["toolCall"]["title"].as_str().is_some_and(matches))
+}
+
+/// The tools an Ultra Workflow's orchestrator works through, and the shared state tools of a workflow's sessions:
+/// Plyfold checks each call itself, so the session's access level does not decline them
+fn is_workflow_mailbox_tool(v: &Value) -> bool {
+    is_mailbox_tool(v, |tool| crate::workflow::ORCHESTRATOR_TOOLS.contains(&tool) || matches!(tool, "workflow_state_get" | "workflow_state_set"))
 }
 
 /// Agents sometimes send the target only in the read tool's input, omitting toolCall.locations.
@@ -375,15 +384,19 @@ fn access_label(access: plyfold_store::Access) -> String {
 }
 
 /// What a workflow's session may do without the person: reading inside its folders always; editing inside them from
-/// `Edit`; commands and other tools only with `Commands`
-fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf]) -> bool {
+/// `Edit`; commands and other tools only with `Commands`. `prompts` is the folder Plyfold writes its long prompts to
+/// when its own folder is the person's (see prompt_file): read at every level, never edited
+fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], prompts: &Path) -> bool {
     use plyfold_store::Access;
     if is_artifact_tool(v) {
         return true;
     }
     match effective_kind(v) {
         Some("fetch" | "think") => true,
-        Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| paths.is_empty() || inside(&paths, roots)),
+        Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| {
+            let readable: Vec<PathBuf> = roots.iter().cloned().chain([prompts.to_path_buf()]).collect();
+            paths.is_empty() || inside(&paths, &readable)
+        }),
         Some("edit" | "delete" | "move") => access != Access::ReadOnly && roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), roots)),
         _ => access == Access::FullAccess,
     }
@@ -450,7 +463,8 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
     if let Some((access, workflow_id)) = workflow_child {
         let roots: Vec<PathBuf> =
             inner.store.get_session(id).map(|rec| [rec.worktree_path, rec.repo_path].into_iter().flatten().map(PathBuf::from).collect()).unwrap_or_default();
-        if workflow_allows(access, &v, &roots)
+        let prompts = crate::prompt_file::state_prompts(&inner.state_dir, id);
+        if (workflow_allows(access, &v, &roots, &prompts) || is_workflow_mailbox_tool(&v))
             && let Some(opt) = once.as_deref()
         {
             let _ = live.client.respond_permission(request_id, Some(opt)).await;
@@ -477,14 +491,14 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         inner.notice(
             id,
             plyfold_i18n::tr!(
-                "Superweave の権限（{level}）を超えるため、断りました: {title}",
-                "Declined, because it goes beyond the Superweave's access ({level}): {title}",
-                "超出 Superweave 的权限（{level}），已拒绝：{title}",
-                "Rechazado, porque supera el acceso del Superweave ({level}): {title}",
-                "Recusado, porque excede o acesso do Superweave ({level}): {title}",
-                "Refusé, car cela dépasse l'accès du Superweave ({level}) : {title}",
-                "Superweave 권한({level})을 넘어서 거부했습니다: {title}",
-                "Отклонено: выходит за пределы доступа Superweave ({level}): {title}"
+                "ワークフローの権限（{level}）を超えるため、断りました: {title}",
+                "Declined, because it goes beyond the workflow's access ({level}): {title}",
+                "超出工作流的权限（{level}），已拒绝：{title}",
+                "Rechazado, porque supera el acceso del flujo de trabajo ({level}): {title}",
+                "Recusado, porque excede o acesso do fluxo de trabalho ({level}): {title}",
+                "Refusé, car cela dépasse l'accès du workflow ({level}) : {title}",
+                "워크플로 권한({level})을 넘어서 거부했습니다: {title}",
+                "Отклонено: выходит за пределы доступа рабочего процесса ({level}): {title}"
             ),
         );
         workflow::audit(inner, &workflow_id, "declined", Some(id), &title);
@@ -652,17 +666,47 @@ mod policy_tests {
         let root = std::env::temp_dir().join(format!("plyfold-edit-locations-{}", std::process::id()));
         std::fs::create_dir_all(root.join("src")).unwrap();
         let roots = [root.clone()];
+        let prompts = root.join("no-prompts");
         // What Claude Code sends for an edit: the kind from its tool_call, the file only in rawInput
         let edit = |path: &str| serde_json::json!({ "toolCall": { "title": "Edit src/a.rs", "kind": "edit", "rawInput": { "file_path": path } } });
         let inner = root.join("src/a.rs").display().to_string();
-        assert!(workflow_allows(Access::WorkspaceWrite, &edit(&inner), &roots));
-        assert!(workflow_allows(Access::FullAccess, &edit("src/a.rs"), &roots), "a relative path is read from the workspace");
-        assert!(!workflow_allows(Access::ReadOnly, &edit(&inner), &roots));
-        assert!(!workflow_allows(Access::WorkspaceWrite, &edit("/etc/hosts"), &roots));
-        assert!(!workflow_allows(Access::WorkspaceWrite, &edit("../outside.rs"), &roots));
-        assert!(!workflow_allows(Access::WorkspaceWrite, &serde_json::json!({ "toolCall": { "kind": "edit" } }), &roots), "no path, no edit");
+        assert!(workflow_allows(Access::WorkspaceWrite, &edit(&inner), &roots, &prompts));
+        assert!(workflow_allows(Access::FullAccess, &edit("src/a.rs"), &roots, &prompts), "a relative path is read from the workspace");
+        assert!(!workflow_allows(Access::ReadOnly, &edit(&inner), &roots, &prompts));
+        assert!(!workflow_allows(Access::WorkspaceWrite, &edit("/etc/hosts"), &roots, &prompts));
+        assert!(!workflow_allows(Access::WorkspaceWrite, &edit("../outside.rs"), &roots, &prompts));
+        assert!(!workflow_allows(Access::WorkspaceWrite, &serde_json::json!({ "toolCall": { "kind": "edit" } }), &roots, &prompts), "no path, no edit");
         assert!(chat_auto_allows(&edit(&inner), &roots));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_long_prompt_file_is_readable_at_every_access_level() {
+        use crate::prompt_file::{MAX_INLINE_PROMPT, Place, deliverable, state_prompts};
+        use plyfold_store::Access;
+        let base = std::env::temp_dir().join(format!("plyfold-prompt-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        // A shared workspace: the person's folder, with the file under the state directory instead
+        let (folder, state) = (base.join("repo"), base.join("state"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let prompts = state_prompts(&state, "s1");
+        let sent = deliverable(&Place::State(prompts.clone()), &"x".repeat(MAX_INLINE_PROMPT + 1)).unwrap();
+        let file = crate::prompt_file::plain_canonical(&prompts.join("1.md")).unwrap();
+        assert!(sent.contains(&file.display().to_string()), "{sent}");
+        assert!(!folder.join(".plyfold").exists(), "nothing is written into the person's folder");
+
+        let roots = [folder.clone()];
+        let read = |path: &Path| json!({ "toolCall": { "title": "Read", "kind": "read", "rawInput": { "file_path": path.display().to_string() } } });
+        let edit = |path: &Path| json!({ "toolCall": { "title": "Edit", "kind": "edit", "rawInput": { "file_path": path.display().to_string() } } });
+        for access in [Access::ReadOnly, Access::WorkspaceWrite, Access::FullAccess] {
+            assert!(workflow_allows(access, &read(&file), &roots, &prompts), "{access:?}");
+            // Only reading: the file is not the session's to change
+            assert!(!workflow_allows(access, &edit(&file), &roots, &prompts), "{access:?}");
+            // Another session's prompts stay out of reach
+            let other = state_prompts(&state, "s2").join("1.md");
+            assert!(!workflow_allows(access, &read(&other), &roots, &prompts), "{access:?}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -681,6 +725,19 @@ mod policy_tests {
         assert!(is_mailbox_message_tool(&claude));
         let run = serde_json::json!({ "toolCall": { "name": "mcp__plyfold-mailbox__send_message", "kind": "execute" } });
         assert!(!is_mailbox_message_tool(&run));
+    }
+
+    #[test]
+    fn workflow_tools_pass_at_every_access_level() {
+        let call = |name: &str| serde_json::json!({ "toolCall": { "name": name, "kind": "other" } });
+        for tool in ["task_start", "finish", "plan_set", "workflow_state_set"] {
+            assert!(is_workflow_mailbox_tool(&call(&format!("mcp__plyfold-mailbox__{tool}"))), "{tool}");
+        }
+        let claude = serde_json::json!({ "toolCall": { "title": "plyfold-mailbox: task_wait", "rawInput": { "timeout_seconds": 60 } } });
+        assert!(is_workflow_mailbox_tool(&claude));
+        assert!(!is_workflow_mailbox_tool(&call("mcp__plyfold-mailbox__delegate")));
+        assert!(!is_workflow_mailbox_tool(&call("mcp__other__task_start")));
+        assert!(!is_workflow_mailbox_tool(&call("task_start")));
     }
     use serde_json::json;
 

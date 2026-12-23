@@ -1,8 +1,9 @@
-// Superweave: in the asking session's transcript the run_workflow call becomes a card that asks the person to allow the
+// Workflows: in the asking session's transcript the run_workflow call becomes a card that asks the person to allow the
 // script and then points to the side panel, where the workflow shows its phases, sessions, log and result
 import { memo, useEffect, useState } from "react";
 import {
   ArrowUpRight,
+  Braces,
   ChevronRight,
   Circle,
   CircleCheck,
@@ -13,6 +14,7 @@ import {
   MessageCircleQuestionMark,
   Network,
   PanelRight,
+  RotateCcw,
   ShieldQuestion,
   Square,
   Wrench,
@@ -31,10 +33,12 @@ import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCall";
 import { useNow } from "./useNow";
 import { AccessPicker, AuditList, CommandList, GovernanceLimits, StateList } from "./WorkflowGovernance";
+import { OrchestratorProfile, UltraGoal, UltraPlan } from "./WorkflowPlan";
 
 /** Plyfold's run_workflow tool, however the agent names its MCP tools */
 export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  return mailboxTool(tool) === "run_workflow";
+  const name = mailboxTool(tool);
+  return name === "run_workflow" || name === "run_ultra_workflow";
 }
 
 /** The workflow a run_workflow call asked for, from the tool's result ({"workflow": ...}); null until it has answered */
@@ -218,7 +222,8 @@ const PhaseGroup = memo(
     a.group.agents.every((agent, i) => sameAgent(agent, b.group.agents[i])),
 );
 
-const KIND_KEY: Record<string, MessageKey> = {
+/** Labels for ACP tool kinds (read, edit, execute, ...); other kinds read as "Other" */
+export const TOOL_KIND_KEY: Record<string, MessageKey> = {
   read: "subagent.wfKindRead",
   edit: "subagent.wfKindEdit",
   delete: "subagent.wfKindDelete",
@@ -297,6 +302,7 @@ const AgentRow = memo(
                 {toolCount}
               </span>
             )}
+            <FollowUps agent={agent} />
             <span className="w-12 shrink-0 text-right font-mono text-muted-foreground tabular">
               {queued ? t("subagent.wfWaiting") : agent.started_at !== null ? <Elapsed start={agent.started_at} end={end} /> : "—"}
             </span>
@@ -319,15 +325,57 @@ const AgentRow = memo(
   (a, b) => a.onOpen === b.onOpen && a.activity === b.activity && sameAgent(a.agent, b.agent),
 );
 
+/** The follow-ups Plyfold sent a session on its own: re-asks for the schema and retries after a failed turn. Only
+ * those it took show, as an icon and a count; the sentence is in the tooltip and the details */
+function FollowUps({ agent }: { agent: WorkflowAgent }) {
+  const t = useT();
+  const reasks = agent.reasks ?? 0;
+  const retries = agent.retries ?? 0;
+  return (
+    <>
+      {retries > 0 && (
+        <span className="flex shrink-0 items-center gap-0.5 font-mono text-muted-foreground tabular" title={t("subagent.wfRetries", { count: retries })}>
+          <RotateCcw className="size-3" aria-hidden />
+          {retries}
+        </span>
+      )}
+      {reasks > 0 && (
+        <span className="flex shrink-0 items-center gap-0.5 font-mono text-muted-foreground tabular" title={t("subagent.wfReasks", { count: reasks })}>
+          <Braces className="size-3" aria-hidden />
+          {reasks}
+        </span>
+      )}
+    </>
+  );
+}
+
 function AgentDetails({ agent, activity }: { agent: WorkflowAgent; activity?: ToolActivity }) {
   const t = useT();
   const kinds = Object.entries(activity?.tools ?? {}).sort((a, b) => b[1] - a[1]);
+  const reasks = agent.reasks ?? 0;
+  const retries = agent.retries ?? 0;
   return (
     <div className="flex flex-col gap-2 py-1 pr-2 pb-2 pl-8">
       <div className="flex flex-col gap-1">
         <span className="text-muted-foreground">{t("subagent.wfPrompt")}</span>
         <p className="m-0 max-h-40 overflow-auto rounded-md bg-muted p-2 wrap-anywhere whitespace-pre-wrap text-foreground">{agent.prompt || "—"}</p>
       </div>
+      {(retries > 0 || reasks > 0) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          {retries > 0 && (
+            <span className="flex items-center gap-1">
+              <RotateCcw className="size-3" aria-hidden />
+              {t("subagent.wfRetries", { count: retries })}
+            </span>
+          )}
+          {reasks > 0 && (
+            <span className="flex items-center gap-1">
+              <Braces className="size-3" aria-hidden />
+              {t("subagent.wfReasks", { count: reasks })}
+            </span>
+          )}
+        </div>
+      )}
       {activity && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           {kinds.length === 0 && <span>{t("subagent.wfNoTools")}</span>}
@@ -336,7 +384,7 @@ function AgentDetails({ agent, activity }: { agent: WorkflowAgent; activity?: To
             return (
               <span key={kind} className="flex items-center gap-1">
                 <Icon className="size-3" aria-hidden />
-                {t(KIND_KEY[kind] ?? "subagent.wfKindOther")}
+                {t(TOOL_KIND_KEY[kind] ?? "subagent.wfKindOther")}
                 <span className="font-mono text-foreground tabular">{count}</span>
               </span>
             );
@@ -396,6 +444,7 @@ export function WorkflowCard({
   const firstStart = Math.min(...workflow.agents.map((a) => a.started_at ?? Infinity));
   const since = Number.isFinite(firstStart) ? firstStart : null;
   const done = workflow.agents.filter((a) => agentDone(a)).length;
+  const ultra = workflow.ultra ?? null;
 
   return (
     <div className="overflow-hidden rounded-[10px] border bg-card text-xs">
@@ -435,8 +484,12 @@ export function WorkflowCard({
 
       {pending && full && (
         <div className="flex flex-col gap-2 border-t px-2.5 py-2">
-          <p className="m-0 text-muted-foreground">{t("subagent.wfAsk")}</p>
-          <span className="font-mono text-muted-foreground tabular">{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
+          <p className="m-0 text-muted-foreground">{t(ultra ? "subagent.wfUltraAsk" : "subagent.wfAsk")}</p>
+          {ultra && <UltraGoal goal={ultra.goal} />}
+          <span className="flex flex-wrap gap-x-3 font-mono text-muted-foreground tabular">
+            <span>{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
+            {ultra && <OrchestratorProfile ultra={ultra} />}
+          </span>
           <GovernanceLimits workflow={workflow} />
           <CommandList workflow={workflow} />
           <AccessPicker value={access ?? workflow.governance.access} onChange={setAccess} />
@@ -465,12 +518,12 @@ export function WorkflowCard({
           </div>
         </div>
       )}
-      {pending && full && (
+      {pending && full && !ultra && (
         <Fold label={t("subagent.wfScript")} defaultOpen>
           {() => <Code text={script || "—"} />}
         </Fold>
       )}
-      {pending && full && workflow.inputs != null && (
+      {pending && full && !ultra && workflow.inputs != null && (
         <Fold label={t("subagent.wfInputs")}>{() => <Code text={JSON.stringify(workflow.inputs, null, 2)} />}</Fold>
       )}
 
@@ -511,8 +564,24 @@ export function WorkflowCard({
         </div>
       )}
 
+      {/* An Ultra Workflow: the orchestrator and the plan take the place of phases; every session it started, a
+          task's earlier runs included, stays one fold away */}
+      {!pending && full && ultra && workflow.status !== "denied" && <UltraPlan workflow={workflow} onOpen={onOpenAgent} />}
+      {!pending && full && ultra && <Fold label={t("subagent.wfGoal")}>{() => <UltraGoal goal={ultra.goal} />}</Fold>}
+      {!pending && full && ultra && workflow.agents.length > 0 && (
+        <Fold label={t("subagent.wfSessions", { count: workflow.agents.length })}>
+          {() => (
+            <ul className="m-0 flex list-none flex-col p-0">
+              {workflow.agents.map((agent) => (
+                <AgentRow key={agent.session} agent={agent} onOpen={onOpenAgent ?? NO_OPEN} activity={activity[agent.session]} />
+              ))}
+            </ul>
+          )}
+        </Fold>
+      )}
       {!pending &&
         full &&
+        !ultra &&
         phaseGroups(workflow).map((group, i) => (
           <PhaseGroup
             key={`${i}-${group.name ?? ""}`}
@@ -598,10 +667,12 @@ export function workflowOutcome(text: string): { id: string | null; status: Work
 }
 
 /**
- * A message from a workflow (rather than a session): Superweave hands its outcome back this way, from the workflow's id
- * ("w…"; sessions are "s…"), so a session titled like one is not taken for it
+ * A message from a workflow (rather than a session): a workflow hands its outcome back this way, from the workflow's id
+ * ("w…"; sessions are "s…"), so a session titled like one is not taken for it. Messages stored before the rename carry
+ * the old "Superweave: " prefix.
  */
-export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && peer.title.startsWith("Superweave: ");
+const WORKFLOW_SENDER = /^(?:Workflow|Superweave): /;
+export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && WORKFLOW_SENDER.test(peer.title);
 
 /** A finished workflow's outcome in the transcript: what it returned, folded, and a way to its side panel */
 export function WorkflowDone({ sessionId, peer, text, at }: { sessionId?: string; peer: { id: string; title: string }; text: string; at: number | null }) {
@@ -614,7 +685,7 @@ export function WorkflowDone({ sessionId, peer, text, at }: { sessionId?: string
     if (!workflow && sessionId) void useStore.getState().loadWorkflows(sessionId);
   }, [workflow, sessionId]);
   const status = workflow?.status ?? outcome.status ?? "done";
-  const title = workflow?.title ?? peer.title.replace(/^Superweave: /, "");
+  const title = workflow?.title ?? peer.title.replace(WORKFLOW_SENDER, "");
   const starts = (workflow?.agents ?? []).map((a) => a.started_at).filter((v): v is number => v !== null);
   const took = workflow?.finished_at && starts.length ? workflow.finished_at - Math.min(...starts) : null;
   const result = outcome.result ?? workflow?.result ?? null;

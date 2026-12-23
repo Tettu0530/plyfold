@@ -6,8 +6,8 @@ export const store: Record<keyof typeof source, string> = {
   notifyPermission: "Esperando permiso",
   notifyError: "Detenido con error: {error}",
   notifyTurnEnded: "Turno finalizado",
-  notifyWorkflowDone: "Superweave «{title}» terminado",
-  notifyWorkflowFailed: "Superweave «{title}» falló",
+  notifyWorkflowDone: "Flujo de trabajo «{title}» terminado",
+  notifyWorkflowFailed: "El flujo de trabajo «{title}» falló",
   notifyDelegateDone: "La sesión delegada terminó su turno",
   notifyLimited: "Detenida por un límite de uso",
   notifyStalled: "Estancada",
@@ -23,4 +23,6 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "No se pudo iniciar una de las sesiones iniciadas en paralelo: {error}",
   rerunUnavailable: "Esta sesión no tiene worktree ni primera instrucción, así que no puede ejecutarse de nuevo.",
   rerunFailed: "No se pudo iniciar la ejecución de nuevo: {error}",
+  rewindFailed: "No se pudo rebobinar: {error}",
+  forkFailed: "No se pudo bifurcar: {error}",
 };

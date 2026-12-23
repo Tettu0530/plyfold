@@ -1,4 +1,5 @@
 import {
+  BrushCleaning,
   Bell,
   ChevronLeft,
   CircleArrowUp,
@@ -21,7 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { useT, LANGS, type Lang, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isMac, isWindows } from "@/lib/platform";
-import type { AppInfo, AppSettings, EditorChoice, SettingsView as Paths } from "@/lib/types";
+import type { AppInfo, AppSettings, EditorChoice, MarkdownMode, SettingsView as Paths } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_QUOTA_SUMMARY_COUNT,
@@ -35,6 +36,7 @@ import { Keys } from "./Keys";
 import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
+import { WorktreeCleanup } from "./WorktreeCleanup";
 import { PluginSettings } from "./PluginSettings";
 import { SharedMcp } from "./SharedMcp";
 import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
@@ -66,6 +68,7 @@ const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "notifications", label: "settings.sectionNotifications", Icon: Bell },
   { id: "diff", label: "settings.sectionDiff", Icon: GitCompare },
   { id: "repos", label: "settings.sectionRepos", Icon: FolderGit2 },
+  { id: "worktrees", label: "settings.sectionWorktrees", Icon: BrushCleaning },
   { id: "mcp", label: "settings.sectionMcp", Icon: Plug },
   { id: "plugins", label: "settings.sectionPlugins", Icon: Puzzle },
   { id: "storage", label: "settings.sectionStorage", Icon: HardDrive },
@@ -99,6 +102,11 @@ export function SettingsView() {
       // Only a convenience
     }
   };
+  // Opened for one section (the sidebar's "Clean up worktrees"): show it
+  const asked = view?.section;
+  useEffect(() => {
+    if (asked && SECTIONS.some((sec) => sec.id === asked)) setCurrent(asked);
+  }, [asked, view]);
   const tabs = useRef<HTMLDivElement>(null);
   // ↑↓ move through the list (like a tab list), focusing and showing the section
   const onTabKey = (e: React.KeyboardEvent) => {
@@ -325,6 +333,9 @@ export function SettingsView() {
                 <Row label={t("settings.resumeAfterLimit")} htmlFor="st-resume" detail={t("settings.resumeAfterLimitDetail")}>
                   <Switch id="st-resume" checked={settings.resume_after_limit ?? true} onCheckedChange={(v) => change({ resume_after_limit: v })} />
                 </Row>
+                <Row label={t("settings.subagentsViaPlyfold")} htmlFor="st-subagents" detail={t("settings.subagentsViaPlyfoldDetail")}>
+                  <Switch id="st-subagents" checked={settings.subagents_via_plyfold ?? true} onCheckedChange={(v) => change({ subagents_via_plyfold: v })} />
+                </Row>
                 <Row label={t("settings.stall")} detail={t("settings.stallDetail")}>
                   <Segmented<number>
                     label={t("settings.stall")}
@@ -447,6 +458,18 @@ export function SettingsView() {
                     }))}
                   />
                 </Row>
+                <Row label={t("settings.markdownMode")} detail={t("settings.markdownModeDetail")}>
+                  <Segmented<MarkdownMode>
+                    label={t("settings.markdownMode")}
+                    value={settings.markdown_mode ?? "preview"}
+                    onChange={(v) => change({ markdown_mode: v })}
+                    options={[
+                      { value: "preview", label: <span className="px-2">{t("settings.markdownModePreview")}</span> },
+                      { value: "edit", label: <span className="px-2">{t("settings.markdownModeEdit")}</span> },
+                      { value: "source", label: <span className="px-2">{t("settings.markdownModeSource")}</span> },
+                    ]}
+                  />
+                </Row>
                 <Row
                   label={t("settings.cleanup")}
                   htmlFor="st-cleanup"
@@ -458,6 +481,10 @@ export function SettingsView() {
 
               <Section id="repos" title={t("settings.sectionRepos")}>
                 <RepoSettings onError={setError} />
+              </Section>
+
+              <Section id="worktrees" title={t("settings.sectionWorktrees")}>
+                <WorktreeCleanup />
               </Section>
 
               <Section id="mcp" title={t("settings.sectionMcp")}>

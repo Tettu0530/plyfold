@@ -130,10 +130,14 @@ interface Options {
   text: string;
   setText: (t: string) => void;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
-  /** Element the list rises from (the composer box) */
+  /**
+   * A command that acts when picked instead of being typed out (Plyfold's own, such as /ultra-workflow): called with
+   * the command and the text after "/query"; true when it acted, and the input then keeps only that text
+   */
+  onRun?: (command: SlashCommand, rest: string) => boolean;
 }
 
-export function useSlash({ commands, models = [], dirs = [], text, setText, textRef }: Options) {
+export function useSlash({ commands, models = [], dirs = [], text, setText, textRef, onRun }: Options) {
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   // A list closed with esc stays closed until the text no longer starts a command
@@ -169,7 +173,14 @@ export function useSlash({ commands, models = [], dirs = [], text, setText, text
       setCaret(next.caret);
     });
   };
-  const pick = (c: SlashCommand) => place(insertCommand(text, caret, c.name));
+  const pick = (c: SlashCommand) => {
+    const rest = text.slice(caret).replace(/^\S*/, "").trimStart();
+    if (onRun?.(c, rest)) {
+      setText("");
+      return;
+    }
+    place(insertCommand(text, caret, c.name));
+  };
   /** Put a value in place of the argument being typed, followed by a space */
   const pickValue = (v: string) => {
     if (!arg) return;

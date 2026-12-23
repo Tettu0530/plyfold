@@ -1,4 +1,4 @@
-// A question a running Superweave program put to the person (plyfold.ask), above the composer like the agent's own
+// A question a running workflow program put to the person (plyfold.ask), above the composer like the agent's own
 // questions. The program waits until it is answered or the workflow is stopped
 import { Check, Network, Square } from "lucide-react";
 import { useId, useState } from "react";

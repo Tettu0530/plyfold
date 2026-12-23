@@ -112,6 +112,37 @@ pub(crate) fn remove_registry_agent(state: State<'_, AppState>, id: String) -> C
     state.reload()
 }
 
+/// Every agent Plyfold can start, how it starts, and the ACP Registry's version of it (read when the screen opens)
+#[tauri::command]
+pub(crate) async fn agents(state: State<'_, AppState>) -> CmdResult<Vec<registry::AgentInfo>> {
+    let (dir, path) = (state.state_dir.clone(), state.config_path.clone());
+    let cfg = state.config.read().unwrap().clone();
+    tauri::async_runtime::spawn_blocking(move || registry::agents(&dir, &path, &cfg)).await.map_err(err)?
+}
+
+/// Move an agent to the ACP Registry's version
+#[tauri::command]
+pub(crate) async fn update_agent(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let (dir, path) = (state.state_dir.clone(), state.config_path.clone());
+    tauri::async_runtime::spawn_blocking(move || registry::update(&dir, &path, &id)).await.map_err(err)??;
+    state.reload()
+}
+
+/// Put a built-in agent's launch back to Plyfold's own
+#[tauri::command]
+pub(crate) fn reset_agent(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    registry::reset(&state.state_dir, &state.config_path, &id)?;
+    state.reload()
+}
+
+/// Save how an agent starts (a new id adds an agent)
+#[tauri::command]
+pub(crate) fn save_agent(state: State<'_, AppState>, id: String, launch: registry::Launch) -> CmdResult<()> {
+    let agents = state.config.read().unwrap().agents.clone();
+    registry::save(&state.config_path, &agents, &id, launch)?;
+    state.reload()
+}
+
 /// How much of the subscription's 5-hour and weekly windows a profile has used
 #[tauri::command]
 pub(crate) async fn profile_quota(state: State<'_, AppState>, profile: String) -> CmdResult<plyfold_core::quota::QuotaReport> {

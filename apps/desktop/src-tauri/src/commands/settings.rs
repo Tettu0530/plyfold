@@ -33,7 +33,7 @@ pub(crate) struct AppSettings {
     pub(crate) notify_turn_end: bool,
     /// Notify when an agent asks for permission in a session you are not looking at
     pub(crate) notify_permission: bool,
-    /// Notify when a Superweave finishes or fails
+    /// Notify when a workflow finishes or fails
     pub(crate) notify_workflow: bool,
     /// Notify when a delegated session finishes its turn
     pub(crate) notify_delegate: bool,
@@ -57,6 +57,8 @@ pub(crate) struct AppSettings {
     pub(crate) chat_group_name: String,
     /// How sessions are ordered inside a sidebar group: "recent" (latest activity first) / "manual" (placed by hand)
     pub(crate) sidebar_sort: String,
+    /// Leave suspended sessions out of the sidebar (pinned ones and those open in a pane stay)
+    pub(crate) sidebar_hide_suspended: bool,
     /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
     pub(crate) sidebar_group_order: Vec<String>,
     /// Maximum number of profiles whose 5-hour balance appears in the header
@@ -69,10 +71,14 @@ pub(crate) struct AppSettings {
     pub(crate) max_parallel_checks: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
     pub(crate) resume_after_limit: bool,
+    /// Claude Code hands work to Plyfold sessions (delegate) instead of its own subagents, so the turn stays free
+    pub(crate) subagents_via_plyfold: bool,
     /// Stop the agent of a session idle this many minutes to free memory (0: never); the next prompt reopens it
     pub(crate) suspend_after_minutes: u32,
     /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
     pub(crate) panel_mode: String,
+    /// How a Markdown file opens in the file view: "preview" / "edit" (rich editor) / "source" (plain text)
+    pub(crate) markdown_mode: String,
 }
 
 impl Default for AppSettings {
@@ -100,14 +106,17 @@ impl Default for AppSettings {
             default_mode: String::new(),
             chat_group_name: String::new(),
             sidebar_sort: "recent".into(),
+            sidebar_hide_suspended: false,
             sidebar_group_order: Vec::new(),
             quota_summary_count: 2,
             quota_summary_window: "lower".into(),
             max_parallel: 2,
             max_parallel_checks: 2,
             resume_after_limit: true,
+            subagents_via_plyfold: true,
             suspend_after_minutes: 15,
             panel_mode: "hybrid".into(),
+            markdown_mode: "preview".into(),
         }
     }
 }
@@ -277,6 +286,7 @@ pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -
     std::fs::rename(tmp, path).map_err(err)?;
     state.engine.set_stall_after(Duration::from_secs(settings.stall_seconds));
     state.engine.set_resume_after_limit(settings.resume_after_limit);
+    state.engine.set_subagents_via_plyfold(settings.subagents_via_plyfold);
     state.engine.set_suspend_after(suspend_after(&settings));
     *state.settings.write().unwrap() = settings;
     Ok(())

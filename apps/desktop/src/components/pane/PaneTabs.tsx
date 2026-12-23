@@ -67,7 +67,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   });
   const asking = useStore((s) => isAsking(s.sessions[id]));
   const resting = useStore((s) => isResting(s.sessions[id]));
-  // A Superweave waiting to be allowed reads as a permission request
+  // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, id));
   const status = allowing ? "awaiting_permission" : record?.status;
   const attention = useStore((s): "permission" | "question" | null => {
@@ -123,7 +123,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
             : isGit(id)
               ? t("pane.git")
               : isDiff(id)
-                ? t(isSessionDiff(id) ? "diff.sessionChanges" : turnOfDiff(id) ? "diff.turnChanges" : "diff.diffTab")
+                ? t(isSessionDiff(id) ? "diff.branchChanges" : turnOfDiff(id) ? "diff.turnChanges" : "diff.diffTab")
                 : isFiles(id)
                   ? filesSession
                     ? t("pane.filesTab", { title: filesSession })

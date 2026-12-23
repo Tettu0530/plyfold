@@ -44,6 +44,13 @@ pub struct BranchStatus {
     pub url: Option<String>,
 }
 
+/// A PR title and body the caller drafted; either may be absent
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PrDraft {
+    pub title: Option<String>,
+    pub body: Option<String>,
+}
+
 /// Per session: when its `branch_status` hooks last answered, and what they said
 type BranchStatusCache = Mutex<HashMap<String, (Instant, Vec<BranchStatus>)>>;
 
@@ -265,8 +272,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Open a PR for the session's branch, with the title and body a `pr_create` hook gives (the first that gives each)
-    pub async fn create_pr_checked(&self, id: &str) -> Result<String, CoreError> {
+    /// Open a PR for the session's branch, with the title and body a `pr_create` hook gives (the first that gives each).
+    /// What no hook gives comes from `draft` (a title and body the caller wrote, e.g. from a comparison), then the defaults
+    pub async fn create_pr_checked(&self, id: &str, draft: PrDraft) -> Result<String, CoreError> {
         let repo = self.inner.store.get_session(id).ok().and_then(|r| r.repo_path);
         let target = match repo {
             Some(repo) => tokio::task::spawn_blocking(move || plyfold_worktree::current_branch(Path::new(&repo))).await.ok().flatten(),
@@ -278,6 +286,9 @@ impl Engine {
             title = title.or_else(|| clipped(&v["title"], MAX_PR_TITLE));
             body = body.or_else(|| clipped(&v["body"], MAX_PR_BODY));
         }
+        let given = |text: Option<String>, max: usize| text.and_then(|t| clipped(&Value::String(t), max));
+        title = title.or_else(|| given(draft.title, MAX_PR_TITLE));
+        body = body.or_else(|| given(draft.body, MAX_PR_BODY));
         let engine = self.clone();
         let id = id.to_string();
         tokio::task::spawn_blocking(move || engine.create_pr_with(&id, title, body)).await.map_err(|e| CoreError::Plugin(e.to_string()))?

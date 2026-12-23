@@ -1,4 +1,21 @@
-import { Bot, ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
+import {
+  Bot,
+  ChevronRight,
+  CircleArrowUp,
+  GitBranch,
+  History,
+  KeyRound,
+  ListFilter,
+  ListTodo,
+  Pencil,
+  Pin,
+  Play,
+  RotateCcw,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Spinner } from "./icons";
 import { memo, useId, useMemo, useRef, useState } from "react";
 
@@ -21,13 +38,15 @@ import {
   isBusyStatus,
 } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
-import type { SessionRecord } from "@/lib/types";
+import type { KeptBranch, SessionRecord } from "@/lib/types";
+import { useUnmerged } from "./useUnmerged";
 import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
+import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
-import { CHAT_GROUP, groupsOf, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
+import { CHAT_GROUP, groupsOf, hiddenBySuspendFilter, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
 import { keysOf } from "@/lib/keymap";
 import { useBindings } from "@/state/keys";
 import { downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
@@ -43,6 +62,7 @@ export function Sidebar() {
   const focusedTab = useStore((s) => s.panes[s.focusedPane]);
   const layout = useStore((s) => s.layout);
   const openInPane = useStore((s) => s.openInPane);
+  const switchToSession = useStore((s) => s.switchToSession);
   const setSearchOpen = useStore((s) => s.setSearchOpen);
   const openSettings = useStore((s) => s.openSettings);
   const settingsOpen = useStore((s) => !!s.settingsView);
@@ -64,16 +84,20 @@ export function Sidebar() {
   // The pinned sessions on top; the rest grouped by repository (in the order the user placed the groups, else latest first)
   const sidebarSort = useStore((s) => s.settings.sidebar_sort ?? "recent");
   const groupOrder = useStore((s) => s.settings.sidebar_group_order);
-  const { pinned, groups } = useMemo(() => {
-    // A delegated session is shown under the session that started it (its badge and side panel), not as a row
-    const listed = Object.values(records).filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records));
-    return {
-      pinned: pinnedOf(listed),
-      groups: groupsOf(listed, sidebarSort, groupOrder),
-    };
-  }, [records, sidebarSort, groupOrder]);
-
+  const hideSuspended = useStore((s) => !!s.settings.sidebar_hide_suspended);
+  // A delegated session is shown under the session that started it (its badge and side panel), not as a row
+  const listed = useMemo(() => Object.values(records).filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records)), [records]);
   const open = new Set(openTabs({ panes, paneTabs, layout }));
+  const hidden = hideSuspended ? hiddenBySuspendFilter(listed, open) : null;
+  const hiddenKey = hidden ? [...hidden].join("\0") : "";
+  const { pinned, groups } = useMemo(() => {
+    const shown = hiddenKey ? listed.filter((r) => !hiddenKey.split("\0").includes(r.id)) : listed;
+    return {
+      pinned: pinnedOf(shown),
+      groups: groupsOf(shown, sidebarSort, groupOrder),
+    };
+  }, [listed, hiddenKey, sidebarSort, groupOrder]);
+
   const renderRow = (r: SessionRecord, showRepo?: boolean) => (
     <SessionRow
       key={r.id}
@@ -87,7 +111,7 @@ export function Sidebar() {
       unread={unread[r.id] ? (unread[r.id]?.error ? "error" : "turn") : null}
       repoLabel={showRepo && !r.chat ? repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null) : undefined}
       renameSession={renameSession}
-      openInPane={openInPane}
+      switchToSession={switchToSession}
     />
   );
   const trashed = useMemo(
@@ -97,6 +121,9 @@ export function Sidebar() {
         .sort((a, b) => (b.trashed_at ?? 0) - (a.trashed_at ?? 0)),
     [records],
   );
+  // Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed)
+  const kept = useStore((s) => s.keptBranches);
+  const { noteKeptBranches: addKept, dismissKeptBranches } = useStore.getState();
 
   return (
     <nav data-sidebar aria-label={t("sidebar.label")} style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r bg-sidebar">
@@ -119,17 +146,29 @@ export function Sidebar() {
           <span className="grow text-left">{t("sidebar.search")}</span>
           <Keys keys={keys.search} />
         </button>
-        <button
-          type="button"
-          aria-pressed={open.has(COMPARISON_HISTORY_PANE)}
-          onClick={() => void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE)}
-          className={cn(
-            "relative flex h-7 items-center gap-2 rounded-lg px-2 text-left text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
-          )}
-        >
-          <History className="size-4" aria-hidden />
-          {t("compare.history")}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-pressed={open.has(COMPARISON_HISTORY_PANE)}
+            onClick={() => void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE)}
+            className={cn(
+              "relative flex h-7 min-w-0 grow items-center gap-2 rounded-lg px-2 text-left text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
+            )}
+          >
+            <History className="size-4" aria-hidden />
+            {t("compare.history")}
+          </button>
+          <button
+            type="button"
+            aria-pressed={hideSuspended}
+            aria-label={t("sidebar.hideSuspended")}
+            title={t("sidebar.hideSuspended")}
+            onClick={() => void useStore.getState().saveSettings({ sidebar_hide_suspended: !hideSuspended })}
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+          >
+            <ListFilter className="size-4" aria-hidden />
+          </button>
+        </div>
       </div>
 
       <div data-sidebar-list className="flex min-h-0 grow flex-col overflow-y-auto px-2">
@@ -175,11 +214,13 @@ export function Sidebar() {
             </div>
           );
         })}
+        {hidden && hidden.size > 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("sidebar.suspendedHidden", { count: hidden.size })}</p>}
       </div>
 
       <div className="flex flex-col border-t p-2">
         <UpdateRow />
-        {trashed.length > 0 && <TrashGroup items={trashed} />}
+        {kept.length > 0 && <KeptBranches items={kept} onDismiss={dismissKeptBranches} />}
+        {trashed.length > 0 && <TrashGroup items={trashed} onKept={addKept} />}
         <button
           type="button"
 
@@ -221,11 +262,11 @@ type RowProps = {
   unread: "error" | "turn" | null;
   repoLabel?: string;
   renameSession: (id: string, title: string) => Promise<void>;
-  openInPane: (id: string, slot?: number, key?: string) => Promise<void> | void;
+  switchToSession: (id: string) => Promise<void>;
 };
 
 /**
- * One session. First line: agent, title, unread dot and the state icon (with its word only while something is going on).
+ * One session. First line: agent, title, the Git state icon when it needs a look, unread dot and the state icon (with its word only while something is going on).
  * Second line: the profile (and the repository in the pinned section), and how long ago it was active.
  * Drag it onto a pane to open it there, or inside the sidebar to pin and place it
  */
@@ -240,12 +281,12 @@ const SessionRow = memo(function SessionRow({
   unread,
   repoLabel,
   renameSession,
-  openInPane,
+  switchToSession,
 }: RowProps) {
   const t = useT();
   const asking = useStore((s) => isAsking(s.sessions[r.id]));
   const resting = useStore((s) => isResting(s.sessions[r.id]));
-  // A Superweave waiting to be allowed reads as a permission request
+  // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, r.id));
   const status = allowing ? "awaiting_permission" : r.status;
   const st = resting && status === "working" ? { ...STATUS.working, color: "text-muted-foreground" } : STATUS[status];
@@ -265,7 +306,7 @@ const SessionRow = memo(function SessionRow({
           title={compact ? t("sidebar.rowTitle", { title: r.title, profile, age: updatedAge }) : undefined}
           onClick={(e) => {
             e.preventDefault();
-            void openInPane(r.id, undefined, `session:${r.id}`);
+            void switchToSession(r.id);
           }}
           className={cn(
             "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",
@@ -304,6 +345,7 @@ const SessionRow = memo(function SessionRow({
               <span className="min-w-0 grow truncate">{r.title}</span>
             )}
             <SubagentBadge parentId={r.id} />
+            <SessionGitIcon record={r} />
             {unread && (
               <span
                 role="img"
@@ -529,17 +571,23 @@ function UpdateRow() {
  * deleted for good; deleting asks whether its worktree and branch go too. Records left for 30 days are deleted at the
  * next start, without their worktrees
  */
-function TrashGroup({ items }: { items: SessionRecord[] }) {
+function TrashGroup({ items, onKept }: { items: SessionRecord[]; onKept: (kept: KeptBranch[]) => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { restoreSession, removeSession } = useStore.getState();
-  const run = (p: Promise<void>) => {
+  const run = (p: Promise<KeptBranch | null | void>) => {
     setError(null);
-    void p.then(() => setConfirm(null)).catch((e) => setError(String(e)));
+    void p
+      .then((kept) => {
+        setConfirm(null);
+        if (kept) onKept([kept]);
+      })
+      .catch((e) => setError(String(e)));
   };
   const anyWorktree = !!items.find((r) => r.id === confirm)?.worktree_path;
+  const unmerged = useUnmerged(anyWorktree && confirm ? [confirm] : [])[0];
   const choices = confirm && (
     <div className="flex flex-col gap-0.5 nested-surface-1 border">
       {anyWorktree && (
@@ -552,6 +600,7 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
           {t("sessionMenu.deleteWithWorktree")}
         </button>
       )}
+      {unmerged && <p className="px-2 pb-1 text-xs leading-relaxed text-muted-foreground">{t("sidebar.unmergedKept", { ...unmerged })}</p>}
       <button
         type="button"
         onClick={() => run(removeSession(confirm, false))}
@@ -613,7 +662,7 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
               </div>
             ))}
           </div>
-          <EmptyTrashButton count={items.length} hasWorktrees={items.some((r) => !!r.worktree_path)} />
+          <EmptyTrashButton count={items.length} withWorktrees={items.filter((r) => !!r.worktree_path).map((r) => r.id)} onKept={onKept} />
           <p className="px-2 pt-0.5 text-xs leading-relaxed text-muted-foreground">{t("sidebar.trashNote")}</p>
           {error && <p className="px-2 text-xs whitespace-pre-wrap text-error">{error}</p>}
         </div>
@@ -622,13 +671,41 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
   );
 }
 
-function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees: boolean }) {
+/** Branches kept when their worktree was deleted, with how to delete them by hand */
+function KeptBranches({ items, onDismiss }: { items: KeptBranch[]; onDismiss: () => void }) {
+  const t = useT();
+  return (
+    <div role="status" className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
+      <GitBranch className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <div className="flex min-w-0 grow flex-col gap-1">
+        {items.map((b) => (
+          <p key={b.branch} className="break-words">
+            {t("sidebar.keptBranch", { ...b })}
+          </p>
+        ))}
+      </div>
+      <button
+        type="button"
+        aria-label={t("common.close")}
+        title={t("common.close")}
+        onClick={onDismiss}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-foreground"
+      >
+        <X className="size-3.5" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+function EmptyTrashButton({ count, withWorktrees, onKept }: { count: number; withWorktrees: string[]; onKept: (kept: KeptBranch[]) => void }) {
   const t = useT();
   const description = useId();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const hasWorktrees = withWorktrees.length > 0;
+  const unmerged = useUnmerged(open ? withWorktrees : []);
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -638,7 +715,7 @@ function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees
     setBusy(true);
     setError(null);
     try {
-      await useStore.getState().emptyTrash(removeWorktrees);
+      onKept(await useStore.getState().emptyTrash(removeWorktrees));
       changeOpen(false);
     } catch (e) {
       setError(String(e));
@@ -676,6 +753,7 @@ function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees
       >
         <p id={description} className="px-2 py-1.5 text-muted-foreground">
           {t("sidebar.emptyTrashConfirm", { count })}
+          {unmerged.length > 0 && <> {t("sidebar.unmergedKeptMany", { count: unmerged.length })}</>}
         </p>
         {(hasWorktrees ? [false, true] : [false]).map((removeWorktrees) => (
           <button

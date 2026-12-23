@@ -1,0 +1,317 @@
+//! Long prompts handed over as a file. A prompt that `delegate`, `plyfold.agent` or `plyfold.reply` sends is checked
+//! here (shared with the workflow dry run), and one longer than [`MAX_INLINE_PROMPT`] is written whole to a Markdown
+//! file the session can read, while the agent gets a short prompt that points to it, with the start of the file as a
+//! preview.
+//!
+//! Where the file goes depends on the session's folder:
+//! - its own worktree: `.plyfold/prompts/<n>.md` inside it, kept out of git through the repository's `info/exclude`,
+//!   so it never shows in diffs, combines or commits; it goes with the worktree;
+//! - a workflow's empty folder (workspace "none"): `.plyfold/prompts/<n>.md` inside it;
+//! - any other folder (a workflow's shared, read-only folder, or the repository of a delegated session without a
+//!   worktree): never into the person's files, but under Plyfold's state directory, `prompts/<session>/<n>.md`. The
+//!   permission policy lets a workflow's or delegated session read that folder at every access level.
+use std::io;
+use std::path::{Path, PathBuf};
+
+use plyfold_store::SessionRecord;
+
+/// The longest prompt sent to an agent as it is
+pub const MAX_INLINE_PROMPT: usize = 60_000;
+/// The longest prompt accepted at all (delegate and workflows); longer ones are refused
+pub const MAX_PROMPT: usize = 4 * 1024 * 1024;
+/// How much of the file the short prompt shows, in characters
+const PREVIEW_CHARS: usize = 2_000;
+/// Where prompt files go inside a session's own folder, and the line that keeps them out of git
+const PROMPTS_DIR: [&str; 2] = [".plyfold", "prompts"];
+const EXCLUDE_PATTERN: &str = "/.plyfold/prompts/";
+
+/// The checks on a prompt that need nothing written: shared by the real calls and the workflow dry run
+pub(crate) fn check_prompt(prompt: &str) -> Result<(), String> {
+    if prompt.trim().is_empty() {
+        return Err("The prompt is empty.".into());
+    }
+    if prompt.len() > MAX_PROMPT {
+        return Err(format!(
+            "The prompt is {} bytes, over the limit of {MAX_PROMPT} bytes ({} MiB), so it was not sent. Write the material to files in the repository and point to them in the prompt, or pass a summary instead.",
+            prompt.len(),
+            MAX_PROMPT / (1024 * 1024)
+        ));
+    }
+    Ok(())
+}
+
+/// Where a session's prompt files go
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// The session's own git worktree: the folder, kept out of git
+    Worktree(PathBuf),
+    /// A workflow's empty folder
+    Folder(PathBuf),
+    /// Plyfold's state directory, for a session whose folder is the person's
+    State(PathBuf),
+}
+
+impl Place {
+    fn dir(&self) -> PathBuf {
+        match self {
+            Place::Worktree(root) | Place::Folder(root) => PROMPTS_DIR.iter().fold(root.clone(), |p, c| p.join(c)),
+            Place::State(dir) => dir.clone(),
+        }
+    }
+}
+
+/// The folder under the state directory that holds a session's prompt files when its own folder is the person's
+pub(crate) fn state_prompts(state_dir: &Path, session: &str) -> PathBuf {
+    state_dir.join("prompts").join(session)
+}
+
+/// The folder a workflow's sessions with workspace "none" share
+pub(crate) fn empty_folder(state_dir: &Path, workflow: &str) -> PathBuf {
+    state_dir.join("superweave").join(workflow)
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let canonical = |p: &Path| plain_canonical(p).unwrap_or_else(|| p.to_path_buf());
+    canonical(a) == canonical(b)
+}
+
+/// Where the prompt files of the session `rec` go (see the module notes)
+pub(crate) fn place_of(state_dir: &Path, rec: &SessionRecord) -> Place {
+    if crate::git::worktree_of(rec).is_some()
+        && let Some(wt) = &rec.worktree_path
+    {
+        return Place::Worktree(PathBuf::from(wt));
+    }
+    if let Some(repo) = rec.repo_path.as_deref().map(Path::new)
+        && repo.parent().is_some_and(|parent| same_dir(parent, &state_dir.join("superweave")))
+    {
+        return Place::Folder(repo.to_path_buf());
+    }
+    Place::State(state_prompts(state_dir, &rec.id))
+}
+
+/// What to send the agent for `prompt`: the prompt itself when it is short, else the short prompt pointing to the
+/// file it was written to. Blocking (file writes, and git for the exclusion): call it off the async workers
+pub(crate) fn deliverable(place: &Place, prompt: &str) -> io::Result<String> {
+    if prompt.len() <= MAX_INLINE_PROMPT {
+        return Ok(prompt.to_string());
+    }
+    let path = write(place, prompt)?;
+    Ok(short_prompt(&path, prompt))
+}
+
+/// Write a long text (an Ultra Workflow task's answer) where a long prompt to that session would go, so it can read
+/// the whole of it; the file's absolute path. Blocking
+pub(crate) fn write_text(place: &Place, text: &str) -> io::Result<PathBuf> {
+    write(place, text)
+}
+
+/// Write `prompt` to the next free `<n>.md` of the place's folder; the file's absolute path
+fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
+    let dir = place.dir();
+    std::fs::create_dir_all(&dir)?;
+    if let Place::Worktree(root) = place {
+        // Before the file exists, so no diff ever lists it
+        plyfold_worktree::exclude(root, EXCLUDE_PATTERN).map_err(io::Error::other)?;
+    }
+    let dir = plain_canonical(&dir).unwrap_or(dir);
+    loop {
+        let n = next_number(&dir)?;
+        let path = dir.join(format!("{n}.md"));
+        // Sessions sharing an empty folder may write at once: a name taken meanwhile moves on to the next
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                use std::io::Write;
+                file.write_all(prompt.as_bytes())?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn next_number(dir: &Path) -> io::Result<u64> {
+    let mut highest = 0;
+    for entry in std::fs::read_dir(dir)? {
+        let name = entry?.file_name();
+        if let Some(n) = name.to_str().and_then(|n| n.strip_suffix(".md")).and_then(|n| n.parse::<u64>().ok()) {
+            highest = highest.max(n);
+        }
+    }
+    Ok(highest + 1)
+}
+
+/// The prompt the agent gets instead of a long one: where the whole of it is, and its start
+fn short_prompt(path: &Path, prompt: &str) -> String {
+    let preview: String = prompt.chars().take(PREVIEW_CHARS).collect();
+    let kb = prompt.len().div_ceil(1024);
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("the file");
+    format!(
+        "Your full instructions are in {} ({kb} KB). Read the whole file before you start; it is part of this message.\n\n\
+         Only the start of that file follows, so its title and first lines show here. It is not the whole task.\n\n\
+         --- start of {name} ---\n{preview}\n--- the rest is in {name} ---",
+        path.display()
+    )
+}
+
+impl crate::Engine {
+    /// What to send the session `id` for `prompt` (see [`deliverable`]): the file is written where that session's
+    /// folder calls for
+    pub(crate) async fn prompt_to_send(&self, id: &str, prompt: &str) -> Result<String, crate::CoreError> {
+        if prompt.len() <= MAX_INLINE_PROMPT {
+            return Ok(prompt.to_string());
+        }
+        let place = place_of(&self.inner.state_dir, &self.store().get_session(id)?);
+        let prompt = prompt.to_string();
+        tokio::task::spawn_blocking(move || deliverable(&place, &prompt))
+            .await
+            .map_err(io::Error::other)?
+            .map_err(|e| crate::CoreError::SessionMessage(format!("Cannot write the long prompt to a file: {e}")))
+    }
+}
+
+/// Remove the prompt files a session has under the state directory
+pub(crate) fn forget(state_dir: &Path, session: &str) {
+    let _ = std::fs::remove_dir_all(state_prompts(state_dir, session));
+}
+
+/// Remove the prompt files of a workflow's empty folder
+pub(crate) fn forget_workflow(state_dir: &Path, workflow: &str) {
+    let dir = PROMPTS_DIR.iter().fold(empty_folder(state_dir, workflow), |p, c| p.join(c));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Canonicalizes a path. On Windows this drops the verbatim prefix (`\\?\C:\...`): git cannot
+/// create worktrees under such paths, and agents see the path in the prompt.
+pub(crate) fn plain_canonical(p: &Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(p).ok()?;
+    match dir.to_str().and_then(|d| d.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC\\") => Some(PathBuf::from(plain)),
+        _ => Some(dir),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("plyfold-prompt-file-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        super::plain_canonical(&dir).unwrap()
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// A prompt longer than the inline limit, in Japanese (3 bytes a character), with a title line
+    fn long_prompt() -> String {
+        format!("# 調査の続き\n\n{}", "前のセッションの答え。".repeat(3_000))
+    }
+
+    #[test]
+    fn a_short_prompt_is_sent_as_it_is() {
+        let dir = tmp("short");
+        let prompt = "あ".repeat(MAX_INLINE_PROMPT / 3);
+        assert_eq!(prompt.len(), MAX_INLINE_PROMPT);
+        assert_eq!(deliverable(&Place::State(dir.join("prompts")), &prompt).unwrap(), prompt);
+        assert!(!dir.join("prompts").exists(), "nothing is written for a short prompt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_prompt_goes_to_a_file_the_short_prompt_points_to() {
+        let dir = tmp("long");
+        let state = dir.join("state").join("prompts").join("s1");
+        let prompt = long_prompt();
+        assert!(prompt.len() > MAX_INLINE_PROMPT);
+        let sent = deliverable(&Place::State(state.clone()), &prompt).unwrap();
+        let file = state.join("1.md");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), prompt, "the file holds the whole prompt as it was");
+        assert!(sent.starts_with(&format!("Your full instructions are in {} ({} KB).", file.display(), prompt.len().div_ceil(1024))), "{sent}");
+        assert!(sent.contains("Read the whole file before you start"));
+        // The preview: the start of the prompt, marked as such
+        let preview: String = prompt.chars().take(PREVIEW_CHARS).collect();
+        assert!(sent.contains(&format!("--- start of 1.md ---\n{preview}\n--- the rest is in 1.md ---")), "{sent}");
+        assert!(sent.contains("# 調査の続き"));
+        assert!(sent.len() < MAX_INLINE_PROMPT);
+        // The next prompt gets the next number
+        deliverable(&Place::State(state.clone()), &prompt).unwrap();
+        assert!(state.join("2.md").exists());
+        forget(&dir.join("state"), "s1");
+        assert!(!state.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_in_a_worktree_is_kept_out_of_git() {
+        let dir = tmp("worktree");
+        git(&dir, &["init", "-q"]);
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "first"]);
+        let wt = dir.join("wt");
+        git(&dir, &["worktree", "add", "-q", "-b", "child", &wt.display().to_string()]);
+
+        let sent = deliverable(&Place::Worktree(wt.clone()), &long_prompt()).unwrap();
+        let file = wt.join(".plyfold").join("prompts").join("1.md");
+        assert!(sent.contains(&file.display().to_string()), "{sent}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), long_prompt());
+        // The exclusion is in the repository's own info/exclude, shared by its worktrees
+        let common = PathBuf::from(git(&wt, &["rev-parse", "--git-common-dir"]).trim());
+        let exclude = std::fs::read_to_string(wt.join(common).join("info").join("exclude")).unwrap();
+        assert_eq!(exclude.lines().filter(|l| *l == EXCLUDE_PATTERN).count(), 1);
+        assert_eq!(git(&wt, &["status", "--porcelain", "--untracked-files=all"]), "", "git sees nothing new");
+        git(&wt, &["add", "-A"]);
+        assert_eq!(git(&wt, &["diff", "--cached", "--name-only"]), "");
+        // A second file adds no second line
+        deliverable(&Place::Worktree(wt.clone()), &long_prompt()).unwrap();
+        let exclude = std::fs::read_to_string(dir.join(".git").join("info").join("exclude")).unwrap();
+        assert_eq!(exclude.lines().filter(|l| *l == EXCLUDE_PATTERN).count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_place_follows_the_sessions_folder() {
+        let state = tmp("place");
+        let rec = |repo: Option<&Path>, wt: Option<&str>| {
+            let mut r: SessionRecord = serde_json::from_value(serde_json::json!({
+                "id": "s9", "title": "t", "profile": "p", "agent": "a", "status": "idle", "created_at": 0, "updated_at": 0,
+            }))
+            .unwrap();
+            r.repo_path = repo.map(|p| p.display().to_string());
+            r.worktree_path = wt.map(str::to_string);
+            r.branch = wt.map(|_| "plyfold/s9".into());
+            r.base_ref = wt.map(|_| "abc".into());
+            r
+        };
+        let repo = state.join("repo");
+        assert_eq!(place_of(&state, &rec(Some(&repo), Some("/wt"))), Place::Worktree("/wt".into()));
+        let empty = empty_folder(&state, "w1");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(place_of(&state, &rec(Some(&empty), None)), Place::Folder(empty.clone()));
+        // The person's folder (shared, or a repository without a worktree): the state directory
+        assert_eq!(place_of(&state, &rec(Some(&repo), None)), Place::State(state_prompts(&state, "s9")));
+        // The empty folder's files go with the workflow's record
+        deliverable(&Place::Folder(empty.clone()), &long_prompt()).unwrap();
+        assert!(empty.join(".plyfold/prompts/1.md").exists());
+        forget_workflow(&state, "w1");
+        assert!(!empty.join(".plyfold/prompts").exists());
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_prompt_over_the_cap_is_refused_with_what_to_do() {
+        assert!(check_prompt(&"a".repeat(MAX_PROMPT)).is_ok());
+        assert!(check_prompt(&"x".repeat(MAX_INLINE_PROMPT + 1)).is_ok(), "long prompts are no longer refused");
+        let error = check_prompt(&"a".repeat(MAX_PROMPT + 1)).unwrap_err();
+        assert!(error.contains(&format!("{} bytes", MAX_PROMPT + 1)) && error.contains(&format!("limit of {MAX_PROMPT} bytes")), "{error}");
+        assert!(error.contains("files in the repository") && error.contains("summary"), "{error}");
+        assert_eq!(check_prompt(" \n").unwrap_err(), "The prompt is empty.");
+    }
+}

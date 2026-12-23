@@ -99,7 +99,9 @@ async fn sessions_write_back_and_forth_without_a_grant() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
-    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let source = start("Author").await.unwrap();
     let target = start("Reviewer").await.unwrap();
     let mut events = eng.subscribe();
@@ -167,7 +169,9 @@ async fn an_agent_can_message_any_session_it_finds_at_once() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
-    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let source = start("Author").await.unwrap();
     let target = start("Reviewer").await.unwrap();
     let mut events = eng.subscribe();
@@ -229,7 +233,9 @@ async fn a_message_for_a_busy_session_waits_and_can_be_sent_now_or_dropped() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
-    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let source = start("Author").await.unwrap();
     let target = start("Reviewer").await.unwrap();
     let mut events = eng.subscribe();
@@ -311,7 +317,9 @@ async fn a_message_goes_into_a_turn_that_takes_input_like_a_follow_up() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
-    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let source = start("Author").await.unwrap();
     let target = start("Reviewer").await.unwrap();
     let mut events = eng.subscribe();
@@ -368,7 +376,8 @@ async fn combined_candidate_is_saved_in_its_own_worktree() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let start = || eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo: repo.clone(), worktree: true });
+    let start =
+        || eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo: repo.clone(), worktree: true, ..Default::default() });
     let base = start().await.unwrap();
     let source = start().await.unwrap();
     for record in [&base, &source] {
@@ -410,7 +419,8 @@ async fn comparison_review_is_separate_and_keeps_a_snapshot_of_its_candidate() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let candidate = eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo, worktree: true }).await.unwrap();
+    let candidate =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo, worktree: true, ..Default::default() }).await.unwrap();
     eng.set_run_group(&candidate.id, Some("comparison")).unwrap();
     assert!(eng.comparison_review(&candidate.id, "mock-keyed").await.unwrap().is_none());
     let worktree = Path::new(candidate.worktree_path.as_deref().unwrap());
@@ -468,7 +478,8 @@ async fn steering_adds_a_follow_up_to_the_existing_turn() {
     let base = tmp("steering");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Steering".into(), repo: base, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Steering".into(), repo: base, worktree: false, ..Default::default() }).await.unwrap();
     assert!(eng.session_info(&s.id).unwrap().supports_steering);
     assert!(!eng.steer(&s.id, "no turn yet", &[]).await.unwrap());
     eng.prompt(&s.id, "wait for follow-up").await.unwrap();
@@ -505,7 +516,7 @@ async fn form_questions_can_be_answered_skipped_stopped_and_withdrawn() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_forms();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Form".into(), repo: base, worktree: false }).await.unwrap();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Form".into(), repo: base, worktree: false, ..Default::default() }).await.unwrap();
     for (prompt, response) in [
         ("form question", json!({"action":"accept","content":{"target":"staging","checks":["tests","lint"],"note":"please continue"}})),
         ("form question", json!({"action":"decline"})),
@@ -563,7 +574,10 @@ async fn antigravity_fixed_choices_use_forms_and_return_original_option_ids() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_forms();
     let mut rx = eng.subscribe();
-    let session = eng.start_session(StartSession { profile: "agy-cli".into(), title: "Antigravity".into(), repo: base, worktree: false }).await.unwrap();
+    let session = eng
+        .start_session(StartSession { profile: "agy-cli".into(), title: "Antigravity".into(), repo: base, worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     for answer in [json!({"action":"accept","content":{"choice":"2"}}), json!({"action":"decline"})] {
         eng.prompt(&session.id, "antigravity question").await.unwrap();
@@ -605,7 +619,8 @@ async fn background_monitor_updates_continue_after_the_turn_ends() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_background_tasks();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Monitor".into(), repo: base, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Monitor".into(), repo: base, worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "background monitor").await.unwrap();
     wait_for(&mut rx, |e| {
         matches!(e, EngineEvent::Update { session_id, update } if *session_id == s.id &&
@@ -632,7 +647,7 @@ async fn branch_switch_waits_for_other_sessions_using_the_same_repository() {
     git_repo(&repo);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false };
+    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() };
     let a = eng.start_session(request("one")).await.unwrap();
     let b = eng.start_session(request("two")).await.unwrap();
     let create = || eng.git_checkout(&b.id, Checkout::NewBranch { name: "topic".into() });
@@ -660,7 +675,7 @@ async fn verdict_session_is_asked_with_every_run() {
     git_repo(&repo);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true };
+    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true, ..Default::default() };
     let a = eng.start_session(request("one")).await.unwrap();
     // One run is not a comparison
     eng.set_run_group(&a.id, Some("g")).unwrap();
@@ -692,7 +707,7 @@ async fn comparison_summary_captures_candidate_evidence_in_an_isolated_session()
     git_repo(&repo);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true };
+    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true, ..Default::default() };
     let a = eng.start_session(request("one")).await.unwrap();
     let b = eng.start_session(request("two")).await.unwrap();
     eng.set_run_group(&a.id, Some("g")).unwrap();
@@ -756,7 +771,8 @@ async fn worktree_session_with_permission_and_diff() {
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
 
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     assert_eq!(s.status, Status::Idle);
     // The UI is told the repository and worktree (SessionCreated went out before they were set)
     let told = wait_for(&mut rx, |e| matches!(e, EngineEvent::WorkspaceChanged { session } if session.id == s.id)).await;
@@ -801,12 +817,47 @@ async fn worktree_session_with_permission_and_diff() {
 }
 
 #[tokio::test]
+async fn a_worktree_branch_is_named_after_the_prompt_starts_from_a_branch_and_can_be_renamed() {
+    let base = tmp("start-branch");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&base.join("state"), 60_000);
+    let request = StartSession {
+        profile: "mock".into(),
+        title: "t".into(),
+        repo: repo.clone(),
+        worktree: true,
+        branch_hint: Some("Fix the login form".into()),
+        ..Default::default()
+    };
+    let s = eng.start_session(request).await.unwrap();
+    let branch = s.branch.clone().unwrap();
+    assert!(branch.starts_with("plyfold/fix-the-login-form-"), "{branch}");
+    // No remote: it starts from the branch checked out in the repository, and merges back into it
+    assert_eq!(s.base_branch.as_deref(), Some("main"));
+    assert_eq!(eng.worktree_status(&s.id).unwrap().target.as_deref(), Some("main"));
+    assert_eq!(eng.git_info(&s.id).unwrap().branch.as_deref(), Some(branch.as_str()));
+
+    assert_eq!(eng.rename_branch(&s.id, "plyfold/login").unwrap(), "plyfold/login");
+    assert_eq!(eng.store().get_session(&s.id).unwrap().branch.as_deref(), Some("plyfold/login"));
+    assert!(eng.rename_branch(&s.id, "not a name").is_err());
+
+    // A start branch that does not exist is refused
+    let missing =
+        StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, base: Some("nope".into()), ..Default::default() };
+    assert!(eng.start_session(missing).await.is_err());
+    eng.delete_session(&s.id, true).await.unwrap();
+}
+
+#[tokio::test]
 async fn switching_to_a_mode_that_does_not_ask_allows_what_is_waiting() {
     use plyfold_core::Category;
     let base = tmp("bypass");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     // A fetch is not a file edit: accept-edits leaves it waiting, bypass allows it
     eng.prompt(&s.id, "permission fetch").await.unwrap();
@@ -845,7 +896,8 @@ async fn a_new_worktree_is_prepared_and_the_repository_rules_answer_for_it() {
     assert_eq!(eng.known_repos().unwrap(), [repo.display().to_string()]);
     let mut rx = eng.subscribe();
 
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let wt = PathBuf::from(s.worktree_path.clone().unwrap());
     assert_eq!(std::fs::read_to_string(wt.join(".env")).unwrap(), "SECRET=1");
     assert_eq!(std::fs::read_to_string(wt.join("setup-ran.txt")).unwrap().trim(), "ready");
@@ -869,7 +921,8 @@ async fn repository_read_permission_does_not_cover_command_metadata() {
     let eng = engine(&base.join("state"), 60_000);
     eng.set_repo_settings(&repo.display().to_string(), RepoSettings { allow: vec!["read".into()], ..Default::default() }).unwrap();
     let mut rx = eng.subscribe();
-    let session = eng.start_session(StartSession { profile: "mock".into(), title: "permissions".into(), repo, worktree: true }).await.unwrap();
+    let session =
+        eng.start_session(StartSession { profile: "mock".into(), title: "permissions".into(), repo, worktree: true, ..Default::default() }).await.unwrap();
 
     eng.prompt(&session.id, "permission read").await.unwrap();
     let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. } | EngineEvent::PermissionRequested { .. })).await;
@@ -890,7 +943,8 @@ async fn a_trashed_session_keeps_its_work_until_the_trash_is_emptied() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&base.join("state"), 60_000);
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let wt = PathBuf::from(s.worktree_path.clone().unwrap());
 
     let trashed = eng.trash_session(&s.id).await.unwrap();
@@ -904,7 +958,9 @@ async fn a_trashed_session_keeps_its_work_until_the_trash_is_emptied() {
     assert!(eng.is_running(&s.id));
 
     eng.trash_session(&s.id).await.unwrap();
-    assert_eq!(eng.empty_trash(true).await.unwrap(), std::slice::from_ref(&s.id));
+    let emptied = eng.empty_trash(true).await.unwrap();
+    assert_eq!(emptied.deleted, std::slice::from_ref(&s.id));
+    assert!(emptied.kept.is_empty(), "a branch without commits of its own is deleted");
     assert!(eng.store().get_session(&s.id).is_err());
     assert!(!wt.exists());
 }
@@ -924,7 +980,10 @@ async fn each_session_gets_a_port_of_its_own_and_keeps_it() {
     };
     let mut ports = Vec::new();
     for title in ["a", "b"] {
-        let s = eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: base.clone(), worktree: false }).await.unwrap();
+        let s = eng
+            .start_session(StartSession { profile: "mock".into(), title: title.into(), repo: base.clone(), worktree: false, ..Default::default() })
+            .await
+            .unwrap();
         eng.prompt(&s.id, "env PORT").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
         let rec = eng.store().get_session(&s.id).unwrap();
@@ -954,7 +1013,8 @@ async fn cancel_resolves_pending_permission_and_stops_turn() {
     let base = tmp("cancel");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "hang").await.unwrap();
     assert!(matches!(eng.prompt(&s.id, "again").await, Err(plyfold_core::CoreError::Busy(_))));
@@ -990,7 +1050,8 @@ async fn stall_detection_and_recovery() {
     let base = tmp("stall");
     let eng = engine(&base.join("state"), 500);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "silent").await.unwrap(); // stays silent for 3 s
     wait_for(&mut rx, |e| is_status(e, Status::Stalled)).await;
     wait_for(&mut rx, |e| is_status(e, Status::Working)).await; // recovers once something arrives
@@ -1003,7 +1064,8 @@ async fn stall_deadline_changes_during_a_turn_and_waits_for_permission() {
     let base = tmp("stall-deadline");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "hang").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["content"]["text"] == "working forever...")).await;
@@ -1049,7 +1111,10 @@ async fn reopen_after_close_and_restart_uses_session_load() {
     let id = {
         let eng = engine(&state, 60_000);
         let mut rx = eng.subscribe();
-        let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+        let s = eng
+            .start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() })
+            .await
+            .unwrap();
         eng.prompt(&s.id, "remember me").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
         s.id
@@ -1082,7 +1147,10 @@ async fn keyed_profile_secret_is_redacted_in_log_and_launch_failure_is_reported(
     let base = tmp("keyed");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock-keyed".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "mock-keyed".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&s.id, "echo sk-mock-secret-123456").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     let all: String = eng.store().events(&s.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
@@ -1091,7 +1159,8 @@ async fn keyed_profile_secret_is_redacted_in_log_and_launch_failure_is_reported(
     eng.close_session(&s.id).await.unwrap();
 
     // Worktree requested but not a git repository → recorded as Error
-    let err = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.join("nope"), worktree: true }).await;
+    let err =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.join("nope"), worktree: true, ..Default::default() }).await;
     assert!(err.is_err());
     let failed = eng.store().list_sessions().unwrap().into_iter().find(|r| r.status == Status::Error).unwrap();
     assert!(eng.store().events(&failed.id, None, 100).unwrap().iter().any(|e| e.payload.contains("作業場所を用意できません")));
@@ -1102,7 +1171,8 @@ async fn turn_end_is_delivered_after_all_updates_of_the_turn() {
     let base = tmp("order");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     for i in 0..30 {
         let text = format!("turn-{i}");
         eng.prompt(&s.id, &text).await.unwrap();
@@ -1128,7 +1198,8 @@ async fn session_info_config_switching_and_usage() {
     let base = tmp("info");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     let info = eng.session_info(&s.id).unwrap();
     assert_eq!(info.option(Category::Model).unwrap().current.as_deref(), Some("mock-large"));
@@ -1172,7 +1243,10 @@ async fn reopen_restores_persisted_model_and_effort_across_restart_and_stopped_e
     let id = {
         let eng = engine(&state, 60_000);
         let mut rx = eng.subscribe();
-        let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+        let s = eng
+            .start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() })
+            .await
+            .unwrap();
         // Send a turn so the mock agent saves a transcript on disk for session/load
         eng.prompt(&s.id, "hello").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
@@ -1261,7 +1335,8 @@ async fn reopen_falls_back_to_new_session_when_agent_lost_the_transcript() {
     let state = base.join("state");
     let eng = engine(&state, 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     let old_sid = eng.store().get_session(&s.id).unwrap().acp_session_id.unwrap();
@@ -1352,7 +1427,8 @@ url = "https://mcp.example.invalid/sse"
     })
     .unwrap();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let events = eng.store().events(&s.id, None, 1000).unwrap();
     let opened = sent(&eng, &s.id, "session/new");
     assert!(opened.contains("files") && opened.contains("--flag"), "{opened}");
@@ -1440,7 +1516,7 @@ env_keys = ["DB_PASS"]
     })
     .unwrap();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo, worktree: false }).await.unwrap();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     let assert_mcp_redacted = |frame: &str| {
         let parsed: serde_json::Value = serde_json::from_str(frame).unwrap();
@@ -1502,7 +1578,8 @@ async fn subagent_lifecycle_routes_child_updates_without_polluting_parent_info()
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_subagents();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent parent".into(), repo, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Subagent parent".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     let before_info = eng.session_info(&s.id).unwrap();
     eng.prompt(&s.id, "subagent").await.unwrap();
@@ -1575,7 +1652,8 @@ async fn subagent_permission_tags_subagent_id_and_resolves() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_subagents();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent perm".into(), repo, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Subagent perm".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "subagent permission").await.unwrap();
 
@@ -1612,7 +1690,8 @@ async fn subagent_cancel_stops_only_child_and_rejects_unknown() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_subagents();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent cancel".into(), repo, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Subagent cancel".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "subagent hang").await.unwrap();
 
@@ -1655,7 +1734,8 @@ async fn subagent_air_waiting_generation_and_handback() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_subagents();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent AIR".into(), repo, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Subagent AIR".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "subagent air").await.unwrap();
 
@@ -1712,7 +1792,10 @@ async fn delegate_starts_another_profile_in_its_own_worktree_and_returns_its_ans
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     let done = eng.delegate(&parent.id, delegate_request("mock-keyed", "summarize the parser", None)).await.unwrap();
     assert_eq!(done.status, DelegateStatus::Done);
@@ -1746,7 +1829,10 @@ async fn a_delegated_session_is_answered_by_its_access_and_keeps_its_mode() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     // By default it may run commands: Plyfold allows the request, and nothing waits for the person
     let run = eng.delegate(&parent.id, delegate_request("mock", "permission run-test", Some(30))).await.unwrap();
@@ -1778,7 +1864,10 @@ async fn delegate_hands_a_late_answer_back_as_a_message() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     // "silent" keeps the mock quiet for a few seconds, longer than the zero-second wait
@@ -1816,7 +1905,10 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -1890,7 +1982,7 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     .await
     .expect("the result was not handed back");
     let prompts: String = eng.store().events(&parent.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
-    assert!(prompts.contains("Superweave: fan out") && prompts.contains("echo: check b.rs"));
+    assert!(prompts.contains("Workflow: fan out") && prompts.contains("echo: check b.rs"));
     for id in done.agents.iter().map(|a| &a.session) {
         eng.close_session(id).await.unwrap();
     }
@@ -1905,8 +1997,14 @@ async fn long_answers_reach_the_script_whole_and_the_asker_in_pages() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
-    let other = eng.start_session(StartSession { profile: "mock".into(), title: "other".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let other = eng
+        .start_session(StartSession { profile: "mock".into(), title: "other".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     // The mock answers "echo: " and the prompt: 50,006 bytes, more than fits in the asker's context at once
@@ -1970,7 +2068,10 @@ async fn a_denied_or_stopped_workflow_reports_so() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     let denied = eng.request_workflow(&parent.id, workflow_request("await plyfold.agent({ prompt: \"x\" }); return 1;")).await.unwrap();
     // One waiting request per session
@@ -2024,7 +2125,8 @@ async fn a_turn_the_agent_starts_on_its_own_shows_as_work_and_ends() {
     let base = tmp("autonomous");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "start a background job autonomous").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
@@ -2045,7 +2147,8 @@ async fn a_prompt_goes_in_while_a_turn_the_agent_started_itself_hangs() {
     let base = tmp("autonomous-hang");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "start a background job autonomous-hang").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
@@ -2068,7 +2171,10 @@ async fn sessions_a_finished_workflow_did_not_wait_for_are_stopped() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     // Two places: the first two start, the third waits for one and must give up when the program ends
     let mut req = workflow_request(
         r#"for (let i = 0; i < 3; i++) plyfold.agent({ prompt: "silent then answer" }).catch(() => {}); await new Promise((r) => r()); return "early";"#,
@@ -2111,10 +2217,16 @@ async fn an_idle_session_is_suspended_and_wakes_on_the_next_prompt() {
     git_repo(&base);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let idle = eng.start_session(StartSession { profile: "mock".into(), title: "idle".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let idle = eng
+        .start_session(StartSession { profile: "mock".into(), title: "idle".into(), repo: base.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&idle.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &idle.id)).await;
-    let busy = eng.start_session(StartSession { profile: "mock".into(), title: "busy".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let busy = eng
+        .start_session(StartSession { profile: "mock".into(), title: "busy".into(), repo: base.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&busy.id, "hang").await.unwrap();
 
     // Off by default
@@ -2138,6 +2250,85 @@ async fn an_idle_session_is_suspended_and_wakes_on_the_next_prompt() {
 }
 
 #[tokio::test]
+async fn a_session_is_suspended_by_hand_only_when_nothing_would_be_lost() {
+    use plyfold_core::{CoreError, SuspendBlock};
+    let base = tmp("suspend-by-hand");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "hand".into(), repo: base.clone(), worktree: true, base: None, branch_hint: None })
+        .await
+        .unwrap();
+
+    // Refused in a turn, and while a permission request waits (named as such, since that is what to act on)
+    eng.prompt(&s.id, "hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
+    assert!(matches!(eng.suspend_session(&s.id).await, Err(CoreError::CannotSuspend(SuspendBlock::Turn))));
+    eng.cancel(&s.id).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+    eng.prompt(&s.id, "permission").await.unwrap();
+    let asked = wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if session_id == &s.id)).await;
+    let EngineEvent::PermissionRequested { permission_id, .. } = asked else { unreachable!() };
+    let refused = eng.suspend_session(&s.id).await;
+    assert!(matches!(refused, Err(CoreError::CannotSuspend(SuspendBlock::Request))));
+    assert!(!refused.unwrap_err().to_string().is_empty());
+    assert!(eng.is_running(&s.id));
+    eng.respond_permission(&s.id, &permission_id, None).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+
+    // Idle: suspended at once, whatever the idle setting (off here)
+    eng.suspend_session(&s.id).await.unwrap();
+    assert!(!eng.is_running(&s.id));
+    assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::Suspended);
+    // Again: nothing to do
+    eng.suspend_session(&s.id).await.unwrap();
+
+    // Resuming reopens the same conversation
+    let acp = eng.store().get_session(&s.id).unwrap().acp_session_id;
+    eng.resume_session(&s.id).await.unwrap();
+    assert!(eng.is_running(&s.id));
+    assert_eq!(eng.store().get_session(&s.id).unwrap().acp_session_id, acp);
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn restarting_the_agent_keeps_the_conversation_and_is_refused_mid_turn() {
+    use plyfold_core::{CoreError, SuspendBlock};
+    let base = tmp("restart-agent");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "restart".into(), repo: base.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
+
+    // Refused in a turn, with a message about restarting
+    eng.prompt(&s.id, "hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
+    let refused = eng.restart_session(&s.id).await;
+    assert!(matches!(refused, Err(CoreError::CannotRestart(SuspendBlock::Turn))));
+    assert!(!refused.unwrap_err().to_string().is_empty());
+    eng.cancel(&s.id).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+
+    // Idle, after a finished turn: the agent comes back on the same conversation
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+    let acp = eng.store().get_session(&s.id).unwrap().acp_session_id;
+    eng.restart_session(&s.id).await.unwrap();
+    assert!(eng.is_running(&s.id));
+    assert_eq!(eng.store().get_session(&s.id).unwrap().acp_session_id, acp);
+
+    // A suspended session is simply reopened
+    eng.suspend_session(&s.id).await.unwrap();
+    eng.restart_session(&s.id).await.unwrap();
+    assert!(eng.is_running(&s.id));
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     let base = tmp("cd");
     git_repo(&base);
@@ -2145,7 +2336,10 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     std::fs::create_dir_all(&other).unwrap();
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "cd".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "cd".into(), repo: base.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&s.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
     let acp = eng.store().get_session(&s.id).unwrap().acp_session_id;
@@ -2161,7 +2355,8 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, error: None, .. } if session_id == &s.id)).await;
 
     // A session in a worktree keeps its folder
-    let wt = eng.start_session(StartSession { profile: "mock".into(), title: "wt".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let wt =
+        eng.start_session(StartSession { profile: "mock".into(), title: "wt".into(), repo: base.clone(), worktree: true, ..Default::default() }).await.unwrap();
     assert!(matches!(eng.change_folder(&wt.id, &other.to_string_lossy()).await, Err(plyfold_core::CoreError::FolderFixed)));
 }
 
@@ -2171,7 +2366,10 @@ async fn a_turn_notes_what_it_changed_and_its_diff_can_be_read() {
     git_repo(&base);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "turn".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "turn".into(), repo: base.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     let dir = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
     eng.prompt(&s.id, "hang").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
@@ -2213,7 +2411,8 @@ async fn a_plugin_command_expands_with_the_session_values() {
     )
     .unwrap();
     std::fs::write(dir.join("prompts/n.md"), "Notes for {{args}} on {{branch}} in {{cwd}} with {{profile}}").unwrap();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     let commands = eng.plugin_commands(&s.id).unwrap();
     assert_eq!(commands.iter().map(|(c, p)| (c.name.as_str(), p.as_str())).collect::<Vec<_>>(), vec![("notes", "Notes")]);
@@ -2230,7 +2429,10 @@ async fn a_workflow_answers_its_sessions_requests_by_access_and_keeps_an_audit()
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2288,7 +2490,10 @@ async fn a_workflow_asks_the_person_and_goes_on_with_the_answer() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2354,7 +2559,10 @@ async fn stopping_a_workflow_ends_a_question_nobody_answered() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
     let script = r#"await plyfold.ask("Go on?"); return await plyfold.agent({ prompt: "hi" });"#;
     let req = serde_json::from_value(serde_json::json!({ "script": script, "title": "stopped", "profile": "mock" })).unwrap();
@@ -2390,7 +2598,10 @@ async fn a_workflow_session_can_share_a_folder_work_without_one_or_start_from_an
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2458,7 +2669,10 @@ async fn a_workflow_refuses_a_default_profile_outside_its_profiles() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let req =
         serde_json::from_value(serde_json::json!({ "script": "return await plyfold.agent({ prompt: 'x' });", "profile": "mock", "profiles": ["mock-keyed"] }))
             .unwrap();
@@ -2498,7 +2712,8 @@ async fn plugin_hooks_prompt_after_a_turn_and_can_stop_a_merge() {
     .unwrap();
     std::fs::write(dir.join("merge.js"), r#"function handle(event) { return { block: `checks have not passed on ${event.session.branch}` }; }"#).unwrap();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let branch = s.branch.clone().unwrap();
 
     eng.prompt(&s.id, "hello").await.unwrap();
@@ -2535,7 +2750,10 @@ async fn a_workflow_and_its_sessions_share_values() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2598,7 +2816,10 @@ async fn a_workflow_runs_only_the_commands_it_declared() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2649,7 +2870,10 @@ async fn a_workflow_refuses_bad_command_lists() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let script = "await plyfold.agent({ prompt: 'hi' });";
     for commands in [serde_json::json!(["a\nb"]), serde_json::json!([""]), serde_json::json!((0..11).map(|i| format!("echo {i}")).collect::<Vec<_>>())] {
         let req = serde_json::from_value(serde_json::json!({ "script": script, "profile": "mock", "commands": commands })).unwrap();
@@ -2664,7 +2888,8 @@ async fn a_context_plugin_reads_the_breakdown_in_a_turn_kept_out_of_the_transcri
     git_repo(&base);
     let state = base.join("state");
     let eng = engine(&state, 60_000);
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     // No plugin reads this agent yet
     assert!(!eng.has_context_breakdown(&s.id).await.unwrap());
     assert!(eng.context_breakdown(&s.id).await.unwrap().is_none());
@@ -2709,4 +2934,487 @@ async fn a_context_plugin_reads_the_breakdown_in_a_turn_kept_out_of_the_transcri
     // The session takes prompts as before
     eng.prompt(&s.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+}
+
+/// Run a workflow script from a new lead session to its end
+async fn finished_workflow(name: &str, script: &str) -> (Engine, plyfold_store::WorkflowRecord, String) {
+    let root = tmp(name);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
+    let mut rx = eng.subscribe();
+    let req = serde_json::from_value(serde_json::json!({ "script": script, "title": name, "profile": "mock", "concurrency": 4 })).unwrap();
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            if let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await
+                && workflow.id == w.id
+                && workflow.status.finished()
+            {
+                break workflow;
+            }
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    // The finished record as saved
+    let done = eng.store().get_workflow(&done.id).unwrap();
+    (eng, done, parent.id)
+}
+
+/// Helpers the scripts below share: the mock agent's scripted turns, and an answer that ends with a json block
+const SCRIPTED: &str = r#"
+    const turns = (list) => "mock-turns: " + JSON.stringify(list);
+    const json = (value) => ({ answer: "Here it is.\n```json\n" + JSON.stringify(value) + "\n```" });
+    const schema = { type: "object", required: ["n"], properties: { n: { type: "integer" } }, additionalProperties: false };
+"#;
+
+#[tokio::test]
+async fn a_typed_call_is_asked_again_until_its_answer_matches_or_fails_after_two_re_asks() {
+    use plyfold_store::WorkflowStatus;
+    let script = format!(
+        r#"{SCRIPTED}
+        const [fixed, wrong, plain] = await Promise.all([
+            plyfold.agent({{ title: "fixed", schema, prompt: "Count\n" + turns([{{ answer: "No block here" }}, json({{ n: "two" }}), json({{ n: 2 }})]) }}),
+            plyfold.agent({{ title: "wrong", schema, prompt: "Count\n" + turns([json({{ n: 1, extra: true }}), json({{}}), json({{ n: 1.5 }})]) }}),
+            plyfold.agent({{ title: "plain", prompt: "hi" }}),
+        ]);
+        const replied = await plyfold.reply(fixed.session, "Again\n" + turns([json({{ n: "x" }}), json({{ n: 7 }})]), {{ schema }});
+        return {{ fixed, wrong, plain, replied }};
+    "#
+    );
+    let (eng, done, parent) = finished_workflow("workflow-schema", &script).await;
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let r = done.result.clone().unwrap();
+
+    assert_eq!(r["fixed"]["status"], "done", "{r}");
+    assert_eq!(r["fixed"]["data"], serde_json::json!({ "n": 2 }));
+    // The first turn's prompt asked for the schema; the re-asks named what was wrong
+    let fixed = r["fixed"]["session"].as_str().unwrap();
+    let sent: String = eng.store().events(fixed, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
+    assert!(sent.contains("End your answer with one fenced"), "the instruction was not sent");
+    assert!(sent.contains("did not end with a fenced"), "the first re-ask");
+    assert!(sent.contains("$.n: expected integer, got string"), "the second re-ask");
+
+    assert_eq!(r["wrong"]["status"], "failed", "{r}");
+    assert_eq!(r["wrong"]["data"], serde_json::Value::Null);
+    let error = r["wrong"]["error"].as_str().unwrap();
+    assert!(error.contains("after 2 re-asks") && error.contains("$.n: expected integer, got number"), "{error}");
+
+    // Without a schema nothing changes: no data, no re-ask
+    assert_eq!(r["plain"]["status"], "done");
+    assert!(r["plain"].get("data").is_none(), "{r}");
+
+    // plyfold.reply takes a schema too
+    assert_eq!(r["replied"]["data"], serde_json::json!({ "n": 7 }), "{r}");
+
+    let row = |title: &str| done.agents.iter().find(|a| a.title == title).unwrap().clone();
+    assert_eq!((row("fixed").reasks, row("fixed").retries), (3, 0), "two for the agent call, one for the reply");
+    assert_eq!(row("wrong").reasks, 2);
+    assert_eq!(row("plain").reasks, 0);
+    let reasks: Vec<_> = done.audit.iter().filter(|a| a.kind == "reask").collect();
+    assert_eq!(reasks.len(), 5);
+    assert!(reasks.iter().any(|a| a.text.starts_with("2 of 2: ") && a.session.as_deref() == Some(row("wrong").session.as_str())), "{reasks:?}");
+    eng.close_session(&parent).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_turn_is_continued_as_many_times_as_the_call_allows() {
+    use plyfold_store::WorkflowStatus;
+    let script = format!(
+        r#"{SCRIPTED}
+        const [recovered, exhausted, none, typed] = await Promise.all([
+            plyfold.agent({{ title: "recovered", retries: 2, prompt: "Work\n" + turns([{{ fail: "overloaded" }}, {{ fail: "overloaded again" }}]) }}),
+            plyfold.agent({{ title: "exhausted", retries: 1, prompt: "Work\n" + turns([{{ fail: "down" }}, {{ fail: "still down" }}]) }}),
+            plyfold.agent({{ title: "none", prompt: "Work\n" + turns([{{ fail: "down" }}]) }}),
+            plyfold.agent({{ title: "typed", retries: 1, schema, prompt: "Count\n" + turns([{{ fail: "crashed" }}, {{ answer: "no block" }}, json({{ n: 4 }})]) }}),
+        ]);
+        return {{ recovered, exhausted, none, typed }};
+    "#
+    );
+    let (eng, done, parent) = finished_workflow("workflow-retries", &script).await;
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let r = done.result.clone().unwrap();
+
+    assert_eq!(r["recovered"]["status"], "done", "{r}");
+    let recovered = r["recovered"]["session"].as_str().unwrap();
+    // Continued in the same session and worktree
+    let sent: String = eng.store().events(recovered, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
+    assert!(sent.contains("Continue the task from where you left off") && sent.contains("overloaded again"), "the continue prompt");
+    assert!(r["recovered"]["text"].as_str().unwrap().starts_with("echo: Your previous turn ended with an error"), "{r}");
+
+    assert_eq!(r["exhausted"]["status"], "failed", "{r}");
+    assert!(r["exhausted"]["error"].as_str().unwrap().contains("still down"), "{r}");
+    assert_eq!(r["none"]["status"], "failed");
+    // A retry, then a re-ask, in one call
+    assert_eq!(r["typed"]["data"], serde_json::json!({ "n": 4 }), "{r}");
+
+    let row = |title: &str| done.agents.iter().find(|a| a.title == title).unwrap().clone();
+    assert_eq!(row("recovered").retries, 2);
+    assert_eq!(row("exhausted").retries, 1);
+    assert_eq!(row("none").retries, 0);
+    assert_eq!((row("typed").retries, row("typed").reasks), (1, 1));
+    let retries: Vec<_> = done.audit.iter().filter(|a| a.kind == "retry").collect();
+    assert_eq!(retries.len(), 4, "{retries:?}");
+    assert!(retries.iter().any(|a| a.text.starts_with("1 of 1: ") && a.text.contains("down")), "{retries:?}");
+    // Each continue went to the session the call started: no extra sessions
+    assert_eq!(done.agents.len(), 4);
+    eng.close_session(&parent).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_call_past_its_timeout_is_stopped() {
+    use plyfold_store::WorkflowStatus;
+    let script = r#"
+        const started = Date.now();
+        const slow = await plyfold.agent({ prompt: "please hang", timeout_minutes: 0.02, retries: 2 });
+        const quick = await plyfold.agent({ prompt: "hi", timeout_minutes: 1 });
+        return { slow, quick, took: Date.now() - started };
+    "#;
+    let (eng, done, parent) = finished_workflow("workflow-timeout", script).await;
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let r = done.result.clone().unwrap();
+    assert_eq!(r["slow"]["status"], "stopped", "{r}");
+    assert!(r["slow"]["error"].as_str().unwrap().contains("timeout of 0.02 minutes"), "{r}");
+    assert_eq!(r["quick"]["status"], "done");
+    assert!(r["took"].as_u64().unwrap() < 30_000, "{r}");
+    // A stopped call is not retried
+    assert_eq!(done.agents[0].retries, 0);
+    eng.close_session(&parent).await.unwrap();
+}
+
+fn ultra_request(goal: &str, extra: serde_json::Value) -> plyfold_core::workflow::UltraRequest {
+    let mut req = serde_json::json!({ "goal": goal, "title": "ultra" });
+    if let (Some(req), Some(extra)) = (req.as_object_mut(), extra.as_object()) {
+        req.extend(extra.clone());
+    }
+    serde_json::from_value(req).unwrap()
+}
+
+/// An allowed Ultra Workflow with its orchestrator's first turn under way: the workflow and the orchestrator's id
+async fn running_ultra(
+    eng: &Engine,
+    parent: &str,
+    goal: &str,
+    extra: serde_json::Value,
+    access: Option<plyfold_store::Access>,
+) -> (plyfold_store::WorkflowRecord, String) {
+    let w = eng.request_ultra_workflow(parent, ultra_request(goal, extra)).await.unwrap();
+    assert_eq!(w.status, plyfold_store::WorkflowStatus::Pending);
+    assert!(w.script.is_empty());
+    eng.approve_workflow(&w.id, access).unwrap();
+    let orchestrator = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let record = eng.store().get_workflow(&w.id).unwrap();
+            if let Some(id) = record.ultra.as_ref().and_then(|u| u.orchestrator.clone())
+                && eng.store().get_session(&id).unwrap().status == plyfold_store::SessionStatus::Working
+            {
+                break id;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the orchestrator did not start");
+    (w, orchestrator)
+}
+
+async fn ultra_finished(eng: &Engine, id: &str) -> plyfold_store::WorkflowRecord {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let w = eng.store().get_workflow(id).unwrap();
+            if w.status.finished() {
+                break w;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the workflow did not finish")
+}
+
+fn orchestrator_prompts(eng: &Engine, id: &str) -> String {
+    eng.store().events(id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect()
+}
+
+/// Whether a session's log comes to hold every one of `needles` (the log is written in batches)
+async fn log_holds(eng: &Engine, id: &str, needles: &[&str]) -> bool {
+    for _ in 0..100 {
+        let log = orchestrator_prompts(eng, id);
+        if needles.iter().all(|n| log.contains(n)) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn an_ultra_workflow_refuses_unmet_dependencies_and_holds_tasks_to_its_access() {
+    use plyfold_store::{Access, UltraTaskStatus, WorkflowStatus};
+    use serde_json::json;
+    let root = tmp("ultra-deps");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+
+    // "hang" keeps the orchestrator's turn going while the test calls its tools; the person lowers the access
+    let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "access": "full_access", "profiles": ["mock-keyed"] }), Some(Access::ReadOnly)).await;
+    let record = eng.store().get_workflow(&w.id).unwrap();
+    assert_eq!(record.governance.access, Access::ReadOnly);
+    let child = eng.store().get_session(&orch).unwrap();
+    assert_eq!(child.delegate_of.as_deref(), Some(parent.id.as_str()));
+    assert!(child.worktree_path.is_some(), "the orchestrator works in a worktree of its own");
+    assert!(log_holds(&eng, &orch, &["orchestrator of a Plyfold Ultra Workflow", "at most read_only"]).await, "instructions and limits");
+
+    // Only the orchestrator has the tools
+    assert!(eng.orchestrator_call(&parent.id, "plan_set", json!({ "tasks": [] })).await.is_err());
+    assert!(eng.is_orchestrator(&orch) && !eng.is_orchestrator(&parent.id));
+
+    let plan = json!({ "tasks": [
+        { "id": "a", "title": "Edit", "detail": "Try an edit" },
+        { "id": "b", "title": "After", "depends_on": ["a"] },
+    ] });
+    let view = eng.orchestrator_call(&orch, "plan_set", plan.clone()).await.unwrap();
+    assert_eq!(view["ready"], json!(["a"]));
+    let cycle = eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "A", "depends_on": ["a"] }] })).await.unwrap_err();
+    assert!(cycle.to_string().contains("depends on itself"), "{cycle}");
+    let outside = eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hi", "profile": "mock" })).await.unwrap_err();
+    assert!(outside.to_string().contains("only use the profiles"), "{outside}");
+
+    // A task waits for its dependencies
+    let refused = eng.orchestrator_call(&orch, "task_start", json!({ "id": "b", "prompt": "hi" })).await.unwrap_err().to_string();
+    assert!(refused.contains("not done yet: a"), "{refused}");
+
+    // Asking for more than the person allowed gets the ceiling
+    let started = eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "permission edit", "access": "full_access" })).await.unwrap();
+    assert_eq!(started["access"], "read_only");
+    assert_eq!(started["profile"], "mock-keyed");
+    let waited = eng.orchestrator_call(&orch, "task_wait", json!({ "ids": ["a"], "timeout_seconds": 50 })).await.unwrap();
+    assert_eq!(waited["timed_out"], false);
+    let task = &waited["tasks"][0];
+    assert_eq!(task["id"], "a");
+    assert_eq!(task["status"], "ended");
+    assert!(task["answer"].as_str().unwrap().contains("permission rejected"), "{task}");
+    assert!(task["branch"].as_str().is_some());
+
+    // A started task stays in the plan
+    let removed = eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "b", "title": "After" }] })).await.unwrap_err();
+    assert!(removed.to_string().contains("cannot be removed"), "{removed}");
+    let unknown = eng.orchestrator_call(&orch, "run_check", json!({ "command": "rm -rf /" })).await.unwrap_err();
+    assert!(unknown.to_string().contains("not one of the workflow's commands"), "{unknown}");
+
+    let done = eng.orchestrator_call(&orch, "task_done", json!({ "id": "a", "outcome": "done", "note": "checked" })).await.unwrap();
+    assert_eq!(done["ready"], json!(["b"]));
+    let next = eng.orchestrator_call(&orch, "task_start", json!({ "id": "b", "prompt": "hi", "from_task": "a" })).await.unwrap();
+    assert_eq!(next["status"], "started");
+
+    eng.stop_workflow(&w.id).await.unwrap();
+    let stopped = ultra_finished(&eng, &w.id).await;
+    assert_eq!(stopped.status, WorkflowStatus::Stopped);
+    let u = stopped.ultra.unwrap();
+    assert_eq!(u.tasks[0].status, UltraTaskStatus::Done);
+    assert_eq!(u.tasks[0].note.as_deref(), Some("checked"));
+    let audit: Vec<(&str, &str)> = stopped.audit.iter().map(|a| (a.kind.as_str(), a.text.as_str())).collect();
+    assert!(audit.iter().any(|(k, t)| *k == "tool" && t.starts_with("task_start b refused")), "{audit:?}");
+    assert!(audit.iter().any(|(k, t)| *k == "tool" && *t == "task_done a: done"), "{audit:?}");
+    assert!(audit.iter().any(|(k, _)| *k == "declined"), "the edit was declined: {audit:?}");
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ultra_workflow_queues_tasks_beyond_its_concurrency() {
+    use serde_json::json;
+    let root = tmp("ultra-queue");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "concurrency": 1 }), None).await;
+
+    eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "A" }, { "id": "b", "title": "B" }] })).await.unwrap();
+    let a = eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "silent then answer" })).await.unwrap();
+    assert_eq!(a["status"], "started");
+    // Wait for its place to be taken
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let b = eng.orchestrator_call(&orch, "task_start", json!({ "id": "b", "prompt": "hi", "schema": { "type": "string" } })).await.unwrap();
+    assert_eq!(b["status"], "queued");
+    let first = eng.orchestrator_call(&orch, "task_wait", json!({ "any": true, "timeout_seconds": 50 })).await.unwrap();
+    assert_eq!(first["tasks"].as_array().unwrap().len(), 1, "{first}");
+    assert_eq!(first["tasks"][0]["id"], "a");
+    assert_eq!(first["running"], json!(["b"]));
+    let rest = eng.orchestrator_call(&orch, "task_wait", json!({ "timeout_seconds": 50 })).await.unwrap();
+    assert_eq!(rest["tasks"][0]["id"], "b");
+
+    let record = eng.store().get_workflow(&w.id).unwrap();
+    let row = |id: &str| {
+        record
+            .agents
+            .iter()
+            .find(|r| r.session == record.ultra.as_ref().unwrap().tasks.iter().find(|t| t.id == id).unwrap().session.clone().unwrap())
+            .unwrap()
+            .clone()
+    };
+    // One at a time: b started once a's turn ended
+    assert!(row("b").started_at.unwrap() >= row("a").finished_at.unwrap());
+    eng.stop_workflow(&w.id).await.unwrap();
+    ultra_finished(&eng, &w.id).await;
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ultra_workflow_stops_at_its_budget() {
+    use plyfold_store::WorkflowStatus;
+    use serde_json::json;
+    let root = tmp("ultra-budget");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "budget_tokens": 1 }), None).await;
+    eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "A" }] })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hi" })).await.unwrap();
+
+    let done = ultra_finished(&eng, &w.id).await;
+    assert_eq!(done.status, WorkflowStatus::Failed);
+    assert!(done.error.as_deref().unwrap_or_default().contains("budget of 1 tokens"), "{:?}", done.error);
+    assert!(done.audit.iter().any(|a| a.kind == "budget"));
+    // The orchestrator was stopped with it
+    let status = eng.store().get_session(&orch).unwrap().status;
+    assert!(!matches!(status, plyfold_store::SessionStatus::Working | plyfold_store::SessionStatus::Starting), "{status:?}");
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ultra_workflow_hands_the_summary_to_the_session_that_started_it() {
+    use plyfold_store::WorkflowStatus;
+    use serde_json::json;
+    let root = tmp("ultra-finish");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let mut rx = eng.subscribe();
+    let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({}), None).await;
+
+    let summary = "Parser rewritten on plyfold/branch-x; tests pass";
+    let finished =
+        eng.orchestrator_call(&orch, "finish", json!({ "summary": summary, "branches": ["plyfold/branch-x"], "result": { "tests": 12 } })).await.unwrap();
+    assert_eq!(finished["status"], "finished");
+    assert!(eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hi" })).await.unwrap_err().to_string().contains("already called finish"));
+
+    // The orchestrator keeps its turn going ("hang"): Plyfold stops it shortly after finish
+    let done = ultra_finished(&eng, &w.id).await;
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let result = done.result.clone().unwrap();
+    assert_eq!(result["summary"], summary);
+    assert_eq!(result["branches"], json!(["plyfold/branch-x"]));
+    assert_eq!(result["result"]["tests"], 12);
+
+    let parent_id = parent.id.clone();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Ok(EngineEvent::TurnEnded { session_id, .. }) = rx.recv().await
+                && session_id == parent_id
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the summary was not handed back");
+    assert!(log_holds(&eng, &parent.id, &["Workflow: ultra", summary, "\\\"goal\\\": \\\"hang\\\""]).await);
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ultra_workflow_restarts_a_failed_orchestrator_once_then_asks_it_to_finish() {
+    use plyfold_store::WorkflowStatus;
+    use serde_json::json;
+    let root = tmp("ultra-retry");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    // Its first turn fails; later turns answer and end without finish
+    let w = eng.request_ultra_workflow(&parent.id, ultra_request("Ship it\nmock-turns: [{\"fail\": \"API Error: 500 overloaded\"}]", json!({}))).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+
+    let done = ultra_finished(&eng, &w.id).await;
+    assert_eq!(done.status, WorkflowStatus::Failed);
+    assert!(done.error.as_deref().unwrap_or_default().contains("after Plyfold asked it to continue or finish"), "{:?}", done.error);
+    let u = done.ultra.as_ref().unwrap();
+    assert_eq!((u.restarts, u.nudges), (1, 1));
+    let orch = u.orchestrator.clone().unwrap();
+    assert!(
+        log_holds(
+            &eng,
+            &orch,
+            &[
+                "Plyfold restarted you after your turn failed: ",
+                "API Error: 500 overloaded",
+                "The plan and the state of each task now",
+                "your turn ended without finish"
+            ]
+        )
+        .await,
+        "the restart quotes the error and carries the plan, then it was asked to continue or finish"
+    );
+    let kinds: Vec<&str> = done.audit.iter().map(|a| a.kind.as_str()).collect();
+    assert!(kinds.contains(&"retry") && kinds.contains(&"nudge"), "{kinds:?}");
+    let row = done.agents.iter().find(|a| a.session == orch).unwrap();
+    assert_eq!(row.retries, 1);
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ultra_workflow_wakes_its_orchestrator_when_a_task_ends() {
+    use plyfold_store::WorkflowStatus;
+    use serde_json::json;
+    let root = tmp("ultra-wake");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    // "silent": the orchestrator's first turn takes a few seconds, then ends while its task still works
+    let (w, orch) = running_ultra(&eng, &parent.id, "silent", json!({}), None).await;
+    eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "A" }] })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "silent then answer slowly" })).await.unwrap();
+
+    let done = ultra_finished(&eng, &w.id).await;
+    // It never calls finish: woken once with the task, asked once to go on, then failed
+    assert_eq!(done.status, WorkflowStatus::Failed);
+    let u = done.ultra.as_ref().unwrap();
+    assert_eq!((u.wakes, u.nudges, u.restarts), (1, 1, 0));
+    assert!(!u.tasks[0].unreported, "the wake-up reported it");
+    assert!(log_holds(&eng, &orch, &["news while your turn was over", "echo: silent then answer slowly"]).await, "the wake-up carries the result");
+    eng.close_session(&parent.id).await.unwrap();
 }

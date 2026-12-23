@@ -80,6 +80,23 @@ pub(crate) async fn diff_branches(state: State<'_, AppState>, id: String) -> Cmd
     blocking(&state, move |e| e.diff_branches(&id)).await
 }
 
+/// Rename the session's branch while it has not been pushed
+#[tauri::command]
+pub(crate) async fn rename_branch(state: State<'_, AppState>, id: String, name: String) -> CmdResult<String> {
+    git_write(blocking(&state, move |e| e.rename_branch(&id, &name))).await
+}
+
+/// The branches a new session in this folder can start from, with the default one. With `fetch`, the remote is fetched
+/// first (briefly; offline it is skipped)
+#[tauri::command]
+pub(crate) async fn start_branches(path: String, fetch: bool) -> CmdResult<plyfold_worktree::start::StartBranches> {
+    let path = std::path::PathBuf::from(expand_home(&path));
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::start::start_branches(&path, fetch))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn worktree_status(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::WtStatus> {
     blocking(&state, move |e| e.worktree_status(&id)).await
@@ -193,15 +210,41 @@ pub(crate) async fn git_pull(state: State<'_, AppState>, id: String) -> CmdResul
     git_write(blocking(&state, move |e| e.git_pull(&id))).await
 }
 
+/// Pull with rebase, then push (a branch both sides moved on). A conflict in a session's worktree is left in place
+#[tauri::command]
+pub(crate) async fn git_sync(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_core::SyncOutcome> {
+    git_write(blocking(&state, move |e| e.git_sync(&id))).await
+}
+
+/// Abort the merge or rebase that stopped in the session's folder
+#[tauri::command]
+pub(crate) async fn git_abort(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    git_write(blocking(&state, move |e| e.git_abort(&id))).await
+}
+
+/// A commit message for the uncommitted changes, written by the session's agent in a turn kept out of the transcript
+#[tauri::command]
+pub(crate) async fn commit_message(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    state.engine.commit_message(&id).await.map_err(err)
+}
+
 #[tauri::command]
 pub(crate) async fn pull_request(state: State<'_, AppState>, id: String) -> CmdResult<Option<plyfold_worktree::remote::PullRequest>> {
     blocking(&state, move |e| e.pull_request(&id)).await
 }
 
+/// Push the session's branch and open a PR. Plugins' pr_create hooks may set the title and body; what they leave
+/// unset comes from the given title and body (the comparison view drafts them), then the defaults
 #[tauri::command]
-pub(crate) async fn create_pr(state: State<'_, AppState>, id: String) -> CmdResult<String> {
-    // Plugins' pr_create hooks may set the title and body
-    git_write(state.engine.create_pr_checked(&id)).await.map_err(err)
+pub(crate) async fn create_pr(state: State<'_, AppState>, id: String, title: Option<String>, body: Option<String>) -> CmdResult<String> {
+    let draft = plyfold_core::hooks::PrDraft { title, body };
+    git_write(state.engine.create_pr_checked(&id, draft)).await.map_err(err)
+}
+
+/// Whether a PR can be opened from the session's folder: gh installed, an origin, and gh signed in to its host
+#[tauri::command]
+pub(crate) async fn gh_status(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::remote::GhStatus> {
+    blocking(&state, move |e| e.gh_status(&id)).await
 }
 
 #[tauri::command]

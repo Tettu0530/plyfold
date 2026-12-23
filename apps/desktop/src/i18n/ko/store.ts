@@ -6,8 +6,8 @@ export const store: Record<keyof typeof source, string> = {
   notifyPermission: "권한 확인 대기 중",
   notifyError: "오류로 인해 중단되었습니다: {error}",
   notifyTurnEnded: "턴 종료",
-  notifyWorkflowDone: "Superweave「{title}」 완료",
-  notifyWorkflowFailed: "Superweave「{title}」 실패",
+  notifyWorkflowDone: "워크플로「{title}」 완료",
+  notifyWorkflowFailed: "워크플로「{title}」 실패",
   notifyDelegateDone: "위임한 세션의 턴이 끝났습니다",
   notifyLimited: "사용량 한도로 멈췄습니다",
   notifyStalled: "정체됨",
@@ -23,4 +23,6 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "병렬 세션 중 하나를 시작할 수 없습니다: {error}",
   rerunUnavailable: "이 세션에는 worktree나 첫 번째 지시사항이 없으므로, 다시 실행할 수 없습니다.",
   rerunFailed: "다시 실행하지 못했습니다: {error}",
+  rewindFailed: "되감지 못했습니다: {error}",
+  forkFailed: "분기하지 못했습니다: {error}",
 };

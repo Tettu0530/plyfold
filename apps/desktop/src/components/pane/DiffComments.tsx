@@ -2,8 +2,7 @@ import { Send, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useT, type Params } from "@/i18n";
-import { api } from "@/lib/api";
-import { commentKey, type DiffAnchor, type DiffComment } from "@/lib/diffAnnotations";
+import { commentKey, formatFinding, type DiffAnchor, type DiffComment } from "@/lib/diffAnnotations";
 import { loadSession, useStore } from "@/state/store";
 
 function anchorParams(anchor: DiffAnchor, side: string): Params {
@@ -12,6 +11,8 @@ function anchorParams(anchor: DiffAnchor, side: string): Params {
 
 export function DiffComments({
   id,
+  comparison,
+  verify,
   open,
   comments,
   setComments,
@@ -22,6 +23,10 @@ export function DiffComments({
   onClearAnchor,
 }: {
   id: string;
+  /** A comparison's candidate: the request speaks of the candidate's review */
+  comparison: boolean;
+  /** Reads the revision of the diff as it is now, to send only comments written on it */
+  verify: () => Promise<string>;
   open: boolean;
   comments: DiffComment[];
   setComments: (comments: DiffComment[]) => void;
@@ -70,33 +75,27 @@ export function DiffComments({
     try {
       await loadSession(id);
       const get = useStore.getState;
-      if ((await api.comparisonRevision(id)) !== revision) {
+      if ((await verify()) !== revision) {
         get().bumpDiff();
         setError(t("diff.commentDiffChanged"));
         return;
       }
       const candidate = get().sessions[id];
       if (
-        !candidate?.record.worktree_path ||
+        !candidate ||
+        (comparison && !candidate.record.worktree_path) ||
         candidate.record.trashed_at ||
         candidate.transcript.inTurn ||
         !["idle", "suspended", "closed", "error"].includes(candidate.record.status)
       ) {
-        setError(t("compare.reviewCandidateBusy"));
+        setError(t(comparison ? "compare.reviewCandidateBusy" : "diff.commentSessionBusy"));
         return;
       }
       const findings = selected.map((comment) => {
         const context = comment.revision === revision ? location(comment) : t("diff.commentPreviousLocation", { location: location(comment) });
-        return [
-          context,
-          comment.excerpt
-            .split("\n")
-            .map((line) => `    ${line}`)
-            .join("\n"),
-          comment.text,
-        ].join("\n\n");
+        return formatFinding(context, comment.excerpt, comment.text);
       });
-      const problem = await get().sendPrompt(id, t("diff.commentRequest", { findings: findings.join("\n\n") }));
+      const problem = await get().sendPrompt(id, t(comparison ? "diff.commentRequest" : "diff.commentRequestSession", { findings: findings.join("\n\n") }));
       if (problem) {
         setError(problem);
         return;

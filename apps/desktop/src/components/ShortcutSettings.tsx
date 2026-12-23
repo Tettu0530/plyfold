@@ -29,6 +29,9 @@ const LABEL: Record<Action, MessageKey> = {
   zoomReset: "settings.kbZoomReset",
   openDiff: "settings.kbOpenDiff",
   sideChat: "settings.kbSideChat",
+  quickOpen: "settings.kbQuickOpen",
+  markdownSource: "settings.kbMarkdownSource",
+  inbox: "settings.kbInbox",
 };
 
 export function ShortcutSettings({ onError }: { onError: (e: string) => void }) {

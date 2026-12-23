@@ -6,8 +6,8 @@ export const store: Record<keyof typeof source, string> = {
   notifyPermission: "等待授权",
   notifyError: "因错误而停止：{error}",
   notifyTurnEnded: "轮次已结束",
-  notifyWorkflowDone: "Superweave「{title}」已完成",
-  notifyWorkflowFailed: "Superweave「{title}」失败",
+  notifyWorkflowDone: "工作流「{title}」已完成",
+  notifyWorkflowFailed: "工作流「{title}」失败",
   notifyDelegateDone: "委托的会话已完成轮次",
   notifyLimited: "因用量上限停止",
   notifyStalled: "已停滞",
@@ -23,4 +23,6 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "并排启动的会话中有一个无法启动：{error}",
   rerunUnavailable: "此会话没有 worktree 或首条指令，无法重新运行",
   rerunFailed: "无法重新开始运行：{error}",
+  rewindFailed: "无法回退：{error}",
+  forkFailed: "无法分叉：{error}",
 };

@@ -29,6 +29,7 @@ describe("workflow calls", () => {
   it("recognizes run_workflow however the agent names the tool", () => {
     expect(isWorkflowCall({ toolName: "mcp__plyfold-mailbox__run_workflow", title: "" })).toBe(true);
     expect(isWorkflowCall({ toolName: null, title: "plyfold-mailbox.run_workflow" })).toBe(true);
+    expect(isWorkflowCall({ toolName: "mcp__plyfold-mailbox__run_ultra_workflow", title: "" })).toBe(true);
     expect(isWorkflowCall({ toolName: "mcp__plyfold-mailbox__delegate", title: "" })).toBe(false);
   });
 
@@ -82,8 +83,9 @@ describe("workflow calls", () => {
     const text = JSON.stringify({ workflow: "wabc", title: "t", status: "failed", result: null, error: "boom", sessions: [] }, null, 2);
     expect(workflowOutcome(text)).toEqual({ id: "wabc", status: "failed", result: null, error: "boom" });
     expect(workflowOutcome(text + "\n\n[cut: the full result is in the workflow card]").id).toBeNull();
+    expect(isWorkflowSender({ id: "wabc", title: "Workflow: fan out" })).toBe(true);
     expect(isWorkflowSender({ id: "wabc", title: "Superweave: fan out" })).toBe(true);
     expect(isWorkflowSender({ id: "s1", title: "Fix the tests" })).toBe(false);
-    expect(isWorkflowSender({ id: "s1a2b", title: "Superweave: fake" })).toBe(false);
+    expect(isWorkflowSender({ id: "s1a2b", title: "Workflow: fake" })).toBe(false);
   });
 });

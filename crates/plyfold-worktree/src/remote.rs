@@ -54,6 +54,161 @@ pub struct GitInfo {
     pub web_url: Option<String>,
     /// When the remote was last fetched (unix seconds)
     pub fetched_at: Option<i64>,
+    /// A merge or rebase that stopped on conflicts in this checkout, until it is finished or aborted
+    pub conflict: Option<Conflict>,
+}
+
+/// A merge or rebase that stopped part way, waiting for its conflicts to be resolved or for it to be aborted
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Conflict {
+    /// "merge" or "rebase"
+    pub operation: String,
+    /// Files that still have unresolved conflicts (relative to the checkout). Empty once all are resolved and staged
+    pub files: Vec<String>,
+}
+
+/// A pull that stopped on conflicts and was left for someone to resolve
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Stopped {
+    pub conflict: Conflict,
+    /// What git printed, without credentials and cut to a few thousand characters
+    pub output: String,
+}
+
+/// What to do when a pull with rebase stops on conflicts
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnConflict {
+    /// Abort the rebase, so the checkout is as it was (someone's own checkout)
+    Abort,
+    /// Leave the conflict in place to be resolved (a session's worktree)
+    Keep,
+}
+
+const MAX_OUTPUT: usize = 8 * 1024;
+
+/// The merge or rebase in progress in a checkout, if any
+pub fn conflict(dir: &Path) -> Option<Conflict> {
+    let paths = git(dir, &["rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "rebase-merge", "--git-path", "rebase-apply"]).ok()?;
+    let exists = |line: &str| {
+        let p = Path::new(line.trim());
+        if p.is_absolute() { p.exists() } else { dir.join(p).exists() }
+    };
+    let mut lines = paths.lines();
+    let (merge, rebase_merge, rebase_apply) = (lines.next().is_some_and(exists), lines.next().is_some_and(exists), lines.next());
+    // rebase-apply is also where `git am` keeps its state; an `applying` file inside it marks that, which is not ours
+    let rebase_apply = rebase_apply.is_some_and(|p| exists(p) && !exists(&format!("{}/applying", p.trim())));
+    let operation = if rebase_merge || rebase_apply {
+        "rebase"
+    } else if merge {
+        "merge"
+    } else {
+        return None;
+    };
+    let files = git(dir, &["diff", "--name-only", "--diff-filter=U", "-z"]).unwrap_or_default().split_terminator('\0').map(str::to_string).collect();
+    Some(Conflict { operation: operation.into(), files })
+}
+
+/// Undo the merge or rebase in progress (merge --abort / rebase --abort), putting the checkout back as it was before
+pub fn abort(dir: &Path) -> Result<(), WorktreeError> {
+    let Some(c) = conflict(dir) else {
+        return Err(WorktreeError::Op(plyfold_i18n::tr!(
+            "中止するマージやリベースはありません",
+            "No merge or rebase is in progress",
+            "没有正在进行的合并或变基",
+            "No hay ninguna fusión ni rebase en curso",
+            "Não há mesclagem nem rebase em andamento",
+            "Aucune fusion ni aucun rebase n'est en cours",
+            "진행 중인 병합이나 리베이스가 없습니다",
+            "Нет незавершённого слияния или перебазирования"
+        )));
+    };
+    git(dir, &[c.operation.as_str(), "--abort"]).map(|_| ())
+}
+
+/// Cut git's output to what helps: without credentials, and at most MAX_OUTPUT bytes (on a character boundary)
+fn trim_output(out: &[u8], err: &[u8]) -> String {
+    let text = redact(format!("{}\n{}", String::from_utf8_lossy(out).trim(), String::from_utf8_lossy(err).trim()).trim());
+    if text.len() <= MAX_OUTPUT {
+        return text;
+    }
+    let mut end = MAX_OUTPUT;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n…", &text[..end])
+}
+
+/// Bring in the upstream's new commits by replaying this branch's own commits on top of them (pull --rebase), for a
+/// branch where both sides have moved. Refused with uncommitted changes, or while a merge or rebase is in progress.
+/// When the replay conflicts, the rebase is aborted (Abort: the checkout is as before, and the error names the
+/// conflicted files) or left in place (Keep: returned, with git's output)
+pub fn pull_rebase(dir: &Path, on_conflict: OnConflict) -> Result<Option<Stopped>, WorktreeError> {
+    need_upstream(dir)?;
+    if conflict(dir).is_some() {
+        return Err(WorktreeError::Op(plyfold_i18n::tr!(
+            "マージかリベースが途中で止まっています。先に終えるか中止してください",
+            "A merge or rebase is still in progress. Finish or abort it first",
+            "有合并或变基尚未完成。请先完成或中止它",
+            "Hay una fusión o un rebase en curso. Termínalo o cancélalo primero",
+            "Há uma mesclagem ou um rebase em andamento. Conclua ou cancele primeiro",
+            "Une fusion ou un rebase est en cours. Terminez-le ou annulez-le d'abord",
+            "병합이나 리베이스가 아직 진행 중입니다. 먼저 끝내거나 중단하세요",
+            "Слияние или перебазирование ещё не завершено. Сначала завершите или отмените его"
+        )));
+    }
+    if !git(dir, &["status", "--porcelain"])?.trim().is_empty() {
+        return Err(WorktreeError::Op(plyfold_i18n::tr!(
+            "コミットしていない変更があります。先にコミットしてください",
+            "There are uncommitted changes. Commit them first",
+            "有未提交的更改。请先提交",
+            "Hay cambios sin confirmar. Haz commit primero",
+            "Há alterações não commitadas. Faça commit primeiro",
+            "Il y a des modifications non committées. Committez-les d'abord",
+            "커밋하지 않은 변경 사항이 있습니다. 먼저 커밋하세요",
+            "Есть незакоммиченные изменения. Сначала сделайте коммит"
+        )));
+    }
+    let args = ["-c", "core.editor=true", "pull", "--rebase", "--no-autostash"];
+    let (status, out, err) = run_network_raw("git", dir, &args)?;
+    if status.success() {
+        return Ok(None);
+    }
+    let output = trim_output(&out, &err);
+    let Some(conflict) = conflict(dir) else {
+        // It failed before replaying anything (the network, say): nothing to resolve
+        return Err(WorktreeError::Git { args: format!("git {}", args.join(" ")), stderr: output });
+    };
+    if on_conflict == OnConflict::Keep {
+        return Ok(Some(Stopped { conflict, output }));
+    }
+    let _ = git(dir, &["rebase", "--abort"]);
+    let files = conflict.files.join(", ");
+    Err(WorktreeError::Op(plyfold_i18n::tr!(
+        "リモートの変更とぶつかったので、リベースを中止して元に戻しました。競合したファイル: {files}\n{output}",
+        "The remote's changes conflict with this branch, so the rebase was aborted and the branch is as it was. Conflicted files: {files}\n{output}",
+        "远程的更改与此分支冲突，因此已中止变基并恢复原状。冲突的文件：{files}\n{output}",
+        "Los cambios del remoto entran en conflicto con esta rama, así que se canceló el rebase y la rama quedó como estaba. Archivos en conflicto: {files}\n{output}",
+        "As alterações do remoto entram em conflito com esta branch, então o rebase foi cancelado e a branch ficou como estava. Arquivos em conflito: {files}\n{output}",
+        "Les modifications du dépôt distant sont en conflit avec cette branche : le rebase a été annulé et la branche est restée telle quelle. Fichiers en conflit : {files}\n{output}",
+        "원격의 변경 사항이 이 브랜치와 충돌하여 리베이스를 중단하고 원래대로 되돌렸습니다. 충돌한 파일: {files}\n{output}",
+        "Изменения в удалённом репозитории конфликтуют с этой веткой, поэтому перебазирование отменено и ветка осталась прежней. Файлы с конфликтами: {files}\n{output}"
+    )))
+}
+
+fn need_upstream(dir: &Path) -> Result<(), WorktreeError> {
+    if git(dir, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).is_err() {
+        return Err(WorktreeError::Op(plyfold_i18n::tr!(
+            "このブランチはまだ push していないので、取ってくる先がありません",
+            "This branch hasn't been pushed yet, so there is nothing to pull from",
+            "此分支尚未推送，没有可拉取的来源",
+            "Esta rama aún no se ha enviado con push, por lo que no hay nada de donde hacer pull",
+            "Esta branch ainda não foi enviada por push, portanto não há de onde fazer pull",
+            "Cette branche n'a pas encore été poussée, il n'y a donc rien à récupérer",
+            "이 브랜치는 아직 푸시되지 않았으므로, 가져올 것이 아무것도 없습니다.",
+            "Эта ветка ещё не отправлена, поэтому получать изменения неоткуда."
+        )));
+    }
+    Ok(())
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
@@ -66,6 +221,28 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
 
 /// Run a command that may talk to the network: no prompts, and killed after the time limit
 fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
+    let (status, out, err) = run_network_raw(program, dir, args)?;
+    if !status.success() {
+        return Err(WorktreeError::Git { args: format!("{program} {}", args.join(" ")), stderr: redact(String::from_utf8_lossy(&err).trim()) });
+    }
+    Ok(String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
+/// As run_network, but a failed command is not an error: its exit status, stdout and stderr come back as they are
+fn run_network_raw(program: &str, dir: &Path, args: &[&str]) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
+    run_network_within(program, dir, args, NETWORK_TIMEOUT)
+}
+
+/// Fetch one remote, giving up after `limit`. For a quick look before a session starts, where offline is normal
+pub(crate) fn fetch_within(dir: &Path, remote: &str, limit: Duration) -> Result<(), WorktreeError> {
+    let (status, _, err) = run_network_within("git", dir, &["fetch", "--quiet", "--prune", "--", remote], limit)?;
+    if !status.success() {
+        return Err(WorktreeError::Git { args: format!("fetch {remote}"), stderr: redact(String::from_utf8_lossy(&err).trim()) });
+    }
+    Ok(())
+}
+
+fn run_network_within(program: &str, dir: &Path, args: &[&str], limit: Duration) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
     let mut cmd = if program == "git" { crate::git_command() } else { crate::command(program) };
     let mut child = cmd
         .args(args)
@@ -101,7 +278,7 @@ fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, Workt
             if let Some(st) = child.try_wait()? {
                 break st;
             }
-            if started.elapsed() > NETWORK_TIMEOUT {
+            if started.elapsed() > limit {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(WorktreeError::Op(plyfold_i18n::tr!(
@@ -114,7 +291,7 @@ fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, Workt
                     "{program} {}을 {}초 후에 중지했습니다",
                     "Команда {program} {} остановлена через {} сек.",
                     args.first().copied().unwrap_or(""),
-                    NETWORK_TIMEOUT.as_secs()
+                    limit.as_secs()
                 )));
             }
             std::thread::sleep(Duration::from_millis(wait_ms));
@@ -128,10 +305,7 @@ fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, Workt
         }
         Ok(status)
     })?;
-    if !status.success() {
-        return Err(WorktreeError::Git { args: format!("{program} {}", args.join(" ")), stderr: redact(String::from_utf8_lossy(&err).trim()) });
-    }
-    Ok(String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    Ok((status, out, err))
 }
 
 /// Remove "user:token@" from URLs (in remote URLs and in error messages that quote them)
@@ -230,7 +404,8 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
     // A base that is the branch itself or its own upstream says nothing new
     let base = base.filter(|b| Some(*b) != branch.as_deref() && Some(*b) != upstream.as_deref() && git(dir, &["rev-parse", "--verify", "--quiet", b]).is_ok());
 
-    let ((behind_base, ahead_base), log, unpushed, remote_url, fetched_at) = std::thread::scope(|s| {
+    let ((behind_base, ahead_base), log, unpushed, remote_url, fetched_at, conflict) = std::thread::scope(|s| {
+        let conflict_h = s.spawn(|| conflict(dir));
         let base_counts_h = base.map(|b| s.spawn(move || counts(dir, &format!("{b}...HEAD"))));
         let log_h = s.spawn(|| {
             let range = base.map(|b| format!("{b}..HEAD"));
@@ -266,7 +441,7 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
         let unpushed: std::collections::HashSet<String> = unpushed_h.map_or_else(Default::default, |h| h.join().unwrap().lines().map(str::to_string).collect());
         let remote_url = remote_url_h.join().unwrap();
         let fetched_at = fetched_at_h.join().unwrap();
-        (base_counts, log, unpushed, remote_url, fetched_at)
+        (base_counts, log, unpushed, remote_url, fetched_at, conflict_h.join().unwrap())
     });
 
     let commits = log
@@ -300,7 +475,13 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
         remote_url,
         web_url: web,
         fetched_at,
+        conflict,
     })
+}
+
+/// The subjects of the latest commits on HEAD, newest first (empty in a repository without commits)
+pub fn recent_subjects(dir: &Path, count: usize) -> Vec<String> {
+    git(dir, &["log", &format!("--max-count={count}"), "--format=%s"]).unwrap_or_default().lines().map(str::to_string).filter(|s| !s.is_empty()).collect()
 }
 
 fn need_origin(dir: &Path) -> Result<(), WorktreeError> {
@@ -358,26 +539,17 @@ pub fn push(dir: &Path) -> Result<String, WorktreeError> {
 
 /// Bring in the upstream's new commits, only when that needs no merge (fast-forward)
 pub fn pull(dir: &Path) -> Result<(), WorktreeError> {
-    if git(dir, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).is_err() {
-        return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "このブランチはまだ push していないので、取ってくる先がありません",
-            "This branch hasn't been pushed yet, so there is nothing to pull from",
-            "此分支尚未推送，没有可拉取的来源",
-            "Esta rama aún no se ha enviado con push, por lo que no hay nada de donde hacer pull",
-            "Esta branch ainda não foi enviada por push, portanto não há de onde fazer pull",
-            "Cette branche n'a pas encore été poussée, il n'y a donc rien à récupérer",
-            "이 브랜치는 아직 푸시되지 않았으므로, 가져올 것이 아무것도 없습니다.",
-            "Этот флагган еще не был пушен, поэтому нет ничего, что можно было бы вытянуть."
-        )));
-    }
+    need_upstream(dir)?;
     run_network("git", dir, &["pull", "--quiet", "--ff-only"]).map(|_| ()).map_err(|e| {
         WorktreeError::Op(plyfold_i18n::tr!(
-            "fast-forward でマージできませんでした。手元とリモートの両方に新しいコミットがあるか、変更がぶつかっています。\n{e}",
-            "Could not fast-forward. Both this branch and the remote have new commits, or the changes conflict.\n{e}",
-            "无法快进合并。本地和远程都有新的提交，或更改存在冲突。\n{e}",
-            "No se pudo hacer fast-forward. Tanto esta rama como el remoto tienen nuevos commits, o los cambios entran en conflicto.\n{e}",
-            "Não foi possível fazer fast-forward. Tanto esta branch quanto o remoto têm novos commits, ou as alterações entram em conflito.\n{e}",
-            "Impossible d'effectuer un fast-forward. Cette branche et le dépôt distant ont tous deux de nouveaux commits, ou les modifications sont en conflit.\n{e}", "fast-forward로 반영할 수 없습니다. 로컬과 원격에 모두 새 커밋이 있거나 변경 사항이 충돌합니다.\n{e}", "Не удалось выполнить fast-forward. И в этой ветке, и в удалённой появились новые коммиты либо изменения конфликтуют.\n{e}"
+            "fast-forward でマージできませんでした。手元とリモートの両方に新しいコミットがあるときは「同期」を使ってください。\n{e}",
+            "Could not fast-forward. When both this branch and the remote have new commits, use Sync.\n{e}",
+            "无法快进合并。本地和远程都有新的提交时，请使用“同步”。\n{e}",
+            "No se pudo hacer fast-forward. Cuando esta rama y el remoto tienen commits nuevos, usa Sincronizar.\n{e}",
+            "Não foi possível fazer fast-forward. Quando esta branch e o remoto têm commits novos, use Sincronizar.\n{e}",
+            "Impossible d'effectuer un fast-forward. Quand cette branche et le dépôt distant ont tous deux de nouveaux commits, utilisez Synchroniser.\n{e}",
+            "fast-forward로 반영할 수 없습니다. 로컬과 원격에 모두 새 커밋이 있으면 동기화를 사용하세요.\n{e}",
+            "Не удалось выполнить fast-forward. Если новые коммиты есть и в этой ветке, и в удалённой, используйте синхронизацию.\n{e}"
         ))
     })
 }
@@ -400,10 +572,56 @@ pub struct PullRequest {
     /// "APPROVED" / "CHANGES_REQUESTED" / "REVIEW_REQUIRED", when set
     pub review: Option<String>,
     pub checks: Checks,
+    /// The checks that failed, by name, with a link to their details when the host gave one
+    pub failing: Vec<FailedCheck>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct FailedCheck {
+    pub name: String,
+    pub url: Option<String>,
 }
 
 pub fn has_gh() -> bool {
     crate::has_program("gh")
+}
+
+/// Whether a PR can be opened from a folder with gh: gh is installed, the repository has an origin, and gh holds a
+/// sign-in for the origin's host
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum GhStatus {
+    Ready,
+    /// gh is not installed (or not on the PATH the app sees)
+    Missing,
+    /// The repository has no origin remote
+    NoRemote,
+    /// gh has no sign-in for this host
+    SignedOut {
+        host: String,
+    },
+}
+
+/// The host of a remote URL ("github.com" for git@github.com:owner/repo.git)
+pub fn remote_host(remote: &str) -> Option<String> {
+    let url = web_url(remote)?;
+    url.strip_prefix("https://")?.split('/').next().map(str::to_string)
+}
+
+pub fn gh_status(dir: &Path) -> GhStatus {
+    if !has_gh() {
+        return GhStatus::Missing;
+    }
+    let Ok(origin) = git(dir, &["remote", "get-url", "origin"]) else { return GhStatus::NoRemote };
+    let host = remote_host(&origin).unwrap_or_else(|| "github.com".into());
+    // Only the exit status is used: the token gh prints is dropped unread
+    match run_network_raw("gh", dir, &["auth", "token", "--hostname", &host]) {
+        Ok((status, _, _)) if status.success() => GhStatus::Ready,
+        // A gh too old to know `auth token` cannot tell; creating the PR says what went wrong, if anything
+        Ok((_, _, err)) if String::from_utf8_lossy(&err).contains("unknown command") => GhStatus::Ready,
+        Ok(_) => GhStatus::SignedOut { host },
+        Err(_) => GhStatus::Ready,
+    }
 }
 
 /// The pull request for the current branch (via gh). None when there is none, or gh isn't available
@@ -423,6 +641,7 @@ pub fn pull_request(dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
 pub fn parse_pr(json: &str) -> Option<PullRequest> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let mut checks = Checks::default();
+    let mut failing = Vec::new();
     for c in v["statusCheckRollup"].as_array().into_iter().flatten() {
         // Check runs have status + conclusion; commit statuses have state
         let state = c["conclusion"].as_str().filter(|s| !s.is_empty()).or_else(|| c["state"].as_str()).unwrap_or("");
@@ -430,7 +649,17 @@ pub fn parse_pr(json: &str) -> Option<PullRequest> {
         match (done, state) {
             (false, _) | (_, "PENDING" | "EXPECTED" | "") => checks.pending += 1,
             (_, "SUCCESS" | "NEUTRAL" | "SKIPPED") => checks.passed += 1,
-            _ => checks.failed += 1,
+            _ => {
+                checks.failed += 1;
+                // Check runs have a name (and the workflow it belongs to); commit statuses a context
+                let name = c["name"].as_str().or_else(|| c["context"].as_str()).unwrap_or_default();
+                let name = match c["workflowName"].as_str().filter(|w| !w.is_empty() && *w != name) {
+                    Some(workflow) => format!("{workflow} / {name}"),
+                    None => name.to_string(),
+                };
+                let url = c["detailsUrl"].as_str().or_else(|| c["targetUrl"].as_str()).filter(|u| !u.is_empty()).map(str::to_string);
+                failing.push(FailedCheck { name, url });
+            }
         }
     }
     Some(PullRequest {
@@ -441,6 +670,7 @@ pub fn parse_pr(json: &str) -> Option<PullRequest> {
         draft: v["isDraft"].as_bool().unwrap_or(false),
         review: v["reviewDecision"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
         checks,
+        failing,
     })
 }
 
@@ -484,6 +714,14 @@ mod tests {
         assert_eq!(web_url("https://tok@gitlab.com/g/s/r.git").as_deref(), Some("https://gitlab.com/g/s/r"));
         assert_eq!(web_url("ssh://git@github.com:22/o/r.git").as_deref(), Some("https://github.com/o/r"));
         assert_eq!(web_url("/local/path/repo"), None);
+    }
+
+    #[test]
+    fn finds_the_remote_host() {
+        assert_eq!(remote_host("git@github.com:o/r.git").as_deref(), Some("github.com"));
+        assert_eq!(remote_host("https://tok@ghe.example.com/o/r.git").as_deref(), Some("ghe.example.com"));
+        assert_eq!(remote_host("ssh://git@github.com:22/o/r.git").as_deref(), Some("github.com"));
+        assert_eq!(remote_host("/local/path/repo"), None);
     }
 
     #[test]
@@ -540,14 +778,103 @@ mod tests {
         assert!(i.commits.iter().all(|c| c.pushed));
     }
 
+    /// A pushed branch "topic" in `work`, with `other` a second clone of it; both sides then change a.txt
+    #[cfg(unix)]
+    fn diverged(name: &str, conflicting: bool) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = temp(name);
+        let origin = root.join("origin.git");
+        let work = root.join("work");
+        sh(&root, "git init -q --bare -b main origin.git && git init -q -b main work");
+        sh(
+            &work,
+            &format!(
+                "git remote add origin {} && printf '1\\n2\\n3\\n' > a && git add a && {ID} commit -qm first && git push -q -u origin main",
+                origin.display()
+            ),
+        );
+        let other = root.join("other");
+        sh(&root, &format!("git clone -q -b main {} other", origin.display()));
+        sh(&other, &format!("printf 'remote\\n2\\n3\\n' > a && {ID} commit -qam remote && git push -q"));
+        let mine = if conflicting { "printf 'mine\\n2\\n3\\n' > a" } else { "printf '1\\n2\\nmine\\n' > a" };
+        sh(&work, &format!("{mine} && {ID} commit -qam mine && git fetch -q"));
+        let i = info(&work, None).unwrap();
+        assert_eq!((i.ahead, i.behind), (1, 1));
+        (root, work)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn pull_rebase_replays_local_commits_on_the_remote() {
+        let (_, work) = diverged("rebase-ok", false);
+        // Uncommitted changes are refused, and nothing is touched
+        sh(&work, "echo x > untracked");
+        assert!(pull_rebase(&work, OnConflict::Keep).is_err());
+        sh(&work, "rm untracked");
+        sh(&work, "git config user.name t && git config user.email t@example.com");
+        assert_eq!(pull_rebase(&work, OnConflict::Keep).unwrap(), None);
+        let i = info(&work, None).unwrap();
+        assert_eq!((i.ahead, i.behind, i.conflict), (1, 0, None));
+        assert_eq!(std::fs::read_to_string(work.join("a")).unwrap(), "remote\n2\nmine\n");
+        push(&work).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn pull_rebase_keeps_or_aborts_a_conflict() {
+        // Keep: the rebase stops with the conflicted file listed, and can be aborted afterwards
+        let (_, work) = diverged("rebase-keep", true);
+        sh(&work, "git config user.name t && git config user.email t@example.com");
+        let stopped = pull_rebase(&work, OnConflict::Keep).unwrap().expect("a conflict");
+        assert_eq!(stopped.conflict, Conflict { operation: "rebase".into(), files: vec!["a".into()] });
+        assert!(stopped.output.contains("CONFLICT"), "{}", stopped.output);
+        assert_eq!(info(&work, None).unwrap().conflict, Some(stopped.conflict.clone()));
+        // A second sync is refused while it is in progress
+        assert!(pull_rebase(&work, OnConflict::Keep).is_err());
+        abort(&work).unwrap();
+        assert_eq!(conflict(&work), None);
+        assert_eq!(std::fs::read_to_string(work.join("a")).unwrap(), "mine\n2\n3\n");
+        assert!(abort(&work).is_err(), "nothing left to abort");
+
+        // Abort: the error names the file, and the checkout is as before
+        let (_, work) = diverged("rebase-abort", true);
+        sh(&work, "git config user.name t && git config user.email t@example.com");
+        let head = git(&work, &["rev-parse", "HEAD"]).unwrap();
+        let e = pull_rebase(&work, OnConflict::Abort).unwrap_err().to_string();
+        assert!(e.contains(": a"), "{e}");
+        assert_eq!(conflict(&work), None);
+        assert_eq!(git(&work, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert_eq!(std::fs::read_to_string(work.join("a")).unwrap(), "mine\n2\n3\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn reads_and_aborts_a_merge_conflict() {
+        let root = temp("merge-conflict");
+        sh(&root, &format!("git init -q -b main && echo a > f && git add f && {ID} commit -qm a && git switch -q -c side && echo b > f && {ID} commit -qam b"));
+        sh(&root, &format!("git switch -q main && echo c > f && {ID} commit -qam c && ({ID} merge -q side >/dev/null 2>&1 || true)"));
+        assert_eq!(conflict(&root), Some(Conflict { operation: "merge".into(), files: vec!["f".into()] }));
+        abort(&root).unwrap();
+        assert_eq!(conflict(&root), None);
+        assert_eq!(std::fs::read_to_string(root.join("f")).unwrap(), "c\n");
+    }
+
+    #[test]
+    fn output_is_cut_on_a_character_boundary() {
+        let long = "あ".repeat(MAX_OUTPUT);
+        let cut = trim_output(long.as_bytes(), b"https://u:secret@host/x");
+        assert!(cut.len() <= MAX_OUTPUT + 4 && cut.ends_with('…'));
+        assert_eq!(trim_output(b"out", b"https://u:secret@host/x"), "out\nhttps://host/x");
+    }
+
     #[test]
     fn reads_pull_request_status() {
         let pr = parse_pr(r#"{"number":12,"url":"https://github.com/o/r/pull/12","title":"Fix","state":"OPEN","isDraft":false,"reviewDecision":"",
-            "statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""},{"status":"COMPLETED","conclusion":"FAILURE"},{"state":"SUCCESS"},{"state":"PENDING"}]}"#)
+            "statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""},{"status":"COMPLETED","conclusion":"FAILURE","name":"test","workflowName":"CI","detailsUrl":"https://ci/1"},{"state":"SUCCESS"},{"state":"PENDING"},{"state":"ERROR","context":"lint"}]}"#)
         .unwrap();
         assert_eq!(pr.number, 12);
         assert_eq!(pr.review, None);
-        assert_eq!(pr.checks, Checks { passed: 2, failed: 1, pending: 2 });
+        assert_eq!(pr.checks, Checks { passed: 2, failed: 2, pending: 2 });
+        assert_eq!(pr.failing, [FailedCheck { name: "CI / test".into(), url: Some("https://ci/1".into()) }, FailedCheck { name: "lint".into(), url: None }]);
         assert!(parse_pr("not json").is_none());
     }
 }

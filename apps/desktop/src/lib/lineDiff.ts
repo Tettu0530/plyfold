@@ -5,7 +5,7 @@ import type { PatchLine } from "./patch";
 /** Above this edit distance Myers trace gets heavy, so fall back to delete-all plus add-all */
 const MAX_EDIT_DISTANCE = 2048;
 
-type Op = { k: "ctx" | "add" | "del"; text: string };
+export type Op = { k: "ctx" | "add" | "del"; text: string };
 
 function split(text: string | null): string[] {
   if (!text) return [];
@@ -102,6 +102,19 @@ function myersDiff(a: string[], b: string[], pre: number, n: number, m: number):
   }
   rev.reverse();
   return rev;
+}
+
+/** The full edit script from `a` to `b` (common lines included as "ctx"). Above MAX_EDIT_DISTANCE, the middle is all removed and re-added */
+export function diffOps(a: readonly string[], b: readonly string[]): Op[] {
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+  let suf = 0;
+  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+  const out: Op[] = [];
+  for (let i = 0; i < pre; i++) out.push({ k: "ctx", text: a[i] });
+  for (const o of myersDiff(a as string[], b as string[], pre, a.length - pre - suf, b.length - pre - suf)) out.push(o);
+  for (let i = a.length - suf; i < a.length; i++) out.push({ k: "ctx", text: a[i] });
+  return out;
 }
 
 /** Line diff. No header lines; unchanged lines keep only `context` lines on each side and the rest collapse into "… N lines" */

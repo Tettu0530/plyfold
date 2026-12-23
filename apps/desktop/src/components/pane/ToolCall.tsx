@@ -599,7 +599,8 @@ export const SubagentHandbackCall = memo(function SubagentHandbackCall({
   active: number | null;
 }) {
   const t = useT();
-  const [expanded, setExpanded] = useState(true);
+  // A handback still being sent starts open; a finished one starts folded, like finished tasks
+  const [expanded, setExpanded] = useState(item.status === "sending");
   const current = active != null;
   const open = expanded || current;
   useEffect(() => {

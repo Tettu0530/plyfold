@@ -940,7 +940,14 @@ describe("rerunSession", () => {
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
     try {
       await useStore.getState().rerunSession("src", "codex");
-      expect(start).toHaveBeenCalledWith({ profile: "codex", repo: "/repo", title: "Add a flag", worktree: true });
+      // From the branch the original started from, with a branch named after the instruction
+      expect(start).toHaveBeenCalledWith({
+        profile: "codex",
+        repo: "/repo",
+        title: "Add a flag",
+        worktree: true,
+        branch: { base: undefined, hint: "add a flag" },
+      });
       expect(prompt).toHaveBeenCalledWith("again", "add a flag", []);
       // Both are in the same group, which is what the comparison pane lists
       expect(groups.map(([id]) => id)).toEqual(["src", "again"]);
@@ -1425,11 +1432,11 @@ describe("session side panels", () => {
       expect(st.sidePanels.s1).toBeUndefined();
       expect(st.panes).toContain("subagent:s1:child-1");
 
-      // Re-invoking openSubagent while popped out focuses the popped-out tab
+      // Opening it again from its card brings it back into the side panel and closes the popped-out tab
       useStore.getState().openSubagent("s1", "child-1:generation:3");
       st = useStore.getState();
-      expect(st.sidePanels.s1).toBeUndefined();
-      expect(st.panes[st.focusedPane]).toBe("subagent:s1:child-1");
+      expect(st.sidePanels.s1).toEqual({ tab: "subagent", subagentId: "child-1" });
+      expect(st.panes).not.toContain("subagent:s1:child-1");
     } finally {
       useStore.setState(original);
     }
@@ -1588,7 +1595,7 @@ describe("session side panels", () => {
     }
   });
 
-  it("drops the finished Superweave records of evicted sessions and keeps those still running", () => {
+  it("drops the finished workflow records of evicted sessions and keeps those still running", () => {
     const original = useStore.getState();
     const makeLoaded = (id: string): SessionView => ({
       ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],
@@ -1629,7 +1636,7 @@ describe("session side panels", () => {
       transcript: { items: [{ kind: "agent", text: "cached" }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
     };
     const trashSpy = vi.spyOn(api, "trashSession").mockResolvedValue({ ...s1View.record, trashed_at: 999 });
-    const delSpy = vi.spyOn(api, "deleteSession").mockResolvedValue();
+    const delSpy = vi.spyOn(api, "deleteSession").mockResolvedValue(null);
     useStore.setState({
       layout: preset(1),
       panes: [null],
@@ -1711,7 +1718,7 @@ describe("session side panels", () => {
 
   it("deleting a session drops its per-session state, with its side chat and reviewer", async () => {
     const original = useStore.getState();
-    const del = vi.spyOn(api, "deleteSession").mockResolvedValue();
+    const del = vi.spyOn(api, "deleteSession").mockResolvedValue(null);
     useStore.setState(perSessionState(["s1", "s2"]));
     try {
       await useStore.getState().removeSession("s1", false);
@@ -1724,7 +1731,7 @@ describe("session side panels", () => {
 
   it("emptying the trash drops the same per-session state", async () => {
     const original = useStore.getState();
-    const empty = vi.spyOn(api, "emptyTrash").mockResolvedValue(["s1", "s3"]);
+    const empty = vi.spyOn(api, "emptyTrash").mockResolvedValue({ deleted: ["s1", "s3"], kept: [] });
     useStore.setState(perSessionState(["s1", "s2", "s3"]));
     try {
       await useStore.getState().emptyTrash(false);
@@ -1872,5 +1879,58 @@ describe("diffSessionOf", () => {
     expect(diffSessionOf(diffPaneOf("s1a2"))).toBe("s1a2");
     expect(diffSessionOf(diffPaneOf("s1a2", "session"))).toBe("s1a2");
     expect(diffSessionOf(turnDiffPaneOf("s1a2", "0a1b", "2c3d"))).toBe("s1a2");
+  });
+});
+
+describe("per-session views", () => {
+  it("saves the view left under its session and brings back the one saved for the session opened", async () => {
+    const original = useStore.getState();
+    const info = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
+    const loaded = (id: string) => {
+      const views = reduceEvent({}, { type: "session_created", session: { ...record, id, title: id, status: "idle" } });
+      return { ...views[id], historyLoaded: true } as SessionView;
+    };
+    useStore.setState({
+      sessions: { a: loaded("a"), b: loaded("b") },
+      sessionLayouts: {},
+      viewOwner: null,
+      layout: preset(2),
+      panes: ["a", "git:a", null, null],
+      paneTabs: {},
+      focusedPane: 0,
+    });
+    try {
+      const { switchToSession } = useStore.getState();
+      // b has no view yet: a's Git pane goes with a
+      await switchToSession("b");
+      let s = useStore.getState();
+      expect(leaves(s.layout).map((slot) => s.panes[slot])).toEqual(["b"]);
+      expect(s.sessionLayouts.a?.panes.slice(0, 2)).toEqual(["a", "git:a"]);
+
+      // b gets a Files pane; going back to a brings a's view back and keeps b's
+      useStore.setState({ layout: preset(2), panes: ["b", "files:b", null, null], paneTabs: {}, focusedPane: 1 });
+      await useStore.getState().switchToSession("a");
+      s = useStore.getState();
+      expect(leaves(s.layout).map((slot) => s.panes[slot])).toEqual(["a", "git:a"]);
+      expect(s.focusedPane).toBe(0);
+      expect(s.sessionLayouts.a).toBeUndefined();
+      expect(s.sessionLayouts.b?.panes.slice(0, 2)).toEqual(["b", "files:b"]);
+
+      await useStore.getState().switchToSession("b");
+      s = useStore.getState();
+      expect(leaves(s.layout).map((slot) => s.panes[slot])).toEqual(["b", "files:b"]);
+      expect(s.panes[s.focusedPane]).toBe("b");
+
+      // A session already on screen is only focused
+      useStore.setState({ panes: ["b", "a", null, null], focusedPane: 0 });
+      await useStore.getState().switchToSession("a");
+      s = useStore.getState();
+      expect(s.focusedPane).toBe(1);
+      expect(s.sessionLayouts.b).toBeUndefined();
+      expect(s.sessionLayouts.a?.panes.slice(0, 2)).toEqual(["a", "git:a"]);
+    } finally {
+      info.mockRestore();
+      useStore.setState(original);
+    }
   });
 });

@@ -6,8 +6,8 @@ export const store: Record<keyof typeof source, string> = {
   notifyPermission: "Ожидает разрешения",
   notifyError: "Остановка с ошибкой: {error}",
   notifyTurnEnded: "Ход завершён",
-  notifyWorkflowDone: "Superweave «{title}» завершён",
-  notifyWorkflowFailed: "Superweave «{title}»: сбой",
+  notifyWorkflowDone: "Рабочий процесс «{title}» завершён",
+  notifyWorkflowFailed: "Рабочий процесс «{title}»: сбой",
   notifyDelegateDone: "Делегированная сессия завершила ход",
   notifyLimited: "Остановлено на лимите использования",
   notifyStalled: "Зависла",
@@ -23,4 +23,6 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "Не удалось запустить один из параллельных сеансов: {error}",
   rerunUnavailable: "Этот сеанс не имеет worktree или первого инструктации, поэтому его нельзя запустить снова.",
   rerunFailed: "Не удалось повторить запуск: {error}",
+  rewindFailed: "Не удалось откатить: {error}",
+  forkFailed: "Не удалось ответвить: {error}",
 };

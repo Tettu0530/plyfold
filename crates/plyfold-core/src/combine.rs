@@ -114,6 +114,7 @@ impl Engine {
         let prepare = || -> Result<SessionRecord, CoreError> {
             plyfold_worktree::combine::apply_picks(&base_wt, &source_wt, source_tree, picks, &wt)?;
             inner.store.set_workspace(&rec.id, Some(&wt.repo.display().to_string()), Some(&wt.path.display().to_string()), Some(&wt.branch), Some(&wt.base))?;
+            inner.store.set_base_branch(&rec.id, base_wt.base_branch.as_deref())?;
             inner.store.set_run_group(&rec.id, base.run_group.as_deref())?;
             inner.store.set_status(&rec.id, SessionStatus::Closed)?;
             Ok(inner.store.get_session(&rec.id)?)
@@ -125,7 +126,7 @@ impl Engine {
             }
             Err(error) => {
                 inner.store.delete_session(&rec.id)?;
-                if let Err(cleanup) = inner.worktrees.remove(&wt, true) {
+                if let Err(cleanup) = inner.worktrees.remove_forced(&wt) {
                     let path = wt.path.display();
                     return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
                         "{error}\n一時 worktree {path} を削除できませんでした: {cleanup}",

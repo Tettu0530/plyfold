@@ -4,6 +4,7 @@ import { t as translate } from "@/i18n";
 import { lineDiff } from "@/lib/lineDiff";
 import { previewsOfPrompt, type AttachmentPreview } from "@/lib/attachments";
 import { mailboxPrompt, type SessionPeer } from "@/lib/sessionAddress";
+import { isRewindContext } from "./rewind";
 import type {
   AcpUpdate,
   AgentForm,
@@ -176,6 +177,8 @@ export interface PendingPermission {
   toolCall: Record<string, unknown>;
   options: PermissionChoice[];
   subagentId?: string | null;
+  /** When it arrived (ms) */
+  at?: number;
 }
 
 export type BackgroundTaskOutcome = "completed" | "failed" | "stopped";
@@ -1344,7 +1347,8 @@ function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPre
 /** `event`: the log event the prompt is in, when rebuilding from the log (its images are then referred to, not copied) */
 function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean, event?: number): Transcript {
   const blocks = Array.isArray(prompt) ? (prompt as { type?: string; text?: string }[]) : [];
-  const text = blocks.map((b) => (b.type === undefined || b.type === "text" ? (b.text ?? "") : "")).join("");
+  // A rewound session's first prompt carries the conversation before it in a block of its own, not shown
+  const text = blocks.map((b) => (b.type === undefined || b.type === "text" ? (isRewindContext(b.text ?? "") ? "" : (b.text ?? "")) : "")).join("");
   return addUserPrompt(t, text, previewsOfPrompt(blocks, event), at, replay);
 }
 

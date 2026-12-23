@@ -11,13 +11,14 @@ import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
-import { dropComposerDrafts } from "./composerDrafts";
+import { dropComposerDrafts, saveComposerDraft } from "./composerDrafts";
+import { forkPoint, rewindPoint } from "./rewind";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
 import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
-import type { SlashCommand } from "@/lib/types";
+import type { KeptBranch, SlashCommand, UltraRequest } from "@/lib/types";
 import type {
   AgentForm,
   AppSettings,
@@ -66,10 +67,12 @@ import {
 } from "./transcript";
 import {
   ARTIFACT_LIBRARY_PANE,
+  COMPARE_MAX,
   comparePaneOf,
   diffPaneOf,
   diffSessionOf,
   filePaneOf,
+  filePathOf,
   filesPaneOf,
   filesSessionOf,
   gitPaneOf,
@@ -92,6 +95,23 @@ import {
   turnDiffPaneOf,
 } from "./paneIds";
 import { ensureSubagentEntry, reduceSubagentEvent, type SubagentView } from "./subagentViews";
+import {
+  captureView,
+  defaultView,
+  parseSaved,
+  serializeSaved,
+  SESSION_LAYOUTS_KEY,
+  shownTabs,
+  tabOwner,
+  trimSaved,
+  usableView,
+  viewOwnerOf,
+  type SessionLayout,
+  type ViewShape,
+} from "./sessionLayouts";
+import { addRecentFile, parseRecentFiles, RECENT_FILES_KEY, type RecentFile } from "./recentFiles";
+import { forgetGitStatus } from "./gitStatus";
+import { setSetupProgress } from "./setups";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -163,7 +183,7 @@ export const isBusyStatus = (status: SessionRecord["status"]) => status === "sta
 /** In the trash (restorable; shown in the sidebar's trash group) */
 export const isTrashedRecord = (r: SessionRecord) => !r.side_of && !!r.trashed_at;
 export const isListed = (v: SessionView) => isListedRecord(v.record);
-/** Whether a session waits for the person to allow a Superweave or answer its question: shown like a permission
+/** Whether a session waits for the person to allow a workflow or answer its question: shown like a permission
  * request */
 export const awaitsWorkflow = (s: Pick<State, "workflows" | "workflowsBySession">, sessionId: string) =>
   (s.workflowsBySession[sessionId] ?? []).some((id) => {
@@ -220,6 +240,8 @@ export interface Draft {
   profile: string | null;
   repo: string;
   worktree: boolean;
+  /** The branch a worktree starts from; null or absent: the remote's default branch (see StartBranches.default) */
+  base?: string | null;
   /** An everyday conversation instead of work in a repository */
   chat: boolean;
   /** Approval mode chosen before starting a conversation (defaults to ask) */
@@ -244,6 +266,15 @@ export function useIsGitFolder(path: string | null | undefined): boolean {
     if (path && known === undefined) void useStore.getState().checkGitFolder(path);
   }, [path, known]);
   return known !== false;
+}
+
+/** A file to show in a session's Files view (from quick open), with the line to bring into view */
+export interface FileTarget {
+  /** Relative to the session's working folder, with `/` */
+  rel: string;
+  line?: number;
+  /** Incremented on each request, so the same file can be asked for again */
+  seq: number;
 }
 
 export interface FilePage {
@@ -688,6 +719,24 @@ function restorableTab(id: string) {
   );
 }
 
+function readSessionLayouts(): Record<string, SessionLayout> {
+  try {
+    const raw = localStorage.getItem(SESSION_LAYOUTS_KEY);
+    return raw ? parseSaved(JSON.parse(raw)) : {};
+  } catch {
+    return {};
+  }
+}
+
+function readRecentFiles(): RecentFile[] {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_KEY);
+    return raw ? parseRecentFiles(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
 function readLayout(): unknown {
   try {
     const raw = localStorage.getItem(LAYOUT_KEY);
@@ -704,7 +753,7 @@ export type SessionSidePanel =
   | { tab: "shells" }
   | { tab: "sideChat" }
   | { tab: "review" }
-  /** Superweave: a workflow (null: the list), and one of its sessions opened from it */
+  /** Workflows: one of them (null: the list), and one of its sessions opened from it */
   | { tab: "workflow"; workflowId: string | null; sessionId: string | null };
 
 export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpanel" | "hybrid" | "legacy" {
@@ -726,6 +775,19 @@ export interface State extends PaneTabs {
   openSidePanel: (sessionId: string, panel: SessionSidePanel) => void;
   /** Close the right-hand companion subpanel for a session pane. */
   closeSidePanel: (sessionId: string) => void;
+  /** The working view saved for each session not on screen (see state/sessionLayouts.ts) */
+  sessionLayouts: Record<string, SessionLayout>;
+  /** The session whose working view is on screen, as last opened from the sidebar or the jump palette */
+  viewOwner: string | null;
+  /**
+   * Open a session the way the sidebar does: shown already, it is focused; otherwise the view on screen is saved for
+   * its session and the one saved for this session comes back (or the app-wide layout, for a session without one)
+   */
+  switchToSession: (id: string) => Promise<void>;
+  /** Files opened lately, newest first */
+  recentFiles: RecentFile[];
+  /** Note a file opened in a session's file explorer or from a link */
+  noteRecentFile: (path: string, session: string | null) => void;
   /** Open a child subagent (by default in the parent session's right subpanel, or in an explicit pane slot). */
   openSubagent: (parentId: string, subagentId: string, slot?: number) => void;
   /** Pop a child subagent out into an independent pane beside its parent. */
@@ -757,6 +819,13 @@ export interface State extends PaneTabs {
   paneCount: number;
   focusedPane: number;
   searchOpen: boolean;
+  /** The session whose files quick open (⌘P) searches, or null when it is closed */
+  quickOpen: string | null;
+  setQuickOpen: (sessionId: string | null) => void;
+  /** The file each session's Files view was last asked to show */
+  fileTargets: Record<string, FileTarget>;
+  /** Open the session's Files view on one file */
+  showInFiles: (sessionId: string, rel: string, line?: number) => void;
   /** In-pane find (⌘F) for one session, or null when the bar is closed */
   find: ConversationFind | null;
   ready: boolean;
@@ -794,10 +863,19 @@ export interface State extends PaneTabs {
   loadUsage: () => Promise<void>;
   updateDraft: (id: string, patch: Partial<Draft>) => void;
   /** Start a draft as a real session (swapped in place in the same pane) */
-  startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[]) => Promise<void>;
+  /** Start the draft's session (with a first prompt, if any); the new session's id, or null when it did not start */
+  startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[], title?: string) => Promise<string | null>;
+  /** Start the draft's session without a prompt and ask it for an Ultra Workflow (the approval card follows) */
+  startUltraDraft: (id: string, request: UltraRequest) => Promise<void>;
   closePane: (pane: number) => void;
-  /** Diff screen */
-  openDiff: (id: string, scope?: "working" | "session" | "git") => void;
+  /** Diff screen. With `file`, that file's diff is shown in it */
+  openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;
+  /** The file a diff pane was asked to show (by openDiff), until it has shown it */
+  diffFile: { pane: string; path: string; seq: number } | null;
+  /** Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed) */
+  keptBranches: KeptBranch[];
+  noteKeptBranches: (more: KeptBranch[]) => void;
+  dismissKeptBranches: () => void;
   /** What one turn changed, next to the session */
   openTurnDiff: (id: string, before: string, after: string) => void;
   /** The files the session read or edited, as a pane beside it */
@@ -819,7 +897,8 @@ export interface State extends PaneTabs {
   refreshComparisonHistory: () => void;
   /** Profiles screen (kept mounted during the close animation, like the diff screen) */
   profilesView: { closing: boolean } | null;
-  settingsView: { closing: boolean } | null;
+  /** `section`: the settings section to show on opening (else the one shown last) */
+  settingsView: { closing: boolean; section?: string } | null;
   /** Per-profile config options from the last session (used by drafts) */
   infoCache: InfoCache;
   effort: EffortPreferences;
@@ -828,7 +907,7 @@ export interface State extends PaneTabs {
   backgroundNotices: BackgroundNotice[];
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
-  openSettings: () => void;
+  openSettings: (section?: string) => void;
   closeSettings: () => void;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -853,6 +932,15 @@ export interface State extends PaneTabs {
   /** Hand the session over to another profile in the same workspace; the new session replaces it in its pane */
   handOver: (id: string, profile: string) => Promise<void>;
   forkSession: (id: string, newWorktree: boolean) => Promise<void>;
+  /** Rewind to the person's message at `itemIndex`: a new session continues the conversation from just before it,
+   * with the message back in its input. `files` also resets its worktree to the folder before that turn. The source
+   * session is left as it is; a failure is noted on it */
+  rewindSession: (id: string, itemIndex: number, files: boolean, attachments?: Attached[]) => Promise<void>;
+  /** Fork at the agent's reply at `itemIndex`: each profile gets a new session that continues the conversation from
+   * there, in a worktree holding the folder after that turn (the session's own profile when `profiles` is empty). With
+   * one, `prompt` (when not blank) is sent as its first message; with several, they share a run group and get `prompt`
+   * together, and the comparison opens. The source session is left as it is; a failure is noted on it */
+  forkAtReply: (id: string, itemIndex: number, profiles: string[], prompt: string) => Promise<void>;
   /** Side chats, by the session they belong to. `id` is null while the fork starts */
   sideChats: Record<string, SideChat>;
   /** Open (or show again) the side chat of a session */
@@ -909,15 +997,22 @@ export interface State extends PaneTabs {
   /** Per-session approval mode for everyday chats and side chats (default "ask") */
   approvalModes: Record<string, ApprovalMode>;
   setApprovalMode: (id: string, mode: ApprovalMode) => Promise<void>;
-  /** Superweave workflows by id (loaded per session, then kept current by events) */
+  /** Workflows by id (loaded per session, then kept current by events) */
   workflows: Record<string, WorkflowRecord>;
   /** Workflow ids by the session that asked, so per-session lookups do not scan every workflow */
   workflowsBySession: Record<string, string[]>;
+  /** Workflows seen failing while the app ran, and when: the inbox lists them until the person sets them aside */
+  failedWorkflows: Record<string, number>;
+  dismissFailedWorkflow: (id: string) => void;
   loadWorkflows: (sessionId: string) => Promise<void>;
   reopen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Stop the agent (the log and worktree remain) */
   stopSession: (id: string) => Promise<void>;
+  /** Stop an idle session's agent now, as the idle timer would (refused, with the reason, while work is going on) */
+  suspendSession: (id: string) => Promise<void>;
+  /** Restart the agent and reopen the same conversation, so it loads its MCP servers and settings again */
+  restartSession: (id: string) => Promise<void>;
   /** Delete along with the log. With removeWorktree, also delete the worktree and branch */
   /** Sessions whose prompt waits for a usage limit to lift, and when it goes out (ms) */
   resumes: Record<string, number>;
@@ -938,13 +1033,14 @@ export interface State extends PaneTabs {
   /** Rename a repository's group ("" goes back to the folder's name) */
   renameRepoGroup: (path: string, name: string) => Promise<void>;
   /** Delete for good (from the trash) */
-  removeSession: (id: string, removeWorktree: boolean) => Promise<void>;
+  removeSession: (id: string, removeWorktree: boolean) => Promise<KeptBranch | null>;
   /** Move to the trash: stops the agent and closes its panes; the record and worktree stay */
   trashSession: (id: string) => Promise<void>;
   restoreSession: (id: string) => Promise<void>;
   /** Pin, unpin and place sessions in the sidebar (each entry says whether it is pinned and its rank; null leaves it unplaced) */
   arrangeSessions: (updates: { id: string; pinned: boolean; rank: number | null }[]) => Promise<void>;
-  emptyTrash: (removeWorktree: boolean) => Promise<void>;
+  /** Resolves to the branches kept because they hold unmerged commits */
+  emptyTrash: (removeWorktree: boolean) => Promise<KeptBranch[]>;
 }
 
 const newView = (record: SessionRecord): SessionView => ({
@@ -1170,6 +1266,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
           toolCall: e.tool_call,
           options: e.options,
           ...(e.subagent_id ? { subagentId: e.subagent_id } : {}),
+          at: Date.now(),
         },
       ];
       break;
@@ -1177,7 +1274,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       next.permissions = v.permissions.filter((permission) => permission.permissionId !== e.permission_id);
       break;
     case "form_requested":
-      next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema }];
+      next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema, at: Date.now() }];
       next.transcript = recordFormRequested(v.transcript, {
         id: e.form_id,
         toolCallId: e.tool_call_id ?? null,
@@ -1317,6 +1414,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     subagents: {},
     subagentsByParent: {},
     sidePanels: {},
+    sessionLayouts: readSessionLayouts(),
+    viewOwner: null,
+    recentFiles: readRecentFiles(),
     drafts: {},
     previews: {},
     artifacts: {},
@@ -1416,6 +1516,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     sidebarWidth: SIDEBAR_DEFAULT,
     focusedPane: 0,
     searchOpen: false,
+    quickOpen: null,
+    fileTargets: {},
     find: null,
     repoNames: {},
     tasks: [],
@@ -1424,8 +1526,22 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     approvalModes: {},
     workflows: {},
     workflowsBySession: {},
+    failedWorkflows: {},
+    dismissFailedWorkflow: (id) =>
+      set((s) => {
+        if (!(id in s.failedWorkflows)) return s;
+        const failedWorkflows = { ...s.failedWorkflows };
+        delete failedWorkflows[id];
+        return { failedWorkflows };
+      }),
     diffVersion: 0,
     bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
+    diffFile: null,
+    keptBranches: [],
+    noteKeptBranches: (more) => {
+      if (more.length > 0) set((s) => ({ keptBranches: [...s.keptBranches.filter((b) => !more.some((m) => m.branch === b.branch)), ...more] }));
+    },
+    dismissKeptBranches: () => set({ keptBranches: [] }),
     comparisonHistoryVersion: 0,
     refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
     profilesView: null,
@@ -1482,6 +1598,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       default_profile: "",
       default_mode: "",
       panel_mode: "hybrid",
+      markdown_mode: "preview",
     },
     ready: false,
 
@@ -1511,6 +1628,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             return { resumes };
           });
         }
+        if (e.type === "setup") {
+          setSetupProgress(e.session_id, e.progress);
+          return;
+        }
         if (e.type === "mail_waiting") {
           set((s) => ({ mail: { ...s.mail, [e.session_id]: [...(s.mail[e.session_id] ?? []).filter((m) => m.id !== e.mail.id), e.mail] } }));
           return;
@@ -1533,18 +1654,20 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const before = get().workflows[e.workflow.id];
           const { notify_permission, notify_workflow } = get().settings;
           const asking = get().sessions[e.workflow.session_id]?.record.title ?? t("store.fallbackTitle");
-          const note = (body: string) => notify({ title: asking, body, session: e.workflow.session_id });
+          const note = (body: string, quiet = false) => notify({ title: asking, body, session: e.workflow.session_id, quiet });
           if (e.workflow.status === "pending" && before?.status !== "pending" && notify_permission !== false) note(t("subagent.wfRequested"));
           if (e.workflow.question && e.workflow.question.question !== before?.question?.question && notify_permission !== false)
             note(t("subagent.wfQuestionAsked", { title: e.workflow.title }));
           // Stopped is the person's own doing
           if (before?.status === "running" && notify_workflow !== false) {
-            if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }));
+            if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }), true);
             if (e.workflow.status === "failed") note(t("store.notifyWorkflowFailed", { title: e.workflow.title }));
           }
+          const failedNow = before?.status === "running" && e.workflow.status === "failed";
           set((s) => ({
             workflows: { ...s.workflows, [e.workflow.id]: mergeWorkflow(s.workflows[e.workflow.id], e.workflow) },
             workflowsBySession: indexWorkflows(s.workflowsBySession, [e.workflow]),
+            ...(failedNow ? { failedWorkflows: { ...s.failedWorkflows, [e.workflow.id]: e.workflow.finished_at ?? Date.now() } } : {}),
           }));
           return;
         }
@@ -1598,14 +1721,15 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           if (subject?.record.side_of) return Object.keys(patch).length ? patch : s;
           const title = subject?.record.title ?? t("store.fallbackTitle");
           const sessionId = (e as { session_id?: string }).session_id;
-          const note = (body: string) => notify({ title, body, session: sessionId });
+          // A turn that finished well posts without a sound: nothing waits on the person
+          const note = (body: string, quiet = false) => notify({ title, body, session: sessionId, quiet });
           const { notify_permission, notify_turn_end, notify_delegate, notify_limit, notify_stalled } = get().settings;
           if (e.type === "permission_requested" && notify_permission !== false) note(t("store.notifyPermission"));
           if (e.type === "form_requested" && notify_permission !== false) note(t("permission.question"));
           if (e.type === "status" && e.status === "stalled" && subject && subject.record.status !== "stalled" && notify_stalled !== false)
             note(t("store.notifyStalled"));
           if (e.type === "turn_ended") {
-            // A Superweave's sessions report through the workflow; a delegated session has its own switch
+            // A workflow's sessions report through the workflow; a delegated session has its own switch
             const inWorkflow = Object.values(s.workflows).some((w) => w.agents.some((a) => a.session === e.session_id));
             const delegated = !!subject?.record.delegate_of;
             if (e.limited) {
@@ -1613,9 +1737,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             } else if (inWorkflow) {
               // nothing
             } else if (delegated) {
-              if (notify_delegate !== false) note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyDelegateDone"));
+              if (notify_delegate !== false) note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyDelegateDone"), !e.error);
             } else if (notify_turn_end !== false) {
-              note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"));
+              note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"), !e.error);
             }
           }
           // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)
@@ -1765,9 +1889,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       void get().openInPane(pane, slot);
     },
 
-    openDiff: (id, scope = "working") => {
+    openDiff: (id, scope = "working", file) => {
       const s = get();
       const pane = scope === "git" ? gitPaneOf(id) : diffPaneOf(id, scope);
+      if (file && scope !== "git") set((st) => ({ diffFile: { pane, path: file, seq: (st.diffFile?.seq ?? 0) + 1 } }));
       const shown = paneOf(s, pane);
       if (shown !== undefined) {
         get().selectTab(pane, shown);
@@ -1802,7 +1927,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         // The session and its rerun share a run group, which is what a comparison pane lists
         const group = src.record.run_group ?? crypto.randomUUID();
         const srcRecord = src.record.run_group ? src.record : await api.setRunGroup(id, group);
-        const started = await api.startSession({ profile, repo, title: src.record.title, worktree: true });
+        const started = await api.startSession({
+          profile,
+          repo,
+          title: src.record.title,
+          worktree: true,
+          branch: { base: src.record.base_branch, hint: first.text },
+        });
         const rec = await api.setRunGroup(started.id, group);
         const modelError = await applyStartingChoices(rec, model ? { model } : {});
         set((s) => {
@@ -1864,7 +1995,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         };
         const runs = await Promise.allSettled(
           picks.map(async (profile) => {
-            const started = await api.startSession({ profile, repo: d.repo, title, worktree: true });
+            const started = await api.startSession({ profile, repo: d.repo, title, worktree: true, branch: { base: d.base, hint: prompt } });
             const rec = await api.setRunGroup(started.id, group);
             place(rec);
             // The profile's own model, effort and mode go in before the prompt does
@@ -1960,6 +2091,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const prev = s.filePages[id];
       const page: FilePage = { path, line, endLine, navSeq: (prev?.navSeq ?? 0) + 1 };
       set({ filePages: { ...s.filePages, [id]: page } });
+      get().noteRecentFile(path, null);
       const existing = paneOf(s, id);
       if (existing !== undefined) {
         get().selectTab(id, existing);
@@ -1981,7 +2113,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const s = get();
       // A new shell each time, in the focused pane: the lowest number not in use for this session
       const used = new Set(
-        openTabs(s)
+        [...openTabs(s), ...Object.values(s.sessionLayouts).flatMap(shownTabs)]
           .filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)
           .map(terminalNumberOf),
       );
@@ -2019,14 +2151,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         void get().openInPane(pane, nextSlot, `${parentId}:subagent`);
         return;
       }
-      if (mode === "hybrid" && shown !== undefined) {
-        get().selectTab(pane, shown);
-        return;
-      }
-      const parentSlot = paneOf(s, parentId);
+      // Opening a subagent from its card shows it in the side panel. A tab left from an earlier pop-out would keep it
+      // in the tab bar instead, so it goes
+      if (shown !== undefined) get().closeTab(shown, pane);
+      const parentSlot = paneOf(get(), parentId);
       if (parentSlot === undefined) {
         void get().openInPane(parentId);
-      } else if (s.panes[parentSlot] !== parentId) {
+      } else if (get().panes[parentSlot] !== parentId) {
         get().selectTab(parentId, parentSlot);
       }
       get().openSidePanel(parentId, { tab: "subagent", subagentId: canonical });
@@ -2071,9 +2202,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set({ profilesView: null });
     },
 
-    openSettings: () => {
-      if (get().settingsView) return;
-      set({ settingsView: { closing: false } });
+    openSettings: (section) => {
+      if (get().settingsView && !section) return;
+      set({ settingsView: { closing: false, section } });
     },
 
     closeSettings: () => {
@@ -2486,19 +2617,34 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
-    startDraft: async (id, prompt, attachments = [], recipients = []) => {
+    startUltraDraft: async (id, request) => {
+      // Titled by the goal's first line, as a first prompt would title it
+      const session = await get().startDraft(id, "", [], [], request.title ?? request.goal.trim().split("\n")[0].slice(0, 40));
+      if (!session) return;
+      try {
+        await api.requestUltraWorkflow(session, request);
+      } catch (e) {
+        // The session is there: say why nothing waits for approval, where the person now looks
+        set((s) => {
+          const view = s.sessions[session];
+          return view ? { sessions: { ...s.sessions, [session]: { ...view, transcript: addNotice(view.transcript, String(e), "error") } } } : s;
+        });
+      }
+    },
+
+    startDraft: async (id, prompt, attachments = [], recipients = [], title) => {
       const { drafts, infoCache, sessions } = get();
       const d = drafts[id];
-      if (!d?.profile || d.busy) return;
+      if (!d?.profile || d.busy) return null;
       // A first message to other sessions: "@a @b text". The addresses are not part of what is sent
       const range = recipients.length ? recipientMentions(prompt, recipients) : null;
       const body = range ? prompt.slice(range.leadEnd).trim() : prompt;
       if (recipients.length) {
         if (!range?.all || recipients.some((r) => !sessions[r.id] || !isListed(sessions[r.id]))) {
           get().updateDraft(id, { error: t("composer.sessionRecipientUnavailable") });
-          return;
+          return null;
         }
-        if (!body && attachments.length === 0) return;
+        if (!body && attachments.length === 0) return null;
       }
       const recipient = recipients[0];
       const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
@@ -2526,7 +2672,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         // A folder that is not a git repository has no worktree to start in
         if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
           get().updateDraft(id, { worktree: false, compare: null, busy: false, error: t("draft.notGit"), startingPrompt: undefined });
-          return;
+          return null;
         }
         try {
           if (!d.chat) localStorage.setItem(LAST_REPO_KEY, d.repo);
@@ -2534,10 +2680,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         } catch {
           // Continue even if saving fails
         }
-        const title = body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
+        const sessionTitle = title || body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
         const rec = d.chat
-          ? await api.startChat(d.profile, title, showSession)
-          : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
+          ? await api.startChat(d.profile, sessionTitle, showSession)
+          : await api.startSession(
+              { profile: d.profile, repo: d.repo, title: sessionTitle, worktree: d.worktree, branch: d.worktree ? { base: d.base, hint: body } : undefined },
+              showSession,
+            );
         if (!createdId) showSession(rec);
         // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
         const choiceError = await applyStartingChoices(
@@ -2564,6 +2713,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           return { ...tabs, drafts, sessions };
         });
         await sendStartingPrompt(rec.id, firstPrompt, attachments, choiceError, !!recipient);
+        return rec.id;
       } catch (e) {
         const session = createdId;
         if (session) {
@@ -2579,6 +2729,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           });
         }
         get().updateDraft(id, { busy: false, error: String(e), startingPrompt: undefined });
+        return null;
       } finally {
         const session = createdId;
         if (session) {
@@ -2592,6 +2743,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     focusPane: (focusedPane) => set({ focusedPane }),
     setSearchOpen: (searchOpen) => set({ searchOpen }),
+    setQuickOpen: (quickOpen) => set({ quickOpen }),
+    showInFiles: (sessionId, rel, line) => {
+      const prev = get().fileTargets[sessionId];
+      set((s) => ({ fileTargets: { ...s.fileTargets, [sessionId]: { rel, line, seq: (prev?.seq ?? 0) + 1 } } }));
+      get().openFiles(sessionId);
+    },
     toggleFind: (sessionId) =>
       set((s) => ({
         find: s.find?.sessionId === sessionId ? null : { sessionId, query: "", active: 0, token: (s.find?.token ?? 0) + 1 },
@@ -2628,6 +2785,81 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
       });
       await get().openInPane(rec.id, undefined, `session:${id}`);
+    },
+
+    rewindSession: async (id, itemIndex, files, attachments = []) => {
+      const view = get().sessions[id];
+      const point = view ? rewindPoint(view.transcript.items, itemIndex) : null;
+      if (!view || !point) return;
+      let rec: SessionRecord;
+      try {
+        rec = await api.rewindSession(id, point.turns, point.tree, files);
+      } catch (e) {
+        set((s) => {
+          const v = s.sessions[id];
+          return v
+            ? { sessions: { ...s.sessions, [id]: { ...v, transcript: addNotice(v.transcript, t("store.rewindFailed", { error: String(e) }), "error") } } }
+            : {};
+        });
+        return;
+      }
+      // The message goes back in the new session's input, to be edited and sent again
+      saveComposerDraft(rec.id, { text: point.text, attachments });
+      set((s) => {
+        const cur = s.sessions[rec.id] ?? newView(rec);
+        return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
+      });
+      await get().openInPane(rec.id, undefined, `session:${id}`);
+    },
+
+    forkAtReply: async (id, itemIndex, profiles, prompt) => {
+      const view = get().sessions[id];
+      const point = view ? forkPoint(view.transcript.items, itemIndex) : null;
+      if (!view || !point) return;
+      const picks = [...new Set(profiles.length ? profiles : [view.record.profile])].slice(0, COMPARE_MAX);
+      const comparing = picks.length > 1;
+      // Runs side by side need something to run
+      if (comparing && !prompt.trim()) return;
+      const noteOnSource = (text: string) =>
+        set((s) => {
+          const v = s.sessions[id];
+          return v ? { sessions: { ...s.sessions, [id]: { ...v, transcript: addNotice(v.transcript, text, "error") } } } : {};
+        });
+      // One after another: each adds a worktree to the same repository
+      const started: SessionRecord[] = [];
+      let failure: unknown = null;
+      const group = comparing ? crypto.randomUUID() : null;
+      for (const profile of picks) {
+        try {
+          const forked = await api.forkSessionAt(id, point.turns, point.tree, profile === view.record.profile ? null : profile);
+          started.push(group ? await api.setRunGroup(forked.id, group) : forked);
+        } catch (e) {
+          failure ??= e;
+        }
+      }
+      if (started.length === 0) {
+        noteOnSource(t("store.forkFailed", { error: String(failure) }));
+        return;
+      }
+      if (failure) noteOnSource(t("store.compareStartFailed", { error: String(failure) }));
+      set((s) => {
+        const sessions = { ...s.sessions };
+        for (const rec of started) sessions[rec.id] = { ...(sessions[rec.id] ?? { ...newView(rec), historyLoaded: true }), record: rec };
+        return { sessions };
+      });
+      if (group) get().openCompare(group, id);
+      else await get().openInPane(started[0].id, undefined, `session:${id}`);
+      const { infoCache, settings } = get();
+      await Promise.all(
+        started.map(async (rec) => {
+          // Another profile starts on its own model and the mode from Settings; the same one keeps the session's
+          const own = rec.profile === view.record.profile;
+          const choiceError = own
+            ? null
+            : await applyStartingChoices(rec, draftModelChoice(infoCache[rec.profile], {}), settings.default_mode, infoCache[rec.profile]);
+          await sendStartingPrompt(rec.id, prompt, [], choiceError);
+        }),
+      );
     },
 
     adoptCliSession: async (draftId, acpSessionId, title) => {
@@ -2825,6 +3057,81 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       await api.closeSession(id);
     },
 
+    suspendSession: async (id) => {
+      await api.suspendSession(id);
+    },
+
+    restartSession: async (id) => {
+      await api.restartSession(id);
+    },
+
+    switchToSession: async (id) => {
+      const s = get();
+      const view = s.sessions[id];
+      if (!view) return;
+      const shape: ViewShape = { layout: s.layout, panes: s.panes, paneTabs: s.paneTabs, focusedPane: s.focusedPane };
+      const shown = shownTabs(shape);
+      const isSession = (x: string) => !!s.sessions[x] && isListed(s.sessions[x]);
+      // The view stays when the session is in it already
+      if (shown.includes(id)) {
+        set({ viewOwner: id });
+        return get().openInPane(id);
+      }
+      const owner = viewOwnerOf(shape, s.previews, isSession);
+      const leaving =
+        owner ?? (s.viewOwner && isSession(s.viewOwner) && shown.some((tab) => tabOwner(tab, s.previews, isSession) === s.viewOwner) ? s.viewOwner : null);
+      // Nothing on screen to save it under: open it as before, in the layout as it is
+      if (!leaving) {
+        set({ viewOwner: id });
+        return get().openInPane(id);
+      }
+      let saved = s.sessionLayouts;
+      if (leaving !== id) saved = { ...saved, [leaving]: captureView(shape, s.sidePanels[leaving], s.previews, Date.now()) };
+      const mine = saved[id];
+      const previews = { ...s.previews };
+      for (const [page, p] of Object.entries(mine?.pages ?? {})) previews[page] ??= p;
+      const exists = (tab: string): boolean => {
+        if (isDraft(tab)) return !!s.drafts[tab];
+        if (isPreview(tab)) return !!previews[tab];
+        if (isArtifact(tab)) return !!s.artifacts[tab];
+        if (isSubagent(tab)) return !!s.subagents[tab];
+        if (isCompare(tab) || isFile(tab)) return true;
+        const owner = tabOwner(tab, previews, isSession);
+        return owner === null || isSession(owner);
+      };
+      const next = (mine && usableView(mine, id, exists)) || defaultView(shape, id, leaving, s.previews);
+      const filePages = { ...s.filePages };
+      for (const tab of shownTabs(next)) if (isFile(tab)) filePages[tab] ??= { path: filePathOf(tab), navSeq: 0 };
+      // Its own entry goes: the view is on screen now, and closing a tab there must not keep it alive elsewhere
+      const { [id]: _live, ...rest } = saved;
+      void _live;
+      const sidePanels = mine?.sidePanel && !s.sidePanels[id] ? { ...s.sidePanels, [id]: mine.sidePanel } : s.sidePanels;
+      set({
+        ...next,
+        paneCount: leaves(next.layout).length,
+        sessionLayouts: trimSaved(rest),
+        viewOwner: id,
+        previews,
+        filePages,
+        sidePanels,
+      });
+      markTabRead(get(), id);
+      for (const tab of visibleSessions(next)) if (tab && tab !== id && get().sessions[tab]) void loadSession(tab).catch(console.error);
+      evictInactiveTranscripts();
+      await loadSession(id);
+      if (get().panes[get().focusedPane] === id) get().insertIntoComposer(id, "");
+    },
+
+    noteRecentFile: (path, session) => {
+      const recentFiles = addRecentFile(get().recentFiles, { path, session, at: Date.now() });
+      set({ recentFiles });
+      try {
+        localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(recentFiles));
+      } catch {
+        // Unavailable storage: the list lasts until the app quits
+      }
+    },
+
     queueTask: async (draftId, prompt) => {
       const d = get().drafts[draftId];
       if (!d?.profile || d.chat || !prompt.trim()) return;
@@ -2905,7 +3212,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (!cur) return s;
         const patch: Partial<State> = {
           sessions: { ...s.sessions, [id]: { ...cur, record: rec, transcript: emptyTranscript(), historyLoaded: false } },
+          sessionLayouts: withoutKeys(s.sessionLayouts, new Set([id])),
         };
+        if (s.viewOwner === id) patch.viewOwner = null;
         if (s.find?.sessionId === id) patch.find = null;
         if (s.subagentsByParent[id]?.length) {
           const subagents = { ...s.subagents };
@@ -2934,11 +3243,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     emptyTrash: async (removeWorktree) => {
-      forgetSessions(await api.emptyTrash(removeWorktree));
+      const { deleted, kept } = await api.emptyTrash(removeWorktree);
+      forgetSessions(deleted);
+      return kept;
     },
 
     removeSession: async (id, removeWorktree) => {
-      await api.deleteSession(id, removeWorktree);
+      const kept = await api.deleteSession(id, removeWorktree);
       forgetSessions([id]);
       for (const pane of [
         id,
@@ -2951,6 +3262,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const slot = paneOf(get(), pane);
         if (slot !== undefined) get().closeTab(slot, pane);
       }
+      return kept;
     },
   };
 });
@@ -2971,7 +3283,13 @@ async function runTask(queued: QueuedTask) {
   await api.saveTasks(tasks).catch(() => {});
   starting += 1;
   try {
-    const rec = await api.startSession({ profile: task.profile, repo: task.repo, title: task.title || t("store.newSessionTitle"), worktree: task.worktree });
+    const rec = await api.startSession({
+      profile: task.profile,
+      repo: task.repo,
+      title: task.title || t("store.newSessionTitle"),
+      worktree: task.worktree,
+      branch: { hint: task.prompt },
+    });
     useStore.setState((s) => ({
       sessions: { ...s.sessions, [rec.id]: s.sessions[rec.id] ? { ...s.sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true } },
     }));
@@ -3042,6 +3360,9 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     sideChats,
     sideQuotes: withoutKeys(s.sideQuotes, removed),
     sidePanels: withoutKeys(s.sidePanels, removed),
+    fileTargets: withoutKeys(s.fileTargets, removed),
+    sessionLayouts: withoutKeys(s.sessionLayouts, removed),
+    ...(s.viewOwner && removed.has(s.viewOwner) ? { viewOwner: null } : {}),
     unread: withoutKeys(s.unread, removed),
     readAttention: withoutKeys(s.readAttention, removed),
     approvalModes: withoutKeys(s.approvalModes, removed),
@@ -3074,6 +3395,7 @@ function forgetSessions(ids: readonly string[]) {
     steeringRequests.delete(id);
     deferredSteering.delete(id);
     openingSideChats.delete(id);
+    forgetGitStatus(id);
   }
   if (effort) {
     try {
@@ -3156,7 +3478,7 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
         delete subagentsByParent[id];
       }
     }
-    // Finished Superweave records of those sessions (they can be large) are read again when their card is shown
+    // Finished workflow records of those sessions (they can be large) are read again when their card is shown
     let workflows = st.workflows;
     let workflowsBySession = st.workflowsBySession;
     for (let i = 0; i < excess; i++) {
@@ -3335,6 +3657,16 @@ function saveLayout() {
   } catch {
     // Failing to save doesn't affect behavior
   }
+  // The view on screen is saved for its session too, so it comes back after a restart
+  const shape: ViewShape = { layout, panes: st.panes, paneTabs: st.paneTabs, focusedPane };
+  const isSession = (id: string) => !!st.sessions[id] && isListed(st.sessions[id]);
+  const owner = viewOwnerOf(shape, st.previews, isSession) ?? (st.viewOwner && isSession(st.viewOwner) ? st.viewOwner : null);
+  const views = owner ? { ...st.sessionLayouts, [owner]: captureView(shape, st.sidePanels[owner], st.previews, Date.now()) } : st.sessionLayouts;
+  try {
+    localStorage.setItem(SESSION_LAYOUTS_KEY, serializeSaved(views));
+  } catch {
+    // As above
+  }
 }
 if (typeof window !== "undefined") window.addEventListener("pagehide", saveLayout);
 
@@ -3369,7 +3701,9 @@ useStore.subscribe((st, prev) => {
       st.layout === prev.layout &&
       st.focusedPane === prev.focusedPane &&
       st.sidebarOpen === prev.sidebarOpen &&
-      st.sidebarWidth === prev.sidebarWidth)
+      st.sidebarWidth === prev.sidebarWidth &&
+      st.sessionLayouts === prev.sessionLayouts &&
+      st.sidePanels === prev.sidePanels)
   )
     return;
   clearTimeout(layoutSaveTimer);

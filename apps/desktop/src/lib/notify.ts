@@ -1,5 +1,5 @@
 // System notifications, posted only while the app is in the background. Those that come within a moment of each other
-// go out as one, so a Superweave finishing many sessions does not flood Notification Center. A click opens the session
+// go out as one, so a workflow finishing many sessions does not flood Notification Center. A click opens the session
 // (macOS); see src-tauri/src/notifications.rs
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -13,6 +13,8 @@ interface Note {
   body: string;
   /** The session a click opens */
   session?: string;
+  /** Posted without a sound: something finished well and nothing waits on the person */
+  quiet?: boolean;
 }
 
 /** How long to wait for more before posting */
@@ -48,6 +50,8 @@ export function combine(notes: Note[]): Note | null {
     body: lines.join("\n"),
     // A click opens the session when they are all about one; otherwise the newest
     session: sessions.size === 1 ? notes[0].session : notes[notes.length - 1].session,
+    // One sound when any of them needs the person
+    quiet: notes.every((n) => n.quiet),
   };
 }
 

@@ -26,7 +26,10 @@ pub use history::History;
 pub use tool_activity::{ToolActivity, ToolTally};
 pub(crate) use usage::usage_kind;
 pub use usage::{ResultCursor, UsageEvent};
-pub use workflow::{Access, AuditEntry, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion, WorkflowRecord, WorkflowStatus};
+pub use workflow::{
+    Access, AuditEntry, UltraState, UltraTask, UltraTaskStatus, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion, WorkflowRecord,
+    WorkflowStatus,
+};
 
 /// Notes around the updates sent to rebuild a session's existing transcript.
 pub const REPLAY_BEGIN: &str = "replay:begin";
@@ -158,6 +161,17 @@ pub struct SessionRecord {
     /// The session whose agent started this one through Plyfold's delegate tool
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegate_of: Option<String>,
+    /// The branch its worktree started from ("origin/main" or "main"), which its work is merged into. `base_ref` is
+    /// the commit (the diff base). None for sessions from before it was kept: those merge into whatever the original
+    /// repository has checked out
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    /// The session this one was rewound from: it carries on that conversation from an earlier message
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewound_from: Option<String>,
+    /// The session this one was forked from at one of its agent's replies: it carries on that conversation from there
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -175,6 +189,7 @@ pub struct NewSession {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub delegate_of: Option<String>,
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,13 +311,13 @@ fn new_id() -> String {
 /// The columns `row_to_session` reads, in its order
 macro_rules! session_columns {
     () => {
-        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of"
+        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of, base_branch, rewound_from, forked_from"
     };
 }
 const INSERT_SESSION_SQL: &str = concat!(
     "INSERT INTO sessions (",
     session_columns!(),
-    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
 );
 const SELECT_SESSION_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions WHERE id = ?1");
 const LIST_SESSIONS_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions ORDER BY updated_at DESC, id DESC");
@@ -333,6 +348,9 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         model: r.get(21)?,
         effort: r.get(22)?,
         delegate_of: r.get(23)?,
+        base_branch: r.get(24)?,
+        rewound_from: r.get(25)?,
+        forked_from: r.get(26)?,
     })
 }
 
@@ -431,6 +449,9 @@ impl Store {
             model: s.model,
             effort: s.effort,
             delegate_of: s.delegate_of,
+            base_branch: s.base_branch,
+            rewound_from: None,
+            forked_from: None,
         };
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(INSERT_SESSION_SQL)?;
@@ -458,7 +479,10 @@ impl Store {
             rec.sort_rank,
             rec.model,
             rec.effort,
-            rec.delegate_of
+            rec.delegate_of,
+            rec.base_branch,
+            rec.rewound_from,
+            rec.forked_from
         ])?;
         Ok(rec)
     }
@@ -606,6 +630,18 @@ impl Store {
         )
     }
 
+    /// Records the branch a session's worktree started from (see [`SessionRecord::base_branch`])
+    pub fn set_base_branch(&self, id: &str, base_branch: Option<&str>) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET base_branch = ?1, updated_at = ?2 WHERE id = ?3", params![base_branch, now_ms(), id])
+    }
+
+    /// The session's branch was renamed: every session on that worktree and branch (its side chats) follows
+    pub fn rename_branch(&self, worktree_path: &str, from: &str, to: &str) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .execute("UPDATE sessions SET branch = ?1, updated_at = ?2 WHERE worktree_path = ?3 AND branch = ?4", params![to, now_ms(), worktree_path, from])?)
+    }
+
     pub fn set_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
         self.update_sql("UPDATE sessions SET title = ?1, updated_at = ?2 WHERE id = ?3", id, &title)
     }
@@ -618,6 +654,30 @@ impl Store {
     /// Remember that the session `parent`'s agent started this one (see plyfold-core's delegate)
     pub fn set_delegate_of(&self, id: &str, parent: &str) -> Result<(), StoreError> {
         self.update_session(id, "UPDATE sessions SET delegate_of = ?1 WHERE id = ?2", params![parent, id])
+    }
+
+    /// Mark the session as rewound from `from`, with the context its first prompt carries (a summary of the
+    /// conversation up to the message it was rewound to)
+    pub fn set_rewind(&self, id: &str, from: &str, context: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET rewound_from = ?1, rewind_context = ?2 WHERE id = ?3", params![from, context, id])
+    }
+
+    /// Mark the session as forked from `from` at one of its agent's replies, with the context its first prompt carries
+    /// (a summary of the conversation up to that reply). It goes out like a rewound session's
+    pub fn set_fork(&self, id: &str, from: &str, context: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET forked_from = ?1, rewind_context = ?2 WHERE id = ?3", params![from, context, id])
+    }
+
+    /// The context a rewound or forked session's first prompt still has to carry (None once it has been sent)
+    pub fn rewind_context(&self, id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT rewind_context FROM sessions WHERE id = ?1")?;
+        Ok(stmt.query_row([id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten())
+    }
+
+    /// The rewound session's first prompt went out with its context
+    pub fn clear_rewind_context(&self, id: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET rewind_context = NULL WHERE id = ?1", params![id])
     }
 
     /// A title from the agent. Applied unless the user has renamed the session (sort order is unchanged). Returns true if applied
@@ -845,6 +905,40 @@ mod tests {
     }
 
     #[test]
+    fn a_rewound_session_names_its_source_and_carries_its_context_once() {
+        let store = Store::open_in_memory().unwrap();
+        let src = new(&store, "source");
+        let rec = new(&store, "rewound");
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from, None);
+        assert_eq!(store.rewind_context(&rec.id).unwrap(), None);
+        store.set_rewind(&rec.id, &src.id, "summary").unwrap();
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from.as_deref(), Some(src.id.as_str()));
+        assert_eq!(store.rewind_context(&rec.id).unwrap().as_deref(), Some("summary"));
+        store.clear_rewind_context(&rec.id).unwrap();
+        assert_eq!(store.rewind_context(&rec.id).unwrap(), None);
+        // The link stays after the context has gone out
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from.as_deref(), Some(src.id.as_str()));
+        assert!(store.set_rewind("missing", &src.id, "x").is_err());
+    }
+
+    #[test]
+    fn a_forked_session_names_its_source_apart_from_a_rewind_and_carries_its_context_once() {
+        let store = Store::open_in_memory().unwrap();
+        let src = new(&store, "source");
+        let rec = new(&store, "fork");
+        assert_eq!(store.get_session(&rec.id).unwrap().forked_from, None);
+        store.set_fork(&rec.id, &src.id, "summary").unwrap();
+        let got = store.get_session(&rec.id).unwrap();
+        assert_eq!(got.forked_from.as_deref(), Some(src.id.as_str()));
+        assert_eq!(got.rewound_from, None);
+        assert_eq!(store.rewind_context(&rec.id).unwrap().as_deref(), Some("summary"));
+        store.clear_rewind_context(&rec.id).unwrap();
+        assert_eq!(store.rewind_context(&rec.id).unwrap(), None);
+        assert_eq!(store.list_sessions().unwrap().into_iter().find(|s| s.id == rec.id).unwrap().forked_from.as_deref(), Some(src.id.as_str()));
+        assert!(store.set_fork("missing", &src.id, "x").is_err());
+    }
+
+    #[test]
     fn workflows_are_saved_updated_and_failed_after_a_restart() {
         let store = Store::open_in_memory().unwrap();
         let rec = new(&store, "t");
@@ -880,6 +974,7 @@ mod tests {
                 other: true,
             }),
             state: serde_json::json!({ "claimed": ["a.rs"], "count": 2 }).as_object().unwrap().clone(),
+            ultra: None,
         };
         store.insert_workflow(&w).unwrap();
         assert_eq!(store.get_workflow("w1").unwrap(), w);
@@ -889,6 +984,13 @@ mod tests {
         w.agents.push(WorkflowAgent { session: "s9".into(), ..Default::default() });
         w.audit.push(AuditEntry { at: 2, kind: "started".into(), session: Some("s9".into()), text: "claude".into() });
         w.tokens = 420;
+        w.ultra = Some(UltraState {
+            goal: "Ship it".into(),
+            orchestrator_profile: "claude".into(),
+            orchestrator: Some("s8".into()),
+            tasks: vec![UltraTask { id: "a".into(), depends_on: vec!["b".into()], status: UltraTaskStatus::Ended, unreported: true, ..Default::default() }],
+            ..Default::default()
+        });
         store.update_workflow(&w).unwrap();
         assert_eq!(store.workflows_of(&rec.id).unwrap(), vec![w.clone()]);
         let failed = store.fail_unfinished_workflows("closed").unwrap();
@@ -903,6 +1005,22 @@ mod tests {
         store.insert_workflow(&p).unwrap();
         assert!(store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Running).unwrap());
         assert!(!store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Denied).unwrap());
+    }
+
+    #[test]
+    fn keeps_the_start_branch_and_follows_a_renamed_branch() {
+        let store = Store::open_in_memory().unwrap();
+        let (a, side, other) = (new(&store, "a"), new(&store, "side"), new(&store, "other"));
+        // A session from before the start branch was kept reads as None
+        assert_eq!(a.base_branch, None);
+        for (id, wt) in [(&a.id, "/wt/a"), (&side.id, "/wt/a"), (&other.id, "/wt/b")] {
+            store.set_workspace(id, Some("/repo"), Some(wt), Some("plyfold/a"), Some("abc")).unwrap();
+        }
+        store.set_base_branch(&a.id, Some("origin/main")).unwrap();
+        assert_eq!(store.get_session(&a.id).unwrap().base_branch.as_deref(), Some("origin/main"));
+        assert_eq!(store.rename_branch("/wt/a", "plyfold/a", "plyfold/login").unwrap(), 2);
+        assert_eq!(store.get_session(&side.id).unwrap().branch.as_deref(), Some("plyfold/login"));
+        assert_eq!(store.get_session(&other.id).unwrap().branch.as_deref(), Some("plyfold/a"));
     }
 
     #[test]

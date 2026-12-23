@@ -132,7 +132,25 @@ async fn main() -> Result<()> {
             let repo = repo.canonicalize().with_context(|| format!("{} does not exist", repo.display()))?;
             let mut rx = engine.subscribe();
             let title = title.unwrap_or_else(|| prompt.clone().unwrap_or_else(|| "(untitled)".into()).chars().take(40).collect());
-            let s = match engine.start_session(StartSession { profile, title, repo, worktree: !no_worktree }).await {
+            // The CLI does not run a repository's .plyfold.yaml setup commands that were never allowed: it shows them and
+            // skips them (allow them once from the desktop app)
+            let skipper = {
+                let (engine, mut rx) = (engine.clone(), engine.subscribe());
+                tokio::spawn(async move {
+                    while let Ok(e) = rx.recv().await {
+                        if let EngineEvent::Setup { session_id, progress: Some(plyfold_core::setup::SetupProgress::Asking { commands }) } = e {
+                            eprintln!("note: skipping the setup commands in .plyfold.yaml (allow them from the desktop app):");
+                            for c in commands {
+                                eprintln!("  {c}");
+                            }
+                            let _ = engine.answer_setup(&session_id, false);
+                        }
+                    }
+                })
+            };
+            let started = engine.start_session(StartSession { profile, title, repo, worktree: !no_worktree, ..Default::default() }).await;
+            skipper.abort();
+            let s = match started {
                 Ok(s) => s,
                 Err(e) => {
                     drain_notices(&mut rx);
@@ -159,8 +177,11 @@ async fn main() -> Result<()> {
             println!("\n{}", d.patch);
         }
         Cmd::Rm { session, worktree } => {
-            engine.delete_session(&session, worktree).await?;
+            let kept = engine.delete_session(&session, worktree).await?;
             println!("Deleted");
+            if let Some(kept) = kept {
+                println!("Kept the branch {}: it has {} commits that {} does not", kept.branch, kept.commits, kept.against);
+            }
         }
         Cmd::Profiles | Cmd::Keys { .. } => unreachable!(),
     }
@@ -373,6 +394,7 @@ fn belongs(e: &EngineEvent, sid: &str) -> bool {
         | EngineEvent::FormResolved { session_id, .. }
         | EngineEvent::TurnEnded { session_id, .. }
         | EngineEvent::Notice { session_id, .. }
+        | EngineEvent::Setup { session_id, .. }
         | EngineEvent::Info { session_id, .. }
         | EngineEvent::LiveTurn { session_id, .. }
         | EngineEvent::Renamed { session_id, .. }

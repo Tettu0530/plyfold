@@ -1,6 +1,6 @@
 import { isStopped } from "@/lib/types";
-import { X } from "lucide-react";
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import { GitFork, History, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import type { ApprovalMode, Category } from "@/lib/types";
@@ -30,6 +30,7 @@ import { withChoices } from "@/state/infoCache";
 import { Keys } from "../Keys";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
+import { UltraWorkflowStart } from "./UltraWorkflowStart";
 import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
 import { WorkflowQuestions } from "./WorkflowQuestion";
@@ -40,6 +41,7 @@ import { PlyfoldMark } from "../Logo";
 import { ResumeBar } from "./ResumeBar";
 import { ReviewColumn } from "./Review";
 import { SessionSidePanel } from "./SessionSidePanel";
+import { SetupBar } from "./SetupBar";
 import { SideChatColumn } from "./SideChat";
 import type { SlashCommand } from "@/lib/types";
 import type { Queued, State } from "@/state/store";
@@ -154,6 +156,28 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
   return <SessionPane index={index} id={id} />;
 }
 
+/** "Rewound from <title>" or "Forked from <title>": opens the session this one carries on from. Nothing once that
+ * session is gone */
+function CarriedOnFrom({ id, from, forked }: { id: string; from: string; forked: boolean }) {
+  const t = useT();
+  const title = useStore((s) => s.records[from]?.title);
+  if (title === undefined) return null;
+  const Icon = forked ? GitFork : History;
+  return (
+    <div className="flex px-[max(0.75rem,calc((100%_-_53rem)/2))] pt-2">
+      <button
+        type="button"
+        title={t("pane.rewoundFromHint")}
+        onClick={() => void useStore.getState().openInPane(from, undefined, `session:${id}`)}
+        className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{forked ? t("pane.forkedFrom", { title }) : t("pane.rewoundFrom", { title })}</span>
+      </button>
+    </div>
+  );
+}
+
 function SessionPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   // A tab behind another keeps what it last showed and skips stream updates until it is selected again
@@ -224,9 +248,18 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const onCd = useCallback((path: string) => useStore.getState().changeFolder(id, path), [id]);
   const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(id, mode), [setApprovalMode, id]);
   const onSet = useCallback((c: Category, v: string) => void setCategory(id, c, v), [setCategory, id]);
+  // The form that starts an Ultra Workflow, with the goal typed after /ultra-workflow; a new key each time it opens
+  const [ultraGoal, setUltraGoal] = useState<string | null>(null);
+  const [ultraKey, setUltraKey] = useState(0);
+  const openUltra = useCallback((goal: string) => {
+    setUltraGoal(goal);
+    setUltraKey((k) => k + 1);
+  }, []);
 
   if (!view) return null;
   const r = view.record;
+  // As the engine allows: a coding session in a repository, not started by another session or a workflow
+  const canRunWorkflow = !!r.repo_path && !r.chat && !r.side_of && !r.delegate_of && !r.trashed_at;
   // The first prompt and a "Starting" line show while the agent starts, or while a stopped session reopens to take a prompt
   const startup = view.reopening ? "reopening" : r.status === "starting" || view.startingPrompt ? "starting" : undefined;
 
@@ -239,6 +272,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
     >
       <div className="flex min-h-0 grow">
         <div data-drop-scope className="flex min-w-0 grow flex-col">
+          {r.rewound_from && <CarriedOnFrom id={id} from={r.rewound_from} forked={false} />}
+          {r.forked_from && <CarriedOnFrom id={id} from={r.forked_from} forked />}
           <Transcript
             items={view.transcript.items}
             info={view.info}
@@ -281,6 +316,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             {view.permissions.length === 0 && <WorkflowApproval sessionId={id} />}
             <QuestionForms session={id} forms={view.forms} />
             <WorkflowQuestions sessionId={id} />
+            <SetupBar sessionId={id} />
+            {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} goal={ultraGoal} onClose={() => setUltraGoal(null)} />}
           </div>
 
           <ResumeBar id={id} />
@@ -310,6 +347,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             onSendQueued={onSendQueued}
             onShell={onShell}
             onCd={!r.worktree_path && r.repo_path && !r.chat && !r.side_of ? onCd : undefined}
+            onUltraWorkflow={canRunWorkflow ? openUltra : undefined}
             root={r.worktree_path ?? r.repo_path}
             // The running agent's list, else the last one in this session's log, else the one remembered for the profile
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}

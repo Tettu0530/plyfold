@@ -1,4 +1,4 @@
-// Superweave in the session's side panel: the workflows this session asked for, one of them in full (phases, agents,
+// Workflows in the session's side panel: the workflows this session asked for, one of them in full (phases, agents,
 // log, result), or one of its sessions
 import { useCallback, useEffect } from "react";
 import { ArrowLeft, ChevronRight, Network } from "lucide-react";
@@ -7,6 +7,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useT } from "@/i18n";
 import { useStore, workflowIdsOf } from "@/state/store";
 import { DelegatedSessionView } from "./DelegatedSession";
+import { ActiveFinishedList } from "./PaneTools";
 import { StatusMark, WorkflowCard } from "./WorkflowCard";
 
 export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: string; workflowId: string | null; sessionId: string | null }) {
@@ -51,30 +52,31 @@ export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: st
     );
   }
   if (sorted.length === 0) return <p className="p-4 text-xs text-muted-foreground">{t("subagent.wfNone")}</p>;
+  const going = (w: (typeof sorted)[number]) => w.status === "pending" || w.status === "running";
+  const item = (w: (typeof sorted)[number]) => (
+    <button
+      key={w.id}
+      type="button"
+      onClick={() => show(w.id)}
+      className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
+    >
+      <Network className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 grow truncate text-foreground">{w.title}</span>
+      {w.agents.length > 0 && (
+        <span
+          className="shrink-0 font-mono text-muted-foreground tabular"
+          title={t("subagent.wfAgentsDone", { done: w.agents.filter((a) => a.finished_at !== null).length, count: w.agents.length })}
+        >
+          {w.agents.filter((a) => a.finished_at !== null).length}/{w.agents.length}
+        </span>
+      )}
+      <StatusMark status={w.status} />
+      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+    </button>
+  );
   return (
-    <ul className="m-0 flex min-h-0 grow list-none flex-col gap-0.5 overflow-y-auto p-1.5">
-      {sorted.map((w) => (
-        <li key={w.id}>
-          <button
-            type="button"
-            onClick={() => show(w.id)}
-            className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
-          >
-            <Network className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="min-w-0 grow truncate text-foreground">{w.title}</span>
-            {w.agents.length > 0 && (
-              <span
-                className="shrink-0 font-mono text-muted-foreground tabular"
-                title={t("subagent.wfAgentsDone", { done: w.agents.filter((a) => a.finished_at !== null).length, count: w.agents.length })}
-              >
-                {w.agents.filter((a) => a.finished_at !== null).length}/{w.agents.length}
-              </span>
-            )}
-            <StatusMark status={w.status} />
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          </button>
-        </li>
-      ))}
-    </ul>
+    <div className="flex min-h-0 grow flex-col gap-1 overflow-y-auto p-1.5">
+      <ActiveFinishedList active={sorted.filter(going).map(item)} finished={sorted.filter((w) => !going(w)).map(item)} />
+    </div>
   );
 }

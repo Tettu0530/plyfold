@@ -3,6 +3,7 @@ import type { AttachmentWire } from "./attachments";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type {
+  RewindTurn,
   AppInfo,
   AppSettings,
   ApprovalMode,
@@ -25,30 +26,42 @@ import type {
   DirCandidate,
   EngineEvent,
   EventRecord,
+  ContentSearch,
   FileHit,
   FormAnswer,
   GitCheckout,
   GitHistory,
   GitInfo,
+  SyncOutcome,
   ProfileDetail,
   ProfileForm,
   PendingMail,
   ProfileSummary,
   ProfileUsage,
   QuotaReport,
+  GhStatus,
   PullRequest,
   BranchStatus,
   RegistryAgent,
+  AgentInfo,
+  AgentLaunch,
+  DirEntry,
+  FileState,
   SessionInfo,
   SessionRecord,
   ToolActivity,
   WorkflowAccess,
+  UltraRequest,
   WorkflowRecord,
   SettingsView,
   WtStatus,
+  StartBranches,
   TextFile,
+  WriteOutcome,
   RepoEntry,
+  RepoFileConfig,
   RepoSettings,
+  SetupProgress,
   QueuedTask,
   McpServerForm,
   ShellEvent,
@@ -58,6 +71,9 @@ import type {
   Provider,
   ProviderModel,
   SlashCommand,
+  KeptBranch,
+  UnmergedBranch,
+  EmptiedTrash,
 } from "./types";
 
 // Thin wrappers around the Tauri commands (src-tauri/src/lib.rs). Argument names follow the Rust side's camelCase conversion
@@ -67,22 +83,41 @@ export const api = {
   registryAgents: () => invoke<RegistryAgent[]>("registry_agents"),
   addRegistryAgent: (id: string) => invoke<void>("add_registry_agent", { id }),
   removeRegistryAgent: (id: string) => invoke<void>("remove_registry_agent", { id }),
+  agents: () => invoke<AgentInfo[]>("agents"),
+  updateAgent: (id: string) => invoke<void>("update_agent", { id }),
+  resetAgent: (id: string) => invoke<void>("reset_agent", { id }),
+  saveAgent: (id: string, launch: AgentLaunch) => invoke<void>("save_agent", { id, launch }),
   listSessions: () => invoke<SessionRecord[]>("list_sessions"),
   /** The log as the transcript is built from it, and the latest event it covers */
   sessionHistory: (id: string) => invoke<{ events: EventRecord[]; upto: number }>("session_history", { id }),
   /** The transcript saved for a session (its pages), when the log has not grown since */
   transcriptPages: (id: string, format: number) => invoke<unknown[] | null>("transcript_pages", { id, format }),
   saveTranscriptPages: (id: string, format: number, upto: number, pages: string[]) => invoke<boolean>("save_transcript_pages", { id, format, upto, pages }),
-  startSession: (args: { profile: string; repo: string; title: string; worktree: boolean }, created?: (record: SessionRecord) => void) =>
-    invoke<SessionRecord>("start_session", { ...args, created: new Channel(created) }),
+  /** `branch`: where a worktree starts (null: the remote's default branch) and the text its branch is named after */
+  startSession: (
+    args: { profile: string; repo: string; title: string; worktree: boolean; branch?: { base?: string | null; hint?: string | null } },
+    created?: (record: SessionRecord) => void,
+  ) => invoke<SessionRecord>("start_session", { ...args, created: new Channel(created) }),
+  /** The branches a new session in this folder can start from; with `fetch`, the remote is fetched first (briefly) */
+  startBranches: (path: string, fetch: boolean) => invoke<StartBranches>("start_branches", { path, fetch }),
   startChat: (profile: string, title: string, created?: (record: SessionRecord) => void) =>
     invoke<SessionRecord>("start_chat", { profile, title, created: new Channel(created) }),
   startShell: (session: string, command: string, onEvent: (e: ShellEvent) => void) =>
     invoke<number>("start_shell", { session, command, output: new Channel<ShellEvent>(onEvent) }),
   stopShell: (run: number) => invoke<void>("stop_shell", { run }),
   reopenSession: (id: string) => invoke<void>("reopen_session", { id }),
+  suspendSession: (id: string) => invoke<void>("suspend_session", { id }),
+  restartSession: (id: string) => invoke<void>("restart_session", { id }),
   changeFolder: (id: string, path: string) => invoke<SessionRecord>("change_folder", { id, path }),
   forkSession: (id: string, newWorktree: boolean) => invoke<SessionRecord>("fork_session", { id, newWorktree }),
+  /** A new session that carries on from one of `id`'s messages: `turns` are the exchanges before it, and with `files`
+   * its worktree is reset to `tree` (the folder before that turn; the folder as it is now when null) */
+  rewindSession: (id: string, turns: RewindTurn[], tree: string | null, files: boolean) => invoke<SessionRecord>("rewind_session", { id, turns, tree, files }),
+  /** A new session that carries on from one of `id`'s agent replies, on `profile` (the session's own when null): `turns`
+   * are the exchanges up to and including it, and its worktree holds `tree` (the folder after that reply's turn; the
+   * folder as it is now when null) */
+  forkSessionAt: (id: string, turns: RewindTurn[], tree: string | null, profile: string | null) =>
+    invoke<SessionRecord>("fork_session_at", { id, turns, tree, profile }),
   openSideChat: (id: string) => invoke<SessionRecord>("open_side_chat", { id }),
   closeSideChat: (id: string) => invoke<void>("close_side_chat", { id }),
   setReviewer: (id: string, profile: string | null) => invoke<SessionRecord>("set_reviewer", { id, profile }),
@@ -114,15 +149,20 @@ export const api = {
     invoke<CheckReport | null>("check_report", { session, command, exitCode, output }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
-  deleteSession: (id: string, removeWorktree: boolean) => invoke<void>("delete_session", { id, removeWorktree }),
+  deleteSession: (id: string, removeWorktree: boolean) => invoke<KeptBranch | null>("delete_session", { id, removeWorktree }),
+  unmergedCommits: (ids: string[]) => invoke<UnmergedBranch[]>("unmerged_commits", { ids }),
+  worktreeSizes: (ids: string[]) => invoke<[string, number | null][]>("worktree_sizes", { ids }),
   trashSession: (id: string) => invoke<SessionRecord>("trash_session", { id }),
   restoreSession: (id: string) => invoke<SessionRecord>("restore_session", { id }),
   arrangeSession: (id: string, pinned: boolean, sortRank: number | null) => invoke<SessionRecord>("arrange_session", { id, pinned, sortRank }),
   setRunGroup: (id: string, group: string | null) => invoke<SessionRecord>("set_run_group", { id, group }),
-  emptyTrash: (removeWorktree: boolean) => invoke<string[]>("empty_trash", { removeWorktree }),
+  emptyTrash: (removeWorktree: boolean) => invoke<EmptiedTrash>("empty_trash", { removeWorktree }),
   setUiLang: (lang: string) => invoke<void>("set_ui_lang", { lang }),
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
+  fileHash: (path: string) => invoke<string | null>("file_hash", { path }),
+  writeTextFile: (sessionId: string, path: string, text: string, expectedHash: string) =>
+    invoke<WriteOutcome>("write_text_file", { sessionId, path, text, expectedHash }),
   folderIsGit: (path: string) => invoke<boolean>("folder_is_git", { path }),
   initGit: (path: string) => invoke<void>("init_git", { path }),
   listRepos: () => invoke<RepoEntry[]>("list_repos"),
@@ -138,6 +178,10 @@ export const api = {
   saveTasks: (tasks: QueuedTask[]) => invoke<void>("save_tasks", { tasks }),
   renameRepo: (path: string, name: string) => invoke<void>("rename_repo", { path, name }),
   saveRepoSettings: (path: string, settings: RepoSettings) => invoke<void>("save_repo_settings", { path, settings }),
+  repoFileConfig: (path: string) => invoke<RepoFileConfig>("repo_file_config", { path }),
+  answerSetup: (id: string, allow: boolean) => invoke<void>("answer_setup", { id, allow }),
+  rerunSetup: (id: string) => invoke<void>("rerun_setup", { id }),
+  setupProgress: (id: string) => invoke<SetupProgress | null>("setup_progress", { id }),
   openFileInEditor: (path: string) => invoke<string>("open_file_in_editor", { path }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   openArtifactView: (reference: string) => invoke<string>("open_artifact_view", { reference }),
@@ -146,9 +190,17 @@ export const api = {
   readImage: (path: string) => invoke<string>("read_image", { path }),
   /** An image sent in a prompt, as a data: URL, by where it is in the log */
   promptImage: (event: number, index: number) => invoke<string | null>("prompt_image", { event, index }),
+  listDir: (root: string, rel: string) => invoke<DirEntry[]>("list_dir", { root, rel }),
+  fileStates: (root: string) => invoke<FileState[]>("file_states", { root }),
+  filePatch: (root: string, rel: string) => invoke<string>("file_patch", { root, rel }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
+  /** Lines in the files under `root` that match. `id` names the view searching: its earlier search is stopped */
+  searchContents: (id: string, root: string, query: string, regex: boolean, caseSensitive: boolean) =>
+    invoke<ContentSearch>("search_contents", { id, root, query, regex, caseSensitive }),
+  /** A file's raw bytes, up to `max` (the command refuses a larger file) */
+  readFileBytes: (path: string, max: number) => invoke<ArrayBuffer>("read_file_bytes", { path, max }),
+  openFileDefault: (path: string) => invoke<void>("open_file_default", { path }),
   completeDirs: (input: string) => invoke<DirCandidate[]>("complete_dirs", { input }),
-  trackedDirs: (root: string, rel: string) => invoke<string[]>("tracked_dirs", { root, rel }),
   profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),
   listPlugins: (repos: string[]) => invoke<PluginInfo[]>("list_plugins", { repos }),
   approvePlugin: (repo: string, id: string, hash: string) => invoke<void>("approve_plugin", { repo, id, hash }),
@@ -173,6 +225,7 @@ export const api = {
   workflows: (session: string) => invoke<WorkflowRecord[]>("workflows", { session }),
   workflowScript: (id: string) => invoke<string>("workflow_script", { id }),
   workflowActivity: (id: string) => invoke<Record<string, ToolActivity>>("workflow_activity", { id }),
+  requestUltraWorkflow: (session: string, request: UltraRequest) => invoke<WorkflowRecord>("request_ultra_workflow", { session, request }),
   approveWorkflow: (id: string, access?: WorkflowAccess) => invoke<void>("approve_workflow", { id, access: access ?? null }),
   denyWorkflow: (id: string) => invoke<void>("deny_workflow", { id }),
   answerWorkflow: (id: string, answer: string | string[]) => invoke<void>("answer_workflow", { id, answer }),
@@ -196,6 +249,8 @@ export const api = {
   candidateDiffSnapshot: (id: string, generation?: string) => invoke<[string, Diff]>("candidate_diff_snapshot", { id, generation }),
   diffBranches: (id: string) => invoke<[string | null, GitHistory["branches"]]>("diff_branches", { id }),
   worktreeStatus: (id: string) => invoke<WtStatus>("worktree_status", { id }),
+  /** Rename the session's branch while it has not been pushed; the new name */
+  renameBranch: (id: string, name: string) => invoke<string>("rename_branch", { id, name }),
   /** With `paths`, only those files (relative to the checkout) go into the commit */
   commitSession: (id: string, message: string, paths?: string[]) => invoke<string>("commit_session", { id, message, paths }),
   mergeSession: (id: string, comparison?: ComparisonRecord) =>
@@ -203,13 +258,18 @@ export const api = {
   getSettings: () => invoke<SettingsView>("get_settings"),
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
-  createPr: (id: string) => invoke<string>("create_pr", { id }),
+  /** Push the branch and open a PR. Plugins' pr_create hooks win over the given title and body */
+  createPr: (id: string, draft?: { title?: string; body?: string }) => invoke<string>("create_pr", { id, title: draft?.title, body: draft?.body }),
+  ghStatus: (id: string) => invoke<GhStatus>("gh_status", { id }),
   gitInfo: (id: string, original = false, generation?: string) => invoke<GitInfo>("git_info", { id, original, generation }),
   gitHistory: (id: string) => invoke<GitHistory>("git_history", { id }),
   gitCheckout: (id: string, target: GitCheckout) => invoke<void>("git_checkout", { id, target }),
   gitFetch: (id: string) => invoke<void>("git_fetch", { id }),
   gitPush: (id: string) => invoke<string>("git_push", { id }),
   gitPull: (id: string) => invoke<void>("git_pull", { id }),
+  gitSync: (id: string) => invoke<SyncOutcome>("git_sync", { id }),
+  gitAbort: (id: string) => invoke<void>("git_abort", { id }),
+  commitMessage: (id: string) => invoke<string>("commit_message", { id }),
   pullRequest: (id: string) => invoke<PullRequest | null>("pull_request", { id }),
   branchStatus: (id: string, fresh = false) => invoke<BranchStatus[]>("branch_status", { id, fresh }),
   sourceItems: (dir: string, repo: string | null, source: string, query: string) => invoke<SourceItem[]>("source_items", { dir, repo, source, query }),

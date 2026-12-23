@@ -59,7 +59,7 @@ it("keeps session and list selectors stable across clock and buffered stream eve
   vi.spyOn(api, "scheduledResumes").mockResolvedValue([]);
   vi.spyOn(api, "waitingMail").mockResolvedValue([]);
   vi.spyOn(api, "listTasks").mockResolvedValue([]);
-  vi.spyOn(api, "deleteSession").mockResolvedValue(undefined);
+  vi.spyOn(api, "deleteSession").mockResolvedValue(null);
   vi.useFakeTimers();
   try {
     await useStore.getState().init();

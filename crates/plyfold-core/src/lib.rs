@@ -44,12 +44,15 @@ mod options;
 mod permissions;
 mod plugin_api;
 pub mod plugins;
+pub mod prompt_file;
 mod pump;
 pub mod quota;
 pub mod repos;
 mod resume;
 mod review;
+pub mod rewind;
 mod sessions;
+pub mod setup;
 mod subagents;
 mod turn;
 pub mod usage;
@@ -61,8 +64,10 @@ pub use attach::Attachment;
 pub use elicitation::{FormAnswer, FormOutcome};
 pub use error::CoreError;
 pub use events::{ApprovalMode, EngineEvent, NoticeLevel, PermissionChoice, SubagentInfo, SubagentState};
-pub use git::DiffView;
+pub use git::{DiffView, SyncOutcome};
 pub use info::{Category, Choice, ConfigOption, Cost, LiveTurn, SessionInfo, TokenUsage, TurnStats};
+pub use lifecycle::SuspendBlock;
+pub use lifecycle::{EmptiedTrash, UnmergedBranch};
 pub use sessions::StartSession;
 pub use usage::ProfileUsage;
 
@@ -126,14 +131,16 @@ struct Inner {
     reviews: Mutex<HashMap<String, ReviewState>>,
     /// Send a prompt again when the limit it hit lifts (Settings → Sessions)
     resume_after_limit: AtomicBool,
+    /// Settings → Sessions: Claude Code's own subagents are swapped for Plyfold sessions (see options::delegate_meta)
+    subagents_via_plyfold: AtomicBool,
     /// Per session: the prompt waiting for a limit to lift
     resumes: Mutex<HashMap<String, PendingResume>>,
     resume_seq: AtomicU64,
     /// Per session: Ask (default) vs Auto approval policy for everyday chats and side chats
     approval_modes: Mutex<HashMap<String, ApprovalMode>>,
-    /// Superweave workflows allowed and still running
+    /// Workflows allowed and still running
     workflows: workflow::Registry,
-    /// Tool calls counted so far, by session (Superweave's activity)
+    /// Tool calls counted so far, by session (a workflow's activity)
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
     /// A delegated session's last answer, by session, with the log position it was read at (see delegate::full_answer)
     answers: Mutex<HashMap<String, delegate::CachedAnswer>>,
@@ -145,6 +152,12 @@ struct Inner {
     hook_prompts: Mutex<HashSet<String>>,
     /// Plugins found for a set of repositories, and when: sessions read them at every turn end
     plugin_cache: Mutex<HashMap<Vec<String>, FoundPlugins>>,
+    /// Setup commands allowed per repository (see setup)
+    approvals: setup::Approvals,
+    /// Where each session's repository setup stands, in this run of the app
+    setups: Mutex<HashMap<String, setup::SetupProgress>>,
+    /// Sessions waiting for the person to allow or skip their repository's setup commands
+    setup_answers: Mutex<HashMap<String, setup::PendingSetup>>,
 }
 
 impl Inner {
@@ -290,6 +303,9 @@ impl Engine {
                 secrets: opts.secrets,
                 worktrees: Worktrees::new(data_dir.join("worktrees")),
                 repos: repos::Repos::new(&opts.state_dir),
+                approvals: setup::Approvals::new(&opts.state_dir),
+                setups: Mutex::new(HashMap::new()),
+                setup_answers: Mutex::new(HashMap::new()),
                 state_dir: opts.state_dir,
                 data_dir,
                 live: Mutex::new(HashMap::new()),
@@ -304,6 +320,7 @@ impl Engine {
                 subagent_support: AtomicBool::new(false),
                 reviews: Mutex::new(HashMap::new()),
                 resume_after_limit: AtomicBool::new(true),
+                subagents_via_plyfold: AtomicBool::new(true),
                 resumes: Mutex::new(HashMap::new()),
                 resume_seq: AtomicU64::new(0),
                 approval_modes: Mutex::new(HashMap::new()),
