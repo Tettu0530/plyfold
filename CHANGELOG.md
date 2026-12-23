@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- The queued prompts and waiting messages above the composer no longer let the transcript show through.
+
 ## [0.27.1] - 2026-12-22
 
 ### Added
