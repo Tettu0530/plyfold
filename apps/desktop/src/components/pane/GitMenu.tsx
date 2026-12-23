@@ -7,7 +7,7 @@ import { api, inTauri } from "@/lib/api";
 import type { GitInfo, PullRequest } from "@/lib/types";
 import { useStore } from "@/state/store";
 
-export const unpushed = (g: GitInfo) => (g.upstream ? g.ahead : g.upstream_gone ? 0 : g.ahead_base);
+export { unpushed } from "@/lib/gitNextStep";
 
 export function useGitInfo(id: string, busy: boolean, original = false, live = false) {
   const [info, setInfo] = useState<GitInfo | null>(null);

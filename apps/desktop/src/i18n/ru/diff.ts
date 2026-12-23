@@ -102,12 +102,9 @@ export const diff: Record<keyof typeof source, string> = {
   commitMessageLabel: "Сообщение коммита",
   commit: "Сделать коммит",
   openInEditor: "Открыть в редакторе",
-  pushAndCreatePr: "Пушить в оригинал и создать PR-запрос",
-  createPr: "Создать PR…",
   busyDuringTurn: "Недоступно во время хода",
   discardWithCommits: "Отменяет незакоммиченные изменения и все коммиты этой ветки. Это действие нельзя отменить",
   discard: "Отменить изменения…",
-  commitEllipsis: "Сделать коммит…",
   noTargetBranch: "В оригинальном репозитории HEAD не находится на каком-либо ветке",
   mergeInto: "Слить в {target}",
 };

@@ -542,6 +542,21 @@ export interface GitInfo {
   remote_url: string | null;
   web_url: string | null;
   fetched_at: number | null;
+  /** A merge or rebase that stopped on conflicts in this checkout */
+  conflict: GitConflict | null;
+}
+
+/** A merge or rebase that stopped part way (crates/plyfold-worktree/src/remote.rs) */
+export interface GitConflict {
+  operation: "merge" | "rebase";
+  /** Files with unresolved conflicts; empty once all are resolved and staged */
+  files: string[];
+}
+
+/** What a sync (pull with rebase, then push) did: pushed, or stopped on conflicts left in the worktree */
+export interface SyncOutcome {
+  pushed: string | null;
+  stopped: { conflict: GitConflict; output: string } | null;
 }
 
 /** crates/plyfold-worktree/src/history.rs */
@@ -573,6 +588,8 @@ export interface PullRequest {
   draft: boolean;
   review: string | null;
   checks: { passed: number; failed: number; pending: number };
+  /** The failed checks by name, with a link to their details when the host gave one */
+  failing: { name: string; url: string | null }[];
 }
 
 export interface Diff {

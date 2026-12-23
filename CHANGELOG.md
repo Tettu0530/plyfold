@@ -7,11 +7,17 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Diff comments work for every session, not only the runs of a comparison: open Diff comments in a session's diff, pick lines, write what to fix, and send them to that session. A comment is sent only while the diff it was written on is still the one shown. In a comparison they work as before.
+- Sync in the Git pane, for a branch that both you and the remote moved on: it replays this branch's commits on top of the remote's (pull with rebase) and pushes. It is refused while there are uncommitted changes.
+- Conflicts are no longer undone behind your back. When a sync stops on conflicts in a session's worktree, the Git pane says "In conflict (N files)", lists them, and offers "Have the agent resolve" (the session gets the files and git's output, and is asked to resolve, stage and finish) or "Abort and restore". In the original folder (a session working without a worktree) a conflicting sync is aborted as before, and the message names the files. Merging into the original folder still aborts on a conflict.
+- Generate next to the commit message: the session's agent writes a message for the uncommitted diff, following the style of the latest commits. It runs in a turn kept out of the transcript.
+- "Have the agent fix failing checks" when an open PR's checks fail: the session gets the failing checks by name, with their links, and is asked to fix and commit.
 
 ### Changed
 
 - Plainer words in the Git pane and the diffs. Fetch is now "Fetch from remote", and Fetch, Push and Pull say what they do on hover. "Upstream" is "Remote". The checkout switch reads "This session" and "Original folder (read-only)", with a line on why the original folder is only shown. The diff tabs are "Uncommitted" and "All changes on this branch (from main)" in every pane, described in plain words instead of git terms. Discard and merge use the same words everywhere ("Discard changes", "Merge into main"). A new session's workspace choice reads "Work in a worktree" or "Work in the original folder".
 - The Git pane tells "No PR yet" apart from "Could not look up the PR"; a failed lookup used to stay on "Loading".
+- The Git pane puts one next step forward and never leaves you without one: resolve a conflict, commit, "Push and create PR" (one step instead of push, then PR), Sync, Pull, Push, fix failing checks, and Clean up once merged (it deletes the session with its worktree and branch, keeping a branch that still has unmerged commits). When nothing applies, one line says why (a turn is running, no remote, a detached HEAD, waiting for checks or a review). Fetch, Push, Pull, Sync and the rest stay in the ⋯ menu.
+- The commit box is always there at the top of the Git pane instead of behind "Commit…": the message (the session title to start), the changed files with their added and removed lines (click one to open its diff, untick it to leave it out), and Commit. Cmd+Enter (Ctrl+Enter on Windows) commits.
 
 - Deleting a session with "Delete worktree and branch" no longer loses unmerged work: the worktree goes, but a branch with commits that the original checkout's branch (or the branch's upstream) does not have is kept, and the sidebar says which branch, how many commits, and how to delete it by hand. The confirmation shows the count before you delete. Cleaning up after a merge works the same way.
 

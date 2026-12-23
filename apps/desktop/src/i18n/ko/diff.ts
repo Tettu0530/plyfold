@@ -102,12 +102,9 @@ export const diff: Record<keyof typeof source, string> = {
   commitMessageLabel: "커밋 메시지",
   commit: "커밋",
   openInEditor: "편집기에서 열기",
-  pushAndCreatePr: "원본으로 푸시하고 PR을 생성합니다",
-  createPr: "PR 만들기…",
   busyDuringTurn: "턴 중에는 사용할 수 없음",
   discardWithCommits: "커밋하지 않은 변경 사항과 이 브랜치의 모든 커밋을 버립니다. 되돌릴 수 없습니다",
   discard: "변경 사항 버리기…",
-  commitEllipsis: "커밋…",
   noTargetBranch: "원본 리포지터리의 HEAD는 분기에는 없습니다",
   mergeInto: "{target}에 병합",
 };

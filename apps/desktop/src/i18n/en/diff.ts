@@ -102,12 +102,9 @@ export const diff: Record<keyof typeof source, string> = {
   commitMessageLabel: "Commit message",
   commit: "Commit",
   openInEditor: "Open in editor",
-  pushAndCreatePr: "Push to origin and create PR",
-  createPr: "Create PR…",
   busyDuringTurn: "Unavailable during a turn",
   discardWithCommits: "Discards the uncommitted changes and every commit on this branch. This cannot be undone",
   discard: "Discard changes…",
-  commitEllipsis: "Commit…",
   noTargetBranch: "HEAD in the original repository isn't on a branch",
   mergeInto: "Merge into {target}",
 };

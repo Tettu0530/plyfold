@@ -100,12 +100,9 @@ export const diff: Record<keyof typeof source, string> = {
   commitMessageLabel: "提交信息",
   commit: "提交",
   openInEditor: "在编辑器中打开",
-  pushAndCreatePr: "推送到 origin 并创建 PR",
-  createPr: "创建 PR…",
   busyDuringTurn: "轮次进行中，无法操作",
   discardWithCommits: "将放弃未提交的更改以及此分支上的所有提交。此操作无法撤销。",
   discard: "放弃更改…",
-  commitEllipsis: "提交…",
   noTargetBranch: "原仓库的 HEAD 不在分支上",
   mergeInto: "合并到 {target}",
 };

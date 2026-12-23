@@ -100,12 +100,9 @@ export const diff = {
   commitMessageLabel: "コミットメッセージ",
   commit: "コミット",
   openInEditor: "エディタで開く",
-  pushAndCreatePr: "origin に push して PR を作成",
-  createPr: "PR を作成…",
   busyDuringTurn: "ターン実行中は操作できません",
   discardWithCommits: "未コミットの変更と、このブランチのコミットをすべて破棄します。元に戻せません",
   discard: "変更を破棄…",
-  commitEllipsis: "コミット…",
   noTargetBranch: "元のリポジトリの HEAD がブランチを指していません",
   mergeInto: "{target} にマージ",
 } satisfies Record<string, string>;
