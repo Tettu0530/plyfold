@@ -199,8 +199,16 @@ impl Engine {
             return Err(CoreError::NotRunning(id.into()));
         }
         // For agents without image support, write images to the state dir and pass them as links
-        let blocks = attach::prompt_blocks(&text, &attachments, live.client.supports_images(), &inner.data_dir.join("attachments"))
+        let mut blocks = attach::prompt_blocks(&text, &attachments, live.client.supports_images(), &inner.data_dir.join("attachments"))
             .map_err(|e| CoreError::Attachment(e.to_string()))?;
+        // A rewound session's first prompt carries the conversation before the message it was rewound to, ahead of
+        // the person's own text (kept until a prompt with it gets through)
+        let rewind_context = inner.store.rewind_context(id).ok().flatten();
+        if let Some(context) = &rewind_context {
+            let mut with = attach::prompt_blocks(context, &[], false, &inner.data_dir.join("attachments")).map_err(|e| CoreError::Attachment(e.to_string()))?;
+            with.append(&mut blocks);
+            blocks = with;
+        }
         // The agent may have started a turn of its own since the caller looked
         yield_autonomous_turn(&inner, id, &live);
         let checkouts = inner.checkouts.lock().unwrap();
@@ -241,6 +249,9 @@ impl Engine {
                 cancelled
             };
             let r = if cancelled { Ok(plyfold_acp::TurnResult::cancelled()) } else { live.client.prompt_blocks(&live.sid(), blocks).await };
+            if rewind_context.is_some() && !cancelled && r.is_ok() {
+                let _ = inner.store.clear_rewind_context(&id);
+            }
             // The turn is still on while its last notifications are handled (a stalled turn that gets its answer
             // shows as working again, and the end is reported only after everything it sent)
             if let Ok(turn) = &r {

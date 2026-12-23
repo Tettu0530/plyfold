@@ -49,6 +49,7 @@ pub mod quota;
 pub mod repos;
 mod resume;
 mod review;
+pub mod rewind;
 mod sessions;
 mod subagents;
 mod turn;

@@ -11,6 +11,7 @@ use tokio::sync::broadcast;
 
 use crate::launch::Resume;
 use crate::review::{cut_patch, file_list};
+use crate::rewind::is_rewind_context;
 use crate::{CoreError, Engine, EngineEvent, workspace_in_use};
 
 /// How long the old agent may take to write its handover note
@@ -191,8 +192,10 @@ impl Engine {
         let mut out = Vec::new();
         for e in batch {
             let Ok(v) = serde_json::from_str::<Value>(&e.payload) else { continue };
-            let text: String =
-                v["params"]["prompt"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
+            let text: String = v["params"]["prompt"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|b| b["text"].as_str()).filter(|t| !is_rewind_context(t)).collect::<Vec<_>>().join(""))
+                .unwrap_or_default();
             let text = text.trim();
             if !text.is_empty() {
                 out.push(text.chars().take(2000).collect());

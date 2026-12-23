@@ -347,6 +347,35 @@ pub enum CoreError {
         )
     )]
     ConversationRunning(String),
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "ファイルを巻き戻せるのは worktree のセッションだけです",
+            "Files can only be rewound in a worktree session",
+            "只有 worktree 会话才能回退文件",
+            "Solo se pueden rebobinar los archivos en una sesión con worktree",
+            "Só é possível voltar os arquivos numa sessão com worktree",
+            "Seuls les fichiers d'une session avec worktree peuvent être rembobinés",
+            "worktree 세션에서만 파일을 되돌릴 수 있습니다",
+            "Откатить файлы можно только в сеансе с worktree"
+        )
+    )]
+    RewindNeedsWorktree,
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "セッション {} の作業場所ではエージェントが動いています。止めてから巻き戻してください",
+            "An agent is running in session {}'s workspace. Stop it, then rewind again",
+            "会话 {} 的工作区里有代理在运行。请先停止，再回退",
+            "Hay un agente ejecutándose en el espacio de trabajo de la sesión {}. Detenlo y vuelve a rebobinar",
+            "Há um agente em execução no espaço de trabalho da sessão {}. Pare-o e volte novamente",
+            "Un agent est en cours d'exécution dans l'espace de travail de la session {}. Arrêtez-le, puis rembobinez à nouveau",
+            "세션 {}의 작업 공간에서 에이전트가 실행 중입니다. 중지한 뒤 다시 되돌리세요",
+            "В рабочей области сеанса {} работает агент. Остановите его и повторите откат",
+            .0
+        )
+    )]
+    RewindSharedWorkspace(String),
 }
 
 /// The id in "That session is running in the background (a2a3006e)", when the agent's error says so
