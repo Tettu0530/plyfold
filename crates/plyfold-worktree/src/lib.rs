@@ -193,6 +193,16 @@ pub fn current_branch(dir: &Path) -> Option<String> {
     git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// How often `git worktree add` is tried when it meets a worktree that is still being written
+const ADD_TRIES: u64 = 6;
+
+/// `git worktree add` reads the repository's other worktrees first, and fails on one that another git process is
+/// writing (or removing) at that moment. Sessions started together, as workflows do, meet this
+fn reads_half_written_worktree(e: &WorktreeError) -> bool {
+    // The file's name stays the same in every locale
+    matches!(e, WorktreeError::Git { stderr, .. } if stderr.contains("commondir"))
+}
+
 /// Manages where worktrees are placed
 pub struct Worktrees {
     root: PathBuf,
@@ -222,7 +232,21 @@ impl Worktrees {
         let path = self.root.join(format!("{name}-{}", short_hash(&repo.display().to_string()))).join(session_id);
         std::fs::create_dir_all(path.parent().unwrap())?;
         // From the commit, not the ref: a branch started from a remote-tracking ref would track it
-        git(&repo, &["worktree", "add", "-q", "-b", &branch, &path.display().to_string(), &base])?;
+        let target = path.display().to_string();
+        let new_branch = !branch_exists(&repo, &branch);
+        let mut args = vec!["worktree", "add", "-q", "-b", &branch, &target, &base];
+        let mut tries = 0;
+        while let Err(e) = git(&repo, &args) {
+            tries += 1;
+            if tries == ADD_TRIES || !reads_half_written_worktree(&e) || !new_branch || path.exists() {
+                return Err(e);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50 * tries));
+            // git may have made the branch, at `base`, before it stopped: check that one out
+            if branch_exists(&repo, &branch) {
+                args = vec!["worktree", "add", "-q", &target, &branch];
+            }
+        }
         Ok(Worktree { repo, path, branch, base, base_branch })
     }
 
@@ -786,6 +810,29 @@ mod tests {
         assert_eq!(e.to_string(), "/x is not a git repository");
         plyfold_i18n::set_lang("ja");
         assert_eq!(e.to_string(), "/x は git リポジトリではありません");
+    }
+
+    #[test]
+    fn a_worktree_is_added_while_git_is_still_writing_another() {
+        let d = tmp("add-race");
+        init(&d).unwrap();
+        let trees = Worktrees::new(d.join(".wt"));
+        trees.create(&d, "first", None).unwrap();
+        // What another `git worktree add` leaves for a moment: its commondir file, still empty
+        let commondir = d.join(".git/worktrees/first/commondir");
+        let whole = std::fs::read(&commondir).unwrap();
+        std::fs::write(&commondir, b"").unwrap();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            std::fs::write(&commondir, whole).unwrap();
+        });
+        let second = trees.create(&d, "second", None);
+        writer.join().unwrap();
+        let second = second.unwrap();
+        assert_eq!(current_branch(&second.path).as_deref(), Some("plyfold/second"));
+        assert_eq!(head(&second.path).as_deref(), Some(second.base.as_str()));
+        // A branch that was there before is still refused
+        assert!(trees.create(&d, "first", None).is_err());
     }
 
     #[test]
