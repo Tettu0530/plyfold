@@ -168,6 +168,13 @@ record, the access level and the tokens used.
 
 ## Phases
 
+Claude Code sessions use `delegate` in place of their own subagents by default (Settings → Sessions → Run subagents
+as Plyfold sessions). Plyfold passes `_meta` that disallows the Agent and Task tools and appends instructions to the
+system prompt: delegate with the session's own profile and a short `wait_seconds`, then keep working or end the turn.
+The reason is steering: a message the person sends mid-turn reaches Claude Code at the next tool boundary, and a
+foreground subagent is one long tool call, so the message waited until the subagent ended. Side chats, conversations
+and delegated sessions are left as they are.
+
 Delegation (`delegate`, `list_profiles`) is already in: a session started this way is the building block
 `plyfold.agent()` reuses.
 

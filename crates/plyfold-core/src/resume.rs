@@ -315,6 +315,11 @@ impl Engine {
         self.inner.resumes.lock().unwrap().iter().filter_map(|(id, e)| e.at.map(|at| (id.clone(), at))).collect()
     }
 
+    /// Settings → Sessions. Applies to Claude Code sessions started from now on
+    pub fn set_subagents_via_plyfold(&self, on: bool) {
+        self.inner.subagents_via_plyfold.store(on, Ordering::SeqCst);
+    }
+
     /// Settings → Sessions. Turning it off drops the prompts already waiting
     pub fn set_resume_after_limit(&self, on: bool) {
         self.inner.resume_after_limit.store(on, Ordering::SeqCst);

@@ -134,7 +134,24 @@ pub(crate) fn side_session_meta() -> Value {
     serde_json::json!({ "claudeCode": { "options": { "disallowedTools": ["Edit", "Write", "MultiEdit", "NotebookEdit"] } } })
 }
 
-fn is_claude_adapter(name: &str) -> bool {
+/// What a Claude Code session is told when its subagents run as Plyfold sessions
+pub(crate) const DELEGATE_INSTRUCTIONS: &str = "Subagents in this session run as Plyfold sessions. The Agent and Task tools are not available. \
+To hand off work, call the plyfold-mailbox delegate tool with your own profile (call list_profiles once if you do not know its name), \
+a self-contained prompt and wait_seconds of 0 to 10. Several delegates may run at once. Each child works in its own git worktree \
+from the current commit, so it does not see uncommitted changes: commit first, or say in the prompt what it needs. \
+While children run, keep working on something else or end your turn; each child's answer arrives later as a message.";
+
+/// `_meta` that swaps Claude Code's own subagents for Plyfold sessions. A foreground subagent holds the turn, so
+/// messages the person sends meanwhile wait until it ends; a delegated session returns at once and answers later.
+/// The adapter appends `systemPrompt.append` to Claude Code's preset prompt
+pub(crate) fn delegate_meta() -> Value {
+    serde_json::json!({
+        "claudeCode": { "options": { "disallowedTools": ["Agent", "Task"] } },
+        "systemPrompt": { "append": DELEGATE_INSTRUCTIONS },
+    })
+}
+
+pub(crate) fn is_claude_adapter(name: &str) -> bool {
     matches!(name, "@agentclientprotocol/claude-agent-acp" | "claude-agent-acp")
 }
 
@@ -230,5 +247,17 @@ pub(crate) fn sync_session_config(store: &Store, id: &str, live: &Live) {
     }
     if let Some(e) = effort {
         let _ = store.set_session_effort(id, Some(&e));
+    }
+}
+
+#[cfg(test)]
+mod delegate_meta_tests {
+    use super::*;
+
+    #[test]
+    fn delegate_meta_takes_the_subagent_tools_away_and_points_to_delegate() {
+        let meta = delegate_meta();
+        assert_eq!(meta["claudeCode"]["options"]["disallowedTools"], serde_json::json!(["Agent", "Task"]));
+        assert!(meta["systemPrompt"]["append"].as_str().unwrap().contains("delegate"));
     }
 }

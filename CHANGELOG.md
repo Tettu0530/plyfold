@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Claude Code sessions run their subagents as Plyfold sessions: the Agent and Task tools are taken away and the agent hands work to `delegate` with its own profile. A foreground subagent used to hold the turn, so messages sent meanwhile waited in the queue until it ended; now the turn stays free and they arrive right away. Children start from the latest commit in their own worktree. Settings → Sessions turns it off.
+
 ## [0.27.1] - 2026-12-22
 
 ### Added

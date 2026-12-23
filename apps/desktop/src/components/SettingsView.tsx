@@ -325,6 +325,9 @@ export function SettingsView() {
                 <Row label={t("settings.resumeAfterLimit")} htmlFor="st-resume" detail={t("settings.resumeAfterLimitDetail")}>
                   <Switch id="st-resume" checked={settings.resume_after_limit ?? true} onCheckedChange={(v) => change({ resume_after_limit: v })} />
                 </Row>
+                <Row label={t("settings.subagentsViaPlyfold")} htmlFor="st-subagents" detail={t("settings.subagentsViaPlyfoldDetail")}>
+                  <Switch id="st-subagents" checked={settings.subagents_via_plyfold ?? true} onCheckedChange={(v) => change({ subagents_via_plyfold: v })} />
+                </Row>
                 <Row label={t("settings.stall")} detail={t("settings.stallDetail")}>
                   <Segmented<number>
                     label={t("settings.stall")}

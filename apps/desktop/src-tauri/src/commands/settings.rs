@@ -69,6 +69,8 @@ pub(crate) struct AppSettings {
     pub(crate) max_parallel_checks: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
     pub(crate) resume_after_limit: bool,
+    /// Claude Code hands work to Plyfold sessions (delegate) instead of its own subagents, so the turn stays free
+    pub(crate) subagents_via_plyfold: bool,
     /// Stop the agent of a session idle this many minutes to free memory (0: never); the next prompt reopens it
     pub(crate) suspend_after_minutes: u32,
     /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
@@ -106,6 +108,7 @@ impl Default for AppSettings {
             max_parallel: 2,
             max_parallel_checks: 2,
             resume_after_limit: true,
+            subagents_via_plyfold: true,
             suspend_after_minutes: 15,
             panel_mode: "hybrid".into(),
         }
@@ -277,6 +280,7 @@ pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -
     std::fs::rename(tmp, path).map_err(err)?;
     state.engine.set_stall_after(Duration::from_secs(settings.stall_seconds));
     state.engine.set_resume_after_limit(settings.resume_after_limit);
+    state.engine.set_subagents_via_plyfold(settings.subagents_via_plyfold);
     state.engine.set_suspend_after(suspend_after(&settings));
     *state.settings.write().unwrap() = settings;
     Ok(())

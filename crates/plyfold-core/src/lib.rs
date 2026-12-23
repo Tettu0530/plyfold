@@ -126,6 +126,8 @@ struct Inner {
     reviews: Mutex<HashMap<String, ReviewState>>,
     /// Send a prompt again when the limit it hit lifts (Settings → Sessions)
     resume_after_limit: AtomicBool,
+    /// Settings → Sessions: Claude Code's own subagents are swapped for Plyfold sessions (see options::delegate_meta)
+    subagents_via_plyfold: AtomicBool,
     /// Per session: the prompt waiting for a limit to lift
     resumes: Mutex<HashMap<String, PendingResume>>,
     resume_seq: AtomicU64,
@@ -304,6 +306,7 @@ impl Engine {
                 subagent_support: AtomicBool::new(false),
                 reviews: Mutex::new(HashMap::new()),
                 resume_after_limit: AtomicBool::new(true),
+                subagents_via_plyfold: AtomicBool::new(true),
                 resumes: Mutex::new(HashMap::new()),
                 resume_seq: AtomicU64::new(0),
                 approval_modes: Mutex::new(HashMap::new()),

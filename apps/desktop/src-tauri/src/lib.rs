@@ -165,6 +165,7 @@ pub fn run() {
                 shared: shared_config.clone(),
             }));
             engine.set_resume_after_limit(settings.resume_after_limit);
+            engine.set_subagents_via_plyfold(settings.subagents_via_plyfold);
             engine.set_suspend_after(commands::settings::suspend_after(&settings));
             tauri::async_runtime::spawn(engine.clone().suspend_idle_sessions());
             tauri::async_runtime::spawn(engine.clone().optimize_store());

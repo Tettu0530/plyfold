@@ -468,6 +468,7 @@ export interface AppSettings {
   suspend_after_minutes?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */
   resume_after_limit?: boolean;
+  subagents_via_plyfold?: boolean;
   /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */
   panel_mode?: PanelMode;
 }
