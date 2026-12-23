@@ -4,6 +4,7 @@
 //! - `permission` : asks for permission before writing a file. If allowed, writes `mock-output.txt` and returns a diff
 //! - `hang`       : does not finish until session/cancel arrives
 //! - `silent`     : stays silent for 3 seconds, then answers (for testing stall detection)
+//! - `mock-turns: [..]` on a line : scripts the session's next turns (fail or answer with a given text)
 //! - otherwise    : answers `echo: <prompt>`
 //!
 //! History is kept in `<cwd>/.plyfold-mock/<sessionId>.jsonl` and replayed on session/load.
@@ -155,6 +156,36 @@ fn title_of(path: &std::path::Path) -> Option<String> {
     None
 }
 
+/// One turn of a session's script (see `scripted_turn`)
+enum Scripted {
+    /// The turn fails with this JSON-RPC error message
+    Fail(String),
+    /// The turn answers with this text
+    Answer(String),
+}
+
+/// "mock-turns: [..]" on a line of the prompt gives the session's next turns, one each, this one first: `{"fail":
+/// "message"}` or `{"answer": "text"}`. Kept in the temp dir, so they outlast the agent process (a workflow's session
+/// stops between turns); once they run out, turns behave as usual
+fn scripted_turn(sid: &str, text: &str) -> Option<Scripted> {
+    let file = std::env::temp_dir().join("plyfold-mock-sessions").join(format!("{sid}.turns"));
+    if let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("mock-turns:")) {
+        let _ = std::fs::create_dir_all(file.parent()?);
+        let _ = std::fs::write(&file, line.trim());
+    }
+    let mut turns: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&file).ok()?).ok()?;
+    if turns.is_empty() {
+        return None;
+    }
+    let turn = turns.remove(0);
+    let _ = std::fs::write(&file, Value::Array(turns).to_string());
+    match (turn["fail"].as_str(), turn["answer"].as_str()) {
+        (Some(message), _) => Some(Scripted::Fail(message.to_string())),
+        (_, Some(answer)) => Some(Scripted::Answer(answer.to_string())),
+        _ => None,
+    }
+}
+
 fn text_chunk(kind: &str, text: &str) -> Value {
     json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}})
 }
@@ -164,8 +195,16 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
     st.cancelled.lock().unwrap().remove(&sid);
     let text: String = params["prompt"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
     st.update(&sid, text_chunk("user_message_chunk", &text));
+    let scripted = scripted_turn(&sid, &text);
+    if let Some(Scripted::Fail(message)) = &scripted {
+        st.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": message}}));
+        return;
+    }
 
-    let stop = if text == "/context" {
+    let stop = if let Some(Scripted::Answer(answer)) = &scripted {
+        st.update(&sid, text_chunk("agent_message_chunk", answer));
+        "end_turn"
+    } else if text == "/context" {
         // As Claude Code answers its local /context command: a Markdown table, no tokens used
         st.update(
             &sid,

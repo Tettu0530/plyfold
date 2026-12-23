@@ -2710,3 +2710,153 @@ async fn a_context_plugin_reads_the_breakdown_in_a_turn_kept_out_of_the_transcri
     eng.prompt(&s.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
 }
+
+/// Run a workflow script from a new lead session to its end
+async fn finished_workflow(name: &str, script: &str) -> (Engine, plyfold_store::WorkflowRecord, String) {
+    let root = tmp(name);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo, worktree: false }).await.unwrap();
+    let mut rx = eng.subscribe();
+    let req = serde_json::from_value(serde_json::json!({ "script": script, "title": name, "profile": "mock", "concurrency": 4 })).unwrap();
+    let w = eng.request_workflow(&parent.id, req).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            if let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await
+                && workflow.id == w.id
+                && workflow.status.finished()
+            {
+                break workflow;
+            }
+        }
+    })
+    .await
+    .expect("the workflow did not finish");
+    // The finished record as saved
+    let done = eng.store().get_workflow(&done.id).unwrap();
+    (eng, done, parent.id)
+}
+
+/// Helpers the scripts below share: the mock agent's scripted turns, and an answer that ends with a json block
+const SCRIPTED: &str = r#"
+    const turns = (list) => "mock-turns: " + JSON.stringify(list);
+    const json = (value) => ({ answer: "Here it is.\n```json\n" + JSON.stringify(value) + "\n```" });
+    const schema = { type: "object", required: ["n"], properties: { n: { type: "integer" } }, additionalProperties: false };
+"#;
+
+#[tokio::test]
+async fn a_typed_call_is_asked_again_until_its_answer_matches_or_fails_after_two_re_asks() {
+    use plyfold_store::WorkflowStatus;
+    let script = format!(
+        r#"{SCRIPTED}
+        const [fixed, wrong, plain] = await Promise.all([
+            plyfold.agent({{ title: "fixed", schema, prompt: "Count\n" + turns([{{ answer: "No block here" }}, json({{ n: "two" }}), json({{ n: 2 }})]) }}),
+            plyfold.agent({{ title: "wrong", schema, prompt: "Count\n" + turns([json({{ n: 1, extra: true }}), json({{}}), json({{ n: 1.5 }})]) }}),
+            plyfold.agent({{ title: "plain", prompt: "hi" }}),
+        ]);
+        const replied = await plyfold.reply(fixed.session, "Again\n" + turns([json({{ n: "x" }}), json({{ n: 7 }})]), {{ schema }});
+        return {{ fixed, wrong, plain, replied }};
+    "#
+    );
+    let (eng, done, parent) = finished_workflow("workflow-schema", &script).await;
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let r = done.result.clone().unwrap();
+
+    assert_eq!(r["fixed"]["status"], "done", "{r}");
+    assert_eq!(r["fixed"]["data"], serde_json::json!({ "n": 2 }));
+    // The first turn's prompt asked for the schema; the re-asks named what was wrong
+    let fixed = r["fixed"]["session"].as_str().unwrap();
+    let sent: String = eng.store().events(fixed, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
+    assert!(sent.contains("End your answer with one fenced"), "the instruction was not sent");
+    assert!(sent.contains("did not end with a fenced"), "the first re-ask");
+    assert!(sent.contains("$.n: expected integer, got string"), "the second re-ask");
+
+    assert_eq!(r["wrong"]["status"], "failed", "{r}");
+    assert_eq!(r["wrong"]["data"], serde_json::Value::Null);
+    let error = r["wrong"]["error"].as_str().unwrap();
+    assert!(error.contains("after 2 re-asks") && error.contains("$.n: expected integer, got number"), "{error}");
+
+    // Without a schema nothing changes: no data, no re-ask
+    assert_eq!(r["plain"]["status"], "done");
+    assert!(r["plain"].get("data").is_none(), "{r}");
+
+    // plyfold.reply takes a schema too
+    assert_eq!(r["replied"]["data"], serde_json::json!({ "n": 7 }), "{r}");
+
+    let row = |title: &str| done.agents.iter().find(|a| a.title == title).unwrap().clone();
+    assert_eq!((row("fixed").reasks, row("fixed").retries), (3, 0), "two for the agent call, one for the reply");
+    assert_eq!(row("wrong").reasks, 2);
+    assert_eq!(row("plain").reasks, 0);
+    let reasks: Vec<_> = done.audit.iter().filter(|a| a.kind == "reask").collect();
+    assert_eq!(reasks.len(), 5);
+    assert!(reasks.iter().any(|a| a.text.starts_with("2 of 2: ") && a.session.as_deref() == Some(row("wrong").session.as_str())), "{reasks:?}");
+    eng.close_session(&parent).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_turn_is_continued_as_many_times_as_the_call_allows() {
+    use plyfold_store::WorkflowStatus;
+    let script = format!(
+        r#"{SCRIPTED}
+        const [recovered, exhausted, none, typed] = await Promise.all([
+            plyfold.agent({{ title: "recovered", retries: 2, prompt: "Work\n" + turns([{{ fail: "overloaded" }}, {{ fail: "overloaded again" }}]) }}),
+            plyfold.agent({{ title: "exhausted", retries: 1, prompt: "Work\n" + turns([{{ fail: "down" }}, {{ fail: "still down" }}]) }}),
+            plyfold.agent({{ title: "none", prompt: "Work\n" + turns([{{ fail: "down" }}]) }}),
+            plyfold.agent({{ title: "typed", retries: 1, schema, prompt: "Count\n" + turns([{{ fail: "crashed" }}, {{ answer: "no block" }}, json({{ n: 4 }})]) }}),
+        ]);
+        return {{ recovered, exhausted, none, typed }};
+    "#
+    );
+    let (eng, done, parent) = finished_workflow("workflow-retries", &script).await;
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let r = done.result.clone().unwrap();
+
+    assert_eq!(r["recovered"]["status"], "done", "{r}");
+    let recovered = r["recovered"]["session"].as_str().unwrap();
+    // Continued in the same session and worktree
+    let sent: String = eng.store().events(recovered, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
+    assert!(sent.contains("Continue the task from where you left off") && sent.contains("overloaded again"), "the continue prompt");
+    assert!(r["recovered"]["text"].as_str().unwrap().starts_with("echo: Your previous turn ended with an error"), "{r}");
+
+    assert_eq!(r["exhausted"]["status"], "failed", "{r}");
+    assert!(r["exhausted"]["error"].as_str().unwrap().contains("still down"), "{r}");
+    assert_eq!(r["none"]["status"], "failed");
+    // A retry, then a re-ask, in one call
+    assert_eq!(r["typed"]["data"], serde_json::json!({ "n": 4 }), "{r}");
+
+    let row = |title: &str| done.agents.iter().find(|a| a.title == title).unwrap().clone();
+    assert_eq!(row("recovered").retries, 2);
+    assert_eq!(row("exhausted").retries, 1);
+    assert_eq!(row("none").retries, 0);
+    assert_eq!((row("typed").retries, row("typed").reasks), (1, 1));
+    let retries: Vec<_> = done.audit.iter().filter(|a| a.kind == "retry").collect();
+    assert_eq!(retries.len(), 4, "{retries:?}");
+    assert!(retries.iter().any(|a| a.text.starts_with("1 of 1: ") && a.text.contains("down")), "{retries:?}");
+    // Each continue went to the session the call started: no extra sessions
+    assert_eq!(done.agents.len(), 4);
+    eng.close_session(&parent).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_call_past_its_timeout_is_stopped() {
+    use plyfold_store::WorkflowStatus;
+    let script = r#"
+        const started = Date.now();
+        const slow = await plyfold.agent({ prompt: "please hang", timeout_minutes: 0.02, retries: 2 });
+        const quick = await plyfold.agent({ prompt: "hi", timeout_minutes: 1 });
+        return { slow, quick, took: Date.now() - started };
+    "#;
+    let (eng, done, parent) = finished_workflow("workflow-timeout", script).await;
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    let r = done.result.clone().unwrap();
+    assert_eq!(r["slow"]["status"], "stopped", "{r}");
+    assert!(r["slow"]["error"].as_str().unwrap().contains("timeout of 0.02 minutes"), "{r}");
+    assert_eq!(r["quick"]["status"], "done");
+    assert!(r["took"].as_u64().unwrap() < 30_000, "{r}");
+    // A stopped call is not retried
+    assert_eq!(done.agents[0].retries, 0);
+    eng.close_session(&parent).await.unwrap();
+}
