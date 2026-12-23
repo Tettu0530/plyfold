@@ -158,6 +158,9 @@ pub struct SessionRecord {
     /// The session whose agent started this one through Plyfold's delegate tool
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegate_of: Option<String>,
+    /// The session this one was rewound from: it carries on that conversation from an earlier message
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewound_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -296,13 +299,13 @@ fn new_id() -> String {
 /// The columns `row_to_session` reads, in its order
 macro_rules! session_columns {
     () => {
-        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of"
+        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of, rewound_from"
     };
 }
 const INSERT_SESSION_SQL: &str = concat!(
     "INSERT INTO sessions (",
     session_columns!(),
-    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
 );
 const SELECT_SESSION_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions WHERE id = ?1");
 const LIST_SESSIONS_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions ORDER BY updated_at DESC, id DESC");
@@ -333,6 +336,7 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         model: r.get(21)?,
         effort: r.get(22)?,
         delegate_of: r.get(23)?,
+        rewound_from: r.get(24)?,
     })
 }
 
@@ -431,6 +435,7 @@ impl Store {
             model: s.model,
             effort: s.effort,
             delegate_of: s.delegate_of,
+            rewound_from: None,
         };
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(INSERT_SESSION_SQL)?;
@@ -458,7 +463,8 @@ impl Store {
             rec.sort_rank,
             rec.model,
             rec.effort,
-            rec.delegate_of
+            rec.delegate_of,
+            rec.rewound_from
         ])?;
         Ok(rec)
     }
@@ -618,6 +624,24 @@ impl Store {
     /// Remember that the session `parent`'s agent started this one (see plyfold-core's delegate)
     pub fn set_delegate_of(&self, id: &str, parent: &str) -> Result<(), StoreError> {
         self.update_session(id, "UPDATE sessions SET delegate_of = ?1 WHERE id = ?2", params![parent, id])
+    }
+
+    /// Mark the session as rewound from `from`, with the context its first prompt carries (a summary of the
+    /// conversation up to the message it was rewound to)
+    pub fn set_rewind(&self, id: &str, from: &str, context: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET rewound_from = ?1, rewind_context = ?2 WHERE id = ?3", params![from, context, id])
+    }
+
+    /// The context a rewound session's first prompt still has to carry (None once it has been sent)
+    pub fn rewind_context(&self, id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT rewind_context FROM sessions WHERE id = ?1")?;
+        Ok(stmt.query_row([id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten())
+    }
+
+    /// The rewound session's first prompt went out with its context
+    pub fn clear_rewind_context(&self, id: &str) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET rewind_context = NULL WHERE id = ?1", params![id])
     }
 
     /// A title from the agent. Applied unless the user has renamed the session (sort order is unchanged). Returns true if applied
@@ -842,6 +866,23 @@ mod tests {
 
     fn new(store: &Store, title: &str) -> SessionRecord {
         store.create_session(NewSession { title: title.into(), profile: "p".into(), agent: "mock".into(), ..Default::default() }).unwrap()
+    }
+
+    #[test]
+    fn a_rewound_session_names_its_source_and_carries_its_context_once() {
+        let store = Store::open_in_memory().unwrap();
+        let src = new(&store, "source");
+        let rec = new(&store, "rewound");
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from, None);
+        assert_eq!(store.rewind_context(&rec.id).unwrap(), None);
+        store.set_rewind(&rec.id, &src.id, "summary").unwrap();
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from.as_deref(), Some(src.id.as_str()));
+        assert_eq!(store.rewind_context(&rec.id).unwrap().as_deref(), Some("summary"));
+        store.clear_rewind_context(&rec.id).unwrap();
+        assert_eq!(store.rewind_context(&rec.id).unwrap(), None);
+        // The link stays after the context has gone out
+        assert_eq!(store.get_session(&rec.id).unwrap().rewound_from.as_deref(), Some(src.id.as_str()));
+        assert!(store.set_rewind("missing", &src.id, "x").is_err());
     }
 
     #[test]
