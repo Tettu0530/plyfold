@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- The @ file list no longer comes back for a mention that is already finished: a quoted path with its closing quote typed, or a picked path with text typed straight after it (as Japanese often goes on without a space).
+
 ## [0.27.1] - 2026-12-22
 
 ### Added
