@@ -20,6 +20,7 @@ use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Function, Promise};
 use serde_json::Value;
 
 mod hook;
+pub mod schema;
 mod transform;
 pub use hook::{HookHost, HookLimits, MAX_HOOK, NETWORK, PERMISSIONS, network_host, permission_of, run_hook};
 pub use transform::{MAX_TRANSFORM, TransformLimits, transform};
@@ -28,8 +29,9 @@ pub use transform::{MAX_TRANSFORM, TransformLimits, transform};
 pub trait Host: Send + Sync + 'static {
     /// Start a session with `request` (the object passed to `plyfold.agent`) and resolve when its turn ends
     fn agent(&self, request: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
-    /// A follow-up to a session the workflow started, resolving when that turn ends
-    fn reply(&self, session: String, prompt: String) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
+    /// A follow-up to a session the workflow started, resolving when that turn ends. `options` is the third argument
+    /// of `plyfold.reply` (`{ schema? }`), an empty object when there is none
+    fn reply(&self, session: String, prompt: String, options: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
     /// Put a question to the person (the object passed to `plyfold.ask`) and resolve with their answer
     fn ask(&self, question: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
     /// `plyfold.state`: `{ op: "get", key? }` or `{ op: "set", key, value }` on the values the workflow shares
@@ -108,8 +110,8 @@ const plyfold = Object.freeze({
     if (answer && typeof answer.__error === "string") throw new Error(answer.__error);
     return answer;
   },
-  reply: async (session, prompt) => {
-    const answer = JSON.parse(await __plyfold_reply(String(session), String(prompt)));
+  reply: async (session, prompt, options) => {
+    const answer = JSON.parse(await __plyfold_reply(String(session), String(prompt), JSON.stringify(options ?? {})));
     if (answer && typeof answer.__error === "string") throw new Error(answer.__error);
     return answer;
   },
@@ -259,9 +261,13 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
                     "__plyfold_reply",
                     Function::new(
                         ctx.clone(),
-                        Async(move |session: String, prompt: String| {
+                        Async(move |session: String, prompt: String, options: String| {
                             let host = reply_host.clone();
-                            async move { Ok::<String, rquickjs::Error>(answer(Ok(Value::Null), |_| host.reply(session, prompt)).await) }
+                            async move {
+                                Ok::<String, rquickjs::Error>(
+                                    answer(serde_json::from_str(&options).map_err(|e| e.to_string()), |o| host.reply(session, prompt, o)).await,
+                                )
+                            }
                         }),
                     )?,
                 )?;
@@ -429,11 +435,11 @@ impl Host for Arc<DryHost> {
         self.agents.fetch_add(1, Ordering::SeqCst);
         self.inner.agent(request)
     }
-    fn reply(&self, session: String, prompt: String) -> HostAnswer {
+    fn reply(&self, session: String, prompt: String, options: Value) -> HostAnswer {
         if self.enough(true) {
             return Box::pin(std::future::pending());
         }
-        self.inner.reply(session, prompt)
+        self.inner.reply(session, prompt, options)
     }
     fn ask(&self, question: Value) -> HostAnswer {
         if self.enough(true) {
@@ -509,8 +515,8 @@ mod tests {
                 Ok(json!({ "session": format!("s{n}"), "status": "done", "text": format!("did {prompt}") }))
             })
         }
-        fn reply(&self, session: String, prompt: String) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
-            Box::pin(async move { Ok(json!({ "session": session, "status": "done", "text": prompt })) })
+        fn reply(&self, session: String, prompt: String, options: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
+            Box::pin(async move { Ok(json!({ "session": session, "status": "done", "text": prompt, "options": options })) })
         }
         fn ask(&self, question: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
             // Answers with the first choice, or says what it was asked
@@ -569,6 +575,18 @@ mod tests {
         assert_eq!(fake.started.load(Ordering::SeqCst), 3);
         assert_eq!(fake.most.load(Ordering::SeqCst), 3);
         assert_eq!(*fake.progress.lock().unwrap(), vec![Progress::Phase("Fan out".into()), Progress::Log("finished 3".into())]);
+    }
+
+    #[tokio::test]
+    async fn reply_passes_its_options() {
+        let (_, host) = host();
+        let script = r#"
+            const plain = await plyfold.reply("s1", "go on");
+            const typed = await plyfold.reply("s1", "count", { schema: { type: "integer" } });
+            return [plain.options, typed.options];
+        "#;
+        let outcome = run(script, json!({}), host, Limits::default(), StopHandle::default()).await;
+        assert_eq!(outcome, Outcome::Done(json!([{}, { "schema": { "type": "integer" } }])));
     }
 
     #[tokio::test]
