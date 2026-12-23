@@ -197,4 +197,6 @@ export const pane: Record<keyof typeof source, string> = {
   showRaw: "원문 보기",
   showRich: "서식 적용 보기",
   fileLabel: "파일: {name}",
+  rewoundFrom: "{title}에서 되감음",
+  rewoundFromHint: "원래 세션 열기",
 };

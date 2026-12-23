@@ -195,4 +195,6 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "重试保存",
   artifactReadOnly: "只读",
   artifactShared: "已在局域网共享",
+  rewoundFrom: "回退自 {title}",
+  rewoundFromHint: "打开原会话",
 };

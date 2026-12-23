@@ -23,4 +23,5 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "No se pudo iniciar una de las sesiones iniciadas en paralelo: {error}",
   rerunUnavailable: "Esta sesión no tiene worktree ni primera instrucción, así que no puede ejecutarse de nuevo.",
   rerunFailed: "No se pudo iniciar la ejecución de nuevo: {error}",
+  rewindFailed: "No se pudo rebobinar: {error}",
 };

@@ -196,4 +196,6 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "Réessayer l'enregistrement",
   artifactReadOnly: "Lecture seule",
   artifactShared: "Partagé sur votre réseau",
+  rewoundFrom: "Rembobinée depuis {title}",
+  rewoundFromHint: "Ouvrir la session d'origine",
 };

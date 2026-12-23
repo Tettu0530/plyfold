@@ -197,4 +197,6 @@ export const pane: Record<keyof typeof source, string> = {
   showRaw: "Показать исходный текст",
   showRich: "Показать с форматированием",
   fileLabel: "Файл: {name}",
+  rewoundFrom: "Откат из {title}",
+  rewoundFromHint: "Открыть исходный сеанс",
 };

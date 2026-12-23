@@ -23,4 +23,5 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "并排启动的会话中有一个无法启动：{error}",
   rerunUnavailable: "此会话没有 worktree 或首条指令，无法重新运行",
   rerunFailed: "无法重新开始运行：{error}",
+  rewindFailed: "无法回退：{error}",
 };

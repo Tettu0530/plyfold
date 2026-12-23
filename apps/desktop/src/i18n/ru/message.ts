@@ -17,4 +17,11 @@ export const message: Record<keyof typeof source, string> = {
   writing: "Пишет",
   planning: "Планирует",
   waitingSubagents: "Ожидание субагентов",
+  rewind: "Откатить сюда",
+  rewindHint: "Новый сеанс продолжит с момента перед этим сообщением. Исходный сеанс останется как есть.",
+  rewindConversation: "Только разговор",
+  rewindFiles: "Разговор и файлы",
+  rewindFilesHint: "Также вернёт файлы worktree к состоянию до этого сообщения",
+  rewindNeedsWorktree: "Откатить файлы можно только в сеансе с worktree",
+  rewindBusy: "Откат доступен после окончания хода",
 };

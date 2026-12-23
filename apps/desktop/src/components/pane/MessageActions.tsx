@@ -1,10 +1,24 @@
 // Message actions in the transcript (copy, edit and send, send again) and the generating indicator
 //
-// ACP has no way to rewind the agent's history. Edit and send-again go out as new turns (earlier exchanges stay)
-import { ArrowLeftToLine, Check, Clock, Copy, MessageCircleQuestionMark, Pencil, RotateCcw, SendHorizontal } from "lucide-react";
+// ACP has no way to rewind the agent's history. Edit and send-again go out as new turns (earlier exchanges stay); a
+// rewind starts a new session that continues from before the message
+import {
+  ArrowLeftToLine,
+  Check,
+  Clock,
+  Copy,
+  FileClock,
+  History,
+  MessageCircleQuestionMark,
+  MessagesSquare,
+  Pencil,
+  RotateCcw,
+  SendHorizontal,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { lastConversationItemIndex, type TranscriptItem, waitingOnSubagents } from "@/state/transcript";
 import { Keys } from "../Keys";
 import { isSendKey, sendKeys } from "@/lib/keys";
@@ -68,7 +82,7 @@ export function ActionRow({ align, children }: { align: "start" | "end"; childre
   return (
     <div
       className={cn(
-        "flex gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100",
+        "flex gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 has-data-[state=open]:opacity-100",
         align === "end" ? "justify-end" : "justify-start",
       )}
     >
@@ -77,11 +91,70 @@ export function ActionRow({ align, children }: { align: "start" | "end"; childre
   );
 }
 
-export function UserActions({ text, busy, onEdit, onResend }: { text: string; busy: boolean; onEdit: () => void; onResend: () => void }) {
+/** How a message can be rewound to: `files` is false when only the conversation can be (not a worktree session) */
+export interface RewindOptions {
+  files: boolean;
+  onRewind: (files: boolean) => void;
+}
+
+/** Rewind to this message, after choosing whether the files go back too */
+export function RewindButton({ busy, files, onRewind }: RewindOptions & { busy: boolean }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const choose = (withFiles: boolean) => {
+    setOpen(false);
+    onRewind(withFiles);
+  };
+  const choice = "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent disabled:pointer-events-none disabled:opacity-40";
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={t("message.rewind")}
+          title={busy ? t("message.rewindBusy") : t("message.rewind")}
+          disabled={busy}
+          className={ICON_BUTTON}
+        >
+          <History className="size-3.5" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" inset="compact" className="flex w-64 flex-col gap-1">
+        <p className="px-2 py-1 text-xs text-muted-foreground">{t("message.rewindHint")}</p>
+        <button type="button" onClick={() => choose(false)} className={choice}>
+          <MessagesSquare className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          {t("message.rewindConversation")}
+        </button>
+        {/* A disabled button shows no tooltip, so the reason sits on its wrapper */}
+        <span title={files ? t("message.rewindFilesHint") : t("message.rewindNeedsWorktree")} className="flex">
+          <button type="button" disabled={!files} onClick={() => choose(true)} className={choice}>
+            <FileClock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            {t("message.rewindFiles")}
+          </button>
+        </span>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function UserActions({
+  text,
+  busy,
+  onEdit,
+  onResend,
+  rewind,
+}: {
+  text: string;
+  busy: boolean;
+  onEdit: () => void;
+  onResend: () => void;
+  rewind?: RewindOptions;
+}) {
   const t = useT();
   return (
     <ActionRow align="end">
       <CopyButton text={text} />
+      {rewind && <RewindButton busy={busy} {...rewind} />}
       <button type="button" aria-label={t("message.editAndSend")} title={t("message.editAndSendHint")} disabled={busy} onClick={onEdit} className={ICON_BUTTON}>
         <Pencil className="size-3.5" aria-hidden />
       </button>

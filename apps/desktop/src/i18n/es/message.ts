@@ -17,4 +17,11 @@ export const message: Record<keyof typeof source, string> = {
   writing: "Escribiendo",
   planning: "Planificando",
   waitingSubagents: "Esperando a los subagentes",
+  rewind: "Rebobinar hasta aquí",
+  rewindHint: "Una nueva sesión continúa justo antes de este mensaje. La sesión original queda como está.",
+  rewindConversation: "Solo la conversación",
+  rewindFiles: "Conversación y archivos",
+  rewindFilesHint: "También devuelve los archivos del worktree a como estaban antes de este mensaje",
+  rewindNeedsWorktree: "Solo se pueden rebobinar los archivos en una sesión con worktree",
+  rewindBusy: "Rebobina cuando termine el turno",
 };

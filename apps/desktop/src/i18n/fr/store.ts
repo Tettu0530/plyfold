@@ -23,4 +23,5 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "Une des sessions lancées côte à côte n'a pas pu démarrer : {error}",
   rerunUnavailable: "Cette session n'a ni worktree ni instruction initiale, elle ne peut donc pas être relancée.",
   rerunFailed: "Impossible de relancer l'exécution : {error}",
+  rewindFailed: "Impossible de rembobiner : {error}",
 };

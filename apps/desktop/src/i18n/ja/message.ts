@@ -15,4 +15,11 @@ export const message = {
   writing: "生成中",
   planning: "計画中",
   waitingSubagents: "サブエージェントの完了を待っています",
+  rewind: "ここまで巻き戻す",
+  rewindHint: "このメッセージの直前から新しいセッションで続けます。元のセッションはそのまま残ります。",
+  rewindConversation: "会話だけ",
+  rewindFiles: "会話とファイル",
+  rewindFilesHint: "会話と worktree のファイルを、このメッセージの前の状態に戻します",
+  rewindNeedsWorktree: "ファイルを巻き戻せるのは worktree のセッションだけです",
+  rewindBusy: "ターンの終了後に巻き戻せます",
 } satisfies Record<string, string>;

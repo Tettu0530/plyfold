@@ -1,5 +1,5 @@
 import { isStopped } from "@/lib/types";
-import { X } from "lucide-react";
+import { History, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef } from "react";
 
 import { useT } from "@/i18n";
@@ -154,6 +154,26 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
   return <SessionPane index={index} id={id} />;
 }
 
+/** "Rewound from <title>": opens the session this one was rewound from. Nothing once that session is gone */
+function RewoundFrom({ id, from }: { id: string; from: string }) {
+  const t = useT();
+  const title = useStore((s) => s.records[from]?.title);
+  if (title === undefined) return null;
+  return (
+    <div className="flex px-[max(0.75rem,calc((100%_-_53rem)/2))] pt-2">
+      <button
+        type="button"
+        title={t("pane.rewoundFromHint")}
+        onClick={() => void useStore.getState().openInPane(from, undefined, `session:${id}`)}
+        className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <History className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{t("pane.rewoundFrom", { title })}</span>
+      </button>
+    </div>
+  );
+}
+
 function SessionPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   // A tab behind another keeps what it last showed and skips stream updates until it is selected again
@@ -239,6 +259,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
     >
       <div className="flex min-h-0 grow">
         <div data-drop-scope className="flex min-w-0 grow flex-col">
+          {r.rewound_from && <RewoundFrom id={id} from={r.rewound_from} />}
           <Transcript
             items={view.transcript.items}
             info={view.info}

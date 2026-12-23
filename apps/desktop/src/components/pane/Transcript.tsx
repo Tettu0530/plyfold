@@ -845,6 +845,11 @@ const Segment = memo(
       const record = sessionId ? s.sessions[sessionId]?.record : undefined;
       return !!record && !record.side_of && !record.review;
     });
+    // A main session can be rewound to a message; its files too only in a worktree of its own
+    const canRewindFiles = useStore((s) => {
+      const record = sessionId ? s.sessions[sessionId]?.record : undefined;
+      return !!record && !!record.worktree_path && !record.chat;
+    });
     const lazy = useContext(LazyContext);
     const ref = useRef<HTMLDivElement>(null);
     const key = blocks[0].itemIndex;
@@ -936,7 +941,25 @@ const Segment = memo(
                             />
                           </div>
                         )}
-                        {onResend && <UserActions text={b.text} busy={busy} onEdit={() => setEditing(b.itemIndex)} onResend={() => void resend(b.text)} />}
+                        {onResend && (
+                          <UserActions
+                            text={b.text}
+                            busy={busy}
+                            onEdit={() => setEditing(b.itemIndex)}
+                            onResend={() => void resend(b.text)}
+                            rewind={
+                              canAsk && sessionId && !b.recipient
+                                ? {
+                                    files: canRewindFiles,
+                                    onRewind: (files) =>
+                                      void resendable(b.attachments ?? [], loadPromptImage).then((attachments) =>
+                                        useStore.getState().rewindSession(sessionId, b.itemIndex, files, attachments),
+                                      ),
+                                  }
+                                : undefined
+                            }
+                          />
+                        )}
                       </>
                     )}
                   </div>

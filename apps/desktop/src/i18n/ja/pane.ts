@@ -193,4 +193,6 @@ export const pane = {
   artifactSaveRetry: "保存を再試行",
   artifactReadOnly: "読み取り専用",
   artifactShared: "ネットワーク共有中",
+  rewoundFrom: "{title} から巻き戻し",
+  rewoundFromHint: "元のセッションを開く",
 } satisfies Record<string, string>;

@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Rewind to a message: Rewind to here, in a message's actions, starts a new session that continues from just before that message. Its first prompt carries a summary of the conversation up to there, and the message waits in its input to be edited and sent. Conversation and files also resets the new session's worktree to how the folder was before that turn (worktree sessions only). The original session stays as it is, and the new one links back to it with Rewound from.
+
 ## [0.27.1] - 2026-12-22
 
 ### Added

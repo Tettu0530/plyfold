@@ -23,4 +23,5 @@ export const store: Record<keyof typeof source, string> = {
   compareStartFailed: "Не удалось запустить один из параллельных сеансов: {error}",
   rerunUnavailable: "Этот сеанс не имеет worktree или первого инструктации, поэтому его нельзя запустить снова.",
   rerunFailed: "Не удалось повторить запуск: {error}",
+  rewindFailed: "Не удалось откатить: {error}",
 };
