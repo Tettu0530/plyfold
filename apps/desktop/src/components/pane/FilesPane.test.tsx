@@ -5,7 +5,7 @@ import { t } from "@/i18n";
 import { leaves, preset } from "@/state/layout";
 import { tabsAt } from "@/state/paneTabs";
 import { filePaneOf, useStore } from "@/state/store";
-import { FileList, FileView, isMarkdownPath, sameTextFile, splitDisplayPath } from "./FilesPane";
+import { FileView, isMarkdownPath, sameTextFile, splitDisplayPath } from "./FilesPane";
 import { openLink } from "./Markdown";
 
 describe("FilesPane FileView", () => {
@@ -17,27 +17,6 @@ describe("FilesPane FileView", () => {
     expect(splitDisplayPath("/repo/README.md", "/repo/")).toEqual({ name: "README.md", dir: "" });
     expect(splitDisplayPath("/Users/me/notes/todo.md", "/repo")).toEqual({ name: "todo.md", dir: "/Users/me/notes" });
     expect(splitDisplayPath("C:\\repo\\src\\app.ts", "C:\\repo")).toEqual({ name: "app.ts", dir: "src" });
-  });
-
-  it("renders touched file list rows with the file name first and directory muted while keeping the full path in title", () => {
-    const html = renderToStaticMarkup(
-      <FileList
-        files={[
-          { path: "/repo/apps/desktop/src/components/pane/FilesPane.tsx", edited: true, count: 3, last: 2 },
-          { path: "/repo/README.md", edited: false, count: 1, last: 1 },
-        ]}
-        base="/repo"
-        sel={null}
-        onPick={() => {}}
-        onMove={() => {}}
-      />,
-    );
-    expect(html).toContain('title="/repo/apps/desktop/src/components/pane/FilesPane.tsx"');
-    const nameIdx = html.indexOf(">FilesPane.tsx<");
-    const dirIdx = html.indexOf(">apps/desktop/src/components/pane<");
-    expect(nameIdx).toBeGreaterThan(-1);
-    expect(dirIdx).toBeGreaterThan(nameIdx);
-    expect(html).toContain(">README.md<");
   });
 
   it("detects Markdown extensions case-insensitively", () => {

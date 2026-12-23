@@ -147,3 +147,18 @@ export function addDropTarget(t: DropTarget): () => void {
     if (hovered === t) hovered = null;
   };
 }
+
+/** A file dragged inside the window (from the file explorer) is over this point: light up the input under it. Pass
+ * null when the drag ends or leaves */
+export function hoverPathsAt(point: { x: number; y: number } | null) {
+  hover(point ? hit(point.x, point.y) : null);
+}
+
+/** Hand files dragged inside the window to the input under this point; false when there is none */
+export function dropPathsAt(point: { x: number; y: number }, paths: string[]): boolean {
+  const t = hit(point.x, point.y);
+  hover(null);
+  if (!t || paths.length === 0) return false;
+  t.onDrop(paths);
+  return true;
+}
