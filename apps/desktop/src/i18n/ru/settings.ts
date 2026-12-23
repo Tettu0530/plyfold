@@ -249,4 +249,9 @@ export const settings: Record<keyof typeof source, string> = {
   updateNextLaunch: "Обновить при следующем запуске",
   keychainNote: "Ключи API здесь не сохраняются. Они хранятся в хранилище учётных данных ОС (имя службы: plyfold).",
   editorAutoDetail: "Ищет Zed, Cursor и VS Code в этом порядке, а если их нет — открывает в файловом менеджере",
+  markdownMode: "Открывать Markdown как",
+  markdownModePreview: "Просмотр",
+  markdownModeEdit: "Правка",
+  markdownModeSource: "Исходник",
+  markdownModeDetail: "Как вид файлов сначала показывает файл Markdown. Файлы больше 600 КБ открываются как исходник",
 };

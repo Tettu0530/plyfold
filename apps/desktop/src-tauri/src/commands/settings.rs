@@ -73,6 +73,8 @@ pub(crate) struct AppSettings {
     pub(crate) suspend_after_minutes: u32,
     /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
     pub(crate) panel_mode: String,
+    /// How a Markdown file opens in the file view: "preview" / "edit" (rich editor) / "source" (plain text)
+    pub(crate) markdown_mode: String,
 }
 
 impl Default for AppSettings {
@@ -108,6 +110,7 @@ impl Default for AppSettings {
             resume_after_limit: true,
             suspend_after_minutes: 15,
             panel_mode: "hybrid".into(),
+            markdown_mode: "preview".into(),
         }
     }
 }

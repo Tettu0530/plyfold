@@ -50,6 +50,7 @@ import type {
   SettingsView,
   WtStatus,
   TextFile,
+  WriteOutcome,
   RepoEntry,
   RepoSettings,
   QueuedTask,
@@ -126,6 +127,9 @@ export const api = {
   setUiLang: (lang: string) => invoke<void>("set_ui_lang", { lang }),
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
+  fileHash: (path: string) => invoke<string | null>("file_hash", { path }),
+  writeTextFile: (sessionId: string, path: string, text: string, expectedHash: string) =>
+    invoke<WriteOutcome>("write_text_file", { sessionId, path, text, expectedHash }),
   folderIsGit: (path: string) => invoke<boolean>("folder_is_git", { path }),
   initGit: (path: string) => invoke<void>("init_git", { path }),
   listRepos: () => invoke<RepoEntry[]>("list_repos"),

@@ -1500,6 +1500,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       default_profile: "",
       default_mode: "",
       panel_mode: "hybrid",
+      markdown_mode: "preview",
     },
     ready: false,
 

@@ -52,6 +52,8 @@ pub(crate) struct TextFile {
     size: u64,
     /// Only the first MiB was read
     truncated: bool,
+    /// Hash of the bytes read (see `plyfold_worktree::edit`): a save is refused when the file no longer has it
+    hash: String,
 }
 
 #[tauri::command]
@@ -65,6 +67,7 @@ pub(crate) async fn read_text_file(path: String) -> CmdResult<TextFile> {
         let mut bytes = Vec::with_capacity(cap);
         std::fs::File::open(&p).map_err(err)?.take(LIMIT).read_to_end(&mut bytes).map_err(err)?;
         let truncated = size > LIMIT;
+        let hash = plyfold_worktree::edit::content_hash(&bytes);
         // A cut may split a multi-byte character at the end
         let text = if bytes.contains(&0) {
             None
@@ -80,10 +83,47 @@ pub(crate) async fn read_text_file(path: String) -> CmdResult<TextFile> {
                 Err(_) => None,
             }
         };
-        Ok(TextFile { text, size, truncated })
+        Ok(TextFile { text, size, truncated, hash })
     })
     .await
     .map_err(err)?
+}
+
+/// The hash of a file's contents now (None when it cannot be read): an open editor asks every second to notice outside
+/// changes
+#[tauri::command]
+pub(crate) async fn file_hash(path: String) -> Option<String> {
+    let p = std::path::PathBuf::from(expand_home(&path));
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::edit::file_hash(&p)).await.ok().flatten()
+}
+
+/// Save a text file edited in a session's file view. Only inside that session's working folder (its worktree, or its
+/// repository), and only when the file still has the hash it was read with
+#[tauri::command]
+pub(crate) async fn write_text_file(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+    text: String,
+    expected_hash: String,
+) -> CmdResult<plyfold_worktree::edit::WriteOutcome> {
+    let session = state.engine.store().get_session(&session_id).map_err(err)?;
+    let Some(root) = session.worktree_path.or(session.repo_path).map(PathBuf::from) else {
+        return Err(plyfold_i18n::tr!(
+            "このセッションには作業フォルダーがないため保存できません",
+            "This session has no working folder, so the file cannot be saved",
+            "此会话没有工作文件夹，无法保存",
+            "Esta sesión no tiene carpeta de trabajo, así que no se puede guardar",
+            "Esta sessão não tem pasta de trabalho, portanto não é possível salvar",
+            "Cette session n'a pas de dossier de travail, l'enregistrement est impossible",
+            "이 세션에는 작업 폴더가 없어 저장할 수 없습니다",
+            "У этого сеанса нет рабочей папки, поэтому сохранить нельзя"
+        ));
+    };
+    let p = PathBuf::from(expand_home(&path));
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::edit::write_if_unchanged(&root, &p, &text, &expected_hash).map_err(err))
+        .await
+        .map_err(err)?
 }
 
 /// The most bytes a file viewer may read at once (PDF, media, SVG): larger files are opened in their own app

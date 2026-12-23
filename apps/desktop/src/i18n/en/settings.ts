@@ -244,4 +244,9 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarSortManual: "Manual",
   sidebarSortRecentDetail: "Within each group, the session with the latest activity comes first. Pinned sessions can still be placed by hand",
   sidebarSortManualDetail: "Within each group, sessions stay where you drag them. New ones you have not placed show at the top",
+  markdownMode: "Open Markdown in",
+  markdownModePreview: "Preview",
+  markdownModeEdit: "Edit",
+  markdownModeSource: "Source",
+  markdownModeDetail: "How the file view first shows a Markdown file. Files over 600 KB open as source",
 };

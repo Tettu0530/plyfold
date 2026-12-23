@@ -21,7 +21,7 @@ import { Switch } from "@/components/ui/switch";
 import { useT, LANGS, type Lang, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isMac, isWindows } from "@/lib/platform";
-import type { AppInfo, AppSettings, EditorChoice, SettingsView as Paths } from "@/lib/types";
+import type { AppInfo, AppSettings, EditorChoice, MarkdownMode, SettingsView as Paths } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_QUOTA_SUMMARY_COUNT,
@@ -445,6 +445,18 @@ export function SettingsView() {
                         </span>
                       ),
                     }))}
+                  />
+                </Row>
+                <Row label={t("settings.markdownMode")} detail={t("settings.markdownModeDetail")}>
+                  <Segmented<MarkdownMode>
+                    label={t("settings.markdownMode")}
+                    value={settings.markdown_mode ?? "preview"}
+                    onChange={(v) => change({ markdown_mode: v })}
+                    options={[
+                      { value: "preview", label: <span className="px-2">{t("settings.markdownModePreview")}</span> },
+                      { value: "edit", label: <span className="px-2">{t("settings.markdownModeEdit")}</span> },
+                      { value: "source", label: <span className="px-2">{t("settings.markdownModeSource")}</span> },
+                    ]}
                   />
                 </Row>
                 <Row

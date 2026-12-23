@@ -470,7 +470,12 @@ export interface AppSettings {
   resume_after_limit?: boolean;
   /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */
   panel_mode?: PanelMode;
+  /** How a Markdown file opens in the file view */
+  markdown_mode?: MarkdownMode;
 }
+
+/** A Markdown file's view: rendered, the rich editor, or its text */
+export type MarkdownMode = "preview" | "edit" | "source";
 
 /** Settings → Info (src-tauri app_info) */
 export interface AppInfo {
@@ -761,7 +766,12 @@ export interface TextFile {
   size: number;
   /** Only the first MiB was read */
   truncated: boolean;
+  /** Hash of the bytes read: a save is refused when the file on disk no longer has it */
+  hash?: string;
 }
+
+/** What a save did (src-tauri write_text_file) */
+export type WriteOutcome = { kind: "written"; hash: string } | { kind: "changed"; hash: string | null };
 
 /** One run of a recorded comparison: its numbers as they were when it was taken */
 export interface ComparisonRun {

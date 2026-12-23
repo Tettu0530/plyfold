@@ -246,6 +246,8 @@ pub fn run() {
             commands::local_files::search_files,
             commands::local_files::read_image,
             commands::local_files::read_text_file,
+            commands::local_files::file_hash,
+            commands::local_files::write_text_file,
             commands::local_files::read_file_bytes,
             commands::local_files::open_file_default,
             commands::local_files::search_contents,

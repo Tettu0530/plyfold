@@ -248,4 +248,9 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarSortManual: "Manual",
   sidebarSortRecentDetail: "Em cada grupo, a sessão com atividade mais recente aparece primeiro. Sessões fixadas ainda podem ser organizadas manualmente.",
   sidebarSortManualDetail: "Em cada grupo, as sessões ficam onde você as arrastar. Novas sessões ainda não posicionadas aparecem no topo.",
+  markdownMode: "Abrir Markdown em",
+  markdownModePreview: "Pré-visualização",
+  markdownModeEdit: "Editar",
+  markdownModeSource: "Código-fonte",
+  markdownModeDetail: "Como a visualização de arquivos mostra primeiro um arquivo Markdown. Arquivos acima de 600 KB abrem como código-fonte",
 };

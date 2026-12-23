@@ -242,4 +242,9 @@ export const settings = {
   sidebarSortManual: "手動",
   sidebarSortRecentDetail: "各グループ内を、最近動きのあったセッションから順に並べます。固定したセッションは手動で並べられます",
   sidebarSortManualDetail: "各グループ内を、ドラッグで置いた順に並べます。まだ置いていない新しいセッションは先頭に出ます",
+  markdownMode: "Markdown を開くとき",
+  markdownModePreview: "プレビュー",
+  markdownModeEdit: "編集",
+  markdownModeSource: "ソース",
+  markdownModeDetail: "ファイル表示で Markdown を最初に開く表示です。600 KB を超えるファイルはソースで開きます",
 } satisfies Record<string, string>;

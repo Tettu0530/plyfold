@@ -243,4 +243,9 @@ export const settings: Record<keyof typeof source, string> = {
   updateNextLaunch: "다음 실행 때 업데이트",
   keychainNote: "API 키는 여기에 저장되지 않습니다. OS 자격 증명 저장소(서비스 이름: plyfold)에 보관됩니다.",
   editorAutoDetail: "Zed, Cursor, VS Code 순서로 찾고, 없으면 파일 관리자에서 엽니다",
+  markdownMode: "Markdown 열기 방식",
+  markdownModePreview: "미리 보기",
+  markdownModeEdit: "편집",
+  markdownModeSource: "소스",
+  markdownModeDetail: "파일 보기에서 Markdown 파일을 처음 열 때의 표시 방식입니다. 600KB를 넘는 파일은 소스로 엽니다",
 };

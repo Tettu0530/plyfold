@@ -11,7 +11,7 @@ import { excerptOf } from "@/lib/lineQuote";
 import { normalizeMath } from "@/lib/math";
 import { BYTE_KINDS, fileKindOf, findableKind } from "@/lib/fileKind";
 import { parsePatch } from "@/lib/patch";
-import type { GitFileState, TextFile } from "@/lib/types";
+import type { GitFileState, MarkdownMode, TextFile } from "@/lib/types";
 import { fileNameOf, parentDirOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { useVisible } from "@/lib/visibility";
@@ -28,6 +28,9 @@ import { FindBar, LineActions, RemarkTray, type PickedLines } from "./FileAsk";
 import { Unified } from "../PatchLines";
 import { Segmented } from "../Segmented";
 import { Markdown } from "./Markdown";
+import { DocBars, RichEditor } from "./MarkdownFile";
+import { SourceEditor } from "./SourceEditor";
+import { EDIT_MAX_BYTES, useEditableDoc } from "./useEditableDoc";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
 
@@ -352,10 +355,25 @@ export function FileView({
   // The remark just queued, so the list opens on it
   const [queued, setQueued] = useState<string | null>(null);
   const [find, setFind] = useState<FindRequest>({ open: false, seq: 0 });
+  // In a session's view a Markdown file can be edited: rendered, in the rich editor, or as its source text
+  const editable = markdown && !!sessionId && !!base && inTauri && initialFile === undefined;
+  const preferredMode = useStore((s): MarkdownMode => {
+    const m = s.settings.markdown_mode;
+    return m === "edit" || m === "source" ? m : "preview";
+  });
+  const [mode, setMode] = useState<MarkdownMode>(() => (line != null ? "source" : preferredMode));
+  const doc = useEditableDoc(path, sessionId ?? "", base ?? "", editable);
+  const tooLarge = (doc.file?.size ?? 0) > EDIT_MAX_BYTES;
+  const richOk = doc.file === null || (doc.editable && !tooLarge);
+  // Too large (or not text in full) for the rich editor: its source instead
+  const mdMode: MarkdownMode = mode === "edit" && !richOk ? "source" : mode;
+  // The preview shows the editor's text, saved or not
+  const heldFile = useMemo(() => doc.file && { ...doc.file, text: doc.file.text === null ? null : doc.text }, [doc.file, doc.text]);
   useEffect(() => {
     setCopied(false);
     setError(null);
     setRaw(line != null);
+    if (line != null) setMode("source");
   }, [path, line, navSeq]);
   const act = (p: Promise<unknown>) => void p.catch((e) => setError(String(e)));
   const { name, dir } = splitDisplayPath(path, base);
@@ -369,7 +387,7 @@ export function FileView({
       className="flex min-h-0 min-w-0 grow flex-col"
       onKeyDown={(e) => {
         // ⌘F with the file focused finds in the file rather than in the session's conversation
-        const findable = findableKind(kind) || (kind === "table" && raw);
+        const findable = (findableKind(kind) || (kind === "table" && raw)) && !(editable && mdMode !== "preview");
         if (changeShown || !findable || actionFor(e.nativeEvent, currentBindings()) !== "find") return;
         e.preventDefault();
         e.stopPropagation();
@@ -422,17 +440,37 @@ export function FileView({
             }}
           />
         )}
-        {hasSource && !changeShown && (
-          <Action
-            label={t(raw ? (kind === "table" ? "pane.showTable" : "pane.showRich") : "pane.showRaw")}
-            pressed={raw}
-            onClick={() => {
-              setRaw((v) => !v);
+        {editable && !changeShown ? (
+          <Segmented<MarkdownMode>
+            label={t("pane.mdMode")}
+            value={mdMode}
+            options={[
+              { value: "preview", label: t("pane.mdPreview") },
+              { value: "edit", label: t("pane.mdEdit"), disabled: !richOk, title: tooLarge ? t("pane.mdTooLarge") : undefined },
+              { value: "source", label: t("pane.mdSource") },
+            ]}
+            onChange={(v) => {
+              // The editor being left gives up its text first
+              doc.flush();
+              doc.saveNow();
+              setMode(v);
               setPicked(null);
             }}
-          >
-            {raw ? <Eye className="size-3.5" aria-hidden /> : <Code className="size-3.5" aria-hidden />}
-          </Action>
+          />
+        ) : (
+          hasSource &&
+          !changeShown && (
+            <Action
+              label={t(raw ? (kind === "table" ? "pane.showTable" : "pane.showRich") : "pane.showRaw")}
+              pressed={raw}
+              onClick={() => {
+                setRaw((v) => !v);
+                setPicked(null);
+              }}
+            >
+              {raw ? <Eye className="size-3.5" aria-hidden /> : <Code className="size-3.5" aria-hidden />}
+            </Action>
+          )
         )}
         {inTauri && (
           <Action label={t("pane.openFile")} onClick={() => act(api.openFileInEditor(path))}>
@@ -462,6 +500,49 @@ export function FileView({
         <BytesView key={`${path}:${navSeq}`} path={path} kind={kind} refreshKey={refreshKey} />
       ) : kind === "office" || kind === "binary" ? (
         <OpenElsewhere path={path} />
+      ) : editable ? (
+        <>
+          <DocBars doc={doc} />
+          {doc.error ? (
+            <p className="px-4 py-3 text-xs whitespace-pre-wrap text-error">{t("pane.fileUnreadable", { error: doc.error })}</p>
+          ) : mdMode === "edit" ? (
+            <RichEditor doc={doc} dir={parentDirOf(path) ?? null} />
+          ) : mdMode === "source" && doc.text !== null && doc.file?.text != null ? (
+            <>
+              {doc.file.truncated && <p className="px-4 pt-2 pb-1 text-xs text-muted-foreground">{t("pane.fileTruncated")}</p>}
+              <SourceEditor
+                text={doc.text}
+                seq={doc.seq}
+                readOnly={doc.readOnly}
+                label={t("pane.mdSource")}
+                rel={rel}
+                lang={lang}
+                line={line}
+                endLine={endLine}
+                picked={picked}
+                onPick={pick}
+                onEdit={doc.edit}
+                onBlur={doc.saveNow}
+              />
+            </>
+          ) : (
+            <TextView
+              key={path}
+              path={path}
+              rel={rel}
+              lang={lang}
+              isMarkdown
+              raw={false}
+              navSeq={navSeq}
+              refreshKey={refreshKey}
+              file={heldFile}
+              picked={picked}
+              onPick={pick}
+              find={find}
+              onCloseFind={closeFind}
+            />
+          )}
+        </>
       ) : kind === "table" && !raw ? (
         <TableView path={path} refreshKey={refreshKey} initialFile={initialFile} />
       ) : (
@@ -636,6 +717,7 @@ function TextView({
   navSeq,
   refreshKey,
   initialFile,
+  file: held,
   picked,
   onPick,
   find,
@@ -651,6 +733,8 @@ function TextView({
   navSeq: number;
   refreshKey: number;
   initialFile?: TextFile;
+  /** The file as its owner holds it (an editor's unsaved text): not read here. Null while the owner reads it */
+  file?: TextFile | null;
   picked: PickedLines | null;
   /** Set when lines can be picked (the file belongs to a session) */
   onPick?: (p: PickedLines | null) => void;
@@ -658,7 +742,8 @@ function TextView({
   onCloseFind: () => void;
 }) {
   const t = useT();
-  const [file, setFile] = useState<TextFile | null>(initialFile ?? null);
+  const [read, setFile] = useState<TextFile | null>(initialFile ?? null);
+  const file = held !== undefined ? held : read;
   const [error, setError] = useState<string | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
@@ -672,7 +757,7 @@ function TextView({
   const seen = useVisible();
 
   useEffect(() => {
-    if (initialFile !== undefined || !inTauri || !seen) return;
+    if (initialFile !== undefined || held !== undefined || !inTauri || !seen) return;
     let alive = true;
     api.readTextFile(path).then(
       (next) => {
@@ -685,7 +770,7 @@ function TextView({
     return () => {
       alive = false;
     };
-  }, [path, initialFile, refreshKey, navSeq, seen]);
+  }, [path, initialFile, held, refreshKey, navSeq, seen]);
 
   useEffect(() => {
     const stop = () => (dragging.current = false);
