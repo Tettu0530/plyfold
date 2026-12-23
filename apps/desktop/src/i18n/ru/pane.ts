@@ -239,4 +239,13 @@ export const pane: Record<keyof typeof source, string> = {
   showRaw: "Показать исходный текст",
   showRich: "Показать с форматированием",
   fileLabel: "Файл: {name}",
+  gitBaseLabel: "Слияние в",
+  gitBaseTitle: "Начальная ветка (цель слияния): {base}",
+  gitRenameBranch: "Переименовать ветку",
+  gitRenameBranchLabel: "Новое имя ветки",
+  gitRenameBranchRun: "Переименовать",
+  gitRenamedBranch: "Ветка переименована в {branch}",
+  gitRenameBranchPushed: "Ветку, которая уже отправлена, нельзя переименовать",
+  gitMergeOtherBranch:
+    "В исходной папке выбрана ветка {current}, поэтому слияние не выполнено. Чтобы влить изменения в {target}, переключитесь на {target} в исходной папке",
 };

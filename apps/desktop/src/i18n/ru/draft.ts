@@ -63,4 +63,12 @@ export const draft: Record<keyof typeof source, string> = {
   queue: "Добавить в очередь",
   queueHint:
     "Поставьте это в очереду, а не начнем сразу. Задания, помещенные в очереду, выполняются по порядку, при этом количество работающих сессий меньше заданного числа ({count} сессий находятся в ожидании).",
+  startBranch: "Начальная ветка",
+  startBranchSearch: "Поиск веток",
+  startBranchLocal: "Локальные",
+  startBranchRemote: "Удалённые",
+  startBranchDefault: "По умолчанию",
+  startBranchLoading: "Загрузка веток",
+  startBranchNone: "Нет подходящих веток",
+  startBranchTitle: "Начальная ветка: {branch}",
 };

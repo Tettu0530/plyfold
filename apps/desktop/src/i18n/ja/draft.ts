@@ -59,4 +59,12 @@ export const draft = {
   compareWorktree: "比較時はセッションごとに worktree を作成します",
   queue: "キューに追加",
   queueHint: "すぐには開始せず、キューに追加します。実行中のセッション数が上限を下回ると順に開始します（待機中 {count} 件）。",
+  startBranch: "開始ブランチ",
+  startBranchSearch: "ブランチを検索",
+  startBranchLocal: "ローカル",
+  startBranchRemote: "リモート",
+  startBranchDefault: "既定",
+  startBranchLoading: "ブランチを読み込み中",
+  startBranchNone: "一致するブランチがありません",
+  startBranchTitle: "開始ブランチ: {branch}",
 } satisfies Record<string, string>;

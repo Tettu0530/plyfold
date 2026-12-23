@@ -239,4 +239,12 @@ export const pane: Record<keyof typeof source, string> = {
   showRaw: "원문 보기",
   showRich: "서식 적용 보기",
   fileLabel: "파일: {name}",
+  gitBaseLabel: "병합 대상",
+  gitBaseTitle: "시작 브랜치(병합 대상): {base}",
+  gitRenameBranch: "브랜치 이름 변경",
+  gitRenameBranchLabel: "새 브랜치 이름",
+  gitRenameBranchRun: "변경",
+  gitRenamedBranch: "브랜치 이름을 {branch}(으)로 바꿨습니다",
+  gitRenameBranchPushed: "push한 브랜치는 이름을 바꿀 수 없습니다",
+  gitMergeOtherBranch: "원래 폴더에서 {current}이(가) 체크아웃되어 있어 병합하지 않았습니다. {target}에 병합하려면 원래 폴더에서 {target}을(를) 체크아웃하세요",
 };

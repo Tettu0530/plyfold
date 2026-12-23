@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowDownUp,
+  ArrowRight,
   ArrowUp,
   Bot,
   CircleAlert,
@@ -16,6 +17,7 @@ import {
   GitMerge,
   GitPullRequest,
   PenLine,
+  Pencil,
   RefreshCw,
   Trash2,
   Undo2,
@@ -25,6 +27,7 @@ import {
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { type MessageKey, useT } from "@/i18n";
 import { api } from "@/lib/api";
@@ -138,8 +141,9 @@ type Action =
   | "fixChecks"
   | "resolve"
   | "abort"
+  | "rename"
   | "cleanUp";
-type Confirmation = "discard" | "cleanUp";
+type Confirmation = "discard" | "cleanUp" | "rename";
 type ActionItem = { id: Action; label: string; Icon: LucideIcon; disabled?: boolean; hint?: string };
 
 /** The one line said when no next step applies */
@@ -180,6 +184,7 @@ function CheckoutOverview({
   const [prResult, setPrResult] = useState<{ branch: string; pr: PullRequest | null; failed?: boolean } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [message, setMessage] = useState(r.title);
+  const [newName, setNewName] = useState("");
   // The uncommitted files, each ticked for the commit until unticked
   const [changed, setChanged] = useState<FileStat[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -311,6 +316,10 @@ function CheckoutOverview({
   // Creating a PR pushes the branch first, so one whose remote branch was deleted is pushed again
   const canCreatePr = cleanCandidate && hasRemote && prKnown && !pr && info.behind === 0;
   const canMerge = cleanCandidate && !!target && pr?.state !== "MERGED";
+  // A session that started from a branch merges into it only while the original folder has it checked out
+  const mergeElsewhere = !!r.base_branch && !!worktree && !!target && worktree.checked_out !== target;
+  // Renamed only while the branch is on this machine alone: not pushed, so no pull request either
+  const canRename = managed && onSessionBranch && !conflict && !!branch && !info.upstream && !info.upstream_gone && !pr;
   const canDiscard = managed && onSessionBranch && !conflict && !!worktree && (worktree.dirty || worktree.commits > 0);
   const step = nextGitStep({
     info,
@@ -351,7 +360,28 @@ function CheckoutOverview({
     pull,
     sync,
     ...(managed ? [createPr] : []),
-    ...(target ? [{ id: "merge", label: t("diff.mergeInto", { target }), Icon: GitMerge, disabled: !canMerge || busy } as const] : []),
+    ...(target
+      ? [
+          {
+            id: "merge",
+            label: t("diff.mergeInto", { target }),
+            Icon: GitMerge,
+            disabled: !canMerge || busy,
+            hint: mergeElsewhere ? t("pane.gitMergeOtherBranch", { current: worktree?.checked_out ?? "HEAD", target }) : undefined,
+          } as const,
+        ]
+      : []),
+    ...(managed
+      ? [
+          {
+            id: "rename",
+            label: t("pane.gitRenameBranch"),
+            Icon: Pencil,
+            disabled: !canRename || busy || inTurn,
+            hint: managed && (info.upstream || info.upstream_gone || pr) ? t("pane.gitRenameBranchPushed") : undefined,
+          } as const,
+        ]
+      : []),
     ...(pr ? [{ id: "openPr", label: t("pane.gitOpenPr"), Icon: ExternalLink } as const] : []),
     { id: "editor", label: t("diff.openInEditor"), Icon: ExternalLink },
     ...(branchUrl ? [{ id: "openBranch", label: t("pane.gitOpenWeb"), Icon: ExternalLink } as const] : []),
@@ -371,6 +401,11 @@ function CheckoutOverview({
 
   async function execute(action: Action) {
     if (operation.current) return;
+    // Merging into the start branch is refused while the original folder has another branch checked out: say so here
+    if (action === "merge" && mergeElsewhere) {
+      setNote({ error: true, text: t("pane.gitMergeOtherBranch", { current: worktree?.checked_out ?? "HEAD", target: target ?? "" }) });
+      return;
+    }
     operation.current = true;
     onActionRunning(true);
     setRunning(action);
@@ -417,6 +452,11 @@ function CheckoutOverview({
           await api.discardSessionChanges(r.id);
           text = t("diff.discarded");
           break;
+        case "rename": {
+          const renamed = await api.renameBranch(r.id, newName.trim());
+          text = t("pane.gitRenamedBranch", { branch: renamed });
+          break;
+        }
         case "abort":
           await api.gitAbort(r.id);
           setSyncOutput(null);
@@ -460,7 +500,8 @@ function CheckoutOverview({
   }
 
   function choose(action: Action) {
-    if (action === "discard" || action === "cleanUp") setConfirm(action);
+    if (action === "rename") setNewName(branch ?? "");
+    if (action === "discard" || action === "cleanUp" || action === "rename") setConfirm(action);
     else void execute(action);
   }
 
@@ -471,11 +512,12 @@ function CheckoutOverview({
     <div className="min-h-0 grow overflow-auto">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 py-4">
         <header className="flex min-w-0 flex-col gap-1">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <GitBranch className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <h2 className="min-w-0 truncate font-mono text-sm" title={branch ?? undefined}>
               {branch ?? t("pane.gitDetached")}
             </h2>
+            {info.base && <BaseStatus info={info} base={info.base} />}
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <FolderGit className="size-4 shrink-0" aria-hidden />
@@ -621,7 +663,44 @@ function CheckoutOverview({
             </form>
 
             <div className="flex flex-col gap-2 border-t pt-4">
-              {confirm ? (
+              {confirm === "rename" ? (
+                <form
+                  className="flex flex-col gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (newName.trim() && newName.trim() !== branch) void execute("rename");
+                  }}
+                >
+                  <label className="text-xs text-muted-foreground" htmlFor={`git-rename-${r.id}`}>
+                    {t("pane.gitRenameBranchLabel")}
+                  </label>
+                  <Input
+                    id={`git-rename-${r.id}`}
+                    autoFocus
+                    value={newName}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    className="h-8 font-mono text-xs md:text-xs"
+                    onChange={(e) => setNewName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setConfirm(null);
+                      }
+                    }}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={BUTTON} onClick={() => setConfirm(null)} disabled={!!running}>
+                      {t("common.cancel")}
+                    </button>
+                    <button type="submit" className={BUTTON} disabled={!!running || busy || !canRename || !newName.trim() || newName.trim() === branch}>
+                      {running === "rename" ? <Spinner className="size-3.5" aria-hidden /> : <Pencil className="size-3.5" aria-hidden />}
+                      {t("pane.gitRenameBranchRun")}
+                    </button>
+                  </div>
+                </form>
+              ) : confirm ? (
                 <div className="flex flex-col gap-2">
                   <p className="text-xs text-muted-foreground">{t(confirm === "cleanUp" ? "pane.gitCleanUpConfirm" : "diff.discardWithCommits")}</p>
                   {confirm === "cleanUp" && unmerged && <p className="text-xs text-muted-foreground">{t("sidebar.unmergedKept", { ...unmerged })}</p>}
@@ -724,6 +803,28 @@ function CheckoutOverview({
         </dl>
       </div>
     </div>
+  );
+}
+
+/** "→ base ↑ahead ↓behind": the branch it will be merged into, and how far apart the two are */
+function BaseStatus({ info, base }: { info: GitInfo; base: string }) {
+  const t = useT();
+  return (
+    <span className="flex min-w-0 shrink items-center gap-2 text-xs text-muted-foreground">
+      <ArrowRight className="size-3.5 shrink-0" aria-hidden />
+      <span className="sr-only">{t("pane.gitBaseLabel")}</span>
+      <span className="min-w-0 truncate font-mono" title={t("pane.gitBaseTitle", { base })}>
+        {base}
+      </span>
+      <span className="flex shrink-0 items-center gap-1 font-mono tabular" aria-label={t("pane.gitAheadBase", { count: info.ahead_base, base })}>
+        <ArrowUp className="size-3" aria-hidden />
+        {info.ahead_base}
+      </span>
+      <span className="flex shrink-0 items-center gap-1 font-mono tabular" aria-label={t("pane.gitBehindBase", { count: info.behind_base, base })}>
+        <ArrowDown className="size-3" aria-hidden />
+        {info.behind_base}
+      </span>
+    </span>
   );
 }
 

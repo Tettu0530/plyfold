@@ -62,4 +62,12 @@ export const draft: Record<keyof typeof source, string> = {
   queue: "Adicionar à fila",
   queueHint:
     "Coloca na fila em vez de iniciar agora. Prompts na fila iniciam em ordem enquanto houver menos sessões trabalhando do que o limite definido ({count} aguardando).",
+  startBranch: "Branch inicial",
+  startBranchSearch: "Buscar branches",
+  startBranchLocal: "Locais",
+  startBranchRemote: "Remotas",
+  startBranchDefault: "Padrão",
+  startBranchLoading: "Carregando branches",
+  startBranchNone: "Nenhuma branch corresponde",
+  startBranchTitle: "Branch inicial: {branch}",
 };

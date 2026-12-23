@@ -63,4 +63,12 @@ export const draft: Record<keyof typeof source, string> = {
   queue: "Ajouter à la file d'attente",
   queueHint:
     "Mettre en file d'attente plutôt que de démarrer maintenant. Les prompts en file démarrent dans l'ordre tant que moins de sessions que le nombre défini sont actives ({count} en attente).",
+  startBranch: "Branche de départ",
+  startBranchSearch: "Rechercher une branche",
+  startBranchLocal: "Locales",
+  startBranchRemote: "Distantes",
+  startBranchDefault: "Par défaut",
+  startBranchLoading: "Chargement des branches",
+  startBranchNone: "Aucune branche ne correspond",
+  startBranchTitle: "Branche de départ : {branch}",
 };

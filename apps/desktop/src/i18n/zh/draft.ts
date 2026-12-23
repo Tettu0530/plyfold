@@ -61,4 +61,12 @@ export const draft: Record<keyof typeof source, string> = {
   compareWorktree: "比较时每个会话都有自己的 worktree",
   queue: "加入队列",
   queueHint: "不立即开始，而是加入队列。工作中的会话少于设定数量时会依次开始（当前 {count} 个在等待）",
+  startBranch: "起始分支",
+  startBranchSearch: "搜索分支",
+  startBranchLocal: "本地",
+  startBranchRemote: "远程",
+  startBranchDefault: "默认",
+  startBranchLoading: "正在读取分支",
+  startBranchNone: "没有匹配的分支",
+  startBranchTitle: "起始分支：{branch}",
 };

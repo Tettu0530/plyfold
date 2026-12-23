@@ -239,4 +239,13 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "Réessayer l'enregistrement",
   artifactReadOnly: "Lecture seule",
   artifactShared: "Partagé sur votre réseau",
+  gitBaseLabel: "Fusionne dans",
+  gitBaseTitle: "Branche de départ (cible de la fusion) : {base}",
+  gitRenameBranch: "Renommer la branche",
+  gitRenameBranchLabel: "Nouveau nom de branche",
+  gitRenameBranchRun: "Renommer",
+  gitRenamedBranch: "Branche renommée en {branch}",
+  gitRenameBranchPushed: "Une branche déjà poussée ne peut pas être renommée",
+  gitMergeOtherBranch:
+    "Le dossier d'origine est sur {current}, rien n'a donc été fusionné. Pour fusionner dans {target}, basculez sur {target} dans le dossier d'origine",
 };

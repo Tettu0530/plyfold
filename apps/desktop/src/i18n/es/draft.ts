@@ -63,4 +63,12 @@ export const draft: Record<keyof typeof source, string> = {
   queue: "Añadir a la cola",
   queueHint:
     "Pone en cola en lugar de iniciar ahora. Los prompts en cola se inician en orden mientras haya menos sesiones trabajando que el límite configurado ({count} en espera).",
+  startBranch: "Rama de inicio",
+  startBranchSearch: "Buscar ramas",
+  startBranchLocal: "Locales",
+  startBranchRemote: "Remotas",
+  startBranchDefault: "Predeterminada",
+  startBranchLoading: "Cargando ramas",
+  startBranchNone: "Ninguna rama coincide",
+  startBranchTitle: "Rama de inicio: {branch}",
 };

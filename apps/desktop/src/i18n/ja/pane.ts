@@ -235,4 +235,13 @@ export const pane = {
   artifactSaveRetry: "保存を再試行",
   artifactReadOnly: "読み取り専用",
   artifactShared: "ネットワーク共有中",
+  gitBaseLabel: "マージ先",
+  gitBaseTitle: "開始ブランチ（マージ先）: {base}",
+  gitRenameBranch: "ブランチ名を変更",
+  gitRenameBranchLabel: "新しいブランチ名",
+  gitRenameBranchRun: "変更",
+  gitRenamedBranch: "ブランチ名を {branch} に変更しました",
+  gitRenameBranchPushed: "push 済みのブランチは名前を変更できません",
+  gitMergeOtherBranch:
+    "元のフォルダでは {current} がチェックアウトされているので、マージしません。{target} にマージするには、元のフォルダで {target} をチェックアウトしてください",
 } satisfies Record<string, string>;

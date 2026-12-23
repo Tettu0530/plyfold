@@ -19,6 +19,8 @@ import { SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { RepoPicker } from "./RepoPicker";
 import { SourcePicker } from "./SourcePicker";
+import { StartBranchPicker } from "./StartBranchPicker";
+import { chosenBase, useStartBranches } from "@/lib/startBranch";
 import { withChoices } from "@/state/infoCache";
 import type { Category, ProfileSummary, ProfileUsage } from "@/lib/types";
 import { api } from "@/lib/api";
@@ -187,6 +189,10 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const [repoOpen, setRepoOpen] = useState(false);
   const [continueOpen, setContinueOpen] = useState(false);
   const isGit = useIsGitFolder(draft?.repo);
+  // A new worktree starts from a branch: the remote's default one unless another is picked
+  const inWorktree = startKind === "parallel" || (startKind === "coding" && !!draft?.worktree);
+  const startBranches = useStartBranches(draft?.repo, isGit && inWorktree);
+  const base = inWorktree ? chosenBase(startBranches, draft?.base) : null;
   // A folder that is not a git repository has no worktree to work in, and nothing to compare runs in
   useEffect(() => {
     if (isGit || !draft) return;
@@ -420,13 +426,17 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     <button
                       type="button"
                       aria-label={t("draft.repo")}
-                      title={draft.repo}
+                      title={base ? `${draft.repo}\n${t("draft.startBranchTitle", { branch: base })}` : draft.repo}
                       className="relative flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-accent data-[state=open]:bg-accent"
                     >
                       <FolderOpen className="size-3 text-muted-foreground" aria-hidden />
                       <span className="font-mono">{repoName(draft.repo)}</span>
                       <GitBranch className="size-3 text-muted-foreground" aria-hidden />
-                      <span className="text-muted-foreground">{draft.worktree || activePicks ? t("draft.worktree") : t("draft.inPlace")}</span>
+                      {base ? (
+                        <span className="max-w-48 truncate font-mono text-muted-foreground">{base}</span>
+                      ) : (
+                        <span className="text-muted-foreground">{draft.worktree || activePicks ? t("draft.worktree") : t("draft.inPlace")}</span>
+                      )}
                     </button>
                   </PopoverTrigger>
                 )}
@@ -579,7 +589,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
         </PopoverAnchor>
         <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className={cn("z-[58] w-[min(32rem,var(--radix-popper-anchor-width))]")}>
           <div className="flex flex-col gap-1">
-            <RepoPicker value={draft.repo} onPick={(repo) => updateDraft(id, { repo })} />
+            <RepoPicker value={draft.repo} onPick={(repo) => updateDraft(id, { repo, base: null })} />
             {!isGit && (
               <div className="flex flex-col gap-2 border-t border-border px-2 py-1">
                 <p className="text-xs text-muted-foreground">{t("draft.notGit")}</p>
@@ -623,6 +633,9 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                   })}
                 </div>
               </div>
+            )}
+            {isGit && inWorktree && (
+              <StartBranchPicker id={id} branches={startBranches} value={draft.base} onPick={(branch) => updateDraft(id, { base: branch })} />
             )}
           </div>
         </PopoverContent>

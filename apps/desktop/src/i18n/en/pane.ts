@@ -237,4 +237,13 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "Retry save",
   artifactReadOnly: "Read only",
   artifactShared: "Shared on your network",
+  gitBaseLabel: "Merges into",
+  gitBaseTitle: "Start branch (merge target): {base}",
+  gitRenameBranch: "Rename branch",
+  gitRenameBranchLabel: "New branch name",
+  gitRenameBranchRun: "Rename",
+  gitRenamedBranch: "Renamed the branch to {branch}",
+  gitRenameBranchPushed: "A branch that has been pushed cannot be renamed",
+  gitMergeOtherBranch:
+    "The original folder has {current} checked out, so nothing was merged. To merge into {target}, check out {target} in the original folder",
 };

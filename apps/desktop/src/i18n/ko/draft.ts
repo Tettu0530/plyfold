@@ -61,4 +61,12 @@ export const draft: Record<keyof typeof source, string> = {
   compareWorktree: "각 세션마다 고유한 worktree를 부여합니다",
   queue: "대기열에 추가",
   queueHint: "지금 시작하는 대신 대기시켜 두세요. 대기 상태인 프롬프트들은 설정된 수보다 적은 세션들이 작동 중일 때 순서대로 시작됩니다. ({count}개가 대기 중)",
+  startBranch: "시작 브랜치",
+  startBranchSearch: "브랜치 검색",
+  startBranchLocal: "로컬",
+  startBranchRemote: "원격",
+  startBranchDefault: "기본",
+  startBranchLoading: "브랜치를 불러오는 중",
+  startBranchNone: "일치하는 브랜치가 없습니다",
+  startBranchTitle: "시작 브랜치: {branch}",
 };

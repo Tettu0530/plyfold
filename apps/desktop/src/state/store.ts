@@ -220,6 +220,8 @@ export interface Draft {
   profile: string | null;
   repo: string;
   worktree: boolean;
+  /** The branch a worktree starts from; null or absent: the remote's default branch (see StartBranches.default) */
+  base?: string | null;
   /** An everyday conversation instead of work in a repository */
   chat: boolean;
   /** Approval mode chosen before starting a conversation (defaults to ask) */
@@ -1816,7 +1818,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         // The session and its rerun share a run group, which is what a comparison pane lists
         const group = src.record.run_group ?? crypto.randomUUID();
         const srcRecord = src.record.run_group ? src.record : await api.setRunGroup(id, group);
-        const started = await api.startSession({ profile, repo, title: src.record.title, worktree: true });
+        const started = await api.startSession({
+          profile,
+          repo,
+          title: src.record.title,
+          worktree: true,
+          branch: { base: src.record.base_branch, hint: first.text },
+        });
         const rec = await api.setRunGroup(started.id, group);
         const modelError = await applyStartingChoices(rec, model ? { model } : {});
         set((s) => {
@@ -1878,7 +1886,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         };
         const runs = await Promise.allSettled(
           picks.map(async (profile) => {
-            const started = await api.startSession({ profile, repo: d.repo, title, worktree: true });
+            const started = await api.startSession({ profile, repo: d.repo, title, worktree: true, branch: { base: d.base, hint: prompt } });
             const rec = await api.setRunGroup(started.id, group);
             place(rec);
             // The profile's own model, effort and mode go in before the prompt does
@@ -2551,7 +2559,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const title = body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
         const rec = d.chat
           ? await api.startChat(d.profile, title, showSession)
-          : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
+          : await api.startSession(
+              { profile: d.profile, repo: d.repo, title, worktree: d.worktree, branch: d.worktree ? { base: d.base, hint: body } : undefined },
+              showSession,
+            );
         if (!createdId) showSession(rec);
         // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
         const choiceError = await applyStartingChoices(
@@ -2988,7 +2999,13 @@ async function runTask(queued: QueuedTask) {
   await api.saveTasks(tasks).catch(() => {});
   starting += 1;
   try {
-    const rec = await api.startSession({ profile: task.profile, repo: task.repo, title: task.title || t("store.newSessionTitle"), worktree: task.worktree });
+    const rec = await api.startSession({
+      profile: task.profile,
+      repo: task.repo,
+      title: task.title || t("store.newSessionTitle"),
+      worktree: task.worktree,
+      branch: { hint: task.prompt },
+    });
     useStore.setState((s) => ({
       sessions: { ...s.sessions, [rec.id]: s.sessions[rec.id] ? { ...s.sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true } },
     }));

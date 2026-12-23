@@ -61,4 +61,12 @@ export const draft: Record<keyof typeof source, string> = {
   compareWorktree: "Comparing gives each session a worktree of its own",
   queue: "Add to the queue",
   queueHint: "Queue it instead of starting now. Queued prompts start in order while fewer sessions than the set number are working ({count} waiting)",
+  startBranch: "Start branch",
+  startBranchSearch: "Search branches",
+  startBranchLocal: "Local",
+  startBranchRemote: "Remote",
+  startBranchDefault: "Default",
+  startBranchLoading: "Loading branches",
+  startBranchNone: "No branches match",
+  startBranchTitle: "Start branch: {branch}",
 };

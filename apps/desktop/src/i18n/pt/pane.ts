@@ -237,4 +237,12 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "Tentar salvar novamente",
   artifactReadOnly: "Somente leitura",
   artifactShared: "Compartilhado na sua rede",
+  gitBaseLabel: "Mescla em",
+  gitBaseTitle: "Branch inicial (destino da mesclagem): {base}",
+  gitRenameBranch: "Renomear branch",
+  gitRenameBranchLabel: "Novo nome da branch",
+  gitRenameBranchRun: "Renomear",
+  gitRenamedBranch: "A branch foi renomeada para {branch}",
+  gitRenameBranchPushed: "Não é possível renomear uma branch que já foi enviada por push",
+  gitMergeOtherBranch: "A pasta original está em {current}, então nada foi mesclado. Para mesclar em {target}, faça checkout de {target} na pasta original",
 };

@@ -237,4 +237,13 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "Reintentar guardado",
   artifactReadOnly: "Solo lectura",
   artifactShared: "Compartido en tu red",
+  gitBaseLabel: "Se fusiona en",
+  gitBaseTitle: "Rama de inicio (destino de la fusión): {base}",
+  gitRenameBranch: "Cambiar nombre de la rama",
+  gitRenameBranchLabel: "Nuevo nombre de la rama",
+  gitRenameBranchRun: "Cambiar nombre",
+  gitRenamedBranch: "Se cambió el nombre de la rama a {branch}",
+  gitRenameBranchPushed: "No se puede cambiar el nombre de una rama que ya se envió con push",
+  gitMergeOtherBranch:
+    "La carpeta original tiene {current} activa, así que no se fusionó nada. Para fusionar en {target}, cambia a {target} en la carpeta original",
 };

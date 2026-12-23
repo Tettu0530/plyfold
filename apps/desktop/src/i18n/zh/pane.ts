@@ -237,4 +237,12 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "重试保存",
   artifactReadOnly: "只读",
   artifactShared: "已在局域网共享",
+  gitBaseLabel: "合并到",
+  gitBaseTitle: "起始分支（合并目标）：{base}",
+  gitRenameBranch: "重命名分支",
+  gitRenameBranchLabel: "新分支名",
+  gitRenameBranchRun: "重命名",
+  gitRenamedBranch: "已将分支重命名为 {branch}",
+  gitRenameBranchPushed: "已推送的分支不能重命名",
+  gitMergeOtherBranch: "原文件夹当前检出的是 {current}，因此未合并。要合并到 {target}，请先在原文件夹中检出 {target}",
 };

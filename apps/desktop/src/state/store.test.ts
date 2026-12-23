@@ -940,7 +940,14 @@ describe("rerunSession", () => {
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
     try {
       await useStore.getState().rerunSession("src", "codex");
-      expect(start).toHaveBeenCalledWith({ profile: "codex", repo: "/repo", title: "Add a flag", worktree: true });
+      // From the branch the original started from, with a branch named after the instruction
+      expect(start).toHaveBeenCalledWith({
+        profile: "codex",
+        repo: "/repo",
+        title: "Add a flag",
+        worktree: true,
+        branch: { base: undefined, hint: "add a flag" },
+      });
       expect(prompt).toHaveBeenCalledWith("again", "add a flag", []);
       // Both are in the same group, which is what the comparison pane lists
       expect(groups.map(([id]) => id)).toEqual(["src", "again"]);
