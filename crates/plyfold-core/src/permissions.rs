@@ -691,7 +691,7 @@ mod policy_tests {
         std::fs::create_dir_all(&folder).unwrap();
         let prompts = state_prompts(&state, "s1");
         let sent = deliverable(&Place::State(prompts.clone()), &"x".repeat(MAX_INLINE_PROMPT + 1)).unwrap();
-        let file = std::fs::canonicalize(prompts.join("1.md")).unwrap();
+        let file = crate::prompt_file::plain_canonical(&prompts.join("1.md")).unwrap();
         assert!(sent.contains(&file.display().to_string()), "{sent}");
         assert!(!folder.join(".plyfold").exists(), "nothing is written into the person's folder");
 
