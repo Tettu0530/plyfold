@@ -154,6 +154,8 @@ export const settings: Record<keyof typeof source, string> = {
   infoAgentsDetail: "每个智能体都作为 ACP 服务器，通过下面的命令启动。可在 config.toml 中更改",
   kbOpenDiff: "Git 与更改",
   kbSideChat: "侧边对话",
+  kbQuickOpen: "快速打开文件",
+  kbMarkdownSource: "在 Markdown 编辑和源码之间切换",
   update: "更新",
   updateDetail: "检查是否有新版本。启动后以及每 6 小时也会自动检查",
   updateCheck: "检查更新",
@@ -240,4 +242,9 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarSortManual: "手动",
   sidebarSortRecentDetail: "每个分组内，最近有动态的会话排在最前。已固定的会话仍可手动排序",
   sidebarSortManualDetail: "每个分组内，会话保持你拖放的顺序。尚未排序的新会话显示在最前",
+  markdownMode: "打开 Markdown 时",
+  markdownModePreview: "预览",
+  markdownModeEdit: "编辑",
+  markdownModeSource: "源码",
+  markdownModeDetail: "在文件视图中首次打开 Markdown 时的显示方式。超过 600 KB 的文件以源码打开",
 };

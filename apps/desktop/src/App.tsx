@@ -23,7 +23,7 @@ import { inTauri } from "./lib/api";
 import { repoName } from "./lib/format";
 import { leaves } from "./state/layout";
 import { tabsAt } from "./state/paneTabs";
-import { isSubagent, subagentTargetOf, useStore } from "./state/store";
+import { filesSessionOf, isFiles, isSubagent, subagentTargetOf, useStore } from "./state/store";
 import { DragLayer } from "./components/pane/dnd";
 import { actionFor, comboOf, type Action } from "./lib/keymap";
 import { currentBindings } from "./state/keys";
@@ -37,6 +37,7 @@ import { isMac, useFullscreen } from "./lib/platform";
 const ProfilesView = lazy(() => import("./components/ProfilesView").then((m) => ({ default: m.ProfilesView })));
 const SettingsView = lazy(() => import("./components/SettingsView").then((m) => ({ default: m.SettingsView })));
 const SearchCard = lazy(() => import("./components/SearchCard").then((m) => ({ default: m.SearchCard })));
+const QuickOpen = lazy(() => import("./components/QuickOpen").then((m) => ({ default: m.QuickOpen })));
 
 function useShortcuts() {
   // A hidden window (minimized, or behind a full-screen app) pauses every CSS animation (see index.css)
@@ -85,8 +86,8 @@ function useShortcuts() {
       }
       const s = useStore.getState();
       const action = actionFor(e, currentBindings());
-      // ⌘U (attach) is handled by the focused composer
-      if (!action || action === "attach") return;
+      // ⌘U (attach) is handled by the focused composer, ⌘⇧M by the focused Markdown file
+      if (!action || action === "attach" || action === "markdownSource") return;
       e.preventDefault();
       const shown = leaves(s.layout);
       const zoom = (d: number) => {
@@ -98,7 +99,7 @@ function useShortcuts() {
         s.focusPane(slot);
         s.focusPaneInput(slot);
       };
-      const run: Record<Exclude<Action, "attach">, () => void> = {
+      const run: Record<Exclude<Action, "attach" | "markdownSource">, () => void> = {
         search: () => s.setSearchOpen(!s.searchOpen),
         find: () => {
           const id = s.panes[s.focusedPane];
@@ -144,6 +145,17 @@ function useShortcuts() {
           if (!side) void s.openSideChat(id);
           else if (side.id) s.insertIntoComposer(side.id, "");
         },
+        // Find a file by name in the focused session's working folder (the session's pane or its Files pane)
+        quickOpen: () => {
+          if (s.quickOpen) {
+            s.setQuickOpen(null);
+            return;
+          }
+          const id = s.panes[s.focusedPane];
+          const sid = isFiles(id) ? filesSessionOf(id) : id;
+          const r = sid ? s.records[sid] : undefined;
+          if (sid && r && !r.chat && (r.worktree_path ?? r.repo_path)) s.setQuickOpen(sid);
+        },
       };
       run[action]();
     };
@@ -164,6 +176,7 @@ export default function App() {
   const profilesOpen = useStore((s) => s.profilesView !== null);
   const settingsOpen = useStore((s) => s.settingsView !== null);
   const searchOpen = useStore((s) => s.searchOpen);
+  const quickOpen = useStore((s) => s.quickOpen !== null);
   const uiScale = useStore((s) => s.settings.ui_scale ?? 100);
   const focusedRepo = useStore((s) => {
     const id = s.panes[s.focusedPane];
@@ -252,6 +265,7 @@ export default function App() {
         {!inTauri && <p className="fixed right-3 bottom-3 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
       </div>
       <Suspense fallback={null}>{searchOpen && <SearchCard />}</Suspense>
+      <Suspense fallback={null}>{quickOpen && <QuickOpen />}</Suspense>
       <ImagePreview />
       <DragLayer />
       <UpdateRestartDialog />

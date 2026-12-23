@@ -145,6 +145,8 @@ export const settings: Record<keyof typeof source, string> = {
   infoAgentsDetail: "아래 명령으로 각 에이전트를 ACP 서버로 실행합니다. 프로필 설정 파일에서 바꿀 수 있습니다.",
   kbOpenDiff: "Git 및 변경 사항",
   kbSideChat: "사이드 채팅",
+  kbQuickOpen: "빠른 열기",
+  kbMarkdownSource: "Markdown 편집과 소스 전환",
   update: "업데이트",
   updateDetail: "더 새로운 버전을 찾고 있습니다. Plyfold은 시작 후에도 그리고 6시간마다 한 번씩 확인합니다.",
   updateCheck: "업데이트 확인",
@@ -245,4 +247,9 @@ export const settings: Record<keyof typeof source, string> = {
   updateNextLaunch: "다음 실행 때 업데이트",
   keychainNote: "API 키는 여기에 저장되지 않습니다. OS 자격 증명 저장소(서비스 이름: plyfold)에 보관됩니다.",
   editorAutoDetail: "Zed, Cursor, VS Code 순서로 찾고, 없으면 파일 관리자에서 엽니다",
+  markdownMode: "Markdown 열기 방식",
+  markdownModePreview: "미리 보기",
+  markdownModeEdit: "편집",
+  markdownModeSource: "소스",
+  markdownModeDetail: "파일 보기에서 Markdown 파일을 처음 열 때의 표시 방식입니다. 600KB를 넘는 파일은 소스로 엽니다",
 };

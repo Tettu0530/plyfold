@@ -157,6 +157,8 @@ export const settings: Record<keyof typeof source, string> = {
   infoAgentsDetail: "Each agent runs as an ACP server started with the command below. You can change them in the profile config file",
   kbOpenDiff: "Git and changes",
   kbSideChat: "Side chat",
+  kbQuickOpen: "Quick open",
+  kbMarkdownSource: "Switch Markdown between edit and source",
   update: "Updates",
   updateDetail: "Looks for a newer version. Plyfold also checks a little after it starts and every six hours",
   updateCheck: "Check for updates",
@@ -246,4 +248,9 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarSortManual: "Manual",
   sidebarSortRecentDetail: "Within each group, the session with the latest activity comes first. Pinned sessions can still be placed by hand",
   sidebarSortManualDetail: "Within each group, sessions stay where you drag them. New ones you have not placed show at the top",
+  markdownMode: "Open Markdown in",
+  markdownModePreview: "Preview",
+  markdownModeEdit: "Edit",
+  markdownModeSource: "Source",
+  markdownModeDetail: "How the file view first shows a Markdown file. Files over 600 KB open as source",
 };

@@ -248,6 +248,15 @@ export function useIsGitFolder(path: string | null | undefined): boolean {
   return known !== false;
 }
 
+/** A file to show in a session's Files view (from quick open), with the line to bring into view */
+export interface FileTarget {
+  /** Relative to the session's working folder, with `/` */
+  rel: string;
+  line?: number;
+  /** Incremented on each request, so the same file can be asked for again */
+  seq: number;
+}
+
 export interface FilePage {
   path: string;
   /** 1-based starting line number from `#L10` */
@@ -759,6 +768,13 @@ export interface State extends PaneTabs {
   paneCount: number;
   focusedPane: number;
   searchOpen: boolean;
+  /** The session whose files quick open (⌘P) searches, or null when it is closed */
+  quickOpen: string | null;
+  setQuickOpen: (sessionId: string | null) => void;
+  /** The file each session's Files view was last asked to show */
+  fileTargets: Record<string, FileTarget>;
+  /** Open the session's Files view on one file */
+  showInFiles: (sessionId: string, rel: string, line?: number) => void;
   /** In-pane find (⌘F) for one session, or null when the bar is closed */
   find: ConversationFind | null;
   ready: boolean;
@@ -1425,6 +1441,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     sidebarWidth: SIDEBAR_DEFAULT,
     focusedPane: 0,
     searchOpen: false,
+    quickOpen: null,
+    fileTargets: {},
     find: null,
     repoNames: {},
     tasks: [],
@@ -1497,6 +1515,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       default_profile: "",
       default_mode: "",
       panel_mode: "hybrid",
+      markdown_mode: "preview",
     },
     ready: false,
 
@@ -2616,6 +2635,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     focusPane: (focusedPane) => set({ focusedPane }),
     setSearchOpen: (searchOpen) => set({ searchOpen }),
+    setQuickOpen: (quickOpen) => set({ quickOpen }),
+    showInFiles: (sessionId, rel, line) => {
+      const prev = get().fileTargets[sessionId];
+      set((s) => ({ fileTargets: { ...s.fileTargets, [sessionId]: { rel, line, seq: (prev?.seq ?? 0) + 1 } } }));
+      get().openFiles(sessionId);
+    },
     toggleFind: (sessionId) =>
       set((s) => ({
         find: s.find?.sessionId === sessionId ? null : { sessionId, query: "", active: 0, token: (s.find?.token ?? 0) + 1 },
@@ -3075,6 +3100,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     sideChats,
     sideQuotes: withoutKeys(s.sideQuotes, removed),
     sidePanels: withoutKeys(s.sidePanels, removed),
+    fileTargets: withoutKeys(s.fileTargets, removed),
     unread: withoutKeys(s.unread, removed),
     readAttention: withoutKeys(s.readAttention, removed),
     approvalModes: withoutKeys(s.approvalModes, removed),

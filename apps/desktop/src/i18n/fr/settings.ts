@@ -163,6 +163,8 @@ export const settings: Record<keyof typeof source, string> = {
     "Chaque agent s'exécute comme un serveur ACP lancé avec la commande ci-dessous. Vous pouvez les modifier dans le fichier de configuration des profils.",
   kbOpenDiff: "Git et modifications",
   kbSideChat: "Discussion annexe",
+  kbQuickOpen: "Ouverture rapide",
+  kbMarkdownSource: "Basculer Markdown entre édition et source",
   update: "Mises à jour",
   updateDetail: "Recherche une version plus récente. Plyfold vérifie aussi peu après son lancement et toutes les six heures.",
   updateCheck: "Rechercher des mises à jour",
@@ -254,4 +256,9 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarSortRecentDetail:
     "Dans chaque groupe, la session avec l'activité la plus récente apparaît en premier. Les sessions épinglées peuvent toujours être ordonnées à la main.",
   sidebarSortManualDetail: "Dans chaque groupe, les sessions restent là où vous les glissez. Les nouvelles sessions non placées apparaissent en haut.",
+  markdownMode: "Ouvrir le Markdown en",
+  markdownModePreview: "Aperçu",
+  markdownModeEdit: "Modification",
+  markdownModeSource: "Source",
+  markdownModeDetail: "Affichage initial d'un fichier Markdown dans la vue des fichiers. Les fichiers de plus de 600 Ko s'ouvrent en source",
 };

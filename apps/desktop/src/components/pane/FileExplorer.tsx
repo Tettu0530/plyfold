@@ -1,18 +1,21 @@
 // A session's working folder as a file explorer: the whole tree, read a folder at a time, with git's mark on each
 // changed file and folder. A file opens in the viewer beside it; dragging one onto an input attaches it.
 import { ContextMenu } from "radix-ui";
-import { ChevronRight, FileDiff, FileText, Folder, FolderOpen, ImageIcon, Search, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CaseSensitive, ChevronRight, FileDiff, Folder, FolderOpen, Regex, Search, X } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useT, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { dropPathsAt, hoverPathsAt } from "@/lib/drop";
+import { groupByFile, matchSegments } from "@/lib/contentSearch";
 import { changedEntries, changedFolders, folderEntries, stateMap, type ExplorerEntry } from "@/lib/explorer";
-import { isImagePath } from "@/lib/paths";
 import { isWindows } from "@/lib/platform";
-import type { DirEntry, FileHit, GitFileState } from "@/lib/types";
+import type { ContentMatch, ContentSearch, DirEntry, FileHit, GitFileState } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { MIN_QUERY } from "@/state/find";
 import { MENU_ITEM } from "../SessionMenu";
+import { Segmented } from "../Segmented";
+import { FileKindIcon } from "./fileIcon";
 
 const INDENT_PX = 12;
 const DRAG_START_PX = 4;
@@ -138,7 +141,7 @@ function Row({
   const t = useT();
   const drag = useFileDrag(() => [absOf(base, entry.rel)], entry.name);
   const deleted = entry.state === "deleted";
-  const Icon = entry.dir ? (open ? FolderOpen : Folder) : isImagePath(entry.name) ? ImageIcon : FileText;
+  const FolderIcon = open ? FolderOpen : Folder;
   const row = (
     <button
       type="button"
@@ -170,7 +173,7 @@ function Row({
       ) : (
         <span className="size-3 shrink-0" aria-hidden />
       )}
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      {entry.dir ? <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : <FileKindIcon path={entry.name} />}
       <span
         className={cn(
           "min-w-0 grow truncate font-mono text-xs",
@@ -208,15 +211,22 @@ export function FileExplorer({
   /** Changes when files may have changed (a tool ran, the turn ended) */
   refreshVersion: string | number;
   selected: string | null;
-  onPick: (rel: string, state: GitFileState | null) => void;
+  /** A file was picked; `line` when it was picked from a content search hit */
+  onPick: (rel: string, state: GitFileState | null, line?: number) => void;
 }) {
   const t = useT();
+  const searchId = useId();
   const [states, setStates] = useState<Map<string, GitFileState>>(new Map());
   const [folders, setFolders] = useState<Record<string, DirEntry[] | null>>({});
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [changedOnly, setChangedOnly] = useState(false);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<FileHit[] | null>(null);
+  const [mode, setMode] = useState<SearchMode>("name");
+  const [regex, setRegex] = useState(false);
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [found, setFound] = useState<ContentResult | null>(null);
+  const [picked, setPicked] = useState<{ path: string; line: number } | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -247,7 +257,7 @@ export function FileExplorer({
 
   useEffect(() => {
     const needle = q.trim();
-    if (!needle) {
+    if (!needle || mode !== "name") {
       setHits(null);
       return;
     }
@@ -262,7 +272,27 @@ export function FileExplorer({
       alive = false;
       clearTimeout(timer);
     };
-  }, [base, q]);
+  }, [base, q, mode]);
+
+  // Contents: searched in Rust once typing pauses. Leading and trailing spaces count (they may be what is looked for)
+  useEffect(() => {
+    if (mode !== "content" || q.trim().length < MIN_QUERY) {
+      setFound(null);
+      return;
+    }
+    let alive = true;
+    const timer = setTimeout(() => {
+      setFound((f) => ({ query: q, search: f?.search ?? null, error: null, busy: true }));
+      void api.searchContents(searchId, base, q, regex, caseSensitive).then(
+        (search) => alive && setFound({ query: q, search, error: null, busy: false }),
+        (e) => alive && setFound({ query: q, search: null, error: String(e), busy: false }),
+      );
+    }, CONTENT_DEBOUNCE_MS);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [base, q, mode, regex, caseSensitive, searchId, refreshVersion]);
 
   const toggle = (rel: string) => {
     const next = new Set(open);
@@ -304,14 +334,15 @@ export function FileExplorer({
   };
   walk("", 0);
 
+  const searching = q !== "" || mode === "content";
   return (
     <div className="flex min-h-0 grow flex-col">
       <div className="flex shrink-0 items-center gap-1 px-2 pt-2 pb-1">
         <div className="relative min-w-0 grow">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <input
-            aria-label={t("pane.filesSearch")}
-            placeholder={t("pane.filesSearch")}
+            aria-label={t(mode === "content" ? "pane.filesSearchContents" : "pane.filesSearch")}
+            placeholder={t(mode === "content" ? "pane.filesSearchContents" : "pane.filesSearch")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             className="h-7 w-full rounded-md border border-input bg-transparent pr-7 pl-7 text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
@@ -342,7 +373,42 @@ export function FileExplorer({
         </button>
         {states.size > 0 && <span className="shrink-0 px-1 font-mono text-xs text-muted-foreground tabular">{states.size}</span>}
       </div>
-      {hits ? (
+      {searching && (
+        <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
+          <Segmented<SearchMode>
+            label={t("pane.filesSearchMode")}
+            value={mode}
+            options={[
+              { value: "name", label: t("pane.filesSearchName") },
+              { value: "content", label: t("pane.filesSearchContent") },
+            ]}
+            onChange={setMode}
+          />
+          <span className="grow" />
+          {mode === "content" && (
+            <>
+              <Toggle label={t("pane.searchCase")} pressed={caseSensitive} onClick={() => setCaseSensitive((v) => !v)}>
+                <CaseSensitive className="size-3.5" aria-hidden />
+              </Toggle>
+              <Toggle label={t("pane.searchRegex")} pressed={regex} onClick={() => setRegex((v) => !v)}>
+                <Regex className="size-3.5" aria-hidden />
+              </Toggle>
+            </>
+          )}
+        </div>
+      )}
+      {mode === "content" && found ? (
+        <ContentResults
+          base={base}
+          result={found}
+          regex={regex}
+          picked={picked}
+          onPick={(m) => {
+            setPicked({ path: m.path, line: m.line });
+            onPick(m.path, states.get(m.path) ?? null, m.line);
+          }}
+        />
+      ) : hits ? (
         <div role="listbox" aria-label={t("pane.files")} className="flex min-h-0 grow flex-col overflow-y-auto px-1 pb-2">
           {hits.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{t("pane.filesNoMatch")}</p>}
           {hits.map((h) => (
@@ -356,6 +422,124 @@ export function FileExplorer({
         </div>
       )}
     </div>
+  );
+}
+
+type SearchMode = "name" | "content";
+
+const CONTENT_DEBOUNCE_MS = 250;
+
+/** The latest content search: its results (kept while the next one runs) or why it failed */
+interface ContentResult {
+  query: string;
+  search: ContentSearch | null;
+  error: string | null;
+  busy: boolean;
+}
+
+function Toggle({ label, pressed, onClick, children }: { label: string; pressed: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-accent",
+        pressed ? "bg-muted text-foreground" : "text-muted-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Content search hits, by file: the file's name, then each matching line with its number */
+function ContentResults({
+  base,
+  result,
+  regex,
+  picked,
+  onPick,
+}: {
+  base: string;
+  result: ContentResult;
+  regex: boolean;
+  picked: { path: string; line: number } | null;
+  onPick: (m: ContentMatch) => void;
+}) {
+  const t = useT();
+  const groups = useMemo(() => groupByFile(result.search?.matches ?? []), [result.search]);
+  const count = result.search?.matches.length ?? 0;
+  return (
+    <div role="list" aria-label={t("pane.filesSearchContents")} aria-busy={result.busy} className="flex min-h-0 grow flex-col overflow-y-auto px-1 pb-2">
+      {result.error ? (
+        <p className="px-2 py-1 text-xs whitespace-pre-wrap text-error">{t(regex ? "pane.searchBadRegex" : "pane.searchFailed", { error: result.error })}</p>
+      ) : result.search === null ? (
+        <p className="px-2 py-1 text-xs text-muted-foreground">{t("search.searching")}</p>
+      ) : count === 0 ? (
+        <p className="px-2 py-1 text-xs text-muted-foreground">{t(result.busy ? "search.searching" : "pane.filesNoMatch")}</p>
+      ) : (
+        <p className={cn("px-2 py-1 text-xs text-muted-foreground tabular", result.busy && "opacity-60")}>
+          {result.search.capped ? t("pane.searchCapped", { count }) : t("pane.searchCount", { count, files: groups.length })}
+        </p>
+      )}
+      {groups.map((g) => (
+        <div key={g.path} role="listitem" className="flex flex-col">
+          <FileMenu base={base} rel={g.path}>
+            <button
+              type="button"
+              title={g.path}
+              onClick={() => onPick(g.matches[0])}
+              className="flex h-6 w-full shrink-0 items-center gap-1.5 rounded-md px-2 text-left hover:bg-accent"
+            >
+              <FileKindIcon path={g.path} />
+              <PathLabel path={g.path} />
+            </button>
+          </FileMenu>
+          {g.matches.map((m) => {
+            const on = picked?.path === m.path && picked.line === m.line;
+            return (
+              <button
+                key={m.line}
+                type="button"
+                aria-current={on || undefined}
+                aria-label={t("pane.searchHit", { path: m.path, line: m.line, text: m.text })}
+                onClick={() => onPick(m)}
+                className={cn("flex h-6 w-full shrink-0 items-center gap-2 rounded-md pr-2 pl-6 text-left hover:bg-accent", on && "bg-muted")}
+              >
+                <span className="w-8 shrink-0 text-right font-mono text-xs text-muted-foreground tabular">{m.line}</span>
+                <span className="min-w-0 grow truncate font-mono text-xs whitespace-pre">
+                  {matchSegments(m.text, m.ranges).map((seg, i) =>
+                    seg.hit ? (
+                      <mark key={i} className="rounded-sm bg-foreground/20 text-foreground">
+                        {seg.text}
+                      </mark>
+                    ) : (
+                      <span key={i} className="text-muted-foreground">
+                        {seg.text}
+                      </span>
+                    ),
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A file's name, then its folder dimmed */
+function PathLabel({ path }: { path: string }) {
+  const slash = path.lastIndexOf("/");
+  return (
+    <span className="flex min-w-0 grow items-baseline gap-1.5 font-mono text-xs">
+      <span className="shrink-0 truncate">{slash >= 0 ? path.slice(slash + 1) : path}</span>
+      {slash >= 0 && <span className="min-w-0 truncate text-muted-foreground">{path.slice(0, slash)}</span>}
+    </span>
   );
 }
 
@@ -373,7 +557,6 @@ function SearchHit({
   onPick: (rel: string, state: GitFileState | null) => void;
 }) {
   const name = hit.path.split("/").pop() ?? hit.path;
-  const dir = hit.path.includes("/") ? hit.path.slice(0, hit.path.lastIndexOf("/")) : "";
   const { dragged, ...dragHandlers } = useFileDrag(() => [hit.abs], name);
   return (
     <FileMenu base={base} rel={hit.path}>
@@ -392,15 +575,8 @@ function SearchHit({
         }}
         className={cn("flex h-6 w-full shrink-0 items-center gap-1.5 rounded-md px-2 text-left hover:bg-accent", selected && "bg-muted")}
       >
-        {isImagePath(name) ? (
-          <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        ) : (
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        )}
-        <span className="flex min-w-0 grow items-baseline gap-1.5 font-mono text-xs">
-          <span className="shrink-0 truncate">{name}</span>
-          {dir && <span className="min-w-0 truncate text-muted-foreground">{dir}</span>}
-        </span>
+        <FileKindIcon path={hit.path} />
+        <PathLabel path={hit.path} />
         <Mark state={state} />
       </button>
     </FileMenu>

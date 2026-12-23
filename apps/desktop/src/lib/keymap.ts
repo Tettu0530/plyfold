@@ -27,6 +27,8 @@ export const ACTIONS = [
   "zoomReset",
   "openDiff",
   "sideChat",
+  "quickOpen",
+  "markdownSource",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 export type Bindings = Record<Action, string>;
@@ -50,6 +52,9 @@ export const DEFAULT_BINDINGS: Bindings = {
   zoomReset: "cmd+0",
   openDiff: "cmd+shift+d",
   sideChat: "cmd+j",
+  quickOpen: "cmd+p",
+  // Markdown in a session's file view: 「編集」 ⇄ 「ソース」 (handled by the file view)
+  markdownSource: "cmd+shift+m",
 };
 
 const MODS = ["cmd", "ctrl", "option", "shift"] as const;

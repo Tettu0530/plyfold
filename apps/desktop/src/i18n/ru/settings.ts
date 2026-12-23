@@ -148,6 +148,8 @@ export const settings: Record<keyof typeof source, string> = {
   infoAgentsDetail: "Каждый агент запускается как сервер ACP с помощью указанной команды. Команду можно изменить в файле настроек профиля.",
   kbOpenDiff: "Git и изменения",
   kbSideChat: "Боковой чат",
+  kbQuickOpen: "Быстрое открытие",
+  kbMarkdownSource: "Переключить Markdown между редактором и исходником",
   update: "Обновления",
   updateDetail: "Поиск новой версии. Plyfold также проверяет состояние программы после начала работы и каждые шесть часов.",
   updateCheck: "Проверить обновления",
@@ -251,4 +253,9 @@ export const settings: Record<keyof typeof source, string> = {
   updateNextLaunch: "Обновить при следующем запуске",
   keychainNote: "Ключи API здесь не сохраняются. Они хранятся в хранилище учётных данных ОС (имя службы: plyfold).",
   editorAutoDetail: "Ищет Zed, Cursor и VS Code в этом порядке, а если их нет — открывает в файловом менеджере",
+  markdownMode: "Открывать Markdown как",
+  markdownModePreview: "Просмотр",
+  markdownModeEdit: "Правка",
+  markdownModeSource: "Исходник",
+  markdownModeDetail: "Как вид файлов сначала показывает файл Markdown. Файлы больше 600 КБ открываются как исходник",
 };

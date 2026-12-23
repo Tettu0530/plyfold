@@ -22,7 +22,14 @@ function katexWoff2Only(): Plugin {
 // Tauri expects the dev server on a fixed port
 export default defineConfig({
   plugins: [katexWoff2Only(), react(), tailwindcss()],
-  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
+  resolve: {
+    alias: {
+      "@": path.resolve(import.meta.dirname, "src"),
+      // The Markdown editor's drag handle supports collaborative documents we never use: keep Yjs out of the bundle
+      "@tiptap/y-tiptap": path.resolve(import.meta.dirname, "src/lib/stubs/yTiptap.ts"),
+      "@tiptap/extension-collaboration": path.resolve(import.meta.dirname, "src/lib/stubs/yTiptap.ts"),
+    },
+  },
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   envPrefix: ["VITE_", "TAURI_ENV_"],
@@ -34,9 +41,10 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler|zustand)[\\/]/ },
+            // hast-util-to-html is only used by shiki (syntax highlighting), which loads on demand: keep it out of here
             {
               name: "vendor-markdown",
-              test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-|hast-|micromark|katex|vfile|unist-|property-information|comma-separated-tokens|space-separated-tokens|decode-named-character-reference|character-entities)/,
+              test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-|hast-(?!util-to-html)|micromark|katex|vfile|unist-|property-information|comma-separated-tokens|space-separated-tokens|decode-named-character-reference|character-entities)/,
             },
             { name: "vendor-radix", test: /node_modules[\\/](@radix-ui|radix-ui)[\\/]/ },
             { name: "vendor-icons", test: /node_modules[\\/]lucide-react[\\/]/ },

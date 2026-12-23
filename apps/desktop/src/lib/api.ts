@@ -25,6 +25,7 @@ import type {
   DirCandidate,
   EngineEvent,
   EventRecord,
+  ContentSearch,
   FileHit,
   FormAnswer,
   GitCheckout,
@@ -53,6 +54,7 @@ import type {
   WtStatus,
   StartBranches,
   TextFile,
+  WriteOutcome,
   RepoEntry,
   RepoSettings,
   QueuedTask,
@@ -142,6 +144,9 @@ export const api = {
   setUiLang: (lang: string) => invoke<void>("set_ui_lang", { lang }),
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
+  fileHash: (path: string) => invoke<string | null>("file_hash", { path }),
+  writeTextFile: (sessionId: string, path: string, text: string, expectedHash: string) =>
+    invoke<WriteOutcome>("write_text_file", { sessionId, path, text, expectedHash }),
   folderIsGit: (path: string) => invoke<boolean>("folder_is_git", { path }),
   initGit: (path: string) => invoke<void>("init_git", { path }),
   listRepos: () => invoke<RepoEntry[]>("list_repos"),
@@ -169,6 +174,12 @@ export const api = {
   fileStates: (root: string) => invoke<FileState[]>("file_states", { root }),
   filePatch: (root: string, rel: string) => invoke<string>("file_patch", { root, rel }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
+  /** Lines in the files under `root` that match. `id` names the view searching: its earlier search is stopped */
+  searchContents: (id: string, root: string, query: string, regex: boolean, caseSensitive: boolean) =>
+    invoke<ContentSearch>("search_contents", { id, root, query, regex, caseSensitive }),
+  /** A file's raw bytes, up to `max` (the command refuses a larger file) */
+  readFileBytes: (path: string, max: number) => invoke<ArrayBuffer>("read_file_bytes", { path, max }),
+  openFileDefault: (path: string) => invoke<void>("open_file_default", { path }),
   completeDirs: (input: string) => invoke<DirCandidate[]>("complete_dirs", { input }),
   profileQuota: (profile: string) => invoke<QuotaReport>("profile_quota", { profile }),
   listPlugins: (repos: string[]) => invoke<PluginInfo[]>("list_plugins", { repos }),

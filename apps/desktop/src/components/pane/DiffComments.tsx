@@ -3,6 +3,8 @@ import { useRef, useState } from "react";
 
 import { useT, type Params } from "@/i18n";
 import { commentKey, type DiffAnchor, type DiffComment } from "@/lib/diffAnnotations";
+import { api } from "@/lib/api";
+import { commentKey, formatFinding, type DiffAnchor, type DiffComment } from "@/lib/diffAnnotations";
 import { loadSession, useStore } from "@/state/store";
 
 function anchorParams(anchor: DiffAnchor, side: string): Params {
@@ -93,14 +95,7 @@ export function DiffComments({
       }
       const findings = selected.map((comment) => {
         const context = comment.revision === revision ? location(comment) : t("diff.commentPreviousLocation", { location: location(comment) });
-        return [
-          context,
-          comment.excerpt
-            .split("\n")
-            .map((line) => `    ${line}`)
-            .join("\n"),
-          comment.text,
-        ].join("\n\n");
+        return formatFinding(context, comment.excerpt, comment.text);
       });
       const problem = await get().sendPrompt(id, t(comparison ? "diff.commentRequest" : "diff.commentRequestSession", { findings: findings.join("\n\n") }));
       if (problem) {

@@ -492,7 +492,12 @@ export interface AppSettings {
   subagents_via_plyfold?: boolean;
   /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */
   panel_mode?: PanelMode;
+  /** How a Markdown file opens in the file view */
+  markdown_mode?: MarkdownMode;
 }
+
+/** A Markdown file's view: rendered, the rich editor, or its text */
+export type MarkdownMode = "preview" | "edit" | "source";
 
 /** Settings → Info (src-tauri app_info) */
 export interface AppInfo {
@@ -840,7 +845,12 @@ export interface TextFile {
   size: number;
   /** Only the first MiB was read */
   truncated: boolean;
+  /** Hash of the bytes read: a save is refused when the file on disk no longer has it */
+  hash?: string;
 }
+
+/** What a save did (src-tauri write_text_file) */
+export type WriteOutcome = { kind: "written"; hash: string } | { kind: "changed"; hash: string | null };
 
 /** One run of a recorded comparison: its numbers as they were when it was taken */
 export interface ComparisonRun {
@@ -964,6 +974,24 @@ export interface FileState {
   /** Relative to the folder, with `/` */
   path: string;
   state: GitFileState;
+}
+
+/** One matching line of a content search (plyfold-worktree search.rs) */
+export interface ContentMatch {
+  /** Relative to the folder, with `/` */
+  path: string;
+  /** 1-based */
+  line: number;
+  /** The line without its leading white space, cut around the first match when long */
+  text: string;
+  /** Matches in `text`, as UTF-16 offsets [start, end) */
+  ranges: [number, number][];
+}
+
+export interface ContentSearch {
+  matches: ContentMatch[];
+  /** More lines matched than were returned */
+  capped: boolean;
 }
 
 export interface FileHit {
