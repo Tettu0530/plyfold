@@ -1110,6 +1110,13 @@ pub fn upsert_agent(path: &Path, id: &str, def: &crate::AgentDef) -> Result<(), 
     write_doc(path, &doc)
 }
 
+/// The agents written in the file itself: those added from the ACP Registry or by hand, and built-in ones whose
+/// definition the file replaces (a missing file has none)
+pub fn file_agents(path: &Path) -> Result<Vec<String>, ProfileError> {
+    let doc = read_doc(path)?;
+    Ok(doc.get("agents").and_then(|a| a.as_table_like()).map(|t| t.iter().map(|(k, _)| k.to_string()).collect()).unwrap_or_default())
+}
+
 pub fn remove_agent(path: &Path, id: &str) -> Result<(), ProfileError> {
     let mut doc = read_doc(path)?;
     if let Some(a) = doc.get_mut("agents").and_then(|a| a.as_table_mut()) {

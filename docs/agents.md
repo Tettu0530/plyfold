@@ -15,6 +15,14 @@ The adapter versions are pinned. OpenCode must already be installed and on your 
 
 You can override these definitions or add other ACP agents in `config.toml` under `[agents.<name>]`. Profiles → Add agents also adds agents from the [ACP Registry](https://agentclientprotocol.com/registry): ones started through npx or uvx are pinned to the registry's version, and ones that ship as binaries are downloaded and checked against the registry's SHA-256. There is also a `mock` agent (`plyfold-mock-agent`) for development, which uses no tokens.
 
+The same can be done on screen. Open an agent's default profile in Profiles:
+
+- **Launch** shows the command, arguments and environment variables the agent starts with, and its version. Saving another launch writes it to `config.toml`. For a built-in agent this replaces Plyfold's own launch until you press Reset.
+- **Update to …** appears when the ACP Registry has another version than the one the agent runs. Plyfold reads the registry when the Profiles screen opens and updates only when you press the button. A built-in agent keeps its config directory and key variables; Reset puts back the version Plyfold was tested with.
+- **Remove** takes out an agent added from the registry or by hand, once no profile uses it. Built-in agents can only be reset.
+
+Profiles → Add agents → Custom adds an ACP agent that is not in the registry (one you built, for example) by the command that starts it.
+
 ## Antigravity
 
 Google is moving Gemini CLI users to Antigravity CLI, and since 2026-06-18 Gemini CLI no longer serves free, Google AI Pro and Ultra sign-ins. Gemini CLI is no longer built in; Antigravity is. Gemini CLI can still be added from the ACP Registry (Profiles → Add agents).

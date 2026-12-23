@@ -1,5 +1,5 @@
 // Find, add, update or remove ACP Registry agents from the profiles screen.
-import { ExternalLink, Search } from "lucide-react";
+import { ExternalLink, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { api, inTauri } from "@/lib/api";
 import type { RegistryAgent } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
+import { CustomAgentForm } from "./AgentSettings";
 import { agentName, ProviderLogo, Spinner } from "./icons";
 import { openLink } from "./pane/Markdown";
 
@@ -39,6 +40,7 @@ export function RegistryList({ onAdded }: { onAdded: (id: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [custom, setCustom] = useState(false);
 
   const load = () =>
     api.registryAgents().then(
@@ -80,6 +82,15 @@ export function RegistryList({ onAdded }: { onAdded: (id: string) => void }) {
         <div className="flex items-center gap-2">
           <h1 className="text-base font-semibold">{t("profiles.registryTitle")}</h1>
           <span className="grow" />
+          <button
+            type="button"
+            aria-expanded={custom}
+            onClick={() => setCustom((c) => !c)}
+            className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-2.5 text-xs hover:bg-accent"
+          >
+            <Plus className="size-3.5" aria-hidden />
+            {t("profiles.customAgent")}
+          </button>
           <div className="relative w-64">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
@@ -93,6 +104,7 @@ export function RegistryList({ onAdded }: { onAdded: (id: string) => void }) {
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{t("profiles.registryHint")}</p>
       </div>
+      {custom && <CustomAgentForm onAdded={onAdded} onCancel={() => setCustom(false)} />}
       {error && <p className="m-4 text-xs whitespace-pre-wrap text-error">{error}</p>}
       {!list && !error && (
         <p className="m-4 flex items-center gap-2 text-xs text-muted-foreground">

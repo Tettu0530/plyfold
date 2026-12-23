@@ -684,6 +684,31 @@ export interface ProfileSummary {
   provider?: string | null;
 }
 
+/** An agent Plyfold can start, as the agents screen shows it (src-tauri/src/registry.rs AgentInfo) */
+export interface AgentInfo {
+  id: string;
+  name: string | null;
+  /** built_in, registry (added from the ACP Registry) or custom (added by hand) */
+  kind: "built_in" | "registry" | "custom";
+  /** A built-in agent whose launch config.toml replaces: Reset puts it back */
+  changed: boolean;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  version: string | null;
+  /** The ACP Registry's version, when it has this agent */
+  latest: string | null;
+  used_by: string[];
+}
+
+/** How an agent starts, as saved from the agents screen */
+export interface AgentLaunch {
+  name?: string | null;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
 /** An agent in the ACP Registry (src-tauri/src/registry.rs) */
 export interface RegistryAgent {
   id: string;

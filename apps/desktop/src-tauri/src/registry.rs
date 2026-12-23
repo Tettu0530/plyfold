@@ -526,18 +526,18 @@ impl plyfold_core::AgentProvisioner for Provisioner {
     }
 }
 
-/// Remove an agent added from the registry (only those: built-in and hand-written agents stay)
+/// Remove an agent added from the registry or by hand (built-in agents stay: they can only be reset)
 pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, AgentDef>, used_by: &[String], id: &str) -> Result<(), String> {
-    if agents.get(id).and_then(|a| a.registry_version.as_ref()).is_none() {
+    if !agents.contains_key(id) || plyfold_profile::builtin_agents().contains_key(id) {
         return Err(plyfold_i18n::tr!(
-            "{id} は ACP Registry から追加したエージェントではありません",
-            "{id} was not added from the ACP Registry",
-            "{id} 不是从 ACP Registry 添加的代理",
-            "{id} no se añadió desde el ACP Registry",
-            "{id} não foi adicionado a partir do ACP Registry",
-            "{id} n'a pas été ajouté depuis l'ACP Registry",
-            "{id}는 ACP 레지스트리에서 추가되지 않았습니다",
-            "{id} не был добавлен из реестра ACP"
+            "{id} は組み込みのエージェントなので削除できません。起動方法は「既定に戻す」で元に戻せます",
+            "{id} is built in, so it cannot be removed; Reset puts its launch back as it was",
+            "{id} 是内置代理，无法删除；可用“恢复默认”还原启动方式",
+            "{id} está integrado, así que no se puede quitar; Restablecer devuelve su inicio a como estaba",
+            "{id} é integrado, então não pode ser removido; Redefinir devolve a inicialização ao que era",
+            "{id} est intégré et ne peut pas être supprimé ; Réinitialiser rétablit son lancement",
+            "{id}는 내장 에이전트라 삭제할 수 없습니다. 초기화로 실행 방법을 되돌릴 수 있습니다",
+            "{id} встроен, поэтому его нельзя удалить; «Сбросить» вернёт исходный запуск"
         ));
     }
     if !used_by.is_empty() {
@@ -560,6 +560,203 @@ pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, Ag
         let _ = std::fs::remove_dir_all(state_dir.join("agents").join(id));
     }
     Ok(())
+}
+
+/// One agent as the agents screen shows it: how it starts, and whether the ACP Registry has a newer version
+#[derive(Debug, Serialize)]
+pub struct AgentInfo {
+    pub id: String,
+    /// Display name (built-in agents are named by the window)
+    pub name: Option<String>,
+    /// "built_in", "registry" (added from the ACP Registry) or "custom" (added or edited by hand)
+    pub kind: &'static str,
+    /// A built-in agent whose launch config.toml replaces (updated or edited): Reset puts it back
+    pub changed: bool,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    /// The version it runs, when known (the registry's, or the one pinned in its package argument)
+    pub version: Option<String>,
+    /// The ACP Registry's version, when the registry has this agent and Plyfold can install it on this system
+    pub latest: Option<String>,
+    /// Profiles that use it
+    pub used_by: Vec<String>,
+}
+
+/// The registry id of an agent: a built-in agent's entry, else the agent's own id
+fn registry_id(id: &str) -> &str {
+    BUILT_IN.iter().find(|(_, b)| *b == id).map_or(id, |(r, _)| *r)
+}
+
+/// The version pinned in a package argument: `@scope/pkg@1.2.3` (npx) or `pkg==1.2.3` (uvx)
+fn pinned_version(args: &[String]) -> Option<String> {
+    args.iter().find_map(|a| {
+        let v = match a.split_once("==") {
+            Some((_, v)) => v,
+            None => a.get(1..)?.rsplit_once('@')?.1,
+        };
+        v.starts_with(|c: char| c.is_ascii_digit()).then(|| v.to_string())
+    })
+}
+
+pub fn agents(state_dir: &Path, config_path: &Path, cfg: &Config) -> Result<Vec<AgentInfo>, String> {
+    let in_file = plyfold_profile::edit::file_agents(config_path).map_err(|e| e.to_string())?;
+    // Offline with no copy kept: the agents are still listed, without the registry's versions
+    Ok(listed_agents(cfg, &in_file, load(state_dir).ok().as_ref()))
+}
+
+fn listed_agents(cfg: &Config, in_file: &[String], reg: Option<&Registry>) -> Vec<AgentInfo> {
+    let built_in = plyfold_profile::builtin_agents();
+    let mut out: Vec<AgentInfo> = cfg
+        .agents
+        .iter()
+        .filter(|(id, _)| id.as_str() != "mock")
+        .map(|(id, a)| {
+            let kind = if built_in.contains_key(id) {
+                "built_in"
+            } else if a.registry_version.is_some() {
+                "registry"
+            } else {
+                "custom"
+            };
+            let latest = reg
+                .and_then(|r| r.agents.iter().find(|e| e.id == registry_id(id)))
+                .filter(|e| kind != "custom" && kind_of_installable(e))
+                .map(|e| e.version.clone());
+            AgentInfo {
+                id: id.clone(),
+                name: a.name.clone(),
+                kind,
+                changed: kind == "built_in" && in_file.contains(id),
+                command: a.command.clone(),
+                args: a.args.clone(),
+                env: a.env.clone(),
+                version: a.registry_version.clone().or_else(|| pinned_version(&a.args)),
+                latest,
+                used_by: cfg.profiles.iter().filter(|(_, p)| &p.agent == id).map(|(n, _)| n.clone()).collect(),
+            }
+        })
+        .collect();
+    out.sort_by_key(|a| (a.kind != "built_in", a.id.clone()));
+    out
+}
+
+/// Whether Plyfold can install the entry on this system
+fn kind_of_installable(e: &Entry) -> bool {
+    kind(e).1.is_none()
+}
+
+/// Move an agent to the ACP Registry's version. A built-in agent keeps what Plyfold knows of it (its config
+/// directory and key variables); its new launch goes into config.toml, which Reset takes out again
+pub fn update(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), String> {
+    let built_in = plyfold_profile::builtin_agents();
+    let Some(base) = built_in.get(id) else {
+        return add(state_dir, config_path, id);
+    };
+    let reg = load(state_dir)?;
+    let e = reg.agents.iter().find(|e| e.id == registry_id(id)).ok_or_else(|| {
+        plyfold_i18n::tr!(
+            "ACP Registry に {id} がありません",
+            "{id} is not in the ACP Registry",
+            "ACP Registry 中没有 {id}",
+            "{id} no está en el ACP Registry",
+            "{id} não está no ACP Registry",
+            "{id} ne figure pas dans l'ACP Registry",
+            "{id}는 ACP 레지스트리에 등재되어 있지 않습니다",
+            "{id} не зарегистрирован в реестре ACP"
+        )
+    })?;
+    let mut def = match definition(e) {
+        Some(def) => def,
+        None => install_binary(state_dir, e)?,
+    };
+    def.config_dir_env = base.config_dir_env.clone();
+    def.key_envs = base.key_envs.clone();
+    def.name = base.name.clone();
+    plyfold_profile::edit::upsert_agent(config_path, id, &def).map_err(|e| e.to_string())
+}
+
+/// Put a built-in agent's launch back to Plyfold's own (a downloaded binary is fetched again when next needed)
+pub fn reset(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), String> {
+    if !plyfold_profile::builtin_agents().contains_key(id) {
+        return Err(plyfold_i18n::tr!(
+            "{id} は組み込みのエージェントではありません",
+            "{id} is not a built-in agent",
+            "{id} 不是内置代理",
+            "{id} no es un agente integrado",
+            "{id} não é um agente integrado",
+            "{id} n'est pas un agent intégré",
+            "{id}는 내장 에이전트가 아닙니다",
+            "{id} не является встроенным агентом"
+        ));
+    }
+    plyfold_profile::edit::remove_agent(config_path, id).map_err(|e| e.to_string())?;
+    if DOWNLOADED_ON_USE.contains(&id) && safe_id(id) {
+        let _ = std::fs::remove_dir_all(state_dir.join("agents").join(id));
+    }
+    Ok(())
+}
+
+/// How an agent starts, as written on the agents screen
+#[derive(Debug, Deserialize)]
+pub struct Launch {
+    /// For an agent added by hand
+    #[serde(default)]
+    pub name: Option<String>,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+/// Save how an agent starts: a new agent added by hand, or another launch for an existing one (a built-in agent's goes
+/// into config.toml over Plyfold's own; one from the registry becomes the person's, no longer tied to a version)
+pub fn save(config_path: &Path, agents: &BTreeMap<String, AgentDef>, id: &str, launch: Launch) -> Result<(), String> {
+    let invalid = |what: &str| {
+        plyfold_i18n::tr!(
+            "{what} が正しくありません",
+            "{what} is not valid",
+            "{what} 无效",
+            "{what} no es válido",
+            "{what} não é válido",
+            "{what} n'est pas valide",
+            "{what}이(가) 올바르지 않습니다",
+            "{what}: недопустимое значение"
+        )
+    };
+    if !safe_id(id) || id == "mock" {
+        return Err(invalid("id"));
+    }
+    let command = launch.command.trim();
+    if command.is_empty() || command.contains(['\n', '\r']) {
+        return Err(invalid("command"));
+    }
+    if launch.args.iter().any(|a| a.contains(['\n', '\r'])) {
+        return Err(invalid("args"));
+    }
+    let var = |k: &str| !k.is_empty() && !k.starts_with(|c: char| c.is_ascii_digit()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if let Some(bad) = launch.env.keys().find(|k| !var(k)) {
+        return Err(invalid(bad));
+    }
+    let built_in = plyfold_profile::builtin_agents().contains_key(id);
+    let mut def = agents.get(id).cloned().unwrap_or(AgentDef {
+        command: String::new(),
+        args: vec![],
+        env: BTreeMap::new(),
+        config_dir_env: None,
+        key_envs: vec![],
+        name: None,
+        registry_version: None,
+    });
+    def.command = command.to_string();
+    def.args = launch.args;
+    def.env = launch.env;
+    def.registry_version = None;
+    if !built_in && let Some(name) = launch.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+        def.name = Some(name);
+    }
+    plyfold_profile::edit::upsert_agent(config_path, id, &def).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -688,5 +885,50 @@ mod tests {
         let evil_sha = sha(&std::fs::read(&evil_tar).unwrap());
         assert!(unpack_checked(&evil_tar, "https://x/evil.tar.gz", &evil_sha, "./tool", &dir.join("evil-out")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn versions_come_from_the_pinned_package() {
+        let v = |a: &[&str]| pinned_version(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(v(&["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"]).as_deref(), Some("0.117.1"));
+        assert_eq!(v(&["fast-agent-acp==0.10.1", "-x"]).as_deref(), Some("0.10.1"));
+        assert_eq!(v(&["-y", "@scope/pkg"]), None);
+        assert_eq!(v(&["acp"]), None);
+    }
+
+    #[test]
+    fn a_launch_saved_by_hand_replaces_a_built_in_one_until_reset() {
+        let dir = std::env::temp_dir().join(format!("plyfold-agents-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let load = || Config::load(&path).unwrap();
+
+        // A built-in agent started another way keeps its config directory and key variables
+        let launch = Launch { name: None, command: "/opt/claude-agent-acp".into(), args: vec!["--x".into()], env: BTreeMap::new() };
+        save(&path, &load().agents, "claude", launch).unwrap();
+        let claude = &load().agents["claude"];
+        assert_eq!((claude.command.as_str(), claude.args.clone()), ("/opt/claude-agent-acp", vec!["--x".to_string()]));
+        assert_eq!(claude.config_dir_env.as_deref(), Some("CLAUDE_CONFIG_DIR"));
+        let in_file = || plyfold_profile::edit::file_agents(&path).unwrap();
+        let listed = listed_agents(&load(), &in_file(), None);
+        let entry = listed.iter().find(|a| a.id == "claude").unwrap();
+        assert!(entry.changed && entry.kind == "built_in");
+
+        reset(&dir, &path, "claude").unwrap();
+        assert_eq!(load().agents["claude"].args, plyfold_profile::builtin_agents()["claude"].args);
+
+        // An agent added by hand, then removed; a built-in one cannot be
+        let launch = Launch { name: Some("My agent".into()), command: "my-acp".into(), args: vec![], env: BTreeMap::from([("A_B".into(), "1".into())]) };
+        save(&path, &load().agents, "mine", launch).unwrap();
+        let listed = listed_agents(&load(), &in_file(), None);
+        let mine = listed.iter().find(|a| a.id == "mine").unwrap();
+        assert_eq!((mine.kind, mine.name.as_deref()), ("custom", Some("My agent")));
+        let bad = Launch { name: None, command: "x".into(), args: vec![], env: BTreeMap::from([("1A".into(), "".into())]) };
+        assert!(save(&path, &load().agents, "mine", bad).is_err());
+        assert!(remove(&dir, &path, &load().agents, &[], "claude").is_err());
+        remove(&dir, &path, &load().agents, &[], "mine").unwrap();
+        assert!(!load().agents.contains_key("mine"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

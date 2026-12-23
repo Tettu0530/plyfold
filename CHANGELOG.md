@@ -4,6 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Manage agents from Profiles: an agent's default profile shows how it starts (command, arguments, environment variables) and its version. Built-in agents (Claude Code, Codex, OpenCode, Antigravity) can move to the ACP Registry's newer version, be started another way, and be reset to Plyfold's own launch. The registry is read when the screen opens; nothing updates on its own.
+- Add an ACP agent that is not in the ACP Registry by its command (Profiles → Add agents → Custom), and remove agents added by hand.
+
 ## [0.27.1] - 2026-12-22
 
 ### Added
