@@ -193,4 +193,7 @@ export const pane = {
   artifactSaveRetry: "保存を再試行",
   artifactReadOnly: "読み取り専用",
   artifactShared: "ネットワーク共有中",
+  openInCli: "{agent} の CLI で開く",
+  cliTab: "{agent} CLI",
+  cliForked: "ターン中のため、会話のコピーを開きました。ここで送った内容は別の会話になります",
 } satisfies Record<string, string>;

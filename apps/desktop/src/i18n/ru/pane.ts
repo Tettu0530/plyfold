@@ -197,4 +197,7 @@ export const pane: Record<keyof typeof source, string> = {
   showRaw: "Показать исходный текст",
   showRich: "Показать с форматированием",
   fileLabel: "Файл: {name}",
+  openInCli: "Открыть в CLI {agent}",
+  cliTab: "CLI {agent}",
+  cliForked: "Открыта копия разговора, так как идёт ход; то, что вы отправите здесь, попадёт в новый разговор",
 };

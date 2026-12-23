@@ -195,4 +195,7 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "Tentar salvar novamente",
   artifactReadOnly: "Somente leitura",
   artifactShared: "Compartilhado na sua rede",
+  openInCli: "Abrir na CLI do {agent}",
+  cliTab: "CLI do {agent}",
+  cliForked: "Uma cópia da conversa foi aberta porque há um turno em andamento; o que você enviar aqui vai para uma nova conversa",
 };

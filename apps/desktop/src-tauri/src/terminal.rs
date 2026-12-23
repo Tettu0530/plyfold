@@ -111,13 +111,62 @@ pub async fn start_terminal(
             None => home_dir()?,
         }
     };
+    let mut command = CommandBuilder::new_default_prog();
+    command.cwd(Path::new(&cwd));
+    spawn(&state, command, rows, cols, output)
+}
+
+/// What opening a session's conversation in its agent's CLI started
+#[derive(serde::Serialize)]
+pub struct AgentCliTerminal {
+    terminal: u32,
+    /// Opened as a copy of the conversation, because the session was in a turn
+    forked: bool,
+}
+
+/// Open the session's conversation in its agent's own CLI (`claude --resume`, `codex resume`), in a terminal
+#[tauri::command]
+pub async fn start_agent_cli(
+    window: Webview,
+    state: State<'_, AppState>,
+    session: String,
+    rows: u16,
+    cols: u16,
+    output: Channel<tauri::ipc::Response>,
+) -> CmdResult<AgentCliTerminal> {
+    require_main(&window)?;
+    let cli = state.engine.agent_cli(&session).await.map_err(err)?;
+    let mut command = CommandBuilder::new(&cli.program);
+    command.args(&cli.args);
+    command.cwd(&cli.cwd);
+    for name in &cli.env_remove {
+        command.env_remove(name);
+    }
+    for (name, value) in &cli.env_set {
+        command.env(name, value);
+    }
+    let terminal = spawn(&state, command, rows, cols, output)?;
+    Ok(AgentCliTerminal { terminal, forked: cli.forked })
+}
+
+/// Run `command` in a new pseudo-terminal whose output goes to `output`
+fn spawn(state: &State<'_, AppState>, mut command: CommandBuilder, rows: u16, cols: u16, output: Channel<tauri::ipc::Response>) -> CmdResult<u32> {
     let pair = native_pty_system().openpty(size(rows, cols)).map_err(err)?;
     let mut reader = pair.master.try_clone_reader().map_err(err)?;
     let writer = pair.master.take_writer().map_err(err)?;
-    let mut command = CommandBuilder::new_default_prog();
-    command.cwd(Path::new(&cwd));
     command.env("TERM", "xterm-256color");
-    let mut child = pair.slave.spawn_command(command).map_err(err)?;
+    let mut child = pair.slave.spawn_command(command).map_err(|e| {
+        plyfold_i18n::tr!(
+            "起動できません: {e}",
+            "Cannot start: {e}",
+            "无法启动：{e}",
+            "No se puede iniciar: {e}",
+            "Não é possível iniciar: {e}",
+            "Impossible de démarrer : {e}",
+            "시작할 수 없습니다: {e}",
+            "Не удаётся запустить: {e}"
+        )
+    })?;
     drop(pair.slave);
     let terminal = Terminal { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer: child.clone_killer() };
     let id = state.terminals.next.fetch_add(1, Ordering::Relaxed);

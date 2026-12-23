@@ -20,6 +20,7 @@ use tokio::sync::broadcast;
 pub use plyfold_store::SessionStatus as Status;
 
 mod adopt;
+pub mod agent_cli;
 pub mod artifact_workspaces;
 pub mod attach;
 pub mod check;

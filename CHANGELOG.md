@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Open a Claude Code or Codex session's conversation in the agent's own CLI (⋯ → Open in … CLI). It runs in a tab in the session's folder with the profile's settings (`claude --resume`, `codex resume`). While a turn is running it opens a copy (`--fork-session`, `codex fork`), so the session's conversation is never written by two programs at once.
+
 ## [0.27.1] - 2026-12-22
 
 ### Added

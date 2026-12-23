@@ -28,6 +28,7 @@ import {
   isGit,
   isPreview,
   isSubagent,
+  isAgentCli,
   isTerminal,
   subagentTargetOf,
   terminalNumberOf,
@@ -60,6 +61,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   });
   const previewUrl = useStore((s) => s.previews[id]?.url);
   const filesSession = useStore((s) => (isFiles(id) ? s.records[filesSessionOf(id)]?.title : undefined));
+  const cliAgent = useStore((s) => (isAgentCli(id) ? s.records[terminalSessionOf(id)]?.agent : undefined));
   const terminalScope = useStore((s) => {
     if (!isTerminal(id)) return undefined;
     const session = terminalSessionOf(id);
@@ -130,13 +132,15 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
                     : t("pane.files")
                   : isFile(id)
                     ? fileNameOf(filePathOf(id))
-                    : isTerminal(id)
-                      ? t("pane.terminalTab", { n: terminalNumberOf(id) })
-                      : id === COMPARISON_HISTORY_PANE
-                        ? t("compare.history")
-                        : isCompare(id)
-                          ? t("compare.title")
-                          : id);
+                    : isAgentCli(id)
+                      ? t("pane.cliTab", { agent: cliAgent ? agentName(cliAgent) : "CLI" })
+                      : isTerminal(id)
+                        ? t("pane.terminalTab", { n: terminalNumberOf(id) })
+                        : id === COMPARISON_HISTORY_PANE
+                          ? t("compare.history")
+                          : isCompare(id)
+                            ? t("compare.title")
+                            : id);
 
   const tabLabel = attention === "question" ? t("pane.tabQuestion", { title }) : attention ? t("pane.tabAttention", { title }) : title;
   const profile = record && agentName(record.agent);

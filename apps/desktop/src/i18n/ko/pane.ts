@@ -197,4 +197,7 @@ export const pane: Record<keyof typeof source, string> = {
   showRaw: "원문 보기",
   showRich: "서식 적용 보기",
   fileLabel: "파일: {name}",
+  openInCli: "{agent} CLI에서 열기",
+  cliTab: "{agent} CLI",
+  cliForked: "턴이 진행 중이라 대화의 사본을 열었습니다. 여기서 보내는 내용은 새 대화로 갑니다",
 };

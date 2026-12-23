@@ -195,4 +195,7 @@ export const pane: Record<keyof typeof source, string> = {
   artifactSaveRetry: "重试保存",
   artifactReadOnly: "只读",
   artifactShared: "已在局域网共享",
+  openInCli: "在 {agent} CLI 中打开",
+  cliTab: "{agent} CLI",
+  cliForked: "回合进行中，已打开对话的副本；在此发送的内容会进入新的对话",
 };

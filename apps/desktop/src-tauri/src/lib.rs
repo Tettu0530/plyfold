@@ -212,6 +212,7 @@ pub fn run() {
             open_artifact::open_artifact_view,
             open_artifact::open_artifact_library,
             terminal::start_terminal,
+            terminal::start_agent_cli,
             terminal::write_terminal,
             terminal::resize_terminal,
             terminal::stop_terminal,

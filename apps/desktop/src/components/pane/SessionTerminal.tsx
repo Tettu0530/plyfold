@@ -6,11 +6,14 @@ import "@xterm/xterm/css/xterm.css";
 
 import { useT } from "@/i18n";
 
-export function SessionTerminal({ session }: { session: string }) {
+/** A shell in the session's folder, or (`cli`) the session's conversation in its agent's own CLI */
+export function SessionTerminal({ session, cli = false }: { session: string; cli?: boolean }) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [exited, setExited] = useState(false);
+  // The CLI opened a copy of the conversation, because the session was in a turn
+  const [forked, setForked] = useState(false);
 
   useEffect(() => {
     const element = host.current;
@@ -37,7 +40,12 @@ export function SessionTerminal({ session }: { session: string }) {
         setExited(true);
       }
     };
-    const start = invoke<number>("start_terminal", { session, rows: term.rows, cols: term.cols, output });
+    const start = cli
+      ? invoke<{ terminal: number; forked: boolean }>("start_agent_cli", { session, rows: term.rows, cols: term.cols, output }).then((r) => {
+          if (!disposed) setForked(r.forked);
+          return r.terminal;
+        })
+      : invoke<number>("start_terminal", { session, rows: term.rows, cols: term.cols, output });
     void start.catch(fail);
     const encoder = new TextEncoder();
     const send = (data: Uint8Array) => {
@@ -77,10 +85,15 @@ export function SessionTerminal({ session }: { session: string }) {
       term.dispose();
       void start.then((terminal) => invoke("stop_terminal", { terminal })).catch(() => {});
     };
-  }, [session]);
+  }, [session, cli]);
 
   return (
     <div className="relative h-full min-w-0 overflow-hidden bg-black p-2" onKeyDown={(event) => event.stopPropagation()}>
+      {forked && (
+        <p role="status" className="absolute top-2 right-2 z-10 rounded bg-background px-2 py-1 text-xs text-muted-foreground">
+          {t("pane.cliForked")}
+        </p>
+      )}
       <div ref={host} className="h-full min-w-0" />
       {(error || exited) && (
         <p role="status" className="absolute right-2 bottom-2 left-2 rounded bg-background px-2 py-1 text-xs text-muted-foreground">

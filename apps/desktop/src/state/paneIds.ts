@@ -48,7 +48,10 @@ export const isTerminal = (id: string | null | undefined): id is string => !!id 
 export const HOME_TERMINAL = "~";
 /** One shell is one tab: `terminal:<session>#<n>` (n counts the shells of that session that are open) */
 export const terminalPaneOf = (sessionId: string, n = 1) => `terminal:${sessionId}#${n}`;
-export const terminalSessionOf = (id: string) => id.slice("terminal:".length).replace(/#\d+$/, "");
+export const terminalSessionOf = (id: string) => id.slice("terminal:".length).replace(/#(\d+|cli)$/, "");
+/** A session's conversation in its agent's own CLI: `terminal:<session>#cli` (one per session) */
+export const agentCliPaneOf = (sessionId: string) => `terminal:${sessionId}#cli`;
+export const isAgentCli = (id: string | null | undefined): id is string => isTerminal(id) && id.endsWith("#cli");
 export const terminalNumberOf = (id: string) => Number(/#(\d+)$/.exec(id)?.[1] ?? 1);
 
 /** A read-only pane peeking at a child subagent ("subagent:<parent session id>:<subagent session id>") */

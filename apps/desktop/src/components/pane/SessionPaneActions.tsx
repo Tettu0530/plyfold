@@ -1,5 +1,5 @@
 import { isStopped } from "@/lib/types";
-import { ArrowUp, Bot, Columns3, Diff, Ellipsis, GitBranch, PanelRight, PanelRightClose, Square } from "lucide-react";
+import { ArrowUp, Bot, Columns3, Diff, Ellipsis, GitBranch, PanelRight, PanelRightClose, Square, SquareTerminal } from "lucide-react";
 import { useVisible } from "@/lib/visibility";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -7,9 +7,10 @@ import { useShallow } from "zustand/react/shallow";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
 import { canFork } from "@/lib/agents";
-import { api } from "@/lib/api";
+import { api, inTauri } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { touchedFiles, currentPlan } from "@/state/paneData";
+import { agentName } from "../icons";
 import { comparePaneOf, diffPaneOf, gitPaneOf, isListedRecord, leavesShowing, panelModeOf, useIsGitFolder, useStore } from "@/state/store";
 import { unpushed, useGitInfo } from "./GitMenu";
 import { ActionTip } from "../ActionTip";
@@ -66,7 +67,9 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
   const showSideChatInMenu = !isFullSubpanel && canSideChat && !sideOpen;
   const showReviewInMenu = !isFullSubpanel && inRepo && !r.reviewer;
   const hasTools = !!(r.worktree_path || git.info || inRepo || r.run_group || hasSubagents);
-  const showMoreMenu = !isFullSubpanel || (compact && hasTools) || !!(r.worktree_path || git.info);
+  // Claude Code and Codex can open the conversation in their own CLI
+  const hasCli = inTauri && !!r.acp_session_id && (r.agent === "claude" || r.agent === "codex");
+  const showMoreMenu = !isFullSubpanel || (compact && hasTools) || !!(r.worktree_path || git.info) || hasCli;
 
   const togglePanel = () => {
     const state = useStore.getState();
@@ -130,6 +133,20 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
     </button>
   );
 
+  const cliButton = hasCli && (
+    <button
+      type="button"
+      onClick={() => {
+        setMoreOpen(false);
+        useStore.getState().openAgentCli(id);
+      }}
+      className={cn(ACTION, "w-full justify-start gap-2 px-1.5 text-xs")}
+    >
+      <SquareTerminal className="size-3.5" aria-hidden />
+      <span className="min-w-0 truncate">{t("pane.openInCli", { agent: agentName(r.agent) })}</span>
+    </button>
+  );
+
   const tools = (
     <>
       {inRepo && (
@@ -189,6 +206,7 @@ export function SessionPaneActions({ id, compact }: { id: string; compact: boole
           >
             {compact && <div className="flex flex-wrap items-center gap-0.5">{tools}</div>}
             {gitButton}
+            {cliButton}
             {!isFullSubpanel && <PaneTools scope={id} alive={!isStopped(status)} onClose={() => setMoreOpen(false)} />}
             {showReviewInMenu && <ReviewButton mainId={id} showLabel />}
             {showSideChatInMenu && <SideChatButton mainId={id} showLabel />}

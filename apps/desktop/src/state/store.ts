@@ -83,7 +83,9 @@ import {
   isGit,
   isPreview,
   isSubagent,
+  isAgentCli,
   isTerminal,
+  agentCliPaneOf,
   subagentPaneOf,
   subagentTargetOf,
   terminalNumberOf,
@@ -806,6 +808,8 @@ export interface State extends PaneTabs {
   openFile: (path: string, line?: number, endLine?: number) => void;
   /** Opens the session's terminal beside its pane. */
   openTerminal: (id: string, anchor?: string) => void;
+  /** Open the session's conversation in its agent's own CLI, in a tab of the focused pane (the open one, if any) */
+  openAgentCli: (id: string) => void;
   /** The comparison a session belongs to, as a pane beside it (it grows out of that session's compare button) */
   openCompare: (group: string, from: string) => void;
   /** Start one session per chosen profile, each in a worktree of its own, with the same prompt, side by side */
@@ -1982,12 +1986,16 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       // A new shell each time, in the focused pane: the lowest number not in use for this session
       const used = new Set(
         openTabs(s)
-          .filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)
+          .filter((tab) => isTerminal(tab) && !isAgentCli(tab) && terminalSessionOf(tab) === id)
           .map(terminalNumberOf),
       );
       let n = 1;
       while (used.has(n)) n++;
       void get().openInPane(terminalPaneOf(id, n), s.focusedPane, anchor ?? `${id}:shells`);
+    },
+
+    openAgentCli: (id) => {
+      void get().openInPane(agentCliPaneOf(id), get().focusedPane, `${id}:cli`);
     },
 
     openSubagent: (parentId, subagentId, slot) => {
