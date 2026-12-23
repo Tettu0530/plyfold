@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { diffAnchor } from "./diffAnnotations";
+import { diffAnchor, diffRevision } from "./diffAnnotations";
 import { parsePatch } from "./patch";
 
 const [{ path, lines }] = parsePatch(`diff --git a/a.txt b/a.txt
@@ -30,4 +30,12 @@ it("starts a new range across a hunk boundary", () => {
     end: 50,
     excerpt: "other new",
   });
+});
+
+it("gives a diff's revision from what is shown and its patch", () => {
+  const patch = "diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-one\n+two\n";
+  expect(diffRevision("working", patch)).toBe(diffRevision("working", patch));
+  expect(diffRevision("working", patch)).not.toBe(diffRevision("working", patch.replace("two", "three")));
+  expect(diffRevision("working", patch)).not.toBe(diffRevision("branch:refs/heads/main", patch));
+  expect(diffRevision("working", "")).toMatch(/^working:0:[0-9a-f]{8}$/);
 });

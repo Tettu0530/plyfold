@@ -78,6 +78,27 @@ function useDiff(id: string, status: string, active: boolean): DiffSum | null {
   return sum;
 }
 
+/**
+ * The branch a candidate would merge into: the one checked out in the original repository, which all the candidates
+ * share. Null until known, or when that checkout is not on a branch
+ */
+function useMergeTarget(id: string | undefined, active: boolean): string | null {
+  const version = useStore((s) => s.diffVersion);
+  const [target, setTarget] = useState<{ id: string; name: string | null } | null>(null);
+  useEffect(() => {
+    if (!id || !active) return;
+    let alive = true;
+    void api.worktreeStatus(id).then(
+      (st) => alive && setTarget({ id, name: st.target ?? null }),
+      () => alive && setTarget({ id, name: null }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [id, active, version]);
+  return target && target.id === id ? target.name : null;
+}
+
 export function ComparePane({ index, id, active }: { index: number; id: string; active: boolean }) {
   const t = useT();
   const group = compareGroupOf(id);
@@ -112,6 +133,7 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
     [answer, members],
   );
   const checks = useCompareChecks(group, members[0]?.record.repo_path ?? null, members, active);
+  const mergeTarget = useMergeTarget(members[0]?.record.id, active);
   // After one is merged: which, and where it went
   const [merged, setMerged] = useState<{ id: string; target: string } | null>(null);
   const [merging, setMerging] = useState(false);
@@ -246,6 +268,7 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
             number={position + 1}
             title={v.record.title !== title ? v.record.title : undefined}
             mergeBlocked={changing}
+            mergeTarget={mergeTarget}
             onMerge={(reason) => merge(v.record.id, reason)}
           />
         ))}
@@ -384,6 +407,7 @@ function Row({
   number,
   title,
   mergeBlocked,
+  mergeTarget,
   onMerge,
 }: {
   active: boolean;
@@ -401,6 +425,8 @@ function Row({
   number: number;
   title?: string;
   mergeBlocked: boolean;
+  /** Where a merge goes (the branch checked out in the original repository), once known */
+  mergeTarget: string | null;
   onMerge: (reason: string) => Promise<boolean>;
 }) {
   const t = useT();
@@ -416,6 +442,8 @@ function Row({
   const isMerged = merged?.id === r.id;
   const profile = runName(r);
   const outdatedChecks = !verifying && evidence?.checks && evidence.checks.revision !== evidence.revision;
+  // The same words as the Git pane's merge
+  const mergeLabel = mergeTarget ? t("diff.mergeInto", { target: mergeTarget }) : t("compare.merge");
 
   return (
     <div className={cn("flex flex-col gap-2 nested-surface-3 border", (isMerged || recommended) && "border-working/40")}>
@@ -504,7 +532,7 @@ function Row({
                 disabled={mergeBlocked || busy}
                 primary
               >
-                {t("compare.mergeYes")}
+                {mergeLabel}
               </Action>
               <Action onClick={() => setConfirm(false)} disabled={mergeBlocked}>
                 {t("sessionMenu.cancel")}
@@ -518,7 +546,7 @@ function Row({
               disabled={mergeBlocked || busy || !diff || diff.files === 0}
               title={busy ? t("compare.mergeBusy") : !diff || diff.files === 0 ? t("compare.mergeNothing") : undefined}
             >
-              {t("compare.merge")}
+              {mergeLabel}
             </Action>
           ))}
       </div>

@@ -116,7 +116,7 @@ function SessionHistory({ r, busy }: { r: SessionRecord; busy: boolean }) {
 
 type Action = "commit" | "push" | "pull" | "fetch" | "merge" | "pr" | "discard" | "editor" | "openPr" | "openBranch";
 type Confirmation = Extract<Action, "commit" | "pr" | "discard">;
-type ActionItem = { id: Action; label: string; Icon: LucideIcon; disabled?: boolean };
+type ActionItem = { id: Action; label: string; Icon: LucideIcon; disabled?: boolean; hint?: string };
 
 function CheckoutOverview({
   r,
@@ -135,7 +135,8 @@ function CheckoutOverview({
   const { info, error, refresh } = useGitInfo(active ? r.id : "", busy, original, true);
   const diffVersion = useStore((s) => s.diffVersion);
   const [worktree, setWorktree] = useState<WtStatus | null>(null);
-  const [prResult, setPrResult] = useState<{ branch: string; pr: PullRequest | null } | null>(null);
+  // The PR lookup for a branch: its PR (null when it has none), or that the lookup failed
+  const [prResult, setPrResult] = useState<{ branch: string; pr: PullRequest | null; failed?: boolean } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [message, setMessage] = useState(r.title);
   // The files the commit will hold: every changed file until some are unticked
@@ -200,7 +201,7 @@ function CheckoutOverview({
       const current = ++request;
       void api.pullRequest(r.id).then(
         (pr) => current === request && setPrResult({ branch, pr }),
-        () => current === request && setPrResult(null),
+        () => current === request && setPrResult({ branch, pr: null, failed: true }),
       );
     };
     read();
@@ -246,7 +247,10 @@ function CheckoutOverview({
   }
 
   const branchUrl = info.web_url && branch ? `${info.web_url}/tree/${branch.split("/").map(encodeURIComponent).join("/")}` : info.web_url;
-  const prKnown = !!branch && prResult?.branch === branch;
+  const prLooked = !!branch && prResult?.branch === branch;
+  const prFailed = prLooked && !!prResult.failed;
+  // Known: looked up, and the answer came back (a PR, or none)
+  const prKnown = prLooked && !prFailed;
   const pr = prKnown ? prResult.pr : null;
   const target = worktree?.target;
   const onSessionBranch = !managed || (!!worktree?.on_session_branch && branch === r.branch);
@@ -260,13 +264,13 @@ function CheckoutOverview({
   const canDiscard = managed && onSessionBranch && !!worktree && (worktree.dirty || worktree.commits > 0);
 
   const commit: ActionItem = { id: "commit", label: t("diff.commitEllipsis"), Icon: GitCommitHorizontal, disabled: !canCommit || busy };
-  const push: ActionItem = { id: "push", label: t("pane.gitPush"), Icon: ArrowUp, disabled: !canPush || busy };
-  const pull: ActionItem = { id: "pull", label: t("pane.gitPull"), Icon: ArrowDown, disabled: !canPull || busy };
+  const push: ActionItem = { id: "push", label: t("pane.gitPush"), Icon: ArrowUp, disabled: !canPush || busy, hint: t("pane.gitPushHint") };
+  const pull: ActionItem = { id: "pull", label: t("pane.gitPull"), Icon: ArrowDown, disabled: !canPull || busy, hint: t("pane.gitPullHint") };
   const createPr: ActionItem = { id: "pr", label: t("diff.createPr"), Icon: GitPullRequest, disabled: !canCreatePr || busy };
   const openPr: ActionItem = { id: "openPr", label: t("pane.gitOpenPr"), Icon: ExternalLink };
   const primary = canCommit ? commit : pr?.state === "MERGED" && !canPush ? openPr : canPull ? pull : canPush ? push : canCreatePr ? createPr : null;
   const actions: ActionItem[] = [
-    { id: "fetch", label: t("pane.gitFetch"), Icon: RefreshCw, disabled: !hasRemote },
+    { id: "fetch", label: t("pane.gitFetch"), Icon: RefreshCw, disabled: !hasRemote, hint: t("pane.gitFetchHint") },
     push,
     pull,
     ...(managed ? [createPr] : []),
@@ -382,7 +386,9 @@ function CheckoutOverview({
           {!original && hasRemote && branch && (
             <div className="flex flex-wrap items-center justify-between gap-2 py-2">
               <dt className="text-muted-foreground">{t("pane.gitPullRequest")}</dt>
-              <dd className="min-w-0">{pr ? <PrRow pr={pr} title={r.title} /> : t(prKnown ? "pane.gitNoPr" : "pane.gitLoading")}</dd>
+              <dd className="min-w-0">
+                {pr ? <PrRow pr={pr} title={r.title} /> : t(prFailed ? "pane.gitPrFailed" : prKnown ? "pane.gitNoPr" : "pane.gitLoading")}
+              </dd>
             </div>
           )}
           {!original &&
@@ -505,7 +511,7 @@ function CheckoutOverview({
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 {primary && (
-                  <button type="button" className={PRIMARY} disabled={primary.disabled || !!running} onClick={() => choose(primary.id)}>
+                  <button type="button" className={PRIMARY} title={primary.hint} disabled={primary.disabled || !!running} onClick={() => choose(primary.id)}>
                     {running === primary.id ? <Spinner className="size-3.5" aria-hidden /> : <primary.Icon className="size-3.5" aria-hidden />}
                     {primary.label}
                   </button>
@@ -522,8 +528,14 @@ function CheckoutOverview({
                       sideOffset={4}
                       className="z-[80] min-w-44 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
                     >
-                      {menu.map(({ id, label, Icon, disabled }) => (
-                        <DropdownMenu.Item key={id} className={cn(ITEM, id === "discard" && "text-error")} disabled={disabled} onSelect={() => choose(id)}>
+                      {menu.map(({ id, label, Icon, disabled, hint }) => (
+                        <DropdownMenu.Item
+                          key={id}
+                          title={hint}
+                          className={cn(ITEM, id === "discard" && "text-error")}
+                          disabled={disabled}
+                          onSelect={() => choose(id)}
+                        >
                           <Icon className="size-3.5" aria-hidden />
                           {label}
                         </DropdownMenu.Item>

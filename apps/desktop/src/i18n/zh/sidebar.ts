@@ -31,7 +31,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "从队列中移除「{title}」",
   taskFailed: "无法开始：{error}",
   pinned: "已固定",
-  unmergedKept: "{branch} 有 {count} 个 {against} 中没有的提交，因此将保留该分支",
+  unmergedKept: "{branch} 有 {count} 个 {against} 中没有的提交，因此将保留该分支。",
   unmergedKeptMany: "{count} 个分支有未合并的提交，将保留这些分支。",
-  keptBranch: "已保留分支 {branch}：它有 {count} 个 {against} 中没有的提交。如果不再需要，可以用 git branch -D {branch} 删除",
+  keptBranch: "已保留分支 {branch}：它有 {count} 个 {against} 中没有的提交。如果不再需要，可以用 git branch -D {branch} 删除。",
 };

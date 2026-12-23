@@ -3,7 +3,7 @@ import { useVisible } from "@/lib/visibility";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "@/lib/api";
-import { diffAnchor, readDiffComments, type DiffAnchor, type DiffSide } from "@/lib/diffAnnotations";
+import { diffAnchor, diffRevision, readDiffComments, type DiffAnchor, type DiffSide } from "@/lib/diffAnnotations";
 import { parsePatch, toSplit, type FilePatch, type PatchLine } from "@/lib/patch";
 import type { Diff, FileStat, GitHistory } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -72,7 +72,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   const narrow = width < NARROW_PX;
   const [loaded, setLoaded] = useState<{ key: string; data: Diff | null; error: string | null; revision?: string; snapshotError?: string }>();
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [comments, setComments] = useState(() => (sessionDiff ? readDiffComments(sid) : []));
+  const [comments, setComments] = useState(() => (turn ? [] : readDiffComments(sid)));
   const [selection, setSelection] = useState<{ anchor: DiffAnchor; origin: number } | null>(null);
   const [sel, setSel] = useState(0);
   // Narrow: whether a file's diff replaces the list
@@ -97,13 +97,26 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   const [columnWidth, setColumnWidth] = useColumnWidth();
   const isGit = useIsGitFolder(record?.repo_path);
   const canRead = !!record?.repo_path && !record.chat && !record.side_of && isGit;
-  const canReview = sessionDiff && !!record?.run_group && !record.trashed_at;
+  // Diff comments go to the session itself. A comparison's candidate is reviewed on the engine's snapshot of its
+  // worktree, as before; any other session on the diff shown, whose revision is a hash of its patch
+  const comparison = sessionDiff && !!record?.run_group;
+  const canReview = canRead && !turn && !record?.trashed_at;
   const targets = branchInfo?.branches.map((b) => ({ ...b, ref: `refs/${b.remote ? "remotes" : "heads"}/${b.name}` })) ?? [];
   const branchTarget =
     targets.find((b) => b.ref === chosenTarget) ??
     targets.find((b) => b.name === branchInfo?.base) ??
     targets.find((b) => !b.remote && (b.name === "main" || b.name === "master"));
   const targetRef = branchTarget?.ref;
+  const scope = useMemo(
+    () =>
+      turn
+        ? ({ kind: "turn", ...turn } as const)
+        : tab === "branch" && targetRef
+          ? ({ kind: "branch", target: targetRef } as const)
+          : ({ kind: sessionDiff ? "session" : "working" } as const),
+    [turn, tab, targetRef, sessionDiff],
+  );
+  const scopeName = scope.kind === "branch" ? `branch:${scope.target}` : scope.kind;
   // Comments need the exact snapshot they were written on, so whitespace is only ignored without them
   const readWhitespace = ignoreWhitespace && !(canReview && commentsOpen);
   const diffKey = `${tab}:${targetRef ?? ""}:${readWhitespace}`;
@@ -136,6 +149,20 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     };
   }, [canRead, diffVersion, sid, status, tab, visible]);
 
+  // The branch a session's changes are read against, to name it ("from main"): the original checkout's branch
+  const [sessionBase, setSessionBase] = useState<string | null>(null);
+  useEffect(() => {
+    if (!visible || !sessionDiff || !record?.worktree_path) return;
+    let alive = true;
+    void api.worktreeStatus(sid).then(
+      (st) => alive && setSessionBase(st.target ?? null),
+      () => alive && setSessionBase(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [visible, sessionDiff, record?.worktree_path, sid, diffVersion]);
+
   // On open, after worktree actions and status changes, when the window comes back, and every few seconds while the
   // agent works (it edits files mid-turn)
   // Polling refreshes what is on screen: none while the tab is behind another or the window is hidden
@@ -146,14 +173,9 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
     const reload = () => {
       const current = ++request;
       const generation = `${diffVersion}:${status ?? ""}`;
-      const scope = turn
-        ? ({ kind: "turn", ...turn } as const)
-        : tab === "branch" && targetRef
-          ? ({ kind: "branch", target: targetRef } as const)
-          : ({ kind: sessionDiff ? "session" : "working" } as const);
       const read = async () => {
         let snapshotError: string | undefined;
-        if (canReview && commentsOpen) {
+        if (canReview && comparison && commentsOpen) {
           try {
             const [revision, data] = await api.candidateDiffSnapshot(sid, generation);
             return { revision, data };
@@ -161,7 +183,10 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
             snapshotError = String(problem);
           }
         }
-        return { data: await api.sessionDiff(sid, scope, generation, readWhitespace ? { ignore_whitespace: true } : undefined), snapshotError };
+        const data = await api.sessionDiff(sid, scope, generation, readWhitespace ? { ignore_whitespace: true } : undefined);
+        // Outside a comparison, comments are written on the diff as shown (never one read with whitespace ignored)
+        const revision = canReview && !comparison && !readWhitespace ? diffRevision(scopeName, data.patch) : undefined;
+        return { data, revision, snapshotError };
       };
       void read().then(
         (result) => {
@@ -193,7 +218,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
       window.removeEventListener("focus", reload);
       if (timer) clearInterval(timer);
     };
-  }, [sid, status, busy, diffVersion, tab, targetRef, diffKey, sessionDiff, turn, canRead, canReview, commentsOpen, visible, readWhitespace]);
+  }, [sid, status, busy, diffVersion, tab, targetRef, diffKey, scope, scopeName, turn, canRead, canReview, comparison, commentsOpen, visible, readWhitespace]);
 
   const { files, total } = useMemo(() => {
     const byPath = new Map<string, FilePatch>();
@@ -399,7 +424,9 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5">
         {sessionDiff || turn ? (
-          <span className="text-xs text-muted-foreground">{t(turn ? "diff.turnChanges" : "diff.sessionChanges")}</span>
+          <span className="text-xs text-muted-foreground">
+            {turn ? t("diff.turnChanges") : sessionBase ? t("diff.branchChangesFrom", { base: sessionBase }) : t("diff.branchChanges")}
+          </span>
         ) : (
           <Segmented<"changes" | "branch">
             label={t("diff.viewLabel")}
@@ -524,6 +551,10 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
       {canReview && (
         <DiffComments
           id={sid}
+          comparison={comparison}
+          verify={() =>
+            comparison ? api.comparisonRevision(sid) : api.sessionDiff(sid, scope, `verify:${Date.now()}`).then((fresh) => diffRevision(scopeName, fresh.patch))
+          }
           open={commentsOpen}
           comments={comments}
           setComments={setComments}
