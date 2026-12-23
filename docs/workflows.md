@@ -245,7 +245,8 @@ record, the access level and the tokens used.
 - **Sidebar**: the sessions a workflow started are grouped under it, collapsed by default.
 - **Needs you**: a workflow waiting to be allowed, a `plyfold.ask` question, and the permission requests and errors of
   the sessions it started are listed under the workflow in the title bar's inbox, with every other request waiting on
-  the person. Allowing in place gives the sessions the access the workflow asked for (open it to choose another); a
+  the person. So are an Ultra Workflow's `ask_person` questions, a task whose run failed (until the orchestrator judges
+  or restarts it), and a workflow that failed while Plyfold was open; Mark read sets the last two aside. Allowing in place gives the sessions the access the workflow asked for (open it to choose another); a
   question with options that takes one answer is answered in place, other questions open the asking session.
 - **Comparison**: sessions started on one task are tagged with the workflow id. The comparison and merge tools can
   take them as candidates.
@@ -335,9 +336,33 @@ the goal. It names the tools above and asks the orchestrator to:
 
 ### In the window
 
-The workflow side panel shows the goal and the plan (one row per task with its state; the detail, dependencies and
-the orchestrator's note on hover; a task with a session opens it), then the sessions as for any workflow, the
-orchestrator first. Starting one from the window comes next.
+**Starting.** The person can ask for one without an agent writing the call, in two places:
+
+- A new session's draft: the start mode **Ultra Workflow** (or `/ultra-workflow` in its "/" menu, which switches to
+  it). The chosen profile runs the orchestrator, and the text is the goal.
+- A coding session's composer: `/ultra-workflow` in the "/" menu opens a form above the composer with the goal (what
+  was typed after the command, if anything) and the orchestrator's profile (the session's own by default).
+
+Both have the limits one click away, with the engine's defaults: any profile for its tasks, `full_access` as the
+ceiling, no commands, 50 sessions, 4 at once, no budget. The form checks what `run_ultra_workflow` would refuse (an
+empty goal or one over 20,000 bytes, an unknown profile, more than 10 commands or one over 500 bytes, numbers out of
+range) before sending. Sending records the request as `run_ultra_workflow` does, from that session (the draft starts
+its session first, without a prompt), so the same approval card appears above its composer; nothing runs until the
+person allows it there. The result comes back to that session as a message, as for any workflow.
+
+**Following.** The workflow side panel shows, in place of phases:
+
+- The orchestrator, pinned on top: its session's state, its profile, how often Plyfold restarted, woke or reminded
+  it, and a way to its session.
+- The plan as a task list, each task after the tasks it depends on (otherwise in plan order): its state as an icon
+  (waiting on dependencies, ready, queued, working, waiting for review, failed, stopped, done, skipped), its title,
+  its profile, the number of runs when it ran more than once, and a way to its session. Hovering a task shows its
+  state, detail, dependencies and the orchestrator's note; opening it shows the same with each dependency's state, and
+  the error of a failed run. Done and skipped tasks fold into one row, closed by default.
+- The goal, every session it started (a task's earlier runs included), the limits, the shared state and the record,
+  each folded.
+
+The sidebar groups the orchestrator and the task sessions under the session that asked, as for a script workflow.
 
 ## Where it lives in the code
 
