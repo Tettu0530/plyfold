@@ -71,7 +71,7 @@ pub(crate) fn empty_folder(state_dir: &Path, workflow: &str) -> PathBuf {
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
-    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canonical = |p: &Path| plain_canonical(p).unwrap_or_else(|| p.to_path_buf());
     canonical(a) == canonical(b)
 }
 
@@ -114,7 +114,7 @@ fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
         // Before the file exists, so no diff ever lists it
         plyfold_worktree::exclude(root, EXCLUDE_PATTERN).map_err(io::Error::other)?;
     }
-    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let dir = plain_canonical(&dir).unwrap_or(dir);
     loop {
         let n = next_number(&dir)?;
         let path = dir.join(format!("{n}.md"));
@@ -182,6 +182,16 @@ pub(crate) fn forget_workflow(state_dir: &Path, workflow: &str) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Canonicalizes a path. On Windows this drops the verbatim prefix (`\\?\C:\...`): git cannot
+/// create worktrees under such paths, and agents see the path in the prompt.
+pub(crate) fn plain_canonical(p: &Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(p).ok()?;
+    match dir.to_str().and_then(|d| d.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC\\") => Some(PathBuf::from(plain)),
+        _ => Some(dir),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,12 +200,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("plyfold-prompt-file-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let dir = std::fs::canonicalize(&dir).unwrap();
-        // Windows canonicalizes to a verbatim path (\\?\C:\...), which git cannot create worktrees under
-        match dir.to_str().and_then(|d| d.strip_prefix(r"\\?\")) {
-            Some(plain) => PathBuf::from(plain),
-            None => dir,
-        }
+        super::plain_canonical(&dir).unwrap()
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
