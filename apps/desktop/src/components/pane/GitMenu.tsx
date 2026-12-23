@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import type { GitInfo, PullRequest } from "@/lib/types";
+import { noteGitInfo } from "@/state/gitStatus";
 import { useStore } from "@/state/store";
 
 export { unpushed } from "@/lib/gitNextStep";
@@ -24,6 +25,8 @@ export function useGitInfo(id: string, busy: boolean, original = false, live = f
       // Reads that run at once share one result; one after a change in the window does not join an older read
       const next = await api.gitInfo(id, original, String(diffVersion));
       if (current !== request.current) return;
+      // The sidebar's icon reads the session's own checkout from here
+      if (!original) noteGitInfo(id, next, diffVersion);
       setInfo(next);
       setError(null);
     } catch (problem) {

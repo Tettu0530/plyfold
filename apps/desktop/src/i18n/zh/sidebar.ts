@@ -34,4 +34,13 @@ export const sidebar: Record<keyof typeof source, string> = {
   unmergedKept: "{branch} 有 {count} 个 {against} 中没有的提交，因此将保留该分支。",
   unmergedKeptMany: "{count} 个分支有未合并的提交，将保留这些分支。",
   keptBranch: "已保留分支 {branch}：它有 {count} 个 {against} 中没有的提交。如果不再需要，可以用 git branch -D {branch} 删除。",
+  gitConflict: "因冲突而停止",
+  gitMerged: "PR #{number} 已合并",
+  gitPrOpen: "PR #{number} 已打开",
+  gitPrDraft: "PR #{number} 是草稿",
+  gitChecksFailed: "检查失败",
+  gitChecksPending: "检查正在运行",
+  gitChecksPassed: "检查全部通过",
+  gitChanges: "{count} 个文件有未提交的更改",
+  gitAhead: "{count} 个提交尚未推送",
 };

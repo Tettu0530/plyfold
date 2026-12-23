@@ -35,6 +35,7 @@ import { nextGitStep, type NoStepReason } from "@/lib/gitNextStep";
 import { fixChecksPrompt, resolvePrompt } from "@/lib/gitPrompts";
 import type { BranchStatus, FileStat, GitInfo, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { notePullRequest } from "@/state/gitStatus";
 import { gitSessionOf, loadSession, useIsGitFolder, useStore } from "@/state/store";
 import { Spinner } from "../icons";
 import { Keys } from "../Keys";
@@ -251,7 +252,10 @@ function CheckoutOverview({
     const read = () => {
       const current = ++request;
       void api.pullRequest(r.id).then(
-        (pr) => current === request && setPrResult({ branch, pr }),
+        (pr) => {
+          notePullRequest(r.id, branch, pr, diffVersion);
+          if (current === request) setPrResult({ branch, pr });
+        },
         () => current === request && setPrResult({ branch, pr: null, failed: true }),
       );
     };

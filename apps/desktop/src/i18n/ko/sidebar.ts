@@ -34,4 +34,13 @@ export const sidebar: Record<keyof typeof source, string> = {
   unmergedKept: "{branch}에는 {against}에 없는 커밋이 {count}개 있으므로 브랜치는 삭제하지 않고 남겨 둡니다",
   unmergedKeptMany: "병합되지 않은 커밋이 있는 브랜치 {count}개는 삭제하지 않고 남겨 둡니다.",
   keptBranch: "브랜치 {branch}에는 {against}에 없는 커밋이 {count}개 있어 남겨 두었습니다. 필요 없으면 git branch -D {branch}로 삭제할 수 있습니다",
+  gitConflict: "충돌로 멈춰 있습니다",
+  gitMerged: "PR #{number}은 병합되었습니다",
+  gitPrOpen: "PR #{number}이 열려 있습니다",
+  gitPrDraft: "PR #{number}은 초안입니다",
+  gitChecksFailed: "체크가 실패하고 있습니다",
+  gitChecksPending: "체크가 진행 중입니다",
+  gitChecksPassed: "체크를 모두 통과했습니다",
+  gitChanges: "커밋하지 않은 변경이 있는 파일 {count}개",
+  gitAhead: "push하지 않은 커밋 {count}개",
 };

@@ -32,4 +32,13 @@ export const sidebar = {
   unmergedKept: "{branch} には {against} にないコミットが {count} 件あるので、ブランチは削除せずに残します",
   unmergedKeptMany: "マージしていないコミットのあるブランチ {count} 本は、削除せずに残します。",
   keptBranch: "ブランチ {branch} には {against} にないコミットが {count} 件あるので残しました。不要なら git branch -D {branch} で削除できます",
+  gitConflict: "コンフリクトで止まっています",
+  gitMerged: "PR #{number} はマージ済みです",
+  gitPrOpen: "PR #{number} はオープン中です",
+  gitPrDraft: "PR #{number} は下書きです",
+  gitChecksFailed: "チェックが失敗しています",
+  gitChecksPending: "チェックを実行中です",
+  gitChecksPassed: "チェックはすべて成功しました",
+  gitChanges: "未コミットの変更があるファイルが {count} 件あります",
+  gitAhead: "push していないコミットが {count} 件あります",
 } satisfies Record<string, string>;

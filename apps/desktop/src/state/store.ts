@@ -92,6 +92,7 @@ import {
   turnDiffPaneOf,
 } from "./paneIds";
 import { ensureSubagentEntry, reduceSubagentEvent, type SubagentView } from "./subagentViews";
+import { forgetGitStatus } from "./gitStatus";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -3108,6 +3109,7 @@ function forgetSessions(ids: readonly string[]) {
     steeringRequests.delete(id);
     deferredSteering.delete(id);
     openingSideChats.delete(id);
+    forgetGitStatus(id);
   }
   if (effort) {
     try {

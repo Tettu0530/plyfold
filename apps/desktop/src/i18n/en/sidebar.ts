@@ -35,4 +35,13 @@ export const sidebar: Record<keyof typeof source, string> = {
   unmergedKeptMany: "{count, plural, one {# branch has} other {# branches have}} unmerged commits and will be kept.",
   keptBranch:
     "Kept the branch {branch}: {against} does not have {count, plural, one {# of its commits} other {# of its commits}}. If you no longer need it, delete it with git branch -D {branch}",
+  gitConflict: "Stopped on conflicts",
+  gitMerged: "PR #{number} is merged",
+  gitPrOpen: "PR #{number} is open",
+  gitPrDraft: "PR #{number} is a draft",
+  gitChecksFailed: "Checks are failing",
+  gitChecksPending: "Checks are running",
+  gitChecksPassed: "Checks passed",
+  gitChanges: "{count, plural, one {# file} other {# files}} with uncommitted changes",
+  gitAhead: "{count, plural, one {# commit} other {# commits}} to push",
 };
