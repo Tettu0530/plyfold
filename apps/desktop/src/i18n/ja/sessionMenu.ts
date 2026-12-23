@@ -29,4 +29,6 @@ export const sessionMenu = {
   rerunRun: "再実行する",
   suspend: "休止",
   resume: "再開",
+  cleanUpWorktrees: "worktree を整理",
+  rerunSetup: "準備を再実行",
 } satisfies Record<string, string>;

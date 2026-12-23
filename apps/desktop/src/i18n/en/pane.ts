@@ -333,4 +333,18 @@ export const pane: Record<keyof typeof source, string> = {
   mdOverwrite: "Overwrite with mine",
   mdDiffCaption: "Changes from the disk version to yours",
   mdSaveFailed: "Could not save: {error}",
+  gitMergedOffer: "Merged. Remove the worktree?",
+  gitNotNow: "Not now",
+  setupAskTitle: "This repository's .plyfold.yaml asks to run setup commands",
+  setupAsk:
+    "They run in this worktree before the agent starts. Once allowed, they run in this repository's new worktrees without asking until the list changes.",
+  setupCommands: "Setup commands",
+  setupAllow: "Run and remember",
+  setupSkip: "Skip",
+  setupRunning: "Setting up {step}/{total}",
+  setupFailed: "Setup command {step}/{total} failed",
+  setupTimedOut: "Setup command {step}/{total} timed out",
+  setupRerun: "Rerun",
+  setupDismiss: "Dismiss",
+  setupOutput: "Output",
 };

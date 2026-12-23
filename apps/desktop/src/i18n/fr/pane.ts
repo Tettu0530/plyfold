@@ -335,4 +335,18 @@ export const pane: Record<keyof typeof source, string> = {
   mdOverwrite: "Écraser avec la mienne",
   mdDiffCaption: "Changements de la version du disque vers la vôtre",
   mdSaveFailed: "Enregistrement impossible : {error}",
+  gitMergedOffer: "Fusionné. Supprimer le worktree ?",
+  gitNotNow: "Plus tard",
+  setupAskTitle: "Le .plyfold.yaml de ce dépôt demande à lancer des commandes de préparation",
+  setupAsk:
+    "Elles s'exécutent dans ce worktree avant le démarrage de l'agent. Une fois autorisées, elles s'exécutent sans demander dans les nouveaux worktrees de ce dépôt tant que la liste ne change pas.",
+  setupCommands: "Commandes de préparation",
+  setupAllow: "Lancer et mémoriser",
+  setupSkip: "Ignorer",
+  setupRunning: "Préparation {step}/{total}",
+  setupFailed: "Échec de la commande de préparation {step}/{total}",
+  setupTimedOut: "Délai dépassé pour la commande de préparation {step}/{total}",
+  setupRerun: "Relancer",
+  setupDismiss: "Fermer",
+  setupOutput: "Sortie",
 };

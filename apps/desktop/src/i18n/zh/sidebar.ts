@@ -36,4 +36,13 @@ export const sidebar: Record<keyof typeof source, string> = {
   keptBranch: "已保留分支 {branch}：它有 {count} 个 {against} 中没有的提交。如果不再需要，可以用 git branch -D {branch} 删除。",
   hideSuspended: "隐藏休眠的会话",
   suspendedHidden: "已隐藏 {count} 个休眠的会话",
+  gitConflict: "因冲突而停止",
+  gitMerged: "PR #{number} 已合并",
+  gitPrOpen: "PR #{number} 已打开",
+  gitPrDraft: "PR #{number} 是草稿",
+  gitChecksFailed: "检查失败",
+  gitChecksPending: "检查正在运行",
+  gitChecksPassed: "检查全部通过",
+  gitChanges: "{count} 个文件有未提交的更改",
+  gitAhead: "{count} 个提交尚未推送",
 };

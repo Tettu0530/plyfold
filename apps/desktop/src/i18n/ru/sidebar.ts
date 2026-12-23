@@ -39,4 +39,13 @@ export const sidebar: Record<keyof typeof source, string> = {
     "Ветка {branch} сохранена: в {against} нет {count, plural, one {# её коммита} few {# её коммитов} many {# её коммитов} other {# её коммита}}. Если она больше не нужна, удалите её командой git branch -D {branch}",
   hideSuspended: "Скрыть приостановленные сеансы",
   suspendedHidden: "Скрыто приостановленных сеансов: {count}",
+  gitConflict: "Остановлено из-за конфликтов",
+  gitMerged: "PR #{number} слит",
+  gitPrOpen: "PR #{number} открыт",
+  gitPrDraft: "PR #{number} в черновике",
+  gitChecksFailed: "Проверки не проходят",
+  gitChecksPending: "Проверки выполняются",
+  gitChecksPassed: "Проверки пройдены",
+  gitChanges: "Файлов с незакоммиченными изменениями: {count}",
+  gitAhead: "Не отправлено коммитов: {count}",
 };

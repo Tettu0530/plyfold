@@ -46,6 +46,7 @@ fn event_session_id(event: &plyfold_core::EngineEvent) -> &str {
         | E::FormResolved { session_id, .. }
         | E::TurnEnded { session_id, .. }
         | E::Notice { session_id, .. }
+        | E::Setup { session_id, .. }
         | E::Info { session_id, .. }
         | E::LiveTurn { session_id, .. }
         | E::Renamed { session_id, .. }

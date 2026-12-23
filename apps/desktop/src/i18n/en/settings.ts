@@ -253,4 +253,18 @@ export const settings: Record<keyof typeof source, string> = {
   markdownModeEdit: "Edit",
   markdownModeSource: "Source",
   markdownModeDetail: "How the file view first shows a Markdown file. Files over 600 KB open as source",
+  sectionWorktrees: "Worktrees",
+  worktreesEmpty: "No session has a worktree.",
+  worktreesNote: "Session worktrees, least recently active first. Deleting one deletes its session too.",
+  worktreesPicked: "{count} of {total} selected",
+  worktreesPickMerged: "Select merged",
+  worktreesRemove: "{count, plural, one {Delete # worktree} other {Delete # worktrees}}",
+  worktreesRemoveConfirm:
+    "{count, plural, one {Deletes # session along with its worktree and branch.} other {Deletes # sessions along with their worktrees and branches.}} This cannot be undone.",
+  worktreesRemoveRun: "Delete sessions and worktrees",
+  worktreesRemoveFailed: "Could not delete “{title}”: {error}",
+  worktreesBusy: "Cannot be deleted while the agent's turn runs",
+  worktreesTrashed: "In the trash",
+  worktreesMerged: "Merged into {against}",
+  worktreesUnmerged: "{count, plural, one {# commit} other {# commits}} not in {against}",
 };

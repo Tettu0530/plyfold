@@ -233,10 +233,18 @@ pub(crate) async fn pull_request(state: State<'_, AppState>, id: String) -> CmdR
     blocking(&state, move |e| e.pull_request(&id)).await
 }
 
+/// Push the session's branch and open a PR. Plugins' pr_create hooks may set the title and body; what they leave
+/// unset comes from the given title and body (the comparison view drafts them), then the defaults
 #[tauri::command]
-pub(crate) async fn create_pr(state: State<'_, AppState>, id: String) -> CmdResult<String> {
-    // Plugins' pr_create hooks may set the title and body
-    git_write(state.engine.create_pr_checked(&id)).await.map_err(err)
+pub(crate) async fn create_pr(state: State<'_, AppState>, id: String, title: Option<String>, body: Option<String>) -> CmdResult<String> {
+    let draft = plyfold_core::hooks::PrDraft { title, body };
+    git_write(state.engine.create_pr_checked(&id, draft)).await.map_err(err)
+}
+
+/// Whether a PR can be opened from the session's folder: gh installed, an origin, and gh signed in to its host
+#[tauri::command]
+pub(crate) async fn gh_status(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::remote::GhStatus> {
+    blocking(&state, move |e| e.gh_status(&id)).await
 }
 
 #[tauri::command]

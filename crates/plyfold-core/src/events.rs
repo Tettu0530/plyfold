@@ -141,6 +141,11 @@ pub enum EngineEvent {
         session_id: String,
         mail_id: String,
     },
+    /// A session's repository setup (`.plyfold.yaml`) moved on: asking, running, done, failed or skipped
+    Setup {
+        session_id: String,
+        progress: Option<crate::setup::SetupProgress>,
+    },
     /// Something to tell the user (launch failures, no response, reopen results, etc.)
     Notice {
         session_id: String,

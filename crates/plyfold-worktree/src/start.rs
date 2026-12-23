@@ -91,9 +91,15 @@ fn fetch_for_start(root: &Path) -> bool {
     reached
 }
 
-/// The branch a new session starts from when none is picked: the remote's default branch ("origin/main"), else the
-/// branch checked out in the repository. None for a detached HEAD in a repository without a remote
+/// The branch a new session starts from when none is picked: the `start_branch` of the repository's `.plyfold.yaml`
+/// when it names a branch that exists, else the remote's default branch ("origin/main"), else the branch checked out
+/// in the repository. None for a detached HEAD in a repository without a remote
 pub fn default_base(repo: &Path) -> Option<String> {
+    if let Some(declared) = crate::config::start_branch(repo)
+        && resolve_branch(repo, &declared).is_some()
+    {
+        return Some(declared);
+    }
     if let Some(remote) = main_remote(repo) {
         let head = git(repo, &["symbolic-ref", "--quiet", "--short", &format!("refs/remotes/{remote}/HEAD")])
             .ok()
@@ -320,6 +326,17 @@ mod tests {
         g(&repo, &["add", "-A"]);
         g(&repo, &["commit", "-qm", "local"]);
         (base, repo)
+    }
+
+    #[test]
+    fn the_start_branch_of_plyfold_yaml_is_the_default_when_it_exists() {
+        let (_base, repo) = cloned("declared");
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/main"));
+        std::fs::write(repo.join(crate::config::FILE_NAME), "start_branch: origin/release\n").unwrap();
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/release"));
+        // A branch that does not exist falls back to the usual default
+        std::fs::write(repo.join(crate::config::FILE_NAME), "start_branch: nowhere\n").unwrap();
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/main"));
     }
 
     #[test]

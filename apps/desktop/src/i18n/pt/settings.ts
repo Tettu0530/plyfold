@@ -257,4 +257,18 @@ export const settings: Record<keyof typeof source, string> = {
   markdownModeEdit: "Editar",
   markdownModeSource: "Código-fonte",
   markdownModeDetail: "Como a visualização de arquivos mostra primeiro um arquivo Markdown. Arquivos acima de 600 KB abrem como código-fonte",
+  sectionWorktrees: "Worktrees",
+  worktreesEmpty: "Nenhuma sessão tem um worktree.",
+  worktreesNote: "Os worktrees das sessões, começando pelo de atividade mais antiga. Excluir um também exclui a sessão.",
+  worktreesPicked: "{count} de {total} selecionados",
+  worktreesPickMerged: "Selecionar mesclados",
+  worktreesRemove: "{count, plural, one {Excluir # worktree} other {Excluir # worktrees}}",
+  worktreesRemoveConfirm:
+    "{count, plural, one {# sessão será excluída} other {# sessões serão excluídas}} com seus worktrees e branches. Não é possível desfazer.",
+  worktreesRemoveRun: "Excluir sessões e worktrees",
+  worktreesRemoveFailed: "Não foi possível excluir “{title}”: {error}",
+  worktreesBusy: "Não pode ser excluído enquanto o agente está em um turno",
+  worktreesTrashed: "Na lixeira",
+  worktreesMerged: "Mesclado em {against}",
+  worktreesUnmerged: "{count, plural, one {# commit} other {# commits}} fora de {against}",
 };

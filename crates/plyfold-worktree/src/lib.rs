@@ -6,7 +6,9 @@
 pub mod combine;
 pub mod edit;
 pub mod explore;
+pub mod config;
 pub mod history;
+pub mod include;
 pub mod ops;
 pub mod remote;
 pub mod start;
@@ -320,6 +322,31 @@ pub fn unmerged_commits(wt: &Worktree) -> Option<KeptBranch> {
         return None;
     }
     unmerged(&wt.repo, &wt.branch)
+}
+
+/// The bytes the files under `dir` take, when they can be counted cheaply: None once more than `limit` entries have
+/// been walked (a worktree with `node_modules` or `target`), or when `dir` cannot be read. Symbolic links are not
+/// followed
+pub fn disk_size(dir: &Path, limit: usize) -> Option<u64> {
+    let mut total = 0u64;
+    let mut seen = 0usize;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next).ok()? {
+            let Ok(entry) = entry else { continue };
+            seen += 1;
+            if seen > limit {
+                return None;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if kind.is_file() {
+                total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    Some(total)
 }
 
 impl Worktrees {
@@ -759,6 +786,19 @@ mod tests {
         assert_eq!(e.to_string(), "/x is not a git repository");
         plyfold_i18n::set_lang("ja");
         assert_eq!(e.to_string(), "/x は git リポジトリではありません");
+    }
+
+    #[test]
+    fn disk_size_counts_files_and_gives_up_past_the_limit() {
+        let d = tmp("disk-size");
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        std::fs::write(d.join("one"), b"12345").unwrap();
+        std::fs::write(d.join("a/two"), b"123").unwrap();
+        std::fs::write(d.join("a/b/three"), b"1").unwrap();
+        // Five entries: one, a, a/two, a/b, a/b/three
+        assert_eq!(disk_size(&d, 5), Some(9));
+        assert_eq!(disk_size(&d, 4), None);
+        assert_eq!(disk_size(&d.join("missing"), 10), None);
     }
 
     #[test]

@@ -300,6 +300,8 @@ export type EngineEvent =
   | { type: "form_resolved"; session_id: string; form_id: string; outcome?: FormOutcome }
   | { type: "turn_ended"; session_id: string; stop_reason: string | null; error: string | null; limited?: boolean }
   | { type: "notice"; session_id: string; message: string; level?: NoticeLevel }
+  /** The repository's declared setup (.plyfold.yaml) moved on; null when there is nothing to show */
+  | { type: "setup"; session_id: string; progress: SetupProgress | null }
   /** A message from another session is waiting for this session to finish what it is doing */
   | { type: "mail_waiting"; session_id: string; mail: PendingMail }
   | { type: "mail_resolved"; session_id: string; mail_id: string }
@@ -605,6 +607,9 @@ export interface GitHistory {
 
 export type GitCheckout = { kind: "local" | "remote" | "new_branch"; name: string } | { kind: "commit"; sha: string };
 
+/** Whether a PR can be opened with gh from a session's folder */
+export type GhStatus = { state: "ready" } | { state: "missing" } | { state: "no_remote" } | { state: "signed_out"; host: string };
+
 export interface PullRequest {
   number: number;
   url: string;
@@ -820,6 +825,23 @@ export interface RepoSettings {
   reviewer: string;
   /** Shell commands that check a result; a comparison can run them in each candidate's worktree */
   checks: string[];
+}
+
+/** Where a session's repository setup (the setup commands of .plyfold.yaml) stands */
+export type SetupProgress =
+  | { state: "asking"; commands: string[] }
+  | { state: "running"; commands: string[]; current: number }
+  | { state: "done"; commands: string[]; seconds: number }
+  | { state: "failed"; commands: string[]; failed: number; output: string; timed_out: boolean }
+  | { state: "skipped"; commands: string[] };
+
+/** What a repository's .plyfold.yaml declares (all empty without the file) */
+export interface RepoFileConfig {
+  setup: string[];
+  start_branch: string | null;
+  checks: string[];
+  /** Why the file could not be read */
+  error: string | null;
 }
 
 export interface RepoEntry {

@@ -586,6 +586,44 @@ pub fn has_gh() -> bool {
     crate::has_program("gh")
 }
 
+/// Whether a PR can be opened from a folder with gh: gh is installed, the repository has an origin, and gh holds a
+/// sign-in for the origin's host
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum GhStatus {
+    Ready,
+    /// gh is not installed (or not on the PATH the app sees)
+    Missing,
+    /// The repository has no origin remote
+    NoRemote,
+    /// gh has no sign-in for this host
+    SignedOut {
+        host: String,
+    },
+}
+
+/// The host of a remote URL ("github.com" for git@github.com:owner/repo.git)
+pub fn remote_host(remote: &str) -> Option<String> {
+    let url = web_url(remote)?;
+    url.strip_prefix("https://")?.split('/').next().map(str::to_string)
+}
+
+pub fn gh_status(dir: &Path) -> GhStatus {
+    if !has_gh() {
+        return GhStatus::Missing;
+    }
+    let Ok(origin) = git(dir, &["remote", "get-url", "origin"]) else { return GhStatus::NoRemote };
+    let host = remote_host(&origin).unwrap_or_else(|| "github.com".into());
+    // Only the exit status is used: the token gh prints is dropped unread
+    match run_network_raw("gh", dir, &["auth", "token", "--hostname", &host]) {
+        Ok((status, _, _)) if status.success() => GhStatus::Ready,
+        // A gh too old to know `auth token` cannot tell; creating the PR says what went wrong, if anything
+        Ok((_, _, err)) if String::from_utf8_lossy(&err).contains("unknown command") => GhStatus::Ready,
+        Ok(_) => GhStatus::SignedOut { host },
+        Err(_) => GhStatus::Ready,
+    }
+}
+
 /// The pull request for the current branch (via gh). None when there is none, or gh isn't available
 pub fn pull_request(dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
     if !has_gh() || git(dir, &["remote", "get-url", "origin"]).is_err() {
@@ -676,6 +714,14 @@ mod tests {
         assert_eq!(web_url("https://tok@gitlab.com/g/s/r.git").as_deref(), Some("https://gitlab.com/g/s/r"));
         assert_eq!(web_url("ssh://git@github.com:22/o/r.git").as_deref(), Some("https://github.com/o/r"));
         assert_eq!(web_url("/local/path/repo"), None);
+    }
+
+    #[test]
+    fn finds_the_remote_host() {
+        assert_eq!(remote_host("git@github.com:o/r.git").as_deref(), Some("github.com"));
+        assert_eq!(remote_host("https://tok@ghe.example.com/o/r.git").as_deref(), Some("ghe.example.com"));
+        assert_eq!(remote_host("ssh://git@github.com:22/o/r.git").as_deref(), Some("github.com"));
+        assert_eq!(remote_host("/local/path/repo"), None);
     }
 
     #[test]

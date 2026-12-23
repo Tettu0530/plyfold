@@ -34,4 +34,13 @@ export const sidebar = {
   keptBranch: "ブランチ {branch} には {against} にないコミットが {count} 件あるので残しました。不要なら git branch -D {branch} で削除できます",
   hideSuspended: "休止中を隠す",
   suspendedHidden: "休止中の {count} 件を隠しています",
+  gitConflict: "コンフリクトで止まっています",
+  gitMerged: "PR #{number} はマージ済みです",
+  gitPrOpen: "PR #{number} はオープン中です",
+  gitPrDraft: "PR #{number} は下書きです",
+  gitChecksFailed: "チェックが失敗しています",
+  gitChecksPending: "チェックを実行中です",
+  gitChecksPassed: "チェックはすべて成功しました",
+  gitChanges: "未コミットの変更があるファイルが {count} 件あります",
+  gitAhead: "push していないコミットが {count} 件あります",
 } satisfies Record<string, string>;

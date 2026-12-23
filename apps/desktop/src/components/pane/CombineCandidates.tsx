@@ -22,7 +22,18 @@ const toApi = (picks: Picks): CombinePick[] =>
     .filter(([, v]) => v === "all" || v.length > 0)
     .map(([path, v]) => ({ path, hunks: v === "all" ? null : [...v].sort((a, b) => a - b) }));
 
-export function CombineCandidates({ members, blocked, onBusy }: { members: SessionView[]; blocked: boolean; onBusy: (busy: boolean) => void }) {
+export function CombineCandidates({
+  members,
+  blocked,
+  onBusy,
+  onCombined,
+}: {
+  members: SessionView[];
+  blocked: boolean;
+  onBusy: (busy: boolean) => void;
+  /** A candidate was made: its row offers a PR straight away */
+  onCombined?: (record: SessionRecord) => void;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [baseChoice, setBase] = useState("");
@@ -96,6 +107,7 @@ export function CombineCandidates({ members, blocked, onBusy }: { members: Sessi
     try {
       const combined = await api.combineComparison(base.id, source.id, comparison.tree, chosen);
       setResult(combined);
+      onCombined?.(combined);
       setPicks({});
       setPreview(undefined);
       useStore.getState().bumpDiff();

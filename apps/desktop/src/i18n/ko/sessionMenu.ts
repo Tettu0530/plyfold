@@ -30,4 +30,6 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunRun: "다시 실행",
   suspend: "일시 중지",
   resume: "다시 시작",
+  cleanUpWorktrees: "worktree 정리",
+  rerunSetup: "준비 다시 실행",
 };

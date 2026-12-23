@@ -42,6 +42,7 @@ import type { KeptBranch, SessionRecord } from "@/lib/types";
 import { useUnmerged } from "./useUnmerged";
 import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
+import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
@@ -265,7 +266,7 @@ type RowProps = {
 };
 
 /**
- * One session. First line: agent, title, unread dot and the state icon (with its word only while something is going on).
+ * One session. First line: agent, title, the Git state icon when it needs a look, unread dot and the state icon (with its word only while something is going on).
  * Second line: the profile (and the repository in the pinned section), and how long ago it was active.
  * Drag it onto a pane to open it there, or inside the sidebar to pin and place it
  */
@@ -344,6 +345,7 @@ const SessionRow = memo(function SessionRow({
               <span className="min-w-0 grow truncate">{r.title}</span>
             )}
             <SubagentBadge parentId={r.id} />
+            <SessionGitIcon record={r} />
             {unread && (
               <span
                 role="img"

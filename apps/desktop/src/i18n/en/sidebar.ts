@@ -37,4 +37,13 @@ export const sidebar: Record<keyof typeof source, string> = {
     "Kept the branch {branch}: {against} does not have {count, plural, one {# of its commits} other {# of its commits}}. If you no longer need it, delete it with git branch -D {branch}",
   hideSuspended: "Hide suspended sessions",
   suspendedHidden: "{count} suspended sessions hidden",
+  gitConflict: "Stopped on conflicts",
+  gitMerged: "PR #{number} is merged",
+  gitPrOpen: "PR #{number} is open",
+  gitPrDraft: "PR #{number} is a draft",
+  gitChecksFailed: "Checks are failing",
+  gitChecksPending: "Checks are running",
+  gitChecksPassed: "Checks passed",
+  gitChanges: "{count, plural, one {# file} other {# files}} with uncommitted changes",
+  gitAhead: "{count, plural, one {# commit} other {# commits}} to push",
 };

@@ -108,6 +108,8 @@ import {
   type ViewShape,
 } from "./sessionLayouts";
 import { addRecentFile, parseRecentFiles, RECENT_FILES_KEY, type RecentFile } from "./recentFiles";
+import { forgetGitStatus } from "./gitStatus";
+import { setSetupProgress } from "./setups";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -890,7 +892,8 @@ export interface State extends PaneTabs {
   refreshComparisonHistory: () => void;
   /** Profiles screen (kept mounted during the close animation, like the diff screen) */
   profilesView: { closing: boolean } | null;
-  settingsView: { closing: boolean } | null;
+  /** `section`: the settings section to show on opening (else the one shown last) */
+  settingsView: { closing: boolean; section?: string } | null;
   /** Per-profile config options from the last session (used by drafts) */
   infoCache: InfoCache;
   effort: EffortPreferences;
@@ -899,7 +902,7 @@ export interface State extends PaneTabs {
   backgroundNotices: BackgroundNotice[];
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
-  openSettings: () => void;
+  openSettings: (section?: string) => void;
   closeSettings: () => void;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -1597,6 +1600,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             return { resumes };
           });
         }
+        if (e.type === "setup") {
+          setSetupProgress(e.session_id, e.progress);
+          return;
+        }
         if (e.type === "mail_waiting") {
           set((s) => ({ mail: { ...s.mail, [e.session_id]: [...(s.mail[e.session_id] ?? []).filter((m) => m.id !== e.mail.id), e.mail] } }));
           return;
@@ -2164,9 +2171,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set({ profilesView: null });
     },
 
-    openSettings: () => {
-      if (get().settingsView) return;
-      set({ settingsView: { closing: false } });
+    openSettings: (section) => {
+      if (get().settingsView && !section) return;
+      set({ settingsView: { closing: false, section } });
     },
 
     closeSettings: () => {
@@ -3261,6 +3268,7 @@ function forgetSessions(ids: readonly string[]) {
     steeringRequests.delete(id);
     deferredSteering.delete(id);
     openingSideChats.delete(id);
+    forgetGitStatus(id);
   }
   if (effort) {
     try {

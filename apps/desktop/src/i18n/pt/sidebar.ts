@@ -37,4 +37,13 @@ export const sidebar: Record<keyof typeof source, string> = {
     "A branch {branch} foi mantida: {against} não tem {count, plural, one {# de seus commits} other {# de seus commits}}. Se não precisar mais dela, exclua-a com git branch -D {branch}",
   hideSuspended: "Ocultar sessões suspensas",
   suspendedHidden: "{count} sessões suspensas ocultas",
+  gitConflict: "Parado por conflitos",
+  gitMerged: "O PR #{number} foi mesclado",
+  gitPrOpen: "O PR #{number} está aberto",
+  gitPrDraft: "O PR #{number} é um rascunho",
+  gitChecksFailed: "As verificações estão falhando",
+  gitChecksPending: "As verificações estão em andamento",
+  gitChecksPassed: "As verificações passaram",
+  gitChanges: "{count, plural, one {# arquivo} other {# arquivos}} com alterações não commitadas",
+  gitAhead: "{count, plural, one {# commit} other {# commits}} para enviar (push)",
 };

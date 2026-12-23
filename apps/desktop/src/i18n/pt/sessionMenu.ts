@@ -31,4 +31,6 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunRun: "Executar novamente",
   suspend: "Suspender",
   resume: "Retomar",
+  cleanUpWorktrees: "Limpar worktrees",
+  rerunSetup: "Executar preparação de novo",
 };
