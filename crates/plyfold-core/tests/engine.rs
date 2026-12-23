@@ -2256,7 +2256,7 @@ async fn a_session_is_suspended_by_hand_only_when_nothing_would_be_lost() {
     git_repo(&base);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "hand".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "hand".into(), repo: base.clone(), worktree: true, base: None, branch_hint: None }).await.unwrap();
 
     // Refused in a turn, and while a permission request waits (named as such, since that is what to act on)
     eng.prompt(&s.id, "hang").await.unwrap();

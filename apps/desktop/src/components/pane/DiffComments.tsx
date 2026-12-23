@@ -2,8 +2,6 @@ import { Send, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useT, type Params } from "@/i18n";
-import { commentKey, type DiffAnchor, type DiffComment } from "@/lib/diffAnnotations";
-import { api } from "@/lib/api";
 import { commentKey, formatFinding, type DiffAnchor, type DiffComment } from "@/lib/diffAnnotations";
 import { loadSession, useStore } from "@/state/store";
 

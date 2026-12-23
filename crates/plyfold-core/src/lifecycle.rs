@@ -193,9 +193,6 @@ impl Engine {
         if inner.resumes.lock().unwrap().contains_key(id) {
             return Some(SuspendBlock::Background);
         }
-        // Sessions it delegated to and workflows it started report back to it (indexed lookups: this runs every
-        // half minute for each idle session)
-        let Ok(child_busy) = inner.store.has_busy_delegate(id) else { return false };
         // Sessions it delegated to and Superweave runs it started report back to it (indexed lookups: this runs every
         // half minute for each idle session). When the store cannot tell, keep the agent
         let child_busy = inner.store.has_busy_delegate(id).unwrap_or(true);
