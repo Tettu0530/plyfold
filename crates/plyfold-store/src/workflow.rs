@@ -185,6 +185,12 @@ pub struct WorkflowAgent {
     pub started_at: Option<i64>,
     #[serde(default)]
     pub finished_at: Option<i64>,
+    /// Times Plyfold asked it again because its answer did not match the schema the program gave
+    #[serde(default)]
+    pub reasks: u32,
+    /// Times Plyfold told it to continue after a turn that failed (`retries`)
+    #[serde(default)]
+    pub retries: u32,
 }
 
 impl WorkflowAgent {
