@@ -205,6 +205,8 @@ export interface AgentForm {
   id: string;
   message: string;
   schema: { properties: Record<string, FormField>; required?: string[] };
+  /** When it arrived (ms; set by the app, not the engine) */
+  at?: number;
 }
 
 export interface FormChoice {

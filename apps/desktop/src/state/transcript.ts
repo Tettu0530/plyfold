@@ -176,6 +176,8 @@ export interface PendingPermission {
   toolCall: Record<string, unknown>;
   options: PermissionChoice[];
   subagentId?: string | null;
+  /** When it arrived (ms) */
+  at?: number;
 }
 
 export type BackgroundTaskOutcome = "completed" | "failed" | "stopped";
