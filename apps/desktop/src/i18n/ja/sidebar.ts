@@ -29,4 +29,6 @@ export const sidebar = {
   cancelTask: "「{title}」をキューから削除",
   taskFailed: "開始できませんでした: {error}",
   pinned: "固定",
+  hideSuspended: "休止中を隠す",
+  suspendedHidden: "休止中の {count} 件を隠しています",
 } satisfies Record<string, string>;

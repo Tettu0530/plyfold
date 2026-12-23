@@ -63,6 +63,7 @@ pub use error::CoreError;
 pub use events::{ApprovalMode, EngineEvent, NoticeLevel, PermissionChoice, SubagentInfo, SubagentState};
 pub use git::DiffView;
 pub use info::{Category, Choice, ConfigOption, Cost, LiveTurn, SessionInfo, TokenUsage, TurnStats};
+pub use lifecycle::SuspendBlock;
 pub use sessions::StartSession;
 pub use usage::ProfileUsage;
 

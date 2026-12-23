@@ -31,4 +31,6 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "从队列中移除「{title}」",
   taskFailed: "无法开始：{error}",
   pinned: "已固定",
+  hideSuspended: "隐藏休眠的会话",
+  suspendedHidden: "已隐藏 {count} 个休眠的会话",
 };

@@ -27,4 +27,6 @@ export const sessionMenu = {
   rerunConfirm: "「{title}」と同じプロンプトを、「{target}」で新しい worktree に実行します。実行しますか？",
   handOverRun: "引き継ぐ",
   rerunRun: "再実行する",
+  suspend: "休止",
+  resume: "再開",
 } satisfies Record<string, string>;

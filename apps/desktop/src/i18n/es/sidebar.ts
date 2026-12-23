@@ -31,4 +31,6 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Quitar “{title}” de la cola",
   taskFailed: "No se pudo iniciar: {error}",
   pinned: "Fijadas",
+  hideSuspended: "Ocultar sesiones suspendidas",
+  suspendedHidden: "{count} sesiones suspendidas ocultas",
 };

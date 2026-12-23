@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { useVisible } from "@/lib/visibility";
 import { useVirtualRange } from "@/lib/virtual";
 import { filePathOf, filesSessionOf, useStore } from "@/state/store";
+import { joinPath } from "@/state/recentFiles";
 import { useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
@@ -148,6 +149,7 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
       onPick={(rel, state) => {
         setOpened({ rel, state });
         if (narrow) setReading(true);
+        useStore.getState().noteRecentFile(joinPath(base, rel), sid);
       }}
     />
   ) : (
@@ -227,6 +229,7 @@ export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
       onPick={(rel, state) => {
         setOpened({ rel, state });
         setReading(true);
+        useStore.getState().noteRecentFile(joinPath(base, rel), sessionId);
       }}
     />
   );

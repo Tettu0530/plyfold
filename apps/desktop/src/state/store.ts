@@ -70,6 +70,7 @@ import {
   diffPaneOf,
   diffSessionOf,
   filePaneOf,
+  filePathOf,
   filesPaneOf,
   filesSessionOf,
   gitPaneOf,
@@ -92,6 +93,21 @@ import {
   turnDiffPaneOf,
 } from "./paneIds";
 import { ensureSubagentEntry, reduceSubagentEvent, type SubagentView } from "./subagentViews";
+import {
+  captureView,
+  defaultView,
+  parseSaved,
+  serializeSaved,
+  SESSION_LAYOUTS_KEY,
+  shownTabs,
+  tabOwner,
+  trimSaved,
+  usableView,
+  viewOwnerOf,
+  type SessionLayout,
+  type ViewShape,
+} from "./sessionLayouts";
+import { addRecentFile, parseRecentFiles, RECENT_FILES_KEY, type RecentFile } from "./recentFiles";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -688,6 +704,24 @@ function restorableTab(id: string) {
   );
 }
 
+function readSessionLayouts(): Record<string, SessionLayout> {
+  try {
+    const raw = localStorage.getItem(SESSION_LAYOUTS_KEY);
+    return raw ? parseSaved(JSON.parse(raw)) : {};
+  } catch {
+    return {};
+  }
+}
+
+function readRecentFiles(): RecentFile[] {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_KEY);
+    return raw ? parseRecentFiles(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
 function readLayout(): unknown {
   try {
     const raw = localStorage.getItem(LAYOUT_KEY);
@@ -726,6 +760,19 @@ export interface State extends PaneTabs {
   openSidePanel: (sessionId: string, panel: SessionSidePanel) => void;
   /** Close the right-hand companion subpanel for a session pane. */
   closeSidePanel: (sessionId: string) => void;
+  /** The working view saved for each session not on screen (see state/sessionLayouts.ts) */
+  sessionLayouts: Record<string, SessionLayout>;
+  /** The session whose working view is on screen, as last opened from the sidebar or the jump palette */
+  viewOwner: string | null;
+  /**
+   * Open a session the way the sidebar does: shown already, it is focused; otherwise the view on screen is saved for
+   * its session and the one saved for this session comes back (or the app-wide layout, for a session without one)
+   */
+  switchToSession: (id: string) => Promise<void>;
+  /** Files opened lately, newest first */
+  recentFiles: RecentFile[];
+  /** Note a file opened in a session's file explorer or from a link */
+  noteRecentFile: (path: string, session: string | null) => void;
   /** Open a child subagent (by default in the parent session's right subpanel, or in an explicit pane slot). */
   openSubagent: (parentId: string, subagentId: string, slot?: number) => void;
   /** Pop a child subagent out into an independent pane beside its parent. */
@@ -918,6 +965,8 @@ export interface State extends PaneTabs {
   renameSession: (id: string, title: string) => Promise<void>;
   /** Stop the agent (the log and worktree remain) */
   stopSession: (id: string) => Promise<void>;
+  /** Stop an idle session's agent now, as the idle timer would (refused, with the reason, while work is going on) */
+  suspendSession: (id: string) => Promise<void>;
   /** Delete along with the log. With removeWorktree, also delete the worktree and branch */
   /** Sessions whose prompt waits for a usage limit to lift, and when it goes out (ms) */
   resumes: Record<string, number>;
@@ -1317,6 +1366,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     subagents: {},
     subagentsByParent: {},
     sidePanels: {},
+    sessionLayouts: readSessionLayouts(),
+    viewOwner: null,
+    recentFiles: readRecentFiles(),
     drafts: {},
     previews: {},
     artifacts: {},
@@ -1960,6 +2012,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const prev = s.filePages[id];
       const page: FilePage = { path, line, endLine, navSeq: (prev?.navSeq ?? 0) + 1 };
       set({ filePages: { ...s.filePages, [id]: page } });
+      get().noteRecentFile(path, null);
       const existing = paneOf(s, id);
       if (existing !== undefined) {
         get().selectTab(id, existing);
@@ -1981,7 +2034,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const s = get();
       // A new shell each time, in the focused pane: the lowest number not in use for this session
       const used = new Set(
-        openTabs(s)
+        [...openTabs(s), ...Object.values(s.sessionLayouts).flatMap(shownTabs)]
           .filter((tab) => isTerminal(tab) && terminalSessionOf(tab) === id)
           .map(terminalNumberOf),
       );
@@ -2825,6 +2878,77 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       await api.closeSession(id);
     },
 
+    suspendSession: async (id) => {
+      await api.suspendSession(id);
+    },
+
+    switchToSession: async (id) => {
+      const s = get();
+      const view = s.sessions[id];
+      if (!view) return;
+      const shape: ViewShape = { layout: s.layout, panes: s.panes, paneTabs: s.paneTabs, focusedPane: s.focusedPane };
+      const shown = shownTabs(shape);
+      const isSession = (x: string) => !!s.sessions[x] && isListed(s.sessions[x]);
+      // The view stays when the session is in it already
+      if (shown.includes(id)) {
+        set({ viewOwner: id });
+        return get().openInPane(id);
+      }
+      const owner = viewOwnerOf(shape, s.previews, isSession);
+      const leaving =
+        owner ?? (s.viewOwner && isSession(s.viewOwner) && shown.some((tab) => tabOwner(tab, s.previews, isSession) === s.viewOwner) ? s.viewOwner : null);
+      // Nothing on screen to save it under: open it as before, in the layout as it is
+      if (!leaving) {
+        set({ viewOwner: id });
+        return get().openInPane(id);
+      }
+      let saved = s.sessionLayouts;
+      if (leaving !== id) saved = { ...saved, [leaving]: captureView(shape, s.sidePanels[leaving], s.previews, Date.now()) };
+      const mine = saved[id];
+      const previews = { ...s.previews };
+      for (const [page, p] of Object.entries(mine?.pages ?? {})) previews[page] ??= p;
+      const exists = (tab: string): boolean => {
+        if (isDraft(tab)) return !!s.drafts[tab];
+        if (isPreview(tab)) return !!previews[tab];
+        if (isArtifact(tab)) return !!s.artifacts[tab];
+        if (isSubagent(tab)) return !!s.subagents[tab];
+        if (isCompare(tab) || isFile(tab)) return true;
+        const owner = tabOwner(tab, previews, isSession);
+        return owner === null || isSession(owner);
+      };
+      const next = (mine && usableView(mine, id, exists)) || defaultView(shape, id, leaving, s.previews);
+      const filePages = { ...s.filePages };
+      for (const tab of shownTabs(next)) if (isFile(tab)) filePages[tab] ??= { path: filePathOf(tab), navSeq: 0 };
+      // Its own entry goes: the view is on screen now, and closing a tab there must not keep it alive elsewhere
+      const { [id]: _live, ...rest } = saved;
+      void _live;
+      const sidePanels = mine?.sidePanel && !s.sidePanels[id] ? { ...s.sidePanels, [id]: mine.sidePanel } : s.sidePanels;
+      set({
+        ...next,
+        paneCount: leaves(next.layout).length,
+        sessionLayouts: trimSaved(rest),
+        viewOwner: id,
+        previews,
+        filePages,
+        sidePanels,
+      });
+      markTabRead(get(), id);
+      for (const tab of visibleSessions(next)) if (tab && tab !== id && get().sessions[tab]) void loadSession(tab).catch(console.error);
+      evictInactiveTranscripts();
+      await loadSession(id);
+      if (get().panes[get().focusedPane] === id) get().insertIntoComposer(id, "");
+    },
+
+    noteRecentFile: (path, session) => {
+      const recentFiles = addRecentFile(get().recentFiles, { path, session, at: Date.now() });
+      set({ recentFiles });
+      try {
+        localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(recentFiles));
+      } catch {
+        // Unavailable storage: the list lasts until the app quits
+      }
+    },
+
     queueTask: async (draftId, prompt) => {
       const d = get().drafts[draftId];
       if (!d?.profile || d.chat || !prompt.trim()) return;
@@ -2905,7 +3029,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (!cur) return s;
         const patch: Partial<State> = {
           sessions: { ...s.sessions, [id]: { ...cur, record: rec, transcript: emptyTranscript(), historyLoaded: false } },
+          sessionLayouts: withoutKeys(s.sessionLayouts, new Set([id])),
         };
+        if (s.viewOwner === id) patch.viewOwner = null;
         if (s.find?.sessionId === id) patch.find = null;
         if (s.subagentsByParent[id]?.length) {
           const subagents = { ...s.subagents };
@@ -3042,6 +3168,8 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     sideChats,
     sideQuotes: withoutKeys(s.sideQuotes, removed),
     sidePanels: withoutKeys(s.sidePanels, removed),
+    sessionLayouts: withoutKeys(s.sessionLayouts, removed),
+    ...(s.viewOwner && removed.has(s.viewOwner) ? { viewOwner: null } : {}),
     unread: withoutKeys(s.unread, removed),
     readAttention: withoutKeys(s.readAttention, removed),
     approvalModes: withoutKeys(s.approvalModes, removed),
@@ -3335,6 +3463,16 @@ function saveLayout() {
   } catch {
     // Failing to save doesn't affect behavior
   }
+  // The view on screen is saved for its session too, so it comes back after a restart
+  const shape: ViewShape = { layout, panes: st.panes, paneTabs: st.paneTabs, focusedPane };
+  const isSession = (id: string) => !!st.sessions[id] && isListed(st.sessions[id]);
+  const owner = viewOwnerOf(shape, st.previews, isSession) ?? (st.viewOwner && isSession(st.viewOwner) ? st.viewOwner : null);
+  const views = owner ? { ...st.sessionLayouts, [owner]: captureView(shape, st.sidePanels[owner], st.previews, Date.now()) } : st.sessionLayouts;
+  try {
+    localStorage.setItem(SESSION_LAYOUTS_KEY, serializeSaved(views));
+  } catch {
+    // As above
+  }
 }
 if (typeof window !== "undefined") window.addEventListener("pagehide", saveLayout);
 
@@ -3369,7 +3507,9 @@ useStore.subscribe((st, prev) => {
       st.layout === prev.layout &&
       st.focusedPane === prev.focusedPane &&
       st.sidebarOpen === prev.sidebarOpen &&
-      st.sidebarWidth === prev.sidebarWidth)
+      st.sidebarWidth === prev.sidebarWidth &&
+      st.sessionLayouts === prev.sessionLayouts &&
+      st.sidePanels === prev.sidePanels)
   )
     return;
   clearTimeout(layoutSaveTimer);

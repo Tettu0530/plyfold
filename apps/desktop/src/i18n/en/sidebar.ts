@@ -31,4 +31,6 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Remove “{title}” from the queue",
   taskFailed: "Could not start: {error}",
   pinned: "Pinned",
+  hideSuspended: "Hide suspended sessions",
+  suspendedHidden: "{count} suspended sessions hidden",
 };

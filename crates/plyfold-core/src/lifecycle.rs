@@ -18,6 +18,68 @@ const SUSPEND_SWEEP: Duration = Duration::from_secs(30);
 /// How often a running app asks SQLite to refresh its planner statistics
 const OPTIMIZE_EVERY: Duration = Duration::from_secs(4 * 3600);
 
+/// Why a session cannot be suspended right now
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuspendBlock {
+    /// A turn is running or about to start
+    Turn,
+    /// A permission request or a question waits for the person
+    Request,
+    /// The agent's background tasks or subagents, sessions it delegated to, Superweave runs it started, or a prompt
+    /// waiting for a limit to lift
+    Background,
+    /// The agent cannot reopen the conversation afterwards (no session/load)
+    CannotReload,
+}
+
+impl std::fmt::Display for SuspendBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            SuspendBlock::Turn => plyfold_i18n::tr!(
+                "ターンの実行中は休止できません。終わるのを待つか、停止してから休止してください",
+                "Cannot suspend while a turn is running. Wait for it to end, or stop it first",
+                "轮次进行中无法休眠。请等待其结束，或先停止",
+                "No se puede suspender mientras un turno está en curso. Espera a que termine o detenlo primero",
+                "Não é possível suspender enquanto um turno está em andamento. Aguarde terminar ou pare-o primeiro",
+                "Impossible de suspendre pendant un tour. Attendez qu'il se termine ou arrêtez-le d'abord",
+                "턴이 진행 중일 때는 일시 중지할 수 없습니다. 끝날 때까지 기다리거나 먼저 중지하세요",
+                "Нельзя приостановить, пока идёт ход. Дождитесь его окончания или сначала остановите"
+            ),
+            SuspendBlock::Request => plyfold_i18n::tr!(
+                "許可や質問への回答待ちがあるため休止できません。先に回答してください",
+                "Cannot suspend while a permission request or question is waiting. Answer it first",
+                "有待答复的权限请求或问题，无法休眠。请先答复",
+                "No se puede suspender mientras hay una solicitud de permiso o una pregunta pendiente. Respóndela primero",
+                "Não é possível suspender enquanto há uma solicitação de permissão ou pergunta pendente. Responda primeiro",
+                "Impossible de suspendre tant qu'une demande d'autorisation ou une question attend. Répondez d'abord",
+                "권한 요청이나 질문이 답변을 기다리고 있어 일시 중지할 수 없습니다. 먼저 답변하세요",
+                "Нельзя приостановить, пока ждёт запрос разрешения или вопрос. Сначала ответьте"
+            ),
+            SuspendBlock::Background => plyfold_i18n::tr!(
+                "サブエージェントやバックグラウンドの処理がまだ動いているため休止できません。終わってから休止してください",
+                "Cannot suspend while subagents or background work are still running. Suspend it once they finish",
+                "子代理或后台任务仍在运行，无法休眠。请在其完成后再休眠",
+                "No se puede suspender mientras subagentes o tareas en segundo plano siguen en marcha. Suspéndela cuando terminen",
+                "Não é possível suspender enquanto subagentes ou tarefas em segundo plano ainda estão em execução. Suspenda quando terminarem",
+                "Impossible de suspendre tant que des sous-agents ou des tâches en arrière-plan tournent. Suspendez-la quand ils auront fini",
+                "하위 에이전트나 백그라운드 작업이 아직 실행 중이어서 일시 중지할 수 없습니다. 끝난 뒤에 일시 중지하세요",
+                "Нельзя приостановить, пока работают субагенты или фоновые задачи. Приостановите после их завершения"
+            ),
+            SuspendBlock::CannotReload => plyfold_i18n::tr!(
+                "このエージェントは会話を開き直せない (session/load がない) ので、休止できません",
+                "This agent cannot reopen a conversation (no session/load), so it cannot be suspended",
+                "此代理无法重新打开对话（不支持 session/load），因此无法休眠",
+                "Este agente no puede reabrir una conversación (sin session/load), así que no se puede suspender",
+                "Este agente não consegue reabrir uma conversa (sem session/load), então não pode ser suspenso",
+                "Cet agent ne peut pas rouvrir une conversation (pas de session/load), donc il ne peut pas être suspendu",
+                "이 에이전트는 대화를 다시 열 수 없어서(session/load 없음) 일시 중지할 수 없습니다",
+                "Этот агент не умеет заново открывать разговор (нет session/load), поэтому его нельзя приостановить"
+            ),
+        };
+        f.write_str(&message)
+    }
+}
+
 impl Engine {
     /// Stop the agent (the record and worktree are kept)
     pub async fn close_session(&self, id: &str) -> Result<(), CoreError> {
@@ -68,58 +130,95 @@ impl Engine {
             if self.suspendable(&id, &live, after) {
                 let engine = self.clone();
                 out.push(id.clone());
-                tokio::spawn(async move { engine.suspend(&id, &live).await });
+                tokio::spawn(async move {
+                    engine.suspend(&id, &live).await;
+                });
             }
         }
         out
     }
 
-    /// Nothing would be lost by stopping the agent now: no turn, question or background work, and session/load
-    /// can bring the conversation back
+    /// Nothing would be lost by stopping the agent now (see suspend_block), it has sat idle for `after`, and
+    /// session/load can bring the conversation back
     fn suspendable(&self, id: &str, live: &Live, after: Duration) -> bool {
+        if live.last_activity.lock().unwrap().elapsed() < after || self.suspend_block(id, live).is_some() {
+            return false;
+        }
+        let Ok(rec) = self.inner.store.get_session(id) else { return false };
+        rec.status == SessionStatus::Idle && rec.acp_session_id.is_some()
+    }
+
+    /// What stopping the agent now would cut short: a turn (or one about to start), a request waiting for the
+    /// person, or work still going on in the background (the agent's own tasks, its subagents, sessions it delegated
+    /// to, Superweave runs it started, a prompt waiting for a limit to lift). None: nothing would be lost
+    fn suspend_block(&self, id: &str, live: &Live) -> Option<SuspendBlock> {
         let inner = &self.inner;
+        // A request comes in a turn: name the request, which is what the person can act on
+        if !live.permissions.lock().unwrap().is_empty() || !live.forms.lock().unwrap().is_empty() {
+            return Some(SuspendBlock::Request);
+        }
         if live.in_turn.load(Ordering::SeqCst) || live.closing.load(Ordering::SeqCst) || live.stalled.load(Ordering::SeqCst) {
-            return false;
+            return Some(SuspendBlock::Turn);
         }
-        if live.last_activity.lock().unwrap().elapsed() < after || !live.client.supports_load_session() {
-            return false;
+        if inner.starting_turns.lock().unwrap().contains(id) {
+            return Some(SuspendBlock::Turn);
         }
-        if !live.permissions.lock().unwrap().is_empty() || !live.forms.lock().unwrap().is_empty() || !live.tasks.lock().unwrap().is_empty() {
-            return false;
+        if !live.client.supports_load_session() {
+            return Some(SuspendBlock::CannotReload);
         }
         let subagent_busy = |e: &SubagentEntry| {
             !e.active_tasks.is_empty() || matches!(e.info.state, SubagentState::Running | SubagentState::Waiting | SubagentState::RequiresAction)
         };
-        if live.subagents.lock().unwrap().values().any(subagent_busy) {
-            return false;
+        if !live.tasks.lock().unwrap().is_empty() || live.subagents.lock().unwrap().values().any(subagent_busy) {
+            return Some(SuspendBlock::Background);
         }
-        if inner.resumes.lock().unwrap().contains_key(id) || inner.starting_turns.lock().unwrap().contains(id) {
-            return false;
-        }
-        let Ok(rec) = inner.store.get_session(id) else { return false };
-        if rec.status != SessionStatus::Idle || rec.acp_session_id.is_none() {
-            return false;
+        if inner.resumes.lock().unwrap().contains_key(id) {
+            return Some(SuspendBlock::Background);
         }
         // Sessions it delegated to and Superweave runs it started report back to it (indexed lookups: this runs every
-        // half minute for each idle session)
-        let Ok(child_busy) = inner.store.has_busy_delegate(id) else { return false };
+        // half minute for each idle session). When the store cannot tell, keep the agent
+        let child_busy = inner.store.has_busy_delegate(id).unwrap_or(true);
         let workflow_busy = inner.store.has_unfinished_workflow(id).unwrap_or(true);
-        !child_busy && !workflow_busy
+        (child_busy || workflow_busy).then_some(SuspendBlock::Background)
     }
 
-    /// Stop the agent of an idle session, leaving it Suspended. Nothing starts on it meanwhile
-    async fn suspend(&self, id: &str, live: &Arc<Live>) {
-        let Ok(_turn) = self.reserve_turn_start(id) else { return };
+    /// Suspend a session now, as the idle sweep would: its agent stops and the session shows as idle (Suspended) until
+    /// resume_session or its next prompt reopens it with session/load. Refused, saying why, while that would cut
+    /// something short (see suspend_block). A session already stopped or suspended is left as it is
+    pub async fn suspend_session(&self, id: &str) -> Result<(), CoreError> {
+        let Some(live) = self.inner.live.lock().unwrap().get(id).cloned() else {
+            return Ok(());
+        };
+        if let Some(block) = self.suspend_block(id, &live) {
+            return Err(CoreError::CannotSuspend(block));
+        }
+        if !self.suspend(id, &live).await {
+            // A turn started meanwhile
+            return Err(CoreError::CannotSuspend(SuspendBlock::Turn));
+        }
+        Ok(())
+    }
+
+    /// Reopen a suspended session now (its next prompt would also do it). Other sessions are left as they are
+    pub async fn resume_session(&self, id: &str) -> Result<(), CoreError> {
+        self.wake(id).await
+    }
+
+    /// Stop the agent of an idle session, leaving it Suspended. Nothing starts on it meanwhile. False when it could
+    /// not: a turn is starting or running, or the agent was replaced
+    async fn suspend(&self, id: &str, live: &Arc<Live>) -> bool {
+        let Ok(_turn) = self.reserve_turn_start(id) else { return false };
         {
             let mut map = self.inner.live.lock().unwrap();
             // Still the same agent, and still not in a turn
             if !map.get(id).is_some_and(|current| Arc::ptr_eq(current, live)) || live.in_turn.load(Ordering::SeqCst) {
-                return;
+                return false;
             }
             map.remove(id);
         }
         stop_agent(&self.inner, id, live).await;
         self.inner.set_status(id, SessionStatus::Suspended);
+        true
     }
 
     /// Reopen a suspended session before something needs its agent

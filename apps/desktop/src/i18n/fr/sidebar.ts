@@ -31,4 +31,6 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Retirer « {title} » de la file d'attente",
   taskFailed: "Impossible de démarrer : {error}",
   pinned: "Épinglées",
+  hideSuspended: "Masquer les sessions suspendues",
+  suspendedHidden: "{count} sessions suspendues masquées",
 };

@@ -28,4 +28,6 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunConfirm: "用「{target}」在新 worktree 中运行与「{title}」相同的指令？",
   handOverRun: "交接",
   rerunRun: "再运行",
+  suspend: "休眠",
+  resume: "恢复",
 };

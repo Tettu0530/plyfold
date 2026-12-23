@@ -1,11 +1,27 @@
-import { Equal, GitCompare, KeyRound, ListChecks, MessageSquare, PanelBottom, PanelRight, Plus, Search, Settings, Square } from "lucide-react";
+import {
+  Columns2,
+  Equal,
+  FileText,
+  GitCompare,
+  KeyRound,
+  ListChecks,
+  MessageSquare,
+  PanelBottom,
+  PanelRight,
+  Plus,
+  Search,
+  Settings,
+  Square,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
 import { useT } from "@/i18n";
 import { repoName } from "@/lib/format";
+import { fileNameOf, parentDirOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { MIN_QUERY, searchSessions, type SessionHit } from "@/state/find";
+import { comparisonMatches, comparisonsOf, fileMatches, sessionMatches } from "@/state/jump";
 import { restoreTranscript, useStore, isListedRecord, type SessionView } from "@/state/store";
 import type { TranscriptItem } from "@/state/transcript";
 import { ProviderLogo } from "./icons";
@@ -19,6 +35,8 @@ interface Entry {
   label: string;
   keys?: string[];
   hint?: string;
+  /** Show the hint as a path or branch (monospace) */
+  mono?: boolean;
   icon: React.ReactNode;
   run: () => void;
 }
@@ -47,7 +65,7 @@ function loadHistory(v: SessionView): Promise<TranscriptItem[]> {
   return pending;
 }
 
-/** The ⌘K search card. */
+/** The ⌘K search card: jump to a session (by title, repository or branch), a comparison, a file opened lately or a message, or run a command */
 export function SearchCard() {
   const open = useStore((s) => s.searchOpen);
   if (!open) return null;
@@ -60,7 +78,9 @@ function SearchCardContent() {
   useEffect(() => () => historyCache.clear(), []);
   const bindings = useBindings();
   const records = useStore((s) => s.records);
-  const { setSearchOpen, openInPane, newDraft, cancel, openSettings, openProfiles } = useStore.getState();
+  const repoNames = useStore((s) => s.repoNames);
+  const recentFiles = useStore((s) => s.recentFiles);
+  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles } = useStore.getState();
   const focusedId = useStore((s) => s.panes[s.focusedPane]);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -117,16 +137,55 @@ function SearchCardContent() {
   const entries = useMemo<{ title: string; items: Entry[] }[]>(() => {
     const needle = q.trim().toLowerCase();
     const match = (s: string) => !needle || s.toLowerCase().includes(needle);
+    const repoLabel = (r: { repo_path: string | null }) => repoNames[r.repo_path ?? ""] || repoName(r.repo_path);
     const recent = listed
-      .filter((r) => match(r.title) || match(r.profile))
+      .filter((r) => sessionMatches(r, needle, repoLabel(r)))
       .slice(0, needle ? 8 : 4)
-      .map<Entry>((r) => ({
-        key: r.id,
-        label: r.title,
-        hint: repoName(r.repo_path),
-        icon: <ProviderLogo agent={r.agent} className="text-muted-foreground" />,
-        run: () => void openInPane(r.id),
+      .map<Entry>((r) => {
+        // The branch when that is what matched, else the repository
+        const byBranch = !!needle && !!r.branch?.toLowerCase().includes(needle) && !r.title.toLowerCase().includes(needle);
+        return {
+          key: r.id,
+          label: r.title,
+          hint: byBranch ? (r.branch ?? undefined) : repoLabel(r),
+          mono: byBranch,
+          icon: <ProviderLogo agent={r.agent} className="text-muted-foreground" />,
+          run: () => void switchToSession(r.id),
+        };
+      });
+    const comparisons = comparisonsOf(listed)
+      .filter((c) => comparisonMatches(c, needle, repoLabel))
+      .slice(0, needle ? 5 : 3)
+      .map<Entry>((c) => ({
+        key: `compare:${c.group}`,
+        label: c.title,
+        hint: t("search.comparisonCount", { count: c.sessions.length }),
+        icon: <Columns2 className="size-3.5" />,
+        run: () => {
+          const first = c.sessions[0].id;
+          void switchToSession(first).then(() => useStore.getState().openCompare(c.group, first));
+        },
       }));
+    const files = recentFiles
+      .filter((f) => fileMatches(f, needle))
+      .slice(0, needle ? 8 : 4)
+      .map<Entry>((f) => {
+        const owner = f.session ? records[f.session] : undefined;
+        const base = owner ? (owner.worktree_path ?? owner.repo_path) : null;
+        const dir = parentDirOf(f.path) ?? "";
+        return {
+          key: `file:${f.path}`,
+          label: fileNameOf(f.path),
+          hint: base && dir.startsWith(base) ? dir.slice(base.length).replace(/^[\\/]/, "") || owner?.title : dir,
+          mono: true,
+          icon: <FileText className="size-3.5" />,
+          run: () => {
+            const { openFile } = useStore.getState();
+            if (owner && isListedRecord(owner)) void switchToSession(owner.id).then(() => openFile(f.path));
+            else openFile(f.path);
+          },
+        };
+      });
     const messages: Entry[] =
       needle.length < MIN_QUERY
         ? []
@@ -137,7 +196,7 @@ function SearchCardContent() {
             icon: <MessageSquare className="size-3.5" />,
             run: () => {
               const query = q.trim();
-              void openInPane(h.sessionId)
+              void switchToSession(h.sessionId)
                 .catch(() => {})
                 .then(() => useStore.getState().showFind(h.sessionId, query, h.matchIndex));
             },
@@ -190,10 +249,12 @@ function SearchCardContent() {
     ].filter((c) => match(c.label));
     return [
       { title: t("search.recent"), items: recent },
+      { title: t("search.comparisons"), items: comparisons },
+      { title: t("search.files"), items: files },
       { title: t("search.messages"), items: messages },
       { title: t("search.commands"), items: commands },
     ].filter((g) => g.items.length > 0);
-  }, [q, listed, messageHits, focusedId, records, openInPane, newDraft, cancel, openSettings, openProfiles, t, bindings]);
+  }, [q, listed, messageHits, focusedId, records, repoNames, recentFiles, switchToSession, newDraft, cancel, openSettings, openProfiles, t, bindings]);
 
   const flat = entries.flatMap((g) => g.items);
   const choose = (e: Entry | undefined) => {
@@ -259,7 +320,11 @@ function SearchCardContent() {
                   >
                     <span className="flex text-muted-foreground">{e.icon}</span>
                     <span className="grow truncate text-left">{e.label}</span>
-                    {e.keys ? <Keys keys={e.keys} /> : <span className="max-w-[40%] truncate text-xs text-muted-foreground">{e.hint}</span>}
+                    {e.keys ? (
+                      <Keys keys={e.keys} />
+                    ) : (
+                      <span className={cn("max-w-[40%] truncate text-xs text-muted-foreground", e.mono && "font-mono")}>{e.hint}</span>
+                    )}
                   </button>
                 );
               })}

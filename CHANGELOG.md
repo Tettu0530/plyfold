@@ -4,7 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
-### Changed
+### Added
+
+- Suspend and Resume in a session's right-click menu in the sidebar. Suspend stops the agent now, as the idle timer would; it is refused, saying why, while a turn runs, a permission request or question waits, or subagents and background work are still going. Resume reconnects the agent, as the next prompt does. The filter button beside Comparison history hides suspended sessions (pinned ones and those open in a pane stay).
+- Each session keeps its own working view. Opening a session from the sidebar or ⌘K saves the panes around the one you leave (its Git, Files and diff panes, previews, file viewers and terminal tabs, and its side panel) and brings back the ones you had around the session you open. Terminals of a view you leave keep running out of sight until you come back or quit Plyfold; after a restart the view comes back without them. A session without a saved view opens in the current layout, without the panes of the session you left.
+- ⌘K finds sessions by repository and branch as well as by title, comparisons, and files opened lately, besides messages and commands. Enter jumps there.
 
 - The Files panel is now a file explorer of the session's working folder instead of the list of files the agent touched. It shows the whole tree a folder at a time, marks each file git sees as changed (M), added (A), untracked (U), deleted (D), renamed (R) or in conflict (C), and dots the folders that hold changes; ignored folders are dimmed. Changes only narrows the tree to changed files, and search finds a file by name. A changed file opens on its change against the last commit, with its contents one click away. Drag a file onto an input to attach it; right-click to open it in the editor, show it in Finder or copy its path.
 

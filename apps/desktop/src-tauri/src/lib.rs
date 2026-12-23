@@ -271,6 +271,8 @@ pub fn run() {
             commands::local_files::reveal_file,
             commands::sessions::start_session,
             commands::sessions::reopen_session,
+            commands::sessions::suspend_session,
+            commands::sessions::resume_session,
             commands::sessions::change_folder,
             commands::sessions::fork_session,
             commands::sessions::start_chat,

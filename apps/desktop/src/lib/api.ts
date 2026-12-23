@@ -83,6 +83,7 @@ export const api = {
     invoke<number>("start_shell", { session, command, output: new Channel<ShellEvent>(onEvent) }),
   stopShell: (run: number) => invoke<void>("stop_shell", { run }),
   reopenSession: (id: string) => invoke<void>("reopen_session", { id }),
+  suspendSession: (id: string) => invoke<void>("suspend_session", { id }),
   changeFolder: (id: string, path: string) => invoke<SessionRecord>("change_folder", { id, path }),
   forkSession: (id: string, newWorktree: boolean) => invoke<SessionRecord>("fork_session", { id, newWorktree }),
   openSideChat: (id: string) => invoke<SessionRecord>("open_side_chat", { id }),

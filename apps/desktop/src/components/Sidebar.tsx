@@ -1,4 +1,20 @@
-import { Bot, ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
+import {
+  Bot,
+  ChevronRight,
+  CircleArrowUp,
+  History,
+  KeyRound,
+  ListFilter,
+  ListTodo,
+  Pencil,
+  Pin,
+  Play,
+  RotateCcw,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Spinner } from "./icons";
 import { memo, useId, useMemo, useRef, useState } from "react";
 
@@ -27,7 +43,7 @@ import { SessionMenu } from "./SessionMenu";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
-import { CHAT_GROUP, groupsOf, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
+import { CHAT_GROUP, groupsOf, hiddenBySuspendFilter, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
 import { keysOf } from "@/lib/keymap";
 import { useBindings } from "@/state/keys";
 import { downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
@@ -43,6 +59,7 @@ export function Sidebar() {
   const focusedTab = useStore((s) => s.panes[s.focusedPane]);
   const layout = useStore((s) => s.layout);
   const openInPane = useStore((s) => s.openInPane);
+  const switchToSession = useStore((s) => s.switchToSession);
   const setSearchOpen = useStore((s) => s.setSearchOpen);
   const openSettings = useStore((s) => s.openSettings);
   const settingsOpen = useStore((s) => !!s.settingsView);
@@ -64,16 +81,20 @@ export function Sidebar() {
   // The pinned sessions on top; the rest grouped by repository (in the order the user placed the groups, else latest first)
   const sidebarSort = useStore((s) => s.settings.sidebar_sort ?? "recent");
   const groupOrder = useStore((s) => s.settings.sidebar_group_order);
-  const { pinned, groups } = useMemo(() => {
-    // A delegated session is shown under the session that started it (its badge and side panel), not as a row
-    const listed = Object.values(records).filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records));
-    return {
-      pinned: pinnedOf(listed),
-      groups: groupsOf(listed, sidebarSort, groupOrder),
-    };
-  }, [records, sidebarSort, groupOrder]);
-
+  const hideSuspended = useStore((s) => !!s.settings.sidebar_hide_suspended);
+  // A delegated session is shown under the session that started it (its badge and side panel), not as a row
+  const listed = useMemo(() => Object.values(records).filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records)), [records]);
   const open = new Set(openTabs({ panes, paneTabs, layout }));
+  const hidden = hideSuspended ? hiddenBySuspendFilter(listed, open) : null;
+  const hiddenKey = hidden ? [...hidden].join("\0") : "";
+  const { pinned, groups } = useMemo(() => {
+    const shown = hiddenKey ? listed.filter((r) => !hiddenKey.split("\0").includes(r.id)) : listed;
+    return {
+      pinned: pinnedOf(shown),
+      groups: groupsOf(shown, sidebarSort, groupOrder),
+    };
+  }, [listed, hiddenKey, sidebarSort, groupOrder]);
+
   const renderRow = (r: SessionRecord, showRepo?: boolean) => (
     <SessionRow
       key={r.id}
@@ -87,7 +108,7 @@ export function Sidebar() {
       unread={unread[r.id] ? (unread[r.id]?.error ? "error" : "turn") : null}
       repoLabel={showRepo && !r.chat ? repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null) : undefined}
       renameSession={renameSession}
-      openInPane={openInPane}
+      switchToSession={switchToSession}
     />
   );
   const trashed = useMemo(
@@ -119,17 +140,29 @@ export function Sidebar() {
           <span className="grow text-left">{t("sidebar.search")}</span>
           <Keys keys={keys.search} />
         </button>
-        <button
-          type="button"
-          aria-pressed={open.has(COMPARISON_HISTORY_PANE)}
-          onClick={() => void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE)}
-          className={cn(
-            "relative flex h-7 items-center gap-2 rounded-lg px-2 text-left text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
-          )}
-        >
-          <History className="size-4" aria-hidden />
-          {t("compare.history")}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-pressed={open.has(COMPARISON_HISTORY_PANE)}
+            onClick={() => void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE)}
+            className={cn(
+              "relative flex h-7 min-w-0 grow items-center gap-2 rounded-lg px-2 text-left text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
+            )}
+          >
+            <History className="size-4" aria-hidden />
+            {t("compare.history")}
+          </button>
+          <button
+            type="button"
+            aria-pressed={hideSuspended}
+            aria-label={t("sidebar.hideSuspended")}
+            title={t("sidebar.hideSuspended")}
+            onClick={() => void useStore.getState().saveSettings({ sidebar_hide_suspended: !hideSuspended })}
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+          >
+            <ListFilter className="size-4" aria-hidden />
+          </button>
+        </div>
       </div>
 
       <div data-sidebar-list className="flex min-h-0 grow flex-col overflow-y-auto px-2">
@@ -175,6 +208,7 @@ export function Sidebar() {
             </div>
           );
         })}
+        {hidden && hidden.size > 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("sidebar.suspendedHidden", { count: hidden.size })}</p>}
       </div>
 
       <div className="flex flex-col border-t p-2">
@@ -221,7 +255,7 @@ type RowProps = {
   unread: "error" | "turn" | null;
   repoLabel?: string;
   renameSession: (id: string, title: string) => Promise<void>;
-  openInPane: (id: string, slot?: number, key?: string) => Promise<void> | void;
+  switchToSession: (id: string) => Promise<void>;
 };
 
 /**
@@ -240,7 +274,7 @@ const SessionRow = memo(function SessionRow({
   unread,
   repoLabel,
   renameSession,
-  openInPane,
+  switchToSession,
 }: RowProps) {
   const t = useT();
   const asking = useStore((s) => isAsking(s.sessions[r.id]));
@@ -265,7 +299,7 @@ const SessionRow = memo(function SessionRow({
           title={compact ? t("sidebar.rowTitle", { title: r.title, profile, age: updatedAge }) : undefined}
           onClick={(e) => {
             e.preventDefault();
-            void openInPane(r.id, undefined, `session:${r.id}`);
+            void switchToSession(r.id);
           }}
           className={cn(
             "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",

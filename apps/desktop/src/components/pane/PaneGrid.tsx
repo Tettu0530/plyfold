@@ -6,6 +6,7 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { leaves, type LayoutNode } from "@/state/layout";
 import { tabsAt } from "@/state/paneTabs";
+import { parkedTerminals } from "@/state/sessionLayouts";
 import { isTerminal, useStore } from "@/state/store";
 import { EmptyPane, Pane } from "./Pane";
 import { PaneMenu } from "./PaneMenu";
@@ -74,9 +75,17 @@ function TabContent({ index, id, layout, active }: { index: number; id: string; 
 function TabContents({ layout }: { layout: LayoutNode }) {
   const panes = useStore((s) => s.panes);
   const paneTabs = useStore((s) => s.paneTabs);
-  return leaves(layout).flatMap((index) =>
-    tabsAt({ panes, paneTabs }, index).map((id) => <TabContent key={id} index={index} id={id} layout={layout} active={panes[index] === id} />),
+  const sessionLayouts = useStore((s) => s.sessionLayouts);
+  const shown = leaves(layout).flatMap((index) => tabsAt({ panes, paneTabs }, index).map((id) => ({ index, id })));
+  // Terminals of a session whose view is put away keep running, out of sight, until that view comes back
+  const parked = parkedTerminals(
+    sessionLayouts,
+    shown.map((tab) => tab.id),
   );
+  return [
+    ...shown.map(({ index, id }) => <TabContent key={id} index={index} id={id} layout={layout} active={panes[index] === id} />),
+    ...parked.map(({ id, slot }) => <TabContent key={id} index={slot} id={id} layout={layout} active={false} />),
+  ];
 }
 
 function PaneGroup({ slot }: { slot: number }) {

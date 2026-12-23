@@ -107,6 +107,18 @@ pub(crate) async fn reopen_session(state: State<'_, AppState>, id: String) -> Cm
     state.engine.reopen_session(&id).await.map_err(err)
 }
 
+/// Stop a session's agent now, as the idle timer would. Refused, saying why, mid-turn or with work still running
+#[tauri::command]
+pub(crate) async fn suspend_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.suspend_session(&id).await.map_err(err)
+}
+
+/// Reopen a suspended session's agent now (its next prompt would also do it)
+#[tauri::command]
+pub(crate) async fn resume_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.resume_session(&id).await.map_err(err)
+}
+
 #[tauri::command]
 pub(crate) async fn change_folder(state: State<'_, AppState>, id: String, path: String) -> CmdResult<SessionRecord> {
     state.engine.change_folder(&id, &expand_home(&path)).await.map_err(err)

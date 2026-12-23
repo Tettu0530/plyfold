@@ -31,4 +31,6 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "“{title}”를 큐에서 제거합니다",
   taskFailed: "시작할 수 없습니다: {error}",
   pinned: "고정됨",
+  hideSuspended: "일시 중지된 세션 숨기기",
+  suspendedHidden: "일시 중지된 세션 {count}개 숨김",
 };
