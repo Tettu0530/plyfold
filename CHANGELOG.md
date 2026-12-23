@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-23
+
 ### Fixed
 
 - The Files tab of a session's side panel was empty; it shows the file explorer again.
@@ -998,6 +1000,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.28.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.28.1
 [0.28.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.28.0
 [0.27.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.27.1
 [0.27.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.27.0
