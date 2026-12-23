@@ -1,4 +1,4 @@
-//! Superweave: an agent hands Plyfold a JavaScript program (the `run_workflow` tool of the plyfold-mailbox MCP
+//! Workflows: an agent hands Plyfold a JavaScript program (the `run_workflow` tool of the plyfold-mailbox MCP
 //! server). The person allows it from the workflow card; then the program runs in `plyfold-workflow`'s isolated
 //! runtime, starts sessions with `plyfold.agent`, and its return value comes back to the session that asked as a
 //! message. Every session it starts is an ordinary session, the child of the asking one (`delegate_of`), so the
@@ -221,7 +221,7 @@ impl Engine {
         let record = WorkflowRecord {
             id: format!("w{}", crate::mailbox::token().unwrap_or_default()),
             session_id: parent.to_string(),
-            title: req.title.filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| "Superweave".into()),
+            title: req.title.filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| "Workflow".into()),
             script: req.script,
             inputs: req.inputs.unwrap_or(Value::Null),
             profile: req.profile,
@@ -506,7 +506,7 @@ impl Engine {
 
     /// The state tools of a session a workflow started
     pub fn session_workflow_state(&self, session: &str, request: &Value) -> Result<Value, CoreError> {
-        let running = self.workflow_of_session(session).ok_or_else(|| refused("This session was not started by a running Superweave workflow."))?;
+        let running = self.workflow_of_session(session).ok_or_else(|| refused("This session was not started by a running workflow."))?;
         self.workflow_state(&running, request, Some(session)).map_err(|e| refused(&e))
     }
 
@@ -643,7 +643,7 @@ impl Engine {
         // Shown as from the workflow, not from a session
         let mut from = to.clone();
         from.id = record.id.clone();
-        from.title = format!("Superweave: {}", record.title);
+        from.title = format!("Workflow: {}", record.title);
         self.deliver_delegate_result(from, to, text).await;
     }
 

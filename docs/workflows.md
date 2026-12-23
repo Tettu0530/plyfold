@@ -1,9 +1,9 @@
-# Superweave
+# Workflows
 
-Status: phases 1 and 2 are in (0.20.0); see [Phases](#phases). Superweave is the name shown to people; the code keeps the generic name `workflow`
-(`run_workflow`, `plyfold-workflow`) so the name can change without renaming code.
+Status: phases 1 and 2 are in (0.20.0); see [Phases](#phases). The feature was shown to people as "Superweave" until
+it took the plain name "workflow", which the code (`run_workflow`, `plyfold-workflow`) always used.
 
-Superweave lets an agent take on work too large for one conversation. The agent writes a short JavaScript program.
+A workflow lets an agent take on work too large for one conversation. The agent writes a short JavaScript program.
 Plyfold runs it in an isolated runtime. The program starts many Plyfold sessions in parallel, waits for them, and
 combines what they report. Some agents have a similar feature of their own; Plyfold's differs in three ways:
 
@@ -175,7 +175,7 @@ Delegation (`delegate`, `list_profiles`) is already in: a session started this w
    and limits, the `run_workflow` MCP tool, result delivery, and tests with the mock agent.
 2. Done: the window. Plyfold asks the person to allow the script above the composer, like a tool permission (the
    script, `inputs` and the default profile on request; Allow and Deny are Plyfold's own, so an agent's
-   auto-approval cannot run it). The Superweave tab of the side panel shows the phases, each session (state, profile,
+   auto-approval cannot run it). The Workflows tab of the side panel shows the phases, each session (state, profile,
    model, effort, time, tool use, and on expanding, its prompt and the files it read and changed), the log, the
    result and Stop; the transcript keeps a short card and the outcome as a fold. Sessions a workflow starts are children of the parent
    (`delegate_of`), so the sidebar groups them like delegated sessions.

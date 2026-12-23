@@ -1588,7 +1588,7 @@ describe("session side panels", () => {
     }
   });
 
-  it("drops the finished Superweave records of evicted sessions and keeps those still running", () => {
+  it("drops the finished workflow records of evicted sessions and keeps those still running", () => {
     const original = useStore.getState();
     const makeLoaded = (id: string): SessionView => ({
       ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],

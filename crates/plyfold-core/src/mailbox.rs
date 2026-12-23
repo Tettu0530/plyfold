@@ -488,7 +488,7 @@ fn relay(port: u16, message: &impl Serialize, wait: Duration) -> io::Result<Valu
     Ok(serde_json::from_str(&frame)?)
 }
 
-const RUN_WORKFLOW_DESCRIPTION: &str = "Run a Superweave workflow: a JavaScript program that starts many Plyfold sessions in parallel and combines their answers, for work too large for one conversation. The script is the body of an async function. It has no file system, network, timers or require; its only API is:\n\
+const RUN_WORKFLOW_DESCRIPTION: &str = "Run a workflow: a JavaScript program that starts many Plyfold sessions in parallel and combines their answers, for work too large for one conversation. The script is the body of an async function. It has no file system, network, timers or require; its only API is:\n\
 - await plyfold.agent({ prompt, profile?, title?, model?, effort?, workspace?, from? }) starts a session and resolves when its turn ends to { session, title, profile, status: \"done\" | \"failed\" | \"stopped\", text, branch, changes, error }. It throws only for invalid calls. Where it works: by default (workspace \"worktree\") in its own git worktree of this repository, from the current commit (it does not see uncommitted changes or this conversation, so write prompts that stand alone); with from: <session> its worktree starts from that session's work, committed or not, once that session's turn has ended. workspace \"shared\" works in this session's folder, read only (for surveys and reviews; several can read at once); workspace \"none\" gets an empty folder, read only (for work that needs no files).\n\
 - await plyfold.reply(session, prompt) sends a follow-up to a session the workflow started.\n\
 - await plyfold.ask(question) or plyfold.ask({ question, options?: [label or { label, description }], multiple?, other? }) shows the person a question and resolves to their answer: the chosen label, a list of labels with multiple, or their own words (always accepted when there are no options; with other, besides the options). It waits until they answer, so ask only for decisions a person must make, one at a time.\n\
@@ -498,17 +498,17 @@ const RUN_WORKFLOW_DESCRIPTION: &str = "Run a Superweave workflow: a JavaScript 
 - inputs is the inputs argument. The return value (JSON) is the workflow's result.\n\
 Its sessions never ask the person for permission: Plyfold answers by access (read_only, workspace_write or full_access) and declines the rest, which the session sees as a refusal. Use Promise.all to fan out; calls beyond the concurrency wait their turn. At most 50 sessions per workflow (or max_sessions); with budget_tokens it stops once its sessions used that many; 5 seconds of computing between awaits; 4 hours in all. This description is the whole API: do not run a workflow to inspect plyfold or its functions, and a script that never calls plyfold.agent is refused. The person must allow the workflow first: this tool waits until they allow or decline it (or, if they take long, returns while it still waits); one request per session may wait at a time. Once it runs, the result arrives later in this session as a message, so end the turn instead of waiting.";
 
-/// The tools a session a Superweave workflow started gets for the values the workflow shares
+/// The tools a session a workflow started gets for the values the workflow shares
 fn state_tools() -> Vec<Value> {
     vec![
         json!({
             "name":"workflow_state_get",
-            "description":"Read the values shared by the Superweave workflow that started this session (its script and its other sessions see the same values). With a key, returns that value or null; without one, returns every key and value.",
+            "description":"Read the values shared by the workflow that started this session (its script and its other sessions see the same values). With a key, returns that value or null; without one, returns every key and value.",
             "inputSchema":{"type":"object","properties":{"key":{"type":"string","maxLength":100}}}
         }),
         json!({
             "name":"workflow_state_set",
-            "description":"Set a value shared by the Superweave workflow that started this session, for its script and its other sessions to read (for example files you are taking, or a finding others need). A null value removes the key. At most 100 keys and 256 KB in all; the last write wins.",
+            "description":"Set a value shared by the workflow that started this session, for its script and its other sessions to read (for example files you are taking, or a finding others need). A null value removes the key. At most 100 keys and 256 KB in all; the last write wins.",
             "inputSchema":{"type":"object","properties":{"key":{"type":"string","maxLength":100},"value":{"description":"Any JSON value"}},"required":["key","value"]}
         }),
     ]
@@ -566,7 +566,7 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                     }
                 },{
                     "name":"read_result",
-                    "description":"Read the rest of a long answer: a delegated session's answer (its latest finished turn) or a finished Superweave workflow's result that arrived cut, with a note naming its id and the offset to read from. Returns { text, offset, next_offset, total }; call again with next_offset until it is null.",
+                    "description":"Read the rest of a long answer: a delegated session's answer (its latest finished turn) or a finished workflow's result that arrived cut, with a note naming its id and the offset to read from. Returns { text, offset, next_offset, total }; call again with next_offset until it is null.",
                     "inputSchema":{
                         "type":"object",
                         "properties":{

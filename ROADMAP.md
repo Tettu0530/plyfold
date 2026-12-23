@@ -35,6 +35,6 @@ Remote execution, a web client, mobile apps, and a general automation dashboard 
 
 - Plugins, in steps (details in [docs/plugins.md](docs/plugins.md#later-steps-not-in-this-design)):
   - 0.21: declarative plugins (slash commands and API providers), `.plyfold-plugin` packages, official plugins released from their own repository.
-  - 0.22: transforms in the Superweave sandbox, for provider usage and models, verification reports, model prices and candidate ordering.
+  - 0.22: transforms in the workflow sandbox, for provider usage and models, verification reports, model prices and candidate ordering.
   - 0.23: hooks on turn end, before merge, session creation and comparison end, with a few declared permissions.
   - Later: integrations with network access per host (issues, CI status, notifications), and views drawn from data (a side panel tab, tab status, diff annotations).

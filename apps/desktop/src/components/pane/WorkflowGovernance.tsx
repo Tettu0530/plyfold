@@ -1,4 +1,4 @@
-// What a Superweave run may do: the access its sessions get (chosen when it is allowed), its limits, and the record of
+// What a workflow run may do: the access its sessions get (chosen when it is allowed), its limits, and the record of
 // what happened under them
 import { Check, FilePen, FileSearch, FolderX, SquareTerminal, X } from "lucide-react";
 import { useMemo } from "react";

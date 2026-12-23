@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Superweave is now called a workflow everywhere you and the agent read it: the approval card, the side panel tab, notifications, settings, the `run_workflow` tool description and its messages, in every language. Nothing else changes: settings, stored workflows and the tool's name stay as they were.
+
 ## [0.27.1] - 2026-12-22
 
 ### Added

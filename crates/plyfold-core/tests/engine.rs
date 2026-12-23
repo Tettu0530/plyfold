@@ -1890,7 +1890,7 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     .await
     .expect("the result was not handed back");
     let prompts: String = eng.store().events(&parent.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
-    assert!(prompts.contains("Superweave: fan out") && prompts.contains("echo: check b.rs"));
+    assert!(prompts.contains("Workflow: fan out") && prompts.contains("echo: check b.rs"));
     for id in done.agents.iter().map(|a| &a.session) {
         eng.close_session(id).await.unwrap();
     }

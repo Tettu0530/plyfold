@@ -187,8 +187,8 @@ function SidePanelContent({
                 type="button"
                 role="tab"
                 aria-selected={panel.tab === "workflow"}
-                aria-label="Superweave"
-                title="Superweave"
+                aria-label={t("subagent.wfTab")}
+                title={t("subagent.wfTab")}
                 onClick={() => openSidePanel(mainId, { tab: "workflow", workflowId: workflowIds.length === 1 ? workflowIds[0] : null, sessionId: null })}
                 className={tabClass(panel.tab === "workflow")}
               >
@@ -200,7 +200,7 @@ function SidePanelContent({
                 ) : (
                   <Network className="size-3.5 shrink-0" aria-hidden />
                 )}
-                {panel.tab === "workflow" && <span className="max-w-28 truncate font-medium">Superweave</span>}
+                {panel.tab === "workflow" && <span className="max-w-28 truncate font-medium">{t("subagent.wfTab")}</span>}
                 {workflowIds.length > 1 && <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{workflowIds.length}</span>}
               </button>
             )}

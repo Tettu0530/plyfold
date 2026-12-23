@@ -131,9 +131,9 @@ struct Inner {
     resume_seq: AtomicU64,
     /// Per session: Ask (default) vs Auto approval policy for everyday chats and side chats
     approval_modes: Mutex<HashMap<String, ApprovalMode>>,
-    /// Superweave workflows allowed and still running
+    /// Workflows allowed and still running
     workflows: workflow::Registry,
-    /// Tool calls counted so far, by session (Superweave's activity)
+    /// Tool calls counted so far, by session (a workflow's activity)
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
     /// A delegated session's last answer, by session, with the log position it was read at (see delegate::full_answer)
     answers: Mutex<HashMap<String, delegate::CachedAnswer>>,

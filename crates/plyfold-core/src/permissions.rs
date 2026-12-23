@@ -477,14 +477,14 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         inner.notice(
             id,
             plyfold_i18n::tr!(
-                "Superweave の権限（{level}）を超えるため、断りました: {title}",
-                "Declined, because it goes beyond the Superweave's access ({level}): {title}",
-                "超出 Superweave 的权限（{level}），已拒绝：{title}",
-                "Rechazado, porque supera el acceso del Superweave ({level}): {title}",
-                "Recusado, porque excede o acesso do Superweave ({level}): {title}",
-                "Refusé, car cela dépasse l'accès du Superweave ({level}) : {title}",
-                "Superweave 권한({level})을 넘어서 거부했습니다: {title}",
-                "Отклонено: выходит за пределы доступа Superweave ({level}): {title}"
+                "ワークフローの権限（{level}）を超えるため、断りました: {title}",
+                "Declined, because it goes beyond the workflow's access ({level}): {title}",
+                "超出工作流的权限（{level}），已拒绝：{title}",
+                "Rechazado, porque supera el acceso del flujo de trabajo ({level}): {title}",
+                "Recusado, porque excede o acesso do fluxo de trabalho ({level}): {title}",
+                "Refusé, car cela dépasse l'accès du workflow ({level}) : {title}",
+                "워크플로 권한({level})을 넘어서 거부했습니다: {title}",
+                "Отклонено: выходит за пределы доступа рабочего процесса ({level}): {title}"
             ),
         );
         workflow::audit(inner, &workflow_id, "declined", Some(id), &title);

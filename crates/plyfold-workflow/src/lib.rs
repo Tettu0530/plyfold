@@ -1,4 +1,4 @@
-//! The runtime behind Superweave: a JavaScript program, written by an agent, that starts Plyfold sessions, waits for
+//! The runtime behind workflows: a JavaScript program, written by an agent, that starts Plyfold sessions, waits for
 //! them and combines what they report. The program runs in QuickJS with no file system, network, timers or processes;
 //! its only way out is the `plyfold` object, whose calls go to a [`Host`] (the engine, or a fake one in tests).
 //!

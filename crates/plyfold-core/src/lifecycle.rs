@@ -100,7 +100,7 @@ impl Engine {
         if rec.status != SessionStatus::Idle || rec.acp_session_id.is_none() {
             return false;
         }
-        // Sessions it delegated to and Superweave runs it started report back to it (indexed lookups: this runs every
+        // Sessions it delegated to and workflows it started report back to it (indexed lookups: this runs every
         // half minute for each idle session)
         let Ok(child_busy) = inner.store.has_busy_delegate(id) else { return false };
         let workflow_busy = inner.store.has_unfinished_workflow(id).unwrap_or(true);

@@ -1,4 +1,4 @@
-// Superweave in the session's side panel: the workflows this session asked for, one of them in full (phases, agents,
+// Workflows in the session's side panel: the workflows this session asked for, one of them in full (phases, agents,
 // log, result), or one of its sessions
 import { useCallback, useEffect } from "react";
 import { ArrowLeft, ChevronRight, Network } from "lucide-react";
