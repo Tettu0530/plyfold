@@ -36,6 +36,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - A new session no longer starts from whatever the original folder has checked out: it starts from its start branch (see Added), and "Merge into main" merges into that branch. When the original folder has another branch checked out, the merge is refused with a message naming both branches, instead of merging somewhere unexpected. The top of the Git pane shows the branch, the branch it merges into, and how many commits each has that the other lacks. Sessions from before keep their branch and keep merging into the branch checked out in the original folder.
 - New branches are named after the session: `plyfold/<words from the first prompt>-<short id>` (ASCII, lowercase, about 30 characters), or `plyfold/<id>` when the prompt has no usable words (a Japanese-only prompt, for example). Existing branches keep their names.
 - Deleting a session with "Delete worktree and branch" no longer loses unmerged work: the worktree goes, but a branch with commits that the original checkout's branch (or the branch's upstream) does not have is kept, and the sidebar says which branch, how many commits, and how to delete it by hand. The confirmation shows the count before you delete. Cleaning up after a merge works the same way.
+- The queued prompts and waiting messages above the composer no longer let the transcript show through.
 
 ## [0.27.1] - 2026-12-22
 

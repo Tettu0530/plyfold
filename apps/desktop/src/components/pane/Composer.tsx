@@ -356,7 +356,7 @@ const QueueList = memo(function QueueList({
         : t("composer.queueUnsent");
   if (items.length === 0) return null;
   return (
-    <div data-composer-queue className="mb-2 overflow-hidden rounded-lg border bg-card/60">
+    <div data-composer-queue className="mb-2 overflow-hidden rounded-lg border bg-card">
       <div className="flex h-7 items-center gap-1.5 px-2.5 text-xs text-muted-foreground">
         <ListOrdered className="size-3.5" aria-hidden />
         {label}
@@ -495,7 +495,7 @@ const MailList = memo(function MailList({ scope, busy }: { scope: string; busy: 
   const items = useStore((s) => s.mail[scope]);
   if (!items?.length) return null;
   return (
-    <div data-composer-mail className="mb-2 overflow-hidden rounded-lg border bg-card/60">
+    <div data-composer-mail className="mb-2 overflow-hidden rounded-lg border bg-card">
       <div className="flex h-7 items-center gap-1.5 px-2.5 text-xs text-muted-foreground">
         <Mail className="size-3.5" aria-hidden />
         {t("composer.mailWaiting")}
