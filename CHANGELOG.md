@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Messages between sessions arrive in the order they were sent. When the recipient was busy, each message waited on its own and the first to notice the turn end went in first, so a later reply could arrive before an earlier one.
+
 ## [0.27.1] - 2026-12-22
 
 ### Added
