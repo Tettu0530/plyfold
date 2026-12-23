@@ -1,6 +1,22 @@
-import { Bot, ChevronRight, CircleArrowUp, History, KeyRound, ListTodo, Pencil, Pin, Play, RotateCcw, Search, Settings, Trash2, X } from "lucide-react";
+import {
+  Bot,
+  ChevronRight,
+  CircleArrowUp,
+  GitBranch,
+  History,
+  KeyRound,
+  ListTodo,
+  Pencil,
+  Pin,
+  Play,
+  RotateCcw,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Spinner } from "./icons";
-import { memo, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
@@ -21,7 +37,9 @@ import {
   isBusyStatus,
 } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
-import type { SessionRecord } from "@/lib/types";
+import type { KeptBranch, SessionRecord, UnmergedBranch } from "@/lib/types";
+import { api } from "@/lib/api";
+import { unmergedBranches } from "@/lib/branches";
 import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
@@ -97,6 +115,9 @@ export function Sidebar() {
         .sort((a, b) => (b.trashed_at ?? 0) - (a.trashed_at ?? 0)),
     [records],
   );
+  // Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed)
+  const [kept, setKept] = useState<KeptBranch[]>([]);
+  const addKept = (more: KeptBranch[]) => more.length > 0 && setKept((k) => [...k.filter((b) => !more.some((m) => m.branch === b.branch)), ...more]);
 
   return (
     <nav data-sidebar aria-label={t("sidebar.label")} style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r bg-sidebar">
@@ -179,7 +200,8 @@ export function Sidebar() {
 
       <div className="flex flex-col border-t p-2">
         <UpdateRow />
-        {trashed.length > 0 && <TrashGroup items={trashed} />}
+        {kept.length > 0 && <KeptBranches items={kept} onDismiss={() => setKept([])} />}
+        {trashed.length > 0 && <TrashGroup items={trashed} onKept={addKept} />}
         <button
           type="button"
 
@@ -529,17 +551,23 @@ function UpdateRow() {
  * deleted for good; deleting asks whether its worktree and branch go too. Records left for 30 days are deleted at the
  * next start, without their worktrees
  */
-function TrashGroup({ items }: { items: SessionRecord[] }) {
+function TrashGroup({ items, onKept }: { items: SessionRecord[]; onKept: (kept: KeptBranch[]) => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { restoreSession, removeSession } = useStore.getState();
-  const run = (p: Promise<void>) => {
+  const run = (p: Promise<KeptBranch | null | void>) => {
     setError(null);
-    void p.then(() => setConfirm(null)).catch((e) => setError(String(e)));
+    void p
+      .then((kept) => {
+        setConfirm(null);
+        if (kept) onKept([kept]);
+      })
+      .catch((e) => setError(String(e)));
   };
   const anyWorktree = !!items.find((r) => r.id === confirm)?.worktree_path;
+  const unmerged = useUnmerged(anyWorktree && confirm ? [confirm] : [])[0];
   const choices = confirm && (
     <div className="flex flex-col gap-0.5 nested-surface-1 border">
       {anyWorktree && (
@@ -552,6 +580,7 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
           {t("sessionMenu.deleteWithWorktree")}
         </button>
       )}
+      {unmerged && <p className="px-2 pb-1 text-xs leading-relaxed text-muted-foreground">{t("sidebar.unmergedKept", { ...unmerged })}</p>}
       <button
         type="button"
         onClick={() => run(removeSession(confirm, false))}
@@ -613,7 +642,7 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
               </div>
             ))}
           </div>
-          <EmptyTrashButton count={items.length} hasWorktrees={items.some((r) => !!r.worktree_path)} />
+          <EmptyTrashButton count={items.length} withWorktrees={items.filter((r) => !!r.worktree_path).map((r) => r.id)} onKept={onKept} />
           <p className="px-2 pt-0.5 text-xs leading-relaxed text-muted-foreground">{t("sidebar.trashNote")}</p>
           {error && <p className="px-2 text-xs whitespace-pre-wrap text-error">{error}</p>}
         </div>
@@ -622,13 +651,62 @@ function TrashGroup({ items }: { items: SessionRecord[] }) {
   );
 }
 
-function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees: boolean }) {
+/**
+ * The branches among the sessions' that hold unmerged commits (what "delete worktree and branch" would keep). Empty
+ * while the count is loading or cannot be made
+ */
+function useUnmerged(ids: string[]): UnmergedBranch[] {
+  const key = ids.join("\0");
+  const [found, setFound] = useState<{ key: string; list: UnmergedBranch[] }>({ key: "", list: [] });
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    api
+      .unmergedCommits(key.split("\0"))
+      .then((list) => live && setFound({ key, list: unmergedBranches(list) }))
+      .catch(() => live && setFound({ key, list: [] }));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return key && found.key === key ? found.list : [];
+}
+
+/** Branches kept when their worktree was deleted, with how to delete them by hand */
+function KeptBranches({ items, onDismiss }: { items: KeptBranch[]; onDismiss: () => void }) {
+  const t = useT();
+  return (
+    <div role="status" className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
+      <GitBranch className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <div className="flex min-w-0 grow flex-col gap-1">
+        {items.map((b) => (
+          <p key={b.branch} className="break-words">
+            {t("sidebar.keptBranch", { ...b })}
+          </p>
+        ))}
+      </div>
+      <button
+        type="button"
+        aria-label={t("common.close")}
+        title={t("common.close")}
+        onClick={onDismiss}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-foreground"
+      >
+        <X className="size-3.5" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+function EmptyTrashButton({ count, withWorktrees, onKept }: { count: number; withWorktrees: string[]; onKept: (kept: KeptBranch[]) => void }) {
   const t = useT();
   const description = useId();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const hasWorktrees = withWorktrees.length > 0;
+  const unmerged = useUnmerged(open ? withWorktrees : []);
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -638,7 +716,7 @@ function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees
     setBusy(true);
     setError(null);
     try {
-      await useStore.getState().emptyTrash(removeWorktrees);
+      onKept(await useStore.getState().emptyTrash(removeWorktrees));
       changeOpen(false);
     } catch (e) {
       setError(String(e));
@@ -676,6 +754,7 @@ function EmptyTrashButton({ count, hasWorktrees }: { count: number; hasWorktrees
       >
         <p id={description} className="px-2 py-1.5 text-muted-foreground">
           {t("sidebar.emptyTrashConfirm", { count })}
+          {unmerged.length > 0 && <> {t("sidebar.unmergedKeptMany", { count: unmerged.length })}</>}
         </p>
         {(hasWorktrees ? [false, true] : [false]).map((removeWorktrees) => (
           <button

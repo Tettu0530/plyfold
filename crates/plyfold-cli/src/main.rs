@@ -159,8 +159,11 @@ async fn main() -> Result<()> {
             println!("\n{}", d.patch);
         }
         Cmd::Rm { session, worktree } => {
-            engine.delete_session(&session, worktree).await?;
+            let kept = engine.delete_session(&session, worktree).await?;
             println!("Deleted");
+            if let Some(kept) = kept {
+                println!("Kept the branch {}: it has {} commits that {} does not", kept.branch, kept.commits, kept.against);
+            }
         }
         Cmd::Profiles | Cmd::Keys { .. } => unreachable!(),
     }

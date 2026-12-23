@@ -31,4 +31,8 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Retirer « {title} » de la file d'attente",
   taskFailed: "Impossible de démarrer : {error}",
   pinned: "Épinglées",
+  unmergedKept: "{against} n'a pas {count, plural, one {# commit} other {# commits}} de {branch}, la branche sera donc conservée",
+  unmergedKeptMany: "{count, plural, one {# branche contient} other {# branches contiennent}} des commits non fusionnés et seront conservées.",
+  keptBranch:
+    "La branche {branch} a été conservée : {against} n'a pas {count, plural, one {# de ses commits} other {# de ses commits}}. Si vous n'en avez plus besoin, supprimez-la avec git branch -D {branch}",
 };

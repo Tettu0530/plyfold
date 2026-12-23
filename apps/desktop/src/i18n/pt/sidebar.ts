@@ -31,4 +31,8 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Remover “{title}” da fila",
   taskFailed: "Não foi possível iniciar: {error}",
   pinned: "Fixadas",
+  unmergedKept: "{against} não tem {count, plural, one {# commit} other {# commits}} de {branch}, então a branch será mantida",
+  unmergedKeptMany: "{count, plural, one {# branch tem} other {# branches têm}} commits não mesclados e serão mantidas.",
+  keptBranch:
+    "A branch {branch} foi mantida: {against} não tem {count, plural, one {# de seus commits} other {# de seus commits}}. Se não precisar mais dela, exclua-a com git branch -D {branch}",
 };

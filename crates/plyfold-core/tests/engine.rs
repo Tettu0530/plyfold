@@ -904,7 +904,9 @@ async fn a_trashed_session_keeps_its_work_until_the_trash_is_emptied() {
     assert!(eng.is_running(&s.id));
 
     eng.trash_session(&s.id).await.unwrap();
-    assert_eq!(eng.empty_trash(true).await.unwrap(), std::slice::from_ref(&s.id));
+    let emptied = eng.empty_trash(true).await.unwrap();
+    assert_eq!(emptied.deleted, std::slice::from_ref(&s.id));
+    assert!(emptied.kept.is_empty(), "a branch without commits of its own is deleted");
     assert!(eng.store().get_session(&s.id).is_err());
     assert!(!wt.exists());
 }

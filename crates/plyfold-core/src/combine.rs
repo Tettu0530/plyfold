@@ -125,7 +125,7 @@ impl Engine {
             }
             Err(error) => {
                 inner.store.delete_session(&rec.id)?;
-                if let Err(cleanup) = inner.worktrees.remove(&wt, true) {
+                if let Err(cleanup) = inner.worktrees.remove_forced(&wt) {
                     let path = wt.path.display();
                     return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
                         "{error}\n一時 worktree {path} を削除できませんでした: {cleanup}",

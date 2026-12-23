@@ -47,6 +47,25 @@ export interface SessionRecord {
   delegate_of?: string | null;
 }
 
+/** A session branch kept when its worktree was deleted, because it holds commits found nowhere else */
+export interface KeptBranch {
+  branch: string;
+  /** Commits on the branch that `against` lacks */
+  commits: number;
+  /** The branch's upstream, or the branch checked out in the original repository */
+  against: string;
+}
+
+/** A session's branch and how many of its commits are not merged (what deleting it would keep the branch for) */
+export interface UnmergedBranch extends KeptBranch {
+  id: string;
+}
+
+export interface EmptiedTrash {
+  deleted: string[];
+  kept: KeptBranch[];
+}
+
 export type Category = "model" | "thought_level" | "mode" | "other";
 
 export interface Choice {

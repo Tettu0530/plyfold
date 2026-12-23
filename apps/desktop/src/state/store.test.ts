@@ -1629,7 +1629,7 @@ describe("session side panels", () => {
       transcript: { items: [{ kind: "agent", text: "cached" }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
     };
     const trashSpy = vi.spyOn(api, "trashSession").mockResolvedValue({ ...s1View.record, trashed_at: 999 });
-    const delSpy = vi.spyOn(api, "deleteSession").mockResolvedValue();
+    const delSpy = vi.spyOn(api, "deleteSession").mockResolvedValue(null);
     useStore.setState({
       layout: preset(1),
       panes: [null],
@@ -1711,7 +1711,7 @@ describe("session side panels", () => {
 
   it("deleting a session drops its per-session state, with its side chat and reviewer", async () => {
     const original = useStore.getState();
-    const del = vi.spyOn(api, "deleteSession").mockResolvedValue();
+    const del = vi.spyOn(api, "deleteSession").mockResolvedValue(null);
     useStore.setState(perSessionState(["s1", "s2"]));
     try {
       await useStore.getState().removeSession("s1", false);
@@ -1724,7 +1724,7 @@ describe("session side panels", () => {
 
   it("emptying the trash drops the same per-session state", async () => {
     const original = useStore.getState();
-    const empty = vi.spyOn(api, "emptyTrash").mockResolvedValue(["s1", "s3"]);
+    const empty = vi.spyOn(api, "emptyTrash").mockResolvedValue({ deleted: ["s1", "s3"], kept: [] });
     useStore.setState(perSessionState(["s1", "s2", "s3"]));
     try {
       await useStore.getState().emptyTrash(false);

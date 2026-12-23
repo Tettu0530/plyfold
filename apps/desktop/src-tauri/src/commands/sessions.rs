@@ -228,13 +228,19 @@ pub(crate) async fn restore_session(state: State<'_, AppState>, id: String) -> C
 }
 
 #[tauri::command]
-pub(crate) async fn empty_trash(state: State<'_, AppState>, remove_worktree: bool) -> CmdResult<Vec<String>> {
+pub(crate) async fn empty_trash(state: State<'_, AppState>, remove_worktree: bool) -> CmdResult<plyfold_core::EmptiedTrash> {
     state.engine.empty_trash(remove_worktree).await.map_err(err)
 }
 
 #[tauri::command]
-pub(crate) async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree: bool) -> CmdResult<()> {
+pub(crate) async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree: bool) -> CmdResult<Option<plyfold_worktree::KeptBranch>> {
     state.engine.delete_session(&id, remove_worktree).await.map_err(err)
+}
+
+/// The commits each session's branch holds that deleting its worktree and branch would keep the branch for
+#[tauri::command]
+pub(crate) async fn unmerged_commits(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<plyfold_core::UnmergedBranch>> {
+    blocking(&state, move |engine| engine.unmerged_commits(&ids)).await
 }
 
 #[tauri::command]

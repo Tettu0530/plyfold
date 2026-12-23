@@ -17,7 +17,7 @@ import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
 import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
-import type { SlashCommand } from "@/lib/types";
+import type { KeptBranch, SlashCommand } from "@/lib/types";
 import type {
   AgentForm,
   AppSettings,
@@ -938,13 +938,14 @@ export interface State extends PaneTabs {
   /** Rename a repository's group ("" goes back to the folder's name) */
   renameRepoGroup: (path: string, name: string) => Promise<void>;
   /** Delete for good (from the trash) */
-  removeSession: (id: string, removeWorktree: boolean) => Promise<void>;
+  removeSession: (id: string, removeWorktree: boolean) => Promise<KeptBranch | null>;
   /** Move to the trash: stops the agent and closes its panes; the record and worktree stay */
   trashSession: (id: string) => Promise<void>;
   restoreSession: (id: string) => Promise<void>;
   /** Pin, unpin and place sessions in the sidebar (each entry says whether it is pinned and its rank; null leaves it unplaced) */
   arrangeSessions: (updates: { id: string; pinned: boolean; rank: number | null }[]) => Promise<void>;
-  emptyTrash: (removeWorktree: boolean) => Promise<void>;
+  /** Resolves to the branches kept because they hold unmerged commits */
+  emptyTrash: (removeWorktree: boolean) => Promise<KeptBranch[]>;
 }
 
 const newView = (record: SessionRecord): SessionView => ({
@@ -2934,11 +2935,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     emptyTrash: async (removeWorktree) => {
-      forgetSessions(await api.emptyTrash(removeWorktree));
+      const { deleted, kept } = await api.emptyTrash(removeWorktree);
+      forgetSessions(deleted);
+      return kept;
     },
 
     removeSession: async (id, removeWorktree) => {
-      await api.deleteSession(id, removeWorktree);
+      const kept = await api.deleteSession(id, removeWorktree);
       forgetSessions([id]);
       for (const pane of [
         id,
@@ -2951,6 +2954,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const slot = paneOf(get(), pane);
         if (slot !== undefined) get().closeTab(slot, pane);
       }
+      return kept;
     },
   };
 });

@@ -400,8 +400,12 @@ impl Engine {
             );
             return Ok(false);
         }
-        self.inner.worktrees.remove(&wt, true)?;
+        let kept = self.inner.worktrees.remove(&wt, true)?;
         self.inner.store.set_workspace(id, rec.repo_path.as_deref(), None, None, None)?;
+        if let Some(kept) = kept {
+            self.inner.notice_warn(id, kept_branch_notice(&kept));
+            return Ok(true);
+        }
         self.inner.notice(
             id,
             plyfold_i18n::tr!(
@@ -457,6 +461,21 @@ pub(crate) fn sessions_sharing_worktree(inner: &Inner, id: &str, worktree_path: 
         .filter(|s| s.id != id && s.side_of.is_none() && s.worktree_path.as_deref() == Some(worktree_path))
         .map(|s| s.id)
         .collect())
+}
+
+/// Says that the worktree was removed but its branch was kept, because it holds commits found nowhere else
+pub(crate) fn kept_branch_notice(kept: &plyfold_worktree::KeptBranch) -> String {
+    let (branch, count, against) = (&kept.branch, kept.commits, &kept.against);
+    plyfold_i18n::tr!(
+        "worktree は削除しましたが、ブランチ {branch} には {against} にないコミットが {count} 件あるので残しました。不要なら git branch -D {branch} で削除できます",
+        "Removed the worktree, but kept the branch {branch}: {against} does not have {count} of its commits. If you no longer need them, delete it with git branch -D {branch}",
+        "已删除 worktree，但保留了分支 {branch}：它有 {count} 个 {against} 中没有的提交。如果不再需要，可以用 git branch -D {branch} 删除",
+        "Se eliminó el worktree, pero se conservó la rama {branch}: {against} no tiene {count} de sus commits. Si ya no los necesitas, elimínala con git branch -D {branch}",
+        "O worktree foi removido, mas a branch {branch} foi mantida: {against} não tem {count} de seus commits. Se não precisar mais deles, exclua-a com git branch -D {branch}",
+        "Le worktree a été supprimé, mais la branche {branch} a été conservée : {against} n'a pas {count} de ses commits. Si vous n'en avez plus besoin, supprimez-la avec git branch -D {branch}",
+        "worktree는 삭제했지만 브랜치 {branch}에는 {against}에 없는 커밋이 {count}개 있어 남겨 두었습니다. 필요 없으면 git branch -D {branch}로 삭제할 수 있습니다",
+        "Worktree удалён, но ветка {branch} сохранена: в {against} нет её коммитов ({count}). Если они больше не нужны, удалите её командой git branch -D {branch}"
+    )
 }
 
 pub(crate) fn worktree_of(rec: &SessionRecord) -> Option<Worktree> {

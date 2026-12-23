@@ -58,6 +58,9 @@ import type {
   Provider,
   ProviderModel,
   SlashCommand,
+  KeptBranch,
+  UnmergedBranch,
+  EmptiedTrash,
 } from "./types";
 
 // Thin wrappers around the Tauri commands (src-tauri/src/lib.rs). Argument names follow the Rust side's camelCase conversion
@@ -114,12 +117,13 @@ export const api = {
     invoke<CheckReport | null>("check_report", { session, command, exitCode, output }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
-  deleteSession: (id: string, removeWorktree: boolean) => invoke<void>("delete_session", { id, removeWorktree }),
+  deleteSession: (id: string, removeWorktree: boolean) => invoke<KeptBranch | null>("delete_session", { id, removeWorktree }),
+  unmergedCommits: (ids: string[]) => invoke<UnmergedBranch[]>("unmerged_commits", { ids }),
   trashSession: (id: string) => invoke<SessionRecord>("trash_session", { id }),
   restoreSession: (id: string) => invoke<SessionRecord>("restore_session", { id }),
   arrangeSession: (id: string, pinned: boolean, sortRank: number | null) => invoke<SessionRecord>("arrange_session", { id, pinned, sortRank }),
   setRunGroup: (id: string, group: string | null) => invoke<SessionRecord>("set_run_group", { id, group }),
-  emptyTrash: (removeWorktree: boolean) => invoke<string[]>("empty_trash", { removeWorktree }),
+  emptyTrash: (removeWorktree: boolean) => invoke<EmptiedTrash>("empty_trash", { removeWorktree }),
   setUiLang: (lang: string) => invoke<void>("set_ui_lang", { lang }),
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),

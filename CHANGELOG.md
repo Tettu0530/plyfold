@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Deleting a session with "Delete worktree and branch" no longer loses unmerged work: the worktree goes, but a branch with commits that the original checkout's branch (or the branch's upstream) does not have is kept, and the sidebar says which branch, how many commits, and how to delete it by hand. The confirmation shows the count before you delete. Cleaning up after a merge works the same way.
+
 ## [0.27.1] - 2026-12-22
 
 ### Added
