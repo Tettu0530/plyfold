@@ -1425,11 +1425,11 @@ describe("session side panels", () => {
       expect(st.sidePanels.s1).toBeUndefined();
       expect(st.panes).toContain("subagent:s1:child-1");
 
-      // Re-invoking openSubagent while popped out focuses the popped-out tab
+      // Opening it again from its card brings it back into the side panel and closes the popped-out tab
       useStore.getState().openSubagent("s1", "child-1:generation:3");
       st = useStore.getState();
-      expect(st.sidePanels.s1).toBeUndefined();
-      expect(st.panes[st.focusedPane]).toBe("subagent:s1:child-1");
+      expect(st.sidePanels.s1).toEqual({ tab: "subagent", subagentId: "child-1" });
+      expect(st.panes).not.toContain("subagent:s1:child-1");
     } finally {
       useStore.setState(original);
     }

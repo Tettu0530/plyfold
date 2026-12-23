@@ -13,6 +13,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Claude Code sessions run their subagents as Plyfold sessions: the Agent and Task tools are taken away and the agent hands work to `delegate` with its own profile. A foreground subagent used to hold the turn, so messages sent meanwhile waited in the queue until it ended; now the turn stays free and they arrive right away. Children start from the latest commit in their own worktree. Settings → Sessions turns it off.
 ### Fixed
 - Messages between sessions arrive in the order they were sent. When the recipient was busy, each message waited on its own and the first to notice the turn end went in first, so a later reply could arrive before an earlier one.
+- Finished subagents, delegated sessions, workflows and background tasks start folded in the side panel, below what is still running; open the 「終了」 row to see them. The workflow list now splits running and finished ones the same way, and a subagent's finished handback card in the transcript starts folded.
+- The workflow tab in the side panel keeps its own icon while a workflow runs (colored, like the subagent tab) instead of turning into a spinner.
+- Opening a subagent from its card shows it in the side panel even after it was popped out once; the popped-out tab no longer stays in the tab bar.
 
 ## [0.27.1] - 2026-12-22
 

@@ -198,15 +198,10 @@ export function PlanList({ plan }: { plan: ReturnType<typeof currentPlan> }) {
   );
 }
 
-/** Running and paused tasks first; finished ones fold away so they do not bury what is still going */
-/**
- * Things still going above, the finished ones folded below. With nothing going there is nothing to bury, so the
- * finished ones start open
- */
+/** Things still going above, the finished ones folded below (closed until opened) so they do not bury what is going */
 export function ActiveFinishedList({ active, finished }: { active: React.ReactNode[]; finished: React.ReactNode[] }) {
   const t = useT();
-  const [finishedOpen, setFinishedOpen] = useState<boolean | null>(null);
-  const open = finishedOpen ?? active.length === 0;
+  const [open, setOpen] = useState(false);
   return (
     <>
       {active.length > 0 && (
@@ -220,7 +215,7 @@ export function ActiveFinishedList({ active, finished }: { active: React.ReactNo
           <button
             type="button"
             aria-expanded={open}
-            onClick={() => setFinishedOpen(!open)}
+            onClick={() => setOpen(!open)}
             className="flex items-center gap-1 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-accent"
           >
             <ChevronDown className={cn("size-3.5", !open && "-rotate-90")} aria-hidden />
