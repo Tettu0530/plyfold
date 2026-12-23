@@ -196,15 +196,6 @@ function SidePanelContent({
                   className={cn("size-3.5 shrink-0", workflowSummary.pending ? "text-permission" : workflowSummary.running && "text-working")}
                   aria-hidden
                 />
-                {panel.tab === "workflow" && <span className="max-w-28 truncate font-medium">Superweave</span>}
-                {/* Working shows as the spinner, like a working session; waiting to be allowed as the shield */}
-                {workflowSummary.pending ? (
-                  <ShieldQuestion className="size-3.5 shrink-0 text-permission" aria-hidden />
-                ) : workflowSummary.running ? (
-                  <Spinner className="size-3.5 shrink-0 text-working" aria-hidden />
-                ) : (
-                  <Network className="size-3.5 shrink-0" aria-hidden />
-                )}
                 {panel.tab === "workflow" && <span className="max-w-28 truncate font-medium">{t("subagent.wfTab")}</span>}
                 {workflowIds.length > 1 && <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{workflowIds.length}</span>}
               </button>
