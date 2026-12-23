@@ -20,9 +20,9 @@ combines what they report. Some agents have a similar feature of their own; Plyf
    tool takes `script` (JavaScript source), an optional `title`, and an optional `inputs` object.
 2. **Check.** Before the person sees it, Plyfold compiles the script and runs it once against stand-ins that start
    nothing and answer at once: `plyfold.agent` and `plyfold.reply` resolve to a finished session (`dry-run-1`, ...,
-   status `done`, empty text), `plyfold.ask` to the first option, `plyfold.run` to a passed command, and
-   `plyfold.state` keeps its values in memory. Each call is checked as for real (profiles, `workspace`, `from`, the
-   declared commands, state keys and sizes), and the limits on computing between awaits are the real ones. The run
+   status `done`, empty text, and with a schema a `data` value that matches it), `plyfold.ask` to the first option, `plyfold.run` to a passed command, and
+   `plyfold.state` keeps its values in memory. Each call is checked as for real (profiles, `workspace`, `from`,
+   `schema`, `retries`, `timeout_minutes`, the declared commands, state keys and sizes), and the limits on computing between awaits are the real ones. The run
    counts as passed after 500 calls or 2 seconds (a script may loop on results that never change). A syntax error, an
    uncaught error (with its line when known) or a run that ends without calling `plyfold.agent` goes back to the agent
    as the tool's error, and nothing is recorded.
@@ -48,13 +48,18 @@ const r = await plyfold.agent({
   effort: "high",             // optional
   workspace: "worktree",      // optional: "worktree" (default), "shared" or "none"
   from: survey.session,       // optional, with "worktree": start from that session's work
+  schema: { type: "object" }, // optional: a typed result, see Typed results
+  retries: 1,                 // optional, 0 to 3 (default 0): continue after a failed turn, see Retries and timeouts
+  timeout_minutes: 30,        // optional: stop its turns after this long, see Retries and timeouts
 });
 // r = { session, title, profile, status: "done" | "failed" | "stopped", text, branch, changes: { files, added, removed }, error }
+// With a schema, r also has data: the value the answer ended with, or null
 // A session that fails resolves with status "failed"; agent() throws only for an invalid call (an unknown profile,
-// more than 50 sessions, a stopped workflow)
+// more than 50 sessions, a stopped workflow, a schema outside the subset)
 
-// Send a follow-up to a session the workflow started, and wait for that turn
+// Send a follow-up to a session the workflow started, and wait for that turn; it takes a schema too
 const again = await plyfold.reply(r.session, "Also cover the error paths");
+const count = await plyfold.reply(r.session, "How many tests did you add?", { schema: { type: "integer" } });
 
 // Ask the person and wait for the answer: a string asks for written words; with options the answer is the chosen
 // label (a list of labels with multiple: true); other: true also accepts written words besides the options
@@ -91,6 +96,61 @@ Where a session works:
 | `"worktree"` (default) | A git worktree of its own, from the current commit. With `from`, from another session of the same workflow as it is now, committed or not (once that session's turn has ended); its branch then includes that work | As allowed |
 | `"shared"` | The asking session's folder (its worktree, or the repository) | Read only, so sessions working at once do not edit the same files |
 | `"none"` | An empty folder of its own, outside the repository | Read only |
+
+### Typed results
+
+With `schema`, `plyfold.agent` and `plyfold.reply` resolve with `data`, a parsed value the script can use without
+reading the session's prose:
+
+```js
+const survey = await plyfold.agent({
+  prompt: "List the modules that lack tests",
+  workspace: "shared",
+  schema: {
+    type: "object",
+    required: ["modules"],
+    additionalProperties: false,
+    properties: {
+      modules: { type: "array", items: { type: "object", required: ["path"], properties: { path: { type: "string" }, risk: { enum: ["low", "high"] } } } },
+    },
+  },
+});
+await Promise.all(survey.data.modules.map((m) => plyfold.agent({ prompt: `Add tests for ${m.path}` })));
+```
+
+`schema` is a small subset of JSON Schema: `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`,
+`null`, or a list of them), `properties`, `required`, `items` (one schema for every item), `enum`,
+`additionalProperties: false` and `description`. It may be up to 20,000 bytes as JSON and nest 16 levels deep. Any
+other keyword, a type name outside the list, or a `required` name missing from `properties` makes the call throw; the
+check before the person is asked catches it with the place in the schema (`schema.properties.n.type`).
+
+1. Plyfold adds an instruction to the prompt: end the answer with one fenced `json` code block holding a value that
+   matches the schema, which follows.
+2. When the turn ends, it reads the last code block marked `json` in the answer (or, when none is marked, the last
+   unmarked one), parses it and checks it against the schema.
+3. If there is no such block, it does not parse, or it does not match, Plyfold replies in the same session with what
+   is wrong, each mismatch with its place (`$.modules[2].path: expected string, got integer`), and the schema again.
+   It does this at most 2 times.
+4. A matching value is `data`. After 2 re-asks without one, the call resolves with status `"failed"`, `data: null` and
+   an `error` naming the last mismatch.
+
+A turn that fails or is stopped is not re-asked (see retries below). The check before the person is asked resolves a
+typed call with a value that matches the schema (the first `enum` value, every property, one item per array, and empty
+strings, zeros and `false` otherwise), so a script that reads into `data` runs on.
+
+### Retries and timeouts
+
+`retries` (0 to 3, default 0) is for turns that end `"failed"`: an agent error, an agent that crashed or could not be
+reopened, a usage limit. Plyfold sends a short prompt in the same session and worktree that quotes the error and asks
+it to continue where it left off, up to that many times, and the call resolves with the last turn. A turn that ends
+`"stopped"` is not retried.
+
+`timeout_minutes` (more than 0, at most 240) bounds the whole call: its first turn and any re-asks and retries. When
+it passes, Plyfold stops the turn under way and the call resolves with status `"stopped"` and an error saying the
+timeout was reached.
+
+Each re-ask and retry is noted in the workflow's record with the session, and counted on the session's row in the side
+panel (an icon with the count; the expanded row says what it was).
 
 ### Long prompts
 
@@ -135,6 +195,9 @@ workflow and noted in its record with the session that made it, and the side pan
 | A session's answer | whole to the script (up to 1 MB); 20 KB in a `delegate` result, the rest through `read_result` once its turn has ended | engine |
 | Requests waiting to be allowed | 1 per session | engine |
 | `ask` | one question at a time, up to 10 options; the question up to 2,000 bytes, a label up to 200, a written answer up to 4,000 | engine |
+| `schema` | 20,000 bytes as JSON, 16 levels deep; at most 2 re-asks per call | engine |
+| `retries` | 0 to 3 per `agent()` call | engine |
+| `timeout_minutes` | more than 0, at most 240, per `agent()` call | engine |
 
 The `run_workflow` call waits until the person allows or declines the workflow: up to 10 minutes for Claude Code and
 50 seconds for other agents (Codex gives up on a tool after a minute); past that it answers that the workflow still
@@ -171,13 +234,13 @@ action comes to Plyfold to answer, and keeps it there: while the workflow runs, 
 way, with the sandbox the caller gives (`full_access` by default).
 
 Each workflow keeps a record (up to 1,000 lines): when it was allowed and with which limits, each session started and
-ended, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the
+ended, each re-ask and retry, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the
 record, the access level and the tokens used.
 
 ## In the window
 
 - **Workflow card** in the parent's transcript: the title, the current phase, and a row per session (state, profile,
-  last line). Each row opens its session. The card has a Stop button, which stops the script and every session it
+  last line, and the re-asks and retries it took, when it took any). Each row opens its session. The card has a Stop button, which stops the script and every session it
   started.
 - **Sidebar**: the sessions a workflow started are grouped under it, collapsed by default.
 - **Comparison**: sessions started on one task are tagged with the workflow id. The comparison and merge tools can

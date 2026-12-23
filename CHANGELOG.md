@@ -7,6 +7,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - A workflow script is checked before you are asked to allow it. Plyfold compiles it and runs it once against stand-ins that start no session, run no command and spend no tokens; a syntax error, a misspelt `plyfold` function, a command it did not declare, an unknown profile or an error it throws goes back to the agent with the line when known, to fix and send again. You only see scripts that passed.
+- Typed workflow results: `plyfold.agent({ ..., schema })` and `plyfold.reply(session, prompt, { schema })` take a small JSON Schema (`type`, `properties`, `required`, `items`, `enum`, `additionalProperties: false`, `description`). The session is asked to end its answer with a `json` block matching it; Plyfold reads the last one and resolves with `data`. An answer without one, or one that does not match, gets a follow-up in the same session listing what is wrong, at most twice; after that the call resolves as failed with the mismatch as its error. The check before you are asked refuses a schema that uses anything else.
+- `plyfold.agent({ ..., retries })` (0 to 3) continues a session whose turn failed (an agent error, a crash, a usage limit) with a short prompt in the same session and worktree, and `timeout_minutes` stops its turns after that long, resolving as stopped. The workflow side panel shows on each session's row how many re-asks and retries it took, and the record notes each one.
 
 ### Changed
 
