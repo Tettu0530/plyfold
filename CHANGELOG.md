@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-23
+
 ### Added
 
 - Ask a session's agent about lines of a file. In the Files panel, click a line number, drag over several or Shift-click to extend, then pick Explain, Review or Ask to fix to queue a request, or Quote in message to put the lines with their path into the session's message box without sending. Requests from several files collect at the bottom of the file view, each with an optional note, and Send sends them as one message, written the way diff comments are. Lines in a file's change can be picked the same way.
@@ -991,6 +993,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.28.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.28.0
 [0.27.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.27.1
 [0.27.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.27.0
 [0.26.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.26.1
