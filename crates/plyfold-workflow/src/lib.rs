@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use rquickjs::context::EvalOptions;
 use rquickjs::prelude::Async;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Function, Promise};
 use serde_json::Value;
@@ -145,12 +146,18 @@ globalThis.plyfold = plyfold;
 
 /// Run `script` (the body of an async function that receives `inputs`) to the end
 pub async fn run(script: &str, inputs: Value, host: Arc<dyn Host>, limits: Limits, stop: StopHandle) -> Outcome {
+    run_with(script, inputs, host, limits, stop, None).await
+}
+
+/// `run`, with a flag that starts a new slice of computing when set (the dry run sets it at each stub call, which
+/// stands for a wait on a session)
+async fn run_with(script: &str, inputs: Value, host: Arc<dyn Host>, limits: Limits, stop: StopHandle, waited: Option<Arc<AtomicBool>>) -> Outcome {
     if script.len() > MAX_SCRIPT {
         return Outcome::Failed(format!("The script is longer than {MAX_SCRIPT} bytes."));
     }
     // Stopping ends the program even while it waits on sessions (the interrupt handler only runs while it computes)
     let outcome = tokio::select! {
-        outcome = tokio::time::timeout(limits.run_time, execute(script, inputs, host, &limits, stop.clone())) => outcome,
+        outcome = tokio::time::timeout(limits.run_time, execute(script, inputs, host, &limits, stop.clone(), waited)) => outcome,
         () = stop.wait() => return Outcome::Stopped,
     };
     match outcome {
@@ -164,12 +171,17 @@ pub async fn run(script: &str, inputs: Value, host: Arc<dyn Host>, limits: Limit
 /// now and then while code runs, never while the program awaits a host call, so calls close together are one slice
 /// of computing and a slice past the limit is a busy loop. The flag tells afterwards that this check ended it
 pub(crate) fn cpu_slice_check(cpu: Duration) -> (impl FnMut() -> bool + Send + 'static, Arc<AtomicBool>) {
+    cpu_slice_check_with(cpu, None)
+}
+
+/// `cpu_slice_check`, where setting `waited` also starts a new slice
+fn cpu_slice_check_with(cpu: Duration, waited: Option<Arc<AtomicBool>>) -> (impl FnMut() -> bool + Send + 'static, Arc<AtomicBool>) {
     let interrupted = Arc::new(AtomicBool::new(false));
     let flag = interrupted.clone();
     let (mut slice_start, mut last_call) = (Instant::now(), Instant::now());
     let check = move || {
         let now = Instant::now();
-        if now.duration_since(last_call) > Duration::from_millis(50) {
+        if now.duration_since(last_call) > Duration::from_millis(50) || waited.as_ref().is_some_and(|w| w.swap(false, Ordering::SeqCst)) {
             slice_start = now;
         }
         last_call = now;
@@ -182,7 +194,34 @@ pub(crate) fn cpu_slice_check(cpu: Duration) -> (impl FnMut() -> bool + Send + '
     (check, interrupted)
 }
 
-async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limits, stop: StopHandle) -> Outcome {
+/// The name QuickJS gives the script in errors, turned into a line and column by [`located`]
+const SCRIPT_FILE: &str = "workflow.js";
+
+/// The script as a function of `inputs`. Its body starts on the second line, which [`located`] accounts for
+fn wrapped(script: &str) -> String {
+    format!("(async (inputs) => {{\n{script}\n}})")
+}
+
+/// An error from QuickJS as the agent reads it: the message, and where in the script it happened when known
+/// ("unexpected token in expression: ';' (line 3, column 9)")
+pub fn located(error: &str) -> String {
+    let message = error.lines().next().unwrap_or_default().trim();
+    let message = message.strip_prefix("Error: ").unwrap_or(message);
+    let place = error.match_indices(SCRIPT_FILE).find_map(|(i, _)| {
+        let rest = error[i + SCRIPT_FILE.len()..].strip_prefix(':')?;
+        let mut parts = rest.splitn(3, |c: char| !c.is_ascii_digit());
+        let line: usize = parts.next()?.parse().ok()?;
+        let column: usize = parts.next()?.parse().ok()?;
+        // The wrapper's first line comes before the script's
+        (line > 1).then(|| (line - 1, column))
+    });
+    match place {
+        Some((line, column)) => format!("{message} (line {line}, column {column})"),
+        None => message.to_string(),
+    }
+}
+
+async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limits, stop: StopHandle, waited: Option<Arc<AtomicBool>>) -> Outcome {
     let runtime = match AsyncRuntime::new() {
         Ok(rt) => rt,
         Err(e) => return Outcome::Failed(e.to_string()),
@@ -190,7 +229,7 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
     runtime.set_memory_limit(limits.memory).await;
     runtime.set_max_stack_size(1024 * 1024).await;
     let cpu = limits.cpu_slice;
-    let (mut over_cpu, interrupted) = cpu_slice_check(cpu);
+    let (mut over_cpu, interrupted) = cpu_slice_check_with(cpu, waited);
     {
         let stop = stop.clone();
         runtime.set_interrupt_handler(Some(Box::new(move || over_cpu() || stop.stopped()))).await;
@@ -200,8 +239,7 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
         Err(e) => return Outcome::Failed(e.to_string()),
     };
 
-    let source =
-        format!("(async () => {{ const inputs = JSON.parse(__plyfold_inputs);\n{script}\n}})().then((r) => JSON.stringify(r === undefined ? null : r))");
+    let source = wrapped(script);
     let inputs = inputs.to_string();
     let result: Result<String, String> = context
         .async_with(async move |ctx| -> Result<String, String> {
@@ -284,8 +322,16 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
                 Ok(())
             };
             install().catch(&ctx).map_err(|e| e.to_string())?;
-            let promise: Promise = ctx.eval(source.as_str()).catch(&ctx).map_err(|e| e.to_string())?;
-            promise.into_future::<String>().await.catch(&ctx).map_err(|e| e.to_string())
+            // Compiled first, under a name errors point to (a syntax error stops it here, before anything runs)
+            let mut options = EvalOptions::default();
+            options.filename = Some(SCRIPT_FILE.into());
+            let program: Function = ctx.eval_with_options(source.as_str(), options).catch(&ctx).map_err(|e| located(&e.to_string()))?;
+            let start: Function = ctx
+                .eval("(program) => program(JSON.parse(__plyfold_inputs)).then((r) => JSON.stringify(r === undefined ? null : r))")
+                .catch(&ctx)
+                .map_err(|e| e.to_string())?;
+            let promise: Promise = start.call((program,)).catch(&ctx).map_err(|e| located(&e.to_string()))?;
+            promise.into_future::<String>().await.catch(&ctx).map_err(|e| located(&e.to_string()))
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
@@ -299,6 +345,116 @@ async fn execute(script: &str, inputs: Value, host: Arc<dyn Host>, limits: &Limi
             Outcome::Failed(format!("The script computed for more than {} seconds without waiting on a session.", cpu.as_secs()))
         }
         Err(e) => Outcome::Failed(e),
+    }
+}
+
+/// Stub calls a dry run answers before it counts as passed (a script may loop on results that never change)
+pub const DRY_RUN_CALLS: usize = 500;
+/// How long a dry run goes on before it counts as passed. A script computing at that moment gets until its next
+/// stub call, or the computing limit, so a busy loop still fails as it would for real
+pub const DRY_RUN_TIME: Duration = Duration::from_secs(2);
+
+/// Run `script` against a stub `host` that does no real work and answers at once, to find mistakes before a person
+/// is asked to allow it: a syntax error, an error thrown and not caught (a call to something `plyfold` lacks, a call
+/// the host refuses, a property read on undefined), or a script that ends without calling `plyfold.agent`. It ends
+/// as passed after [`DRY_RUN_CALLS`] stub calls or [`DRY_RUN_TIME`]. The limits on computing between awaits are the
+/// real ones
+pub async fn dry_run(script: &str, inputs: Value, host: Arc<dyn Host>, limits: Limits) -> Result<(), String> {
+    let stop = StopHandle::default();
+    let waited = Arc::new(AtomicBool::new(false));
+    let dry = Arc::new(DryHost {
+        inner: host,
+        stop: stop.clone(),
+        waited: waited.clone(),
+        calls: Default::default(),
+        agents: Default::default(),
+        until: Instant::now() + DRY_RUN_TIME,
+    });
+    // Past the time, a script that neither calls a stub nor computes (it awaits something that never settles) ends
+    // here; one that computes meets the computing limit first
+    let cut = DRY_RUN_TIME + limits.cpu_slice + Duration::from_secs(1);
+    let outcome = tokio::select! {
+        outcome = run_with(script, inputs, Arc::new(dry.clone()), limits, stop.clone(), Some(waited)) => outcome,
+        () = tokio::time::sleep(cut) => {
+            stop.stop();
+            Outcome::Stopped
+        }
+    };
+    if let Outcome::Failed(error) = outcome {
+        // QuickJS does not name what was called; most often it is a misspelt plyfold function
+        if error.starts_with("not a function") {
+            return Err(format!("{error}; plyfold has agent, reply, ask, state.get, state.set, run, phase and log"));
+        }
+        return Err(error);
+    }
+    // A run cut short may not have reached its sessions yet
+    if matches!(outcome, Outcome::Done(_)) && dry.agents.load(Ordering::SeqCst) == 0 {
+        return Err("The script ended without calling plyfold.agent, so it would start no session.".into());
+    }
+    Ok(())
+}
+
+/// Counts the stub calls of a dry run and ends it once it has gone far enough
+struct DryHost {
+    inner: Arc<dyn Host>,
+    stop: StopHandle,
+    waited: Arc<AtomicBool>,
+    calls: std::sync::atomic::AtomicUsize,
+    agents: std::sync::atomic::AtomicUsize,
+    until: Instant,
+}
+
+type HostAnswer = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
+
+impl DryHost {
+    /// Whether the run has gone far enough; it then stops, and the call never settles
+    fn enough(&self, waits: bool) -> bool {
+        if waits {
+            // Stands for a wait on a session: computing before and after are separate slices
+            self.waited.store(true, Ordering::SeqCst);
+        }
+        if self.calls.fetch_add(1, Ordering::SeqCst) >= DRY_RUN_CALLS || Instant::now() >= self.until {
+            self.stop.stop();
+            return true;
+        }
+        false
+    }
+}
+
+impl Host for Arc<DryHost> {
+    fn agent(&self, request: Value) -> HostAnswer {
+        if self.enough(true) {
+            return Box::pin(std::future::pending());
+        }
+        self.agents.fetch_add(1, Ordering::SeqCst);
+        self.inner.agent(request)
+    }
+    fn reply(&self, session: String, prompt: String) -> HostAnswer {
+        if self.enough(true) {
+            return Box::pin(std::future::pending());
+        }
+        self.inner.reply(session, prompt)
+    }
+    fn ask(&self, question: Value) -> HostAnswer {
+        if self.enough(true) {
+            return Box::pin(std::future::pending());
+        }
+        self.inner.ask(question)
+    }
+    fn state(&self, request: Value) -> HostAnswer {
+        if self.enough(false) {
+            return Box::pin(std::future::pending());
+        }
+        self.inner.state(request)
+    }
+    fn run(&self, request: Value) -> HostAnswer {
+        if self.enough(true) {
+            return Box::pin(std::future::pending());
+        }
+        self.inner.run(request)
+    }
+    fn progress(&self, progress: Progress) {
+        self.inner.progress(progress);
     }
 }
 
@@ -521,5 +677,22 @@ mod tests {
         let (_, host) = host();
         let outcome = run("return (;", Value::Null, host, Limits::default(), StopHandle::default()).await;
         assert!(matches!(outcome, Outcome::Failed(_)));
+    }
+
+    #[test]
+    fn errors_point_into_the_script() {
+        assert_eq!(located("Error: unexpected token in expression: ';'\n    at workflow.js:3:9\n"), "unexpected token in expression: ';' (line 2, column 9)");
+        assert_eq!(located("Error: boom\n    at agent (<input>:7:5)\n"), "boom");
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_ends_a_script_that_waits_for_ever() {
+        let (_, host) = host();
+        let limits = Limits { cpu_slice: Duration::from_millis(300), ..Limits::default() };
+        let script = r#"await plyfold.agent({ prompt: "x" }); await new Promise(() => {});"#;
+        assert_eq!(dry_run(script, Value::Null, host.clone(), limits.clone()).await, Ok(()));
+        // A busy loop still meets the computing limit
+        let busy = dry_run(r#"await plyfold.agent({ prompt: "x" }); while (true) {}"#, Value::Null, host, limits).await;
+        assert!(matches!(&busy, Err(e) if e.contains("without waiting")), "{busy:?}");
     }
 }

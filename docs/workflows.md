@@ -18,12 +18,20 @@ combines what they report. Some agents have a similar feature of their own; Plyf
 
 1. **Writing.** The parent session gets a `run_workflow` tool from the `plyfold-mailbox` MCP server it already has. The
    tool takes `script` (JavaScript source), an optional `title`, and an optional `inputs` object.
-2. **Approval.** Plyfold shows the script to the person as a permission card: the source, the profiles it names, and the
+2. **Check.** Before the person sees it, Plyfold compiles the script and runs it once against stand-ins that start
+   nothing and answer at once: `plyfold.agent` and `plyfold.reply` resolve to a finished session (`dry-run-1`, ...,
+   status `done`, empty text), `plyfold.ask` to the first option, `plyfold.run` to a passed command, and
+   `plyfold.state` keeps its values in memory. Each call is checked as for real (profiles, `workspace`, `from`, the
+   declared commands, state keys and sizes), and the limits on computing between awaits are the real ones. The run
+   counts as passed after 500 calls or 2 seconds (a script may loop on results that never change). A syntax error, an
+   uncaught error (with its line when known) or a run that ends without calling `plyfold.agent` goes back to the agent
+   as the tool's error, and nothing is recorded.
+3. **Approval.** Plyfold shows the script to the person as a permission card: the source, the profiles it names, and the
    limits it will run under. Nothing runs until the person allows it. An option allows workflows from this session
    without asking again.
-3. **Running.** The script runs in an embedded QuickJS runtime (`rquickjs`) inside the engine. It has no file system,
+4. **Running.** The script runs in an embedded QuickJS runtime (`rquickjs`) inside the engine. It has no file system,
    network, timers beyond `sleep`, or process access. Its only way out is the `plyfold` API below.
-4. **Result.** `run_workflow` returns at once with a workflow id. When the script finishes, Plyfold delivers its
+5. **Result.** `run_workflow` returns at once with a workflow id. When the script finishes, Plyfold delivers its
    result to the parent session as a message, the same way messages between sessions are delivered now (after the
    current turn, or right away if idle). MCP tool calls have timeouts, and a workflow may run for hours, so the
    result does not wait inside the tool call.

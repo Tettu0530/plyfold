@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- A workflow script is checked before you are asked to allow it. Plyfold compiles it and runs it once against stand-ins that start no session, run no command and spend no tokens; a syntax error, a misspelt `plyfold` function, a command it did not declare, an unknown profile or an error it throws goes back to the agent with the line when known, to fix and send again. You only see scripts that passed.
+
 ### Changed
 
 - Superweave is now called a workflow everywhere you and the agent read it: the approval card, the side panel tab, notifications, settings, the `run_workflow` tool description and its messages, in every language. Nothing else changes: settings, stored workflows and the tool's name stay as they were.
