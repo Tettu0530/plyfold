@@ -6,7 +6,7 @@
 // - HTML stays plain text. A bare <br> inside a table cell becomes a Markdown line break.
 // - Math ($…$, $$…$$, \(…\), \[…\]) is typeset with KaTeX
 import { AppWindow } from "lucide-react";
-import { createContext, memo, useContext, useId, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useId, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -16,6 +16,7 @@ import { useReducedMotion } from "@/lib/reducedMotion";
 
 import { useT, contentLang } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
+import { highlightCode, langFor, type Token } from "@/lib/highlight";
 import { normalizeMath } from "@/lib/math";
 import { isClaudeArtifactLink, openArtifactLink, parseFileLink, resolveRelativeFileLink } from "@/lib/urls";
 import { cn } from "@/lib/utils";
@@ -47,9 +48,55 @@ function plainText(node: React.ReactNode): string {
   return "";
 }
 
+/** Code blocks larger than this stay plain: highlighting them would hold up the page for little benefit */
+const MAX_HIGHLIGHT_CHARS = 100_000;
+/** Wait this long after a block last changed (a streaming answer grows it) before highlighting it */
+const HIGHLIGHT_SETTLE_MS = 150;
+
+/** Syntax tokens for a code block, once its grammar has loaded and the code has stopped changing */
+function useCodeTokens(code: string, lang: string | null): Token[][] | null {
+  const grammar = langFor(lang);
+  const [result, setResult] = useState<{ code: string; tokens: Token[][] } | null>(null);
+  useEffect(() => {
+    if (!grammar || code.length > MAX_HIGHLIGHT_CHARS) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void highlightCode(code, grammar).then(
+        (tokens) => alive && tokens && setResult({ code, tokens }),
+        () => {},
+      );
+    }, HIGHLIGHT_SETTLE_MS);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [code, grammar]);
+  // Tokens of an earlier version of the code would show the wrong text
+  return result && result.code === code ? result.tokens : null;
+}
+
 /** Code block: shows the language name and a copy button on top. `shown` is the code with find marks, when there are any */
 function CodeBlock({ lang, code, shown }: { lang: string | null; code: string; shown?: React.ReactNode }) {
   const t = useT();
+  const tokens = useCodeTokens(code, lang);
+  const body =
+    shown ??
+    (tokens
+      ? tokens.map((line, i) => (
+          <span key={i}>
+            {i > 0 && "\n"}
+            {line.map((token, j) =>
+              token.color ? (
+                <span key={j} style={{ color: token.color }}>
+                  {token.content}
+                </span>
+              ) : (
+                token.content
+              ),
+            )}
+          </span>
+        ))
+      : code);
   return (
     <div className="my-2 overflow-hidden rounded-[10px] border bg-card">
       <div className="flex h-7 items-center border-b pr-1 pl-3">
@@ -57,7 +104,7 @@ function CodeBlock({ lang, code, shown }: { lang: string | null; code: string; s
         <CopyButton text={code} label={t("transcript.copyCode")} />
       </div>
       <pre className="m-0 overflow-x-auto px-3 py-2 font-mono text-xs leading-5 select-text">
-        <code>{shown ?? code}</code>
+        <code>{body}</code>
       </pre>
     </div>
   );

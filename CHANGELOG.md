@@ -4,6 +4,12 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Ask a session's agent about lines of a file. In the Files panel, click a line number, drag over several or Shift-click to extend, then pick Explain, Review or Ask to fix to queue a request, or Quote in message to put the lines with their path into the session's message box without sending. Requests from several files collect at the bottom of the file view, each with an optional note, and Send sends them as one message, written the way diff comments are. Lines in a file's change can be picked the same way.
+- Syntax highlighting in the file view and in code blocks in answers and Markdown files, in quiet colours that follow the theme. Grammars load only for the languages you open, and a long file is highlighted as you scroll.
+- Find in the opened file with ⌘F (Ctrl+F): Enter and Shift+Enter step through the matches, which are marked in the text, with a count. It works in rendered Markdown too.
+
 ### Changed
 
 - The Files panel is now a file explorer of the session's working folder instead of the list of files the agent touched. It shows the whole tree a folder at a time, marks each file git sees as changed (M), added (A), untracked (U), deleted (D), renamed (R) or in conflict (C), and dots the folders that hold changes; ignored folders are dimmed. Changes only narrows the tree to changed files, and search finds a file by name. A changed file opens on its change against the last commit, with its contents one click away. Drag a file onto an input to attach it; right-click to open it in the editor, show it in Finder or copy its path.

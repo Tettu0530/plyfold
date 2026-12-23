@@ -64,6 +64,23 @@
   --state-permission: #fbbf24;
   --state-stalled: #fb923c;
   --state-error: #f87171;
+
+  /* Syntax highlighting (lib/highlight.ts colours tokens with these through shiki's CSS-variable theme). Low in
+     saturation and close to the foreground, so code reads as text first and the colours stay a quiet hint */
+  --syntax-foreground: currentColor;
+  --syntax-background: transparent;
+  --syntax-token-comment: #a1a1a1;
+  --syntax-token-keyword: #b8c4d6;
+  --syntax-token-string: #bfcbb4;
+  --syntax-token-string-expression: #bfcbb4;
+  --syntax-token-constant: #d8c6aa;
+  --syntax-token-function: #ececec;
+  --syntax-token-parameter: #d4d4d4;
+  --syntax-token-punctuation: #b4b4b4;
+  --syntax-token-link: #b8c4d6;
+  --syntax-token-inserted: var(--state-working);
+  --syntax-token-deleted: var(--state-error);
+  --syntax-token-changed: var(--state-permission);
 }
 
 @theme inline {

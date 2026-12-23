@@ -34,9 +34,10 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler|zustand)[\\/]/ },
+            // hast-util-to-html is only used by shiki (syntax highlighting), which loads on demand: keep it out of here
             {
               name: "vendor-markdown",
-              test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-|hast-|micromark|katex|vfile|unist-|property-information|comma-separated-tokens|space-separated-tokens|decode-named-character-reference|character-entities)/,
+              test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-|hast-(?!util-to-html)|micromark|katex|vfile|unist-|property-information|comma-separated-tokens|space-separated-tokens|decode-named-character-reference|character-entities)/,
             },
             { name: "vendor-radix", test: /node_modules[\\/](@radix-ui|radix-ui)[\\/]/ },
             { name: "vendor-icons", test: /node_modules[\\/]lucide-react[\\/]/ },
