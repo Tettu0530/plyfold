@@ -193,6 +193,24 @@ pub(crate) async fn git_pull(state: State<'_, AppState>, id: String) -> CmdResul
     git_write(blocking(&state, move |e| e.git_pull(&id))).await
 }
 
+/// Pull with rebase, then push (a branch both sides moved on). A conflict in a session's worktree is left in place
+#[tauri::command]
+pub(crate) async fn git_sync(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_core::SyncOutcome> {
+    git_write(blocking(&state, move |e| e.git_sync(&id))).await
+}
+
+/// Abort the merge or rebase that stopped in the session's folder
+#[tauri::command]
+pub(crate) async fn git_abort(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    git_write(blocking(&state, move |e| e.git_abort(&id))).await
+}
+
+/// A commit message for the uncommitted changes, written by the session's agent in a turn kept out of the transcript
+#[tauri::command]
+pub(crate) async fn commit_message(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    state.engine.commit_message(&id).await.map_err(err)
+}
+
 #[tauri::command]
 pub(crate) async fn pull_request(state: State<'_, AppState>, id: String) -> CmdResult<Option<plyfold_worktree::remote::PullRequest>> {
     blocking(&state, move |e| e.pull_request(&id)).await
