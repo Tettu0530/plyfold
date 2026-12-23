@@ -55,3 +55,44 @@ pub(crate) fn list_tasks(state: State<'_, AppState>) -> Vec<tasks::Task> {
 pub(crate) fn save_tasks(state: State<'_, AppState>, tasks: Vec<tasks::Task>) -> CmdResult<()> {
     tasks::save(&state.data_dir, &tasks)
 }
+
+/// What a repository's `.plyfold.yaml` declares, for the window (comparisons take their default checks from it)
+#[derive(serde::Serialize, Default)]
+pub(crate) struct RepoFileConfig {
+    #[serde(flatten)]
+    config: plyfold_worktree::config::RepoConfig,
+    /// Why the file could not be read (None when it was read, or there is none)
+    error: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn repo_file_config(path: String) -> CmdResult<RepoFileConfig> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = plyfold_worktree::repo_root(std::path::Path::new(&path)).unwrap_or_else(|_| path.into());
+        match plyfold_worktree::config::load(&root) {
+            None => RepoFileConfig::default(),
+            Some(Ok(parsed)) => RepoFileConfig { config: parsed.config, error: None },
+            Some(Err(e)) => RepoFileConfig { config: Default::default(), error: Some(e) },
+        }
+    })
+    .await
+    .map_err(err)
+}
+
+/// Allow (and remember for the repository) or skip the setup commands a session is asking about
+#[tauri::command]
+pub(crate) fn answer_setup(state: State<'_, AppState>, id: String, allow: bool) -> CmdResult<()> {
+    state.engine.answer_setup(&id, allow).map_err(err)
+}
+
+/// Run the repository's setup commands in the session's worktree again
+#[tauri::command]
+pub(crate) fn rerun_setup(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.engine.rerun_setup(&id).map_err(err)
+}
+
+/// Where the session's repository setup stands (None when it has none in this run of the app)
+#[tauri::command]
+pub(crate) fn setup_progress(state: State<'_, AppState>, id: String) -> Option<plyfold_core::setup::SetupProgress> {
+    state.engine.setup_progress(&id)
+}

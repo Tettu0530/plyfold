@@ -50,6 +50,7 @@ pub mod repos;
 mod resume;
 mod review;
 mod sessions;
+pub mod setup;
 mod subagents;
 mod turn;
 pub mod usage;
@@ -146,6 +147,12 @@ struct Inner {
     hook_prompts: Mutex<HashSet<String>>,
     /// Plugins found for a set of repositories, and when: sessions read them at every turn end
     plugin_cache: Mutex<HashMap<Vec<String>, FoundPlugins>>,
+    /// Setup commands allowed per repository (see setup)
+    approvals: setup::Approvals,
+    /// Where each session's repository setup stands, in this run of the app
+    setups: Mutex<HashMap<String, setup::SetupProgress>>,
+    /// Sessions waiting for the person to allow or skip their repository's setup commands
+    setup_answers: Mutex<HashMap<String, setup::PendingSetup>>,
 }
 
 impl Inner {
@@ -291,6 +298,9 @@ impl Engine {
                 secrets: opts.secrets,
                 worktrees: Worktrees::new(data_dir.join("worktrees")),
                 repos: repos::Repos::new(&opts.state_dir),
+                approvals: setup::Approvals::new(&opts.state_dir),
+                setups: Mutex::new(HashMap::new()),
+                setup_answers: Mutex::new(HashMap::new()),
                 state_dir: opts.state_dir,
                 data_dir,
                 live: Mutex::new(HashMap::new()),

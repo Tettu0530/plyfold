@@ -25,4 +25,5 @@ tokio = { version = "1.54.1", features = ["sync", "time", "rt", "macros", "proce
 tracing = "0.1.44"
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1.54.1", features = ["full"] }

@@ -127,8 +127,9 @@ impl Engine {
         }
     }
 
-    /// A new worktree gets the repository's untracked files it needs and runs its setup script, before the agent
-    /// starts. Problems are reported in the conversation; the session starts anyway
+    /// A new worktree gets the repository's untracked files it needs (Settings → Repositories, and `.worktreeinclude`)
+    /// and runs its setup script and the setup commands of `.plyfold.yaml`, before the agent starts. Problems are
+    /// reported in the conversation; the session starts anyway
     async fn prepare_worktree(&self, id: &str, repo: &Path, worktree: &Path) {
         let inner = &self.inner;
         let settings = inner.repos.get(&repo.display().to_string());
@@ -166,10 +167,18 @@ impl Engine {
                 );
             }
         }
-        let script = settings.setup.trim().to_string();
+        inner.copy_included(id, repo, worktree);
+        self.run_settings_script(id, repo, worktree, settings.setup.trim()).await;
+        self.run_repo_setup(id, repo, worktree).await;
+    }
+
+    /// The setup script saved in Plyfold's settings for the repository (Settings → Repositories)
+    async fn run_settings_script(&self, id: &str, repo: &Path, worktree: &Path, script: &str) {
+        let inner = &self.inner;
         if script.is_empty() {
             return;
         }
+        let script = script.to_string();
         inner.notice(
             id,
             plyfold_i18n::tr!(
