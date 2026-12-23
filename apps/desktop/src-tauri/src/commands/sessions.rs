@@ -117,6 +117,18 @@ pub(crate) async fn fork_session(state: State<'_, AppState>, id: String, new_wor
     state.engine.fork_session(&id, new_worktree).await.map_err(err)
 }
 
+/// A new session that carries on `id`'s conversation from one of its messages (see plyfold-core's rewind)
+#[tauri::command]
+pub(crate) async fn rewind_session(
+    state: State<'_, AppState>,
+    id: String,
+    turns: Vec<plyfold_core::rewind::RewindTurn>,
+    tree: Option<String>,
+    files: bool,
+) -> CmdResult<SessionRecord> {
+    state.engine.rewind_session(&id, &turns, tree.as_deref(), files).await.map_err(err)
+}
+
 #[tauri::command]
 pub(crate) async fn start_chat(
     state: State<'_, AppState>,
