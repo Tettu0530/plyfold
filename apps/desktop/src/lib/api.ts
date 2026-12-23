@@ -30,6 +30,7 @@ import type {
   GitCheckout,
   GitHistory,
   GitInfo,
+  SyncOutcome,
   ProfileDetail,
   ProfileForm,
   PendingMail,
@@ -50,6 +51,7 @@ import type {
   WorkflowRecord,
   SettingsView,
   WtStatus,
+  StartBranches,
   TextFile,
   RepoEntry,
   RepoSettings,
@@ -62,6 +64,9 @@ import type {
   Provider,
   ProviderModel,
   SlashCommand,
+  KeptBranch,
+  UnmergedBranch,
+  EmptiedTrash,
 } from "./types";
 
 // Thin wrappers around the Tauri commands (src-tauri/src/lib.rs). Argument names follow the Rust side's camelCase conversion
@@ -81,8 +86,13 @@ export const api = {
   /** The transcript saved for a session (its pages), when the log has not grown since */
   transcriptPages: (id: string, format: number) => invoke<unknown[] | null>("transcript_pages", { id, format }),
   saveTranscriptPages: (id: string, format: number, upto: number, pages: string[]) => invoke<boolean>("save_transcript_pages", { id, format, upto, pages }),
-  startSession: (args: { profile: string; repo: string; title: string; worktree: boolean }, created?: (record: SessionRecord) => void) =>
-    invoke<SessionRecord>("start_session", { ...args, created: new Channel(created) }),
+  /** `branch`: where a worktree starts (null: the remote's default branch) and the text its branch is named after */
+  startSession: (
+    args: { profile: string; repo: string; title: string; worktree: boolean; branch?: { base?: string | null; hint?: string | null } },
+    created?: (record: SessionRecord) => void,
+  ) => invoke<SessionRecord>("start_session", { ...args, created: new Channel(created) }),
+  /** The branches a new session in this folder can start from; with `fetch`, the remote is fetched first (briefly) */
+  startBranches: (path: string, fetch: boolean) => invoke<StartBranches>("start_branches", { path, fetch }),
   startChat: (profile: string, title: string, created?: (record: SessionRecord) => void) =>
     invoke<SessionRecord>("start_chat", { profile, title, created: new Channel(created) }),
   startShell: (session: string, command: string, onEvent: (e: ShellEvent) => void) =>
@@ -122,12 +132,13 @@ export const api = {
     invoke<CheckReport | null>("check_report", { session, command, exitCode, output }),
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
-  deleteSession: (id: string, removeWorktree: boolean) => invoke<void>("delete_session", { id, removeWorktree }),
+  deleteSession: (id: string, removeWorktree: boolean) => invoke<KeptBranch | null>("delete_session", { id, removeWorktree }),
+  unmergedCommits: (ids: string[]) => invoke<UnmergedBranch[]>("unmerged_commits", { ids }),
   trashSession: (id: string) => invoke<SessionRecord>("trash_session", { id }),
   restoreSession: (id: string) => invoke<SessionRecord>("restore_session", { id }),
   arrangeSession: (id: string, pinned: boolean, sortRank: number | null) => invoke<SessionRecord>("arrange_session", { id, pinned, sortRank }),
   setRunGroup: (id: string, group: string | null) => invoke<SessionRecord>("set_run_group", { id, group }),
-  emptyTrash: (removeWorktree: boolean) => invoke<string[]>("empty_trash", { removeWorktree }),
+  emptyTrash: (removeWorktree: boolean) => invoke<EmptiedTrash>("empty_trash", { removeWorktree }),
   setUiLang: (lang: string) => invoke<void>("set_ui_lang", { lang }),
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
@@ -206,6 +217,8 @@ export const api = {
   candidateDiffSnapshot: (id: string, generation?: string) => invoke<[string, Diff]>("candidate_diff_snapshot", { id, generation }),
   diffBranches: (id: string) => invoke<[string | null, GitHistory["branches"]]>("diff_branches", { id }),
   worktreeStatus: (id: string) => invoke<WtStatus>("worktree_status", { id }),
+  /** Rename the session's branch while it has not been pushed; the new name */
+  renameBranch: (id: string, name: string) => invoke<string>("rename_branch", { id, name }),
   /** With `paths`, only those files (relative to the checkout) go into the commit */
   commitSession: (id: string, message: string, paths?: string[]) => invoke<string>("commit_session", { id, message, paths }),
   mergeSession: (id: string, comparison?: ComparisonRecord) =>
@@ -220,6 +233,9 @@ export const api = {
   gitFetch: (id: string) => invoke<void>("git_fetch", { id }),
   gitPush: (id: string) => invoke<string>("git_push", { id }),
   gitPull: (id: string) => invoke<void>("git_pull", { id }),
+  gitSync: (id: string) => invoke<SyncOutcome>("git_sync", { id }),
+  gitAbort: (id: string) => invoke<void>("git_abort", { id }),
+  commitMessage: (id: string) => invoke<string>("commit_message", { id }),
   pullRequest: (id: string) => invoke<PullRequest | null>("pull_request", { id }),
   branchStatus: (id: string, fresh = false) => invoke<BranchStatus[]>("branch_status", { id, fresh }),
   sourceItems: (dir: string, repo: string | null, source: string, query: string) => invoke<SourceItem[]>("source_items", { dir, repo, source, query }),

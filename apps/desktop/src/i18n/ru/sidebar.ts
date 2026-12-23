@@ -31,4 +31,10 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Удалить “{title}” из очереди",
   taskFailed: "Не удалось запустить: {error}",
   pinned: "Закреплённые",
+  unmergedKept:
+    "В {against} нет {count, plural, one {# коммита} few {# коммитов} many {# коммитов} other {# коммита}} из {branch}, поэтому ветка будет сохранена",
+  unmergedKeptMany:
+    "{count, plural, one {# ветка содержит} few {# ветки содержат} many {# веток содержат} other {# ветки содержат}} неслитые коммиты и будут сохранены.",
+  keptBranch:
+    "Ветка {branch} сохранена: в {against} нет {count, plural, one {# её коммита} few {# её коммитов} many {# её коммитов} other {# её коммита}}. Если она больше не нужна, удалите её командой git branch -D {branch}",
 };

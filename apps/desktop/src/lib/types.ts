@@ -45,6 +45,27 @@ export interface SessionRecord {
   effort?: string | null;
   /** The session whose agent started this one through Plyfold's delegate tool */
   delegate_of?: string | null;
+  /** The branch its worktree started from ("origin/main"), which it merges into; null for sessions from before it was kept */
+  base_branch?: string | null;
+}
+
+/** A session branch kept when its worktree was deleted, because it holds commits found nowhere else */
+export interface KeptBranch {
+  branch: string;
+  /** Commits on the branch that `against` lacks */
+  commits: number;
+  /** The branch's upstream, or the branch checked out in the original repository */
+  against: string;
+}
+
+/** A session's branch and how many of its commits are not merged (what deleting it would keep the branch for) */
+export interface UnmergedBranch extends KeptBranch {
+  id: string;
+}
+
+export interface EmptiedTrash {
+  deleted: string[];
+  kept: KeptBranch[];
 }
 
 export type Category = "model" | "thought_level" | "mode" | "other";
@@ -495,9 +516,24 @@ export interface SettingsView {
 export interface WtStatus {
   dirty: boolean;
   commits: number;
+  /** Merge target: the local name of the start branch (or, for older sessions, what the original folder has checked out) */
   target: string | null;
+  /** The branch checked out in the original folder; a merge runs only when it is the target */
+  checked_out: string | null;
   merged: boolean;
   on_session_branch: boolean;
+}
+
+/** The branches a new session can start from (crates/plyfold-worktree/src/start.rs) */
+export interface StartBranches {
+  /** Picked unless another is: the remote's default branch, else the branch checked out in the folder */
+  default: string | null;
+  /** The branch checked out in the folder */
+  current: string | null;
+  local: string[];
+  remote: string[];
+  /** The remote was fetched just now */
+  fetched: boolean;
 }
 
 /** crates/plyfold-worktree/src/remote.rs */
@@ -524,6 +560,21 @@ export interface GitInfo {
   remote_url: string | null;
   web_url: string | null;
   fetched_at: number | null;
+  /** A merge or rebase that stopped on conflicts in this checkout */
+  conflict: GitConflict | null;
+}
+
+/** A merge or rebase that stopped part way (crates/plyfold-worktree/src/remote.rs) */
+export interface GitConflict {
+  operation: "merge" | "rebase";
+  /** Files with unresolved conflicts; empty once all are resolved and staged */
+  files: string[];
+}
+
+/** What a sync (pull with rebase, then push) did: pushed, or stopped on conflicts left in the worktree */
+export interface SyncOutcome {
+  pushed: string | null;
+  stopped: { conflict: GitConflict; output: string } | null;
 }
 
 /** crates/plyfold-worktree/src/history.rs */
@@ -555,6 +606,8 @@ export interface PullRequest {
   draft: boolean;
   review: string | null;
   checks: { passed: number; failed: number; pending: number };
+  /** The failed checks by name, with a link to their details when the host gave one */
+  failing: { name: string; url: string | null }[];
 }
 
 export interface Diff {

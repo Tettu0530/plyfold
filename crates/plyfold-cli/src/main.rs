@@ -132,7 +132,7 @@ async fn main() -> Result<()> {
             let repo = repo.canonicalize().with_context(|| format!("{} does not exist", repo.display()))?;
             let mut rx = engine.subscribe();
             let title = title.unwrap_or_else(|| prompt.clone().unwrap_or_else(|| "(untitled)".into()).chars().take(40).collect());
-            let s = match engine.start_session(StartSession { profile, title, repo, worktree: !no_worktree }).await {
+            let s = match engine.start_session(StartSession { profile, title, repo, worktree: !no_worktree, ..Default::default() }).await {
                 Ok(s) => s,
                 Err(e) => {
                     drain_notices(&mut rx);
@@ -159,8 +159,11 @@ async fn main() -> Result<()> {
             println!("\n{}", d.patch);
         }
         Cmd::Rm { session, worktree } => {
-            engine.delete_session(&session, worktree).await?;
+            let kept = engine.delete_session(&session, worktree).await?;
             println!("Deleted");
+            if let Some(kept) = kept {
+                println!("Kept the branch {}: it has {} commits that {} does not", kept.branch, kept.commits, kept.against);
+            }
         }
         Cmd::Profiles | Cmd::Keys { .. } => unreachable!(),
     }

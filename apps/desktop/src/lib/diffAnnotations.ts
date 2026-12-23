@@ -46,3 +46,17 @@ export function readDiffComments(id: string): DiffComment[] {
   }
   return [];
 }
+
+/**
+ * The revision of a diff that has no snapshot from the engine (any session outside a comparison): what is shown, and a
+ * hash of its patch. Comments written on it are sent only while the same diff is still there
+ */
+export function diffRevision(scope: string, patch: string): string {
+  // FNV-1a over UTF-16 code units: only needs to tell two patches apart, not to be secure
+  let h = 0x811c9dc5;
+  for (let i = 0; i < patch.length; i++) {
+    h ^= patch.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${scope}:${patch.length}:${(h >>> 0).toString(16).padStart(8, "0")}`;
+}

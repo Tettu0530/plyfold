@@ -98,6 +98,14 @@ impl Engine {
 
     /// Send `text` to the agent and return its answer, without showing the turn. Refused while a turn runs
     async fn ask_quietly(&self, session: &str, text: &str) -> Result<String, CoreError> {
+        self.quiet_answer(session, text, QUIET_TURN_WAIT)
+            .await?
+            .ok_or_else(|| CoreError::Plugin(format!("the agent did not answer {text} within {} seconds", QUIET_TURN_WAIT.as_secs())))
+    }
+
+    /// Send `text` to the agent in a turn kept out of the transcript and the usage numbers, and return its answer.
+    /// None when it did not answer within `wait` (the turn is then cancelled). Refused while a turn runs
+    pub(crate) async fn quiet_answer(&self, session: &str, text: &str, wait: Duration) -> Result<Option<String>, CoreError> {
         let blocks =
             crate::attach::prompt_blocks(text, &[], false, &self.inner.data_dir.join("attachments")).map_err(|e| CoreError::Attachment(e.to_string()))?;
         let starting = self.reserve_turn_start(session)?;
@@ -109,7 +117,7 @@ impl Engine {
             return Err(CoreError::Busy(session.into()));
         }
         *live.quiet.lock().unwrap() = Some(String::new());
-        let result = tokio::time::timeout(QUIET_TURN_WAIT, live.client.prompt_blocks(&live.sid(), blocks)).await;
+        let result = tokio::time::timeout(wait, live.client.prompt_blocks(&live.sid(), blocks)).await;
         if let Ok(Ok(turn)) = &result {
             live.wait_processed(turn.barrier).await;
         }
@@ -118,11 +126,11 @@ impl Engine {
         live.watchdog_changed.notify_one();
         drop(starting);
         match result {
-            Ok(Ok(_)) => Ok(answer),
+            Ok(Ok(_)) => Ok(Some(answer)),
             Ok(Err(e)) => Err(e.into()),
             Err(_) => {
                 let _ = live.client.cancel(&live.sid()).await;
-                Err(CoreError::Plugin(format!("the agent did not answer {text} within {} seconds", QUIET_TURN_WAIT.as_secs())))
+                Ok(None)
             }
         }
     }

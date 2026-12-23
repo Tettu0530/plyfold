@@ -29,4 +29,7 @@ export const sidebar = {
   cancelTask: "「{title}」をキューから削除",
   taskFailed: "開始できませんでした: {error}",
   pinned: "固定",
+  unmergedKept: "{branch} には {against} にないコミットが {count} 件あるので、ブランチは削除せずに残します",
+  unmergedKeptMany: "マージしていないコミットのあるブランチ {count} 本は、削除せずに残します。",
+  keptBranch: "ブランチ {branch} には {against} にないコミットが {count} 件あるので残しました。不要なら git branch -D {branch} で削除できます",
 } satisfies Record<string, string>;

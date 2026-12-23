@@ -31,4 +31,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "“{title}”를 큐에서 제거합니다",
   taskFailed: "시작할 수 없습니다: {error}",
   pinned: "고정됨",
+  unmergedKept: "{branch}에는 {against}에 없는 커밋이 {count}개 있으므로 브랜치는 삭제하지 않고 남겨 둡니다",
+  unmergedKeptMany: "병합되지 않은 커밋이 있는 브랜치 {count}개는 삭제하지 않고 남겨 둡니다.",
+  keptBranch: "브랜치 {branch}에는 {against}에 없는 커밋이 {count}개 있어 남겨 두었습니다. 필요 없으면 git branch -D {branch}로 삭제할 수 있습니다",
 };

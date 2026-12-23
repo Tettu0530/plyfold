@@ -72,7 +72,8 @@ async fn a_session_in_place_shows_its_uncommitted_changes() {
     git(&repo, &["config", "user.email", "t@example.invalid"]);
 
     let eng = engine(&base.join("state"));
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
     assert!(eng.diff(&s.id).unwrap().files.is_empty());
 
     std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
@@ -102,7 +103,8 @@ async fn git_info_after_the_worktree_is_cleaned_up() {
     git(&repo, &["config", "user.email", "t@example.invalid"]);
 
     let eng = engine(&base.join("state"));
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let wt = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
     std::fs::write(wt.join("b.txt"), "two\n").unwrap();
     let original = eng.git_original_info(&s.id).unwrap();
@@ -136,7 +138,8 @@ async fn a_worktree_removed_outside_plyfold_falls_back_to_the_repository() {
 
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     eng.close_session(&s.id).await.unwrap();
     // Removed by hand (or by the agent), not through Plyfold
     let wt = s.worktree_path.clone().unwrap();
@@ -178,7 +181,8 @@ async fn a_worktree_deleted_from_inside_does_not_move_the_session_to_the_reposit
     git(&repo, &["commit", "-qm", "init"]);
 
     let eng = engine(&base.join("state"));
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     eng.close_session(&s.id).await.unwrap();
     // The folder goes, but git still lists the worktree (as when the agent deletes its own folder)
     std::fs::remove_dir_all(s.worktree_path.as_deref().unwrap()).unwrap();

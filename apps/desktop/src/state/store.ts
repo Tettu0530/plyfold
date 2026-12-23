@@ -17,7 +17,7 @@ import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
 import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
-import type { SlashCommand } from "@/lib/types";
+import type { KeptBranch, SlashCommand } from "@/lib/types";
 import type {
   AgentForm,
   AppSettings,
@@ -220,6 +220,8 @@ export interface Draft {
   profile: string | null;
   repo: string;
   worktree: boolean;
+  /** The branch a worktree starts from; null or absent: the remote's default branch (see StartBranches.default) */
+  base?: string | null;
   /** An everyday conversation instead of work in a repository */
   chat: boolean;
   /** Approval mode chosen before starting a conversation (defaults to ask) */
@@ -796,8 +798,14 @@ export interface State extends PaneTabs {
   /** Start a draft as a real session (swapped in place in the same pane) */
   startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[]) => Promise<void>;
   closePane: (pane: number) => void;
-  /** Diff screen */
-  openDiff: (id: string, scope?: "working" | "session" | "git") => void;
+  /** Diff screen. With `file`, that file's diff is shown in it */
+  openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;
+  /** The file a diff pane was asked to show (by openDiff), until it has shown it */
+  diffFile: { pane: string; path: string; seq: number } | null;
+  /** Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed) */
+  keptBranches: KeptBranch[];
+  noteKeptBranches: (more: KeptBranch[]) => void;
+  dismissKeptBranches: () => void;
   /** What one turn changed, next to the session */
   openTurnDiff: (id: string, before: string, after: string) => void;
   /** The files the session read or edited, as a pane beside it */
@@ -938,13 +946,14 @@ export interface State extends PaneTabs {
   /** Rename a repository's group ("" goes back to the folder's name) */
   renameRepoGroup: (path: string, name: string) => Promise<void>;
   /** Delete for good (from the trash) */
-  removeSession: (id: string, removeWorktree: boolean) => Promise<void>;
+  removeSession: (id: string, removeWorktree: boolean) => Promise<KeptBranch | null>;
   /** Move to the trash: stops the agent and closes its panes; the record and worktree stay */
   trashSession: (id: string) => Promise<void>;
   restoreSession: (id: string) => Promise<void>;
   /** Pin, unpin and place sessions in the sidebar (each entry says whether it is pinned and its rank; null leaves it unplaced) */
   arrangeSessions: (updates: { id: string; pinned: boolean; rank: number | null }[]) => Promise<void>;
-  emptyTrash: (removeWorktree: boolean) => Promise<void>;
+  /** Resolves to the branches kept because they hold unmerged commits */
+  emptyTrash: (removeWorktree: boolean) => Promise<KeptBranch[]>;
 }
 
 const newView = (record: SessionRecord): SessionView => ({
@@ -1426,6 +1435,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     workflowsBySession: {},
     diffVersion: 0,
     bumpDiff: () => set((s) => ({ diffVersion: s.diffVersion + 1 })),
+    diffFile: null,
+    keptBranches: [],
+    noteKeptBranches: (more) => {
+      if (more.length > 0) set((s) => ({ keptBranches: [...s.keptBranches.filter((b) => !more.some((m) => m.branch === b.branch)), ...more] }));
+    },
+    dismissKeptBranches: () => set({ keptBranches: [] }),
     comparisonHistoryVersion: 0,
     refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
     profilesView: null,
@@ -1765,9 +1780,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       void get().openInPane(pane, slot);
     },
 
-    openDiff: (id, scope = "working") => {
+    openDiff: (id, scope = "working", file) => {
       const s = get();
       const pane = scope === "git" ? gitPaneOf(id) : diffPaneOf(id, scope);
+      if (file && scope !== "git") set((st) => ({ diffFile: { pane, path: file, seq: (st.diffFile?.seq ?? 0) + 1 } }));
       const shown = paneOf(s, pane);
       if (shown !== undefined) {
         get().selectTab(pane, shown);
@@ -1802,7 +1818,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         // The session and its rerun share a run group, which is what a comparison pane lists
         const group = src.record.run_group ?? crypto.randomUUID();
         const srcRecord = src.record.run_group ? src.record : await api.setRunGroup(id, group);
-        const started = await api.startSession({ profile, repo, title: src.record.title, worktree: true });
+        const started = await api.startSession({
+          profile,
+          repo,
+          title: src.record.title,
+          worktree: true,
+          branch: { base: src.record.base_branch, hint: first.text },
+        });
         const rec = await api.setRunGroup(started.id, group);
         const modelError = await applyStartingChoices(rec, model ? { model } : {});
         set((s) => {
@@ -1864,7 +1886,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         };
         const runs = await Promise.allSettled(
           picks.map(async (profile) => {
-            const started = await api.startSession({ profile, repo: d.repo, title, worktree: true });
+            const started = await api.startSession({ profile, repo: d.repo, title, worktree: true, branch: { base: d.base, hint: prompt } });
             const rec = await api.setRunGroup(started.id, group);
             place(rec);
             // The profile's own model, effort and mode go in before the prompt does
@@ -2536,7 +2558,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const title = body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
         const rec = d.chat
           ? await api.startChat(d.profile, title, showSession)
-          : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
+          : await api.startSession(
+              { profile: d.profile, repo: d.repo, title, worktree: d.worktree, branch: d.worktree ? { base: d.base, hint: body } : undefined },
+              showSession,
+            );
         if (!createdId) showSession(rec);
         // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
         const choiceError = await applyStartingChoices(
@@ -2933,11 +2958,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     emptyTrash: async (removeWorktree) => {
-      forgetSessions(await api.emptyTrash(removeWorktree));
+      const { deleted, kept } = await api.emptyTrash(removeWorktree);
+      forgetSessions(deleted);
+      return kept;
     },
 
     removeSession: async (id, removeWorktree) => {
-      await api.deleteSession(id, removeWorktree);
+      const kept = await api.deleteSession(id, removeWorktree);
       forgetSessions([id]);
       for (const pane of [
         id,
@@ -2950,6 +2977,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const slot = paneOf(get(), pane);
         if (slot !== undefined) get().closeTab(slot, pane);
       }
+      return kept;
     },
   };
 });
@@ -2970,7 +2998,13 @@ async function runTask(queued: QueuedTask) {
   await api.saveTasks(tasks).catch(() => {});
   starting += 1;
   try {
-    const rec = await api.startSession({ profile: task.profile, repo: task.repo, title: task.title || t("store.newSessionTitle"), worktree: task.worktree });
+    const rec = await api.startSession({
+      profile: task.profile,
+      repo: task.repo,
+      title: task.title || t("store.newSessionTitle"),
+      worktree: task.worktree,
+      branch: { hint: task.prompt },
+    });
     useStore.setState((s) => ({
       sessions: { ...s.sessions, [rec.id]: s.sessions[rec.id] ? { ...s.sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true } },
     }));

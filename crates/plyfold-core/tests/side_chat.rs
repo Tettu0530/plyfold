@@ -85,7 +85,10 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
 
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
-    let main = eng.start_session(StartSession { profile: "mock".into(), title: "main".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let main = eng
+        .start_session(StartSession { profile: "mock".into(), title: "main".into(), repo: repo.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&main.id, "hello main").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { status: Status::Idle, .. })).await;
@@ -185,7 +188,10 @@ async fn side_chats_survive_app_restart() {
     let side = {
         let eng = engine(&base.join("state"));
         let mut rx = eng.subscribe();
-        let main = eng.start_session(StartSession { profile: "mock".into(), title: "main".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+        let main = eng
+            .start_session(StartSession { profile: "mock".into(), title: "main".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+            .await
+            .unwrap();
         eng.prompt(&main.id, "hello").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
         let side = eng.open_side_chat(&main.id).await.unwrap();

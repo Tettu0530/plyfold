@@ -765,7 +765,7 @@ impl Engine {
         let store = self.store();
         let access_map = &self.inner.workflow_access;
         let started = self
-            .start_session_from(StartSession { profile: profile.clone(), title, repo: dir, worktree }, base, |rec| {
+            .start_session_from(StartSession { profile: profile.clone(), title, repo: dir, worktree, ..Default::default() }, base, |rec| {
                 let _ = store.set_delegate_of(&rec.id, &parent);
                 // Before its agent can ask anything, so no request reaches the person
                 access_map.lock().unwrap().insert(rec.id.clone(), (access, Some(workflow_id.clone())));

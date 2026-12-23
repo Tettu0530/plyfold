@@ -83,6 +83,15 @@ pub(crate) async fn save_transcript_pages(state: State<'_, AppState>, id: String
         .map_err(err)?
 }
 
+/// Where a new session's worktree starts and what its branch is named after
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct StartBranch {
+    /// The branch to start from; None: the remote's default branch
+    base: Option<String>,
+    /// The text the branch is named after (the first prompt)
+    hint: Option<String>,
+}
+
 #[tauri::command]
 pub(crate) async fn start_session(
     state: State<'_, AppState>,
@@ -90,12 +99,15 @@ pub(crate) async fn start_session(
     repo: String,
     title: String,
     worktree: bool,
+    branch: Option<StartBranch>,
     created: tauri::ipc::Channel<SessionRecord>,
 ) -> CmdResult<SessionRecord> {
     let repo = PathBuf::from(expand_home(&repo));
+    let StartBranch { base, hint: branch_hint } = branch.unwrap_or_default();
+    let base = base.filter(|b| !b.trim().is_empty());
     state
         .engine
-        .start_session_with_created(StartSession { profile, title, repo, worktree }, |record| {
+        .start_session_with_created(StartSession { profile, title, repo, worktree, base, branch_hint }, |record| {
             let _ = created.send(record.clone());
         })
         .await
@@ -228,13 +240,19 @@ pub(crate) async fn restore_session(state: State<'_, AppState>, id: String) -> C
 }
 
 #[tauri::command]
-pub(crate) async fn empty_trash(state: State<'_, AppState>, remove_worktree: bool) -> CmdResult<Vec<String>> {
+pub(crate) async fn empty_trash(state: State<'_, AppState>, remove_worktree: bool) -> CmdResult<plyfold_core::EmptiedTrash> {
     state.engine.empty_trash(remove_worktree).await.map_err(err)
 }
 
 #[tauri::command]
-pub(crate) async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree: bool) -> CmdResult<()> {
+pub(crate) async fn delete_session(state: State<'_, AppState>, id: String, remove_worktree: bool) -> CmdResult<Option<plyfold_worktree::KeptBranch>> {
     state.engine.delete_session(&id, remove_worktree).await.map_err(err)
+}
+
+/// The commits each session's branch holds that deleting its worktree and branch would keep the branch for
+#[tauri::command]
+pub(crate) async fn unmerged_commits(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<plyfold_core::UnmergedBranch>> {
+    blocking(&state, move |engine| engine.unmerged_commits(&ids)).await
 }
 
 #[tauri::command]

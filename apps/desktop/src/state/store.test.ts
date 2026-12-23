@@ -940,7 +940,14 @@ describe("rerunSession", () => {
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue();
     try {
       await useStore.getState().rerunSession("src", "codex");
-      expect(start).toHaveBeenCalledWith({ profile: "codex", repo: "/repo", title: "Add a flag", worktree: true });
+      // From the branch the original started from, with a branch named after the instruction
+      expect(start).toHaveBeenCalledWith({
+        profile: "codex",
+        repo: "/repo",
+        title: "Add a flag",
+        worktree: true,
+        branch: { base: undefined, hint: "add a flag" },
+      });
       expect(prompt).toHaveBeenCalledWith("again", "add a flag", []);
       // Both are in the same group, which is what the comparison pane lists
       expect(groups.map(([id]) => id)).toEqual(["src", "again"]);
@@ -1629,7 +1636,7 @@ describe("session side panels", () => {
       transcript: { items: [{ kind: "agent", text: "cached" }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
     };
     const trashSpy = vi.spyOn(api, "trashSession").mockResolvedValue({ ...s1View.record, trashed_at: 999 });
-    const delSpy = vi.spyOn(api, "deleteSession").mockResolvedValue();
+    const delSpy = vi.spyOn(api, "deleteSession").mockResolvedValue(null);
     useStore.setState({
       layout: preset(1),
       panes: [null],
@@ -1711,7 +1718,7 @@ describe("session side panels", () => {
 
   it("deleting a session drops its per-session state, with its side chat and reviewer", async () => {
     const original = useStore.getState();
-    const del = vi.spyOn(api, "deleteSession").mockResolvedValue();
+    const del = vi.spyOn(api, "deleteSession").mockResolvedValue(null);
     useStore.setState(perSessionState(["s1", "s2"]));
     try {
       await useStore.getState().removeSession("s1", false);
@@ -1724,7 +1731,7 @@ describe("session side panels", () => {
 
   it("emptying the trash drops the same per-session state", async () => {
     const original = useStore.getState();
-    const empty = vi.spyOn(api, "emptyTrash").mockResolvedValue(["s1", "s3"]);
+    const empty = vi.spyOn(api, "emptyTrash").mockResolvedValue({ deleted: ["s1", "s3"], kept: [] });
     useStore.setState(perSessionState(["s1", "s2", "s3"]));
     try {
       await useStore.getState().emptyTrash(false);

@@ -53,7 +53,7 @@ impl Engine {
             None => {
                 let dir = PathBuf::from(rec.repo_path.as_deref().ok_or_else(|| CoreError::NoWorkspace(id.into()))?);
                 let head = plyfold_worktree::head(&dir).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
-                Worktree { repo: dir.clone(), path: dir, branch: String::new(), base: head }
+                Worktree { repo: dir.clone(), path: dir, branch: String::new(), base: head, base_branch: None }
             }
         })
     }
@@ -129,8 +129,9 @@ impl Engine {
     fn git_dir(&self, id: &str) -> Result<(PathBuf, Option<String>), CoreError> {
         let (rec, dir) = self.git_workspace(id)?;
         let base = match worktree_of(&rec) {
-            // Only the target is wanted: one symbolic-ref, not a full status walk
-            Some(wt) => plyfold_worktree::ops::target(&wt),
+            // The branch the session started from ("origin/main"): ahead and behind say how far the work is from it.
+            // Sessions from before it was kept compare with what the original repository has checked out
+            Some(wt) => wt.base_branch.clone().or_else(|| plyfold_worktree::ops::checked_out(&wt)),
             None => plyfold_worktree::remote::remote_default(&dir),
         };
         Ok((dir, base))
@@ -278,6 +279,123 @@ impl Engine {
         Ok(())
     }
 
+    /// Sync a branch that both this checkout and the remote moved on: pull with rebase, then push. In a session's own
+    /// worktree a conflict is left in place to be resolved (by the agent, or by hand) and returned; in the repository
+    /// folder itself, the person's own checkout, it is aborted so the folder is as it was. Not mid-turn
+    pub fn git_sync(&self, id: &str) -> Result<SyncOutcome, CoreError> {
+        use plyfold_worktree::remote::{self, OnConflict};
+        let (rec, dir) = self.git_workspace(id)?;
+        let on_conflict = if rec.worktree_path.is_some() { OnConflict::Keep } else { OnConflict::Abort };
+        let stopped = self.with_idle_git_workspace(id, &dir, || remote::pull_rebase(&dir, on_conflict))?;
+        if let Some(stopped) = stopped {
+            let count = stopped.conflict.files.len();
+            self.inner.notice_warn(
+                id,
+                plyfold_i18n::tr!(
+                    "リモートの変更とぶつかって、リベースが止まっています（{count} ファイル）",
+                    "The rebase stopped on conflicts with the remote's changes ({count} files)",
+                    "变基因与远程的更改冲突而停止（{count} 个文件）",
+                    "El rebase se detuvo por conflictos con los cambios del remoto ({count} archivos)",
+                    "O rebase parou por conflitos com as alterações do remoto ({count} arquivos)",
+                    "Le rebase s'est arrêté sur des conflits avec les modifications du dépôt distant ({count} fichiers)",
+                    "원격의 변경 사항과 충돌하여 리베이스가 멈췄습니다({count}개 파일)",
+                    "Перебазирование остановилось из-за конфликтов с удалёнными изменениями (файлов: {count})"
+                ),
+            );
+            return Ok(SyncOutcome { pushed: None, stopped: Some(stopped) });
+        }
+        let upstream = remote::push(&dir)?;
+        self.inner.notice_at(
+            NoticeLevel::Push,
+            id,
+            plyfold_i18n::tr!(
+                "リモートの変更を取り込んで、{upstream} に push しました",
+                "Brought in the remote's changes and pushed to {upstream}",
+                "已合入远程的更改并推送到 {upstream}",
+                "Se incorporaron los cambios del remoto y se hizo push a {upstream}",
+                "As alterações do remoto foram incorporadas e o push foi feito para {upstream}",
+                "Modifications du dépôt distant intégrées et push effectué vers {upstream}",
+                "원격의 변경 사항을 반영하고 {upstream}에 push했습니다",
+                "Изменения из удалённого репозитория получены, ветка отправлена в {upstream}"
+            ),
+        );
+        Ok(SyncOutcome { pushed: Some(upstream), stopped: None })
+    }
+
+    /// Abort the merge or rebase that stopped in the session's folder, putting it back as it was. Not mid-turn
+    pub fn git_abort(&self, id: &str) -> Result<(), CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        self.with_idle_git_workspace(id, &dir, || plyfold_worktree::remote::abort(&dir))?;
+        self.inner.notice(
+            id,
+            plyfold_i18n::tr!(
+                "中止して、元に戻しました",
+                "Aborted, and put back as it was",
+                "已中止并恢复原状",
+                "Se canceló y se dejó como estaba",
+                "Cancelado, e tudo voltou ao estado anterior",
+                "Annulé, et remis dans l'état d'avant",
+                "중단하고 원래대로 되돌렸습니다",
+                "Отменено, всё возвращено как было"
+            ),
+        );
+        Ok(())
+    }
+
+    /// Ask the session's agent for a commit message for its uncommitted changes, in a turn kept out of the transcript.
+    /// Refused while a turn runs
+    pub async fn commit_message(&self, id: &str) -> Result<String, CoreError> {
+        let engine = self.clone();
+        let owned = id.to_string();
+        let (diff, recent) = tokio::task::spawn_blocking(move || -> Result<_, CoreError> {
+            let (_, dir) = engine.git_workspace(&owned)?;
+            Ok((plyfold_worktree::working_diff(&dir)?, plyfold_worktree::remote::recent_subjects(&dir, 5)))
+        })
+        .await
+        .map_err(std::io::Error::other)??;
+        if diff.files.is_empty() {
+            return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
+                "コミットする変更がありません",
+                "No changes to commit",
+                "没有可提交的更改",
+                "No hay cambios para hacer commit",
+                "Não há alterações para fazer commit",
+                "Aucune modification à committer",
+                "커밋할 변경 사항이 없습니다",
+                "Нет изменений для коммита"
+            ))
+            .into());
+        }
+        let answer = self.quiet_answer(id, &commit_message_prompt(&diff, &recent), COMMIT_MESSAGE_WAIT).await?.ok_or_else(|| {
+            plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
+                "エージェントが {} 秒以内にコミットメッセージを返しませんでした",
+                "The agent did not answer with a commit message within {} seconds",
+                "智能体未在 {} 秒内给出提交信息",
+                "El agente no respondió con un mensaje de commit en {} segundos",
+                "O agente não respondeu com uma mensagem de commit em {} segundos",
+                "L'agent n'a pas proposé de message de commit en {} secondes",
+                "에이전트가 {}초 안에 커밋 메시지를 답하지 않았습니다",
+                "Агент не прислал сообщение коммита за {} сек.",
+                COMMIT_MESSAGE_WAIT.as_secs()
+            ))
+        })?;
+        let message = clean_commit_message(&answer);
+        if message.is_empty() {
+            return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
+                "エージェントの返事からコミットメッセージを読み取れませんでした",
+                "Could not find a commit message in the agent's answer",
+                "无法从智能体的回答中读出提交信息",
+                "No se encontró un mensaje de commit en la respuesta del agente",
+                "Não foi possível encontrar uma mensagem de commit na resposta do agente",
+                "Aucun message de commit trouvé dans la réponse de l'agent",
+                "에이전트의 답변에서 커밋 메시지를 찾지 못했습니다",
+                "В ответе агента не найдено сообщение коммита"
+            ))
+            .into());
+        }
+        Ok(message)
+    }
+
     pub fn pull_request(&self, id: &str) -> Result<Option<plyfold_worktree::remote::PullRequest>, CoreError> {
         let (_, dir) = self.git_workspace(id)?;
         Ok(plyfold_worktree::remote::pull_request(&dir)?)
@@ -287,6 +405,36 @@ impl Engine {
         let rec = self.reconcile_workspace(id)?;
         let wt = worktree_of(&rec).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
         Ok(plyfold_worktree::ops::status(&wt)?)
+    }
+
+    /// Rename the session's branch while it exists only on this machine (not pushed, so no pull request either). The
+    /// records of every session on that worktree follow. Not mid-turn. Returns the new name
+    pub fn rename_branch(&self, id: &str, name: &str) -> Result<String, CoreError> {
+        let wt = self.idle_worktree(id)?;
+        let renamed = self.with_idle_git_workspace(id, &wt.path, || plyfold_worktree::start::rename_branch(&wt, name))?;
+        if renamed != wt.branch {
+            self.inner.store.rename_branch(&wt.path.display().to_string(), &wt.branch, &renamed)?;
+            for other in self.inner.store.list_sessions()? {
+                if other.worktree_path.as_deref() == Some(&*wt.path.display().to_string()) {
+                    self.inner.emit(EngineEvent::WorkspaceChanged { session: other });
+                }
+            }
+            let from = &wt.branch;
+            self.inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "ブランチ名を {from} から {renamed} に変更しました",
+                    "Renamed the branch {from} to {renamed}",
+                    "已将分支 {from} 重命名为 {renamed}",
+                    "Se cambió el nombre de la rama {from} a {renamed}",
+                    "A branch {from} foi renomeada para {renamed}",
+                    "Branche {from} renommée en {renamed}",
+                    "브랜치 이름을 {from}에서 {renamed}(으)로 바꿨습니다",
+                    "Ветка {from} переименована в {renamed}"
+                ),
+            );
+        }
+        Ok(renamed)
     }
 
     /// Commit every change in the working tree (not allowed mid-turn)
@@ -324,7 +472,8 @@ impl Engine {
         Ok(hash)
     }
 
-    /// Merge into the branch currently checked out in the original repository
+    /// Merge into the branch the session started from (or, for sessions from before that was kept, the branch checked out
+    /// in the original repository). Refused when the original repository has another branch checked out
     pub fn merge(&self, id: &str) -> Result<String, CoreError> {
         let wt = self.idle_worktree(id)?;
         let target = plyfold_worktree::ops::merge(&wt)?;
@@ -400,8 +549,12 @@ impl Engine {
             );
             return Ok(false);
         }
-        self.inner.worktrees.remove(&wt, true)?;
+        let kept = self.inner.worktrees.remove(&wt, true)?;
         self.inner.store.set_workspace(id, rec.repo_path.as_deref(), None, None, None)?;
+        if let Some(kept) = kept {
+            self.inner.notice_warn(id, kept_branch_notice(&kept));
+            return Ok(true);
+        }
         self.inner.notice(
             id,
             plyfold_i18n::tr!(
@@ -447,6 +600,63 @@ impl Engine {
     }
 }
 
+/// What a sync did: pushed (to this upstream), or stopped on conflicts left in the worktree
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SyncOutcome {
+    pub pushed: Option<String>,
+    pub stopped: Option<plyfold_worktree::remote::Stopped>,
+}
+
+/// How long the agent has to answer with a commit message (it reads the whole diff)
+const COMMIT_MESSAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The diff put in the prompt is cut at this many bytes
+const MAX_PROMPT_PATCH: usize = 48 * 1024;
+
+/// The hidden prompt asking the agent for a commit message: the changed files, the patch (cut when long) and the
+/// latest commit subjects, so the message can follow the repository's style and language
+fn commit_message_prompt(diff: &Diff, recent: &[String]) -> String {
+    let mut patch = diff.patch.as_str();
+    let mut cut = false;
+    if patch.len() > MAX_PROMPT_PATCH {
+        let mut end = MAX_PROMPT_PATCH;
+        while !patch.is_char_boundary(end) {
+            end -= 1;
+        }
+        patch = &patch[..end];
+        cut = true;
+    }
+    let files: Vec<String> = diff.files.iter().map(|f| format!("- {} (+{} -{})", f.path, f.added, f.removed)).collect();
+    let mut text = String::from(
+        "Write a git commit message for the uncommitted changes below. Reply with only the commit message: no explanation, no \
+         quotes, no code fence. Use a short subject line, and a body after a blank line only when the change needs one. Do not \
+         run any commands or edit any files.\n",
+    );
+    if !recent.is_empty() {
+        text.push_str("\nFollow the style and language of the repository's recent commit subjects:\n");
+        for subject in recent {
+            text.push_str(&format!("- {subject}\n"));
+        }
+    }
+    text.push_str(&format!("\nChanged files:\n{}\n\nDiff{}:\n{patch}", files.join("\n"), if cut { " (cut short)" } else { "" }));
+    text
+}
+
+/// The commit message in the agent's answer: without a code fence or quotes around it, trimmed
+fn clean_commit_message(answer: &str) -> String {
+    let mut lines: Vec<&str> = answer.trim().lines().collect();
+    if lines.first().is_some_and(|l| l.trim_start().starts_with("```")) {
+        lines.remove(0);
+        if let Some(end) = lines.iter().rposition(|l| l.trim_start().starts_with("```")) {
+            lines.truncate(end);
+        }
+    }
+    let text = lines.join("\n");
+    let text = text.trim();
+    let unquoted = ['"', '\'', '`'].iter().find_map(|q| text.strip_prefix(*q).and_then(|t| t.strip_suffix(*q))).filter(|t| !t.contains('\n'));
+    unquoted.unwrap_or(text).trim().to_string()
+}
+
 /// Other sessions whose worktree is this directory. A store error is returned rather than treated as "nobody",
 /// which would otherwise delete a worktree that is still in use
 pub(crate) fn sessions_sharing_worktree(inner: &Inner, id: &str, worktree_path: &str) -> Result<Vec<String>, CoreError> {
@@ -459,12 +669,28 @@ pub(crate) fn sessions_sharing_worktree(inner: &Inner, id: &str, worktree_path: 
         .collect())
 }
 
+/// Says that the worktree was removed but its branch was kept, because it holds commits found nowhere else
+pub(crate) fn kept_branch_notice(kept: &plyfold_worktree::KeptBranch) -> String {
+    let (branch, count, against) = (&kept.branch, kept.commits, &kept.against);
+    plyfold_i18n::tr!(
+        "worktree は削除しましたが、ブランチ {branch} には {against} にないコミットが {count} 件あるので残しました。不要なら git branch -D {branch} で削除できます",
+        "Removed the worktree, but kept the branch {branch}: {against} does not have {count} of its commits. If you no longer need them, delete it with git branch -D {branch}",
+        "已删除 worktree，但保留了分支 {branch}：它有 {count} 个 {against} 中没有的提交。如果不再需要，可以用 git branch -D {branch} 删除",
+        "Se eliminó el worktree, pero se conservó la rama {branch}: {against} no tiene {count} de sus commits. Si ya no los necesitas, elimínala con git branch -D {branch}",
+        "O worktree foi removido, mas a branch {branch} foi mantida: {against} não tem {count} de seus commits. Se não precisar mais deles, exclua-a com git branch -D {branch}",
+        "Le worktree a été supprimé, mais la branche {branch} a été conservée : {against} n'a pas {count} de ses commits. Si vous n'en avez plus besoin, supprimez-la avec git branch -D {branch}",
+        "worktree는 삭제했지만 브랜치 {branch}에는 {against}에 없는 커밋이 {count}개 있어 남겨 두었습니다. 필요 없으면 git branch -D {branch}로 삭제할 수 있습니다",
+        "Worktree удалён, но ветка {branch} сохранена: в {against} нет её коммитов ({count}). Если они больше не нужны, удалите её командой git branch -D {branch}"
+    )
+}
+
 pub(crate) fn worktree_of(rec: &SessionRecord) -> Option<Worktree> {
     Some(Worktree {
         repo: PathBuf::from(rec.repo_path.as_ref()?),
         path: PathBuf::from(rec.worktree_path.as_ref()?),
         branch: rec.branch.clone()?,
         base: rec.base_ref.clone()?,
+        base_branch: rec.base_branch.clone(),
     })
 }
 
@@ -477,4 +703,35 @@ pub(crate) fn session_in_workspace(rec: &SessionRecord, root: &Path) -> bool {
     canonical == root
         || (canonical.starts_with(root)
             && plyfold_worktree::repo_root(Path::new(dir)).ok().and_then(|top| top.canonicalize().ok()).is_some_and(|top| top == root))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_commit_message_out_of_an_answer() {
+        assert_eq!(clean_commit_message("  Fix the login form\n"), "Fix the login form");
+        assert_eq!(clean_commit_message("\"Fix the login form\""), "Fix the login form");
+        assert_eq!(clean_commit_message("```text\nFix the form\n\nIt sent twice.\n```\n"), "Fix the form\n\nIt sent twice.");
+        assert_eq!(clean_commit_message("```\nAdd a\n```"), "Add a");
+        // Quotes are only taken off a one-line message
+        assert_eq!(clean_commit_message("\"a\nb\""), "\"a\nb\"");
+        assert_eq!(clean_commit_message("   "), "");
+    }
+
+    #[test]
+    fn commit_message_prompt_lists_files_and_cuts_a_long_patch() {
+        let diff = Diff {
+            files: vec![plyfold_worktree::FileStat { path: "src/a.rs".into(), added: 3, removed: 1, untracked: false, binary: false }],
+            patch: "あ".repeat(MAX_PROMPT_PATCH),
+        };
+        let prompt = commit_message_prompt(&diff, &["Fix the build".into()]);
+        assert!(prompt.contains("- src/a.rs (+3 -1)"));
+        assert!(prompt.contains("- Fix the build"));
+        assert!(prompt.contains("(cut short)"));
+        assert!(prompt.len() < MAX_PROMPT_PATCH + 2048);
+        let short = commit_message_prompt(&Diff { files: diff.files.clone(), patch: "+x\n".into() }, &[]);
+        assert!(!short.contains("cut short") && !short.contains("recent commit"));
+    }
 }

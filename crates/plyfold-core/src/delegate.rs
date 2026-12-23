@@ -147,12 +147,15 @@ impl Engine {
         let access = if worktree { req.access } else { plyfold_store::Access::ReadOnly };
         let access_map = &self.inner.workflow_access;
         let child = self
-            .start_session_with_created(StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree }, |rec| {
-                // Before the workspace event, so the window learns the parent with the rest of the record
-                let _ = store.set_delegate_of(&rec.id, parent);
-                // Before its agent can ask anything, so no request reaches the person
-                access_map.lock().unwrap().insert(rec.id.clone(), (access, None));
-            })
+            .start_session_with_created(
+                StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree, ..Default::default() },
+                |rec| {
+                    // Before the workspace event, so the window learns the parent with the rest of the record
+                    let _ = store.set_delegate_of(&rec.id, parent);
+                    // Before its agent can ask anything, so no request reaches the person
+                    access_map.lock().unwrap().insert(rec.id.clone(), (access, None));
+                },
+            )
             .await?;
 
         let mut notes = Vec::new();

@@ -31,4 +31,8 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Quitar “{title}” de la cola",
   taskFailed: "No se pudo iniciar: {error}",
   pinned: "Fijadas",
+  unmergedKept: "{against} no tiene {count, plural, one {# commit} other {# commits}} de {branch}, así que la rama se conservará",
+  unmergedKeptMany: "{count, plural, one {# rama tiene} other {# ramas tienen}} commits sin fusionar y se conservarán.",
+  keptBranch:
+    "Se conservó la rama {branch}: {against} no tiene {count, plural, one {# de sus commits} other {# de sus commits}}. Si ya no la necesitas, elimínala con git branch -D {branch}",
 };

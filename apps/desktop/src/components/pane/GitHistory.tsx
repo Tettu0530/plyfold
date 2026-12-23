@@ -177,7 +177,7 @@ export function GitHistoryView({
             <RefreshCw className="size-3.5" aria-hidden />
           </button>
           {hasRemote && (
-            <button type="button" className={BUTTON} disabled={pending} onClick={() => void run(() => api.gitFetch(id))}>
+            <button type="button" className={BUTTON} title={t("pane.gitFetchHint")} disabled={pending} onClick={() => void run(() => api.gitFetch(id))}>
               {t("pane.gitFetch")}
             </button>
           )}

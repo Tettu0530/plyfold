@@ -6,12 +6,30 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use plyfold_store::{SessionRecord, SessionStatus};
+use plyfold_worktree::KeptBranch;
+use serde::Serialize;
 
 use crate::git::{sessions_sharing_worktree, worktree_of};
 use crate::launch::stop_agent;
 use crate::live::Live;
 use crate::subagents::SubagentEntry;
 use crate::{CoreError, Engine, EngineEvent, SubagentState};
+
+/// What emptying the trash did
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct EmptiedTrash {
+    pub deleted: Vec<String>,
+    /// Branches left in place because they hold commits found nowhere else
+    pub kept: Vec<KeptBranch>,
+}
+
+/// A session's branch and the commits on it that are not merged
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct UnmergedBranch {
+    pub id: String,
+    #[serde(flatten)]
+    pub branch: KeptBranch,
+}
 
 /// How often idle sessions are checked for suspension
 const SUSPEND_SWEEP: Duration = Duration::from_secs(30);
@@ -175,29 +193,45 @@ impl Engine {
     }
 
     /// Delete every session in the trash for good (with `remove_worktree`, their worktrees and branches too).
-    /// Returns the ids deleted
-    pub async fn empty_trash(&self, remove_worktree: bool) -> Result<Vec<String>, CoreError> {
+    /// Returns the ids deleted and the branches kept because they hold unmerged commits
+    pub async fn empty_trash(&self, remove_worktree: bool) -> Result<EmptiedTrash, CoreError> {
         let trashed: Vec<String> = self.inner.store.list_sessions()?.into_iter().filter(|s| s.trashed_at.is_some()).map(|s| s.id).collect();
+        let mut kept = Vec::new();
         for id in &trashed {
-            self.delete_session(id, remove_worktree).await?;
+            kept.extend(self.delete_session(id, remove_worktree).await?);
         }
-        Ok(trashed)
+        Ok(EmptiedTrash { deleted: trashed, kept })
     }
 
-    /// Delete the session and its record. With `remove_worktree`, also delete the worktree and branch (work is lost),
-    /// unless another session still uses that worktree: then only the record goes, and the others are told it was kept
-    pub async fn delete_session(&self, id: &str, remove_worktree: bool) -> Result<(), CoreError> {
+    /// For each session that has a worktree, the commits its branch holds that "delete worktree and branch" would keep
+    /// it for (see `delete_session`). Sessions whose count cannot be made are left out
+    pub fn unmerged_commits(&self, ids: &[String]) -> Result<Vec<UnmergedBranch>, CoreError> {
+        let mut out = Vec::new();
+        for id in ids {
+            let rec = self.inner.store.get_session(id)?;
+            if let Some(branch) = worktree_of(&rec).and_then(|wt| plyfold_worktree::unmerged_commits(&wt)) {
+                out.push(UnmergedBranch { id: id.clone(), branch });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Delete the session and its record. With `remove_worktree`, also delete the worktree and its branch, unless
+    /// another session still uses that worktree: then only the record goes, and the others are told it was kept. A branch
+    /// with commits that are not merged anywhere is kept too (`git branch -d`) and returned, so the work is not lost
+    pub async fn delete_session(&self, id: &str, remove_worktree: bool) -> Result<Option<KeptBranch>, CoreError> {
         let rec = self.inner.store.get_session(id)?;
         for side in self.inner.store.list_sessions()?.into_iter().filter(|s| s.side_of.as_deref() == Some(id)) {
             self.close_side_chat(&side.id).await?;
         }
         self.close_session(id).await?;
+        let mut kept = None;
         if remove_worktree && let Some(wt) = worktree_of(&rec) {
             let others = rec.worktree_path.as_deref().map(|path| sessions_sharing_worktree(&self.inner, id, path)).transpose()?.unwrap_or_default();
             if others.is_empty() {
                 // git worktree remove, branch deletion and the folder walk: off the async workers
                 let engine = self.clone();
-                tokio::task::spawn_blocking(move || engine.inner.worktrees.remove(&wt, true)).await.map_err(std::io::Error::other)??;
+                kept = tokio::task::spawn_blocking(move || engine.inner.worktrees.remove(&wt, true)).await.map_err(std::io::Error::other)??;
             } else {
                 let note = plyfold_i18n::tr!(
                     "同じ worktree のセッションを消しました。このセッションが使っているので、worktree とブランチは保持しています",
@@ -241,7 +275,7 @@ impl Engine {
         .await;
         self.forget_session(id);
         self.inner.store.delete_session(id)?;
-        Ok(())
+        Ok(kept)
     }
 
     /// Drop what the engine keeps in memory for a session that is being deleted (its agent is already stopped)
@@ -284,6 +318,7 @@ mod tests {
                 model: None,
                 effort: None,
                 delegate_of: None,
+                base_branch: None,
             })
             .unwrap()
     }
