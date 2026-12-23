@@ -17,7 +17,7 @@ import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
 import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
-import type { SlashCommand } from "@/lib/types";
+import type { SlashCommand, UltraRequest } from "@/lib/types";
 import type {
   AgentForm,
   AppSettings,
@@ -794,7 +794,10 @@ export interface State extends PaneTabs {
   loadUsage: () => Promise<void>;
   updateDraft: (id: string, patch: Partial<Draft>) => void;
   /** Start a draft as a real session (swapped in place in the same pane) */
-  startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[]) => Promise<void>;
+  /** Start the draft's session (with a first prompt, if any); the new session's id, or null when it did not start */
+  startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[], title?: string) => Promise<string | null>;
+  /** Start the draft's session without a prompt and ask it for an Ultra Workflow (the approval card follows) */
+  startUltraDraft: (id: string, request: UltraRequest) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen */
   openDiff: (id: string, scope?: "working" | "session" | "git") => void;
@@ -2488,19 +2491,34 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
-    startDraft: async (id, prompt, attachments = [], recipients = []) => {
+    startUltraDraft: async (id, request) => {
+      // Titled by the goal's first line, as a first prompt would title it
+      const session = await get().startDraft(id, "", [], [], request.title ?? request.goal.trim().split("\n")[0].slice(0, 40));
+      if (!session) return;
+      try {
+        await api.requestUltraWorkflow(session, request);
+      } catch (e) {
+        // The session is there: say why nothing waits for approval, where the person now looks
+        set((s) => {
+          const view = s.sessions[session];
+          return view ? { sessions: { ...s.sessions, [session]: { ...view, transcript: addNotice(view.transcript, String(e), "error") } } } : s;
+        });
+      }
+    },
+
+    startDraft: async (id, prompt, attachments = [], recipients = [], title) => {
       const { drafts, infoCache, sessions } = get();
       const d = drafts[id];
-      if (!d?.profile || d.busy) return;
+      if (!d?.profile || d.busy) return null;
       // A first message to other sessions: "@a @b text". The addresses are not part of what is sent
       const range = recipients.length ? recipientMentions(prompt, recipients) : null;
       const body = range ? prompt.slice(range.leadEnd).trim() : prompt;
       if (recipients.length) {
         if (!range?.all || recipients.some((r) => !sessions[r.id] || !isListed(sessions[r.id]))) {
           get().updateDraft(id, { error: t("composer.sessionRecipientUnavailable") });
-          return;
+          return null;
         }
-        if (!body && attachments.length === 0) return;
+        if (!body && attachments.length === 0) return null;
       }
       const recipient = recipients[0];
       const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
@@ -2528,7 +2546,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         // A folder that is not a git repository has no worktree to start in
         if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
           get().updateDraft(id, { worktree: false, compare: null, busy: false, error: t("draft.notGit"), startingPrompt: undefined });
-          return;
+          return null;
         }
         try {
           if (!d.chat) localStorage.setItem(LAST_REPO_KEY, d.repo);
@@ -2536,10 +2554,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         } catch {
           // Continue even if saving fails
         }
-        const title = body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
+        const sessionTitle = title || body.trim().split("\n")[0].slice(0, 40) || (d.chat ? t("store.newChatTitle") : t("store.newSessionTitle"));
         const rec = d.chat
-          ? await api.startChat(d.profile, title, showSession)
-          : await api.startSession({ profile: d.profile, repo: d.repo, title, worktree: d.worktree }, showSession);
+          ? await api.startChat(d.profile, sessionTitle, showSession)
+          : await api.startSession({ profile: d.profile, repo: d.repo, title: sessionTitle, worktree: d.worktree }, showSession);
         if (!createdId) showSession(rec);
         // Apply the model / effort / mode chosen in the draft before the first prompt (conversations use Ask / Auto instead of raw ACP modes)
         const choiceError = await applyStartingChoices(
@@ -2566,6 +2584,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           return { ...tabs, drafts, sessions };
         });
         await sendStartingPrompt(rec.id, firstPrompt, attachments, choiceError, !!recipient);
+        return rec.id;
       } catch (e) {
         const session = createdId;
         if (session) {
@@ -2581,6 +2600,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           });
         }
         get().updateDraft(id, { busy: false, error: String(e), startingPrompt: undefined });
+        return null;
       } finally {
         const session = createdId;
         if (session) {

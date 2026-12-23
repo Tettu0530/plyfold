@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlus, MessageSquare, Repeat2, Search, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlus, MessageSquare, Repeat2, Search, Sparkles, Workflow } from "lucide-react";
 import { PLAIN_TEXT } from "@/lib/fields";
 import { canList } from "@/lib/agents";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +20,7 @@ import { useAutoGrow } from "./autoGrow";
 import { RepoPicker } from "./RepoPicker";
 import { SourcePicker } from "./SourcePicker";
 import { withChoices } from "@/state/infoCache";
-import type { Category, ProfileSummary, ProfileUsage } from "@/lib/types";
+import type { Category, ProfileSummary, ProfileUsage, SlashCommand } from "@/lib/types";
 import { api } from "@/lib/api";
 import type { CliSession } from "@/lib/types";
 import { isImeKey, isSendKey } from "@/lib/keys";
@@ -28,9 +28,16 @@ import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT, type MessageKey } from "@/i18n";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
+import { checkUltraForm, defaultUltraForm, type UltraForm } from "./ultraForm";
+import { ultraErrorText, UltraSettings } from "./UltraWorkflowStart";
 
-function StartModeIcon({ mode }: { mode: "conversation" | "coding" | "parallel" | "continue" }) {
-  const Icon = mode === "conversation" ? MessageSquare : mode === "coding" ? Code2 : mode === "parallel" ? Sparkles : Repeat2;
+type StartKind = "conversation" | "coding" | "parallel" | "continue" | "ultra";
+const START_KINDS: StartKind[] = ["conversation", "coding", "parallel", "continue", "ultra"];
+/** Plyfold's own command in the draft: switches it to an Ultra Workflow, the text after it becoming the goal */
+const ULTRA_COMMAND = "ultra-workflow";
+
+function StartModeIcon({ mode }: { mode: StartKind }) {
+  const Icon = mode === "conversation" ? MessageSquare : mode === "coding" ? Code2 : mode === "parallel" ? Sparkles : mode === "ultra" ? Workflow : Repeat2;
   return <Icon className="size-3.5 text-muted-foreground" aria-hidden />;
 }
 
@@ -164,7 +171,10 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   }, [insert?.n]);
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
-  const [startKind, setStartKind] = useState<"conversation" | "coding" | "parallel" | "continue">(draft?.chat ? "conversation" : "coding");
+  const [startKind, setStartKind] = useState<StartKind>(draft?.chat ? "conversation" : "coding");
+  // An Ultra Workflow's limits; the goal is the text, the orchestrator the chosen profile
+  const [ultraSettings, setUltraSettings] = useState<UltraForm>(() => defaultUltraForm(""));
+  const [ultraChecked, setUltraChecked] = useState(false);
   const sessionChoices = useStore((s) => listedRecords(s.records));
   // @-mentions search the repository the session will start in, and (for a conversation or coding session) the sessions
   // that can receive a message
@@ -191,7 +201,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   useEffect(() => {
     if (isGit || !draft) return;
     if (draft.worktree || draft.compare) updateDraft(id, { worktree: false, compare: null });
-    if (startKind === "parallel") setStartKind("coding");
+    if (startKind === "parallel" || startKind === "ultra") setStartKind("coding");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGit, draft?.worktree, draft?.compare, startKind]);
 
@@ -212,8 +222,34 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   useEffect(() => {
     void useStore.getState().loadUsage();
   }, []);
-  // "/" at the start lists the agent's slash commands (remembered from the profile's last session)
-  const slash = useSlash({ commands: cached?.commands ?? [], text, setText, textRef });
+  // "/" at the start lists the agent's slash commands (remembered from the profile's last session), and in a
+  // repository, /ultra-workflow first
+  const ultraDescription = t("composer.ultraDescription");
+  const ultraHint = t("composer.ultraHint");
+  const draftCommands = useMemo<SlashCommand[]>(() => {
+    const agent = cached?.commands ?? [];
+    if (!isGit) return agent;
+    return [{ name: ULTRA_COMMAND, description: ultraDescription, hint: ultraHint, local: true }, ...agent.filter((c) => c.name !== ULTRA_COMMAND)];
+  }, [cached?.commands, isGit, ultraDescription, ultraHint]);
+  const switchToUltra = (goal: string) => {
+    setStartKind("ultra");
+    setRecipients([]);
+    updateDraft(id, { chat: false, compare: null });
+    setContinueOpen(false);
+    setText(goal);
+  };
+  const slash = useSlash({
+    commands: draftCommands,
+    text,
+    setText,
+    textRef,
+    onRun: (c, rest) => {
+      if (!c.local || c.name !== ULTRA_COMMAND) return false;
+      switchToUltra(rest);
+      requestAnimationFrame(() => textRef.current?.focus({ preventScroll: true }));
+      return true;
+    },
+  });
 
   const byProfile = useMemo(() => new Map((usage ?? []).map((u) => [u.profile, u])), [usage]);
   // Recently used first (unused ones: default profile first, then by name)
@@ -265,8 +301,18 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const modes = info ? (info.config.find((o) => o.category === "mode")?.choices.map((c) => c.value) ?? info.modes.map((m) => m.value)) : [];
   const mode = info ? (info.config.find((o) => o.category === "mode")?.current ?? info.current_mode) : null;
   const continueMode = startKind === "continue";
+  const ultraMode = startKind === "ultra";
+  const ultraForm: UltraForm = { ...ultraSettings, goal: text, profile: draft.profile ?? "" };
+  const ultraCheck = ultraMode
+    ? checkUltraForm(
+        ultraForm,
+        profiles.map((p) => p.name),
+      )
+    : null;
+  const ultraErrors = ultraErrorText(t, ultraChecked ? (ultraCheck?.errors ?? null) : null);
   const canStart =
     !draft.busy &&
+    (!ultraMode || (!!text.trim() && !range && att.items.length === 0)) &&
     (activePicks ? activePicks.length >= 2 : !!draft.profile) &&
     (!continueMode || canList(current?.agent)) &&
     (!range || !!text.slice(range.leadEnd).trim() || att.items.length > 0);
@@ -286,6 +332,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   };
   const send = () => {
     if (!canStart || continueMode) return;
+    if (ultraMode) {
+      setUltraChecked(true);
+      if (ultraCheck?.request) void useStore.getState().startUltraDraft(id, ultraCheck.request);
+      return;
+    }
     void (activePicks ? startCompare(id, text, att.items) : startDraft(id, text, att.items, range ? recipients : undefined));
   };
 
@@ -381,9 +432,13 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                 <Select
                   value={startKind}
                   onValueChange={(value) => {
-                    const next = value as typeof startKind;
+                    const next = value as StartKind;
                     // A message to another session has no parallel or continue form
                     if (range && (next === "parallel" || next === "continue")) {
+                      setText(text.slice(range.leadEnd).trimStart());
+                      setRecipients([]);
+                    }
+                    if (range && next === "ultra") {
                       setText(text.slice(range.leadEnd).trimStart());
                       setRecipients([]);
                     }
@@ -407,8 +462,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent position="popper" side="top" align="start" className={cn("z-[58] min-w-52")}>
-                    {(["conversation", "coding", "parallel", "continue"] as const).map((value) => (
-                      <SelectItem key={value} value={value} disabled={value === "parallel" && !isGit} className="h-8 text-xs">
+                    {START_KINDS.map((value) => (
+                      <SelectItem key={value} value={value} disabled={(value === "parallel" || value === "ultra") && !isGit} className="h-8 text-xs">
                         <StartModeIcon mode={value} />
                         {t(`draft.mode${value[0].toUpperCase()}${value.slice(1)}` as MessageKey)}
                       </SelectItem>
@@ -430,7 +485,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     </button>
                   </PopoverTrigger>
                 )}
-                {(startKind === "coding" || startKind === "parallel") && (
+                {(startKind === "coding" || startKind === "parallel" || ultraMode) && (
                   <SourcePicker
                     repo={draft.repo}
                     disabled={draft.busy}
@@ -453,7 +508,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                   />
                 )}
                 <span className="grow" />
-                {!activePicks && (
+                {!activePicks && !ultraMode && (
                   <ControlRow
                     agent={current?.agent ?? ""}
                     info={info}
@@ -502,6 +557,20 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                   })}
                 </ul>
               )}
+              {/* An Ultra Workflow: the chosen profile runs the orchestrator; its limits, folded */}
+              {ultraMode && (
+                <div className="flex flex-col gap-1 border-b px-1.5 pt-0.5 pb-2 text-xs">
+                  <span className="px-1 text-muted-foreground">{t("draft.ultraDetail")}</span>
+                  <UltraSettings
+                    form={ultraForm}
+                    onChange={(next) => setUltraSettings((cur) => ({ ...cur, ...next }))}
+                    errors={ultraErrors}
+                    profiles={profiles}
+                  />
+                  {ultraErrors?.goal && <p className="m-0 px-1 text-error">{ultraErrors.goal}</p>}
+                  {ultraErrors?.profile && <p className="m-0 px-1 text-error">{ultraErrors.profile}</p>}
+                </div>
+              )}
               <MentionMenu m={mention} boxRef={att.boxRef} />
               <SlashMenu m={slash} boxRef={att.boxRef} />
               <AttachBox att={att}>
@@ -509,13 +578,19 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                   {range && <CommandLayer text={text} head={0} ghost={null} textRef={textRef} recipients={range.tokens} />}
                   <textarea
                     ref={textRef}
-                    aria-label={t("draft.firstPrompt")}
+                    aria-label={ultraMode ? t("subagent.wfGoal") : t("draft.firstPrompt")}
                     rows={1}
                     wrap="soft"
                     autoFocus
                     value={text}
                     placeholder={
-                      startKind === "conversation" ? t("draft.chatPlaceholder") : continueMode ? t("draft.chooseSession") : t("draft.firstPromptPlaceholder")
+                      startKind === "conversation"
+                        ? t("draft.chatPlaceholder")
+                        : continueMode
+                          ? t("draft.chooseSession")
+                          : ultraMode
+                            ? t("subagent.ultraGoalPlaceholder")
+                            : t("draft.firstPromptPlaceholder")
                     }
                     onChange={(e) => {
                       updateText(e.target.value);
@@ -552,7 +627,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     )}
                   />
                 </div>
-                {!draft.chat && !activePicks && !continueMode && (
+                {!draft.chat && !activePicks && !continueMode && !ultraMode && (
                   <button
                     type="button"
                     aria-label={t("draft.queue")}
