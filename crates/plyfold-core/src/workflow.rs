@@ -22,6 +22,9 @@ use tokio::sync::Semaphore;
 use crate::delegate::{TurnEnd, title_of, turn_end};
 use crate::{Category, CoreError, Engine, EngineEvent, Inner, StartSession};
 
+mod ultra;
+pub use ultra::{ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_TOOLS, UltraRequest};
+
 /// Sessions one workflow may start
 pub const MAX_SESSIONS: usize = 50;
 pub const DEFAULT_CONCURRENCY: u32 = 4;
@@ -79,6 +82,18 @@ pub struct WorkflowRequest {
     /// Commands `plyfold.run` may run (tests, builds), shown to the person before they allow the workflow
     #[serde(default)]
     pub commands: Option<Vec<String>>,
+}
+
+/// The limits an agent proposes for a workflow, before they are checked
+struct Proposed {
+    default_profile: Option<String>,
+    /// Whether the default profile must be one of `profiles` (a script's default is; an orchestrator's need not be)
+    default_in_profiles: bool,
+    access: Option<Access>,
+    profiles: Option<Vec<String>>,
+    max_sessions: Option<u32>,
+    budget_tokens: Option<u64>,
+    commands: Option<Vec<String>>,
 }
 
 /// What `plyfold.agent` takes
@@ -176,6 +191,8 @@ pub(crate) struct Running {
     /// Tokens counted so far for the budget, by session, and where each count got to in the session's log. Held
     /// while counting, so two turns that end at once do not count the same results twice
     tokens: Arc<Mutex<HashMap<String, (plyfold_store::ResultCursor, u64)>>>,
+    /// What an Ultra Workflow keeps in memory (unused by a script's)
+    ultra: ultra::UltraRun,
 }
 
 pub(crate) type Registry = Mutex<HashMap<String, Arc<Running>>>;
@@ -209,17 +226,17 @@ pub(crate) fn shown(mut w: WorkflowRecord) -> WorkflowRecord {
 impl Engine {
     /// Record an agent's request; nothing runs until the person allows it
     pub async fn request_workflow(&self, parent: &str, req: WorkflowRequest) -> Result<WorkflowRecord, CoreError> {
-        let store = self.store();
-        let asking = store.get_session(parent)?;
-        if asking.side_of.is_some() || asking.trashed_at.is_some() || asking.chat {
-            return Err(refused("Only a coding session can run a workflow."));
-        }
-        if asking.delegate_of.is_some() {
-            return Err(refused("A session started by delegate or a workflow cannot run a workflow."));
-        }
-        if asking.repo_path.is_none() {
-            return Err(refused("A workflow needs a repository."));
-        }
+        let proposed = Proposed {
+            default_profile: req.profile.clone(),
+            default_in_profiles: true,
+            access: req.access,
+            profiles: req.profiles.clone(),
+            max_sessions: req.max_sessions,
+            budget_tokens: req.budget_tokens,
+            commands: req.commands.clone(),
+        };
+        let asking = self.store().get_session(parent)?;
+        self.check_asking(&asking)?;
         if req.script.trim().is_empty() || req.script.len() > plyfold_workflow::MAX_SCRIPT {
             return Err(refused(&format!("The script is empty or longer than {} bytes.", plyfold_workflow::MAX_SCRIPT)));
         }
@@ -228,49 +245,10 @@ impl Engine {
         if !starts_sessions(&req.script) {
             return Err(refused(NO_SESSIONS));
         }
-        if let Some(profile) = &req.profile {
-            self.workflow_profile_exists(profile)?;
-        }
         if req.inputs.as_ref().is_some_and(|i| i.to_string().len() > MAX_INPUTS) {
             return Err(refused(&format!("inputs is longer than {MAX_INPUTS} bytes as JSON.")));
         }
-        let profiles = req.profiles.clone().unwrap_or_default();
-        if profiles.len() > 20 {
-            return Err(refused("profiles lists at most 20 profiles."));
-        }
-        for profile in &profiles {
-            self.workflow_profile_exists(profile)?;
-        }
-        let mut commands: Vec<String> = Vec::new();
-        for command in req.commands.clone().unwrap_or_default() {
-            let command = command.trim().to_string();
-            if command.is_empty() || command.len() > MAX_COMMAND || command.contains('\n') {
-                return Err(refused(&format!("Each command is one line of 1 to {MAX_COMMAND} bytes.")));
-            }
-            if !commands.contains(&command) {
-                commands.push(command);
-            }
-        }
-        if commands.len() > MAX_COMMANDS {
-            return Err(refused(&format!("commands lists at most {MAX_COMMANDS} commands.")));
-        }
-        if let Some(default) = &req.profile
-            && !profiles.is_empty()
-            && !profiles.contains(default)
-        {
-            return Err(refused("profile must be one of profiles."));
-        }
-        // One request at a time: each waits for the person and holds a mailbox connection meanwhile
-        if store.workflows_of(parent)?.iter().any(|w| w.status == WorkflowStatus::Pending) {
-            return Err(refused("A workflow of this session is already waiting to be allowed; wait for the person's answer."));
-        }
-        let governance = WorkflowGovernance {
-            access: req.access.unwrap_or_default(),
-            profiles,
-            max_sessions: req.max_sessions.unwrap_or(MAX_SESSIONS as u32).clamp(1, MAX_SESSIONS as u32),
-            budget_tokens: req.budget_tokens.filter(|b| *b > 0),
-            commands,
-        };
+        let governance = self.proposed_governance(parent, proposed)?;
         // A script with a mistake is sent back to the agent before the person sees it, with nothing recorded
         let inner = self.inner.clone();
         let stub = DryRunHost::new(Arc::new(move |p: &str| inner.profile_exists(p)), &asking.profile, req.profile.clone(), governance.clone());
@@ -301,10 +279,71 @@ impl Engine {
             tokens: 0,
             question: None,
             state: Default::default(),
+            ultra: None,
         };
-        store.insert_workflow(&record)?;
+        self.store().insert_workflow(&record)?;
         self.inner.emit(EngineEvent::Workflow { workflow: Arc::new(shown(record.clone())) });
         Ok(record)
+    }
+
+    /// Whether `asking` may run a workflow at all
+    fn check_asking(&self, asking: &plyfold_store::SessionRecord) -> Result<(), CoreError> {
+        if asking.side_of.is_some() || asking.trashed_at.is_some() || asking.chat {
+            return Err(refused("Only a coding session can run a workflow."));
+        }
+        if asking.delegate_of.is_some() {
+            return Err(refused("A session started by delegate or a workflow cannot run a workflow."));
+        }
+        if asking.repo_path.is_none() {
+            return Err(refused("A workflow needs a repository."));
+        }
+        Ok(())
+    }
+
+    /// The limits an agent proposed, checked: known profiles, a bounded list of one-line commands, and no other
+    /// request of the session waiting for the person
+    fn proposed_governance(&self, parent: &str, p: Proposed) -> Result<WorkflowGovernance, CoreError> {
+        if let Some(profile) = &p.default_profile {
+            self.workflow_profile_exists(profile)?;
+        }
+        let profiles = p.profiles.unwrap_or_default();
+        if profiles.len() > 20 {
+            return Err(refused("profiles lists at most 20 profiles."));
+        }
+        for profile in &profiles {
+            self.workflow_profile_exists(profile)?;
+        }
+        let mut commands: Vec<String> = Vec::new();
+        for command in p.commands.unwrap_or_default() {
+            let command = command.trim().to_string();
+            if command.is_empty() || command.len() > MAX_COMMAND || command.contains('\n') {
+                return Err(refused(&format!("Each command is one line of 1 to {MAX_COMMAND} bytes.")));
+            }
+            if !commands.contains(&command) {
+                commands.push(command);
+            }
+        }
+        if commands.len() > MAX_COMMANDS {
+            return Err(refused(&format!("commands lists at most {MAX_COMMANDS} commands.")));
+        }
+        if p.default_in_profiles
+            && let Some(default) = &p.default_profile
+            && !profiles.is_empty()
+            && !profiles.contains(default)
+        {
+            return Err(refused("profile must be one of profiles."));
+        }
+        // One request at a time: each waits for the person and holds a mailbox connection meanwhile
+        if self.store().workflows_of(parent)?.iter().any(|w| w.status == WorkflowStatus::Pending) {
+            return Err(refused("A workflow of this session is already waiting to be allowed; wait for the person's answer."));
+        }
+        Ok(WorkflowGovernance {
+            access: p.access.unwrap_or_default(),
+            profiles,
+            max_sessions: p.max_sessions.unwrap_or(MAX_SESSIONS as u32).clamp(1, MAX_SESSIONS as u32),
+            budget_tokens: p.budget_tokens.filter(|b| *b > 0),
+            commands,
+        })
     }
 
     /// The workflows a session asked for, oldest first
@@ -366,6 +405,9 @@ impl Engine {
         if let Some(access) = access {
             record.governance.access = access;
         }
+        if let Some(u) = record.ultra.as_mut() {
+            u.deadline_at = Some(now_ms() + ultra::TIME_LIMIT.as_millis() as i64);
+        }
         let g = &record.governance;
         let budget = g.budget_tokens.map(|b| format!(", budget {b} tokens")).unwrap_or_default();
         let profiles = if g.profiles.is_empty() { String::new() } else { format!(", profiles {}", g.profiles.join(" ")) };
@@ -382,6 +424,7 @@ impl Engine {
             answer: Mutex::new(None),
             state_sizes: Mutex::new(record.state.iter().map(|(k, v)| (k.clone(), entry_size(k, v))).collect()),
             tokens: Arc::default(),
+            ultra: ultra::UltraRun::default(),
         });
         self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
         let (script, inputs) = (std::mem::take(&mut record.script), std::mem::take(&mut record.inputs));
@@ -389,6 +432,11 @@ impl Engine {
         self.save_workflow(record);
 
         let engine = self.clone();
+        if running.record.lock().unwrap().ultra.is_some() {
+            // An orchestrator session plans and runs the work instead of a script
+            tokio::spawn(async move { engine.run_ultra(running).await });
+            return Ok(());
+        }
         tokio::spawn(async move {
             let host: Arc<dyn Host> = Arc::new(EngineHost { engine: engine.clone(), running: running.clone(), handle: tokio::runtime::Handle::current() });
             let stop = running.stop.clone();
@@ -445,6 +493,12 @@ impl Engine {
 
     /// `plyfold.ask`: show the question and wait for the person's answer
     async fn workflow_ask(&self, running: &Running, question: Value) -> Result<Value, String> {
+        let receiver = self.ask_begin(running, question)?;
+        receiver.await.map_err(|_| "The workflow was stopped before the question was answered.".to_string())
+    }
+
+    /// Show a question to the person; the answer comes through the receiver
+    fn ask_begin(&self, running: &Running, question: Value) -> Result<tokio::sync::oneshot::Receiver<Value>, String> {
         let question = question_of(question)?;
         let (sender, receiver) = tokio::sync::oneshot::channel();
         {
@@ -459,7 +513,7 @@ impl Engine {
             w.question = Some(question);
             push_audit(w, "asked", None, text);
         });
-        receiver.await.map_err(|_| "The workflow was stopped before the question was answered.".to_string())
+        Ok(receiver)
     }
 
     /// `plyfold.state` and the state tools of its sessions: `{ op: "get", key? }` or `{ op: "set", key, value }`.
@@ -510,6 +564,11 @@ impl Engine {
             }
             None => parent,
         };
+        self.run_declared(running, command, session).await
+    }
+
+    /// Run a declared command in a session's folder, waiting for a place checks share
+    async fn run_declared(&self, running: &Arc<Running>, command: String, session: String) -> Result<Value, String> {
         let (_, dir) = self.git_workspace(&session).map_err(|e| e.to_string())?;
         let slot = tokio::select! {
             slot = crate::hooks::check_slots().acquire() => slot.map_err(|e| e.to_string())?,
@@ -679,15 +738,19 @@ impl Engine {
             .filter_map(|a| self.store().get_session(&a.session).ok())
             .map(|s| json!({"session": s.id, "title": s.title, "profile": s.profile, "branch": s.branch}))
             .collect();
-        serde_json::to_string_pretty(&json!({
+        let mut outcome = json!({
             "workflow": record.id,
             "title": record.title,
             "status": record.status,
             "result": record.result,
             "error": record.error,
             "sessions": sessions,
-        }))
-        .unwrap_or_default()
+        });
+        // An Ultra Workflow's result is the orchestrator's summary; the goal says what it was for
+        if let Some(u) = &record.ultra {
+            outcome["goal"] = json!(u.goal);
+        }
+        serde_json::to_string_pretty(&outcome).unwrap_or_default()
     }
 
     /// The whole text read_result pages through: a workflow's outcome or a child's answer, only for the session
@@ -712,6 +775,11 @@ impl Engine {
     }
 
     async fn workflow_agent(&self, running: &Running, request: Value) -> Result<Value, String> {
+        self.workflow_agent_as(running, request, Spawn::default()).await
+    }
+
+    /// `plyfold.agent`, or an Ultra Workflow's task_start with the access and task it gives
+    async fn workflow_agent_as(&self, running: &Running, request: Value, spawn: Spawn) -> Result<Value, String> {
         let (parent, default_profile, governance, tokens, started) = {
             let w = running.record.lock().unwrap();
             (w.session_id.clone(), w.profile.clone(), w.governance.clone(), w.tokens, w.agents.iter().map(|a| a.session.clone()).collect::<Vec<_>>())
@@ -719,7 +787,7 @@ impl Engine {
         let asking = self.store().get_session(&parent).map_err(|e| e.to_string())?;
         let AgentCall { req, workspace, profile, title } =
             agent_call(request, &started, default_profile, &governance, &asking.profile, &|p| self.inner.profile_exists(p))?;
-        if started.len() >= session_limit(&governance) {
+        if task_sessions(&running.record.lock().unwrap()) >= session_limit(&governance) {
             return Err(format!("This workflow may start at most {} sessions.", session_limit(&governance)));
         }
         if let Some(budget) = governance.budget_tokens
@@ -729,13 +797,13 @@ impl Engine {
         }
         let repo = asking.repo_path.clone().ok_or("The session that asked has no repository.")?;
         // Shared and empty folders are read only: sessions working at once must not edit the same files
-        let access = if workspace == Workspace::Worktree { governance.access } else { plyfold_store::Access::ReadOnly };
+        let access = if workspace == Workspace::Worktree { spawn.access.unwrap_or(governance.access) } else { plyfold_store::Access::ReadOnly };
 
         // Queued beyond the concurrency; the place counts against the session limit from the call
         let placeholder = format!("pending:{}", crate::mailbox::token().unwrap_or_default());
         {
             let mut w = running.record.lock().unwrap();
-            if w.agents.len() >= session_limit(&w.governance) {
+            if task_sessions(&w) >= session_limit(&w.governance) {
                 return Err(format!("This workflow may start at most {} sessions.", session_limit(&w.governance)));
             }
             let phase = w.phase.clone();
@@ -834,7 +902,13 @@ impl Engine {
             (Workspace::Shared, _) => " (shared folder, read only)".into(),
             (Workspace::None, _) => " (no folder)".into(),
         };
-        self.change_workflow(running, |w| push_audit(w, "started", Some(&child.id), format!("{profile}{place}: {}", clip(&req.prompt, 200))));
+        let task = spawn.task.as_deref().map(|t| format!(" for task {t}")).unwrap_or_default();
+        self.change_workflow(running, |w| {
+            push_audit(w, "started", Some(&child.id), format!("{profile}{place}{task}: {}", clip(&req.prompt, 200)));
+            if let Some(t) = spawn.task.as_deref().and_then(|t| ultra::task_mut(w, t)) {
+                t.session = Some(child.id.clone());
+            }
+        });
         // Stopped while it started: it gets no prompt
         if running.stop.stopped() {
             let _ = self.close_session(&child.id).await;
@@ -1281,6 +1355,22 @@ pub(crate) fn audit(inner: &Arc<Inner>, workflow: &str, kind: &str, session: Opt
     let Some(running) = inner.workflows.lock().unwrap().get(workflow).cloned() else { return };
     // Declined requests can come in bursts: saved with the progress, at most every PROGRESS_SAVE
     Engine { inner: inner.clone() }.change_workflow_soon(&running, |w| push_audit(w, kind, session, text.to_string()));
+}
+
+/// What an Ultra Workflow's task_start adds to a `plyfold.agent` call
+#[derive(Default)]
+struct Spawn {
+    /// The access the task gets (held to the workflow's), instead of the workflow's own
+    access: Option<Access>,
+    /// The task the session works on
+    task: Option<String>,
+}
+
+/// Sessions a workflow started for its work, and those waiting for a place: an Ultra Workflow's orchestrator does
+/// not count
+fn task_sessions(w: &WorkflowRecord) -> usize {
+    let orchestrator = w.ultra.as_ref().and_then(|u| u.orchestrator.as_deref());
+    w.agents.iter().filter(|a| Some(a.session.as_str()) != orchestrator).count()
 }
 
 /// Sessions a workflow may start (a record from before limits has none, so the engine's)

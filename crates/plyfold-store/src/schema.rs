@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS workflows (
     audit TEXT NOT NULL DEFAULT '[]',
     tokens INTEGER NOT NULL DEFAULT 0,
     question TEXT,
-    state TEXT NOT NULL DEFAULT '{}'
+    state TEXT NOT NULL DEFAULT '{}',
+    ultra TEXT
 );
 CREATE INDEX IF NOT EXISTS workflows_by_session ON workflows(session_id, created_at);
 ";
@@ -142,6 +143,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ("tokens", "ALTER TABLE workflows ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0"),
         ("question", "ALTER TABLE workflows ADD COLUMN question TEXT"),
         ("state", "ALTER TABLE workflows ADD COLUMN state TEXT NOT NULL DEFAULT '{}'"),
+        ("ultra", "ALTER TABLE workflows ADD COLUMN ultra TEXT"),
     ] {
         if !workflow_cols.contains(col) {
             conn.execute_batch(ddl)?;

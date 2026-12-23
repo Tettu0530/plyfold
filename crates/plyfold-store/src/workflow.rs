@@ -84,6 +84,91 @@ pub struct WorkflowRecord {
     /// Values the program and its sessions share by key (`plyfold.state`, and the sessions' workflow_state tools)
     #[serde(default)]
     pub state: serde_json::Map<String, serde_json::Value>,
+    /// An Ultra Workflow: an orchestrator session plans and runs the work instead of a script
+    #[serde(default)]
+    pub ultra: Option<UltraState>,
+}
+
+/// What an Ultra Workflow keeps besides a workflow's record: the goal, its orchestrator session and the plan
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UltraState {
+    /// What the person (or the asking agent) wants done
+    pub goal: String,
+    /// The profile the orchestrator runs on
+    pub orchestrator_profile: String,
+    /// The orchestrator's session, once it started
+    pub orchestrator: Option<String>,
+    /// The plan as the orchestrator last set it, with each task's state
+    pub tasks: Vec<UltraTask>,
+    /// When the wall-clock limit passes (ms since the epoch)
+    pub deadline_at: Option<i64>,
+    /// Times Plyfold sent the orchestrator a prompt of its own: after a failed turn, when a task finished while it
+    /// was idle, and to continue or finish when nothing was running
+    pub restarts: u32,
+    pub wakes: u32,
+    pub nudges: u32,
+}
+
+/// Where a task of an Ultra Workflow's plan is
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UltraTaskStatus {
+    /// In the plan, not started
+    #[default]
+    Planned,
+    /// Its session is working or waits for a free place
+    Running,
+    /// Its session's turn ended; the orchestrator has not judged it yet
+    Ended,
+    /// The orchestrator called it done
+    Done,
+    /// The orchestrator chose not to do it
+    Skipped,
+}
+
+/// One task of an Ultra Workflow's plan
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UltraTask {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    /// Tasks that must be done before this one starts
+    pub depends_on: Vec<String>,
+    /// What the plan proposes for it; task_start may name others within the limits
+    pub profile: Option<String>,
+    pub access: Option<Access>,
+    pub workspace: Option<String>,
+    pub status: UltraTaskStatus,
+    /// The session working on it (the latest, when it was started again)
+    pub session: Option<String>,
+    /// How its latest run ended: "done", "failed" or "stopped"
+    pub outcome: Option<String>,
+    pub error: Option<String>,
+    /// The typed result of its latest run, when the start asked for a schema
+    pub data: Option<serde_json::Value>,
+    /// Its session's branch and what its work changed (files, added, removed lines), as of its latest run
+    pub branch: Option<String>,
+    pub changes: Option<serde_json::Value>,
+    /// The orchestrator's note from task_done
+    pub note: Option<String>,
+    /// Ended, and not yet returned by task_wait
+    pub unreported: bool,
+    /// Times it was started or replied to
+    pub runs: u32,
+}
+
+impl UltraTaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Planned => "planned",
+            Self::Running => "running",
+            Self::Ended => "ended",
+            Self::Done => "done",
+            Self::Skipped => "skipped",
+        }
+    }
 }
 
 /// A question a workflow's program asks the person, with the choices it offers
@@ -130,6 +215,19 @@ impl Access {
             Access::WorkspaceWrite => "workspace_write",
             Access::FullAccess => "full_access",
         }
+    }
+
+    fn rank(self) -> u8 {
+        match self {
+            Access::ReadOnly => 0,
+            Access::WorkspaceWrite => 1,
+            Access::FullAccess => 2,
+        }
+    }
+
+    /// This level, or `ceiling` when this one allows more
+    pub fn at_most(self, ceiling: Access) -> Access {
+        if self.rank() > ceiling.rank() { ceiling } else { self }
     }
 }
 
@@ -211,7 +309,7 @@ fn parse_agents(text: &str) -> Vec<WorkflowAgent> {
         .collect()
 }
 
-const WORKFLOW_COLUMNS: &str = "SELECT id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens, question, state FROM workflows";
+const WORKFLOW_COLUMNS: &str = "SELECT id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens, question, state, ultra FROM workflows";
 
 fn workflow_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRecord> {
     let json = |i: usize| -> rusqlite::Result<String> { r.get(i) };
@@ -236,6 +334,7 @@ fn workflow_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRecord> {
         tokens: r.get::<_, i64>(17)?.max(0) as u64,
         question: r.get::<_, Option<String>>(18)?.and_then(|s| serde_json::from_str(&s).ok()),
         state: serde_json::from_str(&json(19)?).unwrap_or_default(),
+        ultra: r.get::<_, Option<String>>(20)?.and_then(|s| serde_json::from_str(&s).ok()),
     })
 }
 
@@ -243,8 +342,8 @@ impl Store {
     pub fn insert_workflow(&self, w: &WorkflowRecord) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.prepare_cached(
-            "INSERT INTO workflows (id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens, question, state) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+            "INSERT INTO workflows (id, session_id, title, script, inputs, profile, concurrency, status, phase, log, sessions, result, error, created_at, finished_at, governance, audit, tokens, question, state, ultra) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         )?
         .execute(params![
             w.id,
@@ -266,7 +365,8 @@ impl Store {
             serde_json::to_string(&w.audit).unwrap_or_default(),
             i64::try_from(w.tokens).unwrap_or(i64::MAX),
             w.question.as_ref().map(|q| serde_json::to_string(q).unwrap_or_default()),
-            serde_json::Value::Object(w.state.clone()).to_string()
+            serde_json::Value::Object(w.state.clone()).to_string(),
+            w.ultra.as_ref().map(|u| serde_json::to_string(u).unwrap_or_default())
         ])?;
         Ok(())
     }
@@ -276,7 +376,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let n = conn
             .prepare_cached(
-                "UPDATE workflows SET status = ?2, phase = ?3, log = ?4, sessions = ?5, result = ?6, error = ?7, finished_at = ?8, governance = ?9, audit = ?10, tokens = ?11, question = ?12, state = ?13 WHERE id = ?1",
+                "UPDATE workflows SET status = ?2, phase = ?3, log = ?4, sessions = ?5, result = ?6, error = ?7, finished_at = ?8, governance = ?9, audit = ?10, tokens = ?11, question = ?12, state = ?13, ultra = ?14 WHERE id = ?1",
             )?
             .execute(params![
                 w.id,
@@ -291,7 +391,8 @@ impl Store {
                 serde_json::to_string(&w.audit).unwrap_or_default(),
                 i64::try_from(w.tokens).unwrap_or(i64::MAX),
                 w.question.as_ref().map(|q| serde_json::to_string(q).unwrap_or_default()),
-                serde_json::to_string(&w.state).unwrap_or_else(|_| "{}".into())
+                serde_json::to_string(&w.state).unwrap_or_else(|_| "{}".into()),
+                w.ultra.as_ref().map(|u| serde_json::to_string(u).unwrap_or_default())
             ])?;
         if n == 0 {
             return Err(StoreError::NotFound(w.id.clone()));
@@ -363,5 +464,13 @@ mod tests {
             assert_eq!(access.as_str(), new);
         }
         assert_eq!(Access::default(), Access::FullAccess);
+    }
+
+    #[test]
+    fn access_is_held_to_a_ceiling() {
+        assert_eq!(Access::FullAccess.at_most(Access::ReadOnly), Access::ReadOnly);
+        assert_eq!(Access::WorkspaceWrite.at_most(Access::FullAccess), Access::WorkspaceWrite);
+        assert_eq!(Access::ReadOnly.at_most(Access::WorkspaceWrite), Access::ReadOnly);
+        assert_eq!(Access::FullAccess.at_most(Access::WorkspaceWrite), Access::WorkspaceWrite);
     }
 }
