@@ -1,4 +1,4 @@
-// Notifications.tsx (bell notification panel)
+// Notifications.tsx (bell notification panel) and Inbox.tsx (the "Needs you" inbox)
 import type { notifications as source } from "../ja/notifications";
 
 export const notifications: Record<keyof typeof source, string> = {
@@ -20,4 +20,16 @@ export const notifications: Record<keyof typeof source, string> = {
   newLabel: "{count, plural, one {# new notification} other {# new notifications}}",
   title: "Notifications",
   empty: "No notifications",
+  inboxTitle: "Needs you",
+  inboxLabel: "{count, plural, one {# item needs you} other {# items need you}}",
+  inboxEmpty: "Nothing is waiting on you.",
+  inboxWorkflowApproval: "Workflow waiting to be allowed",
+  inboxWorkflowQuestion: "Question from a workflow",
+  inboxCheckFailed: "Checks failed",
+  inboxComparison: "Comparison",
+  inboxWorkflow: "Workflow",
+  inboxOpen: "Open",
+  inboxAllowAll: "Allow all ({kind})",
+  inboxAllowAllConfirm: "{count, plural, one {Allow this request once.} other {Allow each of these # requests once.}}",
+  inboxAllowAllGo: "Allow {count}",
 };

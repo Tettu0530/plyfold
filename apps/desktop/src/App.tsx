@@ -10,6 +10,8 @@ import { onNotificationOpened } from "@/lib/notify";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ImagePreview } from "./components/ImagePreview";
 import { Notifications } from "./components/Notifications";
+import { Inbox } from "./components/Inbox";
+import { setInboxOpen, useInboxUi } from "./state/inbox";
 import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { PluginInstallDialog } from "./components/PluginInstallDialog";
@@ -144,6 +146,7 @@ function useShortcuts() {
           if (!side) void s.openSideChat(id);
           else if (side.id) s.insertIntoComposer(side.id, "");
         },
+        inbox: () => setInboxOpen(!useInboxUi.getState().open),
       };
       run[action]();
     };
@@ -227,6 +230,7 @@ export default function App() {
             <ArtifactLibraryButton />
             <TerminalButton />
             <BrowserButton />
+            <Inbox />
             <Notifications />
           </div>
         </header>

@@ -1,4 +1,4 @@
-// Notifications.tsx (bell notification panel)
+// Notifications.tsx (bell notification panel) and Inbox.tsx (the "Needs you" inbox)
 export const notifications = {
   awaitingPermission: "権限確認待ち",
   awaitingAnswer: "質問への回答待ち",
@@ -18,4 +18,16 @@ export const notifications = {
   newLabel: "新しい通知 {count} 件",
   title: "通知",
   empty: "通知はありません。",
+  inboxTitle: "対応待ち",
+  inboxLabel: "対応待ち {count} 件",
+  inboxEmpty: "対応を待っているものはありません。",
+  inboxWorkflowApproval: "ワークフローの許可待ち",
+  inboxWorkflowQuestion: "ワークフローからの質問",
+  inboxCheckFailed: "チェックが失敗しました",
+  inboxComparison: "比較",
+  inboxWorkflow: "ワークフロー",
+  inboxOpen: "開く",
+  inboxAllowAll: "すべて許可（{kind}）",
+  inboxAllowAllConfirm: "次の {count} 件の権限確認を、それぞれ今回のみ許可します。",
+  inboxAllowAllGo: "{count} 件を許可",
 } satisfies Record<string, string>;

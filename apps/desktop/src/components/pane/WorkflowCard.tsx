@@ -218,7 +218,8 @@ const PhaseGroup = memo(
     a.group.agents.every((agent, i) => sameAgent(agent, b.group.agents[i])),
 );
 
-const KIND_KEY: Record<string, MessageKey> = {
+/** Labels for ACP tool kinds (read, edit, execute, ...); other kinds read as "Other" */
+export const TOOL_KIND_KEY: Record<string, MessageKey> = {
   read: "subagent.wfKindRead",
   edit: "subagent.wfKindEdit",
   delete: "subagent.wfKindDelete",
@@ -336,7 +337,7 @@ function AgentDetails({ agent, activity }: { agent: WorkflowAgent; activity?: To
             return (
               <span key={kind} className="flex items-center gap-1">
                 <Icon className="size-3" aria-hidden />
-                {t(KIND_KEY[kind] ?? "subagent.wfKindOther")}
+                {t(TOOL_KIND_KEY[kind] ?? "subagent.wfKindOther")}
                 <span className="font-mono text-foreground tabular">{count}</span>
               </span>
             );
