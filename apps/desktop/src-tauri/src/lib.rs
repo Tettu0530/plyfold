@@ -310,6 +310,7 @@ pub fn run() {
             commands::workflows::workflows,
             commands::workflows::workflow_script,
             commands::workflows::workflow_activity,
+            commands::workflows::request_ultra_workflow,
             commands::workflows::approve_workflow,
             commands::workflows::deny_workflow,
             commands::workflows::answer_workflow,

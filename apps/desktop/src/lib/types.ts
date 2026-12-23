@@ -362,6 +362,22 @@ export interface WorkflowRecord {
   ultra?: UltraState | null;
 }
 
+/** What starting an Ultra Workflow takes (run_ultra_workflow's arguments); absent fields take the engine's defaults */
+export interface UltraRequest {
+  goal: string;
+  title?: string;
+  /** The orchestrator's profile */
+  profile?: string;
+  /** The only profiles its tasks may use; absent for any */
+  profiles?: string[];
+  /** The access ceiling */
+  access?: WorkflowAccess;
+  commands?: string[];
+  budget_tokens?: number;
+  max_sessions?: number;
+  concurrency?: number;
+}
+
 /** What an Ultra Workflow keeps besides a workflow's record */
 export interface UltraState {
   goal: string;
