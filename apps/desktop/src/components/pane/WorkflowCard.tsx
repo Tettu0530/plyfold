@@ -564,14 +564,24 @@ export function WorkflowCard({
         </div>
       )}
 
+      {/* An Ultra Workflow: the orchestrator and the plan take the place of phases; every session it started, a
+          task's earlier runs included, stays one fold away */}
+      {!pending && full && ultra && workflow.status !== "denied" && <UltraPlan workflow={workflow} onOpen={onOpenAgent} />}
       {!pending && full && ultra && <Fold label={t("subagent.wfGoal")}>{() => <UltraGoal goal={ultra.goal} />}</Fold>}
-      {!pending && full && ultra && ultra.tasks.length > 0 && (
-        <Fold label={t("subagent.wfPlan")} defaultOpen>
-          {() => <UltraPlan ultra={ultra} onOpen={onOpenAgent} />}
+      {!pending && full && ultra && workflow.agents.length > 0 && (
+        <Fold label={t("subagent.wfSessions", { count: workflow.agents.length })}>
+          {() => (
+            <ul className="m-0 flex list-none flex-col p-0">
+              {workflow.agents.map((agent) => (
+                <AgentRow key={agent.session} agent={agent} onOpen={onOpenAgent ?? NO_OPEN} activity={activity[agent.session]} />
+              ))}
+            </ul>
+          )}
         </Fold>
       )}
       {!pending &&
         full &&
+        !ultra &&
         phaseGroups(workflow).map((group, i) => (
           <PhaseGroup
             key={`${i}-${group.name ?? ""}`}
