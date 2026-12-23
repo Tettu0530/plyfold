@@ -7,8 +7,10 @@
 //!   title has nothing to make a slug of
 //! - The branch can be renamed while it exists only on this machine
 
-use std::path::Path;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +69,28 @@ pub fn fetch_quietly(repo: &Path) -> bool {
     crate::remote::fetch_within(repo, &remote, FETCH_LIMIT).is_ok()
 }
 
+/// A fetch tried this long ago is not tried again before a session starts
+const FETCH_REUSE: Duration = Duration::from_secs(30);
+
+/// When a repository was last fetched before a session started, and whether the remote was reached
+type LastFetch = Mutex<Option<(Instant, bool)>>;
+
+/// Fetch before a session starts, once per repository within [`FETCH_REUSE`]. Sessions started together (a comparison)
+/// wait for the one fetch, so they all start from the same commit. Whether the remote was reached the last time
+fn fetch_for_start(root: &Path) -> bool {
+    static LAST: LazyLock<Mutex<HashMap<PathBuf, Arc<LastFetch>>>> = LazyLock::new(Default::default);
+    let slot = LAST.lock().unwrap().entry(root.to_path_buf()).or_default().clone();
+    let mut last = slot.lock().unwrap();
+    if let Some((at, reached)) = *last
+        && at.elapsed() < FETCH_REUSE
+    {
+        return reached;
+    }
+    let reached = fetch_quietly(root);
+    *last = Some((Instant::now(), reached));
+    reached
+}
+
 /// The branch a new session starts from when none is picked: the remote's default branch ("origin/main"), else the
 /// branch checked out in the repository. None for a detached HEAD in a repository without a remote
 pub fn default_base(repo: &Path) -> Option<String> {
@@ -93,7 +117,7 @@ pub fn default_base(repo: &Path) -> Option<String> {
 /// and only when there is one)
 pub fn start_branches(repo: &Path, fetch: bool) -> Result<StartBranches, WorktreeError> {
     let root = crate::repo_root(repo)?;
-    let fetched = fetch && fetch_quietly(&root);
+    let fetched = fetch && fetch_for_start(&root);
     let (remote, local): (Vec<_>, Vec<_>) = crate::history::branches(&root)?.into_iter().partition(|b| b.remote);
     Ok(StartBranches {
         default: default_base(&root),
@@ -169,7 +193,7 @@ impl crate::Worktrees {
         let picked = start.base.as_deref().map(str::trim).filter(|b| !b.is_empty());
         // A local branch picked by hand needs nothing from the remote
         if !picked.is_some_and(|b| ref_exists(&root, &format!("refs/heads/{b}"))) {
-            fetch_quietly(&root);
+            fetch_for_start(&root);
         }
         let base = picked.map(str::to_string).or_else(|| default_base(&root));
         let start_ref = match base.as_deref() {

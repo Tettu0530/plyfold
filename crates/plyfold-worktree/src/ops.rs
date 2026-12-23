@@ -233,7 +233,7 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
     if wt.base_branch.is_some() && st.checked_out.as_deref() != Some(target.as_str()) {
         let current = st.checked_out.clone().unwrap_or_else(|| "HEAD".into());
         return Err(fail(plyfold_i18n::tr!(
-            "元のフォルダーでは {current} がチェックアウトされているので、マージしません。{target} にマージするには、元のフォルダーで {target} をチェックアウトしてください",
+            "元のフォルダでは {current} がチェックアウトされているので、マージしません。{target} にマージするには、元のフォルダで {target} をチェックアウトしてください",
             "The original folder has {current} checked out, so nothing was merged. To merge into {target}, check out {target} in the original folder",
             "原文件夹当前检出的是 {current}，因此未合并。要合并到 {target}，请先在原文件夹中检出 {target}",
             "La carpeta original tiene {current} activa, así que no se fusionó nada. Para fusionar en {target}, cambia a {target} en la carpeta original",
