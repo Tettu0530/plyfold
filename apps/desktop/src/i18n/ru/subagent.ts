@@ -122,4 +122,18 @@ export const subagent: Record<keyof typeof source, string> = {
   wfReasks:
     "{count, plural, one {Переспрошено # раз по схеме} few {Переспрошено # раза по схеме} many {Переспрошено # раз по схеме} other {Переспрошено # раза по схеме}}",
   wfRetries: "{count, plural, one {# повтор после сбоя} few {# повтора после сбоя} many {# повторов после сбоя} other {# повтора после сбоя}}",
+  wfUltraAsk: "Plyfold передаёт цель сеансу-оркестратору. Он планирует работу и запускает сеансы, а Plyfold следит за ограничениями ниже.",
+  wfGoal: "Цель",
+  wfOrchestrator: "Оркестратор {profile}",
+  wfPlan: "План",
+  wfTaskPlanned: "Запланирована",
+  wfTaskRunning: "Выполняется",
+  wfTaskEnded: "Ждёт проверки",
+  wfTaskDone: "Готова",
+  wfTaskSkipped: "Пропущена",
+  wfTaskAfter: "После {ids}",
+  wfAuditTool: "Инструмент",
+  wfAuditWake: "Возобновлён",
+  wfAuditNudge: "Попросили продолжить",
+  wfAuditTimeLimit: "Лимит времени",
 };

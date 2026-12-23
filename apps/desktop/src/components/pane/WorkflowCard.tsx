@@ -33,10 +33,12 @@ import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCall";
 import { useNow } from "./useNow";
 import { AccessPicker, AuditList, CommandList, GovernanceLimits, StateList } from "./WorkflowGovernance";
+import { OrchestratorProfile, UltraGoal, UltraPlan } from "./WorkflowPlan";
 
 /** Plyfold's run_workflow tool, however the agent names its MCP tools */
 export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  return mailboxTool(tool) === "run_workflow";
+  const name = mailboxTool(tool);
+  return name === "run_workflow" || name === "run_ultra_workflow";
 }
 
 /** The workflow a run_workflow call asked for, from the tool's result ({"workflow": ...}); null until it has answered */
@@ -442,6 +444,7 @@ export function WorkflowCard({
   const firstStart = Math.min(...workflow.agents.map((a) => a.started_at ?? Infinity));
   const since = Number.isFinite(firstStart) ? firstStart : null;
   const done = workflow.agents.filter((a) => agentDone(a)).length;
+  const ultra = workflow.ultra ?? null;
 
   return (
     <div className="overflow-hidden rounded-[10px] border bg-card text-xs">
@@ -481,8 +484,12 @@ export function WorkflowCard({
 
       {pending && full && (
         <div className="flex flex-col gap-2 border-t px-2.5 py-2">
-          <p className="m-0 text-muted-foreground">{t("subagent.wfAsk")}</p>
-          <span className="font-mono text-muted-foreground tabular">{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
+          <p className="m-0 text-muted-foreground">{t(ultra ? "subagent.wfUltraAsk" : "subagent.wfAsk")}</p>
+          {ultra && <UltraGoal goal={ultra.goal} />}
+          <span className="flex flex-wrap gap-x-3 font-mono text-muted-foreground tabular">
+            <span>{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
+            {ultra && <OrchestratorProfile ultra={ultra} />}
+          </span>
           <GovernanceLimits workflow={workflow} />
           <CommandList workflow={workflow} />
           <AccessPicker value={access ?? workflow.governance.access} onChange={setAccess} />
@@ -511,12 +518,12 @@ export function WorkflowCard({
           </div>
         </div>
       )}
-      {pending && full && (
+      {pending && full && !ultra && (
         <Fold label={t("subagent.wfScript")} defaultOpen>
           {() => <Code text={script || "—"} />}
         </Fold>
       )}
-      {pending && full && workflow.inputs != null && (
+      {pending && full && !ultra && workflow.inputs != null && (
         <Fold label={t("subagent.wfInputs")}>{() => <Code text={JSON.stringify(workflow.inputs, null, 2)} />}</Fold>
       )}
 
@@ -557,6 +564,12 @@ export function WorkflowCard({
         </div>
       )}
 
+      {!pending && full && ultra && <Fold label={t("subagent.wfGoal")}>{() => <UltraGoal goal={ultra.goal} />}</Fold>}
+      {!pending && full && ultra && ultra.tasks.length > 0 && (
+        <Fold label={t("subagent.wfPlan")} defaultOpen>
+          {() => <UltraPlan ultra={ultra} onOpen={onOpenAgent} />}
+        </Fold>
+      )}
       {!pending &&
         full &&
         phaseGroups(workflow).map((group, i) => (
