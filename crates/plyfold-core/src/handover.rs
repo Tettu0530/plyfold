@@ -93,6 +93,7 @@ impl Engine {
             worktree_path: src.worktree_path.clone(),
             branch: src.branch.clone(),
             base_ref: src.base_ref.clone(),
+            base_branch: src.base_branch.clone(),
             ..Default::default()
         })?;
         if let Some(group) = &src.run_group {

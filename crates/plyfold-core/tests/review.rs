@@ -90,7 +90,8 @@ async fn each_turn_with_a_new_diff_is_reviewed_once() {
     std::fs::write(repo.join(".git/info/exclude"), ".plyfold-mock/\n").unwrap();
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     // No reviewer: a turn is only a turn
     eng.prompt(&s.id, "hello").await.unwrap();

@@ -130,6 +130,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ("model", "ALTER TABLE sessions ADD COLUMN model TEXT"),
         ("effort", "ALTER TABLE sessions ADD COLUMN effort TEXT"),
         ("delegate_of", "ALTER TABLE sessions ADD COLUMN delegate_of TEXT"),
+        ("base_branch", "ALTER TABLE sessions ADD COLUMN base_branch TEXT"),
     ] {
         if !session_cols.contains(col) {
             conn.execute_batch(ddl)?;

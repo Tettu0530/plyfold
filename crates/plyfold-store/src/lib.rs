@@ -158,6 +158,11 @@ pub struct SessionRecord {
     /// The session whose agent started this one through Plyfold's delegate tool
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegate_of: Option<String>,
+    /// The branch its worktree started from ("origin/main" or "main"), which its work is merged into. `base_ref` is
+    /// the commit (the diff base). None for sessions from before it was kept: those merge into whatever the original
+    /// repository has checked out
+    #[serde(default)]
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -175,6 +180,7 @@ pub struct NewSession {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub delegate_of: Option<String>,
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,13 +302,13 @@ fn new_id() -> String {
 /// The columns `row_to_session` reads, in its order
 macro_rules! session_columns {
     () => {
-        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of"
+        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of, base_branch"
     };
 }
 const INSERT_SESSION_SQL: &str = concat!(
     "INSERT INTO sessions (",
     session_columns!(),
-    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
 );
 const SELECT_SESSION_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions WHERE id = ?1");
 const LIST_SESSIONS_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions ORDER BY updated_at DESC, id DESC");
@@ -333,6 +339,7 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         model: r.get(21)?,
         effort: r.get(22)?,
         delegate_of: r.get(23)?,
+        base_branch: r.get(24)?,
     })
 }
 
@@ -431,6 +438,7 @@ impl Store {
             model: s.model,
             effort: s.effort,
             delegate_of: s.delegate_of,
+            base_branch: s.base_branch,
         };
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(INSERT_SESSION_SQL)?;
@@ -458,7 +466,8 @@ impl Store {
             rec.sort_rank,
             rec.model,
             rec.effort,
-            rec.delegate_of
+            rec.delegate_of,
+            rec.base_branch
         ])?;
         Ok(rec)
     }
@@ -604,6 +613,18 @@ impl Store {
             "UPDATE sessions SET repo_path = ?1, worktree_path = ?2, branch = ?3, base_ref = ?4, updated_at = ?5 WHERE id = ?6",
             params![repo_path, worktree_path, branch, base_ref, now_ms(), id],
         )
+    }
+
+    /// Records the branch a session's worktree started from (see [`SessionRecord::base_branch`])
+    pub fn set_base_branch(&self, id: &str, base_branch: Option<&str>) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET base_branch = ?1, updated_at = ?2 WHERE id = ?3", params![base_branch, now_ms(), id])
+    }
+
+    /// The session's branch was renamed: every session on that worktree and branch (its side chats) follows
+    pub fn rename_branch(&self, worktree_path: &str, from: &str, to: &str) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .execute("UPDATE sessions SET branch = ?1, updated_at = ?2 WHERE worktree_path = ?3 AND branch = ?4", params![to, now_ms(), worktree_path, from])?)
     }
 
     pub fn set_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
@@ -903,6 +924,22 @@ mod tests {
         store.insert_workflow(&p).unwrap();
         assert!(store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Running).unwrap());
         assert!(!store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Denied).unwrap());
+    }
+
+    #[test]
+    fn keeps_the_start_branch_and_follows_a_renamed_branch() {
+        let store = Store::open_in_memory().unwrap();
+        let (a, side, other) = (new(&store, "a"), new(&store, "side"), new(&store, "other"));
+        // A session from before the start branch was kept reads as None
+        assert_eq!(a.base_branch, None);
+        for (id, wt) in [(&a.id, "/wt/a"), (&side.id, "/wt/a"), (&other.id, "/wt/b")] {
+            store.set_workspace(id, Some("/repo"), Some(wt), Some("plyfold/a"), Some("abc")).unwrap();
+        }
+        store.set_base_branch(&a.id, Some("origin/main")).unwrap();
+        assert_eq!(store.get_session(&a.id).unwrap().base_branch.as_deref(), Some("origin/main"));
+        assert_eq!(store.rename_branch("/wt/a", "plyfold/a", "plyfold/login").unwrap(), 2);
+        assert_eq!(store.get_session(&side.id).unwrap().branch.as_deref(), Some("plyfold/login"));
+        assert_eq!(store.get_session(&other.id).unwrap().branch.as_deref(), Some("plyfold/a"));
     }
 
     #[test]

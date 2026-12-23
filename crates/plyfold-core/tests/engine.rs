@@ -99,7 +99,9 @@ async fn sessions_write_back_and_forth_without_a_grant() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
-    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let source = start("Author").await.unwrap();
     let target = start("Reviewer").await.unwrap();
     let mut events = eng.subscribe();
@@ -167,7 +169,9 @@ async fn an_agent_can_message_any_session_it_finds_at_once() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
-    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let source = start("Author").await.unwrap();
     let target = start("Reviewer").await.unwrap();
     let mut events = eng.subscribe();
@@ -229,7 +233,9 @@ async fn a_message_for_a_busy_session_waits_and_can_be_sent_now_or_dropped() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
-    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let source = start("Author").await.unwrap();
     let target = start("Reviewer").await.unwrap();
     let mut events = eng.subscribe();
@@ -311,7 +317,9 @@ async fn a_message_goes_into_a_turn_that_takes_input_like_a_follow_up() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
-    let start = |title: &str| eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false });
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let source = start("Author").await.unwrap();
     let target = start("Reviewer").await.unwrap();
     let mut events = eng.subscribe();
@@ -368,7 +376,8 @@ async fn combined_candidate_is_saved_in_its_own_worktree() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let start = || eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo: repo.clone(), worktree: true });
+    let start =
+        || eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo: repo.clone(), worktree: true, ..Default::default() });
     let base = start().await.unwrap();
     let source = start().await.unwrap();
     for record in [&base, &source] {
@@ -410,7 +419,8 @@ async fn comparison_review_is_separate_and_keeps_a_snapshot_of_its_candidate() {
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let candidate = eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo, worktree: true }).await.unwrap();
+    let candidate =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Compare".into(), repo, worktree: true, ..Default::default() }).await.unwrap();
     eng.set_run_group(&candidate.id, Some("comparison")).unwrap();
     assert!(eng.comparison_review(&candidate.id, "mock-keyed").await.unwrap().is_none());
     let worktree = Path::new(candidate.worktree_path.as_deref().unwrap());
@@ -468,7 +478,8 @@ async fn steering_adds_a_follow_up_to_the_existing_turn() {
     let base = tmp("steering");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Steering".into(), repo: base, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Steering".into(), repo: base, worktree: false, ..Default::default() }).await.unwrap();
     assert!(eng.session_info(&s.id).unwrap().supports_steering);
     assert!(!eng.steer(&s.id, "no turn yet", &[]).await.unwrap());
     eng.prompt(&s.id, "wait for follow-up").await.unwrap();
@@ -505,7 +516,7 @@ async fn form_questions_can_be_answered_skipped_stopped_and_withdrawn() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_forms();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Form".into(), repo: base, worktree: false }).await.unwrap();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Form".into(), repo: base, worktree: false, ..Default::default() }).await.unwrap();
     for (prompt, response) in [
         ("form question", json!({"action":"accept","content":{"target":"staging","checks":["tests","lint"],"note":"please continue"}})),
         ("form question", json!({"action":"decline"})),
@@ -563,7 +574,10 @@ async fn antigravity_fixed_choices_use_forms_and_return_original_option_ids() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_forms();
     let mut rx = eng.subscribe();
-    let session = eng.start_session(StartSession { profile: "agy-cli".into(), title: "Antigravity".into(), repo: base, worktree: false }).await.unwrap();
+    let session = eng
+        .start_session(StartSession { profile: "agy-cli".into(), title: "Antigravity".into(), repo: base, worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     for answer in [json!({"action":"accept","content":{"choice":"2"}}), json!({"action":"decline"})] {
         eng.prompt(&session.id, "antigravity question").await.unwrap();
@@ -605,7 +619,8 @@ async fn background_monitor_updates_continue_after_the_turn_ends() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_background_tasks();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Monitor".into(), repo: base, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Monitor".into(), repo: base, worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "background monitor").await.unwrap();
     wait_for(&mut rx, |e| {
         matches!(e, EngineEvent::Update { session_id, update } if *session_id == s.id &&
@@ -632,7 +647,7 @@ async fn branch_switch_waits_for_other_sessions_using_the_same_repository() {
     git_repo(&repo);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false };
+    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() };
     let a = eng.start_session(request("one")).await.unwrap();
     let b = eng.start_session(request("two")).await.unwrap();
     let create = || eng.git_checkout(&b.id, Checkout::NewBranch { name: "topic".into() });
@@ -660,7 +675,7 @@ async fn verdict_session_is_asked_with_every_run() {
     git_repo(&repo);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true };
+    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true, ..Default::default() };
     let a = eng.start_session(request("one")).await.unwrap();
     // One run is not a comparison
     eng.set_run_group(&a.id, Some("g")).unwrap();
@@ -692,7 +707,7 @@ async fn comparison_summary_captures_candidate_evidence_in_an_isolated_session()
     git_repo(&repo);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true };
+    let request = |title: &str| StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: true, ..Default::default() };
     let a = eng.start_session(request("one")).await.unwrap();
     let b = eng.start_session(request("two")).await.unwrap();
     eng.set_run_group(&a.id, Some("g")).unwrap();
@@ -756,7 +771,8 @@ async fn worktree_session_with_permission_and_diff() {
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
 
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     assert_eq!(s.status, Status::Idle);
     // The UI is told the repository and worktree (SessionCreated went out before they were set)
     let told = wait_for(&mut rx, |e| matches!(e, EngineEvent::WorkspaceChanged { session } if session.id == s.id)).await;
@@ -801,12 +817,47 @@ async fn worktree_session_with_permission_and_diff() {
 }
 
 #[tokio::test]
+async fn a_worktree_branch_is_named_after_the_prompt_starts_from_a_branch_and_can_be_renamed() {
+    let base = tmp("start-branch");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&base.join("state"), 60_000);
+    let request = StartSession {
+        profile: "mock".into(),
+        title: "t".into(),
+        repo: repo.clone(),
+        worktree: true,
+        branch_hint: Some("Fix the login form".into()),
+        ..Default::default()
+    };
+    let s = eng.start_session(request).await.unwrap();
+    let branch = s.branch.clone().unwrap();
+    assert!(branch.starts_with("plyfold/fix-the-login-form-"), "{branch}");
+    // No remote: it starts from the branch checked out in the repository, and merges back into it
+    assert_eq!(s.base_branch.as_deref(), Some("main"));
+    assert_eq!(eng.worktree_status(&s.id).unwrap().target.as_deref(), Some("main"));
+    assert_eq!(eng.git_info(&s.id).unwrap().branch.as_deref(), Some(branch.as_str()));
+
+    assert_eq!(eng.rename_branch(&s.id, "plyfold/login").unwrap(), "plyfold/login");
+    assert_eq!(eng.store().get_session(&s.id).unwrap().branch.as_deref(), Some("plyfold/login"));
+    assert!(eng.rename_branch(&s.id, "not a name").is_err());
+
+    // A start branch that does not exist is refused
+    let missing =
+        StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, base: Some("nope".into()), ..Default::default() };
+    assert!(eng.start_session(missing).await.is_err());
+    eng.delete_session(&s.id, true).await.unwrap();
+}
+
+#[tokio::test]
 async fn switching_to_a_mode_that_does_not_ask_allows_what_is_waiting() {
     use plyfold_core::Category;
     let base = tmp("bypass");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     // A fetch is not a file edit: accept-edits leaves it waiting, bypass allows it
     eng.prompt(&s.id, "permission fetch").await.unwrap();
@@ -845,7 +896,8 @@ async fn a_new_worktree_is_prepared_and_the_repository_rules_answer_for_it() {
     assert_eq!(eng.known_repos().unwrap(), [repo.display().to_string()]);
     let mut rx = eng.subscribe();
 
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let wt = PathBuf::from(s.worktree_path.clone().unwrap());
     assert_eq!(std::fs::read_to_string(wt.join(".env")).unwrap(), "SECRET=1");
     assert_eq!(std::fs::read_to_string(wt.join("setup-ran.txt")).unwrap().trim(), "ready");
@@ -869,7 +921,8 @@ async fn repository_read_permission_does_not_cover_command_metadata() {
     let eng = engine(&base.join("state"), 60_000);
     eng.set_repo_settings(&repo.display().to_string(), RepoSettings { allow: vec!["read".into()], ..Default::default() }).unwrap();
     let mut rx = eng.subscribe();
-    let session = eng.start_session(StartSession { profile: "mock".into(), title: "permissions".into(), repo, worktree: true }).await.unwrap();
+    let session =
+        eng.start_session(StartSession { profile: "mock".into(), title: "permissions".into(), repo, worktree: true, ..Default::default() }).await.unwrap();
 
     eng.prompt(&session.id, "permission read").await.unwrap();
     let event = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. } | EngineEvent::PermissionRequested { .. })).await;
@@ -890,7 +943,8 @@ async fn a_trashed_session_keeps_its_work_until_the_trash_is_emptied() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&base.join("state"), 60_000);
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let wt = PathBuf::from(s.worktree_path.clone().unwrap());
 
     let trashed = eng.trash_session(&s.id).await.unwrap();
@@ -926,7 +980,10 @@ async fn each_session_gets_a_port_of_its_own_and_keeps_it() {
     };
     let mut ports = Vec::new();
     for title in ["a", "b"] {
-        let s = eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: base.clone(), worktree: false }).await.unwrap();
+        let s = eng
+            .start_session(StartSession { profile: "mock".into(), title: title.into(), repo: base.clone(), worktree: false, ..Default::default() })
+            .await
+            .unwrap();
         eng.prompt(&s.id, "env PORT").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
         let rec = eng.store().get_session(&s.id).unwrap();
@@ -956,7 +1013,8 @@ async fn cancel_resolves_pending_permission_and_stops_turn() {
     let base = tmp("cancel");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "hang").await.unwrap();
     assert!(matches!(eng.prompt(&s.id, "again").await, Err(plyfold_core::CoreError::Busy(_))));
@@ -992,7 +1050,8 @@ async fn stall_detection_and_recovery() {
     let base = tmp("stall");
     let eng = engine(&base.join("state"), 500);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "silent").await.unwrap(); // stays silent for 3 s
     wait_for(&mut rx, |e| is_status(e, Status::Stalled)).await;
     wait_for(&mut rx, |e| is_status(e, Status::Working)).await; // recovers once something arrives
@@ -1005,7 +1064,8 @@ async fn stall_deadline_changes_during_a_turn_and_waits_for_permission() {
     let base = tmp("stall-deadline");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "hang").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["content"]["text"] == "working forever...")).await;
@@ -1051,7 +1111,10 @@ async fn reopen_after_close_and_restart_uses_session_load() {
     let id = {
         let eng = engine(&state, 60_000);
         let mut rx = eng.subscribe();
-        let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+        let s = eng
+            .start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() })
+            .await
+            .unwrap();
         eng.prompt(&s.id, "remember me").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
         s.id
@@ -1084,7 +1147,10 @@ async fn keyed_profile_secret_is_redacted_in_log_and_launch_failure_is_reported(
     let base = tmp("keyed");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock-keyed".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "mock-keyed".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&s.id, "echo sk-mock-secret-123456").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     let all: String = eng.store().events(&s.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
@@ -1093,7 +1159,8 @@ async fn keyed_profile_secret_is_redacted_in_log_and_launch_failure_is_reported(
     eng.close_session(&s.id).await.unwrap();
 
     // Worktree requested but not a git repository → recorded as Error
-    let err = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.join("nope"), worktree: true }).await;
+    let err =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.join("nope"), worktree: true, ..Default::default() }).await;
     assert!(err.is_err());
     let failed = eng.store().list_sessions().unwrap().into_iter().find(|r| r.status == Status::Error).unwrap();
     assert!(eng.store().events(&failed.id, None, 100).unwrap().iter().any(|e| e.payload.contains("作業場所を用意できません")));
@@ -1104,7 +1171,8 @@ async fn turn_end_is_delivered_after_all_updates_of_the_turn() {
     let base = tmp("order");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     for i in 0..30 {
         let text = format!("turn-{i}");
         eng.prompt(&s.id, &text).await.unwrap();
@@ -1130,7 +1198,8 @@ async fn session_info_config_switching_and_usage() {
     let base = tmp("info");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     let info = eng.session_info(&s.id).unwrap();
     assert_eq!(info.option(Category::Model).unwrap().current.as_deref(), Some("mock-large"));
@@ -1174,7 +1243,10 @@ async fn reopen_restores_persisted_model_and_effort_across_restart_and_stopped_e
     let id = {
         let eng = engine(&state, 60_000);
         let mut rx = eng.subscribe();
-        let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+        let s = eng
+            .start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() })
+            .await
+            .unwrap();
         // Send a turn so the mock agent saves a transcript on disk for session/load
         eng.prompt(&s.id, "hello").await.unwrap();
         wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
@@ -1263,7 +1335,8 @@ async fn reopen_falls_back_to_new_session_when_agent_lost_the_transcript() {
     let state = base.join("state");
     let eng = engine(&state, 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     let old_sid = eng.store().get_session(&s.id).unwrap().acp_session_id.unwrap();
@@ -1354,7 +1427,8 @@ url = "https://mcp.example.invalid/sse"
     })
     .unwrap();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let events = eng.store().events(&s.id, None, 1000).unwrap();
     let opened = sent(&eng, &s.id, "session/new");
     assert!(opened.contains("files") && opened.contains("--flag"), "{opened}");
@@ -1442,7 +1516,7 @@ env_keys = ["DB_PASS"]
     })
     .unwrap();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo, worktree: false }).await.unwrap();
+    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     let assert_mcp_redacted = |frame: &str| {
         let parsed: serde_json::Value = serde_json::from_str(frame).unwrap();
@@ -1504,7 +1578,8 @@ async fn subagent_lifecycle_routes_child_updates_without_polluting_parent_info()
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_subagents();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent parent".into(), repo, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Subagent parent".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     let before_info = eng.session_info(&s.id).unwrap();
     eng.prompt(&s.id, "subagent").await.unwrap();
@@ -1577,7 +1652,8 @@ async fn subagent_permission_tags_subagent_id_and_resolves() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_subagents();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent perm".into(), repo, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Subagent perm".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "subagent permission").await.unwrap();
 
@@ -1614,7 +1690,8 @@ async fn subagent_cancel_stops_only_child_and_rejects_unknown() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_subagents();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent cancel".into(), repo, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Subagent cancel".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "subagent hang").await.unwrap();
 
@@ -1657,7 +1734,8 @@ async fn subagent_air_waiting_generation_and_handback() {
     let eng = engine(&base.join("state"), 60_000);
     eng.enable_subagents();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "Subagent AIR".into(), repo, worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "Subagent AIR".into(), repo, worktree: false, ..Default::default() }).await.unwrap();
 
     eng.prompt(&s.id, "subagent air").await.unwrap();
 
@@ -1714,7 +1792,10 @@ async fn delegate_starts_another_profile_in_its_own_worktree_and_returns_its_ans
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     let done = eng.delegate(&parent.id, delegate_request("mock-keyed", "summarize the parser", None)).await.unwrap();
     assert_eq!(done.status, DelegateStatus::Done);
@@ -1748,7 +1829,10 @@ async fn a_delegated_session_is_answered_by_its_access_and_keeps_its_mode() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     // By default it may run commands: Plyfold allows the request, and nothing waits for the person
     let run = eng.delegate(&parent.id, delegate_request("mock", "permission run-test", Some(30))).await.unwrap();
@@ -1780,7 +1864,10 @@ async fn delegate_hands_a_late_answer_back_as_a_message() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     // "silent" keeps the mock quiet for a few seconds, longer than the zero-second wait
@@ -1818,7 +1905,10 @@ async fn a_workflow_waits_for_approval_runs_sessions_and_hands_its_result_back()
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -1907,8 +1997,14 @@ async fn long_answers_reach_the_script_whole_and_the_asker_in_pages() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
-    let other = eng.start_session(StartSession { profile: "mock".into(), title: "other".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let other = eng
+        .start_session(StartSession { profile: "mock".into(), title: "other".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     // The mock answers "echo: " and the prompt: 50,006 bytes, more than fits in the asker's context at once
@@ -1972,7 +2068,10 @@ async fn a_denied_or_stopped_workflow_reports_so() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     let denied = eng.request_workflow(&parent.id, workflow_request("await plyfold.agent({ prompt: \"x\" }); return 1;")).await.unwrap();
     // One waiting request per session
@@ -2026,7 +2125,8 @@ async fn a_turn_the_agent_starts_on_its_own_shows_as_work_and_ends() {
     let base = tmp("autonomous");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "start a background job autonomous").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
@@ -2047,7 +2147,8 @@ async fn a_prompt_goes_in_while_a_turn_the_agent_started_itself_hangs() {
     let base = tmp("autonomous-hang");
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "start a background job autonomous-hang").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
@@ -2070,7 +2171,10 @@ async fn sessions_a_finished_workflow_did_not_wait_for_are_stopped() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     // Two places: the first two start, the third waits for one and must give up when the program ends
     let mut req = workflow_request(
         r#"for (let i = 0; i < 3; i++) plyfold.agent({ prompt: "silent then answer" }).catch(() => {}); await new Promise((r) => r()); return "early";"#,
@@ -2113,10 +2217,16 @@ async fn an_idle_session_is_suspended_and_wakes_on_the_next_prompt() {
     git_repo(&base);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let idle = eng.start_session(StartSession { profile: "mock".into(), title: "idle".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let idle = eng
+        .start_session(StartSession { profile: "mock".into(), title: "idle".into(), repo: base.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&idle.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &idle.id)).await;
-    let busy = eng.start_session(StartSession { profile: "mock".into(), title: "busy".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let busy = eng
+        .start_session(StartSession { profile: "mock".into(), title: "busy".into(), repo: base.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&busy.id, "hang").await.unwrap();
 
     // Off by default
@@ -2147,7 +2257,10 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     std::fs::create_dir_all(&other).unwrap();
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "cd".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "cd".into(), repo: base.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&s.id, "hello").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
     let acp = eng.store().get_session(&s.id).unwrap().acp_session_id;
@@ -2163,7 +2276,8 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, error: None, .. } if session_id == &s.id)).await;
 
     // A session in a worktree keeps its folder
-    let wt = eng.start_session(StartSession { profile: "mock".into(), title: "wt".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let wt =
+        eng.start_session(StartSession { profile: "mock".into(), title: "wt".into(), repo: base.clone(), worktree: true, ..Default::default() }).await.unwrap();
     assert!(matches!(eng.change_folder(&wt.id, &other.to_string_lossy()).await, Err(plyfold_core::CoreError::FolderFixed)));
 }
 
@@ -2173,7 +2287,10 @@ async fn a_turn_notes_what_it_changed_and_its_diff_can_be_read() {
     git_repo(&base);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "turn".into(), repo: base.clone(), worktree: true }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "turn".into(), repo: base.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     let dir = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
     eng.prompt(&s.id, "hang").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
@@ -2215,7 +2332,8 @@ async fn a_plugin_command_expands_with_the_session_values() {
     )
     .unwrap();
     std::fs::write(dir.join("prompts/n.md"), "Notes for {{args}} on {{branch}} in {{cwd}} with {{profile}}").unwrap();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
 
     let commands = eng.plugin_commands(&s.id).unwrap();
     assert_eq!(commands.iter().map(|(c, p)| (c.name.as_str(), p.as_str())).collect::<Vec<_>>(), vec![("notes", "Notes")]);
@@ -2232,7 +2350,10 @@ async fn a_workflow_answers_its_sessions_requests_by_access_and_keeps_an_audit()
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2290,7 +2411,10 @@ async fn a_workflow_asks_the_person_and_goes_on_with_the_answer() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2356,7 +2480,10 @@ async fn stopping_a_workflow_ends_a_question_nobody_answered() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
     let script = r#"await plyfold.ask("Go on?"); return await plyfold.agent({ prompt: "hi" });"#;
     let req = serde_json::from_value(serde_json::json!({ "script": script, "title": "stopped", "profile": "mock" })).unwrap();
@@ -2392,7 +2519,10 @@ async fn a_workflow_session_can_share_a_folder_work_without_one_or_start_from_an
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2460,7 +2590,10 @@ async fn a_workflow_refuses_a_default_profile_outside_its_profiles() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let req =
         serde_json::from_value(serde_json::json!({ "script": "return await plyfold.agent({ prompt: 'x' });", "profile": "mock", "profiles": ["mock-keyed"] }))
             .unwrap();
@@ -2500,7 +2633,8 @@ async fn plugin_hooks_prompt_after_a_turn_and_can_stop_a_merge() {
     .unwrap();
     std::fs::write(dir.join("merge.js"), r#"function handle(event) { return { block: `checks have not passed on ${event.session.branch}` }; }"#).unwrap();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
     let branch = s.branch.clone().unwrap();
 
     eng.prompt(&s.id, "hello").await.unwrap();
@@ -2537,7 +2671,10 @@ async fn a_workflow_and_its_sessions_share_values() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2600,7 +2737,10 @@ async fn a_workflow_runs_only_the_commands_it_declared() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
 
     let script = r#"
@@ -2651,7 +2791,10 @@ async fn a_workflow_refuses_bad_command_lists() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let script = "await plyfold.agent({ prompt: 'hi' });";
     for commands in [serde_json::json!(["a\nb"]), serde_json::json!([""]), serde_json::json!((0..11).map(|i| format!("echo {i}")).collect::<Vec<_>>())] {
         let req = serde_json::from_value(serde_json::json!({ "script": script, "profile": "mock", "commands": commands })).unwrap();
@@ -2666,7 +2809,8 @@ async fn a_context_plugin_reads_the_breakdown_in_a_turn_kept_out_of_the_transcri
     git_repo(&base);
     let state = base.join("state");
     let eng = engine(&state, 60_000);
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false }).await.unwrap();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     // No plugin reads this agent yet
     assert!(!eng.has_context_breakdown(&s.id).await.unwrap());
     assert!(eng.context_breakdown(&s.id).await.unwrap().is_none());

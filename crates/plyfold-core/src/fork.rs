@@ -65,6 +65,7 @@ impl Engine {
                         Some(&wt.branch),
                         Some(&wt.base),
                     )?;
+                    inner.store.set_base_branch(&rec.id, src.base_branch.as_deref())?;
                     wt.path
                 }
                 Err(e) => {
@@ -76,6 +77,7 @@ impl Engine {
         } else {
             let cwd = src.worktree_path.clone().unwrap_or_else(|| repo.clone());
             inner.store.set_workspace(&rec.id, Some(&repo), src.worktree_path.as_deref(), src.branch.as_deref(), src.base_ref.as_deref())?;
+            inner.store.set_base_branch(&rec.id, src.base_branch.as_deref())?;
             PathBuf::from(cwd)
         };
         inner.emit(EngineEvent::SessionCreated { session: inner.store.get_session(&rec.id)? });
@@ -137,6 +139,7 @@ impl Engine {
             model: src.model.clone(),
             effort: src.effort.clone(),
             delegate_of: None,
+            base_branch: src.base_branch.clone(),
         })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         if let Err(e) = self.launch(&rec.id, &src.profile, Path::new(&cwd), Resume::Fork(acp)).await {

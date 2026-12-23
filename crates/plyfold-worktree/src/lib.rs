@@ -7,6 +7,7 @@ pub mod combine;
 pub mod history;
 pub mod ops;
 pub mod remote;
+pub mod start;
 pub mod turns;
 
 /// A command to run. On Windows the program is looked up the way a shell would (`gh` finds `gh.exe`, `code` finds
@@ -80,6 +81,11 @@ pub struct Worktree {
     pub branch: String,
     /// The commit at creation time (the diff base)
     pub base: String,
+    /// The branch the session started from ("origin/main" or "main"), which its work is merged into. None for
+    /// sessions from before it was kept, and worktrees started from a commit: those merge into whatever the original
+    /// repository has checked out
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -192,9 +198,16 @@ impl Worktrees {
         Self { root: root.into() }
     }
 
-    /// Without `base`, branches off the current HEAD
+    /// A worktree on the branch `plyfold/<session_id>`. Without `base` (a commit or ref), branches off the current HEAD.
+    /// New sessions use [`Worktrees::create_session`], which picks a start branch and a readable branch name
     pub fn create(&self, repo: &Path, session_id: &str, base: Option<&str>) -> Result<Worktree, WorktreeError> {
         let repo = repo_root(repo)?;
+        self.add(&repo, session_id, base, format!("plyfold/{session_id}"), None)
+    }
+
+    /// `git worktree add -b branch` in the repository root `repo`, from `base` (HEAD without one)
+    fn add(&self, repo: &Path, session_id: &str, base: Option<&str>, branch: String, base_branch: Option<String>) -> Result<Worktree, WorktreeError> {
+        let repo = repo.to_path_buf();
         let base_expr = format!("{}^{{commit}}", base.unwrap_or("HEAD"));
         let base = git(&repo, &["rev-parse", "--verify", &base_expr])
             .map_err(|e| if base.is_none() && head(&repo).is_none() { WorktreeError::NoCommits } else { e })?
@@ -203,9 +216,9 @@ impl Worktrees {
         let name = repo.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "repo".into());
         let path = self.root.join(format!("{name}-{}", short_hash(&repo.display().to_string()))).join(session_id);
         std::fs::create_dir_all(path.parent().unwrap())?;
-        let branch = format!("plyfold/{session_id}");
+        // From the commit, not the ref: a branch started from a remote-tracking ref would track it
         git(&repo, &["worktree", "add", "-q", "-b", &branch, &path.display().to_string(), &base])?;
-        Ok(Worktree { repo, path, branch, base })
+        Ok(Worktree { repo, path, branch, base, base_branch })
     }
 
     /// Removes the worktree. With `delete_branch`, also deletes the branch, but only once its commits are safe elsewhere
@@ -1146,7 +1159,7 @@ mod tests {
         // A path outside the worktree root is never deleted
         let outside = base.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
-        let stray = Worktree { repo: repo.clone(), path: outside.clone(), branch: "x".into(), base: "main".into() };
+        let stray = Worktree { repo: repo.clone(), path: outside.clone(), branch: "x".into(), base: "main".into(), base_branch: None };
         wts.remove(&stray, true).unwrap();
         assert!(outside.exists());
     }

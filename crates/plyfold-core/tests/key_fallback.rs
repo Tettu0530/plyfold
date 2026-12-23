@@ -78,7 +78,10 @@ keys = {{ MOCK_KEY = "keychain" }}
     })
     .unwrap();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "first".into(), title: "Work".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "first".into(), title: "Work".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     // A plain answer about limits does not switch
     eng.prompt(&s.id, "hello").await.unwrap();
@@ -137,7 +140,9 @@ currency = "USD"
     })
     .unwrap();
     let mut rx = eng.subscribe();
-    let start = |profile: &str| eng.start_session(StartSession { profile: profile.into(), title: "Work".into(), repo: repo.clone(), worktree: false });
+    let start = |profile: &str| {
+        eng.start_session(StartSession { profile: profile.into(), title: "Work".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
     let second = start("second").await.unwrap();
     eng.prompt(&second.id, "first turn on second").await.unwrap();
     turn_ended(&mut rx, &second.id).await;
@@ -211,7 +216,10 @@ agent = "mock"
     })
     .unwrap();
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "first".into(), title: "Work".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "first".into(), title: "Work".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     eng.prompt(&s.id, "limit me").await.unwrap();
     let at = next_resume(&mut rx, &s.id).await.expect("a resume is planned");

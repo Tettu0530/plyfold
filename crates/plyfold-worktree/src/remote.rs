@@ -230,6 +230,19 @@ fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, Workt
 
 /// As run_network, but a failed command is not an error: its exit status, stdout and stderr come back as they are
 fn run_network_raw(program: &str, dir: &Path, args: &[&str]) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
+    run_network_within(program, dir, args, NETWORK_TIMEOUT)
+}
+
+/// Fetch one remote, giving up after `limit`. For a quick look before a session starts, where offline is normal
+pub(crate) fn fetch_within(dir: &Path, remote: &str, limit: Duration) -> Result<(), WorktreeError> {
+    let (status, _, err) = run_network_within("git", dir, &["fetch", "--quiet", "--prune", "--", remote], limit)?;
+    if !status.success() {
+        return Err(WorktreeError::Git { args: format!("fetch {remote}"), stderr: redact(String::from_utf8_lossy(&err).trim()) });
+    }
+    Ok(())
+}
+
+fn run_network_within(program: &str, dir: &Path, args: &[&str], limit: Duration) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
     let mut cmd = if program == "git" { crate::git_command() } else { crate::command(program) };
     let mut child = cmd
         .args(args)
@@ -265,7 +278,7 @@ fn run_network_raw(program: &str, dir: &Path, args: &[&str]) -> Result<(std::pro
             if let Some(st) = child.try_wait()? {
                 break st;
             }
-            if started.elapsed() > NETWORK_TIMEOUT {
+            if started.elapsed() > limit {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(WorktreeError::Op(plyfold_i18n::tr!(
@@ -278,7 +291,7 @@ fn run_network_raw(program: &str, dir: &Path, args: &[&str]) -> Result<(std::pro
                     "{program} {}을 {}초 후에 중지했습니다",
                     "Команда {program} {} остановлена через {} сек.",
                     args.first().copied().unwrap_or(""),
-                    NETWORK_TIMEOUT.as_secs()
+                    limit.as_secs()
                 )));
             }
             std::thread::sleep(Duration::from_millis(wait_ms));

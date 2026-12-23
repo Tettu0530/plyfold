@@ -53,7 +53,7 @@ impl Engine {
             None => {
                 let dir = PathBuf::from(rec.repo_path.as_deref().ok_or_else(|| CoreError::NoWorkspace(id.into()))?);
                 let head = plyfold_worktree::head(&dir).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
-                Worktree { repo: dir.clone(), path: dir, branch: String::new(), base: head }
+                Worktree { repo: dir.clone(), path: dir, branch: String::new(), base: head, base_branch: None }
             }
         })
     }
@@ -129,8 +129,9 @@ impl Engine {
     fn git_dir(&self, id: &str) -> Result<(PathBuf, Option<String>), CoreError> {
         let (rec, dir) = self.git_workspace(id)?;
         let base = match worktree_of(&rec) {
-            // Only the target is wanted: one symbolic-ref, not a full status walk
-            Some(wt) => plyfold_worktree::ops::target(&wt),
+            // The branch the session started from ("origin/main"): ahead and behind say how far the work is from it.
+            // Sessions from before it was kept compare with what the original repository has checked out
+            Some(wt) => wt.base_branch.clone().or_else(|| plyfold_worktree::ops::checked_out(&wt)),
             None => plyfold_worktree::remote::remote_default(&dir),
         };
         Ok((dir, base))
@@ -406,6 +407,36 @@ impl Engine {
         Ok(plyfold_worktree::ops::status(&wt)?)
     }
 
+    /// Rename the session's branch while it exists only on this machine (not pushed, so no pull request either). The
+    /// records of every session on that worktree follow. Not mid-turn. Returns the new name
+    pub fn rename_branch(&self, id: &str, name: &str) -> Result<String, CoreError> {
+        let wt = self.idle_worktree(id)?;
+        let renamed = self.with_idle_git_workspace(id, &wt.path, || plyfold_worktree::start::rename_branch(&wt, name))?;
+        if renamed != wt.branch {
+            self.inner.store.rename_branch(&wt.path.display().to_string(), &wt.branch, &renamed)?;
+            for other in self.inner.store.list_sessions()? {
+                if other.worktree_path.as_deref() == Some(&*wt.path.display().to_string()) {
+                    self.inner.emit(EngineEvent::WorkspaceChanged { session: other });
+                }
+            }
+            let from = &wt.branch;
+            self.inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "ブランチ名を {from} から {renamed} に変更しました",
+                    "Renamed the branch {from} to {renamed}",
+                    "已将分支 {from} 重命名为 {renamed}",
+                    "Se cambió el nombre de la rama {from} a {renamed}",
+                    "A branch {from} foi renomeada para {renamed}",
+                    "Branche {from} renommée en {renamed}",
+                    "브랜치 이름을 {from}에서 {renamed}(으)로 바꿨습니다",
+                    "Ветка {from} переименована в {renamed}"
+                ),
+            );
+        }
+        Ok(renamed)
+    }
+
     /// Commit every change in the working tree (not allowed mid-turn)
     pub fn commit(&self, id: &str, message: &str) -> Result<String, CoreError> {
         self.commit_paths(id, message, None)
@@ -441,7 +472,8 @@ impl Engine {
         Ok(hash)
     }
 
-    /// Merge into the branch currently checked out in the original repository
+    /// Merge into the branch the session started from (or, for sessions from before that was kept, the branch checked out
+    /// in the original repository). Refused when the original repository has another branch checked out
     pub fn merge(&self, id: &str) -> Result<String, CoreError> {
         let wt = self.idle_worktree(id)?;
         let target = plyfold_worktree::ops::merge(&wt)?;
@@ -658,6 +690,7 @@ pub(crate) fn worktree_of(rec: &SessionRecord) -> Option<Worktree> {
         path: PathBuf::from(rec.worktree_path.as_ref()?),
         branch: rec.branch.clone()?,
         base: rec.base_ref.clone()?,
+        base_branch: rec.base_branch.clone(),
     })
 }
 

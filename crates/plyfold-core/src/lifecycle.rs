@@ -304,6 +304,7 @@ mod tests {
                 model: None,
                 effort: None,
                 delegate_of: None,
+                base_branch: None,
             })
             .unwrap()
     }

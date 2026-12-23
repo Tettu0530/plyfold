@@ -85,7 +85,10 @@ async fn adopt_opens_a_cli_conversation_in_a_new_worktree() {
 
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
-    let src = eng.start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: false }).await.unwrap();
+    let src = eng
+        .start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     eng.prompt(&src.id, "remember this").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { status: Status::Idle, .. })).await;
@@ -125,7 +128,8 @@ async fn a_conversation_in_a_folder_without_git_opens_in_place() {
     std::fs::create_dir_all(&dir).unwrap();
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
-    let src = eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: dir.clone(), worktree: false }).await.unwrap();
+    let src =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: dir.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&src.id, "keep this").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { status: Status::Idle, .. })).await;

@@ -132,7 +132,7 @@ async fn main() -> Result<()> {
             let repo = repo.canonicalize().with_context(|| format!("{} does not exist", repo.display()))?;
             let mut rx = engine.subscribe();
             let title = title.unwrap_or_else(|| prompt.clone().unwrap_or_else(|| "(untitled)".into()).chars().take(40).collect());
-            let s = match engine.start_session(StartSession { profile, title, repo, worktree: !no_worktree }).await {
+            let s = match engine.start_session(StartSession { profile, title, repo, worktree: !no_worktree, ..Default::default() }).await {
                 Ok(s) => s,
                 Err(e) => {
                     drain_notices(&mut rx);

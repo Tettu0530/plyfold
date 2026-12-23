@@ -80,6 +80,23 @@ pub(crate) async fn diff_branches(state: State<'_, AppState>, id: String) -> Cmd
     blocking(&state, move |e| e.diff_branches(&id)).await
 }
 
+/// Rename the session's branch while it has not been pushed
+#[tauri::command]
+pub(crate) async fn rename_branch(state: State<'_, AppState>, id: String, name: String) -> CmdResult<String> {
+    git_write(blocking(&state, move |e| e.rename_branch(&id, &name))).await
+}
+
+/// The branches a new session in this folder can start from, with the default one. With `fetch`, the remote is fetched
+/// first (briefly; offline it is skipped)
+#[tauri::command]
+pub(crate) async fn start_branches(path: String, fetch: bool) -> CmdResult<plyfold_worktree::start::StartBranches> {
+    let path = std::path::PathBuf::from(expand_home(&path));
+    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::start::start_branches(&path, fetch))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn worktree_status(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_worktree::WtStatus> {
     blocking(&state, move |e| e.worktree_status(&id)).await

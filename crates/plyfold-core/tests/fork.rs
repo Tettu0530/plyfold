@@ -86,7 +86,10 @@ async fn fork_keeps_the_conversation_and_leaves_uncommitted_files_behind() {
 
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
-    let src = eng.start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true }).await.unwrap();
+    let src = eng
+        .start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     let src_wt = PathBuf::from(src.worktree_path.clone().unwrap());
     eng.prompt(&src.id, "hello fork").await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
