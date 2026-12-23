@@ -92,6 +92,23 @@ Where a session works:
 | `"shared"` | The asking session's folder (its worktree, or the repository) | Read only, so sessions working at once do not edit the same files |
 | `"none"` | An empty folder of its own, outside the repository | Read only |
 
+### Long prompts
+
+A prompt (of `plyfold.agent`, `plyfold.reply` or `delegate`) of up to 60,000 bytes goes to the agent as it is. A
+longer one, such as a survey that passes earlier sessions' answers on, is written whole to a Markdown file, and the
+agent gets a short prompt instead: the file's absolute path and size, an instruction to read the whole file before it
+starts, and the first 2,000 characters of the prompt, marked as the start of the file, so the transcript still shows
+the title and first lines. Where the file goes depends on the session's folder:
+
+| Folder | File |
+| --- | --- |
+| Its own worktree (`"worktree"`, also with `from`, and `delegate`) | `.plyfold/prompts/<n>.md` in the worktree, kept out of git through the repository's `info/exclude`, so it never shows in diffs, combines or commits; it goes with the worktree |
+| An empty folder (`"none"`) | `.plyfold/prompts/<n>.md` in that folder; removed when the workflow's record is deleted |
+| The person's folder (`"shared"`, or `delegate` in a repository without a commit) | `prompts/<session>/<n>.md` under Plyfold's state directory, never in the person's files. The session may read that folder at every access level (and not edit it); it is removed when the session is deleted, or the workflow's record |
+
+A prompt over 4 MiB is refused with its size, the limit, and a suggestion to write the material to files in the
+repository or pass a summary. The check before the person is asked applies the same limits and writes no file.
+
 A workflow declares at most 10 commands of up to 500 bytes each. The person sees them in the approval card before
 allowing the workflow, whatever access they choose for its sessions, and each run is noted in the record with its
 status. A command that was not declared, or a session the workflow did not start, makes `plyfold.run` throw.
@@ -113,6 +130,7 @@ workflow and noted in its record with the session that made it, and the side pan
 | CPU between awaits | 5 seconds, then the script is stopped | runtime interrupt handler |
 | `phase` and `log` calls | 10,000 per run; later ones are dropped | runtime |
 | `inputs` | 100 KB as JSON | engine |
+| A prompt | 60,000 bytes sent as it is; up to 4 MiB delivered as a file (see Long prompts) | engine |
 | Result kept | 1 MB (the asking agent gets the first 20 KB with a note; `read_result` gives the rest in pages of 20 KB by default; the window shows up to 64 KB) | engine |
 | A session's answer | whole to the script (up to 1 MB); 20 KB in a `delegate` result, the rest through `read_result` once its turn has ended | engine |
 | Requests waiting to be allowed | 1 per session | engine |

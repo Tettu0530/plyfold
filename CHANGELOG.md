@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Long prompts are delivered as a file instead of refused. A `delegate`, `plyfold.agent` or `plyfold.reply` prompt over 60,000 bytes (about 20,000 Japanese characters), as surveys build from earlier answers, is written whole to a Markdown file the session reads, and the agent gets a short prompt that points to it and shows its first 2,000 characters. In a session's own worktree or empty folder the file is `.plyfold/prompts/<n>.md`, kept out of git through `.git/info/exclude` so it never shows in diffs, combines or commits; for a shared, read-only folder it goes under Plyfold's state directory, which the session may read at every access level, and is removed when the session is deleted. A prompt over 4 MiB is still refused, with its size and what to do instead. The workflow check before you are asked accepts long prompts the same way and writes nothing.
 - Superweave is now called a workflow everywhere you and the agent read it: the approval card, the side panel tab, notifications, settings, the `run_workflow` tool description and its messages, in every language. Nothing else changes: settings, stored workflows and the tool's name stay as they were.
 
 ## [0.27.1] - 2026-12-22

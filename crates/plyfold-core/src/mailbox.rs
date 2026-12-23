@@ -20,7 +20,8 @@ use crate::live::Policy;
 use crate::{CoreError, Engine, EngineEvent};
 
 const SERVER: &str = "plyfold-mailbox";
-const MAX_FRAME: usize = 256 * 1024;
+/// The longest request a session's MCP server relays: room for a delegate prompt at its cap, escaped as JSON
+const MAX_FRAME: usize = 2 * crate::prompt_file::MAX_PROMPT + 256 * 1024;
 const MAX_MESSAGE: usize = 12_000;
 /// How long a message waits for a busy recipient. A turn can run for hours, so the message waits for it to end; the
 /// recipient's pane shows the waiting message, where the person can send it now or drop it. The cap only frees a
@@ -405,6 +406,13 @@ async fn serve(engine: Engine, mut socket: tokio::net::TcpStream) -> io::Result<
     tokio::time::timeout(SOCKET_WAIT, tokio::io::BufReader::new(&mut socket).take(MAX_FRAME as u64).read_line(&mut frame))
         .await
         .map_err(io::Error::other)??;
+    if frame.len() >= MAX_FRAME && !frame.ends_with('\n') {
+        let error = format!(
+            "The request is longer than {} MiB. Write the material to files in the repository and point to them, or pass a summary instead.",
+            MAX_FRAME / (1024 * 1024)
+        );
+        return socket.write_all(format!("{}\n", json!({ "error": error })).as_bytes()).await;
+    }
     let request: Value = serde_json::from_str(&frame)?;
     if let Some(op) = request["op"].as_str() {
         let answer = serve_op(&engine, op, &request).await.unwrap_or_else(|error| json!({"error":error.to_string()}));
@@ -491,6 +499,7 @@ fn relay(port: u16, message: &impl Serialize, wait: Duration) -> io::Result<Valu
 const RUN_WORKFLOW_DESCRIPTION: &str = "Run a workflow: a JavaScript program that starts many Plyfold sessions in parallel and combines their answers, for work too large for one conversation. The script is the body of an async function. It has no file system, network, timers or require; its only API is:\n\
 - await plyfold.agent({ prompt, profile?, title?, model?, effort?, workspace?, from? }) starts a session and resolves when its turn ends to { session, title, profile, status: \"done\" | \"failed\" | \"stopped\", text, branch, changes, error }. It throws only for invalid calls. Where it works: by default (workspace \"worktree\") in its own git worktree of this repository, from the current commit (it does not see uncommitted changes or this conversation, so write prompts that stand alone); with from: <session> its worktree starts from that session's work, committed or not, once that session's turn has ended. workspace \"shared\" works in this session's folder, read only (for surveys and reviews; several can read at once); workspace \"none\" gets an empty folder, read only (for work that needs no files).\n\
 - await plyfold.reply(session, prompt) sends a follow-up to a session the workflow started.\n\
+- A prompt (of plyfold.agent or plyfold.reply) longer than 60,000 bytes is delivered as a file: Plyfold writes it whole to a Markdown file the session can read and sends it a short prompt that points to the file and shows its start; at most 4 MiB per prompt.\n\
 - await plyfold.ask(question) or plyfold.ask({ question, options?: [label or { label, description }], multiple?, other? }) shows the person a question and resolves to their answer: the chosen label, a list of labels with multiple, or their own words (always accepted when there are no options; with other, besides the options). It waits until they answer, so ask only for decisions a person must make, one at a time.\n\
 - await plyfold.state.get(key?) and await plyfold.state.set(key, value) read and set values shared with the workflow's sessions, which have workflow_state_get and workflow_state_set tools for the same keys (null removes a key; at most 100 keys and 256 KB).\n\
 - await plyfold.run(command, { session? }) runs one of the commands declared in commands (exactly as written) in the worktree of a session the workflow started whose turn has ended (or, without session, in this session's folder) and resolves to { command, status: \"passed\" | \"failed\" | \"timeout\", exit_code, output (its end), truncated, duration_ms }. Use it for tests and builds the script should judge itself.\n\
@@ -550,7 +559,7 @@ pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
                     "inputSchema":{"type":"object","properties":{}}
                 },{
                     "name":"delegate",
-                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. It never asks the person for permission: Plyfold answers by access and declines the rest. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation.",
+                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. It never asks the person for permission: Plyfold answers by access and declines the rest. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation. A prompt longer than 60,000 bytes is delivered as a file: Plyfold writes it whole to a Markdown file the session can read and sends it a short prompt that points to the file (at most 4 MiB).",
                     "inputSchema":{
                         "type":"object",
                         "properties":{

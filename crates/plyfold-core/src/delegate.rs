@@ -26,7 +26,6 @@ pub const MIN_PAGE: usize = 1_000;
 pub const MAX_PAGE: usize = 30_000;
 /// The longest answer kept whole (for a workflow's script and read_result)
 const MAX_FULL_ANSWER: usize = 1024 * 1024;
-const MAX_PROMPT: usize = 60_000;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DelegateRequest {
@@ -125,9 +124,8 @@ impl Engine {
             return Err(refused("A delegated session cannot delegate further."));
         }
         let repo = asking.repo_path.clone().ok_or_else(|| refused("Delegating needs a repository."))?;
-        if req.prompt.trim().is_empty() || req.prompt.len() > MAX_PROMPT {
-            return Err(refused("The prompt is empty or too long."));
-        }
+        // A long prompt is handed over as a file (see prompt_file); only one over the cap is refused
+        crate::prompt_file::check_prompt(&req.prompt).map_err(|e| refused(&e))?;
         if !self.inner.profile_exists(&req.profile) {
             return Err(refused(&format!("There is no profile named {}. Call list_profiles for the names.", req.profile)));
         }
@@ -172,9 +170,10 @@ impl Engine {
             }
         }
 
+        let prompt = self.prompt_to_send(&child.id, &req.prompt).await?;
         // Listen before sending, so a quick turn cannot end unseen
         let mut events = self.subscribe();
-        self.prompt(&child.id, &req.prompt).await?;
+        self.prompt(&child.id, &prompt).await?;
         // Starting the agent counts against the wait: the caller's tool timeout runs from its call
         let wait = req.wait_seconds.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT).saturating_sub(started.elapsed());
         match tokio::time::timeout(wait, turn_end(self, &mut events, &child.id)).await {

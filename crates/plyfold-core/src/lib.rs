@@ -44,6 +44,7 @@ mod options;
 mod permissions;
 mod plugin_api;
 pub mod plugins;
+pub mod prompt_file;
 mod pump;
 pub mod quota;
 pub mod repos;

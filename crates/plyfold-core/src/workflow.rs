@@ -30,7 +30,6 @@ pub const MAX_CONCURRENCY: u32 = 8;
 const MAX_LOG: usize = 200;
 /// What the result may take up in the asking agent's context; read_result gives the rest
 const MAX_RESULT: usize = crate::delegate::MAX_ANSWER;
-const MAX_PROMPT: usize = 60_000;
 /// How long run_workflow waits for the person to allow the workflow, by what the asking agent tolerates
 pub const APPROVAL_WAIT_LONG: Duration = Duration::from_secs(600);
 pub const APPROVAL_WAIT_SHORT: Duration = Duration::from_secs(50);
@@ -755,7 +754,7 @@ impl Engine {
             }
             Workspace::Shared => (std::path::PathBuf::from(asking.worktree_path.clone().unwrap_or(repo.clone())), false, None),
             Workspace::None => {
-                let dir = self.inner.state_dir.join("superweave").join(&workflow_id);
+                let dir = crate::prompt_file::empty_folder(&self.inner.state_dir, &workflow_id);
                 if let Err(e) = std::fs::create_dir_all(&dir) {
                     unplace(None);
                     return Err(format!("Cannot make an empty folder: {e}"));
@@ -846,10 +845,16 @@ impl Engine {
             return Err("The workflow was stopped.".into());
         }
         self.mark_agent(running, id, None);
-        // Listen before sending, so a quick turn cannot end unseen
-        let mut events = self.subscribe();
-        let end = match self.prompt(id, prompt).await {
-            Ok(()) => turn_end(self, &mut events, id).await,
+        // A long prompt goes to a file where the session can read it (see prompt_file)
+        let end = match self.prompt_to_send(id, prompt).await {
+            Ok(prompt) => {
+                // Listen before sending, so a quick turn cannot end unseen
+                let mut events = self.subscribe();
+                match self.prompt(id, &prompt).await {
+                    Ok(()) => turn_end(self, &mut events, id).await,
+                    Err(e) => TurnEnd::Ended { stop_reason: None, error: Some(e.to_string()) },
+                }
+            }
             Err(e) => TurnEnd::Ended { stop_reason: None, error: Some(e.to_string()) },
         };
         self.mark_agent(running, id, Some(now_ms()));
@@ -1150,9 +1155,8 @@ fn agent_call(
     known: &dyn Fn(&str) -> bool,
 ) -> Result<AgentCall, String> {
     let req: AgentRequest = serde_json::from_value(request).map_err(|e| format!("Invalid plyfold.agent arguments: {e}"))?;
-    if req.prompt.trim().is_empty() || req.prompt.len() > MAX_PROMPT {
-        return Err("The prompt is empty or too long.".into());
-    }
+    // A long prompt is handed over as a file when it is sent (see prompt_file); only one over the cap is refused
+    crate::prompt_file::check_prompt(&req.prompt)?;
     let workspace = match req.workspace.as_deref().unwrap_or("worktree") {
         "worktree" => Workspace::Worktree,
         "shared" => Workspace::Shared,
@@ -1183,10 +1187,7 @@ fn reply_call(started: &[String], session: &str, prompt: &str) -> Result<(), Str
     if !started.iter().any(|s| s == session) {
         return Err("plyfold.reply only takes a session this workflow started.".into());
     }
-    if prompt.trim().is_empty() || prompt.len() > MAX_PROMPT {
-        return Err("The prompt is empty or too long.".into());
-    }
-    Ok(())
+    crate::prompt_file::check_prompt(prompt)
 }
 
 /// The checks on a `plyfold.run` call: the command as declared, and the session it runs in (none: the asking one's)
@@ -1485,6 +1486,84 @@ mod tests {
         assert!(workspace.contains("workspace is"), "{workspace}");
         let from = check("await plyfold.agent({ prompt: 'x', from: 's123' });", stub(&[], &[])).await.unwrap_err();
         assert!(from.contains("from takes a session"), "{from}");
+    }
+
+    #[tokio::test]
+    async fn long_prompts_pass_the_check_and_only_those_over_the_cap_fail() {
+        use crate::prompt_file::{MAX_INLINE_PROMPT, MAX_PROMPT};
+        // Built in the script, as a survey builds them from earlier answers
+        let long = format!(
+            "const r = await plyfold.agent({{ prompt: 'あ'.repeat({}) }});\nawait plyfold.reply(r.session, 'x'.repeat({}));",
+            MAX_INLINE_PROMPT, MAX_PROMPT
+        );
+        assert_eq!(check(&long, stub(&[], &[])).await, Ok(()));
+        let over = format!("await plyfold.agent({{ prompt: 'x'.repeat({}) }});", MAX_PROMPT + 1);
+        let error = check(&over, stub(&[], &[])).await.unwrap_err();
+        assert!(error.contains("over the limit") && error.contains("summary"), "{error}");
+        let over_reply = format!("const r = await plyfold.agent({{ prompt: 'x' }});\nawait plyfold.reply(r.session, 'x'.repeat({}));", MAX_PROMPT + 1);
+        let error = check(&over_reply, stub(&[], &[])).await.unwrap_err();
+        assert!(error.contains("over the limit"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_check_before_asking_writes_no_prompt_file() {
+        let dir = std::env::temp_dir().join(format!("plyfold-dry-run-prompts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (state, repo) = (dir.join("state"), dir.join("repo"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let engine = Engine::open(crate::EngineOptions {
+            state_dir: state.clone(),
+            data_dir: None,
+            config: plyfold_profile::Config::from_toml("[agents.mock]\ncommand = \"mock\"\n").unwrap(),
+            secrets: Arc::new(plyfold_profile::MemoryStore::default()),
+            stall_after: Duration::from_secs(60),
+        })
+        .unwrap();
+        let asking = engine
+            .store()
+            .create_session(plyfold_store::NewSession {
+                title: "t".into(),
+                profile: "mock".into(),
+                agent: "mock".into(),
+                repo_path: Some(repo.display().to_string()),
+                worktree_path: None,
+                branch: None,
+                base_ref: None,
+                side_of: None,
+                chat: false,
+                review: false,
+                model: None,
+                effort: None,
+                delegate_of: None,
+            })
+            .unwrap();
+        let request = |script: String| WorkflowRequest {
+            script,
+            title: None,
+            inputs: None,
+            profile: None,
+            concurrency: None,
+            access: None,
+            profiles: None,
+            max_sessions: None,
+            budget_tokens: None,
+            commands: None,
+        };
+        let script = |size: usize, workspace: &str| format!("await plyfold.agent({{ prompt: 'x'.repeat({size}), workspace: '{workspace}' }});");
+
+        let over = engine.request_workflow(&asking.id, request(script(crate::prompt_file::MAX_PROMPT + 1, "shared"))).await.unwrap_err();
+        assert!(over.to_string().contains("over the limit"), "{over}");
+        for workspace in ["worktree", "shared", "none"] {
+            let size = crate::prompt_file::MAX_INLINE_PROMPT * 4;
+            let record = engine.request_workflow(&asking.id, request(script(size, workspace))).await.unwrap();
+            assert_eq!(record.status, WorkflowStatus::Pending);
+            // Answered, so the next request is not refused as a second one waiting
+            assert!(engine.store().transition_workflow(&record.id, WorkflowStatus::Pending, WorkflowStatus::Denied).unwrap());
+        }
+        assert!(!state.join("prompts").exists() && !state.join("superweave").exists(), "nothing under the state directory");
+        assert!(!repo.join(".plyfold").exists(), "nothing in the person's folder");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
