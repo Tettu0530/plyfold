@@ -87,6 +87,11 @@ export const api = {
   /** A new session that carries on from one of `id`'s messages: `turns` are the exchanges before it, and with `files`
    * its worktree is reset to `tree` (the folder before that turn; the folder as it is now when null) */
   rewindSession: (id: string, turns: RewindTurn[], tree: string | null, files: boolean) => invoke<SessionRecord>("rewind_session", { id, turns, tree, files }),
+  /** A new session that carries on from one of `id`'s agent replies, on `profile` (the session's own when null): `turns`
+   * are the exchanges up to and including it, and its worktree holds `tree` (the folder after that reply's turn; the
+   * folder as it is now when null) */
+  forkSessionAt: (id: string, turns: RewindTurn[], tree: string | null, profile: string | null) =>
+    invoke<SessionRecord>("fork_session_at", { id, turns, tree, profile }),
   openSideChat: (id: string) => invoke<SessionRecord>("open_side_chat", { id }),
   closeSideChat: (id: string) => invoke<void>("close_side_chat", { id }),
   setReviewer: (id: string, profile: string | null) => invoke<SessionRecord>("set_reviewer", { id, profile }),

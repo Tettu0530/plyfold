@@ -24,4 +24,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunUnavailable: "Esta sessão não tem worktree nem instrução inicial, portanto não pode ser executada novamente.",
   rerunFailed: "Não foi possível iniciar a execução novamente: {error}",
   rewindFailed: "Não foi possível voltar: {error}",
+  forkFailed: "Não foi possível bifurcar: {error}",
 };

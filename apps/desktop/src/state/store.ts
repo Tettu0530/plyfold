@@ -12,7 +12,7 @@ import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from
 import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
 import { dropComposerDrafts, saveComposerDraft } from "./composerDrafts";
-import { rewindPoint } from "./rewind";
+import { forkPoint, rewindPoint } from "./rewind";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
@@ -67,6 +67,7 @@ import {
 } from "./transcript";
 import {
   ARTIFACT_LIBRARY_PANE,
+  COMPARE_MAX,
   comparePaneOf,
   diffPaneOf,
   diffSessionOf,
@@ -858,6 +859,11 @@ export interface State extends PaneTabs {
    * with the message back in its input. `files` also resets its worktree to the folder before that turn. The source
    * session is left as it is; a failure is noted on it */
   rewindSession: (id: string, itemIndex: number, files: boolean, attachments?: Attached[]) => Promise<void>;
+  /** Fork at the agent's reply at `itemIndex`: each profile gets a new session that continues the conversation from
+   * there, in a worktree holding the folder after that turn (the session's own profile when `profiles` is empty). With
+   * one, `prompt` (when not blank) is sent as its first message; with several, they share a run group and get `prompt`
+   * together, and the comparison opens. The source session is left as it is; a failure is noted on it */
+  forkAtReply: (id: string, itemIndex: number, profiles: string[], prompt: string) => Promise<void>;
   /** Side chats, by the session they belong to. `id` is null while the fork starts */
   sideChats: Record<string, SideChat>;
   /** Open (or show again) the side chat of a session */
@@ -2658,6 +2664,56 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
       });
       await get().openInPane(rec.id, undefined, `session:${id}`);
+    },
+
+    forkAtReply: async (id, itemIndex, profiles, prompt) => {
+      const view = get().sessions[id];
+      const point = view ? forkPoint(view.transcript.items, itemIndex) : null;
+      if (!view || !point) return;
+      const picks = [...new Set(profiles.length ? profiles : [view.record.profile])].slice(0, COMPARE_MAX);
+      const comparing = picks.length > 1;
+      // Runs side by side need something to run
+      if (comparing && !prompt.trim()) return;
+      const noteOnSource = (text: string) =>
+        set((s) => {
+          const v = s.sessions[id];
+          return v ? { sessions: { ...s.sessions, [id]: { ...v, transcript: addNotice(v.transcript, text, "error") } } } : {};
+        });
+      // One after another: each adds a worktree to the same repository
+      const started: SessionRecord[] = [];
+      let failure: unknown = null;
+      const group = comparing ? crypto.randomUUID() : null;
+      for (const profile of picks) {
+        try {
+          const forked = await api.forkSessionAt(id, point.turns, point.tree, profile === view.record.profile ? null : profile);
+          started.push(group ? await api.setRunGroup(forked.id, group) : forked);
+        } catch (e) {
+          failure ??= e;
+        }
+      }
+      if (started.length === 0) {
+        noteOnSource(t("store.forkFailed", { error: String(failure) }));
+        return;
+      }
+      if (failure) noteOnSource(t("store.compareStartFailed", { error: String(failure) }));
+      set((s) => {
+        const sessions = { ...s.sessions };
+        for (const rec of started) sessions[rec.id] = { ...(sessions[rec.id] ?? { ...newView(rec), historyLoaded: true }), record: rec };
+        return { sessions };
+      });
+      if (group) get().openCompare(group, id);
+      else await get().openInPane(started[0].id, undefined, `session:${id}`);
+      const { infoCache, settings } = get();
+      await Promise.all(
+        started.map(async (rec) => {
+          // Another profile starts on its own model and the mode from Settings; the same one keeps the session's
+          const own = rec.profile === view.record.profile;
+          const choiceError = own
+            ? null
+            : await applyStartingChoices(rec, draftModelChoice(infoCache[rec.profile], {}), settings.default_mode, infoCache[rec.profile]);
+          await sendStartingPrompt(rec.id, prompt, [], choiceError);
+        }),
+      );
     },
 
     adoptCliSession: async (draftId, acpSessionId, title) => {

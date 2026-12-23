@@ -47,6 +47,8 @@ export interface SessionRecord {
   delegate_of?: string | null;
   /** The session this one was rewound from: it carries on that conversation from an earlier message */
   rewound_from?: string | null;
+  /** The session this one was forked from at one of its agent's replies: it carries on that conversation from there */
+  forked_from?: string | null;
 }
 
 /** One exchange before the message a session is rewound to: what the person sent and the agent's last answer */

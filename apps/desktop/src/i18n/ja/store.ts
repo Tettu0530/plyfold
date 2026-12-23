@@ -22,4 +22,5 @@ export const store = {
   rerunUnavailable: "このセッションには worktree または最初のプロンプトがないため、再実行できません",
   rerunFailed: "再実行を開始できませんでした: {error}",
   rewindFailed: "巻き戻せませんでした: {error}",
+  forkFailed: "分岐できませんでした: {error}",
 } satisfies Record<string, string>;

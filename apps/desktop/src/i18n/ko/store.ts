@@ -24,4 +24,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunUnavailable: "이 세션에는 worktree나 첫 번째 지시사항이 없으므로, 다시 실행할 수 없습니다.",
   rerunFailed: "다시 실행하지 못했습니다: {error}",
   rewindFailed: "되감지 못했습니다: {error}",
+  forkFailed: "분기하지 못했습니다: {error}",
 };

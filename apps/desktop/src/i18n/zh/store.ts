@@ -24,4 +24,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunUnavailable: "此会话没有 worktree 或首条指令，无法重新运行",
   rerunFailed: "无法重新开始运行：{error}",
   rewindFailed: "无法回退：{error}",
+  forkFailed: "无法分叉：{error}",
 };
