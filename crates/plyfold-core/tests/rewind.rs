@@ -79,6 +79,8 @@ fn repo(base: &Path) -> PathBuf {
     let repo = base.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
+    // Files come back from git byte for byte on every platform (Windows runners convert to CRLF by default)
+    git(&repo, &["config", "core.autocrlf", "false"]);
     std::fs::write(repo.join("a.txt"), "one\n").unwrap();
     git(&repo, &["add", "a.txt"]);
     git(&repo, &["commit", "-qm", "init"]);

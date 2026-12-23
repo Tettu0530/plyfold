@@ -190,7 +190,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("plyfold-prompt-file-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::canonicalize(&dir).unwrap()
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        // Windows canonicalizes to a verbatim path (\\?\C:\...), which git cannot create worktrees under
+        match dir.to_str().and_then(|d| d.strip_prefix(r"\\?\")) {
+            Some(plain) => PathBuf::from(plain),
+            None => dir,
+        }
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
