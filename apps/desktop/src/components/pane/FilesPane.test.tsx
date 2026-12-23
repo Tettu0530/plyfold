@@ -136,3 +136,38 @@ describe("file:// links via openLink and store.openFile", () => {
     }
   });
 });
+
+describe("FileView by file kind", () => {
+  it("shows CSV as a table with its header row and a toggle to the source", () => {
+    const html = renderToStaticMarkup(
+      <FileView path="/repo/data.csv" base="/repo" initialFile={{ text: 'name,size\n"a, b",1\nc,2\n', size: 22, truncated: false }} />,
+    );
+    expect(html).toContain("<table");
+    expect(html).toContain("<th");
+    expect(html).toContain(">name</th>");
+    expect(html).toContain(">a, b</td>");
+    expect(html).toContain(`aria-label="${t("pane.showRaw")}"`);
+    expect(html).not.toContain("data-line=");
+  });
+
+  it("opens a CSV on its source when jumping to a line", () => {
+    const html = renderToStaticMarkup(
+      <FileView path="/repo/data.csv" base="/repo" line={2} initialFile={{ text: "name,size\na,1\n", size: 14, truncated: false }} />,
+    );
+    expect(html).toContain('data-line="2" data-highlighted="true"');
+    expect(html).toContain(`aria-label="${t("pane.showTable")}"`);
+  });
+
+  it("offers Office documents and archives to their own app without reading them", () => {
+    for (const path of ["/repo/plan.docx", "/repo/sheet.xlsx", "/repo/bundle.zip"]) {
+      const html = renderToStaticMarkup(<FileView path={path} base="/repo" initialFile={{ text: "should not show", size: 15, truncated: false }} />);
+      expect(html).toContain(t("pane.filePreviewNone"));
+      expect(html).not.toContain("should not show");
+    }
+  });
+
+  it("says a file that turns out to be binary cannot be shown", () => {
+    const html = renderToStaticMarkup(<FileView path="/repo/blob.dat" base="/repo" initialFile={{ text: null, size: 10, truncated: false }} />);
+    expect(html).toContain(t("pane.fileBinary"));
+  });
+});

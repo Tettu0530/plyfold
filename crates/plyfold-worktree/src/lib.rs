@@ -8,6 +8,7 @@ pub mod explore;
 pub mod history;
 pub mod ops;
 pub mod remote;
+pub mod search;
 pub mod turns;
 
 /// A command to run. On Windows the program is looked up the way a shell would (`gh` finds `gh.exe`, `code` finds

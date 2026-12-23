@@ -161,6 +161,7 @@ export const settings: Record<keyof typeof source, string> = {
     "Cada agente se ejecuta como un servidor ACP iniciado con el comando siguiente. Puedes cambiarlos en el archivo de configuración de perfiles.",
   kbOpenDiff: "Git y cambios",
   kbSideChat: "Chat lateral",
+  kbQuickOpen: "Abrir archivo rápido",
   update: "Actualizaciones",
   updateDetail: "Busca una versión más nueva. Plyfold también comprueba poco después de iniciar y cada seis horas.",
   updateCheck: "Buscar actualizaciones",

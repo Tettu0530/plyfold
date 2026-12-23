@@ -148,6 +148,7 @@ export const settings: Record<keyof typeof source, string> = {
   infoAgentsDetail: "Каждый агент запускается как сервер ACP с помощью указанной команды. Команду можно изменить в файле настроек профиля.",
   kbOpenDiff: "Git и изменения",
   kbSideChat: "Боковой чат",
+  kbQuickOpen: "Быстрое открытие",
   update: "Обновления",
   updateDetail: "Поиск новой версии. Plyfold также проверяет состояние программы после начала работы и каждые шесть часов.",
   updateCheck: "Проверить обновления",

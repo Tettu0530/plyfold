@@ -145,6 +145,7 @@ export const settings: Record<keyof typeof source, string> = {
   infoAgentsDetail: "아래 명령으로 각 에이전트를 ACP 서버로 실행합니다. 프로필 설정 파일에서 바꿀 수 있습니다.",
   kbOpenDiff: "Git 및 변경 사항",
   kbSideChat: "사이드 채팅",
+  kbQuickOpen: "빠른 열기",
   update: "업데이트",
   updateDetail: "더 새로운 버전을 찾고 있습니다. Plyfold은 시작 후에도 그리고 6시간마다 한 번씩 확인합니다.",
   updateCheck: "업데이트 확인",

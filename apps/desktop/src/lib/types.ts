@@ -887,6 +887,24 @@ export interface FileState {
   state: GitFileState;
 }
 
+/** One matching line of a content search (plyfold-worktree search.rs) */
+export interface ContentMatch {
+  /** Relative to the folder, with `/` */
+  path: string;
+  /** 1-based */
+  line: number;
+  /** The line without its leading white space, cut around the first match when long */
+  text: string;
+  /** Matches in `text`, as UTF-16 offsets [start, end) */
+  ranges: [number, number][];
+}
+
+export interface ContentSearch {
+  matches: ContentMatch[];
+  /** More lines matched than were returned */
+  capped: boolean;
+}
+
 export interface FileHit {
   directory?: boolean;
   /** Relative to the session's working directory */

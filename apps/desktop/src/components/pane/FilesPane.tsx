@@ -9,7 +9,7 @@ import { langForPath, LineTokens } from "@/lib/highlight";
 import { actionFor } from "@/lib/keymap";
 import { excerptOf } from "@/lib/lineQuote";
 import { normalizeMath } from "@/lib/math";
-import { isImagePath } from "@/lib/paths";
+import { BYTE_KINDS, fileKindOf, findableKind } from "@/lib/fileKind";
 import { parsePatch } from "@/lib/patch";
 import type { GitFileState, TextFile } from "@/lib/types";
 import { fileNameOf, parentDirOf } from "@/lib/urls";
@@ -23,6 +23,7 @@ import { useFileImage } from "../ImagePreview";
 import { Thumb } from "./Attachments";
 import { ColumnResizer, NARROW_PX, useColumnWidth, useWidth } from "./columnLayout";
 import { FileExplorer } from "./FileExplorer";
+import { BytesView, OpenElsewhere, TableView } from "./FileViewers";
 import { FindBar, LineActions, RemarkTray, type PickedLines } from "./FileAsk";
 import { Unified } from "../PatchLines";
 import { Segmented } from "../Segmented";
@@ -30,13 +31,12 @@ import { Markdown } from "./Markdown";
 import { PaneActions } from "./PaneActions";
 import { relative } from "./PaneTools";
 
-const MARKDOWN = /\.(md|markdown)$/i;
 /** Lines shown at most; a longer file says so (rendering more makes scrolling heavy) */
 const MAX_LINES = 5000;
 const REFRESH_DEBOUNCE_MS = 150;
 const FOCUS_DEBOUNCE_MS = 50;
 
-export const isMarkdownPath = (path: string) => MARKDOWN.test(path);
+export const isMarkdownPath = (path: string) => fileKindOf(path) === "markdown";
 
 /** Split a path (relative to `base` when inside it) into its file name and parent directory so narrow columns keep the file name readable */
 export function splitDisplayPath(path: string, base: string | null): { name: string; dir: string } {
@@ -89,10 +89,35 @@ function useFileRefreshKey(version: string | number): number {
   return key;
 }
 
-/** The file opened from the explorer, with its change when it has one */
+/** The file opened from the explorer, with its change when it has one, and the line to show (a content search hit) */
 interface Opened {
   rel: string;
   state: GitFileState | null;
+  line?: number;
+  /** Incremented on each opening, so the same line is brought into view again */
+  seq: number;
+}
+
+/** Open what quick open (⌘P) asked the session's Files view to show */
+function useFileTarget(sid: string, base: string | null, open: (rel: string, state: GitFileState | null, line?: number) => void) {
+  const target = useStore((s) => s.fileTargets[sid]);
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    if (!target || !base) return;
+    let alive = true;
+    // Its git state, so a changed file opens on its change as it does from the tree
+    void api
+      .fileStates(base)
+      .then(
+        (states) => states.find((x) => x.path === target.rel)?.state ?? null,
+        () => null,
+      )
+      .then((state) => alive && openRef.current(target.rel, state, target.line));
+    return () => {
+      alive = false;
+    };
+  }, [target, base]);
 }
 
 /** A session's change marker for the explorer: tools ran, or the session's status moved */
@@ -113,6 +138,8 @@ function openedView(sessionId: string, base: string, opened: Opened, refreshVers
       base={base}
       refreshVersion={refreshVersion}
       onBack={onBack}
+      line={opened.line}
+      navSeq={opened.seq}
       change={opened.state ? { root: base, rel: opened.rel, state: opened.state } : undefined}
     />
   );
@@ -137,6 +164,15 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
   const sidebarId = useId();
   const [opened, setOpened] = useState<Opened | null>(null);
   const [reading, setReading] = useState(false);
+  const base = r ? (r.worktree_path ?? r.repo_path) : null;
+  const open = (rel: string, state: GitFileState | null, line?: number) => {
+    setOpened((prev) => ({ rel, state, line, seq: (prev?.seq ?? 0) + 1 }));
+    if (narrow) setReading(true);
+  };
+  useFileTarget(sid, base, (rel, state, line) => {
+    open(rel, state, line);
+    setSidebarOpen(true);
+  });
 
   if (!r) {
     return (
@@ -148,18 +184,9 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
       </section>
     );
   }
-  const base = r.worktree_path ?? r.repo_path;
   const sidebarLabel = t(sidebarOpen ? "pane.hideFileList" : "pane.showFileList");
   const explorer = base ? (
-    <FileExplorer
-      base={base}
-      refreshVersion={refreshVersion}
-      selected={opened?.rel ?? null}
-      onPick={(rel, state) => {
-        setOpened({ rel, state });
-        if (narrow) setReading(true);
-      }}
-    />
+    <FileExplorer base={base} refreshVersion={refreshVersion} selected={opened?.rel ?? null} onPick={open} />
   ) : (
     <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>
   );
@@ -222,24 +249,19 @@ export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
   const refreshVersion = useSessionRefresh(sessionId);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [reading, setReading] = useState(false);
+  const base = r ? (r.worktree_path ?? r.repo_path) : null;
+  const open = (rel: string, state: GitFileState | null, line?: number) => {
+    setOpened((prev) => ({ rel, state, line, seq: (prev?.seq ?? 0) + 1 }));
+    setReading(true);
+  };
+  useFileTarget(sessionId, base, open);
 
   if (!r) return null;
-  const base = r.worktree_path ?? r.repo_path;
   if (!base) return <p className="p-4 text-xs text-muted-foreground">{t("pane.filesEmpty")}</p>;
   if (reading && opened) {
     return <div className="flex min-h-0 grow flex-col">{openedView(sessionId, base, opened, refreshVersion, () => setReading(false))}</div>;
   }
-  return (
-    <FileExplorer
-      base={base}
-      refreshVersion={refreshVersion}
-      selected={opened?.rel ?? null}
-      onPick={(rel, state) => {
-        setOpened({ rel, state });
-        setReading(true);
-      }}
-    />
-  );
+  return <FileExplorer base={base} refreshVersion={refreshVersion} selected={opened?.rel ?? null} onPick={open} />;
 }
 
 /** A single local file opened from a `file://` link, sharing the same viewer as the touched-files pane */
@@ -316,8 +338,10 @@ export function FileView({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const image = isImagePath(path);
-  const markdown = !image && isMarkdownPath(path);
+  const kind = fileKindOf(path);
+  const markdown = kind === "markdown";
+  // Markdown and tables can also be shown as their source text
+  const hasSource = markdown || kind === "table";
   const refreshKey = useFileRefreshKey(refreshVersion);
   // Markdown opens in rich view by default unless jumping to a specific `#L...` line anchor
   const [raw, setRaw] = useState(() => line != null);
@@ -345,7 +369,8 @@ export function FileView({
       className="flex min-h-0 min-w-0 grow flex-col"
       onKeyDown={(e) => {
         // ⌘F with the file focused finds in the file rather than in the session's conversation
-        if (changeShown || image || actionFor(e.nativeEvent, currentBindings()) !== "find") return;
+        const findable = findableKind(kind) || (kind === "table" && raw);
+        if (changeShown || !findable || actionFor(e.nativeEvent, currentBindings()) !== "find") return;
         e.preventDefault();
         e.stopPropagation();
         setFind((f) => ({ open: true, seq: f.seq + 1 }));
@@ -397,9 +422,9 @@ export function FileView({
             }}
           />
         )}
-        {markdown && !changeShown && (
+        {hasSource && !changeShown && (
           <Action
-            label={t(raw ? "pane.showRich" : "pane.showRaw")}
+            label={t(raw ? (kind === "table" ? "pane.showTable" : "pane.showRich") : "pane.showRaw")}
             pressed={raw}
             onClick={() => {
               setRaw((v) => !v);
@@ -431,8 +456,14 @@ export function FileView({
       {error && <p className="px-4 pt-3 text-xs whitespace-pre-wrap text-error">{error}</p>}
       {change && changeShown ? (
         <ChangeView root={change.root} rel={change.rel} lang={lang} refreshKey={refreshKey} picked={picked} onPick={pick} />
-      ) : image ? (
+      ) : kind === "image" ? (
         <ImageView path={path} refreshKey={refreshKey} />
+      ) : BYTE_KINDS.has(kind) ? (
+        <BytesView key={`${path}:${navSeq}`} path={path} kind={kind} refreshKey={refreshKey} />
+      ) : kind === "office" || kind === "binary" ? (
+        <OpenElsewhere path={path} />
+      ) : kind === "table" && !raw ? (
+        <TableView path={path} refreshKey={refreshKey} initialFile={initialFile} />
       ) : (
         <TextView
           key={path}
@@ -752,7 +783,7 @@ function TextView({
 
   if (error) return <p className="px-4 py-3 text-xs whitespace-pre-wrap text-error">{t("pane.fileUnreadable", { error })}</p>;
   if (!file) return null;
-  if (file.text === null) return <p className="px-4 py-3 text-xs text-muted-foreground">{t("pane.fileBinary")}</p>;
+  if (file.text === null) return <OpenElsewhere path={path} message={t("pane.fileBinary")} />;
   if (file.text === "") return <p className="px-4 py-3 text-xs text-muted-foreground">{t("pane.fileEmpty")}</p>;
 
   const findBar = find.open && (

@@ -86,6 +86,96 @@ pub(crate) async fn read_text_file(path: String) -> CmdResult<TextFile> {
     .map_err(err)?
 }
 
+/// The most bytes a file viewer may read at once (PDF, media, SVG): larger files are opened in their own app
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A file's bytes, when it is no larger than `max` (and `MAX_BYTES`)
+fn read_capped(path: &std::path::Path, max: u64) -> CmdResult<Vec<u8>> {
+    use std::io::Read as _;
+    let max = max.min(MAX_BYTES);
+    let size = std::fs::metadata(path).map_err(err)?.len();
+    if size > max {
+        let mb = max / (1024 * 1024);
+        return Err(plyfold_i18n::tr!(
+            "ファイルが大きすぎるため表示できません（上限 {} MB）",
+            "This file is too large to show (limit {} MB)",
+            "文件过大，无法显示（上限 {} MB）",
+            "El archivo es demasiado grande para mostrarlo (límite {} MB)",
+            "O arquivo é grande demais para ser exibido (limite {} MB)",
+            "Le fichier est trop volumineux pour être affiché (limite {} Mo)",
+            "파일이 너무 커서 표시할 수 없습니다 (최대 {0}MB)",
+            "Файл слишком большой для просмотра (не более {0} МБ)",
+            mb
+        ));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    // The file may grow while it is read: never past the cap
+    std::fs::File::open(path).map_err(err)?.take(max).read_to_end(&mut bytes).map_err(err)?;
+    Ok(bytes)
+}
+
+/// A file's raw bytes for the viewers that need them (PDF, SVG, video, audio), up to `max` bytes. Sent as binary, not
+/// JSON, so large files do not pass through a string
+#[tauri::command]
+pub(crate) async fn read_file_bytes(path: String, max: u64) -> CmdResult<tauri::ipc::Response> {
+    let p = std::path::PathBuf::from(expand_home(&path));
+    let bytes = tauri::async_runtime::spawn_blocking(move || read_capped(&p, max)).await.map_err(err)??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Open a file in the system's default app for its type (an Office document, an archive)
+#[tauri::command]
+pub(crate) fn open_file_default(path: String) -> CmdResult<()> {
+    let p = std::path::PathBuf::from(expand_home(&path));
+    if !p.is_absolute() || !p.is_file() {
+        return Err(plyfold_i18n::tr!(
+            "ファイルが見つかりません",
+            "File not found",
+            "找不到文件",
+            "Archivo no encontrado",
+            "Arquivo não encontrado",
+            "Fichier introuvable",
+            "파일을 찾을 수 없습니다",
+            "Файл не найден"
+        ));
+    }
+    platform::open(&p.to_string_lossy()).map_err(err)
+}
+
+/// Content searches in flight, by the view that asked: a new search from the same view stops the one before it
+static SEARCHES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Lines in the files under `root` that match `query` (the file explorer's "Contents" search). `id` names the view
+/// searching, so its earlier search is stopped
+#[tauri::command]
+pub(crate) async fn search_contents(
+    id: String,
+    root: String,
+    query: String,
+    regex: bool,
+    case_sensitive: bool,
+) -> CmdResult<plyfold_worktree::search::ContentSearch> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const MAX_MATCHES: usize = 500;
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    if let Some(prev) = SEARCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.clone(), cancel.clone()) {
+        prev.store(true, Ordering::Relaxed);
+    }
+    let flag = cancel.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let opts = plyfold_worktree::search::SearchOptions { regex, case_sensitive, max_matches: MAX_MATCHES };
+        plyfold_worktree::search::search_contents(std::path::Path::new(&expand_home(&root)), &query, opts, &flag).map_err(err)
+    })
+    .await
+    .map_err(err)?;
+    let mut searches = SEARCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if searches.get(&id).is_some_and(|c| std::sync::Arc::ptr_eq(c, &cancel)) {
+        searches.remove(&id);
+    }
+    result
+}
+
 /// Open one file in the editor chosen in Settings (or the system's app for it)
 #[tauri::command]
 pub(crate) fn open_file_in_editor(state: State<'_, AppState>, path: String) -> CmdResult<String> {
@@ -200,4 +290,21 @@ pub(crate) fn reveal_file(path: String) -> CmdResult<()> {
         ));
     }
     platform::reveal(p).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_bytes_only_up_to_the_cap() {
+        let dir = std::env::temp_dir().join(format!("plyfold-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.bin");
+        std::fs::write(&f, [1u8, 0, 2, 3]).unwrap();
+        assert_eq!(read_capped(&f, 4).unwrap(), [1, 0, 2, 3]);
+        assert!(read_capped(&f, 3).is_err());
+        assert!(read_capped(&dir.join("missing"), 10).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

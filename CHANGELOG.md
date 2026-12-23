@@ -9,6 +9,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Ask a session's agent about lines of a file. In the Files panel, click a line number, drag over several or Shift-click to extend, then pick Explain, Review or Ask to fix to queue a request, or Quote in message to put the lines with their path into the session's message box without sending. Requests from several files collect at the bottom of the file view, each with an optional note, and Send sends them as one message, written the way diff comments are. Lines in a file's change can be picked the same way.
 - Syntax highlighting in the file view and in code blocks in answers and Markdown files, in quiet colours that follow the theme. Grammars load only for the languages you open, and a long file is highlighted as you scroll.
 - Find in the opened file with ⌘F (Ctrl+F): Enter and Shift+Enter step through the matches, which are marked in the text, with a count. It works in rendered Markdown too.
+- Search file contents from the Files panel: type in its search box and switch from Name to Contents. Every file git does not ignore is searched, with Match case and Regular expression toggles; each hit shows its file, line number and line, and opens the file scrolled to that line. Up to 500 matches are shown, and the list says when there are more.
+- Quick open with ⌘P (Ctrl+P): type part of a file name to find it in the focused session's working folder, then press Enter to open it in the session's Files view. The shortcut can be changed in Settings.
+- More files open in the file view: PDF (fit to width, zoom, selectable text), SVG (drawn as an image, so its scripts never run), video and audio in the system player, and CSV and TSV as a table with a header row (the delimiter is detected, and the source is one click away). Office documents, archives and other binary files offer Open in default app instead of showing their bytes as text.
 
 ### Changed
 

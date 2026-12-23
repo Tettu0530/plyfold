@@ -155,6 +155,7 @@ export const settings = {
   infoAgentsDetail: "各エージェントは ACP サーバーとして、次のコマンドで起動されます。プロファイルの設定ファイルで変更できます",
   kbOpenDiff: "Git と変更",
   kbSideChat: "サイドチャット",
+  kbQuickOpen: "ファイルを開く",
   update: "アップデート",
   updateDetail: "新しいバージョンを確認します。起動後と 6 時間ごとにも自動で確認します",
   updateCheck: "更新を確認",
