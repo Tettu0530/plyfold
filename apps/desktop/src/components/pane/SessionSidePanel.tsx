@@ -2,8 +2,7 @@ import { isStopped } from "@/lib/types";
 // Unified right-hand companion subpanel inside a session pane:
 // consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
 
-import { ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, ShieldQuestion, SquareTerminal, X } from "lucide-react";
-import { Spinner } from "../icons";
+import { ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, SquareTerminal, X } from "lucide-react";
 import { lazy, memo, Suspense, useEffect, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -192,14 +191,11 @@ function SidePanelContent({
                 onClick={() => openSidePanel(mainId, { tab: "workflow", workflowId: workflowIds.length === 1 ? workflowIds[0] : null, sessionId: null })}
                 className={tabClass(panel.tab === "workflow")}
               >
-                {/* Working shows as the spinner, like a working session; waiting to be allowed as the shield */}
-                {workflowSummary.pending ? (
-                  <ShieldQuestion className="size-3.5 shrink-0 text-permission" aria-hidden />
-                ) : workflowSummary.running ? (
-                  <Spinner className="size-3.5 shrink-0 text-working" aria-hidden />
-                ) : (
-                  <Network className="size-3.5 shrink-0" aria-hidden />
-                )}
+                {/* The tab keeps its own icon, colored by state like the subagent tab: waiting to be allowed, working */}
+                <Network
+                  className={cn("size-3.5 shrink-0", workflowSummary.pending ? "text-permission" : workflowSummary.running && "text-working")}
+                  aria-hidden
+                />
                 {panel.tab === "workflow" && <span className="max-w-28 truncate font-medium">Superweave</span>}
                 {workflowIds.length > 1 && <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{workflowIds.length}</span>}
               </button>

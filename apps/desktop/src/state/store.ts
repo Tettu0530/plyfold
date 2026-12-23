@@ -2019,14 +2019,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         void get().openInPane(pane, nextSlot, `${parentId}:subagent`);
         return;
       }
-      if (mode === "hybrid" && shown !== undefined) {
-        get().selectTab(pane, shown);
-        return;
-      }
-      const parentSlot = paneOf(s, parentId);
+      // Opening a subagent from its card shows it in the side panel. A tab left from an earlier pop-out would keep it
+      // in the tab bar instead, so it goes
+      if (shown !== undefined) get().closeTab(shown, pane);
+      const parentSlot = paneOf(get(), parentId);
       if (parentSlot === undefined) {
         void get().openInPane(parentId);
-      } else if (s.panes[parentSlot] !== parentId) {
+      } else if (get().panes[parentSlot] !== parentId) {
         get().selectTab(parentId, parentSlot);
       }
       get().openSidePanel(parentId, { tab: "subagent", subagentId: canonical });

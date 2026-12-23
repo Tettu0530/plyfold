@@ -7,6 +7,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Changed
 
 - Finished subagents, delegated sessions, workflows and background tasks start folded in the side panel, below what is still running; open the 「終了」 row to see them. The workflow list now splits running and finished ones the same way, and a subagent's finished handback card in the transcript starts folded.
+- The workflow tab in the side panel keeps its own icon while a workflow runs (colored, like the subagent tab) instead of turning into a spinner.
+
+### Fixed
+
+- Opening a subagent from its card shows it in the side panel even after it was popped out once; the popped-out tab no longer stays in the tab bar.
 
 ## [0.27.1] - 2026-12-22
 
