@@ -1,6 +1,6 @@
 // The rich Markdown editor (TipTap), loaded only when a Markdown file is opened in 「編集」. Front matter is edited as
 // YAML text above the document; the body is saved back block by block (lib/mdBlocks.ts), so blocks that were not
-// edited keep their exact source.
+// edited keep their exact source. "/" opens a menu of blocks to insert; a handle beside each block moves it.
 import "./mdEditor.css";
 
 import type { NodeViewProps } from "@tiptap/core";
@@ -14,7 +14,8 @@ import { joinFrontmatter, splitFrontmatter, type Frontmatter } from "@/lib/front
 import { imageSource } from "@/lib/imageSrc";
 import { bindEditor, loadBody, saveBody, type MdBlocks, type MdNode } from "@/lib/mdBlocks";
 import { useFileImage } from "../ImagePreview";
-import { MdImage, mdCodec, mdExtensions } from "./mdSchema";
+import { BlockHandle, BlockKeys, EditorCallout, SlashCommands, SlashMenu } from "./mdEditorUi";
+import { Callout, MdImage, mdCodec, mdExtensions } from "./mdSchema";
 
 /** The folder relative image paths start from */
 const ImageDir = createContext<string | null>(null);
@@ -36,39 +37,40 @@ function EditorImage({ node }: NodeViewProps) {
   );
 }
 
-const EXTENSIONS = mdExtensions(
-  MdImage.extend({
-    addNodeView() {
-      return ReactNodeViewRenderer(EditorImage);
-    },
+const EXTENSIONS = [
+  ...mdExtensions({
+    image: MdImage.extend({
+      addNodeView() {
+        return ReactNodeViewRenderer(EditorImage);
+      },
+    }),
+    callout: Callout.extend({
+      addNodeView() {
+        return ReactNodeViewRenderer(EditorCallout);
+      },
+    }),
   }),
-);
+  SlashCommands,
+  BlockKeys,
+];
 const codec = mdCodec(EXTENSIONS);
 
-/** A file's text taken apart for the editor: byte order mark, front matter, line breaks, blocks */
+/** A file's text taken apart for the editor: byte order mark, front matter, blocks */
 interface Parts {
   bom: string;
   frontmatter: Frontmatter | null;
-  /** The body as read, and with LF line breaks */
-  body: string;
-  lf: string;
-  crlf: boolean;
   doc: MdBlocks;
 }
 
 function prepare(text: string): Parts {
-  const bom = text.startsWith("﻿") ? "﻿" : "";
+  const bom = text.startsWith("\ufeff") ? "\ufeff" : "";
   const { frontmatter, body } = splitFrontmatter(text.slice(bom.length));
-  const crlf = body.includes("\r\n");
-  const lf = crlf ? body.replace(/\r\n/g, "\n") : body;
-  return { bom, frontmatter, body, lf, crlf, doc: loadBody(codec, lf) };
+  return { bom, frontmatter, doc: loadBody(codec, body) };
 }
 
 /** The file's text again, from the editor's document and the YAML as edited */
 function build(parts: Parts, bound: MdBlocks, nodes: MdNode[], yaml: string): string {
-  const saved = saveBody(codec, bound, nodes);
-  const body = saved === parts.lf ? parts.body : parts.crlf ? saved.replace(/\n/g, "\r\n") : saved;
-  return parts.bom + joinFrontmatter(parts.frontmatter && { ...parts.frontmatter, yaml }, body);
+  return parts.bom + joinFrontmatter(parts.frontmatter && { ...parts.frontmatter, yaml }, saveBody(codec, bound, nodes));
 }
 
 const docNodes = (doc: PmNode): MdNode[] => (doc.toJSON() as { content?: MdNode[] }).content ?? [];
@@ -164,7 +166,7 @@ export default function MarkdownEditor({
 
   return (
     <ImageDir.Provider value={dir}>
-      <div className="min-h-0 grow overflow-y-auto px-5 py-4 text-[13px]">
+      <div className="min-h-0 grow overflow-y-auto py-4 pr-5 pl-8 text-[13px]">
         <div className="mx-auto max-w-3xl">
           {parts.frontmatter && (
             <div className="mb-4 border-b pb-2">
@@ -197,7 +199,10 @@ export default function MarkdownEditor({
               )}
             </div>
           )}
-          <EditorContent editor={editor} />
+          {/* The block handle is placed in here, left of the blocks */}
+          <EditorContent editor={editor} className="relative" />
+          {editor && <SlashMenu editor={editor} dir={dir} />}
+          {editor && <BlockHandle editor={editor} />}
         </div>
       </div>
     </ImageDir.Provider>

@@ -149,6 +149,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbOpenDiff: "Git и изменения",
   kbSideChat: "Боковой чат",
   kbQuickOpen: "Быстрое открытие",
+  kbMarkdownSource: "Переключить Markdown между редактором и исходником",
   update: "Обновления",
   updateDetail: "Поиск новой версии. Plyfold также проверяет состояние программы после начала работы и каждые шесть часов.",
   updateCheck: "Проверить обновления",

@@ -159,3 +159,39 @@
 .md-editor[contenteditable="false"] {
   caret-color: transparent;
 }
+/* A GitHub alert (> [!NOTE]): neutral, its kind shown above the content */
+.md-editor .md-callout {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 12px 4px 8px;
+}
+.md-editor .md-callout-head {
+  margin-left: -2px;
+}
+.md-editor .md-callout [data-node-view-content] > :first-child,
+.md-editor .md-callout [data-node-view-content-react] > :first-child {
+  margin-top: 0;
+}
+.md-editor .md-callout p {
+  margin: 4px 0 4px 4px;
+}
+/* The "/query" being typed while the slash menu is open */
+.md-editor .suggestion {
+  border-radius: 4px;
+  background: var(--muted);
+}
+/* The grip beside the block under the pointer (placed by @tiptap/extension-drag-handle) */
+.md-drag-handle {
+  padding-right: 4px;
+}
+.md-drag-handle[data-dragging="true"] {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .md-drag-handle button {
+    transition:
+      color 150ms,
+      background-color 150ms;
+  }
+}

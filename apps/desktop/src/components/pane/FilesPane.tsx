@@ -382,10 +382,46 @@ export function FileView({
   const changeShown = !!change && (showChange || changeOnly);
   const pick = sessionId ? setPicked : undefined;
   const closeFind = useCallback(() => setFind((f) => ({ open: false, seq: f.seq })), []);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Bumped when ⌘⇧M switched the mode: the new editor takes the focus once it is there
+  const [focusSeq, setFocusSeq] = useState(0);
+  const switchMode = (v: MarkdownMode) => {
+    // The editor being left gives up its text first
+    doc.flush();
+    doc.saveNow();
+    setMode(v);
+    setPicked(null);
+  };
+  useEffect(() => {
+    if (focusSeq === 0) return;
+    let frame = 0;
+    let tries = 0;
+    const seek = () => {
+      const el = rootRef.current?.querySelector<HTMLElement>(mdMode === "edit" ? ".ProseMirror" : "textarea");
+      if (el) el.focus({ preventScroll: true });
+      // The rich editor loads on demand: wait for it a little
+      else if (tries++ < 60) frame = requestAnimationFrame(seek);
+    };
+    seek();
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per switch, for the mode it switched to
+  }, [focusSeq]);
   return (
     <div
+      ref={rootRef}
       className="flex min-h-0 min-w-0 grow flex-col"
       onKeyDown={(e) => {
+        // ⌘⇧M switches a Markdown file between the rich editor and its source
+        if (editable && !changeShown && actionFor(e.nativeEvent, currentBindings()) === "markdownSource") {
+          e.preventDefault();
+          e.stopPropagation();
+          const next: MarkdownMode = mdMode === "edit" || !richOk ? "source" : "edit";
+          if (next !== mdMode) {
+            switchMode(next);
+            setFocusSeq((n) => n + 1);
+          }
+          return;
+        }
         // ⌘F with the file focused finds in the file rather than in the session's conversation
         const findable = (findableKind(kind) || (kind === "table" && raw)) && !(editable && mdMode !== "preview");
         if (changeShown || !findable || actionFor(e.nativeEvent, currentBindings()) !== "find") return;
@@ -449,13 +485,7 @@ export function FileView({
               { value: "edit", label: t("pane.mdEdit"), disabled: !richOk, title: tooLarge ? t("pane.mdTooLarge") : undefined },
               { value: "source", label: t("pane.mdSource") },
             ]}
-            onChange={(v) => {
-              // The editor being left gives up its text first
-              doc.flush();
-              doc.saveNow();
-              setMode(v);
-              setPicked(null);
-            }}
+            onChange={switchMode}
           />
         ) : (
           hasSource &&

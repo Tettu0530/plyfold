@@ -86,8 +86,8 @@ function useShortcuts() {
       }
       const s = useStore.getState();
       const action = actionFor(e, currentBindings());
-      // ⌘U (attach) is handled by the focused composer
-      if (!action || action === "attach") return;
+      // ⌘U (attach) is handled by the focused composer, ⌘⇧M by the focused Markdown file
+      if (!action || action === "attach" || action === "markdownSource") return;
       e.preventDefault();
       const shown = leaves(s.layout);
       const zoom = (d: number) => {
@@ -99,7 +99,7 @@ function useShortcuts() {
         s.focusPane(slot);
         s.focusPaneInput(slot);
       };
-      const run: Record<Exclude<Action, "attach">, () => void> = {
+      const run: Record<Exclude<Action, "attach" | "markdownSource">, () => void> = {
         search: () => s.setSearchOpen(!s.searchOpen),
         find: () => {
           const id = s.panes[s.focusedPane];
