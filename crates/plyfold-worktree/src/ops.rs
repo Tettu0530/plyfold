@@ -306,29 +306,45 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
             "Нет коммитов для PR"
         )));
     }
-    if !has("gh") {
-        return Err(fail(plyfold_i18n::tr!(
-            "gh（GitHub CLI）が見つかりません。brew install gh で入れて、gh auth login してください",
-            "gh (GitHub CLI) not found. Install it with brew install gh, then run gh auth login",
-            "找不到 gh（GitHub CLI）。请用 brew install gh 安装，然后运行 gh auth login",
-            "No se encontró gh (GitHub CLI). Instálalo con brew install gh y luego ejecuta gh auth login",
-            "gh (GitHub CLI) não encontrado. Instale com brew install gh e depois execute gh auth login",
-            "gh (GitHub CLI) introuvable. Installez-le avec brew install gh, puis exécutez gh auth login",
-            "GitHub CLI가 찾을 수 없습니다. brew install gh 명령으로 설치한 후, gh auth login을 실행하세요.",
-            "gh (GitHub CLI) не найден. Установите его с помощью команды brew install gh, затем выполните команду gh auth login."
-        )));
-    }
-    if git(&wt.repo, &["remote", "get-url", "origin"]).is_err() {
-        return Err(fail(plyfold_i18n::tr!(
-            "このリポジトリには origin がありません",
-            "This repository has no origin remote",
-            "此仓库没有 origin",
-            "Este repositorio no tiene un remoto origin",
-            "Este repositório não tem o remoto origin",
-            "Ce dépôt n'a pas de dépôt distant origin",
-            "이 리포지엄에는 원래의 원격 저장소가 없습니다",
-            "В этом репозитории нет исходного кода"
-        )));
+    // Before pushing: a push that cannot become a PR only leaves a remote branch behind
+    match crate::remote::gh_status(&wt.repo) {
+        crate::remote::GhStatus::Ready => {}
+        crate::remote::GhStatus::Missing => {
+            return Err(fail(plyfold_i18n::tr!(
+                "gh（GitHub CLI）が見つかりません。brew install gh で入れて、gh auth login してください",
+                "gh (GitHub CLI) not found. Install it with brew install gh, then run gh auth login",
+                "找不到 gh（GitHub CLI）。请用 brew install gh 安装，然后运行 gh auth login",
+                "No se encontró gh (GitHub CLI). Instálalo con brew install gh y luego ejecuta gh auth login",
+                "gh (GitHub CLI) não encontrado. Instale com brew install gh e depois execute gh auth login",
+                "gh (GitHub CLI) introuvable. Installez-le avec brew install gh, puis exécutez gh auth login",
+                "GitHub CLI가 찾을 수 없습니다. brew install gh 명령으로 설치한 후, gh auth login을 실행하세요.",
+                "gh (GitHub CLI) не найден. Установите его с помощью команды brew install gh, затем выполните команду gh auth login."
+            )));
+        }
+        crate::remote::GhStatus::NoRemote => {
+            return Err(fail(plyfold_i18n::tr!(
+                "このリポジトリには origin がありません",
+                "This repository has no origin remote",
+                "此仓库没有 origin",
+                "Este repositorio no tiene un remoto origin",
+                "Este repositório não tem o remoto origin",
+                "Ce dépôt n'a pas de dépôt distant origin",
+                "이 리포지엄에는 원래의 원격 저장소가 없습니다",
+                "В этом репозитории нет исходного кода"
+            )));
+        }
+        crate::remote::GhStatus::SignedOut { host } => {
+            return Err(fail(plyfold_i18n::tr!(
+                "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、もう一度試してください",
+                "gh is not signed in to {host}. Run gh auth login --hostname {host} in a terminal, then try again",
+                "gh 未登录 {host}。请在终端运行 gh auth login --hostname {host}，然后重试",
+                "gh no ha iniciado sesión en {host}. Ejecuta gh auth login --hostname {host} en una terminal y vuelve a intentarlo",
+                "O gh não está conectado a {host}. Execute gh auth login --hostname {host} em um terminal e tente novamente",
+                "gh n'est pas connecté à {host}. Exécutez gh auth login --hostname {host} dans un terminal, puis réessayez",
+                "gh가 {host}에 로그인되어 있지 않습니다. 터미널에서 gh auth login --hostname {host}를 실행한 뒤 다시 시도하세요",
+                "gh не выполнил вход в {host}. Выполните gh auth login --hostname {host} в терминале и повторите попытку"
+            )));
+        }
     }
     git(&wt.path, &["push", "-q", "-u", "origin", &wt.branch])?;
     let default_body = plyfold_i18n::tr!(

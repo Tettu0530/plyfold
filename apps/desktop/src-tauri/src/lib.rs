@@ -340,6 +340,7 @@ pub fn run() {
             commands::git::merge_session,
             commands::git::discard_session_changes,
             commands::git::create_pr,
+            commands::git::gh_status,
             commands::plugins::branch_status,
             commands::plugins::source_items,
             commands::git::git_info,

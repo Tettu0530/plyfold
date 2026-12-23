@@ -597,6 +597,9 @@ export interface GitHistory {
 
 export type GitCheckout = { kind: "local" | "remote" | "new_branch"; name: string } | { kind: "commit"; sha: string };
 
+/** Whether a PR can be opened with gh from a session's folder */
+export type GhStatus = { state: "ready" } | { state: "missing" } | { state: "no_remote" } | { state: "signed_out"; host: string };
+
 export interface PullRequest {
   number: number;
   url: string;

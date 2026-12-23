@@ -234,6 +234,12 @@ impl Engine {
         Ok(plyfold_worktree::remote::fetch(&dir)?)
     }
 
+    /// Whether a PR can be opened from the session's folder with gh (installed, an origin, signed in to its host)
+    pub fn gh_status(&self, id: &str) -> Result<plyfold_worktree::remote::GhStatus, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::remote::gh_status(&dir))
+    }
+
     pub fn git_push(&self, id: &str) -> Result<String, CoreError> {
         let (_, dir) = self.git_workspace(id)?;
         let upstream = plyfold_worktree::remote::push(&dir)?;

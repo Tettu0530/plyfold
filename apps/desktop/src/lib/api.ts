@@ -37,6 +37,7 @@ import type {
   ProfileSummary,
   ProfileUsage,
   QuotaReport,
+  GhStatus,
   PullRequest,
   BranchStatus,
   RegistryAgent,
@@ -217,7 +218,9 @@ export const api = {
   getSettings: () => invoke<SettingsView>("get_settings"),
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
-  createPr: (id: string) => invoke<string>("create_pr", { id }),
+  /** Push the branch and open a PR. Plugins' pr_create hooks win over the given title and body */
+  createPr: (id: string, draft?: { title?: string; body?: string }) => invoke<string>("create_pr", { id, title: draft?.title, body: draft?.body }),
+  ghStatus: (id: string) => invoke<GhStatus>("gh_status", { id }),
   gitInfo: (id: string, original = false, generation?: string) => invoke<GitInfo>("git_info", { id, original, generation }),
   gitHistory: (id: string) => invoke<GitHistory>("git_history", { id }),
   gitCheckout: (id: string, target: GitCheckout) => invoke<void>("git_checkout", { id, target }),
