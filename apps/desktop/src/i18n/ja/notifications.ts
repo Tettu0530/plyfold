@@ -30,4 +30,6 @@ export const notifications = {
   inboxAllowAll: "すべて許可（{kind}）",
   inboxAllowAllConfirm: "次の {count} 件の権限確認を、それぞれ今回のみ許可します。",
   inboxAllowAllGo: "{count} 件を許可",
+  inboxTaskFailed: "タスク「{title}」が失敗しました",
+  inboxWorkflowFailed: "「{title}」が失敗しました",
 } satisfies Record<string, string>;

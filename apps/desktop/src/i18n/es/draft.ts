@@ -63,4 +63,6 @@ export const draft: Record<keyof typeof source, string> = {
   queue: "Añadir a la cola",
   queueHint:
     "Pone en cola en lugar de iniciar ahora. Los prompts en cola se inician en orden mientras haya menos sesiones trabajando que el límite configurado ({count} en espera).",
+  modeUltra: "Flujo de trabajo Ultra",
+  ultraDetail: "El perfil elegido ejecuta el orquestador. Al empezar se pide aprobación.",
 };

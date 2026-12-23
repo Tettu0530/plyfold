@@ -77,4 +77,6 @@ export const composer: Record<keyof typeof source, string> = {
   ctxFreeSpace: "여유",
   ctxAutocompactBuffer: "자동 압축 예약",
   ctxCompactBuffer: "압축 예약",
+  ultraDescription: "오케스트레이터에게 목표를 맡겨 계획과 실행을 진행",
+  ultraHint: "[목표]",
 };

@@ -75,4 +75,6 @@ export const composer = {
   ctxFreeSpace: "空き",
   ctxAutocompactBuffer: "自動圧縮の予約",
   ctxCompactBuffer: "圧縮の予約",
+  ultraDescription: "目標を渡し、オーケストレーターに計画と実行を任せる",
+  ultraHint: "[目標]",
 } satisfies Record<string, string>;

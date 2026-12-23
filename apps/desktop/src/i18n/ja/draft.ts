@@ -59,4 +59,6 @@ export const draft = {
   compareWorktree: "比較時はセッションごとに worktree を作成します",
   queue: "キューに追加",
   queueHint: "すぐには開始せず、キューに追加します。実行中のセッション数が上限を下回ると順に開始します（待機中 {count} 件）。",
+  modeUltra: "Ultra ワークフロー",
+  ultraDetail: "選んだプロファイルがオーケストレーターになります。開始すると承認の確認が出ます。",
 } satisfies Record<string, string>;

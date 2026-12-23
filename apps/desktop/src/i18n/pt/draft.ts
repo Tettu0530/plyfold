@@ -62,4 +62,6 @@ export const draft: Record<keyof typeof source, string> = {
   queue: "Adicionar à fila",
   queueHint:
     "Coloca na fila em vez de iniciar agora. Prompts na fila iniciam em ordem enquanto houver menos sessões trabalhando do que o limite definido ({count} aguardando).",
+  modeUltra: "Fluxo de trabalho Ultra",
+  ultraDetail: "O perfil escolhido executa o orquestrador. Ao iniciar, a aprovação é pedida antes.",
 };

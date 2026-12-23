@@ -33,4 +33,6 @@ export const notifications: Record<keyof typeof source, string> = {
   inboxAllowAllConfirm:
     "{count, plural, one {Разрешить этот запрос один раз.} few {Разрешить каждый из этих # запросов один раз.} many {Разрешить каждый из этих # запросов один раз.} other {Разрешить каждый из этих # запроса один раз.}}",
   inboxAllowAllGo: "Разрешить {count}",
+  inboxTaskFailed: "Задача «{title}» не выполнена",
+  inboxWorkflowFailed: "«{title}» не выполнен",
 };

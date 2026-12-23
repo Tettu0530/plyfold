@@ -32,4 +32,6 @@ export const notifications: Record<keyof typeof source, string> = {
   inboxAllowAll: "모두 허용 ({kind})",
   inboxAllowAllConfirm: "다음 권한 요청 {count}개를 각각 한 번만 허용합니다.",
   inboxAllowAllGo: "{count}개 허용",
+  inboxTaskFailed: '작업 "{title}" 실패',
+  inboxWorkflowFailed: '"{title}" 실패',
 };

@@ -61,4 +61,6 @@ export const draft: Record<keyof typeof source, string> = {
   compareWorktree: "Comparing gives each session a worktree of its own",
   queue: "Add to the queue",
   queueHint: "Queue it instead of starting now. Queued prompts start in order while fewer sessions than the set number are working ({count} waiting)",
+  modeUltra: "Ultra Workflow",
+  ultraDetail: "The chosen profile runs the orchestrator. Starting asks for approval first.",
 };

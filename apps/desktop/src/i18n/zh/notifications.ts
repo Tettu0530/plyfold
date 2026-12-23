@@ -32,4 +32,6 @@ export const notifications: Record<keyof typeof source, string> = {
   inboxAllowAll: "全部允许（{kind}）",
   inboxAllowAllConfirm: "以下 {count} 个权限请求将各允许一次。",
   inboxAllowAllGo: "允许 {count} 个",
+  inboxTaskFailed: "任务「{title}」失败",
+  inboxWorkflowFailed: "「{title}」失败",
 };

@@ -61,4 +61,6 @@ export const draft: Record<keyof typeof source, string> = {
   compareWorktree: "각 세션마다 고유한 worktree를 부여합니다",
   queue: "대기열에 추가",
   queueHint: "지금 시작하는 대신 대기시켜 두세요. 대기 상태인 프롬프트들은 설정된 수보다 적은 세션들이 작동 중일 때 순서대로 시작됩니다. ({count}개가 대기 중)",
+  modeUltra: "Ultra 워크플로",
+  ultraDetail: "선택한 프로필이 오케스트레이터가 됩니다. 시작하면 먼저 승인을 요청합니다.",
 };

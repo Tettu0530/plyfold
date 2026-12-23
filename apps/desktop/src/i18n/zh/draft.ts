@@ -61,4 +61,6 @@ export const draft: Record<keyof typeof source, string> = {
   compareWorktree: "比较时每个会话都有自己的 worktree",
   queue: "加入队列",
   queueHint: "不立即开始，而是加入队列。工作中的会话少于设定数量时会依次开始（当前 {count} 个在等待）",
+  modeUltra: "Ultra 工作流",
+  ultraDetail: "所选配置运行编排者。开始后会先请求审批。",
 };

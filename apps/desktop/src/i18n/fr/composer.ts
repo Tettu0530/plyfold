@@ -79,4 +79,6 @@ export const composer: Record<keyof typeof source, string> = {
   ctxFreeSpace: "Libre",
   ctxAutocompactBuffer: "Réserve de compactage auto",
   ctxCompactBuffer: "Réserve de compactage",
+  ultraDescription: "Confier un objectif à un orchestrateur qui planifie et exécute le travail",
+  ultraHint: "[objectif]",
 };

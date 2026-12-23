@@ -32,4 +32,6 @@ export const notifications: Record<keyof typeof source, string> = {
   inboxAllowAll: "Permitir todo ({kind})",
   inboxAllowAllConfirm: "{count, plural, one {Permitir esta solicitud una vez.} other {Permitir una vez cada una de estas # solicitudes.}}",
   inboxAllowAllGo: "Permitir {count}",
+  inboxTaskFailed: "La tarea «{title}» falló",
+  inboxWorkflowFailed: "«{title}» falló",
 };
