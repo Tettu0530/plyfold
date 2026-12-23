@@ -273,15 +273,15 @@ export function SessionFilesPanel({ sessionId }: { sessionId: string }) {
   if (reading && opened) {
     return <div className="flex min-h-0 grow flex-col">{openedView(sessionId, base, opened, refreshVersion, () => setReading(false))}</div>;
   }
-    <FileExplorer
-      base={base}
-      refreshVersion={refreshVersion}
-      selected={opened?.rel ?? null}
-      onPick={(rel, state) => {
-        open(rel, state);
-        useStore.getState().noteRecentFile(joinPath(base, rel), sessionId);
-      }}
-    />
+  <FileExplorer
+    base={base}
+    refreshVersion={refreshVersion}
+    selected={opened?.rel ?? null}
+    onPick={(rel, state) => {
+      open(rel, state);
+      useStore.getState().noteRecentFile(joinPath(base, rel), sessionId);
+    }}
+  />;
 }
 
 /** A single local file opened from a `file://` link, sharing the same viewer as the touched-files pane */

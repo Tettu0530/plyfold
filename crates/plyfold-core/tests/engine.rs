@@ -2256,7 +2256,10 @@ async fn a_session_is_suspended_by_hand_only_when_nothing_would_be_lost() {
     git_repo(&base);
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
-    let s = eng.start_session(StartSession { profile: "mock".into(), title: "hand".into(), repo: base.clone(), worktree: true, base: None, branch_hint: None }).await.unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "hand".into(), repo: base.clone(), worktree: true, base: None, branch_hint: None })
+        .await
+        .unwrap();
 
     // Refused in a turn, and while a permission request waits (named as such, since that is what to act on)
     eng.prompt(&s.id, "hang").await.unwrap();
@@ -3122,7 +3125,10 @@ async fn an_ultra_workflow_refuses_unmet_dependencies_and_holds_tasks_to_its_acc
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
 
     // "hang" keeps the orchestrator's turn going while the test calls its tools; the person lowers the access
     let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "access": "full_access", "profiles": ["mock-keyed"] }), Some(Access::ReadOnly)).await;
@@ -3196,7 +3202,10 @@ async fn an_ultra_workflow_queues_tasks_beyond_its_concurrency() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "concurrency": 1 }), None).await;
 
     eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "A" }, { "id": "b", "title": "B" }] })).await.unwrap();
@@ -3238,7 +3247,10 @@ async fn an_ultra_workflow_stops_at_its_budget() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "budget_tokens": 1 }), None).await;
     eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "A" }] })).await.unwrap();
     eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hi" })).await.unwrap();
@@ -3262,7 +3274,10 @@ async fn an_ultra_workflow_hands_the_summary_to_the_session_that_started_it() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     let mut rx = eng.subscribe();
     let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({}), None).await;
 
@@ -3305,7 +3320,10 @@ async fn an_ultra_workflow_restarts_a_failed_orchestrator_once_then_asks_it_to_f
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     // Its first turn fails; later turns answer and end without finish
     let w = eng.request_ultra_workflow(&parent.id, ultra_request("Ship it\nmock-turns: [{\"fail\": \"API Error: 500 overloaded\"}]", json!({}))).await.unwrap();
     eng.approve_workflow(&w.id, None).unwrap();
@@ -3346,7 +3364,10 @@ async fn an_ultra_workflow_wakes_its_orchestrator_when_a_task_ends() {
     std::fs::create_dir_all(&repo).unwrap();
     git_repo(&repo);
     let eng = engine(&root.join("state"), 60_000);
-    let parent = eng.start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     // "silent": the orchestrator's first turn takes a few seconds, then ends while its task still works
     let (w, orch) = running_ultra(&eng, &parent.id, "silent", json!({}), None).await;
     eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "A" }] })).await.unwrap();

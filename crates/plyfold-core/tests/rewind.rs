@@ -91,7 +91,10 @@ async fn rewinding_with_files_starts_a_session_on_the_folder_before_that_turn() 
     let repo = repo(&base);
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
-    let src = eng.start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
+    let src = eng
+        .start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     let src_wt = PathBuf::from(src.worktree_path.clone().unwrap());
 
     // The folder before a turn, then the turn's edits
@@ -138,7 +141,10 @@ async fn rewinding_without_files_keeps_the_folder_as_it_is_now() {
     let base = tmp("conversation");
     let repo = repo(&base);
     let eng = engine(&base.join("state"));
-    let src = eng.start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
+    let src = eng
+        .start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     let src_wt = PathBuf::from(src.worktree_path.clone().unwrap());
     std::fs::write(src_wt.join("a.txt"), "uncommitted\n").unwrap();
     let rewound = eng.rewind_session(&src.id, &[], None, false).await.unwrap();
@@ -146,7 +152,10 @@ async fn rewinding_without_files_keeps_the_folder_as_it_is_now() {
     assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "uncommitted\n");
 
     // Files rewind only in a worktree; a folder used directly is shared only while no agent runs there
-    let in_place = eng.start_session(StartSession { profile: "mock".into(), title: "here".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    let in_place = eng
+        .start_session(StartSession { profile: "mock".into(), title: "here".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     assert!(matches!(eng.rewind_session(&in_place.id, &[], None, true).await, Err(CoreError::RewindNeedsWorktree)));
     assert!(matches!(eng.rewind_session(&in_place.id, &[], None, false).await, Err(CoreError::RewindSharedWorkspace(_))));
     eng.close_session(&in_place.id).await.unwrap();
@@ -161,7 +170,10 @@ async fn forking_at_a_reply_starts_a_worktree_on_the_folder_after_that_turn_on_a
     let repo = repo(&base);
     let eng = engine(&base.join("state"));
     let mut rx = eng.subscribe();
-    let src = eng.start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true, ..Default::default() }).await.unwrap();
+    let src = eng
+        .start_session(StartSession { profile: "mock".into(), title: "notes".into(), repo: repo.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
     let src_wt = PathBuf::from(src.worktree_path.clone().unwrap());
 
     // The folder after the reply's turn, then later edits the fork should not see
@@ -190,7 +202,10 @@ async fn forking_at_a_reply_starts_a_worktree_on_the_folder_after_that_turn_on_a
     assert!(eng.fork_session_at(&src.id, &turns, None, Some("missing")).await.is_err());
 
     // A session working in a folder directly forks into a worktree too, holding the folder as it is now
-    let in_place = eng.start_session(StartSession { profile: "mock".into(), title: "here".into(), repo: repo.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    let in_place = eng
+        .start_session(StartSession { profile: "mock".into(), title: "here".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
     std::fs::write(repo.join("a.txt"), "in place\n").unwrap();
     let from_folder = eng.fork_session_at(&in_place.id, &[], None, None).await.unwrap();
     let folder_wt = PathBuf::from(from_folder.worktree_path.clone().unwrap());
