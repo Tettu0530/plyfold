@@ -251,4 +251,18 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarSortRecentDetail:
     "Dans chaque groupe, la session avec l'activité la plus récente apparaît en premier. Les sessions épinglées peuvent toujours être ordonnées à la main.",
   sidebarSortManualDetail: "Dans chaque groupe, les sessions restent là où vous les glissez. Les nouvelles sessions non placées apparaissent en haut.",
+  sectionWorktrees: "Worktrees",
+  worktreesEmpty: "Aucune session n'a de worktree.",
+  worktreesNote: "Les worktrees des sessions, du moins récemment actif au plus récent. En supprimer un supprime aussi sa session.",
+  worktreesPicked: "{count} sur {total} sélectionnés",
+  worktreesPickMerged: "Sélectionner les fusionnés",
+  worktreesRemove: "{count, plural, one {Supprimer # worktree} other {Supprimer # worktrees}}",
+  worktreesRemoveConfirm:
+    "{count, plural, one {# session sera supprimée} other {# sessions seront supprimées}} avec leurs worktrees et branches. Action irréversible.",
+  worktreesRemoveRun: "Supprimer les sessions et worktrees",
+  worktreesRemoveFailed: "Impossible de supprimer « {title} » : {error}",
+  worktreesBusy: "Impossible à supprimer pendant un tour de l'agent",
+  worktreesTrashed: "Dans la corbeille",
+  worktreesMerged: "Fusionné dans {against}",
+  worktreesUnmerged: "{count, plural, one {# commit absent} other {# commits absents}} de {against}",
 };

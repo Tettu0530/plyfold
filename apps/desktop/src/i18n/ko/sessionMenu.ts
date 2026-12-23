@@ -28,4 +28,5 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunConfirm: "“{target}”를 사용하여 “{title}”와 동일한 명령을 새로운 worktree에서 실행하시겠습니까?",
   handOverRun: "인계",
   rerunRun: "다시 실행",
+  cleanUpWorktrees: "worktree 정리",
 };

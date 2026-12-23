@@ -828,7 +828,8 @@ export interface State extends PaneTabs {
   refreshComparisonHistory: () => void;
   /** Profiles screen (kept mounted during the close animation, like the diff screen) */
   profilesView: { closing: boolean } | null;
-  settingsView: { closing: boolean } | null;
+  /** `section`: the settings section to show on opening (else the one shown last) */
+  settingsView: { closing: boolean; section?: string } | null;
   /** Per-profile config options from the last session (used by drafts) */
   infoCache: InfoCache;
   effort: EffortPreferences;
@@ -837,7 +838,7 @@ export interface State extends PaneTabs {
   backgroundNotices: BackgroundNotice[];
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
-  openSettings: () => void;
+  openSettings: (section?: string) => void;
   closeSettings: () => void;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -2094,9 +2095,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set({ profilesView: null });
     },
 
-    openSettings: () => {
-      if (get().settingsView) return;
-      set({ settingsView: { closing: false } });
+    openSettings: (section) => {
+      if (get().settingsView && !section) return;
+      set({ settingsView: { closing: false, section } });
     },
 
     closeSettings: () => {

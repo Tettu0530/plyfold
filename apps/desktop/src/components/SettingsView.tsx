@@ -1,4 +1,5 @@
 import {
+  BrushCleaning,
   Bell,
   ChevronLeft,
   CircleArrowUp,
@@ -35,6 +36,7 @@ import { Keys } from "./Keys";
 import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
+import { WorktreeCleanup } from "./WorktreeCleanup";
 import { PluginSettings } from "./PluginSettings";
 import { SharedMcp } from "./SharedMcp";
 import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
@@ -66,6 +68,7 @@ const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "notifications", label: "settings.sectionNotifications", Icon: Bell },
   { id: "diff", label: "settings.sectionDiff", Icon: GitCompare },
   { id: "repos", label: "settings.sectionRepos", Icon: FolderGit2 },
+  { id: "worktrees", label: "settings.sectionWorktrees", Icon: BrushCleaning },
   { id: "mcp", label: "settings.sectionMcp", Icon: Plug },
   { id: "plugins", label: "settings.sectionPlugins", Icon: Puzzle },
   { id: "storage", label: "settings.sectionStorage", Icon: HardDrive },
@@ -99,6 +102,11 @@ export function SettingsView() {
       // Only a convenience
     }
   };
+  // Opened for one section (the sidebar's "Clean up worktrees"): show it
+  const asked = view?.section;
+  useEffect(() => {
+    if (asked && SECTIONS.some((sec) => sec.id === asked)) setCurrent(asked);
+  }, [asked, view]);
   const tabs = useRef<HTMLDivElement>(null);
   // ↑↓ move through the list (like a tab list), focusing and showing the section
   const onTabKey = (e: React.KeyboardEvent) => {
@@ -458,6 +466,10 @@ export function SettingsView() {
 
               <Section id="repos" title={t("settings.sectionRepos")}>
                 <RepoSettings onError={setError} />
+              </Section>
+
+              <Section id="worktrees" title={t("settings.sectionWorktrees")}>
+                <WorktreeCleanup />
               </Section>
 
               <Section id="mcp" title={t("settings.sectionMcp")}>

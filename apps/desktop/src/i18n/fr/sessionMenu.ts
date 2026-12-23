@@ -29,4 +29,5 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   rerunConfirm: "Exécuter la même instruction que « {title} » avec « {target} » dans un nouveau worktree ?",
   handOverRun: "Transférer",
   rerunRun: "Relancer",
+  cleanUpWorktrees: "Nettoyer les worktrees",
 };

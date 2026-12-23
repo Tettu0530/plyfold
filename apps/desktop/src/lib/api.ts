@@ -126,6 +126,7 @@ export const api = {
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<KeptBranch | null>("delete_session", { id, removeWorktree }),
   unmergedCommits: (ids: string[]) => invoke<UnmergedBranch[]>("unmerged_commits", { ids }),
+  worktreeSizes: (ids: string[]) => invoke<[string, number | null][]>("worktree_sizes", { ids }),
   trashSession: (id: string) => invoke<SessionRecord>("trash_session", { id }),
   restoreSession: (id: string) => invoke<SessionRecord>("restore_session", { id }),
   arrangeSession: (id: string, pinned: boolean, sortRank: number | null) => invoke<SessionRecord>("arrange_session", { id, pinned, sortRank }),
