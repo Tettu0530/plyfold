@@ -154,6 +154,7 @@ export const settings: Record<keyof typeof source, string> = {
   infoAgentsDetail: "每个智能体都作为 ACP 服务器，通过下面的命令启动。可在 config.toml 中更改",
   kbOpenDiff: "Git 与更改",
   kbSideChat: "侧边对话",
+  kbInbox: "打开待处理",
   update: "更新",
   updateDetail: "检查是否有新版本。启动后以及每 6 小时也会自动检查",
   updateCheck: "检查更新",

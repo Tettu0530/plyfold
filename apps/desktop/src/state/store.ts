@@ -1170,6 +1170,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
           toolCall: e.tool_call,
           options: e.options,
           ...(e.subagent_id ? { subagentId: e.subagent_id } : {}),
+          at: Date.now(),
         },
       ];
       break;
@@ -1177,7 +1178,7 @@ export function reduceEvent(sessions: Record<string, SessionView>, e: EngineEven
       next.permissions = v.permissions.filter((permission) => permission.permissionId !== e.permission_id);
       break;
     case "form_requested":
-      next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema }];
+      next.forms = [...v.forms, { id: e.form_id, message: e.message, schema: e.schema, at: Date.now() }];
       next.transcript = recordFormRequested(v.transcript, {
         id: e.form_id,
         toolCallId: e.tool_call_id ?? null,
@@ -1533,13 +1534,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const before = get().workflows[e.workflow.id];
           const { notify_permission, notify_workflow } = get().settings;
           const asking = get().sessions[e.workflow.session_id]?.record.title ?? t("store.fallbackTitle");
-          const note = (body: string) => notify({ title: asking, body, session: e.workflow.session_id });
+          const note = (body: string, quiet = false) => notify({ title: asking, body, session: e.workflow.session_id, quiet });
           if (e.workflow.status === "pending" && before?.status !== "pending" && notify_permission !== false) note(t("subagent.wfRequested"));
           if (e.workflow.question && e.workflow.question.question !== before?.question?.question && notify_permission !== false)
             note(t("subagent.wfQuestionAsked", { title: e.workflow.title }));
           // Stopped is the person's own doing
           if (before?.status === "running" && notify_workflow !== false) {
-            if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }));
+            if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }), true);
             if (e.workflow.status === "failed") note(t("store.notifyWorkflowFailed", { title: e.workflow.title }));
           }
           set((s) => ({
@@ -1598,7 +1599,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           if (subject?.record.side_of) return Object.keys(patch).length ? patch : s;
           const title = subject?.record.title ?? t("store.fallbackTitle");
           const sessionId = (e as { session_id?: string }).session_id;
-          const note = (body: string) => notify({ title, body, session: sessionId });
+          // A turn that finished well posts without a sound: nothing waits on the person
+          const note = (body: string, quiet = false) => notify({ title, body, session: sessionId, quiet });
           const { notify_permission, notify_turn_end, notify_delegate, notify_limit, notify_stalled } = get().settings;
           if (e.type === "permission_requested" && notify_permission !== false) note(t("store.notifyPermission"));
           if (e.type === "form_requested" && notify_permission !== false) note(t("permission.question"));
@@ -1613,9 +1615,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             } else if (inWorkflow) {
               // nothing
             } else if (delegated) {
-              if (notify_delegate !== false) note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyDelegateDone"));
+              if (notify_delegate !== false) note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyDelegateDone"), !e.error);
             } else if (notify_turn_end !== false) {
-              note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"));
+              note(e.error ? t("store.notifyError", { error: e.error }) : t("store.notifyTurnEnded"), !e.error);
             }
           }
           // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)

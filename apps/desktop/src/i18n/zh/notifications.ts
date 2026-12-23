@@ -1,4 +1,4 @@
-// Notifications.tsx (bell notification panel)
+// Notifications.tsx (bell notification panel) and Inbox.tsx (the "Needs you" inbox)
 import type { notifications as source } from "../ja/notifications";
 
 export const notifications: Record<keyof typeof source, string> = {
@@ -20,4 +20,16 @@ export const notifications: Record<keyof typeof source, string> = {
   newLabel: "{count} 条新通知",
   title: "通知",
   empty: "没有通知",
+  inboxTitle: "待处理",
+  inboxLabel: "{count} 项待处理",
+  inboxEmpty: "没有等待你处理的事项。",
+  inboxWorkflowApproval: "工作流等待允许",
+  inboxWorkflowQuestion: "来自工作流的问题",
+  inboxCheckFailed: "检查失败",
+  inboxComparison: "对比",
+  inboxWorkflow: "工作流",
+  inboxOpen: "打开",
+  inboxAllowAll: "全部允许（{kind}）",
+  inboxAllowAllConfirm: "以下 {count} 个权限请求将各允许一次。",
+  inboxAllowAllGo: "允许 {count} 个",
 };

@@ -15,7 +15,8 @@ export interface Verification {
 }
 
 const EMPTY: Verification = { results: {}, current: {}, errors: {}, running: false, serial: false };
-const useVerifications = create<Record<string, Verification>>(() => ({}));
+/** Check runs by comparison (run_group); the inbox reads failed ones from here */
+export const useVerifications = create<Record<string, Verification>>(() => ({}));
 
 export const useVerification = (group: string) => useVerifications((s) => s[group] ?? EMPTY);
 
