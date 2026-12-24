@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- The app icon on Windows fills its space, so it is as large as other apps' icons in the taskbar. It kept the margin that macOS icons have.
 - Updating on Windows no longer stops with "Error opening file for writing" on `artifact\node\win32-x64.exe`. The process behind artifact pages kept running after Plyfold quit and held the file; the installer now stops it first.
 
 ## [0.29.0] - 2026-12-24
