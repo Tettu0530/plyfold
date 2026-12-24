@@ -4,6 +4,18 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-24
+
+### Changed
+
+- A pane with a single tab shows that tab again. Without it, the empty tab bar looked as if nothing was open.
+
+### Fixed
+
+- The app icon on Windows fills its space, so it is as large as other apps' icons in the taskbar. It kept the margin that macOS icons have.
+- Updating on Windows no longer stops with "Error opening file for writing" on `artifact\node\win32-x64.exe`. The process behind artifact pages kept running after Plyfold quit and held the file; the installer now stops it first.
+- A new side chat or fork no longer starts thinking by itself. When the original conversation had background work, Claude Code answered a notice about it in the copy, which used up usage and could hang.
+
 ## [0.29.0] - 2026-12-24
 
 ### Added
@@ -1035,6 +1047,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.29.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.29.1
 [0.29.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.29.0
 [0.28.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.28.1
 [0.28.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.28.0

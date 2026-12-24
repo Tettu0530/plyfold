@@ -213,3 +213,53 @@ async fn side_chats_survive_app_restart() {
     eng.close_side_chat(&side.id).await.unwrap();
     assert!(eng.store().get_session(&side.id).is_err());
 }
+
+#[tokio::test]
+async fn a_copy_does_not_start_working_before_its_first_prompt() {
+    let base = tmp("side-wakes");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-qm", "init"]);
+
+    let eng = engine(&base.join("state"));
+    let mut rx = eng.subscribe();
+    let main = eng
+        .start_session(StartSession { profile: "mock".into(), title: "main".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    eng.prompt(&main.id, "wake the copy").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { status: Status::Idle, .. })).await;
+
+    let side = eng.open_side_chat(&main.id).await.unwrap();
+    let mut rx = eng.subscribe();
+    // The agent starts a turn in the copy, is told to stop, and ends it
+    let log = || eng.store().events(&side.id, None, 10_000).unwrap();
+    let has = |text: &str| log().iter().any(|e| e.payload.contains(text));
+    for _ in 0..500 {
+        if has("\"stopped\"") && log().last().is_some_and(|e| e.payload == plyfold_core::REPLAY_END) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(has("autonomous-turn-copy"), "the agent started a turn by itself");
+    assert!(has("session/cancel"), "it was told to stop");
+    assert!(has("\"stopped\""), "it stopped");
+    // Nothing of it reached the window, and the saved history marks it as not to be shown
+    while let Ok(e) = rx.try_recv() {
+        assert!(!matches!(&e, EngineEvent::Status { status: Status::Working, .. }), "not shown as working");
+        assert!(!matches!(&e, EngineEvent::Update { update, .. } if update.to_string().contains("nobody asked")), "its text is not shown");
+    }
+    assert_eq!(log().last().unwrap().payload, plyfold_core::REPLAY_END);
+    assert_eq!(eng.store().get_session(&side.id).unwrap().status, Status::Idle);
+
+    // The first prompt works as usual
+    eng.prompt(&side.id, "a question").await.unwrap();
+    let ended = wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    assert!(matches!(ended, EngineEvent::TurnEnded { stop_reason: Some(ref r), error: None, .. } if r == "end_turn"));
+    eng.close_side_chat(&side.id).await.unwrap();
+    eng.close_session(&main.id).await.unwrap();
+}

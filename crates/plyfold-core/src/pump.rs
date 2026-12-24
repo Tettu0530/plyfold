@@ -13,7 +13,7 @@ use crate::launch::release_mailbox;
 use crate::live::{Live, emit_info};
 use crate::options::{apply_pending_restore, sync_session_config};
 use crate::permissions::{permission_request, remember_tool_call};
-use crate::turn::{autonomous_turn, track_task};
+use crate::turn::{autonomous_turn, drop_copied_turn, track_task};
 use crate::{EngineEvent, Inner, elicitation, subagents};
 
 /// Most of an answer Plyfold keeps from a turn it runs for itself
@@ -58,6 +58,9 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 {
                     quiet.push_str(t);
                 }
+                return;
+            }
+            if !live.replaying.load(Ordering::SeqCst) && drop_copied_turn(inner, id, live, &session_id, update).await {
                 return;
             }
             if !live.replaying.load(Ordering::SeqCst) {
