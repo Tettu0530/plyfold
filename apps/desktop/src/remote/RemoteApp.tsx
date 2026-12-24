@@ -10,6 +10,7 @@ import {
   Inbox,
   LoaderCircle,
   MessagesSquare,
+  Plus,
   PowerOff,
   Shield,
   WifiOff,
@@ -24,6 +25,7 @@ import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Conversation } from "./Conversation";
 import { useFeed, type RemoteSession, type Waiting } from "./feed";
+import { NewSession } from "./NewSession";
 import { Pair } from "./Pair";
 import { useBadge, useOnScreen, usePush } from "./push";
 
@@ -47,12 +49,17 @@ function useOpenSession(): string | null {
   return open;
 }
 
+/** The address of the page that starts a session */
+const NEW = "new";
+
 const openSession = (id: string) => (location.hash = encodeURIComponent(id));
 
 export function RemoteApp() {
   const t = useT();
   const open = useOpenSession();
-  const { phase, access, sessions, waiting, log, reconnect } = useFeed(open);
+  const { phase, access, sessions, waiting, log, reconnect } = useFeed(open === NEW ? null : open);
+  // The list may not have it yet when its page opens
+  const [started, setStarted] = useState<string | null>(null);
   const [tab, setTab] = useState<"waiting" | "sessions">("waiting");
   const current = sessions?.find((s) => s.id === open) ?? null;
   const attention = useMemo(() => needsYou(sessions ?? [], waiting), [sessions, waiting]);
@@ -71,7 +78,27 @@ export function RemoteApp() {
           {t("remote.offline")}
         </p>
       )}
-      {open ? (
+      {open === NEW ? (
+        <>
+          <header className="flex h-12 shrink-0 items-center gap-1 border-b pr-4">
+            <button type="button" aria-label={t("remote.back")} onClick={() => (location.hash = "")} className="grid size-12 place-items-center">
+              <ChevronLeft className="size-5" aria-hidden />
+            </button>
+            <h1 className="min-w-0 grow truncate font-medium">{t("remote.newSession")}</h1>
+          </header>
+          {access === "operate" ? (
+            // Back from the new session goes to the list, not to this form
+            <NewSession
+              onStarted={(id) => {
+                setStarted(id);
+                location.replace(`#${encodeURIComponent(id)}`);
+              }}
+            />
+          ) : (
+            <Empty text={t(sessions ? "remote.viewing" : "remote.connecting")} />
+          )}
+        </>
+      ) : open ? (
         <>
           <header className="flex h-12 shrink-0 items-center gap-1 border-b pr-4">
             <button type="button" aria-label={t("remote.back")} onClick={() => (location.hash = "")} className="grid size-12 place-items-center">
@@ -81,7 +108,7 @@ export function RemoteApp() {
             {current && <Status session={current} waiting={waiting} />}
           </header>
           {!current ? (
-            <Empty text={t(sessions ? "remote.gone" : "remote.connecting")} />
+            <Empty text={t(sessions && open !== started ? "remote.gone" : "remote.connecting")} />
           ) : (
             <Conversation key={open} session={current} log={log} waiting={waiting.filter((w) => w.session_id === open)} operate={access === "operate"} />
           )}
@@ -90,6 +117,11 @@ export function RemoteApp() {
         <>
           <header className="flex h-12 shrink-0 items-center pl-4">
             <h1 className="grow text-base font-medium">{t(tab === "waiting" ? "remote.needsYou" : "remote.sessions")}</h1>
+            {tab === "sessions" && access === "operate" && (
+              <button type="button" aria-label={t("remote.newSession")} onClick={() => openSession(NEW)} className="grid size-12 place-items-center">
+                <Plus className="size-5" aria-hidden />
+              </button>
+            )}
             {notifications.push === "on" && (
               <button
                 type="button"

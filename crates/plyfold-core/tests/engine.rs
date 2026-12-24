@@ -899,7 +899,7 @@ async fn a_prompt_from_outside_is_shown_and_what_waits_can_be_answered_once() {
         eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     // A stopped session is opened again
     eng.close_session(&s.id).await.unwrap();
-    eng.prompt_from_outside(&s.id, "permission fetch").await.unwrap();
+    eng.prompt_from_outside(&s.id, "permission fetch", &[]).await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["text"] == "permission fetch")).await;
     wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await;
 
@@ -912,6 +912,13 @@ async fn a_prompt_from_outside_is_shown_and_what_waits_can_be_answered_once() {
     assert!(matches!(late, Err(plyfold_core::CoreError::UnknownPermission(_))), "{late:?}");
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     assert!(eng.waiting().is_empty());
+
+    // The window is given what the agent is given, so it shows a photo sent from a phone
+    let photo = plyfold_core::Attachment::Image { data: "iVBORw0KGgo=".into(), mime: "image/png".into(), name: None };
+    eng.prompt_from_outside(&s.id, "look", &[photo]).await.unwrap();
+    let shown = |e: &EngineEvent| matches!(e, EngineEvent::Update { update, .. } if update["text"] == "look" && update["prompt"].as_array().is_some_and(|b| b.len() == 2));
+    wait_for(&mut rx, shown).await;
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     eng.close_session(&s.id).await.unwrap();
 }
 

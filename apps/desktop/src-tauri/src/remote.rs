@@ -24,7 +24,8 @@ use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use plyfold_core::{CoreError, Engine, EngineEvent, FormAnswer, Waiting};
+use base64::Engine as _;
+use plyfold_core::{Attachment, Category, CoreError, Engine, EngineEvent, FormAnswer, StartSession, Waiting};
 use plyfold_store::{EventRecord, SessionStatus, WorkflowStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -49,6 +50,10 @@ const MAX_PROMPT: usize = 20_000;
 /// The longest prompt a phone may send, and the largest request that carries one
 const MAX_SENT_PROMPT: usize = 100_000;
 const MAX_BODY: usize = 512 * 1024;
+/// Photos the phone has already made smaller
+const MAX_IMAGES: usize = 4;
+const MAX_IMAGE: usize = 3 * 1024 * 1024;
+const MAX_MESSAGE: usize = MAX_BODY + MAX_IMAGES * (MAX_IMAGE / 3 * 4 + 1024);
 const MAX_SENT: usize = 64;
 /// What a permission is for must be seen whole to be allowed. Longer than this, it can only be refused from a phone
 const MAX_DETAIL: usize = 60_000;
@@ -115,10 +120,11 @@ pub(crate) struct Remote {
 
 /// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once
 #[derive(Default)]
-struct Sent(VecDeque<(String, Arc<OnceCell<()>>)>);
+/// Each keeps what was answered: nothing for a message, the session for a new one
+struct Sent(VecDeque<(String, Arc<OnceCell<String>>)>);
 
 impl Sent {
-    fn cell(&mut self, key: String) -> Arc<OnceCell<()>> {
+    fn cell(&mut self, key: String) -> Arc<OnceCell<String>> {
         if let Some((_, cell)) = self.0.iter().find(|(k, _)| *k == key) {
             return cell.clone();
         }
@@ -236,16 +242,22 @@ impl Remote {
         self.devices.lock().unwrap().iter().find(|d| d.id == id && d.approved).map(|d| d.access)
     }
 
-    /// The device behind a request that changes something, if it may do so in this session
-    fn operator(&self, headers: &HeaderMap, session: &str) -> Result<String, StatusCode> {
+    /// The device behind a request that changes something, if it may do so at all
+    fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
         let device = self.device(headers).ok_or(StatusCode::UNAUTHORIZED)?;
         if !device.approved || device.access != Access::Operate {
             return Err(StatusCode::FORBIDDEN);
         }
+        Ok(device.id)
+    }
+
+    /// The same, for something done in this session
+    fn operator(&self, headers: &HeaderMap, session: &str) -> Result<String, StatusCode> {
+        let device = self.operates(headers)?;
         if !self.engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
             return Err(StatusCode::NOT_FOUND);
         }
-        Ok(device.id)
+        Ok(device)
     }
 
     fn seen(&self, id: &str) {
@@ -327,7 +339,9 @@ fn router(remote: Arc<Remote>) -> axum::Router {
         .route("/api/me", get(me))
         .route("/api/pair", post(pair))
         .route("/api/events", get(events))
-        .route("/api/prompt", post(prompt).layer(DefaultBodyLimit::max(MAX_BODY)))
+        .route("/api/prompt", post(prompt).layer(DefaultBodyLimit::max(MAX_MESSAGE)))
+        .route("/api/new", get(choices))
+        .route("/api/start", post(start).layer(DefaultBodyLimit::max(MAX_MESSAGE)))
         .route("/api/stop", post(stop))
         .route("/api/push", get(push_state).post(set_push).layer(DefaultBodyLimit::max(8 * 1024)))
         .route("/api/screen", post(screen))
@@ -352,7 +366,13 @@ fn same_site(headers: &HeaderMap, method: &Method, allowed: impl Fn(&str) -> boo
 
 async fn guard(Shared(remote): Shared<Arc<Remote>>, request: Request, next: Next) -> Response {
     let ok = same_site(request.headers(), request.method(), |h| remote.allowed_host(h));
-    let mut response = if ok { next.run(request).await } else { StatusCode::FORBIDDEN.into_response() };
+    // A message with photos is large: it is read only from a device that may send one
+    let large = matches!(request.uri().path(), "/api/prompt" | "/api/start");
+    let mut response = match remote.operates(request.headers()) {
+        _ if !ok => StatusCode::FORBIDDEN.into_response(),
+        Err(status) if large => status.into_response(),
+        _ => next.run(request).await,
+    };
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -441,6 +461,21 @@ struct PromptBody {
     /// The phone's own id for this message
     id: String,
     text: String,
+    #[serde(default)]
+    images: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct StartBody {
+    /// The phone's own id for this session
+    id: String,
+    /// One of the folders and profiles `choices` gave
+    folder: String,
+    profile: String,
+    worktree: bool,
+    text: String,
+    #[serde(default)]
+    images: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -489,12 +524,151 @@ async fn prompt(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bo
         Ok(device) => device,
         Err(status) => return status.into_response(),
     };
-    if body.text.trim().is_empty() || body.text.chars().count() > MAX_SENT_PROMPT || body.id.is_empty() || body.id.len() > 64 {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
+    let Some(images) = message(&body.id, &body.text, &body.images) else { return StatusCode::BAD_REQUEST.into_response() };
     let cell = remote.sent.lock().unwrap().cell(format!("{device} {}", body.id));
     let engine = remote.engine.clone();
-    act(async move { cell.get_or_try_init(|| engine.prompt_from_outside(&body.session, &body.text)).await.map(|_| ()) }).await
+    act(async move {
+        let run = async || engine.prompt_from_outside(&body.session, &body.text, &images).await.map(|()| String::new());
+        cell.get_or_try_init(run).await.map(|_| ())
+    })
+    .await
+}
+
+/// The photos of a message that can be sent: it says or shows something, and all of it is within the limits
+fn message(id: &str, text: &str, images: &[String]) -> Option<Vec<Attachment>> {
+    let fits = !id.is_empty() && id.len() <= 64 && text.chars().count() <= MAX_SENT_PROMPT && images.len() <= MAX_IMAGES;
+    if !fits || (text.trim().is_empty() && images.is_empty()) {
+        return None;
+    }
+    let image = |data: &String| {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok().filter(|b| b.len() <= MAX_IMAGE)?;
+        let mime = plyfold_core::attach::sniff_image(&bytes)?.to_string();
+        Some(Attachment::Image { data: data.clone(), mime, name: None })
+    };
+    images.iter().map(image).collect()
+}
+
+/// A folder's id for the phone, which is not told its path
+fn folder_id(path: &str) -> String {
+    hash(path)[..16].to_string()
+}
+
+/// Folders sessions have worked in that are still there, the latest first
+fn folders(engine: &Engine) -> Vec<String> {
+    let mut sessions: Vec<_> = engine.store().list_sessions().unwrap_or_default().into_iter().filter(|s| !s.chat && s.side_of.is_none()).collect();
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
+    let mut seen = HashSet::new();
+    let known = engine.known_repos().unwrap_or_default();
+    sessions.into_iter().filter_map(|s| s.repo_path).chain(known).filter(|p| seen.insert(p.clone()) && Path::new(p).is_dir()).collect()
+}
+
+/// The last part of a path, with the one before it when another folder has the same name
+fn folder_names(paths: &[String]) -> Vec<String> {
+    let parts = |path: &str| path.rsplit(['/', '\\']).filter(|p| !p.is_empty()).take(2).map(str::to_string).collect::<Vec<_>>();
+    let all: Vec<_> = paths.iter().map(|p| parts(p)).collect();
+    all.iter()
+        .map(|p| {
+            let same = all.iter().filter(|q| q.first() == p.first()).count() > 1;
+            p.iter().take(if same { 2 } else { 1 }).rev().cloned().collect::<Vec<_>>().join("/")
+        })
+        .collect()
+}
+
+/// What a new session can be started with
+async fn choices(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Response {
+    if let Err(status) = remote.operates(&headers) {
+        return status.into_response();
+    }
+    let Some(state) = remote.app.try_state::<AppState>() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let engine = remote.engine.clone();
+    let Ok(paths) = tauri::async_runtime::spawn_blocking(move || folders(&engine)).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let names = folder_names(&paths);
+    let folders: Vec<_> =
+        paths.iter().zip(names).map(|(path, name)| json!({ "id": folder_id(path), "name": name, "git": crate::dirs::is_git(Path::new(path)) })).collect();
+    let profiles: Vec<_> = state
+        .config
+        .read()
+        .unwrap()
+        .profiles
+        .iter()
+        .map(|(name, p)| json!({ "name": name, "label": p.label.as_deref().unwrap_or(name), "agent": p.agent }))
+        .collect();
+    let profile = state.settings.read().unwrap().default_profile.clone();
+    Json(json!({ "folders": folders, "profiles": profiles, "profile": profile })).into_response()
+}
+
+/// Start a session and send its first message. Answers with the session; `unsent` says why the message did not go
+async fn start(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<StartBody>) -> Response {
+    let device = match remote.operates(&headers) {
+        Ok(device) => device,
+        Err(status) => return status.into_response(),
+    };
+    let Some(images) = message(&body.id, &body.text, &body.images) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some(state) = remote.app.try_state::<AppState>() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    if !state.config.read().unwrap().profiles.contains_key(&body.profile) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let mode = state.settings.read().unwrap().default_mode.clone();
+    let cell = remote.sent.lock().unwrap().cell(format!("{device} {}", body.id));
+    let engine = remote.engine.clone();
+    // To its end, even if the phone goes away meanwhile. Asked again, it gives the session it made
+    let done = tauri::async_runtime::spawn(async move {
+        cell.get_or_try_init(async || {
+            let from = engine.clone();
+            let folder = tauri::async_runtime::spawn_blocking(move || folders(&from).into_iter().find(|p| folder_id(p) == body.folder));
+            let repo = folder.await.ok().flatten().ok_or_else(|| CoreError::Io(std::io::ErrorKind::NotFound.into()))?;
+            let worktree = body.worktree && crate::dirs::is_git(Path::new(&repo));
+            let request = StartSession {
+                title: title_of(&body.text),
+                branch_hint: Some(body.text.clone()).filter(|t| worktree && !t.trim().is_empty()),
+                profile: body.profile.clone(),
+                repo: repo.into(),
+                worktree,
+                base: None,
+            };
+            let id = engine.start_session(request).await?.id;
+            let first = async {
+                use_mode(&engine, &id, &mode).await?;
+                engine.prompt_from_outside(&id, &body.text, &images).await
+            };
+            let unsent = first.await.err().map(|e| e.to_string());
+            Ok::<_, CoreError>(json!({ "session": id, "unsent": unsent }).to_string())
+        })
+        .await
+        .cloned()
+    });
+    match done.await {
+        Ok(Ok(made)) => ([(header::CONTENT_TYPE, "application/json")], made).into_response(),
+        Ok(Err(error)) => {
+            let (status, reason) = refusal(&error);
+            (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// A session is called by the first line of its first message, as in the window
+fn title_of(text: &str) -> String {
+    let line: String = text.trim().lines().next().unwrap_or_default().chars().take(40).collect();
+    if line.is_empty() {
+        return plyfold_i18n::tr!("新しいセッション", "New session", "新会话", "Nueva sesión", "Nova sessão", "Nouvelle session", "새 세션", "Новая сессия");
+    }
+    line
+}
+
+/// The mode Settings gives new sessions, for an agent that has it
+async fn use_mode(engine: &Engine, id: &str, mode: &str) -> Result<(), CoreError> {
+    let Some(info) = engine.session_info(id).filter(|_| !mode.is_empty()) else { return Ok(()) };
+    if let Some(option) = info.option(Category::Mode) {
+        if option.current.as_deref() != Some(mode) && option.choices.iter().any(|c| c.value == mode) {
+            return engine.set_config_option(id, &option.id, mode).await;
+        }
+    } else if info.current_mode.as_deref() != Some(mode) && info.modes.iter().any(|m| m.value == mode) {
+        return engine.set_mode(id, mode).await;
+    }
+    Ok(())
 }
 
 async fn stop(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<StopBody>) -> Response {
@@ -1309,6 +1483,23 @@ mod tests {
     }
 
     #[test]
+    fn a_message_needs_something_to_say_and_real_images() {
+        let png = base64::engine::general_purpose::STANDARD.encode([0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0]);
+        assert!(message("1", "hello", &[]).is_some_and(|a| a.is_empty()));
+        assert!(matches!(message("1", "", std::slice::from_ref(&png)).as_deref(), Some([Attachment::Image { mime, .. }]) if mime == "image/png"));
+        assert!(message("1", "  ", &[]).is_none());
+        assert!(message("", "hello", &[]).is_none());
+        assert!(message("1", "hello", &["aGVsbG8=".into()]).is_none(), "not an image");
+        assert!(message("1", "hello", &vec![png; MAX_IMAGES + 1]).is_none());
+    }
+
+    #[test]
+    fn folders_with_the_same_name_are_told_apart() {
+        let names = folder_names(&["/a/work/app".into(), "/b/home/app".into(), "C:\\code\\site".into()]);
+        assert_eq!(names, ["work/app", "home/app", "site"]);
+    }
+
+    #[test]
     fn a_code_works_once_and_not_after_wrong_tries_or_time() {
         let now = Instant::now();
         let fresh = || Some(Pairing { code: "123456".into(), until: now + CODE_LIFE, tries: 0 });
@@ -1337,7 +1528,7 @@ mod tests {
         let runs = std::cell::Cell::new(0);
         let run = |ok: bool| {
             runs.set(runs.get() + 1);
-            async move { if ok { Ok(()) } else { Err(()) } }
+            async move { if ok { Ok(String::new()) } else { Err(()) } }
         };
         assert!(sent.cell("a".into()).get_or_try_init(|| run(false)).await.is_err());
         for _ in 0..3 {

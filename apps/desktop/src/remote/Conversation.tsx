@@ -9,7 +9,7 @@ import { Asks } from "./Asks";
 import { Composer } from "./Composer";
 import { Empty } from "./RemoteApp";
 import type { Log, RemoteSession, Waiting } from "./feed";
-import type { Failure } from "./send";
+import { unsent, type Failure } from "./send";
 
 type Block = { kind: "tools"; tools: ToolCall[] } | { kind: "item"; item: TranscriptItem };
 
@@ -50,7 +50,7 @@ export function Conversation({ session, log, waiting, operate }: { session: Remo
     return () => watch.disconnect();
   }, [following, blocks === null]); // eslint-disable-line react-hooks/exhaustive-deps
   // Kept here, not in the card it is about: a card already answered elsewhere is gone by the time this is read
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(() => unsent.get(session.id)?.failure ?? null);
   useEffect(() => {
     if (!failure) return;
     const timer = setTimeout(() => setFailure(null), NOTE_MS);

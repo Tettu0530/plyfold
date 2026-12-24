@@ -50,6 +50,15 @@ describe("transcript", () => {
     expect(fromHistory([handoff, request, reply].map(record))).toEqual(live);
   });
 
+  it("shows the photos of a message sent from a phone", () => {
+    const prompt = [
+      { type: "text", text: "look" },
+      { type: "image", data: "AAAA", mimeType: "image/jpeg" },
+    ];
+    const live = applyUpdate(emptyTranscript(), { sessionUpdate: "plyfold_mailbox_turn", text: "look", prompt }, 100);
+    expect(live.items).toMatchObject([{ kind: "user", text: "look", attachments: [{ kind: "image", src: "data:image/jpeg;base64,AAAA" }] }]);
+  });
+
   it("puts a turn's changes on its stats row, live and from the log", () => {
     const before = "a".repeat(40);
     const after = "b".repeat(40);
