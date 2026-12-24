@@ -1,10 +1,9 @@
 /* Only the phone page loads this (see main.tsx) */
 
-/* No pinch or double-tap zoom: this is an app screen, and zooming leaves its bars half off the screen. Scrolling stays,
-   sideways too (code and tables). iOS ignores user-scalable=no, but not this */
-html,
+/* No double-tap zoom: this is an app screen, and zooming leaves its bars half off the screen. Pinching is stopped in
+   main.tsx. Not "pan-x pan-y", which would stop both: with it on every element, lists did not scroll on an iPhone */
 html * {
-  touch-action: pan-x pan-y;
+  touch-action: manipulation;
 }
 
 .remote-screen {

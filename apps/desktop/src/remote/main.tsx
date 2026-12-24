@@ -8,8 +8,8 @@ import "@/index.css";
 import "./remote.css";
 import { RemoteApp } from "./RemoteApp";
 
-// iOS also zooms on its own gesture events
-document.addEventListener("gesturestart", (e) => e.preventDefault());
+// No pinch zoom. iOS ignores user-scalable=no, but not this. One finger, which scrolls, sends no gesture events
+for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
 
 const root = createRoot(document.getElementById("root")!);
 void initLang()
