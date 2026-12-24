@@ -1,0 +1,23 @@
+/* Only the phone page loads this (see main.tsx) */
+
+/* No pinch or double-tap zoom: this is an app screen, and zooming leaves its bars half off the screen. Scrolling stays,
+   sideways too (code and tables). iOS ignores user-scalable=no, but not this */
+html,
+html * {
+  touch-action: pan-x pan-y;
+}
+
+.remote-screen {
+  height: 100dvh;
+}
+
+/* Opened from the Home Screen, iOS can leave the status bar's height out of dvh and percentages, which leaves a gap at
+   the bottom. vh is the whole screen there */
+@media (display-mode: standalone) {
+  html,
+  body,
+  #root,
+  .remote-screen {
+    height: 100vh;
+  }
+}

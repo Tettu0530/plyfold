@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { fromHistory, type ToolCall, type TranscriptItem } from "@/state/transcript";
 import { Empty } from "./RemoteApp";
 import type { Log, Waiting } from "./feed";
@@ -47,7 +48,11 @@ export function Conversation({ log, waiting }: { log: Log | undefined; waiting: 
           const el = e.currentTarget;
           setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
         }}
-        className="flex min-h-0 grow flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 select-text"
+        // The text runs on behind the home indicator; only its end stays clear of it
+        className={cn(
+          "flex min-h-0 grow flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 select-text",
+          waiting.length > 0 ? "pb-4" : "pb-[calc(env(safe-area-inset-bottom)+1rem)]",
+        )}
       >
         {start > 0 ? (
           <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-11 shrink-0 text-muted-foreground">
@@ -64,13 +69,13 @@ export function Conversation({ log, waiting }: { log: Log | undefined; waiting: 
           type="button"
           aria-label={t("remote.toLatest")}
           onClick={() => setFollowing(true)}
-          className="absolute right-4 bottom-4 grid size-11 place-items-center rounded-lg border bg-popover shadow-lg"
+          className="absolute right-4 bottom-[calc(env(safe-area-inset-bottom)+1rem)] grid size-11 place-items-center rounded-lg border bg-popover shadow-lg"
         >
           <ArrowDown className="size-5" aria-hidden />
         </button>
       )}
       {waiting.length > 0 && (
-        <div className="flex max-h-48 shrink-0 flex-col gap-3 overflow-y-auto border-t px-4 py-3">
+        <div className="flex max-h-48 shrink-0 flex-col gap-3 overflow-y-auto border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
           {waiting.map((w) => (
             <p key={w.id} className="flex gap-2">
               {w.kind === "permission" ? (
@@ -84,7 +89,6 @@ export function Conversation({ log, waiting }: { log: Log | undefined; waiting: 
           <p className="text-xs text-muted-foreground">{t("remote.answerOnComputer")}</p>
         </div>
       )}
-      <div className="h-[env(safe-area-inset-bottom)] shrink-0" />
     </div>
   );
 }

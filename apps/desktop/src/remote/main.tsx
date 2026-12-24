@@ -5,7 +5,11 @@ import { createRoot } from "react-dom/client";
 
 import { initLang } from "@/i18n";
 import "@/index.css";
+import "./remote.css";
 import { RemoteApp } from "./RemoteApp";
+
+// iOS also zooms on its own gesture events
+document.addEventListener("gesturestart", (e) => e.preventDefault());
 
 const root = createRoot(document.getElementById("root")!);
 void initLang()
