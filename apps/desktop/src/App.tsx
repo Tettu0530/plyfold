@@ -17,13 +17,12 @@ import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { PluginInstallDialog } from "./components/PluginInstallDialog";
 import { watchPackages } from "./state/pluginPackage";
 import { updatePromptIsOpen, useUpdate } from "./state/update";
-import { ViewTabs } from "@/components/ViewTabs";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { tabDomId } from "./components/pane/PaneTabs";
 import { Sidebar } from "./components/Sidebar";
+import { ViewTabs } from "./components/ViewTabs";
 import { useT } from "./i18n";
 import { inTauri } from "./lib/api";
-import { repoName } from "./lib/format";
 import { leaves } from "./state/layout";
 import { tabsAt } from "./state/paneTabs";
 import { filesSessionOf, isFiles, isSubagent, subagentTargetOf, useStore } from "./state/store";
@@ -49,7 +48,7 @@ function useShortcuts() {
   // A clicked notification opens the session it is about
   useEffect(() => {
     const off = onNotificationOpened((session) => {
-      if (session && useStore.getState().records[session]) void useStore.getState().openInPane(session);
+      if (session && useStore.getState().records[session]) void useStore.getState().switchToSession(session);
     });
     return () => void off.then((f) => f());
   }, []);
@@ -102,6 +101,10 @@ function useShortcuts() {
         s.focusPane(slot);
         s.focusPaneInput(slot);
       };
+      const stepView = (d: number) => {
+        const at = s.viewTabs.findIndex((v) => !v.view);
+        s.showView(s.viewTabs[(at + d + s.viewTabs.length) % s.viewTabs.length].id);
+      };
       const run: Record<Exclude<Action, "attach" | "markdownSource">, () => void> = {
         search: () => s.setSearchOpen(!s.searchOpen),
         find: () => {
@@ -129,6 +132,12 @@ function useShortcuts() {
         closePane: () => s.paneCount > 1 && s.removePane(s.focusedPane),
         focusNext: () => step(1),
         focusPrev: () => step(-1),
+        nextView: () => stepView(1),
+        prevView: () => stepView(-1),
+        closeView: () => {
+          const current = s.viewTabs.find((v) => !v.view);
+          if (current) s.closeView(current.id);
+        },
         zoomIn: () => zoom(1),
         zoomOut: () => zoom(-1),
         zoomReset: () => void s.saveSettings({ ui_scale: 100 }).catch(() => {}),
@@ -182,11 +191,6 @@ export default function App() {
   const searchOpen = useStore((s) => s.searchOpen);
   const quickOpen = useStore((s) => s.quickOpen !== null);
   const uiScale = useStore((s) => s.settings.ui_scale ?? 100);
-  const focusedRepo = useStore((s) => {
-    const id = s.panes[s.focusedPane];
-    return id ? (s.sessions[id]?.record.repo_path ?? null) : null;
-  });
-  const viewCount = useStore((s) => s.viewTabs.length);
   const fullscreen = useFullscreen();
   // The macOS window controls are drawn by the system, not the page, so the header keeps its size when the page zooms
   const nativeTitleBar = isMac && inTauri && !fullscreen;
@@ -216,7 +220,7 @@ export default function App() {
         <header
           data-tauri-drag-region
           style={nativeTitleBar ? { zoom: 100 / uiScale } : undefined}
-          className={`grid shrink-0 ${viewCount > 1 ? "grid-cols-[max-content_minmax(0,1fr)_max-content]" : "grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)]"} items-center gap-2 border-b ${nativeTitleBar ? "h-11" : "h-10"}`}
+          className={`grid shrink-0 grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-2 border-b ${nativeTitleBar ? "h-11" : "h-10"}`}
         >
           <div data-tauri-drag-region className={`flex items-center gap-2 ${nativeTitleBar ? "pl-[84px]" : "pl-2"}`}>
             <button
@@ -235,13 +239,7 @@ export default function App() {
               <span>Plyfold</span>
             </span>
           </div>
-          {viewCount > 1 ? (
-            <ViewTabs />
-          ) : (
-            <span data-tauri-drag-region className="pointer-events-none truncate justify-self-center font-medium">
-              {focusedRepo ? repoName(focusedRepo) : null}
-            </span>
-          )}
+          <ViewTabs />
           <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
             <UsageLimitsButton />
             <ArtifactLibraryButton />

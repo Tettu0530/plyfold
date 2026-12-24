@@ -68,7 +68,7 @@ function hitTest(x: number, y: number, item: DragItem): Target | null {
   if (item.kind !== "pane" && bar && barRect && x >= barRect.left && x <= barRect.right && y >= barRect.top && y <= barRect.bottom) {
     const tabs = Array.from(bar.querySelectorAll("[data-tab-item]"), (tab) => tab.getBoundingClientRect());
     const before = tabs.findIndex((tab) => x < (tab.left + tab.right) / 2);
-    const index = before < 0 ? tabs.length : before;
+    const index = before < 0 ? tabsAt(state, slot).length : before;
     const position = tabs[index]?.left ?? tabs.at(-1)?.right ?? barRect.left;
     const left = Math.min(barRect.right - 2, Math.max(barRect.left, position - 1));
     return { slot, zone: "insert", index, rect: new DOMRect(left, barRect.top + 4, 2, barRect.height - 8) };

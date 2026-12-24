@@ -8,6 +8,7 @@ import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { fileNameOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
+import { leaves } from "@/state/layout";
 import { tabsAt } from "@/state/paneTabs";
 import {
   COMPARISON_HISTORY_PANE,
@@ -342,6 +343,8 @@ export function PaneTabBar({ slot, tabs, selected }: { slot: number; tabs: reado
   const t = useT();
   const focused = useStore((s) => s.focusedPane === slot);
   const record = useStore((s) => (selected ? s.sessions[selected]?.record : undefined));
+  // The only session of a view is named by the view's tab in the title bar already
+  const alone = useStore((s) => tabs.length === 1 && !!record && leaves(s.layout).length === 1);
   const header = useRef<HTMLDivElement>(null);
   const width = useWidth(header);
   const onTabKey = (e: KeyboardEvent) => {
@@ -381,12 +384,12 @@ export function PaneTabBar({ slot, tabs, selected }: { slot: number; tabs: reado
           className="flex min-w-0 flex-1 cursor-grab"
         >
           <div
-            role={tabs.length > 0 ? "tablist" : undefined}
-            aria-label={tabs.length > 0 ? t("pane.tabs", { n: slot + 1 }) : undefined}
+            role={tabs.length > 0 && !alone ? "tablist" : undefined}
+            aria-label={tabs.length > 0 && !alone ? t("pane.tabs", { n: slot + 1 }) : undefined}
             onKeyDown={onTabKey}
             className="pane-tab-list"
           >
-            {tabs.map((id) => (
+            {(alone ? [] : tabs).map((id) => (
               <Tab key={id} id={id} slot={slot} selected={selected === id} hasOtherTabs={tabs.length > 1} />
             ))}
           </div>

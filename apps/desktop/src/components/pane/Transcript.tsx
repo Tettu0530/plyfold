@@ -396,7 +396,7 @@ function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?
             !compact && "inline",
             "cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
           )}
-          onClick={() => void useStore.getState().openInPane(peer.id).catch(console.error)}
+          onClick={() => void useStore.getState().switchToSession(peer.id).catch(console.error)}
         >
           {text}
         </button>

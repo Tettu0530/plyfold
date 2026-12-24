@@ -22,6 +22,7 @@ import { memo, useId, useMemo, useRef, useState } from "react";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { shownTabs } from "@/state/sessionLayouts";
 import {
   COMPARISON_HISTORY_PANE,
   SIDEBAR_DEFAULT,
@@ -87,8 +88,10 @@ export function Sidebar() {
   const hideSuspended = useStore((s) => !!s.settings.sidebar_hide_suspended);
   // A delegated session is shown under the session that started it (its badge and side panel), not as a row
   const listed = useMemo(() => Object.values(records).filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records)), [records]);
+  const viewTabs = useStore((s) => s.viewTabs);
   const open = new Set(openTabs({ panes, paneTabs, layout }));
-  const hidden = hideSuspended ? hiddenBySuspendFilter(listed, open) : null;
+  // Sessions in a view put away count as open: their rows stay
+  const hidden = hideSuspended ? hiddenBySuspendFilter(listed, new Set([...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))])) : null;
   const hiddenKey = hidden ? [...hidden].join("\0") : "";
   const { pinned, groups } = useMemo(() => {
     const shown = hiddenKey ? listed.filter((r) => !hiddenKey.split("\0").includes(r.id)) : listed;

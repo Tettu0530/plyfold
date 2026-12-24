@@ -5,13 +5,20 @@
 // one view, so opening it always leads to the same place. Pure functions only (the store applies them).
 
 import { leaves, preset } from "./layout";
-import { replaceTab, setTabs, tabsAt } from "./paneTabs";
+import { paneOf, placeTab, replaceTab, setTabs, tabsAt } from "./paneTabs";
 import { filterView, isSessionTab, parseSaved, persistable, shownTabs, tabOwner, type SessionLayout, type ViewShape } from "./sessionLayouts";
 
 export interface ViewTab {
   id: string;
   /** Null for the view on screen */
   view: SessionLayout | null;
+  /** Set by the user; without one the tab is named after its sessions */
+  name?: string;
+  /**
+   * Opened only to look at: the next session opened from the sidebar takes its place. Sending a message, adding a tab
+   * or a pane, or naming the view keeps it
+   */
+  preview?: boolean;
 }
 
 export const VIEW_TABS_KEY = "plyfold.viewTabs";
@@ -49,6 +56,16 @@ export function replaceInViews(views: ViewTab[], from: string, to: string): View
   return views.map((tab) => (tab.view && shownTabs(tab.view).includes(from) ? { ...tab, view: { ...tab.view, ...replaceTab(tab.view, from, to) } } : tab));
 }
 
+/** Open a tab to the right of `beside`, in the view put away that holds it. Null when none does */
+export function besideInViews(views: ViewTab[], beside: string, id: string): ViewTab[] | null {
+  const at = viewWith(views, beside);
+  if (!at?.view) return null;
+  const placed = placeTab(at.view, id, paneOf(at.view, beside), "right");
+  if (!placed || !("layout" in placed)) return null;
+  const { layout, panes, paneTabs, focusedPane } = placed;
+  return views.map((tab) => (tab === at ? { ...tab, preview: undefined, view: { ...at.view!, layout, panes, paneTabs, focusedPane } } : tab));
+}
+
 /** The layouts put away, by view, together with the ones kept for closed sessions (for terminals still running in them) */
 export function putAway(saved: Record<string, SessionLayout>, views: readonly ViewTab[]): Record<string, SessionLayout> {
   const out = { ...saved };
@@ -56,30 +73,33 @@ export function putAway(saved: Record<string, SessionLayout>, views: readonly Vi
   return out;
 }
 
-export function serializeViews(views: readonly ViewTab[]): string {
+/** `live` is the view on screen: it is saved like the others, so all of them come back the same way */
+export function serializeViews(views: readonly ViewTab[], live: SessionLayout): string {
+  const current = views.find((tab) => !tab.view)?.id;
   const tabs = views.flatMap((tab) => {
-    if (!tab.view) return [tab];
-    const kept = filterView(tab.view, persistable);
-    return shownTabs(kept).length ? [{ id: tab.id, view: { ...tab.view, ...kept } }] : [];
+    const view = tab.view ?? live;
+    const kept = filterView(view, persistable);
+    return shownTabs(kept).length ? [{ ...tab, view: { ...view, ...kept } }] : [];
   });
-  return JSON.stringify({ version: 1, tabs });
+  return JSON.stringify({ version: 2, current, tabs });
 }
 
-/** Null when nothing usable was saved. Exactly one tab stands for the view on screen */
-export function parseViews(raw: unknown): ViewTab[] | null {
-  const tabs = (raw as { version?: unknown; tabs?: unknown } | null)?.tabs;
-  if ((raw as { version?: unknown } | null)?.version !== 1 || !Array.isArray(tabs)) return null;
-  const out: ViewTab[] = [];
-  for (const tab of tabs as Partial<ViewTab>[]) {
+/** What serializeViews wrote, with the view on screen apart. Null when nothing usable was saved */
+export function parseViews(raw: unknown): { tabs: ViewTab[]; live: SessionLayout | null } | null {
+  const saved = raw as { version?: unknown; current?: unknown; tabs?: unknown } | null;
+  if (!saved || saved.version !== 2 || !Array.isArray(saved.tabs)) return null;
+  const tabs: ViewTab[] = [];
+  for (const tab of saved.tabs as Partial<ViewTab>[]) {
     if (!tab || typeof tab.id !== "string") continue;
-    if (tab.view === null) {
-      if (!out.some((t) => t.view === null)) out.push({ id: tab.id, view: null });
-      continue;
-    }
     const view = parseSaved({ version: 1, views: { [tab.id]: tab.view } })[tab.id];
-    if (view) out.push({ id: tab.id, view });
+    if (!view) continue;
+    tabs.push({ id: tab.id, view, ...(typeof tab.name === "string" ? { name: tab.name } : {}), ...(tab.preview === true ? { preview: true } : {}) });
   }
-  return out.some((t) => t.view === null) ? out : null;
+  if (!tabs.length) return null;
+  const current = tabs.find((tab) => tab.id === saved.current);
+  // The view on screen was not saved (only a draft in it, say): an empty one stands for it
+  if (!current) return { tabs: [...tabs, { id: newViewId(), view: null }], live: null };
+  return { tabs: tabs.map((tab) => (tab === current ? { ...tab, view: null } : tab)), live: current.view };
 }
 
 /** The tabs of a view in reading order, sessions first: what its tab in the title bar is named after */
