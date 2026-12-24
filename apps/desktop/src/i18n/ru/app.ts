@@ -2,7 +2,6 @@
 import type { app as source } from "../ja/app";
 
 export const app: Record<keyof typeof source, string> = {
-  artifacts: "Артефакты",
   browserOnly: "Браузер является лишь для просмотры. Запуск с использованием Tauri необходим для подключения к движку.",
   showSidebar: "Показать боковую панель",
   hideSidebar: "Скрыть боковую панель",

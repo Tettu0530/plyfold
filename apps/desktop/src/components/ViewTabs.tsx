@@ -10,7 +10,7 @@ import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import type { SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { awaitsWorkflow, isAsking, isCompare, isDraft, isFiles, isGit, isResting, isTerminal, useStore, type State } from "@/state/store";
+import { awaitsWorkflow, isArtifact, isAsking, isCompare, isDraft, isFiles, isGit, isResting, isTerminal, useStore, type State } from "@/state/store";
 import { viewNames, type ViewTab } from "@/state/viewTabs";
 import { MENU_ITEM } from "./SessionMenu";
 import { ProviderLogo, StatusIcon } from "./icons";
@@ -50,7 +50,8 @@ function useView(tab: ViewTab) {
         if (isGit(id)) return t("pane.git");
         if (isFiles(id)) return t("pane.files");
         if (isTerminal(id)) return t("pane.terminal");
-        return t("pane.preview");
+        if (isArtifact(id)) return t("pane.artifact");
+        return t("pane.previewNew");
       }),
     ),
   );

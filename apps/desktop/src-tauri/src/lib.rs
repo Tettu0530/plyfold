@@ -213,6 +213,7 @@ pub fn run() {
             browser::browser_close,
             open_artifact::open_artifact_view,
             open_artifact::open_artifact_library,
+            open_artifact::list_artifacts,
             terminal::start_terminal,
             terminal::write_terminal,
             terminal::resize_terminal,

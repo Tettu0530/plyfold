@@ -199,7 +199,7 @@ export const pane: Record<keyof typeof source, string> = {
   gitFixChecksPrompt:
     "PR #{number}（{url}）的检查失败了。\n{checks}\n\n请通过日志找出原因并修复，然后提交。可以用 gh pr checks {number} 或 gh run view --log-failed 查看日志。不要推送。最后总结你修复了什么。",
   gitFailedChecksCount: "{count} 项检查失败",
-  previewNew: "新建浏览器",
+  previewNew: "浏览器",
   previewStart: "在上方输入 URL 即可打开",
   viewChanges: "查看 Git 与更改",
   resumeAt: "已达到用量上限。将于 {when} 用同一密钥自动继续",

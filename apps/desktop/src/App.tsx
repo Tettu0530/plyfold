@@ -30,7 +30,6 @@ import { DragLayer } from "./components/pane/dnd";
 import { actionFor, comboOf, type Action } from "./lib/keymap";
 import { currentBindings } from "./state/keys";
 import { nextScale } from "./lib/scale";
-import { ArtifactLibraryButton } from "./components/ArtifactLibraryButton";
 import { BrowserButton } from "./components/BrowserButton";
 import { TerminalButton } from "./components/TerminalButton";
 import { PlyfoldMark } from "./components/Logo";
@@ -242,7 +241,6 @@ export default function App() {
           <ViewTabs />
           <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
             <UsageLimitsButton />
-            <ArtifactLibraryButton />
             <TerminalButton />
             <BrowserButton />
             <Inbox />

@@ -1,7 +1,7 @@
 // Dedicated pane for the built-in Open Artifact library and editors, independent of the general web browser pane.
 // Uses an iframe so Open Artifact's official host postMessage protocol (theme sync, close, open_artifact, open_session)
 // works seamlessly and HTML overlays (menus, search, modals, pane drag) never get covered or flicker.
-// Both the library view and artifact detail view share Plyfold's unified h-9 pane header: when embedded with `?plyfold=1`,
+// Reached from the browser's start page, and shown under the same h-9 bar as a web page: when embedded with `?plyfold=1`,
 // Open Artifact hides its own 48px top bar while keeping its Share/Export popover, comments, and dialogs active,
 // bridging state and commands to this unified bar.
 import {
@@ -27,6 +27,7 @@ import {
   RotateCw,
   Share2,
   Trash2,
+  X,
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
@@ -41,7 +42,8 @@ import { cn } from "@/lib/utils";
 import { useStore, type ArtifactPage } from "@/state/store";
 import { Spinner } from "../icons";
 import { MENU_ITEM } from "../SessionMenu";
-import { PaneActions } from "./PaneActions";
+import { startDrag } from "./dnd";
+import { PaneMenu } from "./PaneMenu";
 import { buildHostHello, parseArtifactMessage, withPlyfoldParam, type ArtifactSaveState, type ArtifactShellState } from "./artifactBridge";
 
 /** After this long without a load event, offer reload / external browser hints */
@@ -288,276 +290,282 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
       onMouseDown={() => focusPane(index)}
       className={cn("@container relative flex min-w-0 grow flex-col", focused && "bg-white/[0.01]")}
     >
-      <PaneActions slot={index} id={id}>
-        {!inEditor ? (
-          <>
-            <button type="button" aria-label={t("pane.previewReload")} title={t("pane.previewReload")} onClick={reload} className={ICON}>
-              <RotateCw className="size-3.5" aria-hidden />
-            </button>
-            <button type="button" aria-label={t("pane.previewExternal")} title={t("pane.previewExternal")} onClick={openOutside} className={ICON}>
-              <ExternalLink className="size-3.5" aria-hidden />
-            </button>
-          </>
-        ) : (
-          <div data-artifact-header="detail" className="flex min-w-0 items-center gap-1.5">
-            <button type="button" aria-label={t("pane.artifactBack")} title={t("pane.artifactBack")} onClick={goLibrary} className={ICON}>
-              <ArrowLeft className="size-3.5" aria-hidden />
-            </button>
-
-            {renaming ? (
-              <input
-                ref={renameInputRef}
-                type="text"
-                {...PLAIN_TEXT}
-                value={renameDraft}
-                maxLength={200}
-                aria-label={t("pane.artifactRenameLabel")}
-                onChange={(e) => setRenameDraft(e.target.value)}
-                onBlur={commitRename}
-                onKeyDown={(e) => {
-                  if (isImeKey(e)) return;
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    commitRename();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setRenaming(false);
-                  }
-                }}
-                className="h-6 w-52 max-w-[40vw] rounded-md border bg-background px-1.5 text-sm font-medium outline-none focus:border-ring"
-              />
-            ) : (
-              <DropdownMenu.Root
-                onOpenChange={(open) => {
-                  if (open && bridged) sendCmd({ cmd: "refresh_library" });
-                }}
-              >
-                <DropdownMenu.Trigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t("pane.artifactOptions")}
-                    title={shell?.typeTitle ? `${paneTitle} · ${shell.typeTitle}` : paneTitle}
-                    className="flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 text-sm font-medium hover:bg-accent data-[state=open]:bg-accent"
-                  >
-                    {!loaded && <Spinner className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
-                    <span className="truncate">{paneTitle}</span>
-                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                  </button>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content align="start" sideOffset={4} className={MENU_CONTENT}>
-                    {bridged && shell?.library && shell.library.length > 0 && (
-                      <>
-                        <DropdownMenu.Sub>
-                          <DropdownMenu.SubTrigger className={MENU_ITEM}>
-                            <LayoutGrid className="size-3.5 text-muted-foreground" aria-hidden />
-                            <span className="grow">{t("pane.artifactSwitch")}</span>
-                            {shell.libraryTotal != null && <span className="text-xs text-muted-foreground">{shell.libraryTotal}</span>}
-                            <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
-                          </DropdownMenu.SubTrigger>
-                          <DropdownMenu.Portal>
-                            <DropdownMenu.SubContent sideOffset={6} className={MENU_CONTENT}>
-                              {shell.library.map((item) => (
-                                <DropdownMenu.Item key={item.id} className={MENU_ITEM} onSelect={() => switchArtifact(item.id, item.title)}>
-                                  <span className="flex size-3.5 shrink-0 items-center justify-center">
-                                    {item.id === shell.id && <Check className="size-3.5 text-foreground" aria-hidden />}
-                                  </span>
-                                  <span className={cn("max-w-52 truncate", item.id === shell.id && "font-medium")}>{item.title}</span>
-                                </DropdownMenu.Item>
-                              ))}
-                              <DropdownMenu.Separator className={MENU_SEP} />
-                              <DropdownMenu.Item className={MENU_ITEM} onSelect={goLibrary}>
-                                <LayoutGrid className="size-3.5 text-muted-foreground" aria-hidden />
-                                {t("pane.artifactAll")}
-                              </DropdownMenu.Item>
-                            </DropdownMenu.SubContent>
-                          </DropdownMenu.Portal>
-                        </DropdownMenu.Sub>
-                        <DropdownMenu.Separator className={MENU_SEP} />
-                      </>
-                    )}
-
-                    {bridged && (
-                      <>
-                        <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "open_share" })}>
-                          <Share2 className="size-3.5 text-muted-foreground" aria-hidden />
-                          {t("pane.artifactShare")}
-                        </DropdownMenu.Item>
-                        <DropdownMenu.Item className={MENU_ITEM} disabled={!shell?.canExport} onSelect={() => sendCmd({ cmd: "open_export" })}>
-                          <Download className="size-3.5 text-muted-foreground" aria-hidden />
-                          {t("pane.artifactExport")}
-                        </DropdownMenu.Item>
-                        {shell?.canManageModels && (
-                          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "open_models" })}>
-                            <Cpu className="size-3.5 text-muted-foreground" aria-hidden />
-                            {t("pane.artifactModels")}
-                          </DropdownMenu.Item>
-                        )}
-                      </>
-                    )}
-
-                    {hasLinkedSession && shell?.owner && (
-                      <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void openInPane(shell.owner!.session)}>
-                        <MessageSquare className="size-3.5 text-muted-foreground" aria-hidden />
-                        {t("pane.artifactOpenSession")}
-                      </DropdownMenu.Item>
-                    )}
-
-                    {bridged && shell && shell.actions.length > 0 && (
-                      <>
-                        <DropdownMenu.Separator className={MENU_SEP} />
-                        {shell.actions.map((action) => (
-                          <DropdownMenu.Item
-                            key={action.id}
-                            className={MENU_ITEM}
-                            disabled={action.disabled}
-                            onSelect={() => sendCmd({ cmd: "editor_action", id: action.id })}
-                          >
-                            {action.label}
-                          </DropdownMenu.Item>
-                        ))}
-                      </>
-                    )}
-
-                    {bridged && shell && (shell.canPin || shell.canRename || shell.canDuplicate || shell.hasHistory) && (
-                      <>
-                        <DropdownMenu.Separator className={MENU_SEP} />
-                        {shell.canPin && (
-                          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "pin" })}>
-                            {shell.pinned ? (
-                              <PinOff className="size-3.5 text-muted-foreground" aria-hidden />
-                            ) : (
-                              <Pin className="size-3.5 text-muted-foreground" aria-hidden />
-                            )}
-                            {shell.pinned ? t("pane.artifactUnpin") : t("pane.artifactPin")}
-                          </DropdownMenu.Item>
-                        )}
-                        {shell.canRename && (
-                          <DropdownMenu.Item className={MENU_ITEM} onSelect={startRename}>
-                            <Pencil className="size-3.5 text-muted-foreground" aria-hidden />
-                            {t("pane.artifactRename")}
-                          </DropdownMenu.Item>
-                        )}
-                        {shell.canDuplicate && (
-                          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "duplicate" })}>
-                            <Copy className="size-3.5 text-muted-foreground" aria-hidden />
-                            {t("pane.artifactDuplicate")}
-                          </DropdownMenu.Item>
-                        )}
-                        {shell.hasHistory && (
-                          <DropdownMenu.Item className={MENU_ITEM} disabled={!shell.historyReady} onSelect={() => sendCmd({ cmd: "history" })}>
-                            <History className="size-3.5 text-muted-foreground" aria-hidden />
-                            {t("pane.artifactHistory")}
-                          </DropdownMenu.Item>
-                        )}
-                      </>
-                    )}
-
-                    <DropdownMenu.Separator className={MENU_SEP} />
-                    {bridged && (
-                      <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "copy_link" })}>
-                        <Link2 className="size-3.5 text-muted-foreground" aria-hidden />
-                        {t("pane.artifactCopyLink")}
-                      </DropdownMenu.Item>
-                    )}
-                    {bridged && shell?.root && (
-                      <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "copy_path" })}>
-                        <FolderOpen className="size-3.5 text-muted-foreground" aria-hidden />
-                        {t("pane.artifactCopyPath")}
-                      </DropdownMenu.Item>
-                    )}
-                    <DropdownMenu.Item className={MENU_ITEM} onSelect={() => (bridged ? sendCmd({ cmd: "refresh" }) : reload())}>
-                      <RotateCw className="size-3.5 text-muted-foreground" aria-hidden />
-                      {t("pane.previewReload")}
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Item className={MENU_ITEM} onSelect={openOutside}>
-                      <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />
-                      {t("pane.previewExternal")}
-                    </DropdownMenu.Item>
-
-                    {bridged && shell?.canDelete && (
-                      <>
-                        <DropdownMenu.Separator className={MENU_SEP} />
-                        <DropdownMenu.Item className={cn(MENU_ITEM, "text-destructive")} onSelect={() => sendCmd({ cmd: "delete" })}>
-                          <Trash2 className="size-3.5" aria-hidden />
-                          {t("pane.artifactDelete")}
-                        </DropdownMenu.Item>
-                      </>
-                    )}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
-            )}
-
-            {/* Inline status badges (working / saving / unsaved / read-only) */}
-            {shell?.working && (
-              <span role="status" className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
-                <Spinner className="size-3 shrink-0 text-working" aria-hidden />
-                <span className="hidden truncate @[28rem]:inline">{t("pane.artifactWorking", { agent: shell.agentName })}</span>
-              </span>
-            )}
-            {shell && <SaveStatusBadge state={shell.saveState} onRetry={() => sendCmd({ cmd: "save_now" })} />}
-
-            {/* Right-side unified artifact actions */}
-            {bridged ? (
-              <>
-                {shell?.hasHistory && (
-                  <button
-                    type="button"
-                    aria-label={t("pane.artifactHistory")}
-                    title={t("pane.artifactHistory")}
-                    disabled={!shell.historyReady}
-                    onClick={() => sendCmd({ cmd: "history" })}
-                    className={ICON}
-                  >
-                    <History className="size-3.5" aria-hidden />
-                  </button>
-                )}
-
-                {shell?.comments && (
-                  <button
-                    type="button"
-                    aria-label={t("pane.artifactComments")}
-                    title={t("pane.artifactComments")}
-                    aria-pressed={shell.readOnly ? shell.comments.open : shell.comments.on}
-                    disabled={!shell.comments.ready}
-                    onClick={() => sendCmd({ cmd: "comments_toggle" })}
-                    className={cn(ICON, "relative", (shell.readOnly ? shell.comments.open : shell.comments.on) && "bg-accent text-foreground")}
-                  >
-                    <MessageSquareText className="size-3.5" aria-hidden />
-                    {(shell.comments.unread || (!shell.comments.on && shell.comments.count > 0)) && (
-                      <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-command" />
-                    )}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  aria-label={t("pane.artifactShare")}
-                  title={shell?.shared ? `${t("pane.artifactShare")} · ${t("pane.artifactShared")}` : t("pane.artifactShare")}
-                  aria-expanded={shell?.shareOpen ?? false}
-                  onClick={() => sendCmd({ cmd: "open_share" })}
-                  className={cn(PILL, shell?.shareOpen && "bg-accent text-foreground")}
+      {/* The same bar as a web page's (PreviewPane): back at the left; reload, open outside and close at the right */}
+      <PaneMenu slot={index}>
+        <div
+          onPointerDown={(e) => startDrag(e, () => ({ kind: "pane", slot: index, title: paneTitle }))}
+          className="flex h-9 shrink-0 cursor-grab items-center gap-1.5 border-b pr-1.5 pl-3"
+        >
+          <button
+            type="button"
+            aria-label={inEditor ? t("pane.artifactBack") : t("pane.previewBack")}
+            title={inEditor ? t("pane.artifactBack") : t("pane.previewBack")}
+            onClick={inEditor ? goLibrary : () => useStore.getState().showBrowserStart(id)}
+            className={ICON}
+          >
+            <ArrowLeft className="size-3.5" aria-hidden />
+          </button>
+          {!inEditor ? (
+            <>
+              <LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 grow truncate text-sm font-medium">{t("pane.artifact")}</span>
+            </>
+          ) : (
+            <div data-artifact-header="detail" className="flex min-w-0 grow items-center gap-1.5">
+              {renaming ? (
+                <input
+                  ref={renameInputRef}
+                  type="text"
+                  {...PLAIN_TEXT}
+                  value={renameDraft}
+                  maxLength={200}
+                  aria-label={t("pane.artifactRenameLabel")}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={commitRename}
+                  onKeyDown={(e) => {
+                    if (isImeKey(e)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitRename();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRenaming(false);
+                    }
+                  }}
+                  className="h-6 w-52 max-w-[40vw] rounded-md border bg-background px-1.5 text-sm font-medium outline-none focus:border-ring"
+                />
+              ) : (
+                <DropdownMenu.Root
+                  onOpenChange={(open) => {
+                    if (open && bridged) sendCmd({ cmd: "refresh_library" });
+                  }}
                 >
-                  <Share2 className="size-3.5 shrink-0" aria-hidden />
-                  <span className="hidden @[26rem]:inline">{t("pane.artifactShare")}</span>
-                  {shell?.shared && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-working" />}
-                </button>
-              </>
-            ) : (
-              <>
-                <button type="button" aria-label={t("pane.previewReload")} title={t("pane.previewReload")} onClick={reload} className={ICON}>
-                  <RotateCw className="size-3.5" aria-hidden />
-                </button>
-                <button type="button" aria-label={t("pane.previewExternal")} title={t("pane.previewExternal")} onClick={openOutside} className={ICON}>
-                  <ExternalLink className="size-3.5" aria-hidden />
-                </button>
-              </>
-            )}
-          </div>
-        )}
-      </PaneActions>
+                  <DropdownMenu.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-label={t("pane.artifactOptions")}
+                      title={shell?.typeTitle ? `${paneTitle} · ${shell.typeTitle}` : paneTitle}
+                      className="flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 text-sm font-medium hover:bg-accent data-[state=open]:bg-accent"
+                    >
+                      {!loaded && <Spinner className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
+                      <span className="truncate">{paneTitle}</span>
+                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    </button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content align="start" sideOffset={4} className={MENU_CONTENT}>
+                      {bridged && shell?.library && shell.library.length > 0 && (
+                        <>
+                          <DropdownMenu.Sub>
+                            <DropdownMenu.SubTrigger className={MENU_ITEM}>
+                              <LayoutGrid className="size-3.5 text-muted-foreground" aria-hidden />
+                              <span className="grow">{t("pane.artifactSwitch")}</span>
+                              {shell.libraryTotal != null && <span className="text-xs text-muted-foreground">{shell.libraryTotal}</span>}
+                              <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
+                            </DropdownMenu.SubTrigger>
+                            <DropdownMenu.Portal>
+                              <DropdownMenu.SubContent sideOffset={6} className={MENU_CONTENT}>
+                                {shell.library.map((item) => (
+                                  <DropdownMenu.Item key={item.id} className={MENU_ITEM} onSelect={() => switchArtifact(item.id, item.title)}>
+                                    <span className="flex size-3.5 shrink-0 items-center justify-center">
+                                      {item.id === shell.id && <Check className="size-3.5 text-foreground" aria-hidden />}
+                                    </span>
+                                    <span className={cn("max-w-52 truncate", item.id === shell.id && "font-medium")}>{item.title}</span>
+                                  </DropdownMenu.Item>
+                                ))}
+                                <DropdownMenu.Separator className={MENU_SEP} />
+                                <DropdownMenu.Item className={MENU_ITEM} onSelect={goLibrary}>
+                                  <LayoutGrid className="size-3.5 text-muted-foreground" aria-hidden />
+                                  {t("pane.artifactAll")}
+                                </DropdownMenu.Item>
+                              </DropdownMenu.SubContent>
+                            </DropdownMenu.Portal>
+                          </DropdownMenu.Sub>
+                          <DropdownMenu.Separator className={MENU_SEP} />
+                        </>
+                      )}
+
+                      {bridged && (
+                        <>
+                          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "open_share" })}>
+                            <Share2 className="size-3.5 text-muted-foreground" aria-hidden />
+                            {t("pane.artifactShare")}
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Item className={MENU_ITEM} disabled={!shell?.canExport} onSelect={() => sendCmd({ cmd: "open_export" })}>
+                            <Download className="size-3.5 text-muted-foreground" aria-hidden />
+                            {t("pane.artifactExport")}
+                          </DropdownMenu.Item>
+                          {shell?.canManageModels && (
+                            <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "open_models" })}>
+                              <Cpu className="size-3.5 text-muted-foreground" aria-hidden />
+                              {t("pane.artifactModels")}
+                            </DropdownMenu.Item>
+                          )}
+                        </>
+                      )}
+
+                      {hasLinkedSession && shell?.owner && (
+                        <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void openInPane(shell.owner!.session)}>
+                          <MessageSquare className="size-3.5 text-muted-foreground" aria-hidden />
+                          {t("pane.artifactOpenSession")}
+                        </DropdownMenu.Item>
+                      )}
+
+                      {bridged && shell && shell.actions.length > 0 && (
+                        <>
+                          <DropdownMenu.Separator className={MENU_SEP} />
+                          {shell.actions.map((action) => (
+                            <DropdownMenu.Item
+                              key={action.id}
+                              className={MENU_ITEM}
+                              disabled={action.disabled}
+                              onSelect={() => sendCmd({ cmd: "editor_action", id: action.id })}
+                            >
+                              {action.label}
+                            </DropdownMenu.Item>
+                          ))}
+                        </>
+                      )}
+
+                      {bridged && shell && (shell.canPin || shell.canRename || shell.canDuplicate || shell.hasHistory) && (
+                        <>
+                          <DropdownMenu.Separator className={MENU_SEP} />
+                          {shell.canPin && (
+                            <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "pin" })}>
+                              {shell.pinned ? (
+                                <PinOff className="size-3.5 text-muted-foreground" aria-hidden />
+                              ) : (
+                                <Pin className="size-3.5 text-muted-foreground" aria-hidden />
+                              )}
+                              {shell.pinned ? t("pane.artifactUnpin") : t("pane.artifactPin")}
+                            </DropdownMenu.Item>
+                          )}
+                          {shell.canRename && (
+                            <DropdownMenu.Item className={MENU_ITEM} onSelect={startRename}>
+                              <Pencil className="size-3.5 text-muted-foreground" aria-hidden />
+                              {t("pane.artifactRename")}
+                            </DropdownMenu.Item>
+                          )}
+                          {shell.canDuplicate && (
+                            <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "duplicate" })}>
+                              <Copy className="size-3.5 text-muted-foreground" aria-hidden />
+                              {t("pane.artifactDuplicate")}
+                            </DropdownMenu.Item>
+                          )}
+                          {shell.hasHistory && (
+                            <DropdownMenu.Item className={MENU_ITEM} disabled={!shell.historyReady} onSelect={() => sendCmd({ cmd: "history" })}>
+                              <History className="size-3.5 text-muted-foreground" aria-hidden />
+                              {t("pane.artifactHistory")}
+                            </DropdownMenu.Item>
+                          )}
+                        </>
+                      )}
+
+                      <DropdownMenu.Separator className={MENU_SEP} />
+                      {bridged && (
+                        <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "copy_link" })}>
+                          <Link2 className="size-3.5 text-muted-foreground" aria-hidden />
+                          {t("pane.artifactCopyLink")}
+                        </DropdownMenu.Item>
+                      )}
+                      {bridged && shell?.root && (
+                        <DropdownMenu.Item className={MENU_ITEM} onSelect={() => sendCmd({ cmd: "copy_path" })}>
+                          <FolderOpen className="size-3.5 text-muted-foreground" aria-hidden />
+                          {t("pane.artifactCopyPath")}
+                        </DropdownMenu.Item>
+                      )}
+
+                      {bridged && shell?.canDelete && (
+                        <>
+                          <DropdownMenu.Separator className={MENU_SEP} />
+                          <DropdownMenu.Item className={cn(MENU_ITEM, "text-destructive")} onSelect={() => sendCmd({ cmd: "delete" })}>
+                            <Trash2 className="size-3.5" aria-hidden />
+                            {t("pane.artifactDelete")}
+                          </DropdownMenu.Item>
+                        </>
+                      )}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              )}
+
+              {/* Inline status badges (working / saving / unsaved / read-only) */}
+              {shell?.working && (
+                <span role="status" className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
+                  <Spinner className="size-3 shrink-0 text-working" aria-hidden />
+                  <span className="hidden truncate @[28rem]:inline">{t("pane.artifactWorking", { agent: shell.agentName })}</span>
+                </span>
+              )}
+              {shell && <SaveStatusBadge state={shell.saveState} onRetry={() => sendCmd({ cmd: "save_now" })} />}
+
+              <span className="grow" />
+              {/* What only an artifact has: history, comments, sharing */}
+              {bridged && (
+                <>
+                  {shell?.hasHistory && (
+                    <button
+                      type="button"
+                      aria-label={t("pane.artifactHistory")}
+                      title={t("pane.artifactHistory")}
+                      disabled={!shell.historyReady}
+                      onClick={() => sendCmd({ cmd: "history" })}
+                      className={ICON}
+                    >
+                      <History className="size-3.5" aria-hidden />
+                    </button>
+                  )}
+
+                  {shell?.comments && (
+                    <button
+                      type="button"
+                      aria-label={t("pane.artifactComments")}
+                      title={t("pane.artifactComments")}
+                      aria-pressed={shell.readOnly ? shell.comments.open : shell.comments.on}
+                      disabled={!shell.comments.ready}
+                      onClick={() => sendCmd({ cmd: "comments_toggle" })}
+                      className={cn(ICON, "relative", (shell.readOnly ? shell.comments.open : shell.comments.on) && "bg-accent text-foreground")}
+                    >
+                      <MessageSquareText className="size-3.5" aria-hidden />
+                      {(shell.comments.unread || (!shell.comments.on && shell.comments.count > 0)) && (
+                        <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-command" />
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    aria-label={t("pane.artifactShare")}
+                    title={shell?.shared ? `${t("pane.artifactShare")} · ${t("pane.artifactShared")}` : t("pane.artifactShare")}
+                    aria-expanded={shell?.shareOpen ?? false}
+                    onClick={() => sendCmd({ cmd: "open_share" })}
+                    className={cn(PILL, shell?.shareOpen && "bg-accent text-foreground")}
+                  >
+                    <Share2 className="size-3.5 shrink-0" aria-hidden />
+                    <span className="hidden @[26rem]:inline">{t("pane.artifactShare")}</span>
+                    {shell?.shared && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-working" />}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            aria-label={t("pane.previewReload")}
+            title={t("pane.previewReload")}
+            onClick={() => (inEditor && bridged ? sendCmd({ cmd: "refresh" }) : reload())}
+            className={ICON}
+          >
+            <RotateCw className="size-3.5" aria-hidden />
+          </button>
+          <button type="button" aria-label={t("pane.previewExternal")} title={t("pane.previewExternal")} onClick={openOutside} className={ICON}>
+            <ExternalLink className="size-3.5" aria-hidden />
+          </button>
+          <button type="button" aria-label={t("common.close")} onClick={() => closeTab(index, id)} className={ICON}>
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </div>
+      </PaneMenu>
 
       <div className="relative min-h-0 grow bg-background">
         <iframe

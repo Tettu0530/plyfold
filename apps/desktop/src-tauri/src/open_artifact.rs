@@ -716,9 +716,73 @@ pub async fn open_artifact_library(window: Webview, state: State<'_, AppState>) 
     url.ok().flatten().map(Into::into).ok_or_else(unavailable)
 }
 
+/// An artifact as the browser's start page lists it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ArtifactEntry {
+    title: String,
+    /// The artifact type's id (page, slides, whiteboard…)
+    kind: String,
+    url: String,
+    /// RFC 3339
+    updated_at: String,
+}
+
+const LIST_LIMIT: usize = 100;
+
+/// The entries of an `artifact list` answer, newest first. Only addresses of the local editor are kept.
+fn artifact_entries(value: &Value) -> Option<Vec<ArtifactEntry>> {
+    let mut entries: Vec<ArtifactEntry> = value["artifacts"]
+        .as_array()?
+        .iter()
+        .filter_map(|item| {
+            let id = artifact_id(item["url"].as_str()?)?;
+            Some(ArtifactEntry {
+                title: item["title"].as_str().unwrap_or_default().to_string(),
+                kind: item["type"].as_str().unwrap_or_default().to_string(),
+                url: local_view(item["view_url"].as_str()?, id)?.into(),
+                updated_at: item["updatedAt"].as_str().unwrap_or_default().to_string(),
+            })
+        })
+        .collect();
+    entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    entries.truncate(LIST_LIMIT);
+    Some(entries)
+}
+
+#[tauri::command]
+pub async fn list_artifacts(window: Webview, state: State<'_, AppState>) -> CmdResult<Vec<ArtifactEntry>> {
+    let mut command = runtime(&window, &state)?.command();
+    let entries = tokio::time::timeout(RPC_TIMEOUT, async {
+        let request = json!({ "action": "list", "scope": "all" }).to_string();
+        let result = command.args(["artifact", &request]).stdin(Stdio::null()).output().await.ok()?;
+        if !result.status.success() {
+            return None;
+        }
+        artifact_entries(&serde_json::from_slice(&result.stdout).ok()?)
+    })
+    .await;
+    entries.ok().flatten().ok_or_else(unavailable)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_artifacts_newest_first_and_only_from_the_local_editor() {
+        let item = |id: &str, host: &str, at: &str| {
+            json!({ "url": format!("open-artifact://artifact/{id}"), "title": id, "type": "page",
+                    "view_url": format!("http://{host}/a/{id}"), "updatedAt": at })
+        };
+        let list = json!({ "artifacts": [
+            item("art_0123456789old", "127.0.0.1:4800", "2026-12-01T00:00:00.000Z"),
+            item("art_0123456789new", "127.0.0.1:4800", "2026-12-24T00:00:00.000Z"),
+            item("art_0123456789far", "example.com:4800", "2026-12-25T00:00:00.000Z"),
+        ], "total": 3 });
+        let titles: Vec<String> = artifact_entries(&list).unwrap().into_iter().map(|entry| entry.title).collect();
+        assert_eq!(titles, ["art_0123456789new", "art_0123456789old"]);
+        assert!(artifact_entries(&json!({ "error": {} })).is_none());
+    }
 
     #[test]
     fn accepts_only_artifact_references_and_matching_loopback_views() {

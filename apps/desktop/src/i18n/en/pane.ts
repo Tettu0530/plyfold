@@ -199,7 +199,7 @@ export const pane: Record<keyof typeof source, string> = {
   gitFixChecksPrompt:
     "Checks are failing on PR #{number} ({url}).\n{checks}\n\nFind the cause in the logs, fix it and commit. You can read the logs with gh pr checks {number} or gh run view --log-failed. Do not push. Finally, summarize what you fixed.",
   gitFailedChecksCount: "{count, plural, one {# failed check} other {# failed checks}}",
-  previewNew: "New browser",
+  previewNew: "Browser",
   previewStart: "Type a URL in the field above to open it",
   viewChanges: "View Git and changes",
   resumeAt: "Hit a usage limit. Resumes with the same key at {when}",

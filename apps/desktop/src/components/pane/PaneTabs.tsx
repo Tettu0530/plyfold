@@ -1,4 +1,4 @@
-import { AppWindow, Bot, ChevronDown, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
+import { Bot, ChevronDown, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
@@ -35,7 +35,6 @@ import {
   terminalSessionOf,
   useStore,
 } from "@/state/store";
-import { openArtifactLibrary } from "../ArtifactLibraryButton";
 import { MENU_ITEM } from "../SessionMenu";
 import { openTerminalHere } from "../TerminalButton";
 import { agentName, ProviderLogo, StatusIcon, statusLabelKey } from "../icons";
@@ -118,7 +117,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
       : isDraft(id)
         ? t("draft.title")
         : isPreview(id)
-          ? previewUrl || t("pane.preview")
+          ? previewUrl || t("pane.previewNew")
           : isArtifact(id)
             ? t("pane.artifact")
             : isGit(id)
@@ -327,12 +326,6 @@ function AddMenu({ slot }: { slot: number }) {
             <Globe className="size-3.5 text-muted-foreground" aria-hidden />
             {t("pane.previewNew")}
           </DropdownMenu.Item>
-          {inTauri && (
-            <DropdownMenu.Item className={MENU_ITEM} onSelect={here(() => openArtifactLibrary(slot).catch(console.error))}>
-              <AppWindow className="size-3.5 text-muted-foreground" aria-hidden />
-              {t("pane.artifact")}
-            </DropdownMenu.Item>
-          )}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
