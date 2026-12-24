@@ -36,6 +36,8 @@ export const sidebar: Record<keyof typeof source, string> = {
   unmergedKept: "{branch}에는 {against}에 없는 커밋이 {count}개 있으므로 브랜치는 삭제하지 않고 남겨 둡니다",
   unmergedKeptMany: "병합되지 않은 커밋이 있는 브랜치 {count}개는 삭제하지 않고 남겨 둡니다.",
   keptBranch: "브랜치 {branch}에는 {against}에 없는 커밋이 {count}개 있어 남겨 두었습니다. 필요 없으면 git branch -D {branch}로 삭제할 수 있습니다",
+  groupSettings: "{name} 설정",
+  listOptions: "목록 옵션",
   hideSuspended: "일시 중지된 세션 숨기기",
   suspendedHidden: "일시 중지된 세션 {count}개 숨김",
   gitConflict: "충돌로 멈춰 있습니다",

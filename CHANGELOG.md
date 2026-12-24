@@ -6,12 +6,24 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
-- Plyfold Remote: follow and operate your sessions from your phone, over your own Tailscale network. Plyfold serves the page from your computer, and no server run by Plyfold's makers is involved. It is off until you turn it on in Settings → Remote. See [docs/remote.md](docs/remote.md).
+- Plyfold Remote: follow and operate your sessions from your phone, over your own Tailscale network. Plyfold serves the page from your computer, and no server run by Plyfold's makers is involved. It is off until you turn it on in Settings → Connections. See [docs/remote.md](docs/remote.md).
   - Phones pair with a one-time code and are approved on the computer. Each can view, or also operate if you allow it, and can be unpaired at any time.
   - Read conversations and changes, start sessions, send messages and photos, use `@` and slash commands, switch the mode, model and effort, and stop the agent.
   - Answer permissions and questions, and allow, answer or stop workflows. What is too long to show in full can only be allowed on the computer.
   - Encrypted notifications, sent straight from your computer to the phone's push service. None come while you are using the computer.
 - ⌃⌘1 to ⌃⌘9 (Ctrl+Shift+1 to 9 on Windows and Linux) go to a view by its place in the title bar.
+- Open a new, empty view with the + after the tabs in the title bar, ⌘⇧N (Ctrl+Shift+N), search (⌘K) or the menu of a view's tab.
+- Drag a view's tab in the title bar to reorder the views.
+- Settings → Repositories can be searched, lists the repositories used last first, and opens each on a page of its own. The settings button on a repository in the sidebar goes straight to it.
+
+### Changed
+
+- Settings is down to seven sections: General, Appearance, Sessions, Keyboard, Repositories, Connections (MCP servers and Plyfold Remote) and Info.
+  - Notifications are two switches: when something needs you, and when work is done.
+  - How many run at once is typed as a number, up to 99, and covers both queued tasks and the checks of comparisons.
+  - The order of sessions and hiding suspended ones are in a menu at the top of the sidebar.
+  - A Markdown file opens in the view used last.
+- These are no longer choices: the status bar is always shown, the usage in it takes the room there is, the views open when you quit come back, and files, subagents, side chats and reviews open in the session's side panel.
 
 ## [0.29.1] - 2026-12-24
 

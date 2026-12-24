@@ -1,6 +1,6 @@
 // The views open, as tabs in the title bar. Each is a whole pane layout, named after the sessions in it (or by the
 // user). They look unlike the tabs inside a pane: rounded, with a split mark when the view has several panes
-import { ChevronDown, Columns2, ListX, Pencil, X } from "lucide-react";
+import { ChevronDown, Columns2, ListX, Pencil, Plus, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { awaitsWorkflow, isArtifact, isAsking, isCompare, isDraft, isFiles, isGit, isResting, isTerminal, useStore, type State } from "@/state/store";
 import { leaves } from "@/state/layout";
 import { frontSessions, viewNames, type ViewTab } from "@/state/viewTabs";
+import { startDrag } from "./pane/dnd";
 import { MenuDivider, SplitItems } from "./pane/PaneMenu";
 import { MENU_ITEM, pickByKey } from "./SessionMenu";
 import { ProviderLogo, StatusIcon } from "./icons";
@@ -106,7 +107,7 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
   const cancelled = useRef(false);
   const renamePicked = useRef(false);
   const root = useRef<HTMLDivElement>(null);
-  const { showView, closeView, closeOtherViews, renameView, renameSession } = useStore.getState();
+  const { openEmptyView, showView, closeView, closeOtherViews, renameView, renameSession } = useStore.getState();
   // Its only session is what the tab names, so that is what gets renamed
   const only = !tab.name && view.ids.length === 1 && useStore.getState().records[view.ids[0]] ? view.ids[0] : null;
 
@@ -158,6 +159,8 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
           ) : (
             <button
               type="button"
+              data-drag-ok
+              onPointerDown={(e) => others && startDrag(e, () => ({ kind: "view", id: tab.id, title: view.label }))}
               aria-current={current ? "true" : undefined}
               title={tab.name ? `${tab.name}\n${view.titles.join("\n")}` : view.titles.join("\n") || undefined}
               onClick={() => showView(tab.id)}
@@ -212,6 +215,10 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
             {t(only ? "sessionMenu.rename" : "app.renameView")}
           </ContextMenu.Item>
           <MenuDivider />
+          <ContextMenu.Item className={MENU_ITEM} onSelect={openEmptyView}>
+            <Plus className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("app.newView")}
+          </ContextMenu.Item>
           <SplitItems
             onSplit={(edge) => {
               showView(tab.id);
@@ -243,11 +250,25 @@ export function ViewTabs() {
   const tabs = useStore((s) => s.viewTabs);
   return (
     <div data-tauri-drag-region className="flex h-full min-w-0 items-center gap-1 pr-10 pl-2">
-      <nav data-tauri-drag-region aria-label={t("app.views")} className="flex h-full min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      <nav
+        data-tauri-drag-region
+        data-view-bar
+        aria-label={t("app.views")}
+        className="flex h-full min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+      >
         {tabs.map((tab) => (
           <View key={tab.id} tab={tab} others={tabs.length > 1} />
         ))}
       </nav>
+      <button
+        type="button"
+        title={t("app.newView")}
+        aria-label={t("app.newView")}
+        onClick={() => useStore.getState().openEmptyView()}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <Plus className="size-3.5" aria-hidden />
+      </button>
       {tabs.length > 1 && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>

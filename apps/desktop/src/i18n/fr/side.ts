@@ -1,7 +1,6 @@
 import type { side as source } from "../ja/side";
 
 export const side: Record<keyof typeof source, string> = {
-  open: "Discussion annexe",
   ask: "Poser la question dans le chat latéral",
   removeQuote: "Retirer la citation",
   title: "Discussion annexe",
@@ -29,7 +28,6 @@ export const side: Record<keyof typeof source, string> = {
   panelLabel: "Panneau latéral",
   openPanel: "Ouvrir le panneau latéral",
   closePanel: "Fermer le panneau latéral",
-  popOut: "Ouvrir dans un volet séparé",
   backToList: "Retour à la liste",
   selectReviewer: "Choisir un réviseur",
 };

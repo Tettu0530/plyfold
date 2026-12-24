@@ -9,76 +9,12 @@ import { Select as SelectPrimitive } from "radix-ui";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
-import { cn } from "@/lib/utils";
-import { panelModeOf, useStore } from "@/state/store";
+import { useStore } from "@/state/store";
 import { ProfileOption, ProviderLogo, profileTitle } from "../icons";
 import { Composer } from "./Composer";
-import { ColumnResizer } from "./columnLayout";
-import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { Transcript } from "./Transcript";
 
 const OFF = "__off__";
-
-/** Header button: pick the profile that reviews this session after each turn, or none */
-export function ReviewButton({ mainId, showLabel = false }: { mainId: string; showLabel?: boolean }) {
-  const t = useT();
-  const reviewer = useStore((s) => s.sessions[mainId]?.record.reviewer ?? null);
-  const panelOpen = useStore((s) => panelModeOf(s.settings) !== "legacy" && s.sidePanels[mainId]?.tab === "review");
-  const profiles = useStore((s) => s.profiles);
-
-  const onChange = (v: string) => {
-    const legacy = panelModeOf(useStore.getState().settings) === "legacy";
-    if (v === OFF) {
-      void api.setReviewer(mainId, null);
-      if (!legacy && useStore.getState().sidePanels[mainId]?.tab === "review") {
-        useStore.getState().closeSidePanel(mainId);
-      }
-    } else {
-      void api.setReviewer(mainId, v);
-      if (!legacy) useStore.getState().openSidePanel(mainId, { tab: "review" });
-    }
-  };
-
-  return (
-    <Select value={reviewer ?? OFF} onValueChange={onChange}>
-      {/* The bare trigger, so it looks like the header's other buttons (the styled one brings a box, a height and a chevron) */}
-      <SelectPrimitive.Trigger
-        aria-label={t("side.review")}
-        title={reviewer ? t("side.reviewBy", { profile: reviewer }) : t("side.review")}
-        className={cn(
-          "flex h-6 items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-          showLabel ? "w-full gap-2 px-1.5 text-xs" : "w-6 justify-center",
-          (reviewer || panelOpen) && "bg-accent text-foreground",
-        )}
-      >
-        <ScanSearch className="size-3.5" aria-hidden />
-        {showLabel && t("side.review")}
-      </SelectPrimitive.Trigger>
-      <SelectContent position="popper" align="end" sideOffset={6} className={cn("z-[58]")}>
-        <SelectItem value={OFF}>{t("side.reviewOff")}</SelectItem>
-        {profiles.map((p) => (
-          <SelectItem key={p.name} value={p.name}>
-            <ProfileOption profile={p} />
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-export function ReviewColumn({ mainId, pane }: { mainId: string; pane: React.RefObject<HTMLElement | null> }) {
-  const on = useStore((s) => !!s.sessions[mainId]?.record.reviewer);
-  const [width, setWidth, resetWidth] = useSideColumnWidth(pane, "plyfold.reviewWidth");
-  if (!on) return null;
-  return (
-    <div style={{ width }} data-drop-scope className="relative flex shrink-0 flex-col border-l">
-      <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} />
-      <div className="flex min-h-0 grow flex-col overflow-hidden">
-        <ReviewBody mainId={mainId} />
-      </div>
-    </div>
-  );
-}
 
 export function ReviewBody({ mainId, embedded = false }: { mainId: string; embedded?: boolean }) {
   const t = useT();

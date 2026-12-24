@@ -1,6 +1,5 @@
 // The side chat beside a session (components/pane/SideChat.tsx)
 export const side = {
-  open: "サイドチャット",
   ask: "サイドチャットで質問",
   removeQuote: "引用を外す",
   title: "サイドチャット",
@@ -28,7 +27,6 @@ export const side = {
   panelLabel: "サブパネル",
   openPanel: "サブパネルを開く",
   closePanel: "サブパネルを閉じる",
-  popOut: "別ペインで開く",
   backToList: "一覧に戻る",
   selectReviewer: "レビュアーを選択",
 } satisfies Record<string, string>;

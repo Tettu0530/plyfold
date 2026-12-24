@@ -1,4 +1,4 @@
-// Plyfold Remote: the page a phone opens (src/remote) and Settings → Remote
+// Plyfold Remote: the page a phone opens (src/remote) and Settings → Connections
 export const remote = {
   needsYou: "Requiere tu atención",
   sessions: "Sesiones",
@@ -13,7 +13,7 @@ export const remote = {
   cut: "Los mensajes anteriores están en el ordenador",
   noMessages: "Aún no hay mensajes",
   pairTitle: "Vincular este teléfono",
-  pairHint: "En Plyfold en el ordenador, abre Ajustes → Remoto e introduce el código de 6 dígitos.",
+  pairHint: "En Plyfold en el ordenador, abre Ajustes → Conexiones e introduce el código de 6 dígitos.",
   addToHome: "Elige «Añadir a pantalla de inicio» en el botón de compartir del navegador y abre Plyfold desde el nuevo icono.",
   pair: "Vincular",
   codeRefused: "El código es incorrecto o ha caducado. Obtén uno nuevo en el ordenador.",
@@ -36,8 +36,8 @@ export const remote = {
   viewOnly: "Un dispositivo aprobado puede leer las conversaciones de todas las sesiones. Para enviar o responder, debe tener permiso para operar.",
   check: "Comprobar de nuevo",
   unapproved: "Aprueba este teléfono en el ordenador",
-  unapprovedHint: "En Plyfold en el ordenador, abre Ajustes → Remoto y aprueba este dispositivo. Esta pantalla cambiará sola.",
-  viewing: "Este dispositivo solo puede ver. Permítele operar en el ordenador, en Ajustes → Remoto.",
+  unapprovedHint: "En Plyfold en el ordenador, abre Ajustes → Conexiones y aprueba este dispositivo. Esta pantalla cambiará sola.",
+  viewing: "Este dispositivo solo puede ver. Permítele operar en el ordenador, en Ajustes → Conexiones.",
   message: "Escribe un mensaje",
   stop: "Detener",
   tooLong: "Es demasiado largo para mostrarlo entero. Permítelo en el ordenador.",
@@ -74,7 +74,7 @@ export const remote = {
   notifications: "Notificaciones",
   notifyThis: "Notificar a este dispositivo",
   thisDevice: "Este dispositivo",
-  canOperate: "Puede ver y operar. Cámbialo en el ordenador, en Ajustes → Remoto.",
+  canOperate: "Puede ver y operar. Cámbialo en el ordenador, en Ajustes → Conexiones.",
   close: "Cerrar",
   stuck: "Sesiones detenidas",
   search: "Buscar sesiones",

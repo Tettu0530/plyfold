@@ -1,7 +1,6 @@
 import type { side as source } from "../ja/side";
 
 export const side: Record<keyof typeof source, string> = {
-  open: "사이드 채팅",
   ask: "사이드 채팅에서 질문",
   removeQuote: "인용 제거",
   title: "사이드 채팅",
@@ -29,7 +28,6 @@ export const side: Record<keyof typeof source, string> = {
   panelLabel: "서브패널",
   openPanel: "서브패널 열기",
   closePanel: "서브패널 닫기",
-  popOut: "별도 패널로 열기",
   backToList: "목록으로 돌아가기",
   selectReviewer: "리뷰어 선택",
 };

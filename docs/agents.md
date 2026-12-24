@@ -54,6 +54,6 @@ The header shows subscription usage limits for profiles with a session tab open,
 
 ## MCP servers
 
-Settings → MCP sets up servers once for every profile (`[[mcp]]` at the top of `config.toml`), and a profile can add its own; a profile's server with the same name is used in place of the shared one. A server is a local command (stdio), or an HTTP or SSE address. HTTP and SSE servers can use a bearer token or custom headers, and stdio servers can get environment variables. Secret values are stored in the OS credential store.
+Settings → Connections sets up servers once for every profile (`[[mcp]]` at the top of `config.toml`), and a profile can add its own; a profile's server with the same name is used in place of the shared one. A server is a local command (stdio), or an HTTP or SSE address. HTTP and SSE servers can use a bearer token or custom headers, and stdio servers can get environment variables. Secret values are stored in the OS credential store.
 
 An HTTP or SSE address must use `https://`. Plain `http://` is accepted only for a server on this machine, since the traffic carries the conversation.

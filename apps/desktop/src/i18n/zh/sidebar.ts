@@ -36,6 +36,8 @@ export const sidebar: Record<keyof typeof source, string> = {
   unmergedKept: "{branch} 有 {count} 个 {against} 中没有的提交，因此将保留该分支。",
   unmergedKeptMany: "{count} 个分支有未合并的提交，将保留这些分支。",
   keptBranch: "已保留分支 {branch}：它有 {count} 个 {against} 中没有的提交。如果不再需要，可以用 git branch -D {branch} 删除。",
+  groupSettings: "{name} 的设置",
+  listOptions: "列表选项",
   hideSuspended: "隐藏休眠的会话",
   suspendedHidden: "已隐藏 {count} 个休眠的会话",
   gitConflict: "因冲突而停止",

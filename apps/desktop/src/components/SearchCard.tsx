@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   Columns2,
   Equal,
   FileText,
@@ -204,6 +205,13 @@ function SearchCardContent() {
           }));
     const commands: Entry[] = [
       { key: "new", label: t("search.newSession"), keys: keysOf(bindings.newSession), icon: <Plus className="size-3.5" />, run: () => newDraft() },
+      {
+        key: "newView",
+        label: t("app.newView"),
+        keys: keysOf(bindings.newView),
+        icon: <AppWindow className="size-3.5" />,
+        run: () => useStore.getState().openEmptyView(),
+      },
       { key: "mode", label: t("search.switchMode"), keys: ["shift", "tab"], icon: <ListChecks className="size-3.5" />, run: () => {} },
       {
         key: "stop",

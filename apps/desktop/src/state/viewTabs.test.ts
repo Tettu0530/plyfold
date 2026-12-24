@@ -93,6 +93,48 @@ describe("view tabs", () => {
     expect(tabsOf()).toEqual([["a", "b"]]);
   });
 
+  it("opens an empty view to fill, and only one at a time", async () => {
+    store().openSettings();
+    store().openEmptyView();
+    expect(store().settingsView).toBeNull();
+    expect(tabsOf()).toEqual([["a"], []]);
+    store().openEmptyView();
+    expect(tabsOf()).toEqual([["a"], []]);
+    await store().switchToSession("b");
+    expect(tabsOf()).toEqual([["a"], ["b"]]);
+    // Left empty, it goes when another view is shown
+    store().openEmptyView();
+    store().showView("v1");
+    expect(tabsOf()).toEqual([["a"], ["b"]]);
+  });
+
+  it("reorders the views, the one on screen included", async () => {
+    await store().switchToSession("b");
+    await store().openInNewView("b");
+    await store()
+      .openInNewView("c")
+      .catch(() => {});
+    const ids = store().viewTabs.map((v) => v.id);
+    const shown = current().id;
+    store().moveView(ids[ids.length - 1], ids[0]);
+    expect(store().viewTabs.map((v) => v.id)).toEqual([ids[ids.length - 1], ...ids.slice(0, -1)]);
+    store().moveView(ids[ids.length - 1], null);
+    expect(store().viewTabs.map((v) => v.id)).toEqual(ids);
+    expect(current().id).toBe(shown);
+    // Unknown views and a place before itself change nothing
+    const before = store().viewTabs;
+    store().moveView("gone", null);
+    store().moveView(ids[0], ids[0]);
+    store().moveView(ids[0], "gone");
+    expect(store().viewTabs).toBe(before);
+  });
+
+  it("starts a new session in an empty view", () => {
+    store().openEmptyView();
+    store().newDraft();
+    expect(tabsOf()).toEqual([["a"], [expect.stringMatching(/^draft:/)]]);
+  });
+
   it("keeps a new session's text when its view is closed", () => {
     store().newDraft();
     const draft = openTabs(store()).find((id) => id !== "a")!;

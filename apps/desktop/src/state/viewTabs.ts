@@ -45,6 +45,17 @@ export function withoutTabs(views: ViewTab[], ids: ReadonlySet<string>): ViewTab
   return changed ? next : views;
 }
 
+/** Put a view's tab before another one, or last (null). The same list when nothing moves */
+export function placeView(views: ViewTab[], id: string, before: string | null): ViewTab[] {
+  const moved = views.find((tab) => tab.id === id);
+  if (!moved || before === id) return views;
+  const rest = views.filter((tab) => tab !== moved);
+  const at = before === null ? rest.length : rest.findIndex((tab) => tab.id === before);
+  if (at < 0) return views;
+  const next = [...rest.slice(0, at), moved, ...rest.slice(at)];
+  return next.every((tab, i) => tab === views[i]) ? views : next;
+}
+
 /** A draft that became a session while its view was put away */
 export function replaceInViews(views: ViewTab[], from: string, to: string): ViewTab[] {
   if (!viewWith(views, from)) return views;

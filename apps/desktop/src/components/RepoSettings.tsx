@@ -1,7 +1,7 @@
 // Settings → Repositories: per repository, what a new worktree gets (files copied in, a setup script), which kinds of
 // tool calls are allowed without asking, and how its sessions are reviewed (rules, and a reviewer from the start)
-import { FolderGit2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, FolderGit2, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -12,7 +12,6 @@ import { useT, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { parseCommands } from "@/lib/checks";
 import type { RepoEntry, RepoSettings as Settings } from "@/lib/types";
-import { cn } from "@/lib/utils";
 import { ProfileOption } from "./icons";
 
 const KINDS: { value: string; label: MessageKey }[] = [
@@ -23,56 +22,94 @@ const KINDS: { value: string; label: MessageKey }[] = [
 ];
 
 const NO_REVIEWER = "__none__";
+/** Fewer than this are seen at once: no search */
+const SEARCH_FROM = 8;
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
-export function RepoSettings({ onError }: { onError: (e: string | null) => void }) {
+/** Something other than the defaults is set for it */
+const configured = (s: Settings) => !!(s.name || s.setup || s.copy.length || s.allow.length || s.review || s.reviewer || s.checks?.length);
+
+/** The repositories worked in, latest first. One opens on a page of its own, so the list stays short of its settings */
+export function RepoSettings({ open, onOpen, onError }: { open: string | null; onOpen: (path: string | null) => void; onError: (e: string | null) => void }) {
   const t = useT();
   const [repos, setRepos] = useState<RepoEntry[] | null>(null);
-  const [sel, setSel] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const records = useStore((s) => s.records);
   useEffect(() => {
     if (!inTauri) return setRepos([]);
-    api.listRepos().then(
-      (r) => {
-        setRepos(r);
-        setSel((s) => s ?? r[0]?.path ?? null);
-      },
-      (e) => onError(String(e)),
-    );
+    api.listRepos().then(setRepos, (e) => onError(String(e)));
   }, [onError]);
+  const shown = useMemo(() => {
+    const last: Record<string, number> = {};
+    for (const r of Object.values(records)) if (r.repo_path) last[r.repo_path] = Math.max(last[r.repo_path] ?? 0, r.updated_at);
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return (repos ?? [])
+      .filter((r) => words.every((w) => `${r.settings.name}\n${r.path}`.toLowerCase().includes(w)))
+      .sort((a, b) => (last[b.path] ?? 0) - (last[a.path] ?? 0) || a.path.localeCompare(b.path));
+  }, [repos, records, query]);
   if (!repos) return null;
-  if (repos.length === 0) return <p className="text-xs leading-relaxed text-muted-foreground">{t("settings.reposEmpty")}</p>;
-  const current = repos.find((r) => r.path === sel) ?? repos[0];
-  const save = (settings: Settings) => {
-    setRepos((rs) => rs && rs.map((r) => (r.path === current.path ? { ...r, settings } : r)));
-    api.saveRepoSettings(current.path, settings).then(
-      () => {
-        onError(null);
-        void useStore.getState().loadRepoNames();
-      },
-      (e) => onError(String(e)),
-    );
-  };
-  return (
-    <div className="flex flex-col gap-5">
-      <div role="listbox" aria-label={t("settings.sectionRepos")} className="flex flex-col gap-0.5">
-        {repos.map((r) => (
+  const current = repos.find((r) => r.path === open);
+  if (current) {
+    const save = (settings: Settings) => {
+      setRepos((rs) => rs && rs.map((r) => (r.path === current.path ? { ...r, settings } : r)));
+      api.saveRepoSettings(current.path, settings).then(
+        () => {
+          onError(null);
+          void useStore.getState().loadRepoNames();
+        },
+        (e) => onError(String(e)),
+      );
+    };
+    return (
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1 border-b pb-5">
           <button
-            key={r.path}
             type="button"
-            role="option"
-            aria-selected={r.path === current.path}
-            onClick={() => setSel(r.path)}
-            className={cn("flex h-8 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent", r.path === current.path && "bg-muted")}
+            onClick={() => onOpen(null)}
+            className="-ml-1 flex h-7 items-center gap-1 self-start rounded-md pr-2 pl-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="shrink-0 font-medium">{r.settings.name || base(r.path)}</span>
-            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={r.path}>
-              {r.path}
-            </span>
+            <ChevronLeft className="size-4" aria-hidden />
+            {t("settings.reposAll")}
           </button>
-        ))}
+          <h3 className="text-sm font-medium">{current.settings.name || base(current.path)}</h3>
+          <span className="font-mono text-xs break-all text-muted-foreground select-text">{current.path}</span>
+        </div>
+        <RepoForm key={current.path} settings={current.settings} onSave={save} />
       </div>
-      <RepoForm key={current.path} settings={current.settings} onSave={save} />
+    );
+  }
+  if (repos.length === 0) return <p className="text-xs leading-relaxed text-muted-foreground">{t("settings.reposEmpty")}</p>;
+  return (
+    <div className="flex flex-col gap-3">
+      {repos.length > SEARCH_FROM && (
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" aria-hidden />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("settings.reposSearch")}
+            aria-label={t("settings.reposSearch")}
+            className="pl-8"
+          />
+        </div>
+      )}
+      {shown.length === 0 && <p className="text-xs text-muted-foreground">{t("settings.reposNoMatch")}</p>}
+      <ul aria-label={t("settings.sectionRepos")} className="m-0 flex max-h-80 list-none flex-col gap-0.5 overflow-y-auto p-0">
+        {shown.map((r) => (
+          <li key={r.path}>
+            <button type="button" onClick={() => onOpen(r.path)} className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-accent">
+              <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="max-w-[50%] shrink-0 truncate font-medium">{r.settings.name || base(r.path)}</span>
+              <span className="min-w-0 grow truncate font-mono text-xs text-muted-foreground" title={r.path}>
+                {r.path}
+              </span>
+              {configured(r.settings) && <span className="shrink-0 text-xs text-muted-foreground">{t("settings.repoConfigured")}</span>}
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -91,7 +128,7 @@ function RepoForm({ settings, onSave }: { settings: Settings; onSave: (s: Settin
       .map((l) => l.trim())
       .filter(Boolean);
   return (
-    <div className="flex flex-col gap-5 border-t pt-5">
+    <div className="flex flex-col gap-5">
       <Field id="repo-name" label={t("settings.repoName")} detail={t("settings.repoNameDetail")}>
         <Input
           id="repo-name"

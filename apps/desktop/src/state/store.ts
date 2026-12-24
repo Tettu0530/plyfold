@@ -113,6 +113,7 @@ import {
   besideInViews,
   newViewId,
   parseViews,
+  placeView,
   putAway,
   replaceInViews,
   serializeViews,
@@ -783,10 +784,6 @@ export type SessionSidePanel =
   /** Workflows: one of them (null: the list), and one of its sessions opened from it */
   | { tab: "workflow"; workflowId: string | null; sessionId: string | null };
 
-export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpanel" | "hybrid" | "legacy" {
-  return settings.panel_mode === "subpanel" || settings.panel_mode === "legacy" ? settings.panel_mode : "hybrid";
-}
-
 export interface State extends PaneTabs {
   sessions: Record<string, SessionView>;
   liveTurns: Record<string, LiveTurn>;
@@ -815,6 +812,8 @@ export interface State extends PaneTabs {
   openInNewView: (id: string) => Promise<void>;
   /** The views open as tabs in the title bar (see state/viewTabs.ts); the one with `view: null` is on screen */
   viewTabs: ViewTab[];
+  /** Open an empty view after the one on screen, ready to be filled. One that is empty already is used as it is */
+  openEmptyView: () => void;
   /** Put the view on screen away and bring another one back */
   showView: (viewId: string) => void;
   /** Close a view. Its sessions stay in the sidebar, and opening one brings the view back */
@@ -822,6 +821,8 @@ export interface State extends PaneTabs {
   closeOtherViews: (viewId: string) => void;
   /** Name a view; an empty name goes back to the names of its sessions */
   renameView: (viewId: string, name: string) => void;
+  /** Reorder the tabs in the title bar: put a view before another one, or last (null) */
+  moveView: (viewId: string, before: string | null) => void;
   /** Move a session, with its companion tabs, into another view, beside what is there */
   moveToView: (id: string, viewId: string) => void;
   /** Files opened lately, newest first */
@@ -830,10 +831,6 @@ export interface State extends PaneTabs {
   noteRecentFile: (path: string, session: string | null) => void;
   /** Open a child subagent (by default in the parent session's right subpanel, or in an explicit pane slot). */
   openSubagent: (parentId: string, subagentId: string, slot?: number) => void;
-  /** Pop a child subagent out into an independent pane beside its parent. */
-  popOutSubagent: (parentId: string, subagentId: string) => void;
-  /** Pop touched files out into an independent pane beside the session. */
-  popOutFiles: (id: string) => void;
   /** Cancel a running child subagent without cancelling its parent turn. */
   cancelSubagent: (parentId: string, subagentId: string) => Promise<void>;
   sendToSession: (from: string, to: string, text: string, attachments: Attached[]) => Promise<string | null>;
@@ -947,7 +944,7 @@ export interface State extends PaneTabs {
   /** Profiles screen (kept mounted during the close animation, like the diff screen) */
   profilesView: { closing: boolean } | null;
   /** `section`: the settings section to show on opening (else the one shown last) */
-  settingsView: { closing: boolean; section?: string } | null;
+  settingsView: { closing: boolean; section?: string; repo?: string } | null;
   /** Plugins screen. Profiles, Settings and Plugins cover the same area, so opening one closes the others */
   pluginsView: boolean;
   /** Per-profile config options from the last session (used by drafts) */
@@ -958,7 +955,8 @@ export interface State extends PaneTabs {
   backgroundNotices: BackgroundNotice[];
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
-  openSettings: (section?: string) => void;
+  /** `repo`: the repository whose settings to show, in the "repos" section */
+  openSettings: (section?: string, repo?: string) => void;
   closeSettings: () => void;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -1690,10 +1688,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       keybindings: {},
       ui_scale: 100,
       thoughts_expanded: false,
-      restore_panes: true,
       default_profile: "",
       default_mode: "",
-      panel_mode: "hybrid",
       markdown_mode: "preview",
       remote: false,
     },
@@ -1870,22 +1866,20 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       for (const r of records) sessions[r.id] = newView(r);
       // Restore the previous layout and the sessions shown in panes
       const restored = restoreLayout(readLayout(), (id) => !!sessions[id] && isListed(sessions[id]));
-      // With "Reopen panes" off, keep the layout but start with empty panes
-      const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
+      const layout = restored;
       applyLang(sv.settings.language);
       applyScale(sv.settings.ui_scale);
       applyTheme(sv.settings.theme);
-      // Views put away: only what still exists, and none with "Reopen panes" off
+      // Views put away: only what still exists
       const viewTabs = get().viewTabs.flatMap((tab) => {
         if (!tab.view) return [tab];
-        if (sv.settings.restore_panes === false) return [];
         const view = filterView(tab.view, (id) => {
           const owner = tabOwner(id, tab.view!.pages);
           return owner === null || (!!sessions[owner] && isListed(sessions[owner]));
         });
         return shownTabs(view).length ? [{ ...tab, view: { ...tab.view, ...view } }] : [];
       });
-      const live = sv.settings.restore_panes !== false && savedViews.live;
+      const live = savedViews.live;
       const current = viewTabs.find((v) => !v.view);
       set({ profiles, sessions, viewTabs, settings: sv.settings, ready: true, ...(layout ? { ...layout, paneCount: leaves(layout.layout).length } : {}) });
       // The view that was on screen, with its companion tabs (the saved layout above has only its sessions)
@@ -2173,23 +2167,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     openFiles: (id) => {
       const s = get();
-      const mode = panelModeOf(s.settings);
-      const pane = filesPaneOf(id);
-      const shown = paneOf(s, pane);
-      if (mode === "legacy") {
-        if (shown !== undefined) {
-          get().selectTab(pane, shown);
-          return;
-        }
-        const beside = paneOf(s, id) ?? s.focusedPane;
-        const slot = get().splitPane(beside, "right", null);
-        void get().openInPane(pane, slot, `${id}:files`);
-        return;
-      }
-      if (mode === "hybrid" && shown !== undefined) {
-        get().selectTab(pane, shown);
-        return;
-      }
       const sessionSlot = paneOf(s, id);
       if (sessionSlot === undefined) {
         void get().openInPane(id);
@@ -2197,21 +2174,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         get().selectTab(id, sessionSlot);
       }
       get().openSidePanel(id, { tab: "files" });
-    },
-
-    popOutFiles: (id) => {
-      const s = get();
-      if (s.sidePanels[id]?.tab === "files") get().closeSidePanel(id);
-      const pane = filesPaneOf(id);
-      const shown = paneOf(s, pane);
-      if (shown !== undefined) {
-        get().selectTab(pane, shown);
-        return;
-      }
-      // Next to the session's pane
-      const beside = paneOf(s, id) ?? s.focusedPane;
-      const slot = get().splitPane(beside, "right", null);
-      void get().openInPane(pane, slot, `${id}:files`);
     },
 
     openFile: (path, line, endLine) => {
@@ -2253,7 +2215,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     openSubagent: (parentId, subagentId, slot) => {
       const s = get();
-      const mode = panelModeOf(s.settings);
       const canonical = canonicalSubagentId(subagentId);
       const pane = subagentPaneOf(parentId, canonical);
       const shown = paneOf(s, pane);
@@ -2262,22 +2223,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       }
       if (slot !== undefined) {
         void get().openInPane(pane, slot, `${parentId}:subagent`);
-        return;
-      }
-      if (mode === "legacy") {
-        if (shown !== undefined) {
-          get().selectTab(pane, shown);
-          return;
-        }
-        const sibling = openTabs(s).find((tab) => subagentTargetOf(tab)?.parentId === parentId);
-        const siblingSlot = sibling ? paneOf(s, sibling) : undefined;
-        if (siblingSlot !== undefined) {
-          void get().openInPane(pane, siblingSlot, `${parentId}:subagent`);
-          return;
-        }
-        const beside = paneOf(s, parentId) ?? s.focusedPane;
-        const nextSlot = get().splitPane(beside, "right", null);
-        void get().openInPane(pane, nextSlot, `${parentId}:subagent`);
         return;
       }
       // Opening a subagent from its card shows it in the side panel. A tab left from an earlier pop-out would keep it
@@ -2292,34 +2237,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       get().openSidePanel(parentId, { tab: "subagent", subagentId: canonical });
     },
 
-    popOutSubagent: (parentId, subagentId) => {
-      const s = get();
-      const canonical = canonicalSubagentId(subagentId);
-      if (s.sidePanels[parentId]?.tab === "subagent") get().closeSidePanel(parentId);
-      const pane = subagentPaneOf(parentId, canonical);
-      const shown = paneOf(s, pane);
-      if (shown !== undefined) {
-        get().selectTab(pane, shown);
-        return;
-      }
-      if (s.sessions[parentId] && !s.sessions[parentId].historyLoaded) {
-        void loadSession(parentId);
-      }
-      // Reuse a pane that already holds a subagent tab for this parent so peeking at many subagents opens neat tabs.
-      const sibling = openTabs(s).find((tab) => {
-        const target = subagentTargetOf(tab);
-        return target?.parentId === parentId;
-      });
-      const siblingSlot = sibling ? paneOf(s, sibling) : undefined;
-      if (siblingSlot !== undefined) {
-        void get().openInPane(pane, siblingSlot, `${parentId}:subagent`);
-        return;
-      }
-      const beside = paneOf(s, parentId) ?? s.focusedPane;
-      const nextSlot = get().splitPane(beside, "right", null);
-      void get().openInPane(pane, nextSlot, `${parentId}:subagent`);
-    },
-
     openProfiles: () => {
       if (get().profilesView) return;
       set({ profilesView: { closing: false }, settingsView: null, pluginsView: false });
@@ -2331,9 +2248,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set({ profilesView: null });
     },
 
-    openSettings: (section) => {
+    openSettings: (section, repo) => {
       if (get().settingsView && !section) return;
-      set({ settingsView: { closing: false, section }, profilesView: null, pluginsView: false });
+      set({ settingsView: { closing: false, section, repo }, profilesView: null, pluginsView: false });
     },
 
     openPlugins: () => set({ pluginsView: true, profilesView: null, settingsView: null }),
@@ -2476,7 +2393,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
 
     openSideChat: async (mainId) => {
-      if (panelModeOf(get().settings) !== "legacy" && get().sidePanels[mainId]?.tab !== "sideChat") {
+      if (get().sidePanels[mainId]?.tab !== "sideChat") {
         set((s) => ({ sidePanels: { ...s.sidePanels, [mainId]: { tab: "sideChat" } } }));
       }
       if (get().sideChats[mainId]) return;
@@ -3275,6 +3192,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       return get().openInPane(id);
     },
 
+    openEmptyView: () => {
+      set({ profilesView: null, settingsView: null, pluginsView: false });
+      if (openTabs(get()).length > 0) set((s) => changeView(s, null, asSaved(singleView([]))));
+      afterViewChange();
+    },
+
     showView: (viewId) => {
       const s = get();
       const view = s.viewTabs.find((v) => v.id === viewId)?.view;
@@ -3311,6 +3234,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       for (const v of get().viewTabs) if (v.id !== viewId) get().closeView(v.id);
     },
     renameView: (viewId, name) => set((s) => ({ viewTabs: s.viewTabs.map((v) => (v.id === viewId ? { ...v, name: name.trim() || undefined } : v)) })),
+
+    moveView: (viewId, before) => set((s) => ({ viewTabs: placeView(s.viewTabs, viewId, before) })),
 
     moveToView: (id, viewId) => {
       const s = get();

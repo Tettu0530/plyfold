@@ -1,4 +1,4 @@
-// Plyfold Remote: the page a phone opens (src/remote) and Settings → Remote
+// Plyfold Remote: the page a phone opens (src/remote) and Settings → Connections
 export const remote = {
   needsYou: "Precisa de você",
   sessions: "Sessões",
@@ -13,7 +13,7 @@ export const remote = {
   cut: "As mensagens anteriores estão no computador",
   noMessages: "Ainda não há mensagens",
   pairTitle: "Parear este telefone",
-  pairHint: "No Plyfold no computador, abra Configurações → Remoto e digite o código de 6 dígitos.",
+  pairHint: "No Plyfold no computador, abra Configurações → Conexões e digite o código de 6 dígitos.",
   addToHome: "Escolha “Adicionar à Tela de Início” no botão de compartilhar do navegador e abra o Plyfold pelo novo ícone.",
   pair: "Parear",
   codeRefused: "O código está errado ou expirou. Gere outro no computador.",
@@ -36,8 +36,8 @@ export const remote = {
   viewOnly: "Um dispositivo aprovado pode ler as conversas de todas as sessões. Para enviar ou responder, ele precisa de permissão para operar.",
   check: "Verificar novamente",
   unapproved: "Aprove este telefone no computador",
-  unapprovedHint: "No Plyfold no computador, abra Configurações → Remoto e aprove este dispositivo. Esta tela mudará sozinha.",
-  viewing: "Este dispositivo só pode visualizar. Permita que ele opere no computador, em Configurações → Remoto.",
+  unapprovedHint: "No Plyfold no computador, abra Configurações → Conexões e aprove este dispositivo. Esta tela mudará sozinha.",
+  viewing: "Este dispositivo só pode visualizar. Permita que ele opere no computador, em Configurações → Conexões.",
   message: "Escreva uma mensagem",
   stop: "Parar",
   tooLong: "É longo demais para mostrar por inteiro. Permita no computador.",
@@ -74,7 +74,7 @@ export const remote = {
   notifications: "Notificações",
   notifyThis: "Notificar este dispositivo",
   thisDevice: "Este dispositivo",
-  canOperate: "Pode ver e operar. Altere isso no computador, em Configurações → Remoto.",
+  canOperate: "Pode ver e operar. Altere isso no computador, em Configurações → Conexões.",
   close: "Fechar",
   stuck: "Sessões paradas",
   search: "Buscar sessões",

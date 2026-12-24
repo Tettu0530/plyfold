@@ -1,45 +1,13 @@
-import { Activity, Check, ChevronDown, Circle, CircleHelp, CirclePause, CircleX, FileText, Globe, ListChecks, SquareStop, SquareTerminal } from "lucide-react";
+import { Activity, Check, ChevronDown, Circle, CircleHelp, CirclePause, CircleX, Globe, SquareStop, SquareTerminal } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useT, type MessageKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { backgroundShells, currentPlan, touchedFiles, type BackgroundShell, type ShellState } from "@/state/paneData";
 import { localUrls } from "@/lib/urls";
-import { filesPaneOf, leavesShowing, panelModeOf, useStore } from "@/state/store";
+import { useStore } from "@/state/store";
 import { isBackgroundTaskOutcome } from "@/state/transcript";
 import { Spinner } from "../icons";
-
-const ACTION = "flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-xs hover:bg-accent";
-
-function ToolSection({
-  label,
-  icon,
-  badge,
-  width,
-  open,
-  onToggle,
-  children,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  badge: React.ReactNode | null;
-  width: string;
-  open: boolean;
-  onToggle: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="min-w-0">
-      <button type="button" aria-expanded={open} onClick={onToggle} className={cn(ACTION, open && "bg-accent")}>
-        {icon}
-        <span className="grow">{label}</span>
-        {badge !== null && <span className="font-mono text-muted-foreground tabular">{badge}</span>}
-        <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-180")} aria-hidden />
-      </button>
-      {open && <div className={cn("mt-0.5 max-w-full", width)}>{children}</div>}
-    </div>
-  );
-}
 
 function Empty({ children }: { children: React.ReactNode }) {
   return <p className="m-0 px-1.5 pb-1 text-xs text-muted-foreground">{children}</p>;
@@ -53,29 +21,6 @@ export const relative = (path: string, base: string | null) => {
   if (path.startsWith(`${trimmed}/`) || path.startsWith(`${trimmed}\\`)) return path.slice(trimmed.length + 1);
   return path;
 };
-
-/** Opens the touched files as a pane beside the session */
-function FilesButton({ scope, count, onClose }: { scope: string; count: number; onClose: () => void }) {
-  const t = useT();
-
-  const open = useStore((s) => (panelModeOf(s.settings) !== "legacy" && s.sidePanels[scope]?.tab === "files") || leavesShowing(s, filesPaneOf(scope)));
-  return (
-    <button
-      type="button"
-      aria-label={t("pane.files")}
-      title={t("pane.files")}
-      onClick={() => {
-        onClose();
-        useStore.getState().openFiles(scope);
-      }}
-      className={cn(ACTION, open && "bg-accent")}
-    >
-      <FileText className="size-3.5" aria-hidden />
-      <span className="grow">{t("pane.files")}</span>
-      {count > 0 && <span className="font-mono text-muted-foreground tabular">{count}</span>}
-    </button>
-  );
-}
 
 type BackgroundRow = Pick<BackgroundShell, "id" | "command" | "output"> & { state: ShellState | "paused"; monitor?: boolean };
 
@@ -234,36 +179,4 @@ export function BackgroundShellList({ rows, anchor, onClose }: { rows: { key: st
   const going = (row: BackgroundRow) => row.state === "running" || row.state === "paused";
   const item = ({ key, value }: { key: string; value: BackgroundRow }) => <ShellRow key={key} s={value} anchor={anchor} onClose={onClose} />;
   return <ActiveFinishedList active={rows.filter((r) => going(r.value)).map(item)} finished={rows.filter((r) => !going(r.value)).map(item)} />;
-}
-
-export function PaneTools({ scope, alive, onClose }: { scope: string; alive: boolean; onClose: () => void }) {
-  const t = useT();
-  const [section, setSection] = useState<"plan" | "shells" | null>(null);
-  const { files, rows, plan, running, done } = useSessionToolsData(scope, alive);
-
-  return (
-    <>
-      <ToolSection
-        label={t("pane.plan")}
-        icon={<ListChecks className="size-3.5" aria-hidden />}
-        badge={plan.length ? `${done}/${plan.length}` : null}
-        width="w-80"
-        open={section === "plan"}
-        onToggle={() => setSection((current) => (current === "plan" ? null : "plan"))}
-      >
-        <PlanList plan={plan} />
-      </ToolSection>
-      <ToolSection
-        label={t("pane.shells")}
-        icon={<SquareTerminal className={cn("size-3.5", running > 0 && "text-working")} aria-hidden />}
-        badge={running || rows.length || null}
-        width="w-96"
-        open={section === "shells"}
-        onToggle={() => setSection((current) => (current === "shells" ? null : "shells"))}
-      >
-        <BackgroundShellList rows={rows} anchor={`${scope}:shells`} onClose={onClose} />
-      </ToolSection>
-      <FilesButton scope={scope} count={files.length} onClose={onClose} />
-    </>
-  );
 }

@@ -24,6 +24,7 @@ const LABEL: Record<Action, MessageKey> = {
   closePane: "settings.kbClosePane",
   focusNext: "settings.kbFocusNext",
   focusPrev: "settings.kbFocusPrev",
+  newView: "app.newView",
   nextView: "settings.kbNextView",
   prevView: "settings.kbPrevView",
   closeView: "settings.kbCloseView",

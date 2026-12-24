@@ -1,21 +1,17 @@
 // The side chat: a read-only fork of the session beside it, for questions that should not enter the main conversation.
 // It opens as a column at the pane's right edge
 
-import { ActionTip } from "../ActionTip";
 import { useVisible } from "@/lib/visibility";
 import { MessageCircleQuestionMark, Quote, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { quoteBlock } from "@/lib/quote";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { panelModeOf, useStore } from "@/state/store";
+import { useStore } from "@/state/store";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionForms } from "./QuestionForms";
-import { ColumnResizer } from "./columnLayout";
-import { SIDE_MIN, useSideColumnWidth } from "./sideColumn";
 import { Transcript } from "./Transcript";
 import { Spinner } from "../icons";
 
@@ -30,53 +26,6 @@ function useAge(since: number) {
     return () => clearInterval(t);
   }, [visible]);
   return Math.max(0, Math.floor((now - since) / 60_000));
-}
-
-export function SideChatButton({ mainId, showLabel = false }: { mainId: string; showLabel?: boolean }) {
-  const t = useT();
-  const legacy = useStore((s) => panelModeOf(s.settings) === "legacy");
-  const open = useStore((s) => (panelModeOf(s.settings) === "legacy" ? !!s.sideChats[mainId] : s.sidePanels[mainId]?.tab === "sideChat"));
-  const openSidePanel = useStore((s) => s.openSidePanel);
-  const openSideChat = useStore((s) => s.openSideChat);
-  const insert = useStore((s) => s.insertIntoComposer);
-  const sideId = useStore((s) => s.sideChats[mainId]?.id);
-  const button = (
-    <button
-      type="button"
-      aria-label={t("side.open")}
-      aria-pressed={open}
-      onClick={() => (open && sideId ? insert(sideId, "") : legacy ? void openSideChat(mainId) : openSidePanel(mainId, { tab: "sideChat" }))}
-      className={cn(
-        "flex h-6 items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
-        showLabel ? "w-full gap-2 px-1.5 text-xs" : "w-6 justify-center",
-        open && "bg-accent text-foreground",
-      )}
-    >
-      <MessageCircleQuestionMark className="size-3.5" aria-hidden />
-      {showLabel && t("side.open")}
-    </button>
-  );
-  return showLabel ? (
-    button
-  ) : (
-    <ActionTip label={t("side.open")} action="sideChat">
-      {button}
-    </ActionTip>
-  );
-}
-
-export function SideChatColumn({ mainId, pane }: { mainId: string; pane: React.RefObject<HTMLElement | null> }) {
-  const side = useStore((s) => s.sideChats[mainId]);
-  const [width, setWidth, resetWidth] = useSideColumnWidth(pane, "plyfold.sideChatWidth");
-  if (!side) return null;
-  return (
-    <div style={{ width }} data-drop-scope className="relative flex shrink-0 flex-col border-l">
-      <ColumnResizer edge="left" width={width} min={SIDE_MIN} onChange={setWidth} onReset={resetWidth} />
-      <div className="flex min-h-0 grow flex-col overflow-hidden">
-        <SideChatBody mainId={mainId} />
-      </div>
-    </div>
-  );
 }
 
 export function SideChatBody({ mainId, embedded = false }: { mainId: string; embedded?: boolean }) {

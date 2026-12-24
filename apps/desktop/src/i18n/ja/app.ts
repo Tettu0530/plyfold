@@ -7,6 +7,7 @@ export const app = {
   closeView: "{title} を閉じる",
   renameView: "ビューの名前を変える",
   closeOtherViews: "他のビューを閉じる",
+  newView: "新しいビュー",
   allViews: "すべてのビュー",
   emptyView: "空のビュー",
   viewName: "ビューの名前",

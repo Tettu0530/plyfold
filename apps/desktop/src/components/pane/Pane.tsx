@@ -20,7 +20,6 @@ import {
   isPreview,
   isSubagent,
   loadSession,
-  panelModeOf,
   subagentPaneOf,
   useStore,
 } from "@/state/store";
@@ -39,10 +38,8 @@ import { PaneMenu } from "./PaneMenu";
 import { useKeys } from "@/state/keys";
 import { PlyfoldMark } from "../Logo";
 import { ResumeBar } from "./ResumeBar";
-import { ReviewColumn } from "./Review";
 import { SessionSidePanel } from "./SessionSidePanel";
 import { SetupBar } from "./SetupBar";
-import { SideChatColumn } from "./SideChat";
 import type { SlashCommand } from "@/lib/types";
 import type { SessionRecipient } from "@/lib/sessionAddress";
 import type { Queued, State } from "@/state/store";
@@ -190,7 +187,6 @@ function SessionPane({ index, id }: { index: number; id: string }) {
     if (selected && historyLoaded === false) void loadSession(id).catch(console.error);
   }, [selected, historyLoaded, id]);
   const focused = useStore((s) => s.focusedPane === index);
-  const legacyPanels = useStore((s) => panelModeOf(s.settings) === "legacy");
   const {
     focusPane,
     sendPrompt,
@@ -360,14 +356,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             onSet={onSet}
           />
         </div>
-        {legacyPanels ? (
-          <>
-            <SideChatColumn mainId={id} pane={paneRef} />
-            <ReviewColumn mainId={id} pane={paneRef} />
-          </>
-        ) : (
-          <SessionSidePanel mainId={id} pane={paneRef} />
-        )}
+        <SessionSidePanel mainId={id} pane={paneRef} />
       </div>
     </section>
   );

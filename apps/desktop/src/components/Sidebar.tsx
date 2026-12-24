@@ -1,4 +1,5 @@
-import { Bot, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Pencil, Pin, Play, X } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
+import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Pencil, Pin, Play, Settings2, X } from "lucide-react";
 import { Spinner } from "./icons";
 import { memo, useMemo, useRef, useState } from "react";
 
@@ -22,7 +23,7 @@ import {
 import { agentName, ProviderLogo } from "./icons";
 import type { KeptBranch, SessionRecord } from "@/lib/types";
 import { SESSION_ROW, SessionLines } from "./SessionLines";
-import { SessionMenu } from "./SessionMenu";
+import { MENU_ITEM, SessionMenu } from "./SessionMenu";
 import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
@@ -94,16 +95,7 @@ export function Sidebar() {
       <SidebarResizer />
       <div className="flex h-9 shrink-0 items-center gap-1 pr-2 pl-4 text-xs text-muted-foreground">
         <span className="min-w-0 grow truncate">{t("sidebar.label")}</span>
-        <button
-          type="button"
-          aria-pressed={hideSuspended}
-          aria-label={t("sidebar.hideSuspended")}
-          title={t("sidebar.hideSuspended")}
-          onClick={() => void useStore.getState().saveSettings({ sidebar_hide_suspended: !hideSuspended })}
-          className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-        >
-          <ListFilter className="size-4" aria-hidden />
-        </button>
+        <ListOptions sort={sidebarSort} hideSuspended={hideSuspended} />
       </div>
 
       <div data-sidebar-list className="flex min-h-0 grow flex-col overflow-y-auto px-2">
@@ -158,6 +150,61 @@ export function Sidebar() {
         {kept.length > 0 && <KeptBranches items={kept} onDismiss={dismissKeptBranches} />}
       </div>
     </nav>
+  );
+}
+
+const OPTION = cn(MENU_ITEM, "justify-between");
+
+/** How the list is ordered, and whether suspended sessions are in it */
+function ListOptions({ sort, hideSuspended }: { sort: "recent" | "manual"; hideSuspended: boolean }) {
+  const t = useT();
+  const save = useStore.getState().saveSettings;
+  const check = (
+    <DropdownMenu.ItemIndicator>
+      <Check className="size-3.5" aria-hidden />
+    </DropdownMenu.ItemIndicator>
+  );
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          aria-label={t("sidebar.listOptions")}
+          title={t("sidebar.listOptions")}
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            // Something is out of sight
+            hideSuspended && "bg-accent text-foreground",
+          )}
+        >
+          <ListFilter className="size-4" aria-hidden />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={4}
+          className="z-[80] flex min-w-48 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
+        >
+          <DropdownMenu.Label className="px-2 py-1 text-xs text-muted-foreground">{t("settings.sidebarSort")}</DropdownMenu.Label>
+          <DropdownMenu.RadioGroup value={sort} onValueChange={(v) => void save({ sidebar_sort: v as "recent" | "manual" })}>
+            <DropdownMenu.RadioItem value="recent" className={OPTION}>
+              {t("settings.sidebarSortRecent")}
+              {check}
+            </DropdownMenu.RadioItem>
+            <DropdownMenu.RadioItem value="manual" className={OPTION}>
+              {t("settings.sidebarSortManual")}
+              {check}
+            </DropdownMenu.RadioItem>
+          </DropdownMenu.RadioGroup>
+          <DropdownMenu.Separator className="my-0.5 h-px bg-border" />
+          <DropdownMenu.CheckboxItem checked={hideSuspended} onCheckedChange={(v) => void save({ sidebar_hide_suspended: v })} className={OPTION}>
+            {t("sidebar.hideSuspended")}
+            {check}
+          </DropdownMenu.CheckboxItem>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }
 
@@ -574,6 +621,17 @@ function GroupHeader({
         >
           <Pencil className="size-3" aria-hidden />
         </button>
+        {path && (
+          <button
+            type="button"
+            aria-label={t("sidebar.groupSettings", { name: label })}
+            title={t("sidebar.groupSettings", { name: label })}
+            onClick={() => useStore.getState().openSettings("repos", path)}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
+          >
+            <Settings2 className="size-3" aria-hidden />
+          </button>
+        )}
         <span className="shrink-0 pr-2 pl-1 font-mono tabular">{count}</span>
       </div>
       {error && <p className="px-2 text-xs text-error">{error}</p>}

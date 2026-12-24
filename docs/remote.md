@@ -12,7 +12,7 @@ Remote is off until you turn it on.
 
 ## Set up
 
-1. On the computer, open Settings → Remote and turn it on.
+1. On the computer, open Settings → Connections and turn it on.
 2. Run the command shown there in a terminal:
 
    ```sh
@@ -68,7 +68,7 @@ Your computer sends them straight to the push service of the phone's browser mak
 - Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. The computer stores only its hash, in `remote.json`.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 
-Lost your phone? Choose **Unpair** for it in Settings → Remote, and remove it from your tailnet.
+Lost your phone? Choose **Unpair** for it in Settings → Connections, and remove it from your tailnet.
 
 ## Troubleshooting
 

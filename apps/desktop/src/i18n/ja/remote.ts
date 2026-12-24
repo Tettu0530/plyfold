@@ -1,4 +1,4 @@
-// Plyfold Remote: the page a phone opens (src/remote) and Settings → Remote
+// Plyfold Remote: the page a phone opens (src/remote) and Settings → Connections
 export const remote = {
   needsYou: "対応待ち",
   sessions: "セッション",
@@ -13,7 +13,7 @@ export const remote = {
   cut: "これより前の会話はパソコンで確認できます",
   noMessages: "まだ会話がありません",
   pairTitle: "このスマートフォンを登録",
-  pairHint: "パソコンの Plyfold で「設定 → リモート」を開き、表示された 6 桁のコードを入力してください。",
+  pairHint: "パソコンの Plyfold で「設定 → 連携」を開き、表示された 6 桁のコードを入力してください。",
   addToHome: "ブラウザの共有ボタンから「ホーム画面に追加」を選び、追加したアイコンから開いてください。",
   pair: "登録",
   codeRefused: "コードが違うか、期限が切れています。パソコンで新しいコードを発行してください。",
@@ -35,8 +35,8 @@ export const remote = {
   viewOnly: "承認した端末は、すべてのセッションの会話を読めます。送信や返答には、端末ごとに操作の許可が必要です。",
   check: "再確認",
   unapproved: "パソコンで承認してください",
-  unapprovedHint: "パソコンの Plyfold で「設定 → リモート」を開き、承認待ちのこの端末を承認してください。承認されると、自動で切り替わります。",
-  viewing: "この端末は閲覧のみです。操作は、パソコンの「設定 → リモート」で許可できます。",
+  unapprovedHint: "パソコンの Plyfold で「設定 → 連携」を開き、承認待ちのこの端末を承認してください。承認されると、自動で切り替わります。",
+  viewing: "この端末は閲覧のみです。操作は、パソコンの「設定 → 連携」で許可できます。",
   message: "メッセージを入力",
   stop: "停止",
   tooLong: "内容が長く、すべてを表示できません。許可はパソコンで行ってください。",
@@ -73,7 +73,7 @@ export const remote = {
   notifications: "通知",
   notifyThis: "この端末に通知",
   thisDevice: "この端末",
-  canOperate: "閲覧と操作ができます。変更は、パソコンの「設定 → リモート」で行えます。",
+  canOperate: "閲覧と操作ができます。変更は、パソコンの「設定 → 連携」で行えます。",
   close: "閉じる",
   stuck: "停止したセッション",
   search: "セッションを検索",

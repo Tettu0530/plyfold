@@ -1,7 +1,6 @@
 import type { side as source } from "../ja/side";
 
 export const side: Record<keyof typeof source, string> = {
-  open: "侧边对话",
   ask: "在侧边聊天中提问",
   removeQuote: "移除引用",
   title: "侧边对话",
@@ -29,7 +28,6 @@ export const side: Record<keyof typeof source, string> = {
   panelLabel: "侧边面板",
   openPanel: "打开侧边面板",
   closePanel: "关闭侧边面板",
-  popOut: "在独立窗格中打开",
   backToList: "返回列表",
   selectReviewer: "选择审查者",
 };
