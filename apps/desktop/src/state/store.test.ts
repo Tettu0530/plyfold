@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { captureView } from "./sessionLayouts";
+import { singleView } from "./viewTabs";
 import { api } from "@/lib/api";
 import { fromPath } from "@/lib/attachments";
 
@@ -1883,7 +1885,7 @@ describe("diffSessionOf", () => {
 });
 
 describe("per-session views", () => {
-  it("saves the view left under its session and brings back the one saved for the session opened", async () => {
+  it("opens each session in the view that holds it, or in one of its own", async () => {
     const original = useStore.getState();
     const info = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     const loaded = (id: string) => {
@@ -1900,34 +1902,43 @@ describe("per-session views", () => {
       focusedPane: 0,
     });
     try {
-      const { switchToSession } = useStore.getState();
-      // b has no view yet: a's Git pane goes with a
-      await switchToSession("b");
-      let s = useStore.getState();
-      expect(leaves(s.layout).map((slot) => s.panes[slot])).toEqual(["b"]);
-      expect(s.sessionLayouts.a?.panes.slice(0, 2)).toEqual(["a", "git:a"]);
+      useStore.setState({ viewTabs: [{ id: "v1", view: null }] });
+      const store = () => useStore.getState();
+      const shown = () => leaves(store().layout).map((slot) => store().panes[slot]);
 
-      // b gets a Files pane; going back to a brings a's view back and keeps b's
-      useStore.setState({ layout: preset(2), panes: ["b", "files:b", null, null], paneTabs: {}, focusedPane: 1 });
-      await useStore.getState().switchToSession("a");
-      s = useStore.getState();
-      expect(leaves(s.layout).map((slot) => s.panes[slot])).toEqual(["a", "git:a"]);
-      expect(s.focusedPane).toBe(0);
-      expect(s.sessionLayouts.a).toBeUndefined();
-      expect(s.sessionLayouts.b?.panes.slice(0, 2)).toEqual(["b", "files:b"]);
+      // b is in no view: it gets one of its own, and a's stays as it was
+      await store().switchToSession("b");
+      expect(shown()).toEqual(["b"]);
+      expect(store().viewTabs.map((v) => v.view?.panes.slice(0, 2) ?? null)).toEqual([["a", "git:a"], null]);
 
-      await useStore.getState().switchToSession("b");
-      s = useStore.getState();
-      expect(leaves(s.layout).map((slot) => s.panes[slot])).toEqual(["b", "files:b"]);
-      expect(s.panes[s.focusedPane]).toBe("b");
+      // Opening a leads back to its view
+      await store().switchToSession("a");
+      expect(shown()).toEqual(["a", "git:a"]);
+      expect(store().viewTabs).toHaveLength(2);
 
-      // A session already on screen is only focused
-      useStore.setState({ panes: ["b", "a", null, null], focusedPane: 0 });
-      await useStore.getState().switchToSession("a");
-      s = useStore.getState();
-      expect(s.focusedPane).toBe(1);
-      expect(s.sessionLayouts.b).toBeUndefined();
-      expect(s.sessionLayouts.a?.panes.slice(0, 2)).toEqual(["a", "git:a"]);
+      // b moves into a's view: its own is left empty and goes
+      await store().switchToSession("b");
+      store().moveToView("b", "v1");
+      expect(shown().sort()).toEqual(["a", "b", "git:a"]);
+      expect(store().viewTabs).toEqual([{ id: "v1", view: null }]);
+
+      // Either session leads to the shared view, whichever had the focus on leaving
+      useStore.setState({ viewTabs: [...store().viewTabs, { id: "v2", view: captureView(singleView(["compare:x"]), null, {}, 0) }] });
+      for (const id of ["a", "b"]) {
+        store().showView("v2");
+        expect(shown()).toEqual(["compare:x"]);
+        await store().switchToSession(id);
+        expect(shown().sort()).toEqual(["a", "b", "git:a"]);
+        expect(store().panes[store().focusedPane]).toBe(id);
+      }
+
+      // Closed and opened again from either, the view comes back whole
+      store().closeView("v1");
+      expect(shown()).toEqual(["compare:x"]);
+      expect(store().viewTabs).toEqual([{ id: "v2", view: null }]);
+      await store().switchToSession("b");
+      expect(shown().sort()).toEqual(["a", "b", "git:a"]);
+      expect(store().sessionLayouts).toEqual({});
     } finally {
       info.mockRestore();
       useStore.setState(original);

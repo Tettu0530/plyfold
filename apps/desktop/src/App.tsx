@@ -17,6 +17,7 @@ import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { PluginInstallDialog } from "./components/PluginInstallDialog";
 import { watchPackages } from "./state/pluginPackage";
 import { updatePromptIsOpen, useUpdate } from "./state/update";
+import { ViewTabs } from "@/components/ViewTabs";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { tabDomId } from "./components/pane/PaneTabs";
 import { Sidebar } from "./components/Sidebar";
@@ -185,6 +186,7 @@ export default function App() {
     const id = s.panes[s.focusedPane];
     return id ? (s.sessions[id]?.record.repo_path ?? null) : null;
   });
+  const viewCount = useStore((s) => s.viewTabs.length);
   const fullscreen = useFullscreen();
   // The macOS window controls are drawn by the system, not the page, so the header keeps its size when the page zooms
   const nativeTitleBar = isMac && inTauri && !fullscreen;
@@ -214,7 +216,7 @@ export default function App() {
         <header
           data-tauri-drag-region
           style={nativeTitleBar ? { zoom: 100 / uiScale } : undefined}
-          className={`grid shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)] items-center gap-2 border-b ${nativeTitleBar ? "h-11" : "h-10"}`}
+          className={`grid shrink-0 ${viewCount > 1 ? "grid-cols-[max-content_minmax(0,1fr)_max-content]" : "grid-cols-[minmax(max-content,1fr)_minmax(0,40%)_minmax(max-content,1fr)]"} items-center gap-2 border-b ${nativeTitleBar ? "h-11" : "h-10"}`}
         >
           <div data-tauri-drag-region className={`flex items-center gap-2 ${nativeTitleBar ? "pl-[84px]" : "pl-2"}`}>
             <button
@@ -233,11 +235,13 @@ export default function App() {
               <span>Plyfold</span>
             </span>
           </div>
-          {/* The repository of the focused session, centred in the window like a macOS title (clicks pass through to the
-              drag region; long names are cut off) */}
-          <span data-tauri-drag-region className="pointer-events-none truncate justify-self-center font-medium">
-            {focusedRepo ? repoName(focusedRepo) : null}
-          </span>
+          {viewCount > 1 ? (
+            <ViewTabs />
+          ) : (
+            <span data-tauri-drag-region className="pointer-events-none truncate justify-self-center font-medium">
+              {focusedRepo ? repoName(focusedRepo) : null}
+            </span>
+          )}
           <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
             <UsageLimitsButton />
             <ArtifactLibraryButton />

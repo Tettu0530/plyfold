@@ -6,6 +6,8 @@ export const app: Record<keyof typeof source, string> = {
   browserOnly: "浏览器中仅可查看（通过 Tauri 启动后会连接到引擎）",
   showSidebar: "显示侧边栏",
   hideSidebar: "隐藏侧边栏",
+  views: "打开的视图",
+  closeView: "关闭 {title}",
   quitTitle: "仍有会话在运行",
   quitDetail: "有 {count} 个会话正在运行。退出后，代理会在中途停止。",
   quitMore: "另有 {count} 个",

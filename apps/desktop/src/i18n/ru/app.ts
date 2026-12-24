@@ -6,6 +6,8 @@ export const app: Record<keyof typeof source, string> = {
   browserOnly: "Браузер является лишь для просмотры. Запуск с использованием Tauri необходим для подключения к движку.",
   showSidebar: "Показать боковую панель",
   hideSidebar: "Скрыть боковую панель",
+  views: "Открытые экраны",
+  closeView: "Закрыть {title}",
   quitTitle: "Сессии ещё работают",
   quitDetail: "Работающих сессий: {count}. При выходе их агенты остановятся посреди хода.",
   quitMore: "и ещё {count}",
