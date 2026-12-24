@@ -683,7 +683,7 @@ interface Layout extends PaneTabs {
 /** Sidebar width bounds and default (px) */
 export const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 420;
-export const SIDEBAR_DEFAULT = 240;
+export const SIDEBAR_DEFAULT = 220;
 const clampSidebar = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) ? Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, v))) : SIDEBAR_DEFAULT;
 

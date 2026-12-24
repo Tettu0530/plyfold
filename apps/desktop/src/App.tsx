@@ -20,6 +20,7 @@ import { watchPackages } from "./state/pluginPackage";
 import { updatePromptIsOpen, useUpdate } from "./state/update";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { tabDomId } from "./components/pane/PaneTabs";
+import { Rail } from "@/components/Rail";
 import { Sidebar } from "./components/Sidebar";
 import { ViewTabs } from "./components/ViewTabs";
 import { useT } from "./i18n";
@@ -254,23 +255,26 @@ export default function App() {
           </div>
         </header>
 
-        <div className="relative flex min-h-0 grow">
-          {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
+        <div className="flex min-h-0 grow">
+          <Rail />
+          <div className="relative flex min-w-0 grow">
+            {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
               While closed it is inert, so focus and screen readers skip it */}
-          <div
-            style={{ width: sidebarOpen ? sidebarWidth : 0 }}
-            inert={!sidebarOpen}
-            data-sidebar-closed={sidebarOpen ? undefined : ""}
-            className="flex shrink-0 overflow-hidden"
-          >
-            <Sidebar />
+            <div
+              style={{ width: sidebarOpen ? sidebarWidth : 0 }}
+              inert={!sidebarOpen}
+              data-sidebar-closed={sidebarOpen ? undefined : ""}
+              className="flex shrink-0 overflow-hidden"
+            >
+              <Sidebar />
+            </div>
+            <PaneGrid />
+            {/* Profiles and Settings cover the area beside the rail, under the header */}
+            <Suspense fallback={null}>
+              {profilesOpen && <ProfilesView />}
+              {settingsOpen && <SettingsView />}
+            </Suspense>
           </div>
-          <PaneGrid />
-          {/* Profiles and Settings cover the area under the header, whatever its height */}
-          <Suspense fallback={null}>
-            {profilesOpen && <ProfilesView />}
-            {settingsOpen && <SettingsView />}
-          </Suspense>
         </div>
         {statusBar && <StatusBar />}
         {!inTauri && <p className="fixed right-3 bottom-9 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}

@@ -1,30 +1,12 @@
-import {
-  Bot,
-  ChevronRight,
-  CircleArrowUp,
-  GitBranch,
-  History,
-  KeyRound,
-  ListFilter,
-  ListTodo,
-  Pencil,
-  Pin,
-  Play,
-  RotateCcw,
-  Search,
-  Settings,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Bot, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Pencil, Pin, Play, X } from "lucide-react";
 import { Spinner } from "./icons";
-import { memo, useId, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { shownTabs } from "@/state/sessionLayouts";
 import {
-  COMPARISON_HISTORY_PANE,
   SIDEBAR_DEFAULT,
   SIDEBAR_MIN,
   useStore,
@@ -33,48 +15,33 @@ import {
   isAsking,
   isResting,
   isListedRecord,
-  isTrashedRecord,
   isDelegatedUnder,
   delegatedChildren,
   isBusyStatus,
 } from "@/state/store";
 import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
 import type { KeptBranch, SessionRecord } from "@/lib/types";
-import { useUnmerged } from "./useUnmerged";
-import { Keys } from "./Keys";
 import { SessionMenu } from "./SessionMenu";
 import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
 import { CHAT_GROUP, groupsOf, hiddenBySuspendFilter, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
-import { keysOf } from "@/lib/keymap";
-import { useBindings } from "@/state/keys";
 import { downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 export function Sidebar() {
   const t = useT();
-  const bindings = useBindings();
-  const keys = { search: keysOf(bindings.search), settings: keysOf(bindings.settings) };
   const records = useStore((s) => s.records);
   const panes = useStore((s) => s.panes);
   const paneTabs = useStore((s) => s.paneTabs);
   const focusedTab = useStore((s) => s.panes[s.focusedPane]);
   const layout = useStore((s) => s.layout);
-  const openInPane = useStore((s) => s.openInPane);
   const switchToSession = useStore((s) => s.switchToSession);
-  const setSearchOpen = useStore((s) => s.setSearchOpen);
-  const openSettings = useStore((s) => s.openSettings);
-  const settingsOpen = useStore((s) => !!s.settingsView);
-  const openProfiles = useStore((s) => s.openProfiles);
-  const profilesOpen = useStore((s) => !!s.profilesView);
   const unread = useStore((s) => s.unread);
 
   // Compact: one line per session; profile and age move to the row's tooltip
   const compact = useStore((s) => s.settings.sidebar_density === "compact");
   const sidebarWidth = useStore((s) => s.sidebarWidth);
-  const searchOpen = useStore((s) => s.searchOpen);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   // Row being renamed
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -117,61 +84,25 @@ export function Sidebar() {
       switchToSession={switchToSession}
     />
   );
-  const trashed = useMemo(
-    () =>
-      Object.values(records)
-        .filter(isTrashedRecord)
-        .sort((a, b) => (b.trashed_at ?? 0) - (a.trashed_at ?? 0)),
-    [records],
-  );
   // Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed)
   const kept = useStore((s) => s.keptBranches);
-  const { noteKeptBranches: addKept, dismissKeptBranches } = useStore.getState();
+  const { dismissKeptBranches } = useStore.getState();
 
   return (
     <nav data-sidebar aria-label={t("sidebar.label")} style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r bg-sidebar">
       <SidebarResizer />
-      <div className="flex flex-col p-2">
+      <div className="flex h-9 shrink-0 items-center gap-1 pr-2 pl-4 text-xs text-muted-foreground">
+        <span className="min-w-0 grow truncate">{t("sidebar.label")}</span>
         <button
           type="button"
-          onClick={() => setSearchOpen(true)}
-          aria-haspopup="dialog"
-          aria-expanded={searchOpen}
-          // Anchor: pops up when pressed and stays in the selected color (not dimmed) while open, to show where it came from
-
-          className={cn(
-            "relative flex h-7 items-center gap-2 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground",
-
-            searchOpen && "bg-accent text-foreground",
-          )}
+          aria-pressed={hideSuspended}
+          aria-label={t("sidebar.hideSuspended")}
+          title={t("sidebar.hideSuspended")}
+          onClick={() => void useStore.getState().saveSettings({ sidebar_hide_suspended: !hideSuspended })}
+          className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
         >
-          <Search className="size-4" aria-hidden />
-          <span className="grow text-left">{t("sidebar.search")}</span>
-          <Keys keys={keys.search} />
+          <ListFilter className="size-4" aria-hidden />
         </button>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-pressed={open.has(COMPARISON_HISTORY_PANE)}
-            onClick={() => void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE)}
-            className={cn(
-              "relative flex h-7 min-w-0 grow items-center gap-2 rounded-lg px-2 text-left text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
-            )}
-          >
-            <History className="size-4" aria-hidden />
-            {t("compare.history")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={hideSuspended}
-            aria-label={t("sidebar.hideSuspended")}
-            title={t("sidebar.hideSuspended")}
-            onClick={() => void useStore.getState().saveSettings({ sidebar_hide_suspended: !hideSuspended })}
-            className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-          >
-            <ListFilter className="size-4" aria-hidden />
-          </button>
-        </div>
       </div>
 
       <div data-sidebar-list className="flex min-h-0 grow flex-col overflow-y-auto px-2">
@@ -220,35 +151,10 @@ export function Sidebar() {
         {hidden && hidden.size > 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("sidebar.suspendedHidden", { count: hidden.size })}</p>}
       </div>
 
-      <div className="flex flex-col border-t p-2">
+      {/* Notices only: gone when there is nothing to tell */}
+      <div className="flex shrink-0 flex-col border-t p-2 empty:hidden">
         <UpdateRow />
         {kept.length > 0 && <KeptBranches items={kept} onDismiss={dismissKeptBranches} />}
-        {trashed.length > 0 && <TrashGroup items={trashed} onKept={addKept} />}
-        <button
-          type="button"
-
-          onClick={() => openProfiles()}
-          className={cn(
-            "relative flex h-7 items-center gap-2 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground",
-            profilesOpen && "bg-accent text-foreground",
-          )}
-        >
-          <KeyRound className="size-4" aria-hidden />
-          <span className="grow text-left">{t("sidebar.profiles")}</span>
-        </button>
-        <button
-          type="button"
-
-          onClick={() => openSettings()}
-          className={cn(
-            "relative flex h-7 items-center gap-2 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground",
-            settingsOpen && "bg-accent text-foreground",
-          )}
-        >
-          <Settings className="size-4" aria-hidden />
-          <span className="grow text-left">{t("sidebar.settings")}</span>
-          <Keys keys={keys.settings} />
-        </button>
       </div>
     </nav>
   );
@@ -569,111 +475,6 @@ function UpdateRow() {
   );
 }
 
-/**
- * Sessions moved to the trash, in the sidebar footer (closed until opened). Each can be restored as it was or
- * deleted for good; deleting asks whether its worktree and branch go too. Records left for 30 days are deleted at the
- * next start, without their worktrees
- */
-function TrashGroup({ items, onKept }: { items: SessionRecord[]; onKept: (kept: KeptBranch[]) => void }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const { restoreSession, removeSession } = useStore.getState();
-  const run = (p: Promise<KeptBranch | null | void>) => {
-    setError(null);
-    void p
-      .then((kept) => {
-        setConfirm(null);
-        if (kept) onKept([kept]);
-      })
-      .catch((e) => setError(String(e)));
-  };
-  const anyWorktree = !!items.find((r) => r.id === confirm)?.worktree_path;
-  const unmerged = useUnmerged(anyWorktree && confirm ? [confirm] : [])[0];
-  const choices = confirm && (
-    <div className="flex flex-col gap-0.5 nested-surface-1 border">
-      {anyWorktree && (
-        <button
-          type="button"
-          onClick={() => run(removeSession(confirm, true))}
-          className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-error hover:bg-error/10"
-        >
-          <Trash2 className="size-3.5" aria-hidden />
-          {t("sessionMenu.deleteWithWorktree")}
-        </button>
-      )}
-      {unmerged && <p className="px-2 pb-1 text-xs leading-relaxed text-muted-foreground">{t("sidebar.unmergedKept", { ...unmerged })}</p>}
-      <button
-        type="button"
-        onClick={() => run(removeSession(confirm, false))}
-        className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-error hover:bg-error/10"
-      >
-        <Trash2 className="size-3.5" aria-hidden />
-        {anyWorktree ? t("sessionMenu.deleteRecordOnly") : t("sessionMenu.deleteRecord")}
-      </button>
-      <button type="button" onClick={() => setConfirm(null)} className="flex h-7 items-center rounded-md px-2 text-left text-xs hover:bg-accent">
-        {t("sessionMenu.cancel")}
-      </button>
-    </div>
-  );
-  return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="flex h-7 w-full items-center gap-2 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <Trash2 className="size-4" aria-hidden />
-        <span className="grow text-left">{t("sidebar.trash")}</span>
-        <span className="font-mono text-xs tabular">{items.length}</span>
-        <span style={{ rotate: `${open ? 90 : 0}deg` }} className="flex">
-          <ChevronRight className="size-3.5" aria-hidden />
-        </span>
-      </button>
-      {open && (
-        <div className="flex flex-col gap-0.5 pb-2">
-          <div className="max-h-[min(35dvh,20rem)] overflow-y-auto overscroll-contain">
-            {items.map((r) => (
-              <div key={r.id} className="flex flex-col gap-1">
-                <div className="group flex h-8 items-center gap-2 rounded-lg pr-1 pl-2 hover:bg-accent">
-                  <ProviderLogo agent={r.agent} className="text-muted-foreground" />
-                  <span className="min-w-0 grow truncate text-muted-foreground" title={r.title}>
-                    {r.title}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={t("sidebar.restore", { title: r.title })}
-                    title={t("sidebar.restore", { title: r.title })}
-                    onClick={() => run(restoreSession(r.id))}
-                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100"
-                  >
-                    <RotateCcw className="size-3.5" aria-hidden />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t("sidebar.deleteForGood", { title: r.title })}
-                    title={t("sidebar.deleteForGood", { title: r.title })}
-                    onClick={() => setConfirm(r.id)}
-                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-background hover:text-error focus-visible:opacity-100"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden />
-                  </button>
-                </div>
-                {confirm === r.id && choices}
-              </div>
-            ))}
-          </div>
-          <EmptyTrashButton count={items.length} withWorktrees={items.filter((r) => !!r.worktree_path).map((r) => r.id)} onKept={onKept} />
-          <p className="px-2 pt-0.5 text-xs leading-relaxed text-muted-foreground">{t("sidebar.trashNote")}</p>
-          {error && <p className="px-2 text-xs whitespace-pre-wrap text-error">{error}</p>}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Branches kept when their worktree was deleted, with how to delete them by hand */
 function KeptBranches({ items, onDismiss }: { items: KeptBranch[]; onDismiss: () => void }) {
   const t = useT();
@@ -697,95 +498,6 @@ function KeptBranches({ items, onDismiss }: { items: KeptBranch[]; onDismiss: ()
         <X className="size-3.5" aria-hidden />
       </button>
     </div>
-  );
-}
-
-function EmptyTrashButton({ count, withWorktrees, onKept }: { count: number; withWorktrees: string[]; onKept: (kept: KeptBranch[]) => void }) {
-  const t = useT();
-  const description = useId();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  const hasWorktrees = withWorktrees.length > 0;
-  const unmerged = useUnmerged(open ? withWorktrees : []);
-
-  const changeOpen = (next: boolean) => {
-    setOpen(next);
-    if (next) setError(null);
-  };
-  const empty = async (removeWorktrees: boolean) => {
-    setBusy(true);
-    setError(null);
-    try {
-      onKept(await useStore.getState().emptyTrash(removeWorktrees));
-      changeOpen(false);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Popover open={open} onOpenChange={(next) => !busy && changeOpen(next)}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-
-          className={cn(
-            "relative flex h-7 items-center gap-2 rounded-lg px-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-error data-[state=open]:bg-accent",
-          )}
-        >
-          {t("sidebar.emptyTrash")}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        inset="compact"
-        side="right"
-        align="end"
-        sideOffset={8}
-        aria-label={t("sidebar.emptyTrash")}
-        aria-describedby={description}
-        aria-busy={busy}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          cancel.current?.focus();
-        }}
-        className="z-[58] flex w-64 flex-col gap-0.5 text-xs"
-      >
-        <p id={description} className="px-2 py-1.5 text-muted-foreground">
-          {t("sidebar.emptyTrashConfirm", { count })}
-          {unmerged.length > 0 && <> {t("sidebar.unmergedKeptMany", { count: unmerged.length })}</>}
-        </p>
-        {(hasWorktrees ? [false, true] : [false]).map((removeWorktrees) => (
-          <button
-            key={String(removeWorktrees)}
-            type="button"
-            disabled={busy}
-            onClick={() => void empty(removeWorktrees)}
-            className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 text-left text-error hover:bg-error/10 disabled:opacity-50"
-          >
-            <Trash2 className="size-3.5 shrink-0" aria-hidden />
-            {t(removeWorktrees ? "sidebar.emptyTrashWithWorktrees" : hasWorktrees ? "sidebar.emptyTrashKeepWorktrees" : "sidebar.emptyTrash")}
-          </button>
-        ))}
-        {error && (
-          <p role="alert" className="px-2 py-1 whitespace-pre-wrap text-error">
-            {error}
-          </p>
-        )}
-        <button
-          ref={cancel}
-          type="button"
-          disabled={busy}
-          onClick={() => changeOpen(false)}
-          className="flex h-7 items-center rounded-md px-2 text-left hover:bg-accent disabled:opacity-50"
-        >
-          {t("sessionMenu.cancel")}
-        </button>
-      </PopoverContent>
-    </Popover>
   );
 }
 

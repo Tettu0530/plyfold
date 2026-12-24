@@ -24,11 +24,12 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 ├ Sidebar ───────────────────┬ Pane ────────────────────────────────────────────────────┬ Pane ─────────────┤
 │ Sessions (by repository)   │ Header: status, title, profile, branch, diff             │                   │
 │  ● title, status, +/−      │ Conversation (message / thought / tool / diff / plan)    │ Permission card   │
-│ Profiles (⌘,)              │ Input + setting toggles + usage                          │                   │
+│                            │ Input + setting toggles + usage                          │                   │
 └────────────────────────────┴──────────────────────────────────────────────────────────┴───────────────────┘
 ```
 
 - **Sessions come first; panes are views**. Closing a pane keeps the session, which can be reopened from the sidebar (arranging panes Herdr-style does not conflict with organizing history)
+- A strip of icons at the left edge (search, past comparisons, trash, profiles, settings) is always there, also with the sidebar closed or Settings open. The sidebar beside it holds sessions only
 - Each sidebar row shows its status (working, awaiting permission, unresponsive, idle, stopped, error) as both a colored dot and text
 
 ## Input (the best of Claude Code and OpenCode)
