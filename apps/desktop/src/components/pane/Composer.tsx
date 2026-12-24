@@ -35,6 +35,7 @@ import type {
 import { cn } from "@/lib/utils";
 import { isDangerMode, ModeIcon, modeLabel, Spinner } from "../icons";
 import { Keys } from "../Keys";
+import { ContextRing } from "./composerParts";
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP, SESSION_MENTION } from "./chip";
 import { fromPath, type Attached } from "@/lib/attachments";
 import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
@@ -158,15 +159,6 @@ function ContextBreakdownView({ session, size, disabled }: { session: string; si
 }
 
 /** How full the context window is, as a ring that closes */
-function ContextRing({ pct }: { pct: number }) {
-  return (
-    <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 -rotate-90" fill="none" strokeWidth={2.5} aria-hidden>
-      <circle cx={8} cy={8} r={6} className="stroke-foreground/20" />
-      <circle cx={8} cy={8} r={6} className="stroke-foreground" pathLength={100} strokeDasharray={`${Math.min(pct, 100)} 100`} />
-    </svg>
-  );
-}
-
 /** Context usage. Click to show the breakdown */
 function ContextMeter({
   info,

@@ -26,7 +26,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine as _;
 use plyfold_core::{Attachment, Category, ConfigOption, CoreError, Engine, EngineEvent, FormAnswer, SessionInfo, StartSession, Waiting};
-use plyfold_store::{EventKind, EventRecord, SessionStatus, WorkflowStatus};
+use plyfold_store::{EventKind, EventRecord, SessionStatus, WorkflowRecord, WorkflowStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -56,6 +56,9 @@ const MAX_IMAGES: usize = 4;
 const MAX_PATCH: usize = 200 * 1024;
 const MAX_PATCHES: usize = 1024 * 1024;
 const MAX_COMMANDS: usize = 200;
+const MAX_FILES: usize = 20;
+/// The workflows of the open session a phone gets
+const MAX_WORKFLOWS: usize = 10;
 const MAX_IMAGE: usize = 3 * 1024 * 1024;
 const MAX_MESSAGE: usize = MAX_BODY + MAX_IMAGES * (MAX_IMAGE / 3 * 4 + 1024);
 const MAX_SENT: usize = 64;
@@ -365,6 +368,8 @@ fn router(remote: Arc<Remote>) -> axum::Router {
         .route("/api/push", get(push_state).post(set_push).layer(DefaultBodyLimit::max(8 * 1024)))
         .route("/api/screen", post(screen))
         .route("/api/permission", post(permission))
+        .route("/api/workflow", post(workflow).layer(DefaultBodyLimit::max(MAX_BODY)))
+        .route("/api/files", get(files))
         .route("/api/form", post(form).layer(DefaultBodyLimit::max(MAX_BODY)))
         .fallback(page)
         .layer(DefaultBodyLimit::max(1024))
@@ -482,6 +487,12 @@ struct PromptBody {
     text: String,
     #[serde(default)]
     images: Vec<String>,
+    /// Files named with @, by their path in the session's folder
+    #[serde(default)]
+    files: Vec<String>,
+    /// Another session, or profiles, the message is for
+    #[serde(default)]
+    to: Option<Recipients>,
 }
 
 #[derive(Deserialize)]
@@ -543,11 +554,24 @@ async fn prompt(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bo
         Ok(device) => device,
         Err(status) => return status.into_response(),
     };
-    let Some(images) = message(&body.id, &body.text, &body.images) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some(mut attached) = message(&body.id, &body.text, &body.images) else { return StatusCode::BAD_REQUEST.into_response() };
+    if body.files.len() > MAX_FILES {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let cell = remote.sent.lock().unwrap().cell(format!("{device} {}", body.id));
     let engine = remote.engine.clone();
     act(async move {
-        let run = async || engine.prompt_from_outside(&body.session, &body.text, &images).await.map(|()| String::new());
+        if !body.files.is_empty() {
+            let root = root_of(&engine, &body.session);
+            // One that is gone since it was picked stays in the text only
+            attached.extend(body.files.iter().filter_map(|f| inside(root.as_deref()?, f)).map(|path| Attachment::File { path }));
+        }
+        let text = match &body.to {
+            None => body.text.clone(),
+            Some(Recipients::Session { session }) => engine.prepare_session_message(&body.session, session, &body.text)?,
+            Some(Recipients::Profiles { profiles }) => engine.prepare_profile_task(&body.session, profiles, &body.text)?,
+        };
+        let run = async || engine.prompt_from_outside(&body.session, &text, &attached).await.map(|()| String::new());
         cell.get_or_try_init(run).await.map(|_| ())
     })
     .await
@@ -565,6 +589,108 @@ fn message(id: &str, text: &str, images: &[String]) -> Option<Vec<Attachment>> {
         Some(Attachment::Image { data: data.clone(), mime, name: None })
     };
     images.iter().map(image).collect()
+}
+
+/// Who a message is for, when not the session's own agent
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Recipients {
+    Session { session: String },
+    Profiles { profiles: Vec<plyfold_core::mailbox::MentionedProfile> },
+}
+
+/// Where a session works
+fn root_of(engine: &Engine, session: &str) -> Option<PathBuf> {
+    let s = engine.store().get_session(session).ok()?;
+    s.worktree_path.or(s.repo_path).map(PathBuf::from)
+}
+
+/// The full path of a file the phone named, if it is one in `root`
+fn inside(root: &Path, file: &str) -> Option<String> {
+    let path = root.join(file).canonicalize().ok()?;
+    (path.is_file() && path.starts_with(root.canonicalize().ok()?)).then(|| root.join(file).to_string_lossy().into_owned())
+}
+
+#[derive(Deserialize)]
+struct FilesQuery {
+    session: String,
+    #[serde(default)]
+    q: String,
+}
+
+/// Files to name with @, by their path in the session's folder
+async fn files(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(query): Query<FilesQuery>) -> Response {
+    if let Err(status) = remote.operator(&headers, &query.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    let found = tauri::async_runtime::spawn_blocking(move || match root_of(&engine, &query.session) {
+        Some(root) if root.is_dir() => crate::files::INDEX.search(&root, &query.q, 30).into_iter().map(|h| h.path).collect(),
+        _ => Vec::new(),
+    });
+    Json(found.await.unwrap_or_default()).into_response()
+}
+
+#[derive(Deserialize)]
+struct WorkflowBody {
+    id: String,
+    #[serde(flatten)]
+    act: WorkflowAct,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case")]
+enum WorkflowAct {
+    Allow { access: Option<plyfold_store::Access> },
+    Deny,
+    Stop,
+    Answer { answer: Value },
+}
+
+async fn workflow(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<WorkflowBody>) -> Response {
+    let known = remote.engine.workflow(&body.id).ok();
+    if let Err(status) = remote.operator(&headers, known.as_ref().map_or("", |w| &w.session_id)) {
+        return status.into_response();
+    }
+    // What was not shown whole is allowed on the computer
+    if matches!(body.act, WorkflowAct::Allow { .. }) && known.is_none_or(|w| too_long(&w)) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let engine = remote.engine.clone();
+    act(async move {
+        match body.act {
+            WorkflowAct::Allow { access } => engine.approve_workflow(&body.id, access),
+            WorkflowAct::Deny => engine.deny_workflow(&body.id).await,
+            WorkflowAct::Stop => engine.stop_workflow(&body.id).await,
+            WorkflowAct::Answer { answer } => engine.answer_workflow(&body.id, answer),
+        }
+    })
+    .await
+}
+
+/// Whether a phone gets only a part of what the person is asked to allow
+fn too_long(w: &WorkflowRecord) -> bool {
+    let long = |t: &str| t.chars().count() > MAX_DETAIL;
+    long(&w.script) || long(&w.inputs.to_string()) || w.ultra.as_ref().is_some_and(|u| long(&u.goal)) || long(&w.governance.commands.join("\n"))
+}
+
+/// A workflow as a phone shows it: what is asked in full, and of the rest what fits on its screen
+fn workflow_view(w: &WorkflowRecord) -> Value {
+    let mut v = serde_json::to_value(w).unwrap_or_default();
+    v["cut"] = json!(too_long(w));
+    v["audit"] = json!([]);
+    v["state"] = json!({});
+    v["log"] = json!(w.log[w.log.len().saturating_sub(40)..]);
+    if w.status != WorkflowStatus::Pending {
+        v["script"] = json!("");
+        v["inputs"] = Value::Null;
+    }
+    v["result"] = w.result.as_ref().map_or(Value::Null, |r| json!(cut(&serde_json::to_string_pretty(r).unwrap_or_default(), MAX_DETAIL)));
+    trim(&mut v, MAX_DETAIL);
+    if let Some(agents) = v["agents"].as_array_mut() {
+        agents.iter_mut().for_each(|a| trim(a, 600));
+    }
+    v
 }
 
 /// A folder's id for the phone, which is not told its path
@@ -1303,7 +1429,7 @@ fn touches(event: &EngineEvent, open: Option<&str>) -> (bool, bool) {
         | E::FormRequested { session_id, .. }
         | E::FormResolved { session_id, .. }
         | E::TurnEnded { session_id, .. } => (true, is_open(session_id)),
-        E::SessionCreated { .. } | E::Renamed { .. } | E::WorkspaceChanged { .. } => (true, false),
+        E::SessionCreated { .. } | E::Renamed { .. } | E::WorkspaceChanged { .. } | E::Workflow { .. } => (true, false),
         _ => (false, false),
     }
 }
@@ -1313,6 +1439,8 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
     let mut epoch = remote.epoch.subscribe();
     let (mut list, mut log) = (true, query.session.is_some());
     let (mut info, mut last_info) = (query.session.is_some(), None);
+    let (mut flows, mut last_flows) = (query.session.is_some(), None);
+    let mut last_state = Value::Null;
     let mut after = query.after;
     let mut due = tokio::time::Instant::now();
     // The first of everything goes at once
@@ -1331,29 +1459,49 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 if let Ok(EngineEvent::Info { session_id, .. } | EngineEvent::Status { session_id, .. }) = &event {
                     info |= query.session.as_ref() == Some(session_id);
                 }
+                if let Ok(EngineEvent::Workflow { workflow }) = &event {
+                    flows |= query.session.as_ref() == Some(&workflow.session_id);
+                }
                 let (l, g) = match event {
                     Ok(event) => touches(&event, query.session.as_deref()),
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         info = query.session.is_some();
+                        flows = info;
                         (true, info)
                     }
                     Err(broadcast::error::RecvError::Closed) => return,
                 };
-                if (l || g || info) && !gathering {
+                if (l || g || info || flows) && !gathering {
                     due = tokio::time::Instant::now() + GATHER;
                 }
                 list |= l;
                 log |= g;
-                gathering = list || log || info;
+                gathering = list || log || info || flows;
             }
-            () = tokio::time::sleep_until(due), if list || log || info => {
+            () = tokio::time::sleep_until(due), if list || log || info || flows => {
                 gathering = false;
                 if std::mem::take(&mut list) {
-                    let engine = remote.engine.clone();
+                    let source = remote.clone();
                     let Some(access) = remote.access(&device) else { return };
-                    let Ok(Some(event)) = tauri::async_runtime::spawn_blocking(move || state_event(&engine, access)).await else { return };
-                    if tx.send(event).await.is_err() {
-                        return;
+                    let Ok(Some(data)) = tauri::async_runtime::spawn_blocking(move || state_data(&source, access)).await else { return };
+                    // A workflow tells every step it takes, and few of them change the list
+                    if data != last_state {
+                        let Ok(event) = Event::default().event("state").json_data(&data) else { return };
+                        if tx.send(event).await.is_err() {
+                            return;
+                        }
+                        last_state = data;
+                    }
+                }
+                if std::mem::take(&mut flows) && let Some(session) = query.session.clone() {
+                    let engine = remote.engine.clone();
+                    let Ok(data) = tauri::async_runtime::spawn_blocking(move || workflows_data(&engine, &session)).await else { return };
+                    if data.is_some() && data != last_flows {
+                        let Ok(event) = Event::default().event("workflows").json_data(&data) else { return };
+                        if tx.send(event).await.is_err() {
+                            return;
+                        }
+                        last_flows = data;
                     }
                 }
                 if std::mem::take(&mut info) && let Some(session) = query.session.clone() {
@@ -1383,9 +1531,12 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
     }
 }
 
-/// The session list, with only what the phone shows (folders by name, not by path)
-fn state_event(engine: &Engine, access: Access) -> Option<Event> {
-    let folder = |path: &str| path.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or_default().to_string();
+/// The session list as the window's sidebar has it, with only what the phone shows (folders by name, not by path)
+fn state_data(remote: &Remote, access: Access) -> Option<Value> {
+    let engine = &remote.engine;
+    let state = remote.app.try_state::<AppState>()?;
+    let labels: HashMap<String, String> = state.config.read().unwrap().profiles.iter().filter_map(|(name, p)| Some((name.clone(), p.label.clone()?))).collect();
+    let mut names: HashMap<String, String> = HashMap::new();
     let sessions: Vec<Value> = engine
         .store()
         .list_sessions()
@@ -1393,15 +1544,44 @@ fn state_event(engine: &Engine, access: Access) -> Option<Event> {
         .into_iter()
         .filter(visible)
         .map(|s| {
+            let repo = s.repo_path.as_deref().filter(|_| !s.chat);
+            let folder = repo.map(|path| {
+                let last = || path.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or_default().to_string();
+                names.entry(path.into()).or_insert_with(|| Some(engine.repo_settings(path).name).filter(|n| !n.is_empty()).unwrap_or_else(last)).clone()
+            });
             json!({
-                "id": s.id, "title": s.title, "agent": s.agent, "profile": s.profile, "status": s.status, "chat": s.chat,
-                "branch": s.branch, "folder": s.repo_path.as_deref().filter(|_| !s.chat).map(folder), "updated_at": s.updated_at,
+                "id": s.id, "title": s.title, "agent": s.agent, "profile": s.profile, "label": labels.get(&s.profile), "status": s.status, "chat": s.chat,
+                "branch": s.branch, "folder": folder, "repo_path": repo.map(folder_id), "updated_at": s.updated_at,
+                "pinned_at": s.pinned_at, "sort_rank": s.sort_rank, "delegate_of": s.delegate_of,
             })
         })
         .collect();
     let shown: HashSet<&str> = sessions.iter().filter_map(|s| s["id"].as_str()).collect();
     let waiting: Vec<_> = engine.waiting().iter().filter(|w| shown.contains(w.session_id.as_str())).map(Asked::new).collect();
-    Event::default().event("state").json_data(json!({ "access": access, "sessions": sessions, "waiting": waiting })).ok()
+    let workflows: Vec<_> = engine
+        .store()
+        .unfinished_workflows()
+        .unwrap_or_default()
+        .iter()
+        .filter(|w| shown.contains(w.session_id.as_str()) && (w.status == WorkflowStatus::Pending || w.question.is_some()))
+        .map(workflow_view)
+        .collect();
+    let settings = state.settings.read().unwrap();
+    let list = json!({
+        "sort": settings.sidebar_sort, "chat_name": settings.chat_group_name,
+        "order": settings.sidebar_group_order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
+    });
+    Some(json!({ "access": access, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }))
+}
+
+/// The workflows the open session asked for, oldest first
+fn workflows_data(engine: &Engine, session: &str) -> Option<Value> {
+    if !engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
+        return None;
+    }
+    let all = engine.workflows(session).ok()?;
+    let latest = &all[all.len().saturating_sub(MAX_WORKFLOWS)..];
+    Some(json!({ "session": session, "workflows": latest.iter().map(workflow_view).collect::<Vec<_>>() }))
 }
 
 /// Sessions a person would look for: not in the trash, and not a side chat or a reviewer

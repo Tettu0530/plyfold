@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { Keys } from "../Keys";
+import { ASK_FRAME } from "./askParts";
 import { newestPending, openWorkflowPanel } from "./WorkflowCard";
 import { AccessPicker, CommandList, GovernanceLimits } from "./WorkflowGovernance";
 import { OrchestratorProfile, UltraGoal } from "./WorkflowPlan";
@@ -46,7 +47,7 @@ export function WorkflowApproval({ sessionId }: { sessionId: string }) {
 
   return (
     <div className="w-full" role="alertdialog" aria-label={t("subagent.wfRequested")}>
-      <div className="flex flex-col gap-2.5 nested-surface-3 border border-permission/35 bg-card/80 shadow-[0_8px_24px_var(--shadow-color),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-xl backdrop-saturate-150">
+      <div className={ASK_FRAME}>
         <div className="flex max-h-[min(16rem,35dvh)] min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain">
           <div className="flex shrink-0 items-start gap-2">
             <Network className="mt-0.5 size-4 shrink-0 text-permission" aria-hidden />

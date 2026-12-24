@@ -1,4 +1,5 @@
 // Attachments for the input: paste images (⌘V), drop files onto the pane. Shown before sending; × removes one
+import { COMPOSER_FRAME } from "./composerParts";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { FileText, ImageIcon, Paperclip, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
@@ -226,14 +227,7 @@ export function AttachBox({
   children: React.ReactNode;
 }) {
   return (
-    <div
-      ref={att.boxRef}
-      onPaste={att.onPaste}
-      className={cn(
-        "@container flex flex-col nested-radius border border-input bg-card transition-colors [--nested-padding:calc(var(--spacing)*1.5)] focus-within:border-ring",
-        att.over && "border-ring bg-accent",
-      )}
-    >
+    <div ref={att.boxRef} onPaste={att.onPaste} className={cn(COMPOSER_FRAME, att.over && "border-ring bg-accent")}>
       {att.items.length > 0 && (
         <div
           key="chips"

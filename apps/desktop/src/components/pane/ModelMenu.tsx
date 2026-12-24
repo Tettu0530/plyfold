@@ -1,6 +1,6 @@
 // Model and effort in one chip and one menu: the models, then "Effort ›" opening the effort levels to the side.
 // Agents with only one of the two get just that list.
-import { Check, ChevronRight, ChevronsUpDown, CornerDownLeft, Search } from "lucide-react";
+import { Check, ChevronRight, CornerDownLeft, Search } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useState } from "react";
 
@@ -9,6 +9,7 @@ import { useT } from "@/i18n";
 import type { ConfigOption } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ProviderLogo } from "../icons";
+import { ModelLabel } from "./composerParts";
 import { CHIP_TRIGGER } from "./chip";
 
 // Capped at the room Radix measures around the trigger. A long list scrolls inside SCROLL while the Effort row stays pinned below it.
@@ -87,20 +88,12 @@ export function ModelMenu({
     <DropdownMenu.Root onOpenChange={() => setQuery("")}>
       <DropdownMenu.Trigger asChild>
         <button type="button" aria-label={label} className={cn(CHIP_TRIGGER, "relative flex min-w-0 items-center gap-1.5 whitespace-nowrap", inside && "h-7")}>
-          {model && (
-            // The model name matters more than the effort, so it keeps its room and the effort gives way first
-            <span className={cn("flex shrink items-center gap-1", inside ? "min-w-3 @[14rem]:min-w-12" : "min-w-12")}>
-              <ProviderLogo agent={agent} className="size-3 shrink-0 text-muted-foreground" />
-              <span className={cn("truncate font-semibold", inside && "hidden @[11rem]:inline")}>{modelName}</span>
-            </span>
-          )}
-          {effort && (
-            <span className={cn("min-w-0 shrink-[100] truncate text-muted-foreground", inside && model && "hidden @[18rem]:inline")}>{effortName}</span>
-          )}
-          {/* Wrapped: the chip style hides a trailing svg (meant for Select's own chevron) */}
-          <span className={cn("flex shrink-0", inside && "hidden @[18rem]:flex")}>
-            <ChevronsUpDown className="size-3 text-muted-foreground" aria-hidden />
-          </span>
+          <ModelLabel
+            logo={<ProviderLogo agent={agent} className="size-3 shrink-0 text-muted-foreground" />}
+            model={model && modelName}
+            effort={effort && effortName}
+            inside={inside}
+          />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

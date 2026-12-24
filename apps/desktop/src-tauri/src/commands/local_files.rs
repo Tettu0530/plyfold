@@ -239,7 +239,6 @@ pub(crate) fn open_file_in_editor(state: State<'_, AppState>, path: String) -> C
 /// Files for @-mentions in the composer (files.rs). `root` is the session's worktree or repository
 #[tauri::command]
 pub(crate) async fn search_files(root: Option<String>, query: String, exact: bool) -> Vec<files::FileHit> {
-    static INDEX: std::sync::LazyLock<files::FileIndex> = std::sync::LazyLock::new(files::FileIndex::default);
     tauri::async_runtime::spawn_blocking(move || {
         let root = root.as_deref().map(expand_home).map(PathBuf::from);
         let path = PathBuf::from(expand_home(&query));
@@ -251,7 +250,7 @@ pub(crate) async fn search_files(root: Option<String>, query: String, exact: boo
             }
         }
         match root {
-            Some(root) if root.is_dir() => INDEX.search(&root, &query, 50),
+            Some(root) if root.is_dir() => files::INDEX.search(&root, &query, 50),
             _ => Vec::new(),
         }
     })

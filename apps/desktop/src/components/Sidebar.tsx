@@ -19,8 +19,9 @@ import {
   delegatedChildren,
   isBusyStatus,
 } from "@/state/store";
-import { agentName, ProviderLogo, STATUS, StatusIcon, statusLabelKey } from "./icons";
+import { agentName, ProviderLogo } from "./icons";
 import type { KeptBranch, SessionRecord } from "@/lib/types";
+import { SESSION_ROW, SessionLines } from "./SessionLines";
 import { SessionMenu } from "./SessionMenu";
 import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
@@ -198,8 +199,6 @@ const SessionRow = memo(function SessionRow({
   // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, r.id));
   const status = allowing ? "awaiting_permission" : r.status;
-  const st = resting && status === "working" ? { ...STATUS.working, color: "text-muted-foreground" } : STATUS[status];
-  const quiet = status === "idle" || status === "suspended" || status === "closed" || status === "starting";
   const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
   return (
     <>
@@ -217,70 +216,62 @@ const SessionRow = memo(function SessionRow({
             e.preventDefault();
             void switchToSession(r.id);
           }}
-          className={cn(
-            "relative flex flex-col gap-1 rounded-lg text-foreground no-underline hover:bg-accent data-[state=open]:bg-accent",
-            compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2",
-            focused ? "bg-accent" : open && "bg-accent/45",
-          )}
+          className={cn(SESSION_ROW, compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2", focused ? "bg-accent" : open && "bg-accent/45")}
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <ProviderLogo agent={r.agent} className="text-muted-foreground" />
-            {renaming ? (
-              <input
-                aria-label={t("sidebar.renameLabel")}
-                defaultValue={r.title}
-                ref={focusAndSelect}
-                {...PLAIN_TEXT}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Enter" && !isImeKey(e)) {
+          <SessionLines
+            logo={<ProviderLogo agent={r.agent} className="text-muted-foreground" />}
+            title={
+              renaming ? (
+                <input
+                  aria-label={t("sidebar.renameLabel")}
+                  defaultValue={r.title}
+                  ref={focusAndSelect}
+                  {...PLAIN_TEXT}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter" && !isImeKey(e)) {
+                      const v = e.currentTarget.value;
+                      setRenaming(null);
+                      void renameSession(r.id, v);
+                    } else if (e.key === "Escape") setRenaming(null);
+                  }}
+                  onBlur={(e) => {
                     const v = e.currentTarget.value;
                     setRenaming(null);
-                    void renameSession(r.id, v);
-                  } else if (e.key === "Escape") setRenaming(null);
-                }}
-                onBlur={(e) => {
-                  const v = e.currentTarget.value;
-                  setRenaming(null);
-                  if (v.trim() && v !== r.title) void renameSession(r.id, v);
-                }}
-                className="min-w-0 grow rounded-sm bg-background px-1 outline outline-ring"
-              />
-            ) : (
-              <span className="min-w-0 grow truncate">{r.title}</span>
-            )}
-            <SubagentBadge parentId={r.id} />
-            <SessionGitIcon record={r} />
-            {unread && (
-              <span
-                role="img"
-                aria-label={t("sidebar.unread")}
-                className={cn("size-1.5 shrink-0 rounded-full", unread === "error" ? "bg-error" : "bg-foreground")}
-              />
-            )}
-            {/* Only the icon on the title line, so the title keeps its width; the word goes on the line below */}
-            <span
-              role="img"
-              aria-label={t(statusLabelKey(status, r.chat, asking, resting))}
-              title={t(statusLabelKey(status, r.chat, asking, resting))}
-              className={cn("flex shrink-0 items-center", quiet ? "text-muted-foreground" : st.color)}
-            >
-              <StatusIcon status={status} chat={r.chat} asking={asking} resting={resting} className="size-3" />
-            </span>
-          </span>
-          {!compact && (
-            <span className="flex min-w-0 items-center gap-2 pl-[22px] text-xs text-muted-foreground">
-              {/* The word only while something is going on: a quiet session adds nothing */}
-              {!quiet && <span className={cn("shrink-0", st.color)}>{t(statusLabelKey(status, r.chat, asking, resting))}</span>}
-              <span className="min-w-0 truncate">{profile}</span>
-              {repoLabel && <span className="min-w-0 truncate">{repoLabel}</span>}
-              <span className="ml-auto shrink-0 font-mono tabular">{updatedAge}</span>
-            </span>
-          )}
+                    if (v.trim() && v !== r.title) void renameSession(r.id, v);
+                  }}
+                  className="min-w-0 grow rounded-sm bg-background px-1 outline outline-ring"
+                />
+              ) : (
+                <span className="min-w-0 grow truncate">{r.title}</span>
+              )
+            }
+            marks={
+              <>
+                <SubagentBadge parentId={r.id} />
+                <SessionGitIcon record={r} />
+                {unread && (
+                  <span
+                    role="img"
+                    aria-label={t("sidebar.unread")}
+                    className={cn("size-1.5 shrink-0 rounded-full", unread === "error" ? "bg-error" : "bg-foreground")}
+                  />
+                )}
+              </>
+            }
+            status={status}
+            chat={r.chat}
+            asking={asking}
+            resting={resting}
+            compact={compact}
+            profile={profile}
+            repo={repoLabel}
+            age={updatedAge}
+          />
         </a>
       </SessionMenu>
     </>

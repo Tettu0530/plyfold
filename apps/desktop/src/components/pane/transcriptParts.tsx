@@ -2,7 +2,9 @@
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleAlert,
   CircleCheck,
   Clock,
@@ -18,7 +20,7 @@ import {
   ListChecks,
   TriangleAlert,
 } from "lucide-react";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { seconds, tokens } from "@/lib/format";
@@ -204,5 +206,93 @@ export function PlanCard({ entries }: { entries: Extract<TranscriptItem, { kind:
         </div>
       ))}
     </div>
+  );
+}
+
+const PROMPT_PREVIEW_LINES = 16;
+
+/** What was written to the agent. A long one is folded; `revealing` holds it open (a find match is in it) */
+export function PromptBubble({
+  lang,
+  expanded,
+  setExpanded,
+  revealing = false,
+  children,
+}: {
+  lang?: string;
+  expanded: boolean;
+  setExpanded: (expanded: boolean) => void;
+  revealing?: boolean;
+  children: React.ReactNode;
+}) {
+  const t = useT();
+  const id = useId();
+  const content = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!el) return;
+    const measure = () => {
+      const limit = PROMPT_PREVIEW_LINES * parseFloat(getComputedStyle(el).lineHeight);
+      setLong(el.getBoundingClientRect().height > limit + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className="min-w-0 rounded-[10px] bg-muted px-3 py-1.5">
+      {long && !revealing && (
+        <button
+          type="button"
+          aria-controls={id}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="mb-1 flex items-center gap-1 rounded-md py-0.5 text-xs text-muted-foreground pointer-coarse:min-h-8 hover:text-foreground"
+        >
+          {expanded ? <ChevronUp className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
+          {t(expanded ? "transcript.foldPrompt" : "transcript.expandPrompt")}
+        </button>
+      )}
+      <div
+        id={id}
+        lang={lang}
+        className="overflow-hidden leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+        style={expanded || revealing ? undefined : { maxHeight: `${PROMPT_PREVIEW_LINES}lh` }}
+      >
+        <div ref={content}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export function ToBottomButton({ unseen, label, title, onClick }: { unseen: boolean; label: string; title: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={title}
+      onClick={onClick}
+      className="relative flex size-8 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-[0_4px_12px_var(--shadow-color)] hover:bg-accent hover:text-foreground"
+    >
+      <span
+        key={unseen ? "new" : "idle"}
+
+        className="flex"
+      >
+        <ArrowDown className="size-4" aria-hidden />
+      </span>
+
+      {unseen && (
+        <span
+          key="dot"
+          aria-hidden
+
+          className="absolute top-0.5 right-0.5 size-2 rounded-full border-2 border-card bg-foreground"
+        />
+      )}
+    </button>
   );
 }

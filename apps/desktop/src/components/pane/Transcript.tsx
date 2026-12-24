@@ -1,5 +1,5 @@
-import { ArrowDown, ChevronDown, ChevronRight, ChevronUp, Mail, Reply, X, Quote } from "lucide-react";
-import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, ChevronUp, Mail, Reply, X, Quote } from "lucide-react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
 import { useT, contentLang } from "@/i18n";
@@ -13,18 +13,19 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { agentName, StatusIcon, statusLabelKey } from "../icons";
 import { findMatches, MIN_QUERY } from "@/state/find";
 import { splitQuote } from "@/lib/quote";
-import { INTERRUPTED, lastConversationItemIndex, type BackgroundTaskResult, type ToolCall, type TranscriptItem, type TurnChanges } from "@/state/transcript";
+import { INTERRUPTED, lastConversationItemIndex, type TranscriptItem, type TurnChanges } from "@/state/transcript";
 import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
-import { DelegateCall, isDelegateCall } from "./DelegatedSession";
-import { WorkflowCall, WorkflowDone, isWorkflowCall, isWorkflowSender } from "./WorkflowCard";
-import { MailCall, isMailCall } from "./MailCall";
+import { DelegateCall } from "./DelegatedSession";
+import { WorkflowCall, WorkflowDone, isWorkflowSender } from "./WorkflowCard";
+import { MailCall } from "./MailCall";
 import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, AskSideButton, CopyButton, EditBox, ForkButton, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
-import { QuestionCall, SubagentCall, SubagentEventCard, SubagentHandbackCall, WindowToolText } from "./ToolCall";
+import { QuestionCall } from "./QuestionCall";
+import { SubagentCall, SubagentEventCard, SubagentHandbackCall, WindowToolText } from "./ToolCall";
 import { BackgroundTaskCall, ToolCalls, ToolText } from "./ToolCalls";
 import { isListed, type State, useStore } from "@/state/store";
 import { useHeldSelector } from "@/lib/visibility";
@@ -32,7 +33,8 @@ import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
 import { ProfileMention } from "./ProfileMention";
 import { dayOf, fullTime, hhmm, SentAt, TimeDivider } from "./TranscriptTime";
-import { Notice, PlanCard, ThoughtFold, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
+import { groupTools } from "@/state/toolGroups";
+import { Notice, PlanCard, PromptBubble, ThoughtFold, ToBottomButton, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
 
 /**
  * A turn that used no tokens at all: a command the agent answers by itself, without the model (/usage, /context…).
@@ -114,8 +116,6 @@ function MentionText({
   return <>{parts}</>;
 }
 
-const PROMPT_PREVIEW_LINES = 16;
-
 function UserPrompt({
   text,
   recipient,
@@ -135,79 +135,39 @@ function UserPrompt({
   expanded: boolean;
   setExpanded: (expanded: boolean) => void;
 }) {
-  const tr = useT();
-  const id = useId();
-  const content = useRef<HTMLDivElement>(null);
-  const [long, setLong] = useState(false);
   const revealingMatch = active !== null;
   // A side-chat question carries the answer it is about: shown as a card (not while finding, so matches line up with the text)
   const split = query ? null : splitQuote(text);
   const [quoteOpen, setQuoteOpen] = useState(false);
-  const open = expanded || revealingMatch;
   const mentioned = !!recipient && !!recipientMentions(text, [{ id: recipient.id, address: sessionAddress(recipient) }]);
 
-  useLayoutEffect(() => {
-    const el = content.current;
-    if (!el) return;
-    const measure = () => {
-      const limit = PROMPT_PREVIEW_LINES * parseFloat(getComputedStyle(el).lineHeight);
-      setLong(el.getBoundingClientRect().height > limit + 1);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [text, recipient]);
-
   return (
-    <div className="min-w-0 rounded-[10px] bg-muted px-3 py-1.5">
-      {long && !revealingMatch && (
+    <PromptBubble lang={contentLang(text)} expanded={expanded} setExpanded={setExpanded} revealing={revealingMatch}>
+      {/* The leading address is not part of what was sent: show it, unless the text already names the session */}
+      {recipient && !mentioned && (
+        <>
+          <SessionMention peer={recipient} />{" "}
+        </>
+      )}
+      {split && (
         <button
           type="button"
-          aria-controls={id}
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-          className="mb-1 flex items-center gap-1 rounded-md py-0.5 text-xs text-muted-foreground hover:text-foreground"
+          aria-expanded={quoteOpen}
+          onClick={() => setQuoteOpen(!quoteOpen)}
+          className="mb-1.5 flex w-full items-start gap-2 rounded-md border-l-2 bg-background/60 px-2 py-1 text-left text-xs text-muted-foreground"
         >
-          {expanded ? <ChevronUp className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
-          {tr(expanded ? "transcript.foldPrompt" : "transcript.expandPrompt")}
+          <Quote className="mt-0.5 size-3 shrink-0" aria-hidden />
+          <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{split.quote}</span>
         </button>
       )}
-      <div
-        id={id}
-        lang={contentLang(text)}
-        className="overflow-hidden leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
-        style={open ? undefined : { maxHeight: `${PROMPT_PREVIEW_LINES}lh` }}
-      >
-        <div ref={content}>
-          {/* The leading address is not part of what was sent: show it, unless the text already names the session */}
-          {recipient && !mentioned && (
-            <>
-              <SessionMention peer={recipient} />{" "}
-            </>
-          )}
-          {split && (
-            <button
-              type="button"
-              aria-expanded={quoteOpen}
-              onClick={() => setQuoteOpen(!quoteOpen)}
-              className="mb-1.5 flex w-full items-start gap-2 rounded-md border-l-2 bg-background/60 px-2 py-1 text-left text-xs text-muted-foreground"
-            >
-              <Quote className="mt-0.5 size-3 shrink-0" aria-hidden />
-              <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{split.quote}</span>
-            </button>
-          )}
-          {query ? (
-            <Marked text={text} query={query} active={active} />
-          ) : mentioned || profiles ? (
-            <MentionText text={split ? split.rest : text} recipient={recipient} profiles={profiles} commands={commands} />
-          ) : (
-            <CommandText text={split ? split.rest : text} commands={commands} />
-          )}
-        </div>
-      </div>
-    </div>
+      {query ? (
+        <Marked text={text} query={query} active={active} />
+      ) : mentioned || profiles ? (
+        <MentionText text={split ? split.rest : text} recipient={recipient} profiles={profiles} commands={commands} />
+      ) : (
+        <CommandText text={split ? split.rest : text} commands={commands} />
+      )}
+    </PromptBubble>
   );
 }
 
@@ -350,91 +310,12 @@ function SessionReceived({
  * Scroll to the bottom. When new output arrives below while it is shown, its dot pops in and the arrow dips once
  * (no looping)
  */
-function ToBottomButton({ unseen, label, title, onClick }: { unseen: boolean; label: string; title: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={title}
-      onClick={onClick}
-      className="relative flex size-8 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-[0_4px_12px_var(--shadow-color)] hover:bg-accent hover:text-foreground"
-    >
-      <span
-        key={unseen ? "new" : "idle"}
-
-        className="flex"
-      >
-        <ArrowDown className="size-4" aria-hidden />
-      </span>
-
-      {unseen && (
-        <span
-          key="dot"
-          aria-hidden
-
-          className="absolute top-0.5 right-0.5 size-2 rounded-full border-2 border-card bg-foreground"
-        />
-      )}
-    </button>
-  );
-}
 
 /**
  * Tool calls that follow one another share a summary; any other item (a message, thinking, a plan) ends the run, so each
  * summary sits where those calls happened in the conversation.
  */
 const NO_COMMANDS: SlashCommand[] = [];
-type ToolGroup = {
-  kind: "tools";
-  itemIndex: number;
-  tools: { tool: ToolCall; itemIndex: number }[];
-  /** Background tasks that finished while this run of calls was the latest thing in the turn */
-  tasks: { task: BackgroundTaskResult; itemIndex: number }[];
-  /** A single delegate call (Plyfold's delegate tool), shown as the delegated session's card */
-  delegate?: boolean;
-  /** A single run_workflow call, shown as the workflow's card */
-  workflow?: boolean;
-  /** A single send_message call, shown as the message's card */
-  mail?: boolean;
-};
-type NonToolBlock = Exclude<TranscriptItem, ToolCall> & { itemIndex: number };
-const blockCache = new WeakMap<TranscriptItem, NonToolBlock>();
-
-export function groupTools(items: TranscriptItem[]): ((TranscriptItem & { itemIndex: number }) | ToolGroup)[] {
-  const grouped: ((TranscriptItem & { itemIndex: number }) | ToolGroup)[] = [];
-  let group: ToolGroup | undefined;
-  for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
-    const item = items[itemIndex];
-    if (item.kind === "tool" && isDelegateCall(item)) {
-      group = undefined;
-      grouped.push({ kind: "tools", itemIndex, tools: [{ tool: item, itemIndex }], tasks: [], delegate: true });
-    } else if (item.kind === "tool" && isWorkflowCall(item)) {
-      group = undefined;
-      grouped.push({ kind: "tools", itemIndex, tools: [{ tool: item, itemIndex }], tasks: [], workflow: true });
-    } else if (item.kind === "tool" && isMailCall(item)) {
-      group = undefined;
-      grouped.push({ kind: "tools", itemIndex, tools: [{ tool: item, itemIndex }], tasks: [], mail: true });
-    } else if (item.kind === "tool") {
-      if (!group) {
-        group = { kind: "tools", itemIndex, tools: [], tasks: [] };
-        grouped.push(group);
-      }
-      group.tools.push({ tool: item, itemIndex });
-    } else if (item.kind === "background_result" && group) {
-      group.tasks.push({ task: item, itemIndex });
-    } else {
-      group = undefined;
-      let cached = blockCache.get(item);
-      if (!cached || cached.itemIndex !== itemIndex) {
-        cached = { ...item, itemIndex } as NonToolBlock;
-        blockCache.set(item, cached);
-      }
-      grouped.push(cached);
-    }
-  }
-  return grouped;
-}
-
 type Block = ReturnType<typeof groupTools>[number];
 
 /** Whether two blocks show the same thing (tool groups are rebuilt on each call, so compare their tool refs) */

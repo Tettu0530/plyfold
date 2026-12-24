@@ -1,5 +1,6 @@
 // Workflows: in the asking session's transcript the run_workflow call becomes a card that asks the person to allow the
 // script and then points to the side panel, where the workflow shows its phases, sessions, log and result
+export { isWorkflowCall } from "@/state/toolGroups";
 import { memo, useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -28,18 +29,11 @@ import { useVisible } from "@/lib/visibility";
 import { cn } from "@/lib/utils";
 import { isBusyStatus, useStore, workflowIdsOf } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
-import { mailboxTool } from "@/lib/mailboxTool";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCalls";
 import { useNow } from "./useNow";
 import { AccessPicker, AuditList, CommandList, GovernanceLimits, StateList } from "./WorkflowGovernance";
 import { OrchestratorProfile, UltraGoal, UltraPlan } from "./WorkflowPlan";
-
-/** Plyfold's run_workflow tool, however the agent names its MCP tools */
-export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  const name = mailboxTool(tool);
-  return name === "run_workflow" || name === "run_ultra_workflow";
-}
 
 /** The workflow a run_workflow call asked for, from the tool's result ({"workflow": ...}); null until it has answered */
 export function requestedWorkflow(result: string): string | null {

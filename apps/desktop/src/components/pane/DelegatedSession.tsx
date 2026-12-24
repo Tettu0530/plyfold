@@ -1,3 +1,4 @@
+export { isDelegateCall } from "@/state/toolGroups";
 import { isStopped } from "@/lib/types";
 // A session another session's agent started with the delegate tool, shown in the starting session's side panel the way
 // a subagent is: its transcript, its state and a Stop control. Unlike a subagent it is a full Plyfold session, so it
@@ -8,7 +9,6 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { CHILD_LIST, delegatedPaneId, isBusyStatus, loadSession, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
-import { mailboxTool } from "@/lib/mailboxTool";
 import { seconds } from "@/lib/format";
 import { agentName, Spinner } from "../icons";
 import { ChildCard, ChildHeader, ChildRow, sessionAsChild } from "./ChildCard";
@@ -125,11 +125,6 @@ export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: st
       />
     </div>
   );
-}
-
-/** Plyfold's delegate tool, however the agent names its MCP tools (mcp__plyfold-mailbox__delegate, plyfold-mailbox.delegate) */
-export function isDelegateCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  return mailboxTool(tool) === "delegate";
 }
 
 /** The session a delegate call started, from the tool's result ({"session": ...}); null until it has answered */
