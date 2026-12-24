@@ -283,7 +283,7 @@ impl TurnClock {
         let ttft = self.first_token.map(|t| t.duration_since(self.started));
         let elapsed_ms = self.started.elapsed().as_millis() as u64;
         let secs = elapsed_ms as f64 / 1000.0;
-        let est = (self.chars > 0 && secs >= 0.5).then(|| self.chars as f64 / 4.0 / secs);
+        let est = (self.chars > 0 && secs >= 0.5).then_some(self.chars as f64 / 4.0 / secs);
         LiveTurn {
             started_at_ms: self.started_at_ms,
             elapsed_ms,
