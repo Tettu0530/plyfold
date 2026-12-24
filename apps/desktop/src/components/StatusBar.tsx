@@ -9,7 +9,7 @@ export const useStatusBar = () => useStore((s) => s.settings.status_bar ?? true)
  *  Its lists open upwards. Turned off in Settings, the same buttons sit in the title bar */
 export function StatusBar() {
   return (
-    <footer className="flex h-6 shrink-0 items-center gap-1 border-t bg-sidebar px-2">
+    <footer className="flex h-6 shrink-0 items-center gap-1 border-t bg-sidebar px-4">
       <UsageLimitsButton bar />
       <span className="grow" />
       <Inbox bar />
