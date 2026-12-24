@@ -82,6 +82,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbReserved: "Эти клавиши уже используются системой или при редактировании текста",
   kbMoved: "Удалено из “{action}”",
   kbSelectTab: "Переключить вкладку в активной панели",
+  kbSelectView: "Перейти к экрану",
   kbCloseTab: "Закрыть активную вкладку",
   kbFixed: "Не может быть изменен",
   kbNewSession: "Новый сеанс",

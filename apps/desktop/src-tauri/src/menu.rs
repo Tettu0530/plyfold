@@ -6,6 +6,8 @@ use tauri::{AppHandle, Emitter, Wry};
 const CLOSE_TAB: &str = "close-tab";
 const GO_TO_TAB: &str = "go-to-tab";
 const SELECT_TAB: &str = "select-tab-";
+const GO_TO_VIEW: &str = "go-to-view";
+const SELECT_VIEW: &str = "select-view-";
 
 fn close_tab_title() -> String {
     plyfold_i18n::tr!("タブを閉じる", "Close Tab", "关闭标签页", "Cerrar pestaña", "Fechar aba", "Fermer l'onglet", "탭 닫기", "Закрыть вкладку")
@@ -13,6 +15,19 @@ fn close_tab_title() -> String {
 
 fn go_to_tab_title() -> String {
     plyfold_i18n::tr!("タブに切り替え", "Go to Tab", "切换标签页", "Ir a la pestaña", "Ir para a aba", "Aller à l'onglet", "탭으로 이동", "Перейти на вкладку")
+}
+
+fn go_to_view_title() -> String {
+    plyfold_i18n::tr!(
+        "画面に切り替え",
+        "Go to View",
+        "切换到视图",
+        "Ir a la vista",
+        "Ir para a visualização",
+        "Aller à la vue",
+        "화면으로 이동",
+        "Перейти к экрану"
+    )
 }
 
 pub fn with_tab_shortcuts(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
@@ -36,6 +51,11 @@ pub fn with_tab_shortcuts(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
                     select.append(&MenuItem::with_id(app, format!("{SELECT_TAB}{number}"), number.to_string(), true, Some(format!("Cmd+{number}")))?)?;
                 }
                 submenu.append(&select)?;
+                let view = Submenu::with_id(app, GO_TO_VIEW, go_to_view_title(), true)?;
+                for number in 1..=9 {
+                    view.append(&MenuItem::with_id(app, format!("{SELECT_VIEW}{number}"), number.to_string(), true, Some(format!("Cmd+Ctrl+{number}")))?)?;
+                }
+                submenu.append(&view)?;
             }
         }
     }
@@ -59,6 +79,11 @@ pub fn refresh_titles(app: &AppHandle<Wry>) -> tauri::Result<()> {
                         select.set_text(go_to_tab_title())?;
                     }
                 }
+                GO_TO_VIEW => {
+                    if let Some(view) = item.as_submenu() {
+                        view.set_text(go_to_view_title())?;
+                    }
+                }
                 _ => {}
             }
         }
@@ -68,6 +93,10 @@ pub fn refresh_titles(app: &AppHandle<Wry>) -> tauri::Result<()> {
 
 pub fn handle_tab_shortcut(app: &AppHandle<Wry>, event: MenuEvent) {
     let id = event.id().as_ref();
+    if let Some(number) = id.strip_prefix(SELECT_VIEW).and_then(|n| n.parse::<u8>().ok()) {
+        let _ = app.emit_to("main", "view-shortcut", number);
+        return;
+    }
     let index = if id == CLOSE_TAB {
         None
     } else if let Some(number) = id.strip_prefix(SELECT_TAB).and_then(|n| n.parse::<u8>().ok()) {

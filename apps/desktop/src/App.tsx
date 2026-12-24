@@ -30,7 +30,7 @@ import { leaves } from "./state/layout";
 import { tabsAt } from "./state/paneTabs";
 import { filesSessionOf, isFiles, isSubagent, subagentTargetOf, useStore } from "./state/store";
 import { DragLayer } from "./components/pane/dnd";
-import { actionFor, comboOf, type Action } from "./lib/keymap";
+import { actionFor, comboOf, type Action, VIEW_MODS } from "./lib/keymap";
 import { currentBindings } from "./state/keys";
 import { nextScale } from "./lib/scale";
 import { BrowserButton } from "./components/BrowserButton";
@@ -82,9 +82,23 @@ function useShortcuts() {
     };
     // Native menu accelerators also work when a browser or artifact has keyboard focus.
     const shortcutListener = nativeTabShortcuts ? listen<number | null>("pane-tab-shortcut", ({ payload }) => tabShortcut(payload)) : undefined;
+    // Past the last view, the last one, as with tabs. The menu and the window may both report one press: going to the
+    // same view twice changes nothing
+    const viewShortcut = (index: number) => {
+      if (updatePromptIsOpen(useUpdate.getState().state)) return;
+      const s = useStore.getState();
+      const view = s.viewTabs[Math.min(index, s.viewTabs.length) - 1];
+      if (view?.view) s.showView(view.id);
+    };
+    const viewListener = nativeTabShortcuts ? listen<number>("view-shortcut", ({ payload }) => viewShortcut(payload)) : undefined;
     const onKey = (e: KeyboardEvent) => {
       if (updatePromptIsOpen(useUpdate.getState().state)) return;
       const combo = comboOf(e);
+      if (combo?.startsWith(`${VIEW_MODS}+`) && /\+[1-9]$/.test(combo)) {
+        e.preventDefault();
+        if (!e.repeat) viewShortcut(Number(combo.slice(-1)));
+        return;
+      }
       if (combo === "cmd+w" || (combo && /^cmd\+[1-9]$/.test(combo))) {
         e.preventDefault();
         if (!nativeTabShortcuts && !e.repeat) tabShortcut(combo === "cmd+w" ? null : Number(combo.slice(4)));
@@ -180,6 +194,7 @@ function useShortcuts() {
     return () => {
       window.removeEventListener("keydown", onKey);
       void shortcutListener?.then((off) => off());
+      void viewListener?.then((off) => off());
     };
   }, []);
 }

@@ -82,6 +82,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbReserved: "系统或文本编辑已在使用这些按键",
   kbMoved: "已从「{action}」移除",
   kbSelectTab: "在当前窗格中切换标签页",
+  kbSelectView: "切换到视图",
   kbCloseTab: "关闭当前标签页",
   kbFixed: "不可更改",
   kbNewSession: "新建会话",
