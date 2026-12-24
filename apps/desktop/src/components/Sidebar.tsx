@@ -1,5 +1,5 @@
 import { DropdownMenu } from "radix-ui";
-import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Pencil, Pin, Play, X } from "lucide-react";
+import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Pencil, Pin, Play, Settings2, X } from "lucide-react";
 import { Spinner } from "./icons";
 import { memo, useMemo, useRef, useState } from "react";
 
@@ -621,6 +621,17 @@ function GroupHeader({
         >
           <Pencil className="size-3" aria-hidden />
         </button>
+        {path && (
+          <button
+            type="button"
+            aria-label={t("sidebar.groupSettings", { name: label })}
+            title={t("sidebar.groupSettings", { name: label })}
+            onClick={() => useStore.getState().openSettings("repos", path)}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
+          >
+            <Settings2 className="size-3" aria-hidden />
+          </button>
+        )}
         <span className="shrink-0 pr-2 pl-1 font-mono tabular">{count}</span>
       </div>
       {error && <p className="px-2 text-xs text-error">{error}</p>}

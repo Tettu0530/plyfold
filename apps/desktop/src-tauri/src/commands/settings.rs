@@ -262,8 +262,8 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppSt
         || settings.chat_group_name.chars().count() > 80
         || !(1..=8).contains(&settings.quota_summary_count)
         || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
-        || !(1..=8).contains(&settings.max_parallel)
-        || !(1..=8).contains(&settings.max_parallel_checks)
+        || !(1..=99).contains(&settings.max_parallel)
+        || !(1..=99).contains(&settings.max_parallel_checks)
         || settings.suspend_after_minutes > 24 * 60
     {
         return Err(plyfold_i18n::tr!(

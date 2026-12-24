@@ -949,7 +949,7 @@ export interface State extends PaneTabs {
   /** Profiles screen (kept mounted during the close animation, like the diff screen) */
   profilesView: { closing: boolean } | null;
   /** `section`: the settings section to show on opening (else the one shown last) */
-  settingsView: { closing: boolean; section?: string } | null;
+  settingsView: { closing: boolean; section?: string; repo?: string } | null;
   /** Plugins screen. Profiles, Settings and Plugins cover the same area, so opening one closes the others */
   pluginsView: boolean;
   /** Per-profile config options from the last session (used by drafts) */
@@ -960,7 +960,8 @@ export interface State extends PaneTabs {
   backgroundNotices: BackgroundNotice[];
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
-  openSettings: (section?: string) => void;
+  /** `repo`: the repository whose settings to show, in the "repos" section */
+  openSettings: (section?: string, repo?: string) => void;
   closeSettings: () => void;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -2331,9 +2332,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set({ profilesView: null });
     },
 
-    openSettings: (section) => {
+    openSettings: (section, repo) => {
       if (get().settingsView && !section) return;
-      set({ settingsView: { closing: false, section }, profilesView: null, pluginsView: false });
+      set({ settingsView: { closing: false, section, repo }, profilesView: null, pluginsView: false });
     },
 
     openPlugins: () => set({ pluginsView: true, profilesView: null, settingsView: null }),

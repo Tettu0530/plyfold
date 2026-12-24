@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useT, LANGS, type Lang, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
@@ -49,6 +50,9 @@ const EDITORS: { value: EditorChoice; label: string | null }[] = [
 const STALL = [60, 120, 300, 600];
 /** Minutes before an idle session is suspended (0: never) */
 const SUSPEND = [0, 5, 15, 30, 60];
+
+/** The most the engine takes */
+const MAX_PARALLEL = 99;
 
 const SECTION_KEY = "plyfold.settingsSection";
 
@@ -90,6 +94,7 @@ export function SettingsView() {
   });
   const pick = (id: string) => {
     setCurrent(id);
+    setRepo(null);
     try {
       localStorage.setItem(SECTION_KEY, id);
     } catch {
@@ -101,6 +106,10 @@ export function SettingsView() {
   useEffect(() => {
     if (asked && SECTIONS.some((sec) => sec.id === asked)) setCurrent(asked);
   }, [asked, view]);
+  // The repository whose page is open in its section
+  const [repo, setRepo] = useState<string | null>(null);
+  const askedRepo = view?.repo;
+  useEffect(() => setRepo(askedRepo ?? null), [askedRepo, view]);
   const tabs = useRef<HTMLDivElement>(null);
   // ↑↓ move through the list (like a tab list), focusing and showing the section
   const onTabKey = (e: React.KeyboardEvent) => {
@@ -334,12 +343,12 @@ export function SettingsView() {
                 <Row label={t("settings.resumeAfterLimit")} htmlFor="st-resume" detail={t("settings.resumeAfterLimitDetail")}>
                   <Switch id="st-resume" checked={settings.resume_after_limit ?? true} onCheckedChange={(v) => change({ resume_after_limit: v })} />
                 </Row>
-                <Row label={t("settings.maxParallel")} detail={t("settings.maxParallelDetail")}>
-                  <Segmented<number>
-                    label={t("settings.maxParallel")}
+                <Row label={t("settings.maxParallel")} htmlFor="st-parallel" detail={t("settings.maxParallelDetail")}>
+                  <NumberField
+                    id="st-parallel"
                     value={settings.max_parallel ?? 2}
+                    max={MAX_PARALLEL}
                     onChange={(v) => change({ max_parallel: v, max_parallel_checks: v })}
-                    options={[1, 2, 3, 4].map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
                   />
                 </Row>
                 <Row label={t("settings.stall")} detail={t("settings.stallDetail")}>
@@ -397,17 +406,19 @@ export function SettingsView() {
               </Section>
 
               <Section id="repos" title={t("settings.sectionRepos")}>
-                <RepoSettings onError={setError} />
-                <Part title={t("settings.sectionWorktrees")}>
-                  <Row
-                    label={t("settings.cleanup")}
-                    htmlFor="st-cleanup"
-                    detail={settings.cleanup_after_merge ? t("settings.cleanupOn") : t("settings.cleanupOff")}
-                  >
-                    <Switch id="st-cleanup" checked={settings.cleanup_after_merge} onCheckedChange={(v) => change({ cleanup_after_merge: v })} />
-                  </Row>
-                  <WorktreeCleanup />
-                </Part>
+                <RepoSettings open={repo} onOpen={setRepo} onError={setError} />
+                {repo === null && (
+                  <Part title={t("settings.sectionWorktrees")}>
+                    <Row
+                      label={t("settings.cleanup")}
+                      htmlFor="st-cleanup"
+                      detail={settings.cleanup_after_merge ? t("settings.cleanupOn") : t("settings.cleanupOff")}
+                    >
+                      <Switch id="st-cleanup" checked={settings.cleanup_after_merge} onCheckedChange={(v) => change({ cleanup_after_merge: v })} />
+                    </Row>
+                    <WorktreeCleanup />
+                  </Part>
+                )}
               </Section>
 
               <Section id="connections" title={t("settings.sectionConnections")}>
@@ -488,6 +499,37 @@ function PathRow({ label, path, onReveal }: { label: string; path?: string; onRe
         {revealLabel}
       </button>
     </div>
+  );
+}
+
+/** A whole number typed in: taken on Enter or on leaving the field, and put back when it is not one */
+function NumberField({ id, value, max, onChange }: { id: string; value: number; max: number; onChange: (v: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const take = () => {
+    const n = draft === null || draft.trim() === "" ? NaN : Math.round(Number(draft));
+    setDraft(null);
+    if (Number.isFinite(n) && n !== value) onChange(Math.min(max, Math.max(1, n)));
+  };
+  return (
+    <Input
+      id={id}
+      type="number"
+      inputMode="numeric"
+      min={1}
+      max={max}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={take}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") take();
+        else if (e.key === "Escape" && draft !== null) {
+          // Only what was typed is dropped; settings stay open
+          e.preventDefault();
+          setDraft(null);
+        }
+      }}
+      className="h-8 w-20 font-mono tabular md:text-xs"
+    />
   );
 }
 

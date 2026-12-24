@@ -37,6 +37,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   unmergedKeptMany: "{count, plural, one {# rama tiene} other {# ramas tienen}} commits sin fusionar y se conservarán.",
   keptBranch:
     "Se conservó la rama {branch}: {against} no tiene {count, plural, one {# de sus commits} other {# de sus commits}}. Si ya no la necesitas, elimínala con git branch -D {branch}",
+  groupSettings: "Ajustes de {name}",
   listOptions: "Opciones de la lista",
   hideSuspended: "Ocultar sesiones suspendidas",
   suspendedHidden: "{count} sesiones suspendidas ocultas",

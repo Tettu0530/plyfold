@@ -30,6 +30,10 @@ export const settings: Record<keyof typeof source, string> = {
   minutes: "{count} мин",
   sectionDiff: "Изменения",
   sectionRepos: "Репозитории",
+  reposAll: "Все репозитории",
+  reposSearch: "Поиск репозиториев",
+  reposNoMatch: "Нет подходящих репозиториев",
+  repoConfigured: "Настроен",
   reposEmpty: "Здесь появятся репозитории, в которых вы запустите сеанс.",
   repoSetup: "Скрипт настройки",
   repoSetupDetail:

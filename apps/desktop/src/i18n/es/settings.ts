@@ -30,6 +30,10 @@ export const settings: Record<keyof typeof source, string> = {
   minutes: "{count}m",
   sectionDiff: "Cambios",
   sectionRepos: "Repositorios",
+  reposAll: "Todos los repositorios",
+  reposSearch: "Buscar repositorios",
+  reposNoMatch: "Ningún repositorio coincide",
+  repoConfigured: "Configurado",
   reposEmpty: "Aún no se ha trabajado en ningún repositorio. Los repositorios aparecen aquí al iniciar una sesión.",
   repoSetup: "Script de configuración",
   repoSetupDetail:
