@@ -24,6 +24,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Plugins have a screen of their own, opened from that strip or from search, instead of a section in Settings.
 - Opening a session, or starting one with ⌘N, adds a tab to the active pane. It no longer swaps the panes for the layout the session was last seen in; one that is open in another view is shown there. Views, with their Git, diff and file tabs, come back after a restart.
 - Artifacts and web pages share one Browser button. Its start page lists dev server addresses, session ports and your latest artifacts, and an artifact opens in the same tab under the same bar as a web page. Typing an artifact's address opens it there too.
+- The mode, model, effort and context usage are inside the input's frame, in a row with the attach and send buttons, instead of a line above it. The text takes the whole width.
 - Usage limits, the inbox and notifications moved from the title bar to a status bar along the bottom, which leaves the title bar to the view tabs. Settings can turn the bar off, which puts them back.
 - The usage summary shows how much is used instead of how much remains, the same way as the list it opens.
 - Tab menus start with the closing items, followed by renaming and splitting.

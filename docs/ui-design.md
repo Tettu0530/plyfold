@@ -35,10 +35,10 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 
 ## Input (the best of Claude Code and OpenCode)
 
-- **From Claude Code**: switch model / effort / mode on the spot with chips under the input. ⇧⇥ cycles through modes. Effort levels are shown as words (Medium, High, Xhigh), the model in bold
+- **From Claude Code**: switch model / effort / mode on the spot from a row of controls inside the input's frame, under the text: attach and mode at the start, context, model with effort, and send at the end. In a narrow pane the labels give way first, then the mode and context; attach, model and send stay. ⇧⇥ cycles through modes. Effort levels are shown as words (Medium, High, Xhigh), the model in bold
   - Differences in naming between agents (`effort` / `reasoning_effort`) are absorbed by the ACP category (the engine's `set_by_category`)
   - Modes are also distinguished by color (bypassPermissions is reddish)
-- **From OpenCode**: to the right of the input, show context usage (bar + used / limit), the previous turn's ↑input ↓output, tok/s and cost, in monospaced numbers
+- **From OpenCode**: show context usage (a ring and its percentage in that row; used / limit in its details), and in the conversation the previous turn's ↑input ↓output, tok/s and cost, in monospaced numbers
   - While streaming, show "elapsed time" and "~estimated tok/s"; after the turn, the measured tok/s
 - When the configured model differs from the model name returned by the API, show a warning in the pane header
 

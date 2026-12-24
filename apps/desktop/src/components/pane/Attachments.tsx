@@ -205,15 +205,32 @@ function AddMenu({ att }: { att: AttachmentsState }) {
   );
 }
 
-/** The input's frame. Lists attachments above it and highlights when a file is dragged over */
-/** lead: replaces the add button (shell mode puts its own marker there) */
-export function AttachBox({ att, lead, children }: { att: AttachmentsState; lead?: React.ReactNode; children: React.ReactNode }) {
+/**
+ * The input's frame: attachments, the text (children), and a row of controls under it. Highlights when a file is dragged
+ * over. The controls give up their labels by the frame's own width (@container)
+ */
+export function AttachBox({
+  att,
+  lead,
+  tools,
+  actions,
+  children,
+}: {
+  att: AttachmentsState;
+  /** Replaces the add button (shell mode puts its own marker there) */
+  lead?: React.ReactNode;
+  /** Beside the add button, at the start of the row */
+  tools?: React.ReactNode;
+  /** At the end of the row, the send button last */
+  actions: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <div
       ref={att.boxRef}
       onPaste={att.onPaste}
       className={cn(
-        "flex flex-col nested-radius border border-input bg-card transition-colors [--nested-padding:calc(var(--spacing)*1.5)] focus-within:border-ring",
+        "@container flex flex-col nested-radius border border-input bg-card transition-colors [--nested-padding:calc(var(--spacing)*1.5)] focus-within:border-ring",
         att.over && "border-ring bg-accent",
       )}
     >
@@ -239,9 +256,23 @@ export function AttachBox({ att, lead, children }: { att: AttachmentsState; lead
         </div>
       )}
 
-      <div className="flex items-end gap-1.5 p-(--nested-padding) has-[textarea[data-single-line]]:items-center">
-        {lead ?? (att.disabled ? null : <AddMenu att={att} />)}
-        {children}
+      <div className="flex flex-col gap-1 p-(--nested-padding)">
+        <div className="flex min-w-0 px-1.5 pt-0.5">{children}</div>
+        <div
+          data-composer-controls
+          className="flex min-w-0 items-center gap-1"
+          // A click between the controls goes to the text, as a click anywhere in an input does
+          onMouseDown={(e) => {
+            if ((e.target as HTMLElement).closest("button, [role=menu]")) return;
+            e.preventDefault();
+            att.boxRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
+          }}
+        >
+          {lead ?? (att.disabled ? null : <AddMenu att={att} />)}
+          {tools}
+          <span className="grow" />
+          {actions}
+        </div>
       </div>
     </div>
   );

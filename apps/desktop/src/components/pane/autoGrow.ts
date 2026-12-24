@@ -32,7 +32,6 @@ interface CachedMetrics {
   styles: Record<(typeof COPIED)[number], string>;
   paddingX: number;
   borderY: number;
-  singleLineHeight: number;
 }
 
 let mirrorOwner: HTMLTextAreaElement | null = null;
@@ -49,8 +48,6 @@ function readMetrics(el: HTMLTextAreaElement): CachedMetrics {
     styles,
     paddingX: parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight),
     borderY: parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth),
-    // WebKit rounds scrollHeight upward at fractional zoom. Allow rounding, but not another text line.
-    singleLineHeight: parseFloat(cs.lineHeight) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom),
   };
   metricsCache.set(el, next);
   return next;
@@ -114,7 +111,6 @@ export function useAutoGrow(value: string, max = 200) {
     const caretAtEnd = document.activeElement === el && el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
     const metrics = readMetrics(el);
     const height = textHeight(el, metrics) + metrics.borderY;
-    el.toggleAttribute("data-single-line", height <= metrics.singleLineHeight + 2);
     const next = `${Math.min(height, max)}px`;
     if (el.style.height !== next) el.style.height = next;
     const overflow = height > max ? "auto" : "hidden";

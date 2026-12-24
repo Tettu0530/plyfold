@@ -290,7 +290,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             sessionId={id}
           />
 
-          {/* Same width as the composer below it, with a gap above the composer's controls */}
+          {/* Same width as the composer below it, with a gap above the input */}
           <div data-composer-notice className="flex flex-col gap-2 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-2 empty:hidden">
             {view.permissions.slice(0, 1).map((permission) => {
               const subId = permission.subagentId;

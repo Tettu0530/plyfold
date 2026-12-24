@@ -157,6 +157,16 @@ function ContextBreakdownView({ session, size, disabled }: { session: string; si
   );
 }
 
+/** How full the context window is, as a ring that closes */
+function ContextRing({ pct }: { pct: number }) {
+  return (
+    <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 -rotate-90" fill="none" strokeWidth={2.5} aria-hidden>
+      <circle cx={8} cy={8} r={6} className="stroke-foreground/20" />
+      <circle cx={8} cy={8} r={6} className="stroke-foreground" pathLength={100} strokeDasharray={`${Math.min(pct, 100)} 100`} />
+    </svg>
+  );
+}
+
 /** Context usage. Click to show the breakdown */
 function ContextMeter({
   info,
@@ -184,23 +194,12 @@ function ContextMeter({
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={t("composer.contextDetails")}
-          className={cn(
-            "relative flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 font-mono text-muted-foreground tabular hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
-          )}
+          aria-label={`${t("composer.contextDetails")} ${pct}%`}
+          title={t("composer.contextUsage")}
+          className="hidden h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 font-mono @[9rem]:flex text-xs text-muted-foreground tabular hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
         >
-          <span
-            role="progressbar"
-            aria-label={t("composer.contextUsage")}
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-1 w-10 overflow-hidden rounded-sm bg-muted"
-          >
-            <span className="block h-full bg-foreground" style={{ width: `${pct}%` }} />
-          </span>
-          <span className="font-sans">{t("composer.context")}</span>
-          {pct}%
+          <ContextRing pct={pct} />
+          <span className="hidden @[18rem]:inline">{pct}%</span>
         </button>
       </PopoverTrigger>
       <PopoverContent inset="normal" side="top" align="end" className={cn("z-[58] flex w-64 flex-col gap-2 text-xs")}>
@@ -243,110 +242,102 @@ function ContextMeter({
   );
 }
 
-/** Right above the input: model / effort / mode, and context usage */
-export const ControlRow = memo(function ControlRow({
-  agent,
+type SetOption = (c: Category, v: string) => void;
+
+/** The model and effort of a session, one chip and one menu */
+export function ModelSelect({ agent, info, onSet, align }: { agent: string; info: SessionDetails | null; onSet: SetOption; align?: "start" | "end" }) {
+  return <ModelMenu agent={agent} model={option(info, "model")} effort={option(info, "thought_level")} onSet={onSet} align={align} />;
+}
+
+/**
+ * What the agent may do without asking: its own modes in a coding session, or Ask / Auto (approvalMode) in an everyday
+ * conversation or side chat. ⇧⇥ in the input goes through them
+ */
+export function ModeSelect({
   info,
   onSet,
-  empty,
-  noPickers = false,
-  noMode = false,
-  showContext = true,
-  session,
-  onCompact,
-  compactDisabled,
   approvalMode,
   approvalHint,
   onApprovalMode,
+  compact = false,
 }: {
-  agent: string;
   info: SessionDetails | null;
-  onSet: (c: Category, v: string) => void;
-  /** Text shown while the config options are not known yet */
-  empty?: string;
-  /** No model, effort or mode pickers (the side chat), only the context meter */
-  noPickers?: boolean;
-  /** No mode picker */
-  noMode?: boolean;
-  /** Hide context usage while composing a new session */
-  showContext?: boolean;
-  /** The session, for its context breakdown */
-  session?: string;
-  onCompact?: () => void;
-  compactDisabled?: boolean;
-  /** Auto vs Ask approval mode toggle (for everyday chats and side chats) */
+  onSet: SetOption;
   approvalMode?: ApprovalMode;
   approvalHint?: string;
   onApprovalMode?: (mode: ApprovalMode) => void;
+  /** Inside the input: only the icon when there is little room */
+  compact?: boolean;
 }) {
   const t = useT();
-
-  // The side chat keeps the main session's model and effort: changing them would drop the prompt cache it shares
-  const model = noPickers ? null : option(info, "model");
-  const effort = noPickers ? null : option(info, "thought_level");
   const approvalOnly = !!(approvalMode && onApprovalMode);
   const mode = approvalOnly ? approvalMode : currentMode(info);
-  const modes: readonly string[] = approvalOnly ? ["ask", "auto"] : noPickers || noMode || info?.mode_locked ? [] : modeChoices(info);
-  const ctxPct = info?.context_used != null && info.context_size ? Math.round((info.context_used / info.context_size) * 100) : null;
-  const renderModeIcon = (m: string | null) =>
-    approvalOnly ? m === "auto" ? <Repeat className="size-3 shrink-0" aria-hidden /> : <Hand className="size-3 shrink-0" aria-hidden /> : <ModeIcon mode={m} />;
-  const renderModeLabel = (m: string | null) => (approvalOnly ? (m === "auto" ? t("composer.approvalAuto") : t("composer.approvalAsk")) : modeLabel(m));
-  const modeDescription = approvalOnly
+  const modes: readonly string[] = approvalOnly ? ["ask", "auto"] : info?.mode_locked ? [] : modeChoices(info);
+  if (modes.length === 0) return null;
+  const danger = (m: string | null) => !approvalOnly && isDangerMode(m);
+  const icon = (m: string | null) =>
+    approvalOnly ? (
+      m === "auto" ? (
+        <Repeat className="size-3.5 shrink-0" aria-hidden />
+      ) : (
+        <Hand className="size-3.5 shrink-0" aria-hidden />
+      )
+    ) : (
+      <ModeIcon mode={m} />
+    );
+  const label = (m: string | null) => (approvalOnly ? (m === "auto" ? t("composer.approvalAuto") : t("composer.approvalAsk")) : modeLabel(m));
+  const description = approvalOnly
     ? approvalHint
     : option(info, "mode")
         ?.choices.find((choice) => choice.value === mode)
         ?.description?.trim() || info?.modes.find((choice) => choice.value === mode)?.description?.trim();
-
   return (
-    <div data-composer-controls className="flex min-w-0 items-center gap-0.5 text-xs">
-      {/* Model and effort: one chip, one menu (effort in a submenu) */}
-      <ModelMenu agent={agent} model={model} effort={effort} onSet={onSet} />
-      {/* Mode: agent modes in coding sessions, or Ask / Auto in everyday conversations and side chats; ⇧⇥ cycles through them */}
-      {modes.length > 0 && (
-        <Select value={mode ?? undefined} onValueChange={(v) => (approvalOnly ? onApprovalMode(v as ApprovalMode) : onSet("mode", v))}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <SelectTrigger
-                aria-label={t("composer.switchMode", { mode: renderModeLabel(mode) })}
-                className={cn(
-                  CHIP_TRIGGER,
-                  "relative min-w-0 gap-1.5 border",
-                  !approvalOnly && isDangerMode(mode) ? "border-error/40 text-error" : "border-border",
-                )}
-              >
-                {renderModeIcon(mode)}
-                <span className="min-w-0 truncate">{renderModeLabel(mode)}</span>
-              </SelectTrigger>
-            </TooltipTrigger>
-            {/* The ⇧⇥ hint lives here rather than inside the chip */}
-            <TooltipContent side="top" className="flex max-w-[min(20rem,var(--radix-tooltip-content-available-width))] flex-col gap-1.5">
-              <span>{modeDescription || t("composer.modeHint")}</span>
-              <span className="flex items-center gap-1.5 text-muted-foreground">
-                <Keys keys={["shift", "tab"]} />
-                {t("composer.cycleMode")}
-              </span>
-            </TooltipContent>
-          </Tooltip>
-          <SelectContent position="popper" side="top" align="start" sideOffset={6} className={cn("z-[58]")}>
-            {modes.map((m) => (
-              <SelectItem key={m} value={m} className={cn(!approvalOnly && isDangerMode(m) && "text-error")}>
-                <span className="flex items-center gap-1.5">
-                  {renderModeIcon(m)}
-                  {renderModeLabel(m)}
-                </span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
-      {empty && !model && !effort && modes.length === 0 && <span className="px-1.5 text-muted-foreground">{empty}</span>}
-      <span className="grow" />
-      {showContext && ctxPct != null && info && (
-        <ContextMeter info={info} pct={ctxPct} session={session} onCompact={onCompact} compactDisabled={compactDisabled} />
-      )}
-    </div>
+    <Select value={mode ?? undefined} onValueChange={(v) => (approvalOnly ? onApprovalMode(v as ApprovalMode) : onSet("mode", v))}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <SelectTrigger
+            aria-label={t("composer.switchMode", { mode: label(mode) })}
+            className={cn(
+              CHIP_TRIGGER,
+              "min-w-0",
+              danger(mode) ? "text-error" : "text-muted-foreground hover:text-foreground",
+              compact && "hidden h-7 data-[size=default]:h-7 @[11rem]:flex",
+            )}
+          >
+            {icon(mode)}
+            <span className={cn("min-w-0 truncate", compact && "hidden @[21rem]:inline")}>{label(mode)}</span>
+          </SelectTrigger>
+        </TooltipTrigger>
+        {/* The ⇧⇥ hint lives here rather than inside the chip */}
+        <TooltipContent side="top" className="flex max-w-[min(20rem,var(--radix-tooltip-content-available-width))] flex-col gap-1.5">
+          {compact && <span className="font-medium">{label(mode)}</span>}
+          <span>{description || t("composer.modeHint")}</span>
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <Keys keys={["shift", "tab"]} />
+            {t("composer.cycleMode")}
+          </span>
+        </TooltipContent>
+      </Tooltip>
+      <SelectContent position="popper" side="top" align="start" sideOffset={6} className="z-[58]">
+        {modes.map((m) => (
+          <SelectItem key={m} value={m} className={cn(danger(m) && "text-error")}>
+            <span className="flex items-center gap-1.5">
+              {icon(m)}
+              {label(m)}
+            </span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
-});
+}
+
+/** Whether a session's model, effort or mode can be chosen yet */
+export const hasChoices = (info: SessionDetails | null) => !!option(info, "model") || !!option(info, "thought_level") || modeChoices(info).length > 0;
+
+function contextShare(info: SessionDetails | null): number | null {
+  return info?.context_used != null && info.context_size ? Math.round((info.context_used / info.context_size) * 100) : null;
+}
 
 /** What @ offers while a queued message is edited */
 interface MentionSources {
@@ -999,6 +990,7 @@ export const Composer = memo(function Composer({
   };
   const modes = noPickers || noMode || info?.mode_locked ? [] : modeChoices(info);
   const mode = currentMode(info);
+  const ctxPct = contextShare(info);
 
   return (
     // Same width as the conversation above in a wide pane (its edges line up with the messages, as in a narrow one)
@@ -1014,19 +1006,6 @@ export const Composer = memo(function Composer({
         profiles={profileRecipients}
         onRemove={handleRemoveQueued}
         onSendNow={handleSendQueued}
-      />
-      <ControlRow
-        agent={agent}
-        info={info}
-        onSet={onSet}
-        noPickers={noPickers}
-        noMode={noMode}
-        approvalMode={approvalMode}
-        approvalHint={approvalHint}
-        onApprovalMode={onApprovalMode}
-        session={scope}
-        onCompact={supportsCompaction ? handleCompact : undefined}
-        compactDisabled={disabled || busy}
       />
       <MentionMenu m={mention} boxRef={att.boxRef} />
       <SlashMenu m={slash} boxRef={att.boxRef} />
@@ -1053,6 +1032,43 @@ export const Composer = memo(function Composer({
               <span className="hidden @[24rem]:inline">{t("composer.shellMode")}</span>
             </button>
           ) : undefined
+        }
+        tools={
+          !noMode &&
+          (approvalMode || !noPickers) && (
+            <ModeSelect info={info} onSet={onSet} approvalMode={approvalMode} approvalHint={approvalHint} onApprovalMode={onApprovalMode} compact />
+          )
+        }
+        actions={
+          <>
+            {info && ctxPct != null && (
+              <ContextMeter
+                info={info}
+                pct={ctxPct}
+                session={scope}
+                onCompact={supportsCompaction ? handleCompact : undefined}
+                compactDisabled={disabled || busy}
+              />
+            )}
+            {/* The side chat keeps the main session's model and effort: changing them would drop the prompt cache it shares */}
+            {!noPickers && <ModelSelect agent={agent} info={info} onSet={onSet} align="end" />}
+            {stopMode ? (
+              <button type="button" aria-label={t("composer.stopEsc")} title={t("composer.stopEsc")} onClick={onStop} className={COMPOSER_PRIMARY_BUTTON}>
+                <Square className="size-3 fill-current" aria-hidden />
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-label={busy && !range ? t("composer.addToQueue") : t("composer.send")}
+                title={busy && !range ? t(steer && !command ? "composer.addFollowupHint" : "composer.addToQueueHint") : undefined}
+                disabled={!canSend}
+                onClick={() => void send()}
+                className={COMPOSER_PRIMARY_BUTTON}
+              >
+                {busy && !range ? <ListPlus className="size-3.5" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
+              </button>
+            )}
+          </>
         }
       >
         <div className="relative flex min-h-0 min-w-0 grow">
@@ -1116,22 +1132,6 @@ export const Composer = memo(function Composer({
             )}
           />
         </div>
-        {stopMode ? (
-          <button type="button" aria-label={t("composer.stopEsc")} title={t("composer.stopEsc")} onClick={onStop} className={COMPOSER_PRIMARY_BUTTON}>
-            <Square className="size-3 fill-current" aria-hidden />
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-label={busy && !range ? t("composer.addToQueue") : t("composer.send")}
-            title={busy && !range ? t(steer && !command ? "composer.addFollowupHint" : "composer.addToQueueHint") : undefined}
-            disabled={!canSend}
-            onClick={() => void send()}
-            className={COMPOSER_PRIMARY_BUTTON}
-          >
-            {busy && !range ? <ListPlus className="size-3.5" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
-          </button>
-        )}
       </AttachBox>
     </div>
   );
