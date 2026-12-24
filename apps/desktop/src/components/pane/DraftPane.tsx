@@ -187,9 +187,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     setText: updateText,
     textRef,
     sessions: startKind === "conversation" || startKind === "coding" ? sessionChoices : undefined,
+    // Handing work to a profile takes a repository, as the delegate tool does
+    profiles: startKind === "coding" ? profiles : undefined,
     exclude: recipients.map((r) => r.id),
     onPick: (h) => att.addMention(h.abs, h.path),
-    onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
+    onPickRecipient: (picked) => setRecipients((cur) => (cur.some((r) => r.id === picked.id) ? cur : [...cur, picked])),
     picked: pickedMentions,
   });
   useEffect(() => {

@@ -14,6 +14,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Tabs can be split up, down, left or right from their menu, and a browser tab can be opened in your own browser from there.
 - The Plugins screen shows the official plugins as cards, with a picture, version and description, and installs or updates one with a button. Installed plugins have a tab of their own, both can be searched, and Manual install takes a `.plyfold-plugin` file dropped or chosen. The list and the packages come from the plyfold-plugins repository, and a package is used only when it matches the SHA-256 in the list. Nothing is updated by itself.
 - Your own plugins can be removed from the Plugins screen, with the keys saved for them.
+- `@` also names profiles. The agent hands each one its part of the work, in a session of its own, and the answers come back to the session you asked in. For coding sessions, in the input and in a new session's first prompt.
 
 ### Changed
 
@@ -29,6 +30,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- `@` works while editing a queued message: files are attached, and sessions and profiles become who it goes to. A file whose `@` is deleted from the text is no longer sent.
 - Starting several sessions at once in one repository, as workflows do, could fail one of them with "failed to read .git/worktrees/…/commondir": git had met another worktree still being written. Plyfold now tries again.
 
 ## [0.28.1] - 2026-12-23

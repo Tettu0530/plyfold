@@ -46,7 +46,7 @@ Turn on Compare on the new session screen and pick 2 to 4 profiles. Each gets th
 ### Composer
 
 - Model, effort and mode switches (⇧⇥ cycles modes), with context usage, tokens, tok/s and cost where the agent reports them
-- `@` to mention a file from the working directory, `/` for the agent's slash commands
+- `@` to mention a file from the working directory, a session to send the message to, or a profile to hand the work to; `/` for the agent's slash commands
 - Attach images and files from the + menu, with ⌘U, by pasting or by dropping them on a pane
 - Messages typed during a turn are queued and sent when the turn ends
 

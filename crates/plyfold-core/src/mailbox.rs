@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use plyfold_acp::schema::McpServerStdio;
 use plyfold_store::{SessionRecord, SessionStatus, WorkflowStatus};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -123,6 +123,26 @@ fn unavailable() -> CoreError {
     ))
 }
 
+/// A profile the person named with @ in a message, and the address that names it in the text
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MentionedProfile {
+    pub name: String,
+    pub address: String,
+}
+
+fn cannot_delegate() -> CoreError {
+    CoreError::SessionMessage(plyfold_i18n::tr!(
+        "プロファイルに作業を任せられるのは、リポジトリで動くコーディングセッションだけです。",
+        "Only a coding session in a repository can hand work to a profile.",
+        "只有在仓库中运行的编码会话才能把工作交给配置文件。",
+        "Solo una sesión de programación en un repositorio puede encargar trabajo a un perfil.",
+        "Somente uma sessão de programação em um repositório pode passar trabalho a um perfil.",
+        "Seule une session de code dans un dépôt peut confier du travail à un profil.",
+        "저장소에서 실행 중인 코딩 세션만 프로필에 작업을 맡길 수 있습니다.",
+        "Передать работу профилю может только сеанс программирования в репозитории."
+    ))
+}
+
 fn introduction(record: &SessionRecord) -> Value {
     json!({"id": record.id, "title": record.title, "agent": record.agent})
 }
@@ -206,6 +226,26 @@ impl Engine {
             "Plyfold session handoff. The user selected this recipient: {}. Use the send_message tool from plyfold-mailbox with session {:?}. Compose and send a message to that session based on the user's instruction below, then finish this turn. If the tool succeeds, confirm briefly using the recipient's title. Keep session IDs and tool status out of user-facing text. The recipient can reply to this session.\n\nUser instruction:\n{}",
             introduction(&recipient),
             recipient.id,
+            instruction,
+        ))
+    }
+
+    /// The prompt that has the source agent hand work to the profiles the person named with @, each in a session of its own
+    pub fn prepare_profile_task(&self, from: &str, profiles: &[MentionedProfile], instruction: &str) -> Result<String, CoreError> {
+        let sender = self.store().get_session(from)?;
+        // As the delegate tool allows
+        if !available(&sender) || sender.chat || sender.delegate_of.is_some() || sender.repo_path.is_none() {
+            return Err(cannot_delegate());
+        }
+        if profiles.is_empty() || profiles.len() > crate::delegate::MAX_ACTIVE || instruction.len() > MAX_MESSAGE {
+            return Err(unavailable());
+        }
+        for p in profiles {
+            self.inner.known_agent(&p.name)?;
+        }
+        Ok(format!(
+            "Plyfold profile handoff. The user selected these profiles: {}. Use the delegate tool from plyfold-mailbox once for each of them, with its name as profile and wait_seconds 0. The instruction below names each by its address after @: give it the part meant for it, or the whole when it is not divided, and do any part meant for you yourself. Write each prompt so it stands alone: the new session sees neither this conversation nor uncommitted changes. Set access to read_only when it only has to read. Then finish this turn: each answer arrives later in this session as a message. Keep session IDs and tool status out of user-facing text.\n\nUser instruction:\n{}",
+            json!(profiles),
             instruction,
         ))
     }

@@ -140,6 +140,14 @@ async fn sessions_write_back_and_forth_without_a_grant() {
     let target_args = args(&target.id);
     let handoff = eng.prepare_session_message(&source.id, &target.id, "Please request a review").unwrap();
     assert!(handoff.contains(&format!("with session {:?}", target.id)) && !handoff.contains("grant"));
+    // Work for profiles named with @: the agent delegates it; only to profiles that exist
+    let named = |name: &str| [plyfold_core::mailbox::MentionedProfile { name: name.into(), address: "Mock".into() }];
+    let task = eng.prepare_profile_task(&source.id, &named("mock"), "@Mock write the tests").unwrap();
+    assert!(
+        task.contains(r#"[{"name":"mock","address":"Mock"}]. Use the delegate tool"#) && task.ends_with("User instruction:\n@Mock write the tests"),
+        "{task}"
+    );
+    assert!(eng.prepare_profile_task(&source.id, &named("gone"), "x").is_err() && eng.prepare_profile_task(&source.id, &[], "x").is_err());
     // A wrong token is refused
     let mut forged = source_args.clone();
     forged[3] = "forged".into();

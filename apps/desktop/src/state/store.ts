@@ -16,7 +16,7 @@ import { forkPoint, rewindPoint } from "./rewind";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
-import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
+import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { KeptBranch, SlashCommand, UltraRequest } from "@/lib/types";
 import type {
@@ -836,6 +836,11 @@ export interface State extends PaneTabs {
   /** Cancel a running child subagent without cancelling its parent turn. */
   cancelSubagent: (parentId: string, subagentId: string) => Promise<void>;
   sendToSession: (from: string, to: string, text: string, attachments: Attached[]) => Promise<string | null>;
+  /**
+   * Send a message addressed with @: to each session in a turn of its own, and to the profiles together. `text` is the
+   * message as written; `body` what follows the addresses when it is not simply the rest of it. The error, if any
+   */
+  sendTo: (from: string, recipients: SessionRecipient[], text: string, attachments: Attached[], body?: string) => Promise<string | null>;
   drafts: Record<string, Draft>;
   previews: Record<string, PreviewPage>;
   artifacts: Record<string, ArtifactPage>;
@@ -1025,8 +1030,11 @@ export interface State extends PaneTabs {
   unqueue: (id: string, key: string) => void;
   /** Start or stop editing a queued message (cancelling keeps the text it had) */
   editQueued: (id: string, key: string, editing: boolean) => void;
-  /** Save an edited queued message. If the agent is idle and it is first, it goes now */
-  saveQueued: (id: string, key: string, text: string) => void;
+  /**
+   * Save an edited queued message, with the files and recipients it has now when given. If the agent is idle and it is
+   * first, it goes now. The error, if any: the message is still being edited then
+   */
+  saveQueued: (id: string, key: string, text: string, now?: { attachments: Attached[]; recipients: SessionRecipient[] }) => Promise<string | null>;
   /** Send the ready prefix of the queue, optionally as an addition to the current turn */
   sendQueued: (id: string, duringTurn?: boolean) => void;
   /** Whether a folder is inside a git repository (checked once per folder; a missing entry is not known yet) */
@@ -1166,6 +1174,21 @@ async function applyStartingChoices(record: SessionRecord, choices: Partial<Reco
     }
   }
   return null;
+}
+
+/** The prompts that carry out a message addressed with @: one for each session, then one for all the profiles. Throws */
+async function handoffPrompts(from: string, recipients: readonly SessionRecipient[], text: string, body?: string): Promise<string[]> {
+  const { sessions } = useStore.getState();
+  const rest = body ?? text.slice(recipientMentions(text, recipients)?.leadEnd ?? 0).trim();
+  const peers = recipients.filter((r) => recipientProfile(r) === null);
+  if (peers.some((r) => r.id === from || !sessions[r.id] || !isListed(sessions[r.id]))) throw t("composer.sessionRecipientUnavailable");
+  const prompts = peers.map((r) => api.prepareSessionMessage(from, r.id, rest));
+  const profiles = recipients.flatMap((r) => {
+    const name = recipientProfile(r);
+    return name === null ? [] : [{ name, address: r.address }];
+  });
+  if (profiles.length) prompts.push(api.prepareProfileTask(from, profiles, profileInstruction(text, recipients, rest)));
+  return Promise.all(prompts);
 }
 
 async function sendStartingPrompt(id: string, text: string, attachments: Attached[], choiceError: string | null, ownTurn?: boolean) {
@@ -2577,27 +2600,29 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       return git;
     },
 
-    sendToSession: async (from, to, text, attachments) => {
-      const state = get();
-      const target = state.sessions[to];
-      const source = state.sessions[from];
-      if (!source || !target || from === to || !isListed(source) || !isListed(target)) {
-        return t("composer.sessionRecipientUnavailable");
-      }
-      let instruction: string;
+    sendToSession: (from, to, text, attachments) => get().sendTo(from, [{ id: to, address: "" }], text, attachments, text),
+    sendTo: async (from, recipients, text, attachments, body) => {
+      const source = get().sessions[from];
+      if (!source || !isListed(source)) return t("composer.sessionRecipientUnavailable");
+      let prompts: string[];
       try {
-        instruction = await api.prepareSessionMessage(from, to, text);
+        prompts = await handoffPrompts(from, recipients, text, body);
       } catch (error) {
         return String(error);
       }
-      const current = get();
-      if (!current.sessions[from]) return t("composer.sessionRecipientUnavailable");
-      if (current.sessions[from].transcript.inTurn || steeringRequests.has(from)) {
-        current.enqueue(from, instruction, attachments, true);
-        if (!current.sessions[from].transcript.inTurn) current.sendQueued(from);
-        return null;
+      for (const prompt of prompts) {
+        const current = get();
+        const session = current.sessions[from];
+        if (!session) return t("composer.sessionRecipientUnavailable");
+        if (session.transcript.inTurn || steeringRequests.has(from)) {
+          current.enqueue(from, prompt, attachments, true);
+          if (!session.transcript.inTurn) current.sendQueued(from);
+          continue;
+        }
+        const error = await current.sendPrompt(from, prompt, attachments);
+        if (error) return error;
       }
-      return current.sendPrompt(from, instruction, attachments);
+      return null;
     },
     queues: {},
     enqueue: (id, text, attachments, ownTurn) => {
@@ -2623,10 +2648,24 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
       else get().sendQueued(id);
     },
-    saveQueued: (id, key, text) => {
-      set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, text, editing: false } : q)) } }));
+    saveQueued: async (id, key, text, now) => {
+      let prompts: string[] | null = null;
+      if (now?.recipients.length) {
+        try {
+          prompts = await handoffPrompts(id, now.recipients, text);
+        } catch (error) {
+          return String(error);
+        }
+      }
+      const saved = (q: Queued): Queued[] => {
+        const item: Queued = { ...q, text, editing: false, ...(now && { attachments: now.attachments, ownTurn: !!prompts }) };
+        // Addressed to several sessions, it becomes a message for each, in the same place
+        return prompts ? prompts.map((prompt, i) => ({ ...item, text: prompt, key: i === 0 ? key : `q${++queueSeq}` })) : [item];
+      };
+      set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).flatMap((q) => (q.key === key ? saved(q) : [q])) } }));
       if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
       else get().sendQueued(id);
+      return null;
     },
     sendQueued: (id, duringTurn = false) => {
       const s = get();
@@ -2757,13 +2796,18 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const range = recipients.length ? recipientMentions(prompt, recipients) : null;
       const body = range ? prompt.slice(range.leadEnd).trim() : prompt;
       if (recipients.length) {
-        if (!range?.all || recipients.some((r) => !sessions[r.id] || !isListed(sessions[r.id]))) {
+        const gone = (r: SessionRecipient) => recipientProfile(r) === null && (!sessions[r.id] || !isListed(sessions[r.id]));
+        if (!range?.all || recipients.some(gone)) {
           get().updateDraft(id, { error: t("composer.sessionRecipientUnavailable") });
+          return null;
+        }
+        if (d.chat && recipients.some((r) => recipientProfile(r) !== null)) {
+          get().updateDraft(id, { error: t("composer.profileRecipientUnavailable") });
           return null;
         }
         if (!body && attachments.length === 0) return null;
       }
-      const recipient = recipients[0];
+      const recipient = recipients.find((r) => recipientProfile(r) === null);
       const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
       const previews = attachments.map((file) => file.preview);
       const target = recipient ? sessions[recipient.id]?.record : undefined;
@@ -2771,7 +2815,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         body.trim() || previews.length
           ? target
             ? { kind: "user", text: body, attachments: previews, at: Date.now(), recipient: { id: target.id, title: target.title } }
-            : promptItem(body, previews, Date.now())
+            : recipients.length
+              ? { kind: "user", text: profileInstruction(prompt, recipients, body), attachments: previews, at: Date.now(), profiles: recipients }
+              : promptItem(body, previews, Date.now())
           : undefined;
       get().updateDraft(id, { busy: true, error: null, startingPrompt });
       let createdId: string | undefined;
@@ -2815,9 +2861,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (d.chat && d.approvalMode && d.approvalMode !== "ask") {
           await get().setApprovalMode(rec.id, d.approvalMode);
         }
-        const firstPrompt = recipient ? await api.prepareSessionMessage(rec.id, recipient.id, body) : body;
-        // Each further recipient is a turn of its own, after the first
-        const furtherPrompts = await Promise.all(recipients.slice(1).map((r) => api.prepareSessionMessage(rec.id, r.id, body)));
+        // Each prompt after the first is a turn of its own
+        const [firstPrompt, ...furtherPrompts] = recipients.length ? await handoffPrompts(rec.id, recipients, prompt, body) : [body];
         for (const further of furtherPrompts) get().enqueue(rec.id, further, attachments, true);
         set((s) => {
           const tabs = swapTab(s, id, rec.id);
@@ -2829,7 +2874,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
           return { ...tabs, drafts, sessions };
         });
-        await sendStartingPrompt(rec.id, firstPrompt, attachments, choiceError, !!recipient);
+        await sendStartingPrompt(rec.id, firstPrompt, attachments, choiceError, recipients.length > 0);
         return rec.id;
       } catch (e) {
         const session = createdId;

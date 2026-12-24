@@ -21,23 +21,33 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { money, tokens } from "@/lib/format";
-import type { ApprovalMode, Category, ConfigOption, ContextBreakdown, PendingMail, SessionDetails, SessionRecord, SlashCommand } from "@/lib/types";
+import type {
+  ApprovalMode,
+  Category,
+  ConfigOption,
+  ContextBreakdown,
+  PendingMail,
+  ProfileSummary,
+  SessionDetails,
+  SessionRecord,
+  SlashCommand,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isDangerMode, ModeIcon, modeLabel, Spinner } from "../icons";
 import { Keys } from "../Keys";
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP, SESSION_MENTION } from "./chip";
-import type { Attached } from "@/lib/attachments";
+import { fromPath, type Attached } from "@/lib/attachments";
 import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
 
 import { AttachBox, useAttachments } from "./Attachments";
-import { MentionMenu, removeMention, useMention } from "./Mention";
+import { hasMention, MentionMenu, removeMention, useMention } from "./Mention";
 import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { isImeKey, isSendKey } from "@/lib/keys";
 import { useStore, type Queued } from "@/state/store";
 import { api, inTauri } from "@/lib/api";
 import { mergeCommands, pluginCommandAt, usePluginCommands } from "@/state/plugins";
-import { mailboxPrompt, recipientMentions, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
+import { mailboxPrompt, profilePrompt, recipientMentions, sessionAddress, writtenMessage, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT, type MessageKey } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
 
@@ -328,6 +338,13 @@ export const ControlRow = memo(function ControlRow({
   );
 });
 
+/** What @ offers while a queued message is edited */
+interface MentionSources {
+  root: string | null;
+  sessions?: readonly SessionRecord[];
+  profiles?: readonly ProfileSummary[];
+}
+
 const QueueList = memo(function QueueList({
   scope,
   items,
@@ -335,7 +352,8 @@ const QueueList = memo(function QueueList({
   steer,
   onRemove,
   onSendNow,
-}: {
+  ...mentions
+}: MentionSources & {
   scope: string;
   items: Queued[];
   busy: boolean;
@@ -363,7 +381,7 @@ const QueueList = memo(function QueueList({
         <span className="font-mono tabular">{items.length}</span>
       </div>
       {items.map((q) => (
-        <QueueRow key={q.key} scope={scope} item={q} busy={busy} onRemove={onRemove} onSendNow={onSendNow} />
+        <QueueRow key={q.key} scope={scope} item={q} busy={busy} onRemove={onRemove} onSendNow={onSendNow} {...mentions} />
       ))}
     </div>
   );
@@ -376,7 +394,8 @@ function QueueRow({
   busy,
   onRemove,
   onSendNow,
-}: {
+  ...mentions
+}: MentionSources & {
   scope: string;
   item: Queued;
   busy: boolean;
@@ -387,18 +406,14 @@ function QueueRow({
   const [open, setOpen] = useState(false);
   const { editQueued, saveQueued } = useStore.getState();
   const handoff = q.ownTurn ? mailboxPrompt(q.text) : null;
-  const body = handoff?.text ?? q.text;
+  const body = handoff?.text ?? (q.ownTurn ? profilePrompt(q.text)?.text : undefined) ?? q.text;
   const line = body.split("\n", 1)[0] || q.attachments.map((a) => a.preview.name).join(" ");
   const sendLabel = busy ? t("composer.sendNowInterrupt") : t("composer.sendNow");
   if (q.editing) {
     return (
       <div className="flex items-start gap-1.5 border-t px-2.5 py-1 outline outline-ring">
         <Pencil className="mt-2 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <QueueEdit
-          initial={body}
-          onSave={(text) => saveQueued(scope, q.key, (handoff?.header ?? "") + text)}
-          onCancel={() => editQueued(scope, q.key, false)}
-        />
+        <QueueEdit item={q} onSave={(text, now) => saveQueued(scope, q.key, text, now)} onCancel={() => editQueued(scope, q.key, false)} {...mentions} />
       </div>
     );
   }
@@ -556,41 +571,107 @@ const ULTRA_COMMAND = "ultra-workflow";
 const ULTRA_LINE = /^\/ultra-workflow(?:\s+([\s\S]*))?$/;
 const EMPTY_MODELS: string[] = [];
 
-/** Editing a queued message in place: ⏎ saves (⇧⏎ for a new line), esc cancels, leaving the field saves */
-function QueueEdit({ initial, onSave, onCancel }: { initial: string; onSave: (text: string) => void; onCancel: () => void }) {
+/**
+ * Editing a queued message in place: ⏎ saves (⇧⏎ for a new line), esc cancels, leaving the field saves. @ works as in
+ * the input below: files are attached, and sessions and profiles become who the message goes to
+ */
+function QueueEdit({
+  item,
+  root,
+  sessions,
+  profiles,
+  onSave,
+  onCancel,
+}: MentionSources & {
+  item: Queued;
+  onSave: (text: string, now: { attachments: Attached[]; recipients: SessionRecipient[] }) => Promise<string | null>;
+  onCancel: () => void;
+}) {
   const t = useT();
-  const [text, setText] = useState(initial);
+  const [initial] = useState(() => (item.ownTurn ? writtenMessage(item.text) : { text: item.text, recipients: [] }));
+  const [text, setText] = useState(initial.text);
+  const [picked, setPicked] = useState<SessionRecipient[]>(initial.recipients);
+  const [attached, setAttached] = useState(item.attachments);
+  const [error, setError] = useState<string | null>(null);
   const done = useRef(false);
+  const boxRef = useRef<HTMLDivElement>(null);
   const ref = useAutoGrow(text);
-  const save = () => {
+  // Only what the text still names counts
+  const tokens = picked.length ? (recipientMentions(text, picked)?.tokens ?? null) : null;
+  const recipients = picked.filter((r) => tokens?.some((token) => token.address === r.address));
+  const attachments = attached.filter((a) => !a.mention || hasMention(text, a.mention));
+  const mention = useMention({
+    root,
+    text,
+    setText,
+    textRef: ref,
+    sessions,
+    profiles,
+    exclude: recipients.map((r) => r.id),
+    onPick: (h) =>
+      setAttached((cur) => (cur.some((a) => a.wire.kind === "file" && a.wire.path === h.abs) ? cur : [...cur, { ...fromPath(h.abs), mention: h.path }])),
+    onPickRecipient: (r) => setPicked((cur) => [...cur.filter((x) => x.id !== r.id), r]),
+    picked: attachments.flatMap((a) => (a.mention ? [a.mention] : [])),
+  });
+  const save = async () => {
     if (done.current) return;
     done.current = true;
-    if (text.trim()) onSave(text.trim());
-    else onCancel();
+    const next = text.trim();
+    if (!next || (next === initial.text.trim() && attachments.length === item.attachments.length)) return onCancel();
+    const failed = await onSave(next, { attachments, recipients });
+    if (!failed) return;
+    done.current = false;
+    setError(failed);
   };
   return (
-    <textarea
-      ref={ref}
-      aria-label={t("composer.editQueued")}
-      value={text}
-      autoFocus
-      rows={1}
-      wrap="soft"
-      onChange={(e) => setText(e.target.value)}
-      onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && !e.shiftKey && !isImeKey(e)) {
-          e.preventDefault();
-          save();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          done.current = true;
-          onCancel();
-        }
-      }}
-      onBlur={save}
-      className={cn("min-w-0 grow resize-none overflow-x-hidden bg-transparent py-1 leading-relaxed outline-none", COMPOSER_TEXT_WRAP)}
-    />
+    <div ref={boxRef} className="min-w-0 grow">
+      <MentionMenu m={mention} boxRef={boxRef} />
+      <div className="relative flex min-w-0">
+        {tokens && <CommandLayer text={text} head={0} ghost={null} textRef={ref} recipients={tokens} />}
+        <textarea
+          ref={ref}
+          aria-label={t("composer.editQueued")}
+          value={text}
+          autoFocus
+          rows={1}
+          wrap="soft"
+          onChange={(e) => {
+            setText(e.target.value);
+            setError(null);
+            mention.syncCaret();
+          }}
+          onSelect={mention.syncCaret}
+          onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+          onKeyDown={(e) => {
+            if (mention.onKeyDown(e)) return;
+            if (e.key === "Enter" && !e.shiftKey && !isImeKey(e)) {
+              e.preventDefault();
+              void save();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              done.current = true;
+              onCancel();
+            }
+          }}
+          onScroll={(e) => {
+            const layer = e.currentTarget.previousElementSibling;
+            if (layer) layer.scrollTop = e.currentTarget.scrollTop;
+          }}
+          onBlur={() => void save()}
+          className={cn(
+            "relative w-full min-w-0 grow resize-none overflow-x-hidden bg-transparent outline-none",
+            COMPOSER_TEXT_METRICS,
+            COMPOSER_TEXT_WRAP,
+            tokens && "text-transparent caret-foreground",
+          )}
+        />
+      </div>
+      {error && (
+        <p role="alert" className="m-0 pb-1 text-xs text-error">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -653,7 +734,8 @@ export const Composer = memo(function Composer({
   placeholder,
   onSend,
   sessionRecipients,
-  onSendToSession,
+  profileRecipients,
+  onSendTo,
   onSet,
   onStop,
   queue = EMPTY_QUEUE,
@@ -680,7 +762,10 @@ export const Composer = memo(function Composer({
   placeholder: string;
   onSend: (text: string, attachments: Attached[]) => void;
   sessionRecipients?: readonly SessionRecord[];
-  onSendToSession?: (sessionId: string, text: string, attachments: Attached[]) => Promise<string | null>;
+  /** Profiles that can be given work with @ */
+  profileRecipients?: readonly ProfileSummary[];
+  /** Send a message addressed to sessions or profiles: as written, and what follows the addresses. The error, if any */
+  onSendTo?: (recipients: SessionRecipient[], text: string, attachments: Attached[], body: string) => Promise<string | null>;
   onSet: (c: Category, v: string) => void;
   onStop?: () => void;
   queue?: Queued[];
@@ -711,7 +796,7 @@ export const Composer = memo(function Composer({
   // What was typed here and not sent comes back when the input shows again (another tab, a reopened pane, a restart)
   const [saved] = useState(() => readComposerDraft(scope));
   const [text, setText] = useState(saved?.text ?? "");
-  // The sessions a message is addressed to: each one picked with @ and still mentioned somewhere in the text
+  // The sessions and profiles a message is addressed to: each one picked with @ and still mentioned somewhere in the text
   const [recipients, setRecipients] = useState<SessionRecipient[]>(saved?.recipients ?? []);
   const [recipientError, setRecipientError] = useState<string | null>(null);
   const [sendingToSession, setSendingToSession] = useState(false);
@@ -750,9 +835,10 @@ export const Composer = memo(function Composer({
     setText: updateText,
     textRef,
     sessions: sessionRecipients,
+    profiles: profileRecipients,
     exclude: recipients.map((r) => r.id),
     onPick: (h) => att.addMention(h.abs, h.path),
-    onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
+    onPickRecipient: (picked) => setRecipients((cur) => (cur.some((r) => r.id === picked.id) ? cur : [...cur, picked])),
     picked: pickedMentions,
   });
   // "/" at the start lists the agent's slash commands
@@ -873,16 +959,13 @@ export const Composer = memo(function Composer({
         return;
       }
     }
-    if (recipients.length && range?.all && onSendToSession) {
+    if (recipients.length && range?.all && onSendTo) {
       setSendingToSession(true);
       try {
-        // One message to each, one after another: the agent sends each in a turn of its own
-        for (const recipient of recipients) {
-          const error = await onSendToSession(recipient.id, body, att.items);
-          if (error) {
-            setRecipientError(error);
-            return;
-          }
+        const error = await onSendTo(recipients, text, att.items, body);
+        if (error) {
+          setRecipientError(error);
+          return;
         }
       } catch {
         setRecipientError(t("composer.sessionRecipientUnavailable"));
@@ -901,7 +984,17 @@ export const Composer = memo(function Composer({
     // Same width as the conversation above in a wide pane (its edges line up with the messages, as in a narrow one)
     <div data-session-composer className="flex shrink-0 flex-col gap-1 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-1.5">
       <MailList scope={scope} busy={busy} />
-      <QueueList scope={scope} items={queue} busy={busy} steer={steer} onRemove={handleRemoveQueued} onSendNow={handleSendQueued} />
+      <QueueList
+        scope={scope}
+        items={queue}
+        busy={busy}
+        steer={steer}
+        root={noAttachments ? null : root}
+        sessions={sessionRecipients}
+        profiles={profileRecipients}
+        onRemove={handleRemoveQueued}
+        onSendNow={handleSendQueued}
+      />
       <ControlRow
         agent={agent}
         info={info}

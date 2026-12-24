@@ -310,6 +310,40 @@ describe("queue", () => {
     }
   });
 
+  it("sends an edited message to the profiles and sessions it now names, with the files it still has", async () => {
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    const session = vi.spyOn(api, "prepareSessionMessage").mockImplementation(async (_from, to, text) => `to ${to}: ${text}`);
+    const profile = vi.spyOn(api, "prepareProfileTask").mockImplementation(async (_from, named, text) => `to ${named.map((p) => p.name).join()}: ${text}`);
+    try {
+      const st = idleQueue();
+      event({ type: "session_created", session: { ...record, id: "s2", title: "Docs", status: "idle" } });
+      useStore.setState((s) => ({ sessions: { ...s.sessions, s1: { ...s.sessions.s1, transcript: { ...s.sessions.s1.transcript, inTurn: true } } } }));
+      const file = fromPath("/r/a.txt");
+      st.enqueue("s1", "first", []);
+      st.enqueue("s1", "second", []);
+      const [first] = useStore.getState().queues.s1;
+      const recipients = [
+        { id: "profile:codex", address: "Codex" },
+        { id: "s2", address: "Docs" },
+      ];
+      profile.mockRejectedValueOnce("No such profile");
+      st.editQueued("s1", first.key, true);
+      expect(await st.saveQueued("s1", first.key, "@Codex @Docs check", { attachments: [file], recipients })).toBe("No such profile");
+      expect(useStore.getState().queues.s1[0]).toMatchObject({ text: "first", editing: true });
+      expect(await st.saveQueued("s1", first.key, "@Codex @Docs check", { attachments: [file], recipients })).toBeNull();
+      expect(useStore.getState().queues.s1).toMatchObject([
+        { text: "to s2: check", ownTurn: true, editing: false, attachments: [file] },
+        { text: "to codex: @Codex check", ownTurn: true, attachments: [file] },
+        { text: "second" },
+      ]);
+      // With nobody named any more it is an ordinary message again
+      await st.saveQueued("s1", first.key, "check", { attachments: [], recipients: [] });
+      expect(useStore.getState().queues.s1[0]).toMatchObject({ text: "check", ownTurn: false, attachments: [] });
+    } finally {
+      for (const spy of [prompt, session, profile]) spy.mockRestore();
+    }
+  });
+
   it("leaves slash commands and subsequent messages in order", () => {
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
     try {

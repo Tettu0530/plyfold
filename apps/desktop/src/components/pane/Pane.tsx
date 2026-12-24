@@ -44,6 +44,7 @@ import { SessionSidePanel } from "./SessionSidePanel";
 import { SetupBar } from "./SetupBar";
 import { SideChatColumn } from "./SideChat";
 import type { SlashCommand } from "@/lib/types";
+import type { SessionRecipient } from "@/lib/sessionAddress";
 import type { Queued, State } from "@/state/store";
 
 const ArtifactPane = lazy(() => import("./ArtifactPane").then((m) => ({ default: m.ArtifactPane })));
@@ -211,6 +212,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const firstPermSubagentId = view?.permissions[0]?.subagentId ?? null;
   const firstPermSubagent = useStore((s) => (firstPermSubagentId ? s.subagents[subagentPaneOf(id, firstPermSubagentId)] : undefined));
   // Held while the tab is hidden, like the rest of a hidden session's view
+  const profiles = useStore((s) => s.profiles);
   const listed = useStore(useHeldSelector((s: State) => listedRecords(s.records)));
   const canSendToSession = !!view && isListedRecord(view.record);
   const recipients = useMemo(() => (canSendToSession ? listed.filter((peer) => peer.id !== id) : []), [canSendToSession, id, listed]);
@@ -237,8 +239,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
     return base && Object.keys(choices).length > 0 ? withChoices(base, choices) : base;
   }, [status, liveInfo, cached, recordModel, recordEffort, savedEffort, pending]);
   const onSend = useCallback((text: string, attachments: Attached[]) => submitPrompt(id, text, attachments), [submitPrompt, id]);
-  const onSendToSession = useCallback(
-    (peer: string, text: string, attachments: Attached[]) => useStore.getState().sendToSession(id, peer, text, attachments),
+  const onSendTo = useCallback(
+    (to: SessionRecipient[], text: string, attachments: Attached[], body: string) => useStore.getState().sendTo(id, to, text, attachments, body),
     [id],
   );
   const onStop = useCallback(() => void cancel(id), [cancel, id]);
@@ -340,7 +342,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             }
             onSend={onSend}
             sessionRecipients={recipients}
-            onSendToSession={onSendToSession}
+            profileRecipients={canRunWorkflow ? profiles : undefined}
+            onSendTo={onSendTo}
             onStop={onStop}
             queue={queue ?? EMPTY_QUEUE}
             onUnqueue={onUnqueue}

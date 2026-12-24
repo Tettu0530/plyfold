@@ -30,7 +30,7 @@ import { useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
 import { useReducedMotion } from "@/lib/reducedMotion";
-import { recipientMentions, sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
+import { recipientMentions, sessionAddress, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
 import type { SessionDetails, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -256,15 +256,33 @@ function CommandText({ text, commands }: { text: string; commands: SlashCommand[
   );
 }
 
-/** A message to another session, with each mention of it in the text shown as the session (a slash command still leads) */
-function MentionText({ text, recipient, commands }: { text: string; recipient: SessionPeer; commands: SlashCommand[] }) {
-  const tokens = recipientMentions(text, [{ id: recipient.id, address: sessionAddress(recipient) }])?.tokens ?? [];
+/** A message to another session or to profiles, with each mention of them in the text marked (a slash command still leads) */
+function MentionText({
+  text,
+  recipient,
+  profiles,
+  commands,
+}: {
+  text: string;
+  recipient?: SessionPeer;
+  profiles?: SessionRecipient[];
+  commands: SlashCommand[];
+}) {
+  const tokens = recipientMentions(text, recipient ? [{ id: recipient.id, address: sessionAddress(recipient) }] : (profiles ?? []))?.tokens ?? [];
   const parts: React.ReactNode[] = [];
   let at = 0;
   for (const token of tokens) {
     const before = text.slice(at, token.start);
     parts.push(at === 0 ? <CommandText key={`t${at}`} text={before} commands={commands} /> : before);
-    parts.push(<SessionMention key={`m${token.start}`} peer={recipient} />);
+    parts.push(
+      recipient ? (
+        <SessionMention key={`m${token.start}`} peer={recipient} />
+      ) : (
+        <span key={`m${token.start}`} data-profile-mention className={SESSION_MENTION}>
+          {text.slice(token.start, token.end)}
+        </span>
+      ),
+    );
     at = token.end;
   }
   parts.push(at === 0 ? <CommandText key="rest" text={text} commands={commands} /> : text.slice(at));
@@ -276,6 +294,7 @@ const PROMPT_PREVIEW_LINES = 16;
 function UserPrompt({
   text,
   recipient,
+  profiles,
   commands,
   query,
   active,
@@ -284,6 +303,7 @@ function UserPrompt({
 }: {
   text: string;
   recipient?: SessionPeer;
+  profiles?: SessionRecipient[];
   commands: SlashCommand[];
   query: string;
   active: number | null;
@@ -355,8 +375,8 @@ function UserPrompt({
           )}
           {query ? (
             <Marked text={text} query={query} active={active} />
-          ) : recipient && mentioned ? (
-            <MentionText text={split ? split.rest : text} recipient={recipient} commands={commands} />
+          ) : mentioned || profiles ? (
+            <MentionText text={split ? split.rest : text} recipient={recipient} profiles={profiles} commands={commands} />
           ) : (
             <CommandText text={split ? split.rest : text} commands={commands} />
           )}
@@ -910,9 +930,12 @@ const Segment = memo(
                   const attachments = await resendable(b.attachments ?? [], loadPromptImage);
                   if (b.recipient && sessionId) {
                     void useStore.getState().sendToSession(sessionId, b.recipient.id, text, attachments);
-                  } else {
-                    onResend?.(text, attachments);
+                    return;
                   }
+                  // The profiles still named after an edit
+                  const profiles = b.profiles?.filter((p) => recipientMentions(text, [p]));
+                  if (profiles?.length && sessionId) void useStore.getState().sendTo(sessionId, profiles, text, attachments);
+                  else onResend?.(text, attachments);
                 };
                 return (
                   <div
@@ -939,6 +962,7 @@ const Segment = memo(
                             <UserPrompt
                               text={b.text}
                               recipient={b.recipient}
+                              profiles={b.profiles}
                               commands={commands}
                               query={finding ? find.query : ""}
                               active={finding ? occurrenceIn(b.itemIndex) : null}
@@ -954,7 +978,7 @@ const Segment = memo(
                             onEdit={() => setEditing(b.itemIndex)}
                             onResend={() => void resend(b.text)}
                             rewind={
-                              canAsk && sessionId && !b.recipient
+                              canAsk && sessionId && !b.recipient && !b.profiles
                                 ? {
                                     files: canRewindFiles,
                                     onRewind: (files) =>

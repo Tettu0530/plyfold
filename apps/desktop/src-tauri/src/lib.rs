@@ -331,6 +331,7 @@ pub fn run() {
             commands::sessions::prompt,
             commands::sessions::steer_prompt,
             commands::sessions::prepare_session_message,
+            commands::sessions::prepare_profile_task,
             commands::sessions::waiting_mail,
             commands::sessions::send_mail_now,
             commands::sessions::drop_mail,

@@ -1,18 +1,73 @@
-import type { SessionRecord } from "@/lib/types";
+import type { ProfileSummary, SessionRecord } from "@/lib/types";
 
 export type SessionPeer = Pick<SessionRecord, "id" | "title">;
 
-/** The session a message is addressed to, and the `@address` that names it in the text */
+/**
+ * Who a message is addressed to, and the `@address` that names it in the text: a session (by its id), or a profile that
+ * is to do the work in a session of its own (`profile:<name>`)
+ */
 export type SessionRecipient = { id: string; address: string };
 
+const PROFILE = "profile:";
+export const profileRecipientId = (name: string) => PROFILE + name;
+/** The profile a recipient stands for; null for a session */
+export const recipientProfile = (r: SessionRecipient): string | null => (r.id.startsWith(PROFILE) ? r.id.slice(PROFILE.length) : null);
+
+const addressOf = (title: string) =>
+  title
+    .trim()
+    .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+
 export function sessionAddress(record: SessionPeer): string {
-  return (
-    record.title
-      .trim()
-      .replace(/[^\p{L}\p{N}_-]+/gu, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || record.id.slice(0, 8)
-  );
+  return addressOf(record.title) || record.id.slice(0, 8);
+}
+
+/** Each profile with its `@address`: its title, or its name (always unique) when another profile has the same title */
+export function profileAddresses<P extends Pick<ProfileSummary, "name">>(profiles: readonly P[], title: (p: P) => string): { profile: P; address: string }[] {
+  const wanted = profiles.map((p) => addressOf(title(p)) || p.name);
+  return profiles.map((profile, i) => ({
+    profile,
+    address: wanted.some((w, j) => j !== i && w === wanted[i]) ? addressOf(profile.name) || profile.name : wanted[i],
+  }));
+}
+
+/** What the agent is told when profiles are named: the message with the profiles that lead it still in place */
+export function profileInstruction(text: string, recipients: readonly SessionRecipient[], body: string): string {
+  const profiles = recipients.filter((r) => recipientProfile(r) !== null);
+  const lead = (recipientsRange(text, recipients)?.tokens ?? []).filter((t) => profiles.some((p) => p.address === t.address));
+  return [...lead.map((t) => `@${t.address}`), body].join(" ");
+}
+
+/** The profiles and the text of a prompt that hands work to them (prepare_profile_task in mailbox.rs) */
+export function profilePrompt(prompt: string): { profiles: SessionRecipient[]; text: string } | null {
+  const match =
+    /^Plyfold profile handoff\. The user selected these profiles: (\[[^\n]*?\])\. Use the delegate tool from plyfold-mailbox [^\n]*\n\nUser instruction:\n/.exec(
+      prompt,
+    );
+  if (!match) return null;
+  try {
+    const named = JSON.parse(match[1]) as { name?: unknown; address?: unknown }[];
+    const profiles = named.flatMap((p) =>
+      typeof p.name === "string" && typeof p.address === "string" ? [{ id: profileRecipientId(p.name), address: p.address }] : [],
+    );
+    return profiles.length ? { profiles, text: prompt.slice(match[0].length) } : null;
+  } catch {
+    // A normal user prompt may start with the same words
+    return null;
+  }
+}
+
+/** A queued prompt as it was written: its text with the addresses in it, and who they stand for */
+export function writtenMessage(prompt: string): { text: string; recipients: SessionRecipient[] } {
+  const profiles = profilePrompt(prompt);
+  if (profiles) return { text: profiles.text, recipients: profiles.profiles };
+  const message = mailboxPrompt(prompt);
+  if (message?.kind !== "handoff") return { text: prompt, recipients: [] };
+  // The addresses that led the message were taken off it
+  const recipients = [{ id: message.peer.id, address: sessionAddress(message.peer) }];
+  return { text: recipientMentions(message.text, recipients) ? message.text : `@${recipients[0].address} ${message.text}`, recipients };
 }
 
 /** Separate the display text from mailbox instructions in saved and live ACP prompts. */

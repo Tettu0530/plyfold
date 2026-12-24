@@ -8,10 +8,10 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
-import type { FileHit, SessionRecord } from "@/lib/types";
+import type { FileHit, ProfileSummary, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { sessionAddress } from "@/lib/sessionAddress";
-import { ProviderLogo } from "../icons";
+import { profileAddresses, profileRecipientId, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
+import { agentName, ProviderLogo, profileTitle } from "../icons";
 
 /** The "@query" being typed right before the caret, or null */
 export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
@@ -88,14 +88,19 @@ interface Options {
   /** Element the list rises from (the composer box) */
   onPick: (hit: FileHit, leading: boolean) => void;
   sessions?: readonly SessionRecord[];
-  /** Sessions that are already recipients: not offered again */
+  /** Profiles that can be given work, each in a session of its own */
+  profiles?: readonly ProfileSummary[];
+  /** Recipients the message already has: not offered again */
   exclude?: readonly string[];
-  onPickSession?: (session: SessionRecord, address: string) => void;
+  onPickRecipient?: (recipient: SessionRecipient) => void;
   /** Paths already picked (attached by their "@path"): a token naming one is finished, so nothing is offered for it */
   picked?: readonly string[];
 }
 
-type MentionHit = { kind: "session"; session: SessionRecord; address: string } | { kind: "file"; file: FileHit };
+type MentionHit =
+  | { kind: "profile"; profile: ProfileSummary; address: string }
+  | { kind: "session"; session: SessionRecord; address: string }
+  | { kind: "file"; file: FileHit };
 
 const MENTION_DEBOUNCE_MS = 150;
 
@@ -134,7 +139,7 @@ export function placeRecipient(text: string, token: { start: number }, caret: nu
   return { text: head + inserted + rest, caret: head.length + inserted.length };
 }
 
-export function useMention({ root, text, setText, textRef, onPick, sessions, exclude, onPickSession, picked }: Options) {
+export function useMention({ root, text, setText, textRef, onPick, sessions, profiles, exclude, onPickRecipient, picked }: Options) {
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<FileSearchResult | null>(null);
   const [searchingKey, setSearchingKey] = useState<string | null>(null);
@@ -148,14 +153,21 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, exc
   const token = useMemo(() => activeMention(text, caret, picked), [text, caret, picked]);
   const tokenStart = token?.start ?? -1;
   const query = token?.query ?? "";
-  const searchSessions = !!token && !!sessions?.length && !explicitPath(query);
+  const searchSessions = !!token && !!(sessions?.length || profiles?.length) && !explicitPath(query);
   const searchFiles = !!root || explicitPath(query);
   const enabled = !!token && (searchFiles || searchSessions) && token.start !== dismissed && !hidden;
   const fileHits = searchFiles && token ? resolveFileHits(result, root, tokenStart, query) : { hits: [], fresh: true };
   const hits: MentionHit[] = [];
-  if (searchSessions && sessions) {
+  if (searchSessions) {
     const needle = query.toLowerCase();
-    const ordered = [...sessions].sort((a, b) => b.updated_at - a.updated_at);
+    const named = profileAddresses(profiles ?? [], profileTitle)
+      .filter(({ profile }) => !exclude?.includes(profileRecipientId(profile.name)))
+      .map((p) => ({ ...p, words: [p.address, p.profile.label, p.profile.name, agentName(p.profile.agent)].map((w) => w.toLowerCase()) }))
+      .filter(({ words }) => words.some((w) => w.includes(needle)));
+    // "@cod" means Codex before Claude Code
+    const starts = (p: { words: string[] }) => p.words.some((w) => w.startsWith(needle));
+    for (const { profile, address } of [...named.filter(starts), ...named.filter((p) => !starts(p))]) hits.push({ kind: "profile", profile, address });
+    const ordered = [...(sessions ?? [])].sort((a, b) => b.updated_at - a.updated_at);
     for (const session of ordered) {
       if (exclude?.includes(session.id)) continue;
       const address = sessionAddress(session);
@@ -201,17 +213,18 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, exc
   const pick = (hit: MentionHit) => {
     if (!token) return;
     const directory = hit.kind === "file" && hit.file.directory;
-    const address = hit.kind === "session" ? hit.address : hit.file.path;
+    const address = hit.kind === "file" ? hit.file.path : hit.address;
     const path = directory ? `${address}/` : address;
     const prefix = mentionToken(path);
     const next =
-      hit.kind === "session"
+      hit.kind !== "file"
         ? placeRecipient(text, token, caret, address)
         : directory
           ? { text: text.slice(0, token.start) + prefix + text.slice(caret), caret: token.start + prefix.length - (prefix.startsWith('@"') ? 1 : 0) }
           : insertMention(text, token.start, caret, path);
     setText(next.text);
-    if (hit.kind === "session") onPickSession?.(hit.session, hit.address);
+    if (hit.kind === "session") onPickRecipient?.({ id: hit.session.id, address: hit.address });
+    else if (hit.kind === "profile") onPickRecipient?.({ id: profileRecipientId(hit.profile.name), address: hit.address });
     else if (!directory) onPick(hit.file, !text.slice(0, token.start).trim());
     // Put the caret after the inserted path once React has applied the new text
     requestAnimationFrame(() => {
@@ -286,6 +299,8 @@ const separatorAt = (p: string) => Math.max(p.lastIndexOf("/"), p.lastIndexOf("\
 const dirOf = (p: string) => p.slice(0, Math.max(0, separatorAt(p)));
 const nameOf = (p: string) => p.slice(separatorAt(p) + 1);
 
+const HEADINGS = { profile: "composer.mentionProfiles", session: "composer.mentionSessions", file: "composer.mentionLabel" } as const;
+
 /** The list itself. Rendered next to the composer; anchored to the composer box */
 export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefObject<HTMLElement | null> }) {
   const t = useT();
@@ -312,16 +327,25 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
             const Icon = h.kind === "file" && h.file.directory ? Folder : FileText;
             const heading = i === 0 || m.hits[i - 1].kind !== h.kind;
             return (
-              <div key={h.kind === "session" ? `session:${h.session.id}` : `file:${h.file.path}`} role="presentation">
+              <div
+                key={h.kind === "file" ? `file:${h.file.path}` : h.kind === "session" ? `session:${h.session.id}` : `profile:${h.profile.name}`}
+                role="presentation"
+              >
                 {heading && (
                   <div aria-hidden className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
-                    {t(h.kind === "session" ? "composer.mentionSessions" : "composer.mentionLabel")}
+                    {t(HEADINGS[h.kind])}
                   </div>
                 )}
                 <button
                   type="button"
                   role="option"
-                  aria-label={h.kind === "session" ? t("composer.mentionSession", { title: h.session.title, profile: h.session.profile }) : undefined}
+                  aria-label={
+                    h.kind === "session"
+                      ? t("composer.mentionSession", { title: h.session.title, profile: h.session.profile })
+                      : h.kind === "profile"
+                        ? t("composer.mentionProfile", { name: profileTitle(h.profile) })
+                        : undefined
+                  }
                   aria-selected={i === m.active}
                   data-row={i}
                   onMouseDown={(e) => e.preventDefault()}
@@ -339,6 +363,14 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
                       <span className="min-w-0 truncate text-xs font-medium">{h.session.title}</span>
                       <span className="shrink-0 truncate text-xs text-muted-foreground">{h.session.profile}</span>
                       {h.session.branch && <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{h.session.branch}</span>}
+                    </>
+                  ) : h.kind === "profile" ? (
+                    <>
+                      <ProviderLogo agent={h.profile.agent} className="size-3.5 shrink-0" />
+                      <span className="min-w-0 truncate text-xs font-medium">{profileTitle(h.profile)}</span>
+                      {h.profile.name !== h.profile.agent && (
+                        <span className="shrink-0 truncate text-xs text-muted-foreground">{agentName(h.profile.agent)}</span>
+                      )}
                     </>
                   ) : (
                     <>

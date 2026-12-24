@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { activeMention, hasMention, insertMention, mentionAt, placeRecipient, removeMention, resolveFileHits } from "./Mention";
-import { addressRange, recipientMentions, recipientsRange } from "@/lib/sessionAddress";
+import { addressRange, profileAddresses, profileInstruction, profilePrompt, recipientMentions, recipientsRange, writtenMessage } from "@/lib/sessionAddress";
 
 describe("mentions", () => {
   it("only treats the full leading session address as a recipient", () => {
@@ -32,6 +32,36 @@ describe("mentions", () => {
     expect(placeRecipient("Please ask @re", { start: 11 }, 14, "reviewer")).toEqual({ text: "Please ask @reviewer ", caret: 21 });
     expect(placeRecipient("@docs @re Look", { start: 6 }, 9, "reviewer")).toEqual({ text: "@docs @reviewer Look", caret: 15 });
     expect(placeRecipient("@re check", { start: 0 }, 3, "reviewer")).toEqual({ text: "@reviewer check", caret: 9 });
+  });
+
+  it("gives each profile an address, by name when titles are the same", () => {
+    const profiles = [
+      { name: "codex", title: "Codex" },
+      { name: "work-a", title: "My work" },
+      { name: "work-b", title: "My work" },
+    ];
+    expect(profileAddresses(profiles, (p) => p.title).map((p) => p.address)).toEqual(["Codex", "work-a", "work-b"]);
+  });
+
+  it("keeps the profiles that lead a message in what the agent is told, and takes the sessions off", () => {
+    const recipients = [
+      { id: "s2", address: "docs" },
+      { id: "profile:codex", address: "Codex" },
+    ];
+    expect(profileInstruction("@docs @Codex Check this", recipients, "Check this")).toBe("@Codex Check this");
+    expect(profileInstruction("Have @Codex check this", recipients, "Have @Codex check this")).toBe("Have @Codex check this");
+  });
+
+  it("reads a queued message back as it was written", () => {
+    const task =
+      'Plyfold profile handoff. The user selected these profiles: [{"address":"a]. b","name":"codex"}]. Use the delegate tool from plyfold-mailbox once.\n\nUser instruction:\n@Codex Fix it\n\nThanks';
+    expect(profilePrompt(task)).toEqual({ profiles: [{ id: "profile:codex", address: "a]. b" }], text: "@Codex Fix it\n\nThanks" });
+    const handoff = (text: string) =>
+      `Plyfold session handoff. The user selected this recipient: {"id":"s2","title":"Docs","agent":"claude"}. Use the send_message tool from plyfold-mailbox.\n\nUser instruction:\n${text}`;
+    const recipients = [{ id: "s2", address: "Docs" }];
+    expect(writtenMessage(handoff("Check this"))).toEqual({ text: "@Docs Check this", recipients });
+    expect(writtenMessage(handoff("Ask @Docs to check"))).toEqual({ text: "Ask @Docs to check", recipients });
+    expect(writtenMessage("Plyfold profile handoff. hello")).toEqual({ text: "Plyfold profile handoff. hello", recipients: [] });
   });
 
   it("finds recipients mentioned anywhere, and where the leading ones end", () => {
