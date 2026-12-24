@@ -69,6 +69,7 @@ pub use git::{DiffView, SyncOutcome};
 pub use info::{Category, Choice, ConfigOption, Cost, LiveTurn, SessionInfo, TokenUsage, TurnStats};
 pub use lifecycle::SuspendBlock;
 pub use lifecycle::{EmptiedTrash, UnmergedBranch};
+pub use permissions::Waiting;
 pub use sessions::StartSession;
 pub use usage::ProfileUsage;
 

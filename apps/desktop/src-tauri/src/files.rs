@@ -98,6 +98,9 @@ pub struct FileIndex {
     reading: Mutex<HashMap<PathBuf, std::sync::Arc<Mutex<()>>>>,
 }
 
+/// The app's one index, for the window and paired phones
+pub static INDEX: std::sync::LazyLock<FileIndex> = std::sync::LazyLock::new(FileIndex::default);
+
 impl FileIndex {
     /// Up to `limit` files under `root` matching `query`, best first. An empty query lists files in path order
     pub fn search(&self, root: &Path, query: &str, limit: usize) -> Vec<FileHit> {

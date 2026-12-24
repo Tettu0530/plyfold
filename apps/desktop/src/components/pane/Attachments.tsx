@@ -1,4 +1,5 @@
 // Attachments for the input: paste images (⌘V), drop files onto the pane. Shown before sending; × removes one
+import { COMPOSER_FRAME } from "./composerParts";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { FileText, ImageIcon, Paperclip, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
@@ -7,7 +8,6 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { inTauri } from "@/lib/api";
 import { fromPath, readImage, type Attached, type AttachmentPreview } from "@/lib/attachments";
 import { addDropTarget, dropScopeOf } from "@/lib/drop";
-import { hasMention } from "./Mention";
 import { openImagePreview, PreviewGroup, useImageSrc, usePreviewGroup } from "../ImagePreview";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
@@ -15,6 +15,7 @@ import { Keys } from "../Keys";
 import { useT } from "@/i18n";
 import { actionFor } from "@/lib/keymap";
 import { currentBindings, useKeys } from "@/state/keys";
+import { hasMention } from "@/lib/mention";
 
 /**
  * onMentionRemoved: called with the path when a chip that came from an @-mention is removed, so the caller can
@@ -226,14 +227,7 @@ export function AttachBox({
   children: React.ReactNode;
 }) {
   return (
-    <div
-      ref={att.boxRef}
-      onPaste={att.onPaste}
-      className={cn(
-        "@container flex flex-col nested-radius border border-input bg-card transition-colors [--nested-padding:calc(var(--spacing)*1.5)] focus-within:border-ring",
-        att.over && "border-ring bg-accent",
-      )}
-    >
+    <div ref={att.boxRef} onPaste={att.onPaste} className={cn(COMPOSER_FRAME, att.over && "border-ring bg-accent")}>
       {att.items.length > 0 && (
         <div
           key="chips"

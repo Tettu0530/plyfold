@@ -1,13 +1,12 @@
 // Workflows: in the asking session's transcript the run_workflow call becomes a card that asks the person to allow the
 // script and then points to the side panel, where the workflow shows its phases, sessions, log and result
+export { isWorkflowCall } from "@/state/toolGroups";
 import { memo, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   Braces,
   ChevronRight,
-  Circle,
   CircleCheck,
-  CircleX,
   Clock,
   FilePen,
   FileText,
@@ -15,7 +14,6 @@ import {
   Network,
   PanelRight,
   RotateCcw,
-  ShieldQuestion,
   Square,
   Wrench,
 } from "lucide-react";
@@ -23,121 +21,34 @@ import {
 import { useT, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
 import { seconds } from "@/lib/format";
-import type { ToolActivity, WorkflowAccess, WorkflowAgent, WorkflowRecord, WorkflowStatus } from "@/lib/types";
+import type { ToolActivity, WorkflowAccess, WorkflowAgent, WorkflowRecord } from "@/lib/types";
 import { useVisible } from "@/lib/visibility";
 import { cn } from "@/lib/utils";
 import { isBusyStatus, useStore, workflowIdsOf } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
-import { mailboxTool } from "@/lib/mailboxTool";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
-import { TOOL_ICONS } from "./ToolCall";
-import { useNow } from "./useNow";
-import { AccessPicker, AuditList, CommandList, GovernanceLimits, StateList } from "./WorkflowGovernance";
-import { OrchestratorProfile, UltraGoal, UltraPlan } from "./WorkflowPlan";
-
-/** Plyfold's run_workflow tool, however the agent names its MCP tools */
-export function isWorkflowCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  const name = mailboxTool(tool);
-  return name === "run_workflow" || name === "run_ultra_workflow";
-}
-
-/** The workflow a run_workflow call asked for, from the tool's result ({"workflow": ...}); null until it has answered */
-export function requestedWorkflow(result: string): string | null {
-  const text = result.trim();
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  try {
-    const value = JSON.parse(text.slice(start)) as { workflow?: unknown };
-    return typeof value.workflow === "string" ? value.workflow : null;
-  } catch {
-    return null;
-  }
-}
-
-const STATUS_KEY = {
-  pending: "subagent.wfStatusPending",
-  running: "subagent.wfStatusRunning",
-  done: "subagent.wfStatusDone",
-  failed: "subagent.wfStatusFailed",
-  stopped: "subagent.wfStatusStopped",
-  denied: "subagent.wfStatusDenied",
-} as const;
-
-export function StatusMark({ status }: { status: WorkflowStatus }) {
-  const t = useT();
-  const icon =
-    status === "pending" ? (
-      <ShieldQuestion className="size-3.5 text-permission" aria-hidden />
-    ) : status === "running" ? (
-      <Spinner className="size-3.5 text-working" aria-hidden />
-    ) : status === "failed" ? (
-      <CircleX className="size-3.5 text-error" aria-hidden />
-    ) : status === "done" ? (
-      <CircleCheck className="size-3.5 text-muted-foreground" aria-hidden />
-    ) : status === "stopped" ? (
-      <Square className="size-3 text-muted-foreground" aria-hidden />
-    ) : (
-      <Circle className="size-3.5 text-muted-foreground" aria-hidden />
-    );
-  return (
-    <span
-      className={cn(
-        "flex shrink-0 items-center gap-1 text-xs",
-        status === "failed" ? "text-error" : status === "pending" ? "text-permission" : "text-muted-foreground",
-      )}
-    >
-      {icon}
-      {t(STATUS_KEY[status])}
-    </span>
-  );
-}
-
-/** A section that opens on click: the script, the log, the result */
-function Fold({ label, children, defaultOpen = false }: { label: string; children: () => React.ReactNode; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className="border-t">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent"
-      >
-        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} aria-hidden />
-        {label}
-      </button>
-      {/* Built only when open: a log or result can be long */}
-      {open && <div className="px-2.5 pt-1 pb-2">{children()}</div>}
-    </div>
-  );
-}
-
-function Code({ text }: { text: string }) {
-  return <pre className="m-0 max-h-72 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap text-foreground">{text}</pre>;
-}
+import { TOOL_ICONS } from "./ToolCalls";
+import { AuditList, GovernanceLimits, StateList } from "./WorkflowGovernance";
+import { OrchestratorProfile, UltraPlan } from "./WorkflowPlan";
+import {
+  AccessPicker,
+  Code,
+  CommandList,
+  Elapsed,
+  Fold,
+  type Group,
+  StatusMark,
+  UltraGoal,
+  WORKFLOW_SENDER,
+  agentDone,
+  phaseGroups,
+  requestedWorkflow,
+  workflowOutcome,
+} from "./workflowParts";
 
 /** Show a workflow in the session's side panel */
 export function openWorkflowPanel(sessionId: string, workflowId: string) {
   useStore.getState().openSidePanel(sessionId, { tab: "workflow", workflowId, sessionId: null });
-}
-
-const agentDone = (a: WorkflowAgent) => !a.session.startsWith("pending:") && a.finished_at !== null;
-
-interface Group {
-  name: string | null;
-  agents: WorkflowAgent[];
-}
-
-/** The agents by the phase they were called in, phases in the order they began; the current phase even before its first agent */
-export function phaseGroups(workflow: Pick<WorkflowRecord, "agents" | "phase" | "status">): Group[] {
-  const groups: Group[] = [];
-  for (const agent of workflow.agents) {
-    const last = groups.at(-1);
-    if (last && last.name === agent.phase) last.agents.push(agent);
-    else groups.push({ name: agent.phase, agents: [agent] });
-  }
-  if (workflow.status === "running" && workflow.phase && groups.at(-1)?.name !== workflow.phase) groups.push({ name: workflow.phase, agents: [] });
-  return groups;
 }
 
 /** Tool use of the workflow's sessions: read now, again every few seconds while it runs and can be seen (new sessions
@@ -161,15 +72,6 @@ function useActivity(id: string, running: boolean, any: boolean): Record<string,
     };
   }, [id, running, any, visible]);
   return activity;
-}
-
-/**
- * Time from `start` to `end`, or to now while `end` is null. Its own clock, so only this text redraws as it ticks:
- * tenths for its first minute, then seconds
- */
-function Elapsed({ start, end, className }: { start: number; end: number | null; className?: string }) {
-  const now = useNow(end === null, start);
-  return <span className={className}>{seconds(Math.max(0, (end ?? now) - start))}</span>;
 }
 
 /** Each event brings new objects: an agent counts as changed only when what it holds did */
@@ -649,30 +551,6 @@ export function WorkflowCall({ tool, parentId }: { tool: ToolCall; parentId?: st
   }
   return <WorkflowCard workflow={workflow} parentId={parentId} />;
 }
-
-/** The message a finished workflow hands back: `{ workflow, title, status, result, error, sessions }`, maybe cut short */
-export function workflowOutcome(text: string): { id: string | null; status: WorkflowStatus | null; result: unknown; error: string | null } {
-  try {
-    const value = JSON.parse(text) as { workflow?: unknown; status?: unknown; result?: unknown; error?: unknown };
-    const status = typeof value.status === "string" && value.status in STATUS_KEY ? (value.status as WorkflowStatus) : null;
-    return {
-      id: typeof value.workflow === "string" ? value.workflow : null,
-      status,
-      result: value.result ?? null,
-      error: typeof value.error === "string" ? value.error : null,
-    };
-  } catch {
-    return { id: null, status: null, result: null, error: null };
-  }
-}
-
-/**
- * A message from a workflow (rather than a session): a workflow hands its outcome back this way, from the workflow's id
- * ("w…"; sessions are "s…"), so a session titled like one is not taken for it. Messages stored before the rename carry
- * the old "Superweave: " prefix.
- */
-const WORKFLOW_SENDER = /^(?:Workflow|Superweave): /;
-export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && WORKFLOW_SENDER.test(peer.title);
 
 /** A finished workflow's outcome in the transcript: what it returned, folded, and a way to its side panel */
 export function WorkflowDone({ sessionId, peer, text, at }: { sessionId?: string; peer: { id: string; title: string }; text: string; at: number | null }) {

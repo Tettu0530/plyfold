@@ -8,7 +8,8 @@ import { useT } from "@/i18n";
 import { useStore, workflowIdsOf } from "@/state/store";
 import { DelegatedSessionView } from "./DelegatedSession";
 import { ActiveFinishedList } from "./PaneTools";
-import { StatusMark, WorkflowCard } from "./WorkflowCard";
+import { WorkflowCard } from "./WorkflowCard";
+import { StatusMark } from "./workflowParts";
 
 export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: string; workflowId: string | null; sessionId: string | null }) {
   const t = useT();

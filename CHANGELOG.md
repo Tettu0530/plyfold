@@ -6,6 +6,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Plyfold Remote: follow and operate your sessions from your phone, over your own Tailscale network. Plyfold serves the page from your computer, and no server run by Plyfold's makers is involved. It is off until you turn it on in Settings → Remote. See [docs/remote.md](docs/remote.md).
+  - Phones pair with a one-time code and are approved on the computer. Each can view, or also operate if you allow it, and can be unpaired at any time.
+  - Read conversations and changes, start sessions, send messages and photos, use `@` and slash commands, switch the mode, model and effort, and stop the agent.
+  - Answer permissions and questions, and allow, answer or stop workflows. What is too long to show in full can only be allowed on the computer.
+  - Encrypted notifications, sent straight from your computer to the phone's push service. None come while you are using the computer.
 - ⌃⌘1 to ⌃⌘9 (Ctrl+Shift+1 to 9 on Windows and Linux) go to a view by its place in the title bar.
 
 ## [0.29.1] - 2026-12-24

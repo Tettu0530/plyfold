@@ -75,6 +75,13 @@ Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编
 
 ![在会话旁的 Artifacts 窗格中打开的幻灯片制品](docs/assets/open-artifact.png)
 
+### 在手机上使用
+
+- 在手机上查看会话、回答授权请求和问题、发送消息。会话需要你处理时会收到通知
+- 通过你自己的 Tailscale 网络连接。无需账号，也没有由 Plyfold 开发者运营的服务器。默认关闭
+
+设置步骤和手机可执行的操作请参阅 [docs/remote.md](docs/remote.md)（英文）。
+
 此外还有 ⌘K 搜索、轮次结束和授权请求的通知、可自定义的键盘快捷键以及应用内更新。所有 ACP 消息都会写入事件日志，其中的机密信息会被隐藏。
 
 ## 支持的智能体
@@ -123,6 +130,7 @@ irm https://raw.githubusercontent.com/Tettu0530/plyfold/main/install.ps1 | iex
 | `config.toml` | 配置文件、智能体定义的覆盖和 MCP 服务器 |
 | `settings.json` | 应用设置 |
 | `plyfold.db` | 会话、比较记录和 ACP 事件日志（SQLite） |
+| `remote.json` | 与 Plyfold Remote 配对的手机（仅保存令牌的哈希） |
 | `worktrees/` | 每个会话的 git worktree |
 | `profiles/<name>/` | 使用独立配置目录的配置文件的目录 |
 

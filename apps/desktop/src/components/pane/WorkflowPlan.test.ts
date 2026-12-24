@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { UltraTask } from "@/lib/types";
-import { orderedTasks, taskHint, taskState } from "./WorkflowPlan";
+import { taskHint } from "./WorkflowPlan";
+import { orderedTasks, taskState } from "./workflowParts";
 
 const task = (over: Partial<UltraTask>): UltraTask => ({
   id: "a",

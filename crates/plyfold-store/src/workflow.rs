@@ -422,6 +422,13 @@ impl Store {
         Ok(stmt.query_map([session_id], workflow_row)?.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Workflows of any session waiting to be allowed or running, oldest first
+    pub fn unfinished_workflows(&self) -> Result<Vec<WorkflowRecord>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(&format!("{WORKFLOW_COLUMNS} WHERE status IN ('pending', 'running') ORDER BY created_at, id"))?;
+        Ok(stmt.query_map([], workflow_row)?.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Whether the session has a workflow waiting to be allowed or running, read by the index without loading any
     pub fn has_unfinished_workflow(&self, session_id: &str) -> Result<bool, StoreError> {
         let conn = self.read_conn();

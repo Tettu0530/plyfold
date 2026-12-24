@@ -7,20 +7,23 @@ export const CHAT_GROUP = "\0chat";
 /** Zone name of the pinned section (group zones are `group:<key>`) */
 export const PINNED_ZONE = "pinned";
 
+/** What the order needs to know of a session: the phone's page (src/remote) has only some of it */
+type Placed = Pick<SessionRecord, "chat" | "repo_path" | "pinned_at" | "sort_rank" | "updated_at">;
+
 type SidebarSort = "recent" | "manual";
 
-export const groupKeyOf = (r: SessionRecord) => (r.chat ? CHAT_GROUP : (r.repo_path ?? ""));
+export const groupKeyOf = (r: Placed) => (r.chat ? CHAT_GROUP : (r.repo_path ?? ""));
 export const zoneOfGroup = (key: string) => `group:${key}`;
 
 /** Smaller ranks first; sessions without a rank come after those with one */
-const byRank = (a: SessionRecord, b: SessionRecord) => {
+const byRank = (a: Placed, b: Placed) => {
   if (a.sort_rank != null && b.sort_rank != null) return a.sort_rank - b.sort_rank;
   return (a.sort_rank == null ? 1 : 0) - (b.sort_rank == null ? 1 : 0);
 };
-const byRecent = (a: SessionRecord, b: SessionRecord) => b.updated_at - a.updated_at;
+const byRecent = (a: Placed, b: Placed) => b.updated_at - a.updated_at;
 
 /** The pinned sessions in the order they were placed (the most recent pin first among those never placed) */
-export function pinnedOf(records: SessionRecord[]): SessionRecord[] {
+export function pinnedOf<R extends Placed>(records: R[]): R[] {
   return records.filter((r) => r.pinned_at != null).sort((a, b) => byRank(a, b) || (b.pinned_at ?? 0) - (a.pinned_at ?? 0));
 }
 
@@ -28,8 +31,8 @@ export function pinnedOf(records: SessionRecord[]): SessionRecord[] {
  * The unpinned sessions by group. Within a group, "recent" puts the latest activity first. "manual" puts the sessions
  * never placed by hand first (a new session shows at the top), then the placed ones in their order.
  */
-export function groupsOf(records: SessionRecord[], sort: SidebarSort, savedOrder: string[] = []): [string, SessionRecord[]][] {
-  const byGroup = new Map<string, SessionRecord[]>();
+export function groupsOf<R extends Placed>(records: R[], sort: SidebarSort, savedOrder: string[] = []): [string, R[]][] {
+  const byGroup = new Map<string, R[]>();
   const unpinned = records.filter((r) => r.pinned_at == null).sort(byRecent);
   for (const r of unpinned) {
     const key = groupKeyOf(r);

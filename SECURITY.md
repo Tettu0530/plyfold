@@ -45,6 +45,18 @@ Every ACP message is written to the event log in `~/Library/Application Support/
 
 The redaction covers only the keys Plyfold itself manages. Secrets the agent reads from your files or your environment, or that you type into a prompt, are stored as they appear in the ACP traffic. A key managed by Plyfold that is stored unmasked is in scope; secrets from other sources are not.
 
+### Plyfold Remote
+
+Remote is off by default. When it is on, a server on `127.0.0.1` lets paired and approved devices read sessions and, if allowed, operate them. See [docs/remote.md](docs/remote.md).
+
+In scope:
+
+- Reading or operating sessions without being paired and approved, or operating with a device that may only view
+- Another website calling the server through your browser
+- A device reaching what Remote does not offer, such as files outside a session, keys or settings
+
+A device you allowed to operate can have an agent run commands. That is by design.
+
 ### Agents and worktrees
 
 Agents run as you, with your user account's permissions. Each session runs in its own git worktree, but that is a way to keep changes apart, not a sandbox: an agent can read and write anything your account can, and run commands. Plyfold forwards the agent's permission requests to you, but what an agent does without asking is up to the agent CLI and its settings.

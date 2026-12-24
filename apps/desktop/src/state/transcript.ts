@@ -1165,7 +1165,7 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
   const kind = update.sessionUpdate;
   switch (kind) {
     case "plyfold_mailbox_turn":
-      return typeof update.text === "string" ? beginTurn(t, update.text, [], now) : t;
+      return typeof update.text === "string" ? beginTurn(t, update.text, Array.isArray(update.prompt) ? previewsOfPrompt(update.prompt) : [], now) : t;
     case "plyfold_prompt_injected":
       return addPromptBlocks(t, update.prompt, now, replay);
     case "plyfold_turn_changes": {

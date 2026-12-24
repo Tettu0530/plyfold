@@ -23,6 +23,7 @@ import { store } from "./store";
 import { shell } from "./shell";
 import { side } from "./side";
 import { subagent } from "./subagent";
+import { remote } from "./remote";
 
 export const en = {
   common,
@@ -49,4 +50,5 @@ export const en = {
   shell,
   side,
   subagent,
+  remote,
 };

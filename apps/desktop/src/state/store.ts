@@ -1695,6 +1695,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       default_mode: "",
       panel_mode: "hybrid",
       markdown_mode: "preview",
+      remote: false,
     },
     ready: false,
 

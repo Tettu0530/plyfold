@@ -1,0 +1,2041 @@
+//! Plyfold Remote: a small web server on this computer that lets paired phones follow and steer the sessions.
+//!
+//! It is off until turned on in Settings, listens on 127.0.0.1 only (Tailscale Serve, or another proxy the person sets
+//! up, brings it to their own devices), and is a list of what may be done: reading sessions and their changes, and for a
+//! device allowed to operate, starting a session, sending a prompt, switching the mode or model, stopping a turn,
+//! answering a permission or a question, and starting, answering or stopping a workflow. Writing files, settings, keys,
+//! plugins, terminals and merging have no route here. A phone pairs with a code shown on this computer, is let in by
+//! someone at it, and keeps a token in a cookie; only its hash is stored.
+//!
+//! The conversation is sent as the session's log, by event id: a phone that comes back asks for what follows the last
+//! id it has, so nothing is lost or shown twice.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::convert::Infallible;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Query, Request, State as Shared};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use base64::Engine as _;
+use plyfold_core::{Attachment, Category, ConfigOption, CoreError, Engine, EngineEvent, FormAnswer, SessionInfo, StartSession, Waiting};
+use plyfold_store::{EventKind, EventRecord, SessionStatus, WorkflowRecord, WorkflowStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Manager, State};
+use tokio::sync::{OnceCell, broadcast, mpsc, watch};
+
+use crate::remote_push::{self, Sender, Subscription};
+use crate::{AppState, CmdResult, err, platform};
+
+/// Fixed, because `tailscale serve` is pointed at it once. A development build runs beside the installed app
+const PORT: u16 = if cfg!(debug_assertions) { 47821 } else { 47820 };
+const COOKIE: &str = "plyfold_remote";
+const CODE_LIFE: Duration = Duration::from_secs(10 * 60);
+const CODE_TRIES: u8 = 5;
+const MAX_DEVICES: usize = 16;
+/// How much of a conversation a phone gets at first
+const LOG_BUDGET: usize = 600 * 1024;
+/// Longer texts inside tool calls (file contents, output) are cut for the phone
+const MAX_TEXT: usize = 3000;
+const MAX_PROMPT: usize = 20_000;
+/// The longest prompt a phone may send, and the largest request that carries one
+const MAX_SENT_PROMPT: usize = 100_000;
+const MAX_BODY: usize = 512 * 1024;
+/// Photos the phone has already made smaller
+const MAX_IMAGES: usize = 4;
+/// The changes of one file, and of all files, that are sent whole
+const MAX_PATCH: usize = 200 * 1024;
+const MAX_PATCHES: usize = 1024 * 1024;
+const MAX_COMMANDS: usize = 200;
+const MAX_FILES: usize = 20;
+/// The workflows of the open session a phone gets
+const MAX_WORKFLOWS: usize = 10;
+const MAX_IMAGE: usize = 3 * 1024 * 1024;
+const MAX_MESSAGE: usize = MAX_BODY + MAX_IMAGES * (MAX_IMAGE / 3 * 4 + 1024);
+const MAX_SENT: usize = 64;
+/// What a permission is for must be seen whole to be allowed. Longer than this, it can only be refused from a phone
+const MAX_DETAIL: usize = 60_000;
+/// Someone who used this computer this recently is still at it, and sees its own notifications
+const AT_COMPUTER: Duration = Duration::from_secs(60);
+/// A phone says it is on screen every 10 seconds
+const ON_SCREEN: Duration = Duration::from_secs(15);
+/// News that asks for nothing is dropped if the person stays at the computer or on the page this long
+const NEWS_LIFE: Duration = Duration::from_secs(120);
+const NOTIFY_CHECK: Duration = Duration::from_secs(5);
+/// Changes are gathered this long before they are sent
+const GATHER: Duration = Duration::from_millis(200);
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Device {
+    id: String,
+    name: String,
+    token_hash: String,
+    created_at: i64,
+    last_seen: i64,
+    /// Someone at this computer let it in. Until then the code it entered opens nothing
+    #[serde(default)]
+    approved: bool,
+    #[serde(default)]
+    access: Access,
+    /// Where its notifications go, if it wants them
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push: Option<Subscription>,
+}
+
+/// What a device may do. Operating is as good as running commands here: the agent does what it is told
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Access {
+    #[default]
+    View,
+    Operate,
+}
+
+struct Pairing {
+    code: String,
+    until: Instant,
+    tries: u8,
+}
+
+pub(crate) struct Remote {
+    engine: Engine,
+    app: AppHandle,
+    path: PathBuf,
+    devices: Mutex<Vec<Device>>,
+    pairing: Mutex<Option<Pairing>>,
+    /// Names this computer may be reached by besides localhost (its tailnet name)
+    hosts: RwLock<HashSet<String>>,
+    wanted: watch::Sender<bool>,
+    /// Changes when a device is removed or the server stops, so open connections check themselves
+    epoch: watch::Sender<u64>,
+    listening: Mutex<Result<bool, String>>,
+    sent: Mutex<Sent>,
+    /// When each device last said its page is on screen
+    on_screen: Mutex<HashMap<String, Instant>>,
+    push_key: Mutex<Option<Arc<Sender>>>,
+}
+
+/// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once.
+/// Each keeps what was answered: nothing for a message, the session for a new one
+#[derive(Default)]
+struct Sent(VecDeque<(String, Arc<OnceCell<String>>)>);
+
+impl Sent {
+    fn cell(&mut self, key: String) -> Arc<OnceCell<String>> {
+        if let Some((_, cell)) = self.0.iter().find(|(k, _)| *k == key) {
+            return cell.clone();
+        }
+        if self.0.len() >= MAX_SENT {
+            self.0.pop_front();
+        }
+        let cell = Arc::new(OnceCell::new());
+        self.0.push_back((key, cell.clone()));
+        cell
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+fn random_hex(bytes: usize) -> Result<String, getrandom::Error> {
+    let mut buf = vec![0; bytes];
+    getrandom::fill(&mut buf)?;
+    Ok(hex(&buf))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hash(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes()))
+}
+
+impl Remote {
+    pub(crate) fn new(engine: Engine, app: AppHandle, data_dir: &Path) -> Arc<Self> {
+        let path = data_dir.join("remote.json");
+        let devices = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let remote = Arc::new(Self {
+            engine,
+            app,
+            path,
+            devices: Mutex::new(devices),
+            pairing: Mutex::new(None),
+            hosts: RwLock::default(),
+            wanted: watch::Sender::new(false),
+            epoch: watch::Sender::new(0),
+            listening: Mutex::new(Ok(false)),
+            sent: Mutex::default(),
+            on_screen: Mutex::default(),
+            push_key: Mutex::default(),
+        });
+        tauri::async_runtime::spawn(remote.clone().run());
+        tauri::async_runtime::spawn(remote.clone().announce());
+        remote
+    }
+
+    pub(crate) fn set_enabled(&self, on: bool) {
+        self.wanted.send_if_modified(|v| std::mem::replace(v, on) != on);
+        if !on {
+            *self.pairing.lock().unwrap() = None;
+        }
+    }
+
+    /// Serve while turned on, for as long as the app runs
+    async fn run(self: Arc<Self>) {
+        let mut wanted = self.wanted.subscribe();
+        loop {
+            if wanted.wait_for(|on| *on).await.is_err() {
+                return;
+            }
+            let address = SocketAddr::from((Ipv4Addr::LOCALHOST, PORT));
+            match tokio::net::TcpListener::bind(address).await {
+                Ok(listener) => {
+                    *self.listening.lock().unwrap() = Ok(true);
+                    tauri::async_runtime::spawn(self.clone().learn_host());
+                    let mut stop = self.wanted.subscribe();
+                    let stopped = async move {
+                        let _ = stop.wait_for(|on| !*on).await;
+                    };
+                    let served = async { axum::serve(listener, router(self.clone())).await };
+                    // Dropping the server closes the listener; open connections end when the epoch changes
+                    tokio::select! { _ = served => {}, () = stopped => {} }
+                    *self.listening.lock().unwrap() = Ok(false);
+                    self.epoch.send_modify(|e| *e += 1);
+                }
+                Err(error) => {
+                    *self.listening.lock().unwrap() = Err(error.to_string());
+                    // Try again: the port may be held by an instance that is quitting
+                    let _ = tokio::time::timeout(Duration::from_secs(5), wanted.wait_for(|on| !*on)).await;
+                }
+            }
+        }
+    }
+
+    async fn learn_host(self: Arc<Self>) {
+        let network = tailscale().await;
+        self.know(&network);
+    }
+
+    fn know(&self, network: &Network) {
+        if let Network::Ready { name, .. } = network {
+            *self.hosts.write().unwrap() = HashSet::from([name.clone()]);
+        }
+    }
+
+    fn save(&self, devices: &[Device]) -> std::io::Result<()> {
+        write_private(&self.path, &serde_json::to_vec_pretty(devices)?)
+    }
+
+    /// The device a request comes from, by the token in its cookie
+    fn device(&self, headers: &HeaderMap) -> Option<Device> {
+        let wanted = hash(cookie(headers)?);
+        self.devices.lock().unwrap().iter().find(|d| d.token_hash == wanted).cloned()
+    }
+
+    /// What a device may do now. None: it was removed, or nobody has let it in
+    fn access(&self, id: &str) -> Option<Access> {
+        self.devices.lock().unwrap().iter().find(|d| d.id == id && d.approved).map(|d| d.access)
+    }
+
+    /// The device behind a request that changes something, if it may do so at all
+    fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+        let device = self.device(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        if !device.approved || device.access != Access::Operate {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(device.id)
+    }
+
+    /// Whether the device behind a request may read this session
+    fn reads(&self, headers: &HeaderMap, session: &str) -> Result<(), StatusCode> {
+        let device = self.device(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        if !device.approved {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if !self.engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        Ok(())
+    }
+
+    /// The same, for something done in this session
+    fn operator(&self, headers: &HeaderMap, session: &str) -> Result<String, StatusCode> {
+        let device = self.operates(headers)?;
+        if !self.engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        Ok(device)
+    }
+
+    fn seen(&self, id: &str) {
+        let mut devices = self.devices.lock().unwrap();
+        if let Some(d) = devices.iter_mut().find(|d| d.id == id) {
+            d.last_seen = now_ms();
+            let _ = self.save(&devices);
+        }
+    }
+
+    fn take_code(&self, code: &str) -> bool {
+        take_code(&mut self.pairing.lock().unwrap(), code, Instant::now())
+    }
+
+    fn add_device(&self, name: String) -> Result<String, String> {
+        let token = random_hex(32).map_err(err)?;
+        let at = now_ms();
+        let device = Device {
+            id: random_hex(8).map_err(err)?,
+            name,
+            token_hash: hash(&token),
+            created_at: at,
+            last_seen: at,
+            approved: false,
+            access: Access::View,
+            push: None,
+        };
+        let mut devices = self.devices.lock().unwrap();
+        if devices.len() >= MAX_DEVICES {
+            return Err("Too many devices".into());
+        }
+        let mut next = devices.clone();
+        next.push(device);
+        self.save(&next).map_err(err)?;
+        *devices = next;
+        Ok(token)
+    }
+
+    fn allowed_host(&self, host: &str) -> bool {
+        host == format!("127.0.0.1:{PORT}") || host == format!("localhost:{PORT}") || self.hosts.read().unwrap().contains(host)
+    }
+}
+
+/// Write a file only this person can read, whole or not at all
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&tmp)?.write_all(bytes)?;
+    std::fs::rename(tmp, path)
+}
+
+/// Check a code. It works once, and a few wrong ones end it
+fn take_code(pairing: &mut Option<Pairing>, code: &str, now: Instant) -> bool {
+    let Some(p) = pairing.as_mut() else { return false };
+    let right = p.until > now && p.code == code;
+    p.tries += 1;
+    if right || p.until <= now || p.tries >= CODE_TRIES {
+        *pairing = None;
+    }
+    right
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+}
+
+fn router(remote: Arc<Remote>) -> axum::Router {
+    axum::Router::new()
+        .route("/api/me", get(me))
+        .route("/api/pair", post(pair))
+        .route("/api/events", get(events))
+        .route("/api/prompt", post(prompt).layer(DefaultBodyLimit::max(MAX_MESSAGE)))
+        .route("/api/new", get(choices))
+        .route("/api/option", post(option))
+        .route("/api/changes", get(changes))
+        .route("/api/image", get(image))
+        .route("/api/start", post(start).layer(DefaultBodyLimit::max(MAX_MESSAGE)))
+        .route("/api/stop", post(stop))
+        .route("/api/push", get(push_state).post(set_push).layer(DefaultBodyLimit::max(8 * 1024)))
+        .route("/api/screen", post(screen))
+        .route("/api/permission", post(permission))
+        .route("/api/workflow", post(workflow).layer(DefaultBodyLimit::max(MAX_BODY)))
+        .route("/api/files", get(files))
+        .route("/api/form", post(form).layer(DefaultBodyLimit::max(MAX_BODY)))
+        .fallback(page)
+        .layer(DefaultBodyLimit::max(1024))
+        .layer(middleware::from_fn_with_state(remote.clone(), guard))
+        .with_state(remote)
+}
+
+/// Only this page, on a name this computer is known by, may call the server
+fn same_site(headers: &HeaderMap, method: &Method, allowed: impl Fn(&str) -> bool) -> bool {
+    let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
+    let Some(host) = text(header::HOST).filter(|h| allowed(h)) else { return false };
+    let scheme = if host.starts_with("127.0.0.1:") || host.starts_with("localhost:") { "http" } else { "https" };
+    match text(header::ORIGIN) {
+        Some(origin) => origin == format!("{scheme}://{host}"),
+        None => *method == Method::GET,
+    }
+}
+
+async fn guard(Shared(remote): Shared<Arc<Remote>>, request: Request, next: Next) -> Response {
+    let ok = same_site(request.headers(), request.method(), |h| remote.allowed_host(h));
+    // A message with photos is large: it is read only from a device that may send one
+    let large = matches!(request.uri().path(), "/api/prompt" | "/api/start");
+    let mut response = match remote.operates(request.headers()) {
+        _ if !ok => StatusCode::FORBIDDEN.into_response(),
+        Err(status) if large => status.into_response(),
+        _ => next.run(request).await,
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
+    response
+}
+
+/// The phone's page and its files, and nothing else of the app
+fn page_file(path: &str) -> Option<&str> {
+    if path == "/" {
+        return Some("remote.html");
+    }
+    // At the top, because a service worker only looks after pages below its own address
+    if path == "/sw.js" {
+        return Some("remote/sw.js");
+    }
+    let file = path.strip_prefix('/')?;
+    let plain = file.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/')) && !file.contains("..");
+    (plain && (file.starts_with("assets/") || file.starts_with("remote/"))).then_some(file)
+}
+
+async fn page(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Response {
+    let Some(file) = (*request.method() == Method::GET).then(|| page_file(request.uri().path())).flatten() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // A development build has no bundled page: serve the last `npm run build`
+    let bytes = if cfg!(debug_assertions) {
+        tokio::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist").join(file)).await.ok()
+    } else {
+        remote.app.asset_resolver().get(file.to_string()).map(|a| a.bytes)
+    };
+    let Some(bytes) = bytes else { return StatusCode::NOT_FOUND.into_response() };
+    let kind = match file.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("png") => "image/png",
+        Some("svg") => "image/svg+xml",
+        Some("webmanifest") => "application/manifest+json",
+        _ => "application/octet-stream",
+    };
+    // Built files carry a hash in their names
+    let cache = if file.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, cache)], Body::from(bytes)).into_response()
+}
+
+async fn me(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Response {
+    match remote.device(&headers) {
+        Some(device) => Json(json!({ "approved": device.approved })).into_response(),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PairBody {
+    code: String,
+}
+
+/// What to call a phone in the list of devices
+fn device_name(headers: &HeaderMap) -> &'static str {
+    let agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    ["iPhone", "iPad", "Android", "Macintosh", "Windows", "Linux"].into_iter().find(|n| agent.contains(n)).map_or("Browser", |n| match n {
+        "Macintosh" => "Mac",
+        n => n,
+    })
+}
+
+async fn pair(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<PairBody>) -> Response {
+    if !remote.take_code(body.code.trim()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match remote.add_device(device_name(&headers).into()) {
+        Ok(token) => {
+            let cookie = format!("{COOKIE}={token}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict");
+            ([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PromptBody {
+    session: String,
+    /// The phone's own id for this message
+    id: String,
+    text: String,
+    #[serde(default)]
+    images: Vec<String>,
+    /// Files named with @, by their path in the session's folder
+    #[serde(default)]
+    files: Vec<String>,
+    /// Another session, or profiles, the message is for
+    #[serde(default)]
+    to: Option<Recipients>,
+}
+
+#[derive(Deserialize)]
+struct StartBody {
+    /// The phone's own id for this session
+    id: String,
+    /// One of the folders and profiles `choices` gave
+    folder: String,
+    profile: String,
+    worktree: bool,
+    text: String,
+    #[serde(default)]
+    images: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct StopBody {
+    session: String,
+}
+
+#[derive(Deserialize)]
+struct PermissionBody {
+    session: String,
+    id: String,
+    option: String,
+}
+
+#[derive(Deserialize)]
+struct FormBody {
+    session: String,
+    id: String,
+    answer: FormAnswer,
+}
+
+/// Why something was not done, for the phone to say
+fn refusal(error: &CoreError) -> (StatusCode, &'static str) {
+    match error {
+        CoreError::UnknownPermission(_) | CoreError::FormClosed => (StatusCode::CONFLICT, "answered"),
+        CoreError::Busy(_) => (StatusCode::CONFLICT, "busy"),
+        CoreError::NotRunning(_) => (StatusCode::CONFLICT, "stopped"),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+    }
+}
+
+/// Do something in the engine to its end, even if the phone goes away meanwhile, and answer with how it went
+async fn act(work: impl Future<Output = Result<(), CoreError>> + Send + 'static) -> Response {
+    match tauri::async_runtime::spawn(work).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(error)) => {
+            let (status, reason) = refusal(&error);
+            (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn prompt(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<PromptBody>) -> Response {
+    let device = match remote.operator(&headers, &body.session) {
+        Ok(device) => device,
+        Err(status) => return status.into_response(),
+    };
+    let Some(mut attached) = message(&body.id, &body.text, &body.images) else { return StatusCode::BAD_REQUEST.into_response() };
+    if body.files.len() > MAX_FILES {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let cell = remote.sent.lock().unwrap().cell(format!("{device} {}", body.id));
+    let engine = remote.engine.clone();
+    act(async move {
+        if !body.files.is_empty() {
+            let root = root_of(&engine, &body.session);
+            // One that is gone since it was picked stays in the text only
+            attached.extend(body.files.iter().filter_map(|f| inside(root.as_deref()?, f)).map(|path| Attachment::File { path }));
+        }
+        let text = match &body.to {
+            None => body.text.clone(),
+            Some(Recipients::Session { session }) => engine.prepare_session_message(&body.session, session, &body.text)?,
+            Some(Recipients::Profiles { profiles }) => engine.prepare_profile_task(&body.session, profiles, &body.text)?,
+        };
+        let run = async || engine.prompt_from_outside(&body.session, &text, &attached).await.map(|()| String::new());
+        cell.get_or_try_init(run).await.map(|_| ())
+    })
+    .await
+}
+
+/// The photos of a message that can be sent: it says or shows something, and all of it is within the limits
+fn message(id: &str, text: &str, images: &[String]) -> Option<Vec<Attachment>> {
+    let fits = !id.is_empty() && id.len() <= 64 && text.chars().count() <= MAX_SENT_PROMPT && images.len() <= MAX_IMAGES;
+    if !fits || (text.trim().is_empty() && images.is_empty()) {
+        return None;
+    }
+    let image = |data: &String| {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok().filter(|b| b.len() <= MAX_IMAGE)?;
+        let mime = plyfold_core::attach::sniff_image(&bytes)?.to_string();
+        Some(Attachment::Image { data: data.clone(), mime, name: None })
+    };
+    images.iter().map(image).collect()
+}
+
+/// Who a message is for, when not the session's own agent
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Recipients {
+    Session { session: String },
+    Profiles { profiles: Vec<plyfold_core::mailbox::MentionedProfile> },
+}
+
+/// Where a session works
+fn root_of(engine: &Engine, session: &str) -> Option<PathBuf> {
+    let s = engine.store().get_session(session).ok()?;
+    s.worktree_path.or(s.repo_path).map(PathBuf::from)
+}
+
+/// The full path of a file the phone named, if it is one in `root`
+fn inside(root: &Path, file: &str) -> Option<String> {
+    let path = root.join(file).canonicalize().ok()?;
+    (path.is_file() && path.starts_with(root.canonicalize().ok()?)).then(|| root.join(file).to_string_lossy().into_owned())
+}
+
+#[derive(Deserialize)]
+struct FilesQuery {
+    session: String,
+    #[serde(default)]
+    q: String,
+}
+
+/// Files to name with @, by their path in the session's folder
+async fn files(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(query): Query<FilesQuery>) -> Response {
+    if let Err(status) = remote.operator(&headers, &query.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    let found = tauri::async_runtime::spawn_blocking(move || match root_of(&engine, &query.session) {
+        Some(root) if root.is_dir() => crate::files::INDEX.search(&root, &query.q, 30).into_iter().filter(|h| !h.directory).map(|h| h.path).collect(),
+        _ => Vec::new(),
+    });
+    Json(found.await.unwrap_or_default()).into_response()
+}
+
+#[derive(Deserialize)]
+struct WorkflowBody {
+    id: String,
+    #[serde(flatten)]
+    act: WorkflowAct,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case")]
+enum WorkflowAct {
+    Allow { access: Option<plyfold_store::Access> },
+    Deny,
+    Stop,
+    Answer { answer: Value },
+}
+
+async fn workflow(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<WorkflowBody>) -> Response {
+    let known = remote.engine.workflow(&body.id).ok();
+    if let Err(status) = remote.operator(&headers, known.as_ref().map_or("", |w| &w.session_id)) {
+        return status.into_response();
+    }
+    // What was not shown whole is allowed on the computer
+    if matches!(body.act, WorkflowAct::Allow { .. }) && known.is_none_or(|w| too_long(&w)) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let engine = remote.engine.clone();
+    act(async move {
+        match body.act {
+            WorkflowAct::Allow { access } => engine.approve_workflow(&body.id, access),
+            WorkflowAct::Deny => engine.deny_workflow(&body.id).await,
+            WorkflowAct::Stop => engine.stop_workflow(&body.id).await,
+            WorkflowAct::Answer { answer } => engine.answer_workflow(&body.id, answer),
+        }
+    })
+    .await
+}
+
+/// Whether a phone gets only a part of what the person is asked to allow
+fn too_long(w: &WorkflowRecord) -> bool {
+    let long = |t: &str| t.chars().count() > MAX_DETAIL;
+    long(&w.script) || long(&w.inputs.to_string()) || w.ultra.as_ref().is_some_and(|u| long(&u.goal)) || long(&w.governance.commands.join("\n"))
+}
+
+/// A workflow as a phone shows it: what is asked in full, and of the rest what fits on its screen
+fn workflow_view(w: &WorkflowRecord) -> Value {
+    let mut v = serde_json::to_value(w).unwrap_or_default();
+    v["cut"] = json!(too_long(w));
+    v["audit"] = json!([]);
+    v["state"] = json!({});
+    v["log"] = json!(w.log[w.log.len().saturating_sub(40)..]);
+    if w.status != WorkflowStatus::Pending {
+        v["script"] = json!("");
+        v["inputs"] = Value::Null;
+    }
+    v["result"] = w.result.as_ref().map_or(Value::Null, |r| json!(cut(&serde_json::to_string_pretty(r).unwrap_or_default(), MAX_DETAIL)));
+    trim(&mut v, MAX_DETAIL);
+    if let Some(agents) = v["agents"].as_array_mut() {
+        agents.iter_mut().for_each(|a| trim(a, 600));
+    }
+    v
+}
+
+/// A folder's id for the phone, which is not told its path
+fn folder_id(path: &str) -> String {
+    hash(path)[..16].to_string()
+}
+
+/// Folders sessions have worked in that are still there, the latest first
+fn folders(engine: &Engine) -> Vec<String> {
+    let mut sessions: Vec<_> = engine.store().list_sessions().unwrap_or_default().into_iter().filter(|s| !s.chat && s.side_of.is_none()).collect();
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
+    let mut seen = HashSet::new();
+    let known = engine.known_repos().unwrap_or_default();
+    sessions.into_iter().filter_map(|s| s.repo_path).chain(known).filter(|p| seen.insert(p.clone()) && Path::new(p).is_dir()).collect()
+}
+
+/// The last part of a path, with the one before it when another folder has the same name
+fn folder_names(paths: &[String]) -> Vec<String> {
+    let parts = |path: &str| path.rsplit(['/', '\\']).filter(|p| !p.is_empty()).take(2).map(str::to_string).collect::<Vec<_>>();
+    let all: Vec<_> = paths.iter().map(|p| parts(p)).collect();
+    all.iter()
+        .map(|p| {
+            let same = all.iter().filter(|q| q.first() == p.first()).count() > 1;
+            p.iter().take(if same { 2 } else { 1 }).rev().cloned().collect::<Vec<_>>().join("/")
+        })
+        .collect()
+}
+
+/// What a new session can be started with
+async fn choices(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Response {
+    if let Err(status) = remote.operates(&headers) {
+        return status.into_response();
+    }
+    let Some(state) = remote.app.try_state::<AppState>() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let engine = remote.engine.clone();
+    let Ok(paths) = tauri::async_runtime::spawn_blocking(move || folders(&engine)).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let names = folder_names(&paths);
+    let folders: Vec<_> =
+        paths.iter().zip(names).map(|(path, name)| json!({ "id": folder_id(path), "name": name, "git": crate::dirs::is_git(Path::new(path)) })).collect();
+    let profiles: Vec<_> = state
+        .config
+        .read()
+        .unwrap()
+        .profiles
+        .iter()
+        .map(|(name, p)| json!({ "name": name, "label": p.label.as_deref().unwrap_or(name), "agent": p.agent }))
+        .collect();
+    let profile = state.settings.read().unwrap().default_profile.clone();
+    Json(json!({ "folders": folders, "profiles": profiles, "profile": profile })).into_response()
+}
+
+/// Start a session and send its first message. Answers with the session; `unsent` says why the message did not go
+async fn start(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<StartBody>) -> Response {
+    let device = match remote.operates(&headers) {
+        Ok(device) => device,
+        Err(status) => return status.into_response(),
+    };
+    let Some(images) = message(&body.id, &body.text, &body.images) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some(state) = remote.app.try_state::<AppState>() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    if !state.config.read().unwrap().profiles.contains_key(&body.profile) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let mode = state.settings.read().unwrap().default_mode.clone();
+    let cell = remote.sent.lock().unwrap().cell(format!("{device} {}", body.id));
+    let engine = remote.engine.clone();
+    // To its end, even if the phone goes away meanwhile. Asked again, it gives the session it made
+    let done = tauri::async_runtime::spawn(async move {
+        cell.get_or_try_init(async || {
+            let from = engine.clone();
+            let folder = tauri::async_runtime::spawn_blocking(move || folders(&from).into_iter().find(|p| folder_id(p) == body.folder));
+            let repo = folder.await.ok().flatten().ok_or_else(|| CoreError::Io(std::io::ErrorKind::NotFound.into()))?;
+            let worktree = body.worktree && crate::dirs::is_git(Path::new(&repo));
+            let request = StartSession {
+                title: title_of(&body.text),
+                branch_hint: Some(body.text.clone()).filter(|t| worktree && !t.trim().is_empty()),
+                profile: body.profile.clone(),
+                repo: repo.into(),
+                worktree,
+                base: None,
+            };
+            let id = engine.start_session(request).await?.id;
+            let first = async {
+                use_mode(&engine, &id, &mode).await?;
+                engine.prompt_from_outside(&id, &body.text, &images).await
+            };
+            let unsent = first.await.err().map(|e| e.to_string());
+            Ok::<_, CoreError>(json!({ "session": id, "unsent": unsent }).to_string())
+        })
+        .await
+        .cloned()
+    });
+    match done.await {
+        Ok(Ok(made)) => ([(header::CONTENT_TYPE, "application/json")], made).into_response(),
+        Ok(Err(error)) => {
+            let (status, reason) = refusal(&error);
+            (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// A session is called by the first line of its first message, as in the window
+fn title_of(text: &str) -> String {
+    let line: String = text.trim().lines().next().unwrap_or_default().chars().take(40).collect();
+    if line.is_empty() {
+        return plyfold_i18n::tr!("新しいセッション", "New session", "新会话", "Nueva sesión", "Nova sessão", "Nouvelle session", "새 세션", "Новая сессия");
+    }
+    line
+}
+
+/// The mode Settings gives new sessions, for an agent that has it
+async fn use_mode(engine: &Engine, id: &str, mode: &str) -> Result<(), CoreError> {
+    let Some(info) = engine.session_info(id).filter(|_| !mode.is_empty()) else { return Ok(()) };
+    if let Some(option) = info.option(Category::Mode) {
+        if option.current.as_deref() != Some(mode) && option.choices.iter().any(|c| c.value == mode) {
+            return engine.set_config_option(id, &option.id, mode).await;
+        }
+    } else if info.current_mode.as_deref() != Some(mode) && info.modes.iter().any(|m| m.value == mode) {
+        return engine.set_mode(id, mode).await;
+    }
+    Ok(())
+}
+
+async fn stop(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<StopBody>) -> Response {
+    if let Err(status) = remote.operator(&headers, &body.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    act(async move { engine.cancel(&body.session).await }).await
+}
+
+async fn permission(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<PermissionBody>) -> Response {
+    if let Err(status) = remote.operator(&headers, &body.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    // Only the answers this phone was shown. One that is gone is reported by the engine as answered
+    let asked = engine.waiting().into_iter().find(|w| w.session_id == body.session && w.id == body.id);
+    if asked.is_some_and(|w| !Asked::new(&w).answers.iter().any(|a| a.id == body.option)) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    act(async move { engine.respond_permission(&body.session, &body.id, Some(&body.option)).await }).await
+}
+
+async fn form(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<FormBody>) -> Response {
+    if let Err(status) = remote.operator(&headers, &body.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    act(async move { engine.answer_form(&body.session, &body.id, body.answer).await }).await
+}
+
+/// Something that waits for an answer, as a phone shows it
+#[derive(Serialize)]
+struct Asked {
+    session_id: String,
+    id: String,
+    kind: &'static str,
+    title: String,
+    /// The whole command that would run
+    command: Option<String>,
+    /// For anything but a command: everything the agent said it would do
+    detail: Option<String>,
+    /// Too long to show whole, so it can only be refused
+    cut: bool,
+    answers: Vec<Answer>,
+    schema: Option<Value>,
+}
+
+#[derive(Serialize)]
+struct Answer {
+    id: String,
+    name: String,
+    kind: String,
+}
+
+impl Asked {
+    fn new(w: &Waiting) -> Self {
+        let call = w.tool_call.as_ref();
+        let input = call.map(|c| &c["rawInput"]);
+        let command = input.and_then(|i| ["command", "cmd", "CommandLine"].iter().find_map(|k| i.get(k))).and_then(|c| match c {
+            Value::String(s) => Some(s.clone()),
+            Value::Array(_) => Some(c.to_string()),
+            _ => None,
+        });
+        let full = |v: &Value| v.as_object().is_some_and(|o| !o.is_empty()) || v.as_array().is_some_and(|a| !a.is_empty());
+        let detail = call
+            .filter(|_| command.is_none())
+            .and_then(|c| [&c["rawInput"], &c["content"], &c["locations"]].into_iter().find(|v| full(v)))
+            .and_then(|v| serde_json::to_string_pretty(v).ok());
+        let cut = [&command, &detail].into_iter().flatten().any(|t| t.chars().count() > MAX_DETAIL);
+        // Allowing for good is left to the computer
+        let allow = w.options.iter().find(|o| o.kind == "allow_once").filter(|_| !cut);
+        let reject = w.options.iter().find(|o| o.kind.starts_with("reject"));
+        let answers = allow.into_iter().chain(reject).map(|o| Answer { id: o.option_id.clone(), name: o.name.clone(), kind: o.kind.clone() }).collect();
+        let shorten = |t: Option<String>| t.map(|t| self::cut(&t, MAX_DETAIL));
+        Self {
+            session_id: w.session_id.clone(),
+            id: w.id.clone(),
+            kind: w.kind,
+            title: w.title.clone(),
+            command: shorten(command),
+            detail: shorten(detail),
+            cut,
+            answers,
+            schema: w.schema.clone(),
+        }
+    }
+}
+
+/// Something worth telling a phone about
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct News {
+    session: String,
+    body: String,
+    /// The permission or question it is about: told only while that waits
+    ask: Option<String>,
+    /// A workflow or session waits for the person
+    urgent: bool,
+}
+
+/// What the watcher remembers, to tell a change from a repeat
+#[derive(Default)]
+struct Known {
+    stalled: HashSet<String>,
+    /// A workflow's status, and whether it had asked something
+    workflows: HashMap<String, (WorkflowStatus, bool)>,
+}
+
+/// The kinds of notifications turned on in Settings, shared with this computer's own
+struct Kinds {
+    permission: bool,
+    turn_end: bool,
+    delegate: bool,
+    limit: bool,
+    stalled: bool,
+    workflow: bool,
+}
+
+/// What an event is worth telling. Never what was said or would be run: a notification shows on a locked screen
+fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn(&str) -> bool, in_workflow: impl Fn(&str) -> bool) -> Option<News> {
+    use EngineEvent as E;
+    let tell = |session: &String, body: String, ask: Option<&String>, urgent: bool| Some(News { session: session.clone(), body, ask: ask.cloned(), urgent });
+    match event {
+        E::PermissionRequested { session_id, permission_id, .. } if on.permission => tell(
+            session_id,
+            plyfold_i18n::tr!(
+                "権限の確認待ちです",
+                "Waiting for permission",
+                "等待授权",
+                "Esperando permiso",
+                "Aguardando permissão",
+                "En attente d'autorisation",
+                "권한 확인 대기 중",
+                "Ожидает разрешения"
+            ),
+            Some(permission_id),
+            true,
+        ),
+        E::FormRequested { session_id, form_id, .. } if on.permission => tell(
+            session_id,
+            plyfold_i18n::tr!(
+                "エージェントからの質問",
+                "Question from the agent",
+                "代理发来的问题",
+                "Pregunta del agente",
+                "Pergunta do agente",
+                "Question de l'agent",
+                "에이전트의 질문",
+                "Вопрос агента"
+            ),
+            Some(form_id),
+            true,
+        ),
+        E::Status { session_id, status } => {
+            if *status != SessionStatus::Stalled {
+                known.stalled.remove(session_id);
+                return None;
+            }
+            let new = known.stalled.insert(session_id.clone());
+            if new && on.stalled {
+                tell(session_id, plyfold_i18n::tr!("停滞しています", "Stalled", "已停滞", "Estancada", "Parada", "Bloquée", "정체됨", "Зависла"), None, true)
+            } else {
+                None
+            }
+        }
+        E::TurnEnded { session_id, error, limited, .. } => {
+            if *limited {
+                return if on.limit {
+                    tell(
+                        session_id,
+                        plyfold_i18n::tr!(
+                            "使用量の上限で止まりました",
+                            "Stopped at a usage limit",
+                            "因用量上限停止",
+                            "Detenida por un límite de uso",
+                            "Parou num limite de uso",
+                            "Arrêtée à une limite d’utilisation",
+                            "사용량 한도로 멈췄습니다",
+                            "Остановлено на лимите использования"
+                        ),
+                        None,
+                        true,
+                    )
+                } else {
+                    None
+                };
+            }
+            if in_workflow(session_id) || !(if is_delegate(session_id) { on.delegate } else { on.turn_end }) {
+                return None;
+            }
+            if error.is_some() {
+                tell(
+                    session_id,
+                    plyfold_i18n::tr!(
+                        "エラーで停止しました",
+                        "Stopped with an error",
+                        "因错误停止",
+                        "Detenida por un error",
+                        "Parou com um erro",
+                        "Arrêtée par une erreur",
+                        "오류로 중지되었습니다",
+                        "Остановлено из-за ошибки"
+                    ),
+                    None,
+                    true,
+                )
+            } else {
+                tell(
+                    session_id,
+                    plyfold_i18n::tr!(
+                        "ターンが完了しました",
+                        "Turn ended",
+                        "轮次已结束",
+                        "Turno finalizado",
+                        "Turno encerrado",
+                        "Tour terminé",
+                        "턴 종료",
+                        "Ход завершён"
+                    ),
+                    None,
+                    false,
+                )
+            }
+        }
+        E::Workflow { workflow: w } => {
+            let (before, asked) = known.workflows.insert(w.id.clone(), (w.status, w.question.is_some())).map_or((None, false), |(s, q)| (Some(s), q));
+            let was_running = before == Some(WorkflowStatus::Running);
+            match w.status {
+                WorkflowStatus::Pending if before != Some(WorkflowStatus::Pending) && on.permission => tell(
+                    &w.session_id,
+                    plyfold_i18n::tr!(
+                        "ワークフローの実行許可",
+                        "A workflow wants to run",
+                        "工作流请求运行",
+                        "Un flujo de trabajo quiere ejecutarse",
+                        "Um fluxo de trabalho quer ser executado",
+                        "Un workflow demande à s'exécuter",
+                        "워크플로 실행 요청",
+                        "Рабочий процесс просит запуска"
+                    ),
+                    None,
+                    true,
+                ),
+                _ if w.question.is_some() && !asked && on.permission => tell(
+                    &w.session_id,
+                    plyfold_i18n::tr!(
+                        "ワークフローが回答を待っています",
+                        "A workflow is waiting for your answer",
+                        "工作流正在等待你的回答",
+                        "Un flujo de trabajo espera tu respuesta",
+                        "Um fluxo de trabalho aguarda sua resposta",
+                        "Un workflow attend votre réponse",
+                        "워크플로가 답변을 기다립니다",
+                        "Рабочий процесс ждёт ответа"
+                    ),
+                    None,
+                    true,
+                ),
+                WorkflowStatus::Done if was_running && on.workflow => tell(
+                    &w.session_id,
+                    plyfold_i18n::tr!(
+                        "ワークフローが完了しました",
+                        "A workflow finished",
+                        "工作流已完成",
+                        "Un flujo de trabajo terminó",
+                        "Um fluxo de trabalho foi concluído",
+                        "Un workflow est terminé",
+                        "워크플로가 완료되었습니다",
+                        "Рабочий процесс завершён"
+                    ),
+                    None,
+                    false,
+                ),
+                WorkflowStatus::Failed if was_running && on.workflow => tell(
+                    &w.session_id,
+                    plyfold_i18n::tr!(
+                        "ワークフローが失敗しました",
+                        "A workflow failed",
+                        "工作流失败",
+                        "Un flujo de trabajo falló",
+                        "Um fluxo de trabalho falhou",
+                        "Un workflow a échoué",
+                        "워크플로가 실패했습니다",
+                        "Сбой рабочего процесса"
+                    ),
+                    None,
+                    true,
+                ),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+impl Remote {
+    fn sender(&self) -> std::io::Result<Arc<Sender>> {
+        let mut key = self.push_key.lock().unwrap();
+        if let Some(k) = &*key {
+            return Ok(k.clone());
+        }
+        let loaded = Arc::new(Sender::load(&self.path.with_file_name("remote-push.key"))?);
+        *key = Some(loaded.clone());
+        Ok(loaded)
+    }
+
+    fn is_on_screen(&self, device: &str) -> bool {
+        self.on_screen.lock().unwrap().get(device).is_some_and(|at| at.elapsed() < ON_SCREEN)
+    }
+
+    /// Tell the phones what happens, for as long as the app runs
+    async fn announce(self: Arc<Self>) {
+        let mut events = self.engine.subscribe();
+        let mut known = Known::default();
+        loop {
+            let event = match events.recv().await {
+                Ok(event) => event,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            if matches!(event, EngineEvent::Update { .. }) {
+                continue;
+            }
+            let on = self.app.try_state::<AppState>().map(|state| {
+                let s = state.settings.read().unwrap();
+                Kinds {
+                    permission: s.notify_permission,
+                    turn_end: s.notify_turn_end,
+                    delegate: s.notify_delegate,
+                    limit: s.notify_limit,
+                    stalled: s.notify_stalled,
+                    workflow: s.notify_workflow,
+                }
+            });
+            let Some(on) = on else { continue };
+            let is_delegate = |id: &str| self.engine.store().get_session(id).is_ok_and(|s| s.delegate_of.is_some());
+            let Some(news) = news(&event, &mut known, &on, is_delegate, |id| self.engine.in_workflow(id)) else { continue };
+            if !*self.wanted.borrow() {
+                continue;
+            }
+            let Some(title) = self.engine.store().get_session(&news.session).ok().filter(visible).map(|s| s.title) else { continue };
+            let devices: Vec<String> = self.devices.lock().unwrap().iter().filter(|d| d.approved && d.push.is_some()).map(|d| d.id.clone()).collect();
+            for device in devices {
+                tauri::async_runtime::spawn(self.clone().tell(device, title.clone(), news.clone()));
+            }
+        }
+    }
+
+    /// Send news to a phone once the person is neither at this computer nor looking at the page there
+    async fn tell(self: Arc<Self>, device: String, title: String, news: News) {
+        let since = Instant::now();
+        loop {
+            if !*self.wanted.borrow() || news.ask.as_ref().is_some_and(|ask| !self.engine.waiting().iter().any(|w| w.id == *ask)) {
+                return;
+            }
+            let here = self.is_on_screen(&device) || remote_push::untouched_for().is_some_and(|t| t < AT_COMPUTER);
+            if !here {
+                break;
+            }
+            if news.ask.is_none() && since.elapsed() > NEWS_LIFE {
+                return;
+            }
+            tokio::time::sleep(NOTIFY_CHECK).await;
+        }
+        let waiting = self.engine.waiting().iter().map(|w| w.session_id.clone()).collect::<HashSet<_>>().len();
+        let text = json!({ "title": cut(&title, 100), "body": news.body, "session": news.session, "waiting": waiting }).to_string();
+        self.push(&device, &news.session, news.urgent, &text).await;
+    }
+
+    async fn push(&self, device: &str, topic: &str, urgent: bool, text: &str) {
+        let Ok(sender) = self.sender() else { return };
+        for wait in [5, 30, 120, 0] {
+            // Read each time: notifications may have been turned off, or the device removed
+            let Some(to) = self.devices.lock().unwrap().iter().find(|d| d.id == device && d.approved).and_then(|d| d.push.clone()) else { return };
+            match remote_push::send(&sender, &to, topic, urgent, text).await {
+                remote_push::Sent::Yes => return,
+                remote_push::Sent::Gone => {
+                    let _ = self.change(device, |d| {
+                        if d.push.as_ref() == Some(&to) {
+                            d.push = None;
+                        }
+                    });
+                    return;
+                }
+                remote_push::Sent::Refused(why) => {
+                    eprintln!("the push service refused a notification: {why}");
+                    return;
+                }
+                remote_push::Sent::Later => tokio::time::sleep(Duration::from_secs(wait)).await,
+            }
+        }
+    }
+
+    fn change(&self, id: &str, change: impl FnOnce(&mut Device)) -> std::io::Result<()> {
+        let mut devices = self.devices.lock().unwrap();
+        let mut next = devices.clone();
+        let Some(device) = next.iter_mut().find(|d| d.id == id) else { return Ok(()) };
+        change(device);
+        self.save(&next)?;
+        *devices = next;
+        Ok(())
+    }
+}
+
+/// The key a phone subscribes with, and whether this computer has its subscription
+async fn push_state(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Response {
+    let Some(device) = remote.device(&headers).filter(|d| d.approved) else { return StatusCode::UNAUTHORIZED.into_response() };
+    match remote.sender() {
+        Ok(sender) => Json(json!({ "key": sender.public(), "endpoint": device.push.map(|p| p.endpoint) })).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PushBody {
+    /// None turns notifications off
+    subscription: Option<Subscription>,
+    /// The person just turned them on: send one at once, to show that they arrive
+    #[serde(default)]
+    hello: bool,
+}
+
+async fn set_push(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<PushBody>) -> StatusCode {
+    let Some(device) = remote.device(&headers).filter(|d| d.approved) else { return StatusCode::UNAUTHORIZED };
+    if body.subscription.as_ref().is_some_and(|s| !s.valid()) {
+        return StatusCode::BAD_REQUEST;
+    }
+    let hello = body.hello && body.subscription.is_some();
+    if remote.change(&device.id, |d| d.push = body.subscription).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR;
+    }
+    if hello {
+        let text = json!({ "title": "Plyfold", "body": plyfold_i18n::tr!("通知をオンにしました", "Notifications are on", "通知已开启", "Notificaciones activadas", "Notificações ativadas", "Notifications activées", "알림을 켰습니다", "Уведомления включены"), "session": null }).to_string();
+        tauri::async_runtime::spawn(async move { remote.push(&device.id, "plyfold", true, &text).await });
+    }
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct ScreenBody {
+    on: bool,
+}
+
+/// The page came on screen, still is, or left it
+async fn screen(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<ScreenBody>) -> StatusCode {
+    let Some(device) = remote.device(&headers).filter(|d| d.approved) else { return StatusCode::UNAUTHORIZED };
+    let mut on_screen = remote.on_screen.lock().unwrap();
+    if body.on {
+        on_screen.insert(device.id, Instant::now());
+    } else {
+        on_screen.remove(&device.id);
+    }
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct OptionBody {
+    session: String,
+    /// The option's id, or empty for the mode of an agent that has modes instead of options
+    option: String,
+    value: String,
+}
+
+/// Change the model, effort or mode of a running session, to one its agent offers
+async fn option(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<OptionBody>) -> Response {
+    if let Err(status) = remote.operator(&headers, &body.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    act(async move {
+        let info = engine.session_info(&body.session).ok_or_else(|| CoreError::NotRunning(body.session.clone()))?;
+        let offered = options_of(&info).into_iter().find(|o| o.id == body.option).is_some_and(|o| o.choices.iter().any(|c| c.value == body.value));
+        if !offered {
+            return Err(CoreError::Io(std::io::ErrorKind::InvalidInput.into()));
+        }
+        if body.option.is_empty() {
+            engine.set_mode(&body.session, &body.value).await
+        } else {
+            engine.set_config_option(&body.session, &body.option, &body.value).await
+        }
+    })
+    .await
+}
+
+/// What can be chosen in a session, with the modes of an agent that has no option for them
+fn options_of(info: &SessionInfo) -> Vec<ConfigOption> {
+    let mut options: Vec<_> = info.config.iter().filter(|o| o.category != Category::Other).cloned().collect();
+    if info.option(Category::Mode).is_none() && !info.modes.is_empty() {
+        options.push(ConfigOption {
+            id: String::new(),
+            name: String::new(),
+            category: Category::Mode,
+            current: info.current_mode.clone(),
+            choices: info.modes.clone(),
+        });
+    }
+    options
+}
+
+/// How the open session is set, how full its context is and since when it works; empty while its agent is not running
+fn info_data(engine: &Engine, session: &str) -> Option<Value> {
+    if !engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
+        return None;
+    }
+    let info = engine.session_info(session).unwrap_or_default();
+    let commands: Vec<_> =
+        info.commands.iter().take(MAX_COMMANDS).map(|c| json!({ "name": c.name, "description": cut(&c.description, 160), "hint": c.hint })).collect();
+    Some(json!({
+        "session": session, "options": options_of(&info), "locked": info.mode_locked, "commands": commands,
+        "used": info.context_used, "size": info.context_size, "started": info.live.map(|l| l.started_at_ms),
+    }))
+}
+
+#[derive(Deserialize)]
+struct ChangesQuery {
+    session: String,
+}
+
+/// What the session changed in its folder
+async fn changes(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(query): Query<ChangesQuery>) -> Response {
+    if let Err(status) = remote.reads(&headers, &query.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    match tauri::async_runtime::spawn_blocking(move || engine.diff(&query.session)).await {
+        Ok(Ok(diff)) => Json(json!({ "files": diff.files, "patch": small_patches(&diff.patch) })).into_response(),
+        Ok(Err(error)) => {
+            let (status, reason) = refusal(&error);
+            (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// A patch without the files too large to read on a phone, which are then only listed
+fn small_patches(patch: &str) -> String {
+    let mut left = MAX_PATCHES;
+    // Every line of a file's content starts with a space, a sign or a backslash
+    let mut starts: Vec<_> = patch.match_indices("diff --git ").map(|(at, _)| at).filter(|&at| at == 0 || patch.as_bytes()[at - 1] == b'\n').collect();
+    starts.push(patch.len());
+    let mut out = String::new();
+    for file in starts.windows(2).map(|w| &patch[w[0]..w[1]]) {
+        if file.len() <= MAX_PATCH && file.len() <= left {
+            left -= file.len();
+            out.push_str(file);
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct ImageQuery {
+    session: String,
+    /// The prompt's event in the log, and the image's place in the prompt
+    event: i64,
+    index: usize,
+}
+
+/// An image a person sent in this session. The log the phone gets leaves them out
+async fn image(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(query): Query<ImageQuery>) -> Response {
+    if let Err(status) = remote.reads(&headers, &query.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    let read = move || {
+        let event = engine.store().event(query.event).ok()??;
+        if event.session_id != query.session || !matches!(event.kind, EventKind::FrameOut | EventKind::ForkOut) {
+            return None;
+        }
+        let message: Value = serde_json::from_str(&event.payload).ok()?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(message["params"]["prompt"][query.index]["data"].as_str()?).ok()?;
+        // By what it is, not by what the log says: this answer must never be a page
+        let kind = plyfold_core::attach::sniff_image(&bytes)?;
+        Some((kind, bytes))
+    };
+    match tauri::async_runtime::spawn_blocking(read).await {
+        Ok(Some((kind, bytes))) => ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "private, max-age=86400, immutable")], bytes).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct EventsQuery {
+    /// The conversation on screen
+    session: Option<String>,
+    /// The latest event of it the phone has
+    #[serde(default)]
+    after: i64,
+}
+
+/// The sessions and what waits for an answer, then the open conversation, then both again as they change
+async fn events(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(query): Query<EventsQuery>) -> Response {
+    let Some(device) = remote.device(&headers) else { return StatusCode::UNAUTHORIZED.into_response() };
+    if !device.approved {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    remote.seen(&device.id);
+    let (tx, rx) = mpsc::channel(4);
+    tauri::async_runtime::spawn(feed(remote, device.id, query, tx));
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|e| (Ok::<_, Infallible>(e), rx)) });
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response()
+}
+
+/// Whether an event changes the list, and whether it changes the open conversation
+fn touches(event: &EngineEvent, open: Option<&str>) -> (bool, bool) {
+    use EngineEvent as E;
+    let is_open = |id: &String| open == Some(id);
+    match event {
+        E::Update { session_id, .. } | E::Notice { session_id, .. } => (false, is_open(session_id)),
+        E::Status { session_id, .. }
+        | E::PermissionRequested { session_id, .. }
+        | E::PermissionResolved { session_id, .. }
+        | E::FormRequested { session_id, .. }
+        | E::FormResolved { session_id, .. }
+        | E::TurnEnded { session_id, .. } => (true, is_open(session_id)),
+        E::SessionCreated { .. } | E::Renamed { .. } | E::WorkspaceChanged { .. } | E::Workflow { .. } => (true, false),
+        _ => (false, false),
+    }
+}
+
+async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc::Sender<Event>) {
+    let mut engine_events = remote.engine.subscribe();
+    let mut epoch = remote.epoch.subscribe();
+    let (mut list, mut log) = (true, query.session.is_some());
+    let (mut info, mut last_info) = (query.session.is_some(), None);
+    let (mut flows, mut last_flows) = (query.session.is_some(), None);
+    let mut last_state = Value::Null;
+    let mut after = query.after;
+    let mut due = tokio::time::Instant::now();
+    // The first of everything goes at once
+    let mut gathering = true;
+    loop {
+        tokio::select! {
+            () = tx.closed() => return,
+            _ = epoch.changed() => {
+                if !*remote.wanted.borrow() || remote.access(&device).is_none() {
+                    return;
+                }
+                // What the device may do can have changed
+                list = true;
+            }
+            event = engine_events.recv() => {
+                if let Ok(EngineEvent::Info { session_id, .. } | EngineEvent::Status { session_id, .. }) = &event {
+                    info |= query.session.as_ref() == Some(session_id);
+                }
+                if let Ok(EngineEvent::Workflow { workflow }) = &event {
+                    flows |= query.session.as_ref() == Some(&workflow.session_id);
+                }
+                let (l, g) = match event {
+                    Ok(event) => touches(&event, query.session.as_deref()),
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        info = query.session.is_some();
+                        flows = info;
+                        (true, info)
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return,
+                };
+                if (l || g || info || flows) && !gathering {
+                    due = tokio::time::Instant::now() + GATHER;
+                }
+                list |= l;
+                log |= g;
+                gathering = list || log || info || flows;
+            }
+            () = tokio::time::sleep_until(due), if list || log || info || flows => {
+                gathering = false;
+                if std::mem::take(&mut list) {
+                    let source = remote.clone();
+                    let Some(access) = remote.access(&device) else { return };
+                    let Ok(Some(data)) = tauri::async_runtime::spawn_blocking(move || state_data(&source, access)).await else { return };
+                    // A workflow tells every step it takes, and few of them change the list
+                    if data != last_state {
+                        let Ok(event) = Event::default().event("state").json_data(&data) else { return };
+                        if tx.send(event).await.is_err() {
+                            return;
+                        }
+                        last_state = data;
+                    }
+                }
+                if std::mem::take(&mut flows) && let Some(session) = query.session.clone() {
+                    let engine = remote.engine.clone();
+                    let Ok(data) = tauri::async_runtime::spawn_blocking(move || workflows_data(&engine, &session)).await else { return };
+                    if data.is_some() && data != last_flows {
+                        let Ok(event) = Event::default().event("workflows").json_data(&data) else { return };
+                        if tx.send(event).await.is_err() {
+                            return;
+                        }
+                        last_flows = data;
+                    }
+                }
+                if std::mem::take(&mut info) && let Some(session) = query.session.clone() {
+                    let engine = remote.engine.clone();
+                    let Ok(data) = tauri::async_runtime::spawn_blocking(move || info_data(&engine, &session)).await else { return };
+                    // Most changes to it are ones the phone does not show
+                    if data.is_some() && data != last_info {
+                        let Ok(event) = Event::default().event("info").json_data(&data) else { return };
+                        if tx.send(event).await.is_err() {
+                            return;
+                        }
+                        last_info = data;
+                    }
+                }
+                if std::mem::take(&mut log) && let Some(session) = query.session.clone() {
+                    let engine = remote.engine.clone();
+                    let Ok(sent) = tauri::async_runtime::spawn_blocking(move || log_event(&engine, &session, after)).await else { return };
+                    if let Some((event, upto)) = sent {
+                        after = upto;
+                        if tx.send(event).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The session list as the window's sidebar has it, with only what the phone shows (folders by name, not by path)
+fn state_data(remote: &Remote, access: Access) -> Option<Value> {
+    let engine = &remote.engine;
+    let state = remote.app.try_state::<AppState>()?;
+    let labels: HashMap<String, String> = state.config.read().unwrap().profiles.iter().filter_map(|(name, p)| Some((name.clone(), p.label.clone()?))).collect();
+    let mut names: HashMap<String, String> = HashMap::new();
+    let sessions: Vec<Value> = engine
+        .store()
+        .list_sessions()
+        .ok()?
+        .into_iter()
+        .filter(visible)
+        .map(|s| {
+            let repo = s.repo_path.as_deref().filter(|_| !s.chat);
+            let folder = repo.map(|path| {
+                let last = || path.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or_default().to_string();
+                names.entry(path.into()).or_insert_with(|| Some(engine.repo_settings(path).name).filter(|n| !n.is_empty()).unwrap_or_else(last)).clone()
+            });
+            json!({
+                "id": s.id, "title": s.title, "agent": s.agent, "profile": s.profile, "label": labels.get(&s.profile), "status": s.status, "chat": s.chat,
+                "branch": s.branch, "folder": folder, "repo_path": repo.map(folder_id), "updated_at": s.updated_at,
+                "pinned_at": s.pinned_at, "sort_rank": s.sort_rank, "delegate_of": s.delegate_of,
+            })
+        })
+        .collect();
+    let shown: HashSet<&str> = sessions.iter().filter_map(|s| s["id"].as_str()).collect();
+    let waiting: Vec<_> = engine.waiting().iter().filter(|w| shown.contains(w.session_id.as_str())).map(Asked::new).collect();
+    let workflows: Vec<_> = engine
+        .store()
+        .unfinished_workflows()
+        .unwrap_or_default()
+        .iter()
+        .filter(|w| shown.contains(w.session_id.as_str()) && (w.status == WorkflowStatus::Pending || w.question.is_some()))
+        .map(workflow_view)
+        .collect();
+    let settings = state.settings.read().unwrap();
+    let list = json!({
+        "sort": settings.sidebar_sort, "chat_name": settings.chat_group_name,
+        "order": settings.sidebar_group_order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
+    });
+    Some(json!({ "access": access, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }))
+}
+
+/// The workflows the open session asked for, oldest first
+fn workflows_data(engine: &Engine, session: &str) -> Option<Value> {
+    if !engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
+        return None;
+    }
+    let all = engine.workflows(session).ok()?;
+    let latest = &all[all.len().saturating_sub(MAX_WORKFLOWS)..];
+    Some(json!({ "session": session, "workflows": latest.iter().map(workflow_view).collect::<Vec<_>>() }))
+}
+
+/// Sessions a person would look for: not in the trash, and not a side chat or a reviewer
+fn visible(s: &plyfold_store::SessionRecord) -> bool {
+    s.trashed_at.is_none() && s.side_of.is_none() && !s.review
+}
+
+/// What the conversation gained since `after`, or its latest part when the phone has nothing or is far behind
+fn log_event(engine: &Engine, session: &str, after: i64) -> Option<(Event, i64)> {
+    let store = engine.store();
+    if !store.get_session(session).is_ok_and(|s| visible(&s)) {
+        return None;
+    }
+    if after > 0 {
+        let history = store.history_since(session, after, 5000, shrink).ok()?;
+        if history.events.iter().map(|e| e.payload.len()).sum::<usize>() <= LOG_BUDGET {
+            if history.upto == after {
+                return None;
+            }
+            let data = json!({ "session": session, "reset": false, "events": history.events, "upto": history.upto });
+            return Some((Event::default().event("log").json_data(data).ok()?, history.upto));
+        }
+    }
+    let (history, cut) = store.history_tail(session, LOG_BUDGET, shrink).ok()?;
+    let data = json!({ "session": session, "reset": true, "cut": cut, "events": history.events, "upto": history.upto });
+    Some((Event::default().event("log").json_data(data).ok()?, history.upto))
+}
+
+/// Cut what a phone does not show (images, whole files, long output) out of an event. False drops the event
+fn shrink(ev: &mut EventRecord) -> bool {
+    if ev.payload.contains("\"available_commands_update\"") {
+        return false;
+    }
+    if ev.payload.len() <= MAX_TEXT {
+        return true;
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(&ev.payload) else {
+        // A long note
+        ev.payload = cut(&ev.payload, MAX_TEXT);
+        return true;
+    };
+    let spoken = matches!(v["params"]["update"]["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk"));
+    let limit = if spoken || v["method"] == "session/prompt" { MAX_PROMPT } else { MAX_TEXT };
+    trim(&mut v, limit);
+    ev.payload = v.to_string();
+    true
+}
+
+fn cut(text: &str, limit: usize) -> String {
+    match text.char_indices().nth(limit) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
+}
+
+fn trim(v: &mut Value, limit: usize) {
+    match v {
+        Value::String(s) if s.len() > limit => *s = cut(s, limit),
+        Value::Array(a) => a.iter_mut().for_each(|v| trim(v, limit)),
+        Value::Object(o) => {
+            let binary = o.get("data").is_some_and(Value::is_string) && (o.contains_key("mimeType") || o.contains_key("media_type"));
+            for (key, v) in o.iter_mut() {
+                if (binary && key == "data") || key == "blob" {
+                    *v = Value::String(String::new());
+                } else {
+                    trim(v, limit);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// How this computer can be reached from the person's other devices
+enum Network {
+    Missing,
+    Stopped,
+    Ready { name: String, serving: bool },
+}
+
+async fn tailscale_json(args: &[&str]) -> Option<Value> {
+    let places: &[&str] = if cfg!(target_os = "macos") {
+        &["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"]
+    } else if cfg!(windows) {
+        &["C:\\Program Files\\Tailscale\\tailscale.exe"]
+    } else {
+        &["/usr/bin/tailscale", "/usr/local/bin/tailscale"]
+    };
+    let program = places.iter().find(|p| Path::new(p).is_file())?;
+    let mut command = tokio::process::Command::from(platform::command(program));
+    // The macOS app's binary is the app itself unless told to act as the command line tool
+    command.args(args).env("TAILSCALE_BE_CLI", "1").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(5), command.output()).await.ok()?.ok()?;
+    Some(serde_json::from_slice(&output.stdout).unwrap_or(Value::Null))
+}
+
+async fn tailscale() -> Network {
+    let Some(status) = tailscale_json(&["status", "--json"]).await else { return Network::Missing };
+    let name = status["Self"]["DNSName"].as_str().unwrap_or_default().trim_end_matches('.').to_string();
+    if status["BackendState"] != "Running" || name.is_empty() {
+        return Network::Stopped;
+    }
+    let serve = tailscale_json(&["serve", "status", "--json"]).await.unwrap_or_default();
+    let target = &serve["Web"][format!("{name}:443")]["Handlers"]["/"]["Proxy"];
+    let serving = target.as_str().is_some_and(|t| t == format!("http://127.0.0.1:{PORT}") || t == format!("http://localhost:{PORT}"));
+    Network::Ready { name, serving }
+}
+
+#[derive(Serialize)]
+pub(crate) struct RemoteDevice {
+    id: String,
+    name: String,
+    created_at: i64,
+    last_seen: i64,
+    approved: bool,
+    access: Access,
+}
+
+#[derive(Serialize)]
+pub(crate) struct RemoteStatus {
+    listening: bool,
+    /// Why the server could not start
+    error: Option<String>,
+    port: u16,
+    /// "missing" / "stopped" / "ready"
+    tailscale: &'static str,
+    /// Whether `tailscale serve` points at this server
+    serving: bool,
+    /// What to open on the phone
+    address: Option<String>,
+    /// The address as a QR code (SVG)
+    qr: Option<String>,
+    devices: Vec<RemoteDevice>,
+}
+
+/// For Settings → Remote
+#[tauri::command]
+pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<RemoteStatus> {
+    let remote = state.remote.clone();
+    let network = tailscale().await;
+    remote.know(&network);
+    let (tailscale, serving, address) = match network {
+        Network::Missing => ("missing", false, None),
+        Network::Stopped => ("stopped", false, None),
+        Network::Ready { name, serving } => ("ready", serving, Some(format!("https://{name}/"))),
+    };
+    let qr = address.as_ref().and_then(|a| {
+        let code = qrcode::QrCode::new(a).ok()?;
+        Some(code.render::<qrcode::render::svg::Color>().min_dimensions(160, 160).build())
+    });
+    let (listening, error) = match remote.listening.lock().unwrap().clone() {
+        Ok(on) => (on, None),
+        Err(e) => (false, Some(e)),
+    };
+    let devices = remote
+        .devices
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|d| RemoteDevice {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            created_at: d.created_at,
+            last_seen: d.last_seen,
+            approved: d.approved,
+            access: d.access,
+        })
+        .collect();
+    Ok(RemoteStatus { listening, error, port: PORT, tailscale, serving, address, qr, devices })
+}
+
+#[derive(Serialize)]
+pub(crate) struct PairingCode {
+    code: String,
+    expires_at: i64,
+}
+
+/// A new code for one phone. An earlier code stops working
+#[tauri::command]
+pub(crate) fn remote_pair(state: State<'_, AppState>) -> CmdResult<PairingCode> {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes).map_err(err)?;
+    let code = format!("{:06}", u64::from_le_bytes(bytes) % 1_000_000);
+    *state.remote.pairing.lock().unwrap() = Some(Pairing { code: code.clone(), until: Instant::now() + CODE_LIFE, tries: 0 });
+    Ok(PairingCode { code, expires_at: now_ms() + CODE_LIFE.as_millis() as i64 })
+}
+
+/// Remove a device; a connection it has open ends at once
+#[tauri::command]
+pub(crate) fn remote_unpair(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let remote = &state.remote;
+    {
+        let mut devices = remote.devices.lock().unwrap();
+        let next: Vec<Device> = devices.iter().filter(|d| d.id != id).cloned().collect();
+        remote.save(&next).map_err(err)?;
+        *devices = next;
+    }
+    remote.epoch.send_modify(|e| *e += 1);
+    Ok(())
+}
+
+/// Let a device in, or change what it may do. A connection it has open follows at once
+#[tauri::command]
+pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: Access) -> CmdResult<()> {
+    let remote = &state.remote;
+    remote.change(&id, |d| (d.approved, d.access) = (true, access)).map_err(err)?;
+    remote.epoch.send_modify(|e| *e += 1);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plyfold_core::PermissionChoice;
+    use plyfold_store::EventKind;
+
+    fn event(payload: String) -> EventRecord {
+        EventRecord { id: 1, session_id: "s".into(), ts: 0, kind: EventKind::FrameIn, payload }
+    }
+
+    #[test]
+    fn serves_only_the_phone_page() {
+        assert_eq!(page_file("/"), Some("remote.html"));
+        assert_eq!(page_file("/sw.js"), Some("remote/sw.js"));
+        assert_eq!(page_file("/assets/remote-a1.js"), Some("assets/remote-a1.js"));
+        for other in ["/index.html", "/assets/../index.html", "/assets/%2e%2e/x", "/theme.js", "//etc/passwd", "/remote.html/.."] {
+            assert_eq!(page_file(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn refuses_other_hosts_and_origins() {
+        let check = |host: &str, origin: Option<&str>, method: Method| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, host.parse().unwrap());
+            if let Some(o) = origin {
+                h.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            same_site(&h, &method, |h| h == "pc.example.ts.net")
+        };
+        assert!(check("pc.example.ts.net", None, Method::GET));
+        assert!(check("pc.example.ts.net", Some("https://pc.example.ts.net"), Method::POST));
+        assert!(!check("pc.example.ts.net", None, Method::POST));
+        assert!(!check("pc.example.ts.net", Some("https://evil.example"), Method::GET));
+        assert!(!check("pc.example.ts.net", Some("http://pc.example.ts.net"), Method::POST));
+        assert!(!check("evil.example", None, Method::GET));
+    }
+
+    #[test]
+    fn a_message_needs_something_to_say_and_real_images() {
+        let png = base64::engine::general_purpose::STANDARD.encode([0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0]);
+        assert!(message("1", "hello", &[]).is_some_and(|a| a.is_empty()));
+        assert!(matches!(message("1", "", std::slice::from_ref(&png)).as_deref(), Some([Attachment::Image { mime, .. }]) if mime == "image/png"));
+        assert!(message("1", "  ", &[]).is_none());
+        assert!(message("", "hello", &[]).is_none());
+        assert!(message("1", "hello", &["aGVsbG8=".into()]).is_none(), "not an image");
+        assert!(message("1", "hello", &vec![png; MAX_IMAGES + 1]).is_none());
+    }
+
+    #[test]
+    fn a_named_file_must_be_in_the_folder() {
+        let dir = std::env::temp_dir().join(format!("plyfold-inside-{}", std::process::id()));
+        let root = dir.join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "").unwrap();
+        std::fs::write(dir.join("secret"), "").unwrap();
+        assert_eq!(inside(&root, "src/a.rs"), Some(root.join("src/a.rs").to_string_lossy().into_owned()));
+        let absolute = dir.join("secret").to_string_lossy().into_owned();
+        for other in ["../secret", "src", "missing", absolute.as_str()] {
+            assert_eq!(inside(&root, other), None, "{other}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_a_phone_sends_is_understood() {
+        let act = |v: Value| serde_json::from_value::<WorkflowBody>(v).map(|b| b.act);
+        assert!(matches!(act(json!({"id": "w", "act": "allow", "access": "read_only"})), Ok(WorkflowAct::Allow { access: Some(_) })));
+        assert!(matches!(act(json!({"id": "w", "act": "answer", "answer": ["a"]})), Ok(WorkflowAct::Answer { .. })));
+        assert!(act(json!({"id": "w", "act": "start"})).is_err());
+        let to = |v: Value| serde_json::from_value::<Recipients>(v);
+        assert!(matches!(to(json!({"kind": "session", "session": "s"})), Ok(Recipients::Session { .. })));
+        assert!(
+            matches!(to(json!({"kind": "profiles", "profiles": [{"name": "work", "address": "Codex"}]})), Ok(Recipients::Profiles { profiles }) if profiles.len() == 1)
+        );
+    }
+
+    #[test]
+    fn a_huge_file_is_left_out_of_the_changes() {
+        let file = |name: &str, line: &str| format!("diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -0,0 +1 @@\n+{line}\n");
+        let (small, huge) = (file("a", "diff --git a/x b/x"), file("b", &"x".repeat(MAX_PATCH)));
+        assert_eq!(small_patches(&format!("{small}{huge}{small}")), format!("{small}{small}"));
+        assert_eq!(small_patches(""), "");
+    }
+
+    #[test]
+    fn modes_without_an_option_are_offered_as_one() {
+        let mode = |v: &str| plyfold_core::info::Choice { value: v.into(), name: v.into(), description: None };
+        let info = SessionInfo { modes: vec![mode("plan"), mode("default")], current_mode: Some("plan".into()), ..Default::default() };
+        let [only] = options_of(&info).try_into().unwrap();
+        assert_eq!((only.id.as_str(), only.current.as_deref(), only.choices.len()), ("", Some("plan"), 2));
+        assert!(options_of(&SessionInfo::default()).is_empty());
+    }
+
+    #[test]
+    fn folders_with_the_same_name_are_told_apart() {
+        let names = folder_names(&["/a/work/app".into(), "/b/home/app".into(), "C:\\code\\site".into()]);
+        assert_eq!(names, ["work/app", "home/app", "site"]);
+    }
+
+    #[test]
+    fn a_code_works_once_and_not_after_wrong_tries_or_time() {
+        let now = Instant::now();
+        let fresh = || Some(Pairing { code: "123456".into(), until: now + CODE_LIFE, tries: 0 });
+        let mut p = fresh();
+        assert!(!take_code(&mut p, "000000", now));
+        assert!(take_code(&mut p, "123456", now));
+        assert!(!take_code(&mut p, "123456", now));
+        let mut p = fresh();
+        for _ in 0..CODE_TRIES {
+            assert!(!take_code(&mut p, "000000", now));
+        }
+        assert!(!take_code(&mut p, "123456", now));
+        assert!(!take_code(&mut fresh(), "123456", now + CODE_LIFE));
+    }
+
+    #[test]
+    fn a_device_from_before_approval_existed_opens_nothing() {
+        let d: Device = serde_json::from_value(json!({ "id": "a", "name": "iPhone", "token_hash": "x", "created_at": 1, "last_seen": 1 })).unwrap();
+        assert!(!d.approved);
+        assert_eq!(d.access, Access::View);
+    }
+
+    #[tokio::test]
+    async fn a_message_sent_again_runs_once_unless_it_failed() {
+        let mut sent = Sent::default();
+        let runs = std::cell::Cell::new(0);
+        let run = |ok: bool| {
+            runs.set(runs.get() + 1);
+            async move { if ok { Ok(String::new()) } else { Err(()) } }
+        };
+        assert!(sent.cell("a".into()).get_or_try_init(|| run(false)).await.is_err());
+        for _ in 0..3 {
+            assert!(sent.cell("a".into()).get_or_try_init(|| run(true)).await.is_ok());
+        }
+        assert_eq!(runs.get(), 2);
+        for i in 0..MAX_SENT * 2 {
+            sent.cell(i.to_string());
+        }
+        assert_eq!(sent.0.len(), MAX_SENT);
+    }
+
+    #[test]
+    fn a_permission_shows_the_whole_command_and_only_answers_for_this_time() {
+        let option = |id: &str, kind: &str| PermissionChoice { option_id: id.into(), name: id.into(), kind: kind.into() };
+        let asked = |input: Value| {
+            Asked::new(&Waiting {
+                session_id: "s".into(),
+                id: "p".into(),
+                kind: "permission",
+                title: "Run".into(),
+                tool_call: Some(json!({ "rawInput": input })),
+                options: vec![option("always", "allow_always"), option("once", "allow_once"), option("no", "reject_once")],
+                schema: None,
+            })
+        };
+        let ids = |a: &Asked| a.answers.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        let long = format!("echo {}; rm -rf build", "a".repeat(MAX_TEXT * 2));
+        let a = asked(json!({ "command": long }));
+        assert_eq!(a.command.as_deref(), Some(long.as_str()));
+        assert_eq!(ids(&a), ["once", "no"]);
+        assert_eq!(asked(json!({ "cmd": ["rm", "-rf", "a b"] })).command.as_deref(), Some(r#"["rm","-rf","a b"]"#));
+
+        let edit = asked(json!({ "file_path": "/a", "new_string": "b" }));
+        assert!(edit.command.is_none() && edit.detail.unwrap().contains("new_string"));
+
+        // Too long to be read whole: it cannot be allowed
+        let a = asked(json!({ "command": "a".repeat(MAX_DETAIL + 1) }));
+        assert!(a.cut);
+        assert_eq!(ids(&a), ["no"]);
+    }
+
+    #[test]
+    fn tells_what_needs_the_person_once() {
+        let mut known = Known::default();
+        let mut on = Kinds { permission: true, turn_end: true, delegate: false, limit: true, stalled: true, workflow: true };
+        let mut told = |e: &EngineEvent, on: &Kinds| news(e, &mut known, on, |id| id == "child", |id| id == "step");
+        let ended = |id: &str, error: Option<&str>, limited: bool| EngineEvent::TurnEnded {
+            session_id: id.into(),
+            stop_reason: None,
+            error: error.map(str::to_string),
+            limited,
+        };
+        let status = |status| EngineEvent::Status { session_id: "s".into(), status };
+
+        let ask = EngineEvent::PermissionRequested {
+            session_id: "s".into(),
+            permission_id: "p".into(),
+            subagent_id: None,
+            title: "rm -rf secret".into(),
+            tool_call: json!({}),
+            options: vec![],
+        };
+        let n = told(&ask, &on).unwrap();
+        assert!(n.urgent && n.ask.as_deref() == Some("p") && !n.body.contains("secret"));
+
+        assert!(!told(&ended("s", None, false), &on).unwrap().urgent);
+        let failed = told(&ended("s", Some("secret"), false), &on).unwrap();
+        assert!(failed.urgent && !failed.body.contains("secret"));
+        assert!(told(&ended("child", None, false), &on).is_none());
+        assert!(told(&ended("step", None, false), &on).is_none());
+
+        assert!(told(&status(SessionStatus::Stalled), &on).is_some());
+        assert!(told(&status(SessionStatus::Stalled), &on).is_none());
+        assert!(told(&status(SessionStatus::Working), &on).is_none());
+        assert!(told(&status(SessionStatus::Stalled), &on).is_some());
+
+        (on.permission, on.turn_end) = (false, false);
+        assert!(told(&ask, &on).is_none());
+        assert!(told(&ended("s", None, false), &on).is_none());
+        assert!(told(&ended("s", None, true), &on).is_some());
+    }
+
+    #[test]
+    fn reads_its_cookie_among_others() {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, "a=1; plyfold_remote=abc; plyfold_remote_x=2".parse().unwrap());
+        assert_eq!(cookie(&h), Some("abc"));
+        h.insert(header::COOKIE, "plyfold_remote_x=2".parse().unwrap());
+        assert_eq!(cookie(&h), None);
+    }
+
+    #[test]
+    fn shrinks_files_and_images_but_keeps_answers() {
+        let long = "あ".repeat(10_000);
+        let mut tool = event(json!({"method": "session/update", "params": {"update": {"sessionUpdate": "tool_call", "rawOutput": long}}}).to_string());
+        assert!(shrink(&mut tool));
+        let v: Value = serde_json::from_str(&tool.payload).unwrap();
+        assert_eq!(v["params"]["update"]["rawOutput"].as_str().unwrap().chars().count(), MAX_TEXT + 1);
+
+        let mut answer = event(
+            json!({"method": "session/update", "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "a".repeat(10_000)}}}})
+                .to_string(),
+        );
+        let before = answer.payload.clone();
+        assert!(shrink(&mut answer));
+        assert_eq!(answer.payload, before);
+
+        let mut image = event(
+            json!({"method": "session/prompt", "params": {"prompt": [{"type": "image", "mimeType": "image/png", "data": "A".repeat(9000)}]}}).to_string(),
+        );
+        assert!(shrink(&mut image));
+        assert!(image.payload.len() < 200);
+        assert!(!shrink(&mut event(r#"{"params":{"update":{"sessionUpdate":"available_commands_update"}}}"#.into())));
+    }
+}

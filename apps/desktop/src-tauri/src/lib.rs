@@ -13,6 +13,8 @@ mod platform;
 mod plugin_registry;
 mod quit;
 mod registry;
+mod remote;
+mod remote_push;
 mod shell;
 mod shell_path;
 mod single_flight;
@@ -33,6 +35,7 @@ use tauri::Manager;
 const KEYCHAIN_SERVICE: &str = "plyfold";
 
 struct AppState {
+    remote: Arc<remote::Remote>,
     engine: Engine,
     artifact: Option<open_artifact::Runtime>,
     terminals: terminal::Terminals,
@@ -190,8 +193,11 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 window_theme::apply(&window, &settings.theme, engine.plugin_theme(&settings.theme));
             }
+            let remote = remote::Remote::new(engine.clone(), app.handle().clone(), &data_dir);
+            remote.set_enabled(settings.remote);
             app.manage(AppState {
                 engine,
+                remote,
                 artifact,
                 terminals: terminal::Terminals::default(),
                 shells: shell::Shells::default(),
@@ -206,6 +212,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit::quit_answered,
+            remote::remote_status,
+            remote::remote_pair,
+            remote::remote_unpair,
+            remote::remote_set_access,
             quit::quit_now,
             commands::sessions::notify,
             commands::sessions::set_attention_badge,

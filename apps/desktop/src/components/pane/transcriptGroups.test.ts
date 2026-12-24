@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { groupTools } from "./Transcript";
+import { groupTools } from "@/state/toolGroups";
 import type { TranscriptItem } from "@/state/transcript";
 
 const tool = (id: string) => ({ kind: "tool", id }) as unknown as TranscriptItem;

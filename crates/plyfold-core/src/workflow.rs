@@ -586,6 +586,11 @@ impl Engine {
     }
 
     /// The running workflow a session belongs to, if it was started by one
+    /// Whether a workflow runs this session, so its turns are the workflow's to report
+    pub fn in_workflow(&self, session: &str) -> bool {
+        self.inner.workflow_access.lock().unwrap().get(session).is_some_and(|(_, workflow)| workflow.is_some())
+    }
+
     pub(crate) fn workflow_of_session(&self, session: &str) -> Option<Arc<Running>> {
         let id = self.inner.workflow_access.lock().unwrap().get(session).and_then(|(_, id)| id.clone())?;
         self.inner.workflows.lock().unwrap().get(&id).cloned()

@@ -2,118 +2,14 @@
 // dependency order with its state as an icon, its profile and a way to its session. A row opens to show the task's
 // detail, what it waits for and the orchestrator's note. Finished tasks fold away, closed by default
 import { useState } from "react";
-import {
-  ArrowUpRight,
-  ChevronRight,
-  Circle,
-  CircleCheck,
-  CircleDashed,
-  CircleDot,
-  CircleSlash,
-  CircleX,
-  Clock,
-  RotateCcw,
-  Square,
-  Workflow,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowUpRight, ChevronRight, CircleCheck, RotateCcw, Workflow } from "lucide-react";
 
-import { useT, type MessageKey } from "@/i18n";
+import { useT } from "@/i18n";
 import type { SessionStatus, UltraState, UltraTask, WorkflowRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
-import { agentName, ProviderLogo, Spinner, StatusIcon, statusLabelKey } from "../icons";
-
-/**
- * What a task's row shows, from its stored status, its dependencies and whether the workflow still runs:
- * - blocked: planned, some task it depends on is not done
- * - ready: planned, everything it depends on is done, not started yet
- * - queued: started, waiting for a free place (no session yet)
- * - working: its session works
- * - review: its run ended well; the orchestrator has not judged it
- * - failed / stopped: its run ended badly and was not judged yet (or the workflow ended while it ran)
- * - done / skipped: judged
- */
-export type TaskState = "blocked" | "ready" | "queued" | "working" | "review" | "failed" | "stopped" | "done" | "skipped";
-
-export function taskState(task: UltraTask, tasks: readonly UltraTask[], running = true): TaskState {
-  switch (task.status) {
-    case "done":
-      return "done";
-    case "skipped":
-      return "skipped";
-    case "running":
-      if (!running) return "stopped";
-      return task.session ? "working" : "queued";
-    case "ended":
-      if (task.outcome === "done") return "review";
-      return task.outcome === "stopped" ? "stopped" : "failed";
-    case "planned": {
-      const met = task.depends_on.every((id) => tasks.some((t) => t.id === id && t.status === "done"));
-      return met ? "ready" : "blocked";
-    }
-  }
-}
-
-const STATE_LABEL: Record<TaskState, MessageKey> = {
-  blocked: "subagent.wfTaskBlocked",
-  ready: "subagent.wfTaskReady",
-  queued: "subagent.wfTaskQueued",
-  working: "subagent.wfTaskWorking",
-  review: "subagent.wfTaskEnded",
-  failed: "subagent.wfStatusFailed",
-  stopped: "subagent.wfStatusStopped",
-  done: "subagent.wfTaskDone",
-  skipped: "subagent.wfTaskSkipped",
-};
-
-const STATE_ICON: Record<Exclude<TaskState, "working">, { Icon: LucideIcon; color: string }> = {
-  blocked: { Icon: CircleDashed, color: "text-muted-foreground" },
-  ready: { Icon: Circle, color: "text-muted-foreground" },
-  queued: { Icon: Clock, color: "text-muted-foreground" },
-  review: { Icon: CircleDot, color: "text-muted-foreground" },
-  failed: { Icon: CircleX, color: "text-error" },
-  stopped: { Icon: Square, color: "text-muted-foreground" },
-  done: { Icon: CircleCheck, color: "text-muted-foreground" },
-  skipped: { Icon: CircleSlash, color: "text-muted-foreground" },
-};
-
-/** Done and skipped tasks fold away */
-export const isFinished = (state: TaskState) => state === "done" || state === "skipped";
-
-/**
- * The tasks in the order they can run: a task after every task it depends on, otherwise in plan order (a dependency
- * the plan does not have is ignored). Split into those still open and those finished, each keeping that order
- */
-export function orderedTasks(tasks: readonly UltraTask[], running = true): { open: UltraTask[]; finished: UltraTask[] } {
-  const ids = new Set(tasks.map((t) => t.id));
-  const placed = new Set<string>();
-  const order: UltraTask[] = [];
-  let left = [...tasks];
-  while (left.length > 0) {
-    const next = left.find((t) => t.depends_on.every((d) => placed.has(d) || !ids.has(d)));
-    // A cycle (the engine refuses one): what is left keeps its plan order
-    if (!next) {
-      order.push(...left);
-      break;
-    }
-    order.push(next);
-    placed.add(next.id);
-    left = left.filter((t) => t !== next);
-  }
-  const open: UltraTask[] = [];
-  const finished: UltraTask[] = [];
-  for (const task of order) (isFinished(taskState(task, tasks, running)) ? finished : open).push(task);
-  return { open, finished };
-}
-
-function TaskMark({ state }: { state: TaskState }) {
-  const t = useT();
-  const label = t(STATE_LABEL[state]);
-  if (state === "working") return <Spinner className="size-3.5 shrink-0 text-working" role="img" aria-label={label} />;
-  const { Icon, color } = STATE_ICON[state];
-  return <Icon className={cn("size-3.5 shrink-0", color, state === "stopped" && "size-3")} role="img" aria-label={label} />;
-}
+import { agentName, ProviderLogo, StatusIcon, statusLabelKey } from "../icons";
+import { STATE_LABEL, TaskMark, TaskState, orderedTasks, taskState } from "./workflowParts";
 
 /** What hovering a task shows: its state, detail, the tasks it waits for, and the orchestrator's note or the run's error */
 export function taskHint(task: UltraTask, state: string, after: (ids: string) => string): string {
@@ -121,10 +17,6 @@ export function taskHint(task: UltraTask, state: string, after: (ids: string) =>
   return [state, task.detail, task.depends_on.length > 0 ? after(task.depends_on.join(", ")) : "", task.note ?? "", failed ? (task.error ?? "") : ""]
     .filter((line) => line.trim() !== "")
     .join("\n");
-}
-
-export function UltraGoal({ goal }: { goal: string }) {
-  return <p className="m-0 max-h-40 overflow-y-auto text-xs whitespace-pre-wrap wrap-anywhere text-foreground">{goal}</p>;
 }
 
 /** The orchestrator's profile, as the profile list names it */

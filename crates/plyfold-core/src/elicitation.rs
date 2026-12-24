@@ -16,6 +16,10 @@ pub(super) struct PendingForm {
     blocking: bool,
     /// Antigravity encodes a question as a permission request with these selectable IDs.
     choices: Option<Vec<String>>,
+    /// The question, as shown to the person
+    pub(super) message: String,
+    /// Its fields (an object schema)
+    pub(super) schema: Value,
 }
 
 impl PendingForm {
@@ -98,7 +102,8 @@ pub(super) async fn request(inner: &Inner, id: &str, live: &Live, request_id: Va
         let _ = connection.respond(request_id, json!({"action": "decline"})).await;
         return;
     }
-    offer(inner, id, live, PendingForm { request_id, blocking, choices: None }, None, request.message, json!(form.requested_schema)).await;
+    let schema = json!(form.requested_schema);
+    offer(inner, id, live, PendingForm { request_id, blocking, choices: None, message: request.message, schema }, None).await;
 }
 
 /// Antigravity's fixed-choice question shape. Ordinary permissions continue through the permission policy.
@@ -143,12 +148,13 @@ pub(super) async fn antigravity_question(inner: &Inner, id: &str, live: &Live, r
         },
         "required": ["choice"]
     });
-    let form = PendingForm { request_id, blocking: true, choices: Some(choices) };
+    let message = request.tool_call.fields.title.clone().unwrap_or_default();
+    let form = PendingForm { request_id, blocking: true, choices: Some(choices), message, schema };
     let tool_call_id = Some(request.tool_call.tool_call_id.0.to_string());
-    offer(inner, id, live, form, tool_call_id, request.tool_call.fields.title.clone().unwrap_or_default(), schema).await;
+    offer(inner, id, live, form, tool_call_id).await;
 }
 
-async fn offer(inner: &Inner, id: &str, live: &Live, form: PendingForm, tool_call_id: Option<String>, message: String, schema: Value) {
+async fn offer(inner: &Inner, id: &str, live: &Live, form: PendingForm, tool_call_id: Option<String>) {
     // Only live conversation panes can collect an answer. Background reviewers and setup have no form UI.
     if !inner.form_support.load(Ordering::SeqCst) || inner.store.get_session(id).is_ok_and(|rec| rec.review) {
         let _ = form.respond(live, json!({"action": "decline"})).await;
@@ -159,6 +165,7 @@ async fn offer(inner: &Inner, id: &str, live: &Live, form: PendingForm, tool_cal
         let mut pending = live.forms.lock().unwrap();
         if live.in_turn.load(Ordering::SeqCst) && !live.replaying.load(Ordering::SeqCst) && !live.closing.load(Ordering::SeqCst) {
             let blocking = form.blocking;
+            let (message, schema) = (form.message.clone(), form.schema.clone());
             pending.insert(form_id.clone(), form);
             if blocking {
                 live.touch();

@@ -1,19 +1,14 @@
 // A message the agent sent to another session (plyfold-mailbox send_message), shown as its own card in the transcript:
 // to whom, what it said, and whether it went, is waiting for the person, or was declined
+export { isMailCall } from "@/state/toolGroups";
 import { useState } from "react";
 import { Ban, ChevronRight, CircleCheck, CircleX, Send } from "lucide-react";
 
 import { useT, type MessageKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { ToolCall } from "@/state/transcript";
-import { mailboxTool } from "@/lib/mailboxTool";
 import { useStore } from "@/state/store";
 import { Spinner } from "../icons";
-
-/** Plyfold's send_message tool, however the agent names its MCP tools */
-export function isMailCall(tool: Pick<ToolCall, "toolName" | "title">): boolean {
-  return mailboxTool(tool) === "send_message";
-}
 
 type MailState = "sending" | "sent" | "declined" | "answered" | "failed";
 

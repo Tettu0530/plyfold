@@ -14,7 +14,7 @@ import { InitGitButton } from "./InitGit";
 import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
 
 import { AttachBox, useAttachments } from "./Attachments";
-import { MentionMenu, removeMention, useMention } from "./Mention";
+import { MentionMenu, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { RepoPicker } from "./RepoPicker";
@@ -32,6 +32,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { CHIP_TRIGGER, COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
 import { checkUltraForm, defaultUltraForm, type UltraForm } from "./ultraForm";
 import { ultraErrorText, UltraSettings } from "./UltraWorkflowStart";
+import { removeMention } from "@/lib/mention";
 
 type StartKind = "conversation" | "coding" | "parallel" | "continue" | "ultra";
 const START_KINDS: StartKind[] = ["conversation", "coding", "parallel", "continue", "ultra"];

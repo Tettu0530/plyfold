@@ -45,6 +45,52 @@ impl Store {
         Ok(History { events: coalesce_chunks(kept.into_iter().flatten().collect()), upto })
     }
 
+    /// The end of the session's log, for a reader that should not get all of it (a phone): events are read back from
+    /// the latest until `budget` bytes are kept, then cut at a prompt so the first turn is whole. `shrink` rewrites a
+    /// payload before it counts, or drops the event. The flag says whether earlier events were left out
+    pub fn history_tail(&self, session_id: &str, budget: usize, shrink: impl Fn(&mut EventRecord) -> bool) -> Result<(History, bool), StoreError> {
+        const PAGE: i64 = 500;
+        self.flush();
+        let mut kept: Vec<EventRecord> = Vec::new();
+        let (mut upto, mut before, mut size, mut cut) = (0, i64::MAX, 0, false);
+        'pages: loop {
+            let page = {
+                let conn = self.read_conn();
+                let mut stmt =
+                    conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3")?;
+                stmt.query_map(params![session_id, before, PAGE], crate::row_to_event)?.collect::<Result<Vec<_>, _>>()?
+            };
+            let Some(last) = page.last() else { break };
+            before = last.id;
+            for mut ev in page {
+                upto = upto.max(ev.id);
+                if !shrink(&mut ev) {
+                    continue;
+                }
+                size += ev.payload.len();
+                if size > budget && !kept.is_empty() {
+                    cut = true;
+                    break 'pages;
+                }
+                kept.push(ev);
+            }
+        }
+        kept.reverse();
+        if cut && let Some(first) = kept.iter().position(is_prompt) {
+            kept.drain(..first);
+        }
+        Ok((History { events: coalesce_chunks(kept), upto }, cut))
+    }
+
+    /// The events after `after`, at most `limit` of them, shrunk as in `history_tail`
+    pub fn history_since(&self, session_id: &str, after: i64, limit: usize, shrink: impl Fn(&mut EventRecord) -> bool) -> Result<History, StoreError> {
+        self.flush();
+        let mut events = self.events_flushed(session_id, Some(after), limit)?;
+        let upto = events.last().map_or(after, |e| e.id);
+        events.retain_mut(|e| shrink(e));
+        Ok(History { events: coalesce_chunks(events), upto })
+    }
+
     /// A saved transcript, when it was saved in this `format` and the log has not grown since. The pages in order:
     /// the first holds everything but the items, the rest hold the items
     pub fn transcript_pages(&self, session_id: &str, format: &str) -> Result<Option<Vec<String>>, StoreError> {
@@ -76,6 +122,13 @@ impl Store {
         tx.commit()?;
         Ok(true)
     }
+}
+
+/// Whether the event is a prompt sent to the agent
+fn is_prompt(ev: &EventRecord) -> bool {
+    matches!(ev.kind, EventKind::FrameOut | EventKind::ForkOut)
+        && ev.payload.contains("\"session/prompt\"")
+        && serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v["method"] == "session/prompt")
 }
 
 struct ParsedTextChunk {
