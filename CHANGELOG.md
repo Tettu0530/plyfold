@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-24
+
 ### Added
 
 - Plyfold Remote: follow and operate your sessions from your phone, over your own Tailscale network. Plyfold serves the page from your computer, and no server run by Plyfold's makers is involved. It is off until you turn it on in Settings → Connections. See [docs/remote.md](docs/remote.md).
@@ -1068,6 +1070,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.30.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.0
 [0.29.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.29.1
 [0.29.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.29.0
 [0.28.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.28.1
