@@ -1,4 +1,4 @@
-// Plyfold Remote: the page a phone opens (src/remote) and Settings → Remote
+// Plyfold Remote: the page a phone opens (src/remote) and Settings → Connections
 export const remote = {
   needsYou: "À traiter",
   sessions: "Sessions",
@@ -13,7 +13,7 @@ export const remote = {
   cut: "Les messages précédents sont sur l'ordinateur",
   noMessages: "Aucun message pour l'instant",
   pairTitle: "Associer ce téléphone",
-  pairHint: "Dans Plyfold sur l'ordinateur, ouvrez Paramètres → À distance et saisissez le code à 6 chiffres.",
+  pairHint: "Dans Plyfold sur l'ordinateur, ouvrez Paramètres → Connexions et saisissez le code à 6 chiffres.",
   addToHome: "Choisissez « Sur l'écran d'accueil » dans le bouton de partage du navigateur, puis ouvrez Plyfold depuis la nouvelle icône.",
   pair: "Associer",
   codeRefused: "Le code est incorrect ou a expiré. Obtenez-en un nouveau sur l'ordinateur.",
@@ -36,8 +36,8 @@ export const remote = {
   viewOnly: "Un appareil approuvé peut lire les conversations de toutes les sessions. Pour envoyer ou répondre, il doit être autorisé à agir.",
   check: "Vérifier à nouveau",
   unapproved: "Approuvez ce téléphone sur l'ordinateur",
-  unapprovedHint: "Dans Plyfold sur l'ordinateur, ouvrez Paramètres → À distance et approuvez cet appareil. Cet écran changera tout seul.",
-  viewing: "Cet appareil peut seulement consulter. Autorisez-le à agir sur l'ordinateur, dans Paramètres → À distance.",
+  unapprovedHint: "Dans Plyfold sur l'ordinateur, ouvrez Paramètres → Connexions et approuvez cet appareil. Cet écran changera tout seul.",
+  viewing: "Cet appareil peut seulement consulter. Autorisez-le à agir sur l'ordinateur, dans Paramètres → Connexions.",
   message: "Écrire un message",
   stop: "Arrêter",
   tooLong: "Trop long pour être affiché en entier. Autorisez-le sur l'ordinateur.",
@@ -74,7 +74,7 @@ export const remote = {
   notifications: "Notifications",
   notifyThis: "Notifier cet appareil",
   thisDevice: "Cet appareil",
-  canOperate: "Il peut consulter et agir. Modifiez cela sur l'ordinateur, dans Paramètres → À distance.",
+  canOperate: "Il peut consulter et agir. Modifiez cela sur l'ordinateur, dans Paramètres → Connexions.",
   close: "Fermer",
   stuck: "Sessions arrêtées",
   search: "Rechercher des sessions",

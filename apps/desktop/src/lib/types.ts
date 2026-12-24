@@ -526,8 +526,6 @@ export interface FileStat {
 }
 
 export type EditorChoice = "auto" | "zed" | "cursor" | "code" | "finder";
-export type PanelMode = "subpanel" | "hybrid" | "legacy";
-
 export interface AppSettings {
   /** Plyfold Remote: let paired phones view the sessions */
   remote: boolean;
@@ -559,11 +557,8 @@ export interface AppSettings {
   theme?: ThemeSetting;
   /** Size of the whole UI in percent */
   ui_scale: number;
-  /** "system" follows macOS Reduce motion */
   /** Show the agent's thinking expanded */
   thoughts_expanded: boolean;
-  /** Reopen the sessions that were in panes when the app quit */
-  restore_panes: boolean;
   /** Profile for new sessions ("" = the one used last) */
   default_profile: string;
   /** Permission mode a new coding session starts in, when the agent has it ("" = the agent's own default) */
@@ -576,24 +571,16 @@ export interface AppSettings {
   sidebar_hide_suspended?: boolean;
   /** Sidebar groups in the order the user placed them (repository paths) */
   sidebar_group_order?: string[];
-  /** The bar along the bottom of the window; off puts what it holds in the title bar */
-  status_bar?: boolean;
-  /** Maximum number of balances in the status bar */
-  quota_summary_count?: number;
   quota_summary_window?: "five_hour" | "week" | "lower" | "both";
   /** Add messages to a running turn when the agent supports it */
   steer_while_working?: boolean;
-  /** How many queued tasks may run at once */
+  /** How many queued tasks, and how many verification commands of comparisons, may run at once */
   max_parallel?: number;
-  /** How many verification commands may run at once across comparisons */
-  max_parallel_checks?: number;
   /** Minutes a session may sit idle before its agent is stopped (0: never) */
   suspend_after_minutes?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */
   resume_after_limit?: boolean;
   subagents_via_plyfold?: boolean;
-  /** Where session companion tools open: "subpanel" / "hybrid" / "legacy" */
-  panel_mode?: PanelMode;
   /** How a Markdown file opens in the file view */
   markdown_mode?: MarkdownMode;
 }
@@ -1195,7 +1182,7 @@ export interface CombineOutcome {
   message: string | null;
 }
 
-/** Settings → Remote */
+/** Settings → Connections */
 /** What a paired device may do */
 export type RemoteAccess = "view" | "operate";
 

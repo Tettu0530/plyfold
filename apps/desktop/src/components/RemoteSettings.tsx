@@ -1,4 +1,4 @@
-// Settings → Remote: turn it on, how to reach this computer from a phone, pairing, and the paired devices
+// Settings → Connections: turn it on, how to reach this computer from a phone, pairing, and the paired devices
 import { RefreshCw, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 

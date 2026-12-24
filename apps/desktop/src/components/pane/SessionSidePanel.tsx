@@ -3,7 +3,7 @@ import { isStopped } from "@/lib/types";
 // Unified right-hand companion subpanel inside a session pane:
 // consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
 
-import { ArrowUpRight, Bot, FileText, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, SquareTerminal, X } from "lucide-react";
+import { Bot, FileText, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, SquareTerminal, X } from "lucide-react";
 import { lazy, memo, Suspense, useEffect, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -16,7 +16,6 @@ import {
   delegatedChildren,
   delegatedPaneId,
   delegatedSessionOf,
-  panelModeOf,
   subagentPaneOf,
   useIsGitFolder,
   useStore,
@@ -54,7 +53,6 @@ function SidePanelContent({
   lastSubagentId,
   record: r,
 }: PanelProps & { panel: Panel; lastSubagentId: React.RefObject<string | null>; record: SessionRecord }) {
-  const isFullSubpanel = useStore((s) => panelModeOf(s.settings) === "subpanel");
   const t = useT();
   const hasSideChat = useStore((s) => !!s.sideChats[mainId]);
   const subagentIds = useStore((s) => s.subagentsByParent[mainId] ?? EMPTY_LIST);
@@ -125,11 +123,9 @@ function SidePanelContent({
   }, [activeSubId, lastSubagentId]);
 
   const [width, setWidth, resetWidth] = useSideColumnWidth(pane, "plyfold.sidePanelWidth");
-  const { openSidePanel, closeSidePanel, popOutFiles, popOutSubagent } = useStore.getState();
+  const { openSidePanel, closeSidePanel } = useStore.getState();
 
   const showSubagentTab = childCount > 0 || panel.tab === "subagent";
-  const showPlanTab = isFullSubpanel || panel.tab === "plan";
-  const showShellsTab = isFullSubpanel || panel.tab === "shells";
   const showSideChatTab = canSideChat || hasSideChat || panel.tab === "sideChat";
   const showReviewTab = inRepo || !!r.reviewer || panel.tab === "review";
   const showWorkflowTab = workflowIds.length > 0 || panel.tab === "workflow";
@@ -140,16 +136,6 @@ function SidePanelContent({
     const prevValid = prev && (prevDelegated ? !!useStore.getState().records[prevDelegated] : !!useStore.getState().subagents[subagentPaneOf(mainId, prev)]);
     const target = prevValid ? prev : onlyChild;
     openSidePanel(mainId, { tab: "subagent", subagentId: target });
-  };
-
-  const canPopOut = !isFullSubpanel && (panel.tab === "files" || (panel.tab === "subagent" && activeSubId !== null));
-  const handlePopOut = () => {
-    if (panel.tab === "files") popOutFiles(mainId);
-    else if (panel.tab === "subagent" && activeSubId) {
-      const delegated = delegatedSessionOf(activeSubId);
-      if (delegated) void useStore.getState().openInPane(delegated);
-      else popOutSubagent(mainId, activeSubId);
-    }
   };
 
   const tabClass = (active: boolean) =>
@@ -214,42 +200,38 @@ function SidePanelContent({
               {panel.tab === "files" && <span className="max-w-28 truncate font-medium">{t("pane.files")}</span>}
               {fileCount > 0 && <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{fileCount}</span>}
             </button>
-            {showPlanTab && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={panel.tab === "plan"}
-                aria-label={t("pane.plan")}
-                title={t("pane.plan")}
-                onClick={() => openSidePanel(mainId, { tab: "plan" })}
-                className={tabClass(panel.tab === "plan")}
-              >
-                <ListChecks className="size-3.5 shrink-0" aria-hidden />
-                {panel.tab === "plan" && <span className="max-w-28 truncate font-medium">{t("pane.plan")}</span>}
-                {plan.length > 0 && (
-                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
-                    {donePlan}/{plan.length}
-                  </span>
-                )}
-              </button>
-            )}
-            {showShellsTab && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={panel.tab === "shells"}
-                aria-label={t("pane.shells")}
-                title={t("pane.shells")}
-                onClick={() => openSidePanel(mainId, { tab: "shells" })}
-                className={tabClass(panel.tab === "shells")}
-              >
-                <SquareTerminal className={cn("size-3.5 shrink-0", runningShells > 0 && "text-working")} aria-hidden />
-                {panel.tab === "shells" && <span className="max-w-28 truncate font-medium">{t("pane.shells")}</span>}
-                {(runningShells > 0 || rows.length > 0) && (
-                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{runningShells || rows.length}</span>
-                )}
-              </button>
-            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={panel.tab === "plan"}
+              aria-label={t("pane.plan")}
+              title={t("pane.plan")}
+              onClick={() => openSidePanel(mainId, { tab: "plan" })}
+              className={tabClass(panel.tab === "plan")}
+            >
+              <ListChecks className="size-3.5 shrink-0" aria-hidden />
+              {panel.tab === "plan" && <span className="max-w-28 truncate font-medium">{t("pane.plan")}</span>}
+              {plan.length > 0 && (
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+                  {donePlan}/{plan.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={panel.tab === "shells"}
+              aria-label={t("pane.shells")}
+              title={t("pane.shells")}
+              onClick={() => openSidePanel(mainId, { tab: "shells" })}
+              className={tabClass(panel.tab === "shells")}
+            >
+              <SquareTerminal className={cn("size-3.5 shrink-0", runningShells > 0 && "text-working")} aria-hidden />
+              {panel.tab === "shells" && <span className="max-w-28 truncate font-medium">{t("pane.shells")}</span>}
+              {(runningShells > 0 || rows.length > 0) && (
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{runningShells || rows.length}</span>
+              )}
+            </button>
             {showSideChatTab && (
               <button
                 type="button"
@@ -280,17 +262,6 @@ function SidePanelContent({
             )}
           </div>
 
-          {canPopOut && (
-            <button
-              type="button"
-              aria-label={t("side.popOut")}
-              title={t("side.popOut")}
-              onClick={handlePopOut}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <ArrowUpRight className="size-3.5" aria-hidden />
-            </button>
-          )}
           <button
             type="button"
             aria-label={t("side.closePanel")}

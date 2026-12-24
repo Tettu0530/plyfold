@@ -344,12 +344,7 @@ export function SettingsView() {
                   <Switch id="st-resume" checked={settings.resume_after_limit ?? true} onCheckedChange={(v) => change({ resume_after_limit: v })} />
                 </Row>
                 <Row label={t("settings.maxParallel")} htmlFor="st-parallel" detail={t("settings.maxParallelDetail")}>
-                  <NumberField
-                    id="st-parallel"
-                    value={settings.max_parallel ?? 2}
-                    max={MAX_PARALLEL}
-                    onChange={(v) => change({ max_parallel: v, max_parallel_checks: v })}
-                  />
+                  <NumberField id="st-parallel" value={settings.max_parallel ?? 2} max={MAX_PARALLEL} onChange={(v) => change({ max_parallel: v })} />
                 </Row>
                 <Row label={t("settings.stall")} detail={t("settings.stallDetail")}>
                   <Segmented<number>

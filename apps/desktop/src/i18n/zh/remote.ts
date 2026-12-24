@@ -1,4 +1,4 @@
-// Plyfold Remote: the page a phone opens (src/remote) and Settings → Remote
+// Plyfold Remote: the page a phone opens (src/remote) and Settings → Connections
 export const remote = {
   needsYou: "待处理",
   sessions: "会话",
@@ -13,7 +13,7 @@ export const remote = {
   cut: "更早的消息请在电脑上查看",
   noMessages: "还没有消息",
   pairTitle: "配对这部手机",
-  pairHint: "在电脑上的 Plyfold 中打开“设置 → 远程”，输入显示的 6 位代码。",
+  pairHint: "在电脑上的 Plyfold 中打开“设置 → 连接”，输入显示的 6 位代码。",
   addToHome: "在浏览器的分享按钮中选择“添加到主屏幕”，然后从新图标打开。",
   pair: "配对",
   codeRefused: "代码错误或已过期。请在电脑上获取新代码。",
@@ -35,8 +35,8 @@ export const remote = {
   viewOnly: "已批准的设备可以阅读所有会话的对话。发送或回答需要逐台允许操作。",
   check: "重新检查",
   unapproved: "请在电脑上批准",
-  unapprovedHint: "在电脑上的 Plyfold 中打开“设置 → 远程”，批准这台等待中的设备。批准后，此画面会自动切换。",
-  viewing: "此设备只能查看。可在电脑的“设置 → 远程”中允许操作。",
+  unapprovedHint: "在电脑上的 Plyfold 中打开“设置 → 连接”，批准这台等待中的设备。批准后，此画面会自动切换。",
+  viewing: "此设备只能查看。可在电脑的“设置 → 连接”中允许操作。",
   message: "输入消息",
   stop: "停止",
   tooLong: "内容过长，无法完整显示。请在电脑上允许。",
@@ -73,7 +73,7 @@ export const remote = {
   notifications: "通知",
   notifyThis: "通知此设备",
   thisDevice: "此设备",
-  canOperate: "可以查看和操作。可在电脑的“设置 → 远程”中更改。",
+  canOperate: "可以查看和操作。可在电脑的“设置 → 连接”中更改。",
   close: "关闭",
   stuck: "已停止的会话",
   search: "搜索会话",

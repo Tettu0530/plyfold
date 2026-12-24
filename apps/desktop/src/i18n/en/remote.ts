@@ -1,4 +1,4 @@
-// Plyfold Remote: the page a phone opens (src/remote) and Settings → Remote
+// Plyfold Remote: the page a phone opens (src/remote) and Settings → Connections
 export const remote = {
   needsYou: "Needs you",
   sessions: "Sessions",
@@ -13,7 +13,7 @@ export const remote = {
   cut: "Earlier messages are on the computer",
   noMessages: "No messages yet",
   pairTitle: "Pair this phone",
-  pairHint: "In Plyfold on the computer, open Settings → Remote and enter the 6-digit code shown there.",
+  pairHint: "In Plyfold on the computer, open Settings → Connections and enter the 6-digit code shown there.",
   addToHome: "Choose “Add to Home Screen” from the browser's share button, then open Plyfold from the new icon.",
   pair: "Pair",
   codeRefused: "The code is wrong or has expired. Get a new one on the computer.",
@@ -36,8 +36,8 @@ export const remote = {
   viewOnly: "An approved device can read every session's conversation. To send or answer, it must be allowed to operate.",
   check: "Check again",
   unapproved: "Approve this phone on the computer",
-  unapprovedHint: "In Plyfold on the computer, open Settings → Remote and approve this device. This screen then changes by itself.",
-  viewing: "This device can only view. Allow it to operate on the computer, in Settings → Remote.",
+  unapprovedHint: "In Plyfold on the computer, open Settings → Connections and approve this device. This screen then changes by itself.",
+  viewing: "This device can only view. Allow it to operate on the computer, in Settings → Connections.",
   message: "Write a message",
   stop: "Stop",
   tooLong: "This is too long to show in full. Allow it on the computer.",
@@ -74,7 +74,7 @@ export const remote = {
   notifications: "Notifications",
   notifyThis: "Notify this device",
   thisDevice: "This device",
-  canOperate: "It can view and operate. Change this on the computer in Settings → Remote.",
+  canOperate: "It can view and operate. Change this on the computer in Settings → Connections.",
   close: "Close",
   stuck: "Stopped sessions",
   search: "Search sessions",

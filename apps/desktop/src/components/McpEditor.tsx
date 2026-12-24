@@ -46,7 +46,7 @@ function emptyMcpServer(): McpServerForm {
   };
 }
 
-/** The list of MCP servers, used both for one profile (Profiles) and for every profile (Settings → MCP) */
+/** The list of MCP servers, used both for one profile (Profiles) and for every profile (Settings → Connections) */
 export function McpEditor({ servers, onChange }: { servers: McpServerForm[]; onChange: (next: McpServerForm[]) => void }) {
   const t = useT();
   const patch = (i: number, next: Partial<McpServerForm>) => onChange(servers.map((s, j) => (j === i ? { ...s, ...next } : s)));

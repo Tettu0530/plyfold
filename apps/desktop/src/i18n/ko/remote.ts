@@ -1,4 +1,4 @@
-// Plyfold Remote: the page a phone opens (src/remote) and Settings → Remote
+// Plyfold Remote: the page a phone opens (src/remote) and Settings → Connections
 export const remote = {
   needsYou: "확인 필요",
   sessions: "세션",
@@ -13,7 +13,7 @@ export const remote = {
   cut: "이전 메시지는 컴퓨터에서 볼 수 있습니다",
   noMessages: "아직 메시지가 없습니다",
   pairTitle: "이 휴대폰 등록",
-  pairHint: "컴퓨터의 Plyfold에서 설정 → 원격을 열고 표시된 6자리 코드를 입력하세요.",
+  pairHint: "컴퓨터의 Plyfold에서 설정 → 연결을 열고 표시된 6자리 코드를 입력하세요.",
   addToHome: "브라우저의 공유 버튼에서 ‘홈 화면에 추가’를 선택한 뒤 새 아이콘으로 여세요.",
   pair: "등록",
   codeRefused: "코드가 틀렸거나 만료되었습니다. 컴퓨터에서 새 코드를 받으세요.",
@@ -35,8 +35,8 @@ export const remote = {
   viewOnly: "승인한 기기는 모든 세션의 대화를 읽을 수 있습니다. 보내거나 답하려면 기기별로 조작을 허용해야 합니다.",
   check: "다시 확인",
   unapproved: "컴퓨터에서 승인하세요",
-  unapprovedHint: "컴퓨터의 Plyfold에서 설정 → 원격을 열고 승인 대기 중인 이 기기를 승인하세요. 승인되면 화면이 자동으로 바뀝니다.",
-  viewing: "이 기기는 보기만 할 수 있습니다. 조작은 컴퓨터의 설정 → 원격에서 허용할 수 있습니다.",
+  unapprovedHint: "컴퓨터의 Plyfold에서 설정 → 연결을 열고 승인 대기 중인 이 기기를 승인하세요. 승인되면 화면이 자동으로 바뀝니다.",
+  viewing: "이 기기는 보기만 할 수 있습니다. 조작은 컴퓨터의 설정 → 연결에서 허용할 수 있습니다.",
   message: "메시지 입력",
   stop: "중지",
   tooLong: "내용이 길어 전부 표시할 수 없습니다. 컴퓨터에서 허용하세요.",
@@ -73,7 +73,7 @@ export const remote = {
   notifications: "알림",
   notifyThis: "이 기기에 알림",
   thisDevice: "이 기기",
-  canOperate: "보기와 조작이 가능합니다. 컴퓨터의 ‘설정 → 원격’에서 변경할 수 있습니다.",
+  canOperate: "보기와 조작이 가능합니다. 컴퓨터의 ‘설정 → 연결’에서 변경할 수 있습니다.",
   close: "닫기",
   stuck: "중단된 세션",
   search: "세션 검색",

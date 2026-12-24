@@ -783,12 +783,6 @@ export type SessionSidePanel =
   /** Workflows: one of them (null: the list), and one of its sessions opened from it */
   | { tab: "workflow"; workflowId: string | null; sessionId: string | null };
 
-export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpanel" | "hybrid" | "legacy" {
-  // Trial: everything of a session is in its side panel, whatever was chosen before
-  void settings;
-  return "subpanel";
-}
-
 export interface State extends PaneTabs {
   sessions: Record<string, SessionView>;
   liveTurns: Record<string, LiveTurn>;
@@ -834,10 +828,6 @@ export interface State extends PaneTabs {
   noteRecentFile: (path: string, session: string | null) => void;
   /** Open a child subagent (by default in the parent session's right subpanel, or in an explicit pane slot). */
   openSubagent: (parentId: string, subagentId: string, slot?: number) => void;
-  /** Pop a child subagent out into an independent pane beside its parent. */
-  popOutSubagent: (parentId: string, subagentId: string) => void;
-  /** Pop touched files out into an independent pane beside the session. */
-  popOutFiles: (id: string) => void;
   /** Cancel a running child subagent without cancelling its parent turn. */
   cancelSubagent: (parentId: string, subagentId: string) => Promise<void>;
   sendToSession: (from: string, to: string, text: string, attachments: Attached[]) => Promise<string | null>;
@@ -1695,10 +1685,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       keybindings: {},
       ui_scale: 100,
       thoughts_expanded: false,
-      restore_panes: true,
       default_profile: "",
       default_mode: "",
-      panel_mode: "hybrid",
       markdown_mode: "preview",
       remote: false,
     },
@@ -2176,23 +2164,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     openFiles: (id) => {
       const s = get();
-      const mode = panelModeOf(s.settings);
-      const pane = filesPaneOf(id);
-      const shown = paneOf(s, pane);
-      if (mode === "legacy") {
-        if (shown !== undefined) {
-          get().selectTab(pane, shown);
-          return;
-        }
-        const beside = paneOf(s, id) ?? s.focusedPane;
-        const slot = get().splitPane(beside, "right", null);
-        void get().openInPane(pane, slot, `${id}:files`);
-        return;
-      }
-      if (mode === "hybrid" && shown !== undefined) {
-        get().selectTab(pane, shown);
-        return;
-      }
       const sessionSlot = paneOf(s, id);
       if (sessionSlot === undefined) {
         void get().openInPane(id);
@@ -2200,21 +2171,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         get().selectTab(id, sessionSlot);
       }
       get().openSidePanel(id, { tab: "files" });
-    },
-
-    popOutFiles: (id) => {
-      const s = get();
-      if (s.sidePanels[id]?.tab === "files") get().closeSidePanel(id);
-      const pane = filesPaneOf(id);
-      const shown = paneOf(s, pane);
-      if (shown !== undefined) {
-        get().selectTab(pane, shown);
-        return;
-      }
-      // Next to the session's pane
-      const beside = paneOf(s, id) ?? s.focusedPane;
-      const slot = get().splitPane(beside, "right", null);
-      void get().openInPane(pane, slot, `${id}:files`);
     },
 
     openFile: (path, line, endLine) => {
@@ -2256,7 +2212,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     openSubagent: (parentId, subagentId, slot) => {
       const s = get();
-      const mode = panelModeOf(s.settings);
       const canonical = canonicalSubagentId(subagentId);
       const pane = subagentPaneOf(parentId, canonical);
       const shown = paneOf(s, pane);
@@ -2265,22 +2220,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       }
       if (slot !== undefined) {
         void get().openInPane(pane, slot, `${parentId}:subagent`);
-        return;
-      }
-      if (mode === "legacy") {
-        if (shown !== undefined) {
-          get().selectTab(pane, shown);
-          return;
-        }
-        const sibling = openTabs(s).find((tab) => subagentTargetOf(tab)?.parentId === parentId);
-        const siblingSlot = sibling ? paneOf(s, sibling) : undefined;
-        if (siblingSlot !== undefined) {
-          void get().openInPane(pane, siblingSlot, `${parentId}:subagent`);
-          return;
-        }
-        const beside = paneOf(s, parentId) ?? s.focusedPane;
-        const nextSlot = get().splitPane(beside, "right", null);
-        void get().openInPane(pane, nextSlot, `${parentId}:subagent`);
         return;
       }
       // Opening a subagent from its card shows it in the side panel. A tab left from an earlier pop-out would keep it
@@ -2293,34 +2232,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         get().selectTab(parentId, parentSlot);
       }
       get().openSidePanel(parentId, { tab: "subagent", subagentId: canonical });
-    },
-
-    popOutSubagent: (parentId, subagentId) => {
-      const s = get();
-      const canonical = canonicalSubagentId(subagentId);
-      if (s.sidePanels[parentId]?.tab === "subagent") get().closeSidePanel(parentId);
-      const pane = subagentPaneOf(parentId, canonical);
-      const shown = paneOf(s, pane);
-      if (shown !== undefined) {
-        get().selectTab(pane, shown);
-        return;
-      }
-      if (s.sessions[parentId] && !s.sessions[parentId].historyLoaded) {
-        void loadSession(parentId);
-      }
-      // Reuse a pane that already holds a subagent tab for this parent so peeking at many subagents opens neat tabs.
-      const sibling = openTabs(s).find((tab) => {
-        const target = subagentTargetOf(tab);
-        return target?.parentId === parentId;
-      });
-      const siblingSlot = sibling ? paneOf(s, sibling) : undefined;
-      if (siblingSlot !== undefined) {
-        void get().openInPane(pane, siblingSlot, `${parentId}:subagent`);
-        return;
-      }
-      const beside = paneOf(s, parentId) ?? s.focusedPane;
-      const nextSlot = get().splitPane(beside, "right", null);
-      void get().openInPane(pane, nextSlot, `${parentId}:subagent`);
     },
 
     openProfiles: () => {
@@ -2479,7 +2390,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
 
     openSideChat: async (mainId) => {
-      if (panelModeOf(get().settings) !== "legacy" && get().sidePanels[mainId]?.tab !== "sideChat") {
+      if (get().sidePanels[mainId]?.tab !== "sideChat") {
         set((s) => ({ sidePanels: { ...s.sidePanels, [mainId]: { tab: "sideChat" } } }));
       }
       if (get().sideChats[mainId]) return;

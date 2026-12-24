@@ -42,7 +42,7 @@ export function useCompareChecks(group: string, repo: string | null, members: Se
   const [fileChecks, setFileChecks] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [serialNext, setSerialNext] = useState(false);
-  const limit = useStore((s) => s.settings.max_parallel_checks ?? 2);
+  const limit = useStore((s) => s.settings.max_parallel ?? 2);
   useEffect(() => setCheckLimit(limit), [limit]);
   const verification = useVerification(group);
   const [evidence, setEvidence] = useState<Record<string, CandidateEvidence>>({});

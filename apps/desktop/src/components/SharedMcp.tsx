@@ -1,4 +1,4 @@
-// MCP servers set up once and passed to every profile (Settings → MCP). A profile's own server with the same name
+// MCP servers set up once and passed to every profile (Settings → Connections). A profile's own server with the same name
 // takes the shared one's place
 
 import { useEffect, useState } from "react";

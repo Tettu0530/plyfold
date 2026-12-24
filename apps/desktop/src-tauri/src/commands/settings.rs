@@ -50,8 +50,6 @@ pub(crate) struct AppSettings {
     pub(crate) ui_scale: u32,
     /// Show the agent's thinking expanded instead of collapsed
     pub(crate) thoughts_expanded: bool,
-    /// Reopen the sessions that were in panes when the app quit
-    pub(crate) restore_panes: bool,
     /// Profile for new sessions: "" uses the one used last
     pub(crate) default_profile: String,
     /// Permission mode a new coding session starts in, when the agent has it ("" = the agent's own default)
@@ -64,24 +62,16 @@ pub(crate) struct AppSettings {
     pub(crate) sidebar_hide_suspended: bool,
     /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
     pub(crate) sidebar_group_order: Vec<String>,
-    /// Show the bar along the bottom of the window (usage limits, inbox, notifications); off puts them in the title bar
-    pub(crate) status_bar: bool,
-    /// Maximum number of profiles whose balance appears in the status bar (or the title bar)
-    pub(crate) quota_summary_count: u32,
     /// Which limit window that balance shows: "five_hour" / "week" / "lower" (whichever has less left) / "both"
     pub(crate) quota_summary_window: String,
-    /// How many queued tasks may run at once
+    /// How many queued tasks, and how many verification commands of comparisons, may run at once
     pub(crate) max_parallel: u32,
-    /// How many verification commands may run at once across comparisons
-    pub(crate) max_parallel_checks: u32,
     /// Send a prompt that hit a usage limit again, with the same key, when the limit lifts
     pub(crate) resume_after_limit: bool,
     /// Claude Code hands work to Plyfold sessions (delegate) instead of its own subagents, so the turn stays free
     pub(crate) subagents_via_plyfold: bool,
     /// Stop the agent of a session idle this many minutes to free memory (0: never); the next prompt reopens it
     pub(crate) suspend_after_minutes: u32,
-    /// Where session companion tools open: "subpanel" / "hybrid" / "legacy"
-    pub(crate) panel_mode: String,
     /// How a Markdown file opens in the file view: "preview" / "edit" (rich editor) / "source" (plain text)
     pub(crate) markdown_mode: String,
     /// Plyfold Remote: let paired phones view the sessions
@@ -109,22 +99,17 @@ impl Default for AppSettings {
             theme: "dark".into(),
             ui_scale: 100,
             thoughts_expanded: false,
-            restore_panes: true,
             default_profile: String::new(),
             default_mode: String::new(),
             chat_group_name: String::new(),
             sidebar_sort: "recent".into(),
             sidebar_hide_suspended: false,
             sidebar_group_order: Vec::new(),
-            status_bar: true,
-            quota_summary_count: 2,
             quota_summary_window: "lower".into(),
             max_parallel: 2,
-            max_parallel_checks: 2,
             resume_after_limit: true,
             subagents_via_plyfold: true,
             suspend_after_minutes: 15,
-            panel_mode: "hybrid".into(),
             markdown_mode: "preview".into(),
             remote: false,
         }
@@ -260,10 +245,8 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppSt
         || settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
-        || !(1..=8).contains(&settings.quota_summary_count)
         || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
         || !(1..=99).contains(&settings.max_parallel)
-        || !(1..=99).contains(&settings.max_parallel_checks)
         || settings.suspend_after_minutes > 24 * 60
     {
         return Err(plyfold_i18n::tr!(

@@ -1,7 +1,6 @@
 import type { side as source } from "../ja/side";
 
 export const side: Record<keyof typeof source, string> = {
-  open: "Side chat",
   ask: "Ask in side chat",
   removeQuote: "Remove quote",
   title: "Side chat",
@@ -29,7 +28,6 @@ export const side: Record<keyof typeof source, string> = {
   panelLabel: "Side panel",
   openPanel: "Open side panel",
   closePanel: "Close side panel",
-  popOut: "Open in separate pane",
   backToList: "Back to list",
   selectReviewer: "Choose a reviewer",
 };
