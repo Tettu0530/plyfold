@@ -10,19 +10,22 @@ import { api, inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
 import type { FileHit, ProfileSummary, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { profileAddresses, profileRecipientId, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
+import { profileAddresses, profileRecipientId, sessionAddress, UNSPACED, type SessionRecipient } from "@/lib/sessionAddress";
 import { agentName, ProviderLogo, profileTitle } from "../icons";
+
+const TYPED = new RegExp(`(^|[\\s(（${UNSPACED}])@("(?:[^"\\r\\n]|"")*"?|[^\\s@"]*)$`, "u");
+const UNSPACED_START = new RegExp(`^[${UNSPACED}]`, "u");
 
 /** The "@query" being typed right before the caret, or null */
 export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
-  const m = /(^|\s)@("(?:[^"\r\n]|"")*"?|[^\s@"]*)$/.exec(text.slice(0, caret));
+  const m = TYPED.exec(text.slice(0, caret));
   if (!m) return null;
   return { start: caret - m[2].length - 1, query: m[2] };
 }
 
 /** The @token still being written at the caret: not one that names a path already picked (the caret back after a
  * quoted path, for example), which is finished */
-export function activeMention(text: string, caret: number, picked?: readonly string[]): { start: number; query: string } | null {
+export function activeMention(text: string, caret: number, picked?: readonly string[], addresses?: readonly string[]): { start: number; query: string } | null {
   const at = mentionAt(text, caret);
   if (!at) return null;
   // A quoted path whose closing quote is typed is finished, picked or not
@@ -30,6 +33,8 @@ export function activeMention(text: string, caret: number, picked?: readonly str
   const path = queryPath(at.query);
   // A picked path, or one with text typed straight after it (Japanese often goes on without a space)
   if (picked?.some((p) => path === p || (path.startsWith(p) && !p.endsWith("/")))) return null;
+  // The address of a recipient already picked, also with text straight after it ("@Codex-work" is still another one)
+  if (addresses?.some((a) => path === a || (path.startsWith(a) && UNSPACED_START.test(path.slice(a.length))))) return null;
   return at;
 }
 
@@ -60,9 +65,9 @@ export function insertMention(text: string, start: number, caret: number, path: 
   return { text: text.slice(0, start) + token + rest, caret: caretAt };
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** "@path" as a whole token: at the start or after whitespace, and followed by whitespace or the end */
-const mentionRe = (path: string, flags = "") => new RegExp(`(^|\\s)${escapeRe(mentionToken(path))}(?=\\s|$)`, flags);
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+/** "@path" as a whole token: whitespace, the ends of the text or a script written without spaces around it */
+const mentionRe = (path: string, flags = "") => new RegExp(`(^|[\\s(（${UNSPACED}])${escapeRe(mentionToken(path))}(?=[\\s${UNSPACED}]|$)`, `${flags}u`);
 
 /** Whether the text still mentions this path */
 export function hasMention(text: string, path: string): boolean {
@@ -91,7 +96,7 @@ interface Options {
   /** Profiles that can be given work, each in a session of its own */
   profiles?: readonly ProfileSummary[];
   /** Recipients the message already has: not offered again */
-  exclude?: readonly string[];
+  recipients?: readonly SessionRecipient[];
   onPickRecipient?: (recipient: SessionRecipient) => void;
   /** Paths already picked (attached by their "@path"): a token naming one is finished, so nothing is offered for it */
   picked?: readonly string[];
@@ -139,7 +144,7 @@ export function placeRecipient(text: string, token: { start: number }, caret: nu
   return { text: head + inserted + rest, caret: head.length + inserted.length };
 }
 
-export function useMention({ root, text, setText, textRef, onPick, sessions, profiles, exclude, onPickRecipient, picked }: Options) {
+export function useMention({ root, text, setText, textRef, onPick, sessions, profiles, recipients, onPickRecipient, picked }: Options) {
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<FileSearchResult | null>(null);
   const [searchingKey, setSearchingKey] = useState<string | null>(null);
@@ -150,7 +155,16 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
   // text or the caret changes: a click that moved the caret, or the next key typed, brings the list back
   const [hidden, setHidden] = useState(false);
   useEffect(() => setHidden(false), [text, caret]);
-  const token = useMemo(() => activeMention(text, caret, picked), [text, caret, picked]);
+  const token = useMemo(
+    () =>
+      activeMention(
+        text,
+        caret,
+        picked,
+        recipients?.map((r) => r.address),
+      ),
+    [text, caret, picked, recipients],
+  );
   const tokenStart = token?.start ?? -1;
   const query = token?.query ?? "";
   const searchSessions = !!token && !!(sessions?.length || profiles?.length) && !explicitPath(query);
@@ -161,7 +175,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
   if (searchSessions) {
     const needle = query.toLowerCase();
     const named = profileAddresses(profiles ?? [], profileTitle)
-      .filter(({ profile }) => !exclude?.includes(profileRecipientId(profile.name)))
+      .filter(({ profile }) => !recipients?.some((r) => r.id === profileRecipientId(profile.name)))
       .map((p) => ({ ...p, words: [p.address, p.profile.label, p.profile.name, agentName(p.profile.agent)].map((w) => w.toLowerCase()) }))
       .filter(({ words }) => words.some((w) => w.includes(needle)));
     // "@cod" means Codex before Claude Code
@@ -169,7 +183,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
     for (const { profile, address } of [...named.filter(starts), ...named.filter((p) => !starts(p))]) hits.push({ kind: "profile", profile, address });
     const ordered = [...(sessions ?? [])].sort((a, b) => b.updated_at - a.updated_at);
     for (const session of ordered) {
-      if (exclude?.includes(session.id)) continue;
+      if (recipients?.some((r) => r.id === session.id)) continue;
       const address = sessionAddress(session);
       if ([address, session.title, session.profile, session.agent, session.branch].some((value) => value?.toLowerCase().includes(needle))) {
         hits.push({ kind: "session", session, address });

@@ -31,6 +31,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Fixed
 
 - `@` works while editing a queued message: files are attached, and sessions and profiles become who it goes to. A file whose `@` is deleted from the text is no longer sent.
+- `@` works in text written without spaces, as Japanese and Chinese are: “@Codexに頼む” still goes to Codex, a file named that way stays attached, and typing `@` right after such text opens the list.
 - Starting several sessions at once in one repository, as workflows do, could fail one of them with "failed to read .git/worktrees/…/commondir": git had met another worktree still being written. Plyfold now tries again.
 
 ## [0.28.1] - 2026-12-23

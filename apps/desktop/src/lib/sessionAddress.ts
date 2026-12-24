@@ -8,6 +8,11 @@ export type SessionPeer = Pick<SessionRecord, "id" | "title">;
  */
 export type SessionRecipient = { id: string; address: string };
 
+/** Letters of the scripts that go on without spaces: "@Codexに頼む" names Codex, and "テストは@Codex" does too */
+export const UNSPACED = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}";
+const MENTION_BEFORE = new RegExp(`[\\s(（${UNSPACED}]`, "u");
+const MENTION_AFTER = new RegExp(`[\\s,.!?;:)、。，！？：；）${UNSPACED}]`, "u");
+
 const PROFILE = "profile:";
 export const profileRecipientId = (name: string) => PROFILE + name;
 /** The profile a recipient stands for; null for a session */
@@ -133,12 +138,13 @@ export function recipientMentions(
   recipients: readonly SessionRecipient[],
 ): { tokens: { start: number; end: number; address: string }[]; leadEnd: number; all: boolean } | null {
   const tokens: { start: number; end: number; address: string }[] = [];
-  for (const r of recipients) {
+  // The longest address first: one may be the start of another
+  for (const r of [...recipients].sort((a, b) => b.address.length - a.address.length)) {
     const token = `@${r.address}`;
     for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
       const end = at + token.length;
-      const before = at === 0 || /\s/.test(text[at - 1]);
-      const after = end === text.length || /[\s,.!?;:)、。，！？：；）]/.test(text[end]);
+      const before = at === 0 || MENTION_BEFORE.test(text[at - 1]);
+      const after = end === text.length || MENTION_AFTER.test(text[end]);
       if (before && after && !tokens.some((t) => t.start < end && at < t.end)) tokens.push({ start: at, end, address: r.address });
     }
   }

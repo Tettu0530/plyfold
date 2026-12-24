@@ -80,6 +80,25 @@ describe("mentions", () => {
     expect(recipientMentions("mail x@docs or @docs-old", recipients)).toBeNull();
   });
 
+  it("takes an address written without spaces around it, as Japanese is", () => {
+    const codex = [{ id: "profile:codex", address: "Codex" }];
+    expect(recipientMentions("@Codexにテストを頼んで", codex)?.tokens).toEqual([{ start: 0, end: 6, address: "Codex" }]);
+    // Nothing is cut off the front, so the sentence still reads
+    expect(recipientMentions("@Codexにテストを頼んで", codex)?.leadEnd).toBe(0);
+    expect(recipientMentions("テストは@Codexで", codex)?.all).toBe(true);
+    expect(recipientMentions("@Codex-workに", codex)).toBeNull();
+    const both = [...codex, { id: "s1", address: "Codexの調査" }];
+    expect(recipientMentions("@Codexの調査に聞いて", both)?.tokens.map((t) => t.address)).toEqual(["Codexの調査"]);
+
+    expect(mentionAt("テストは@co", 7)).toEqual({ start: 4, query: "co" });
+    expect(mentionAt("mail x@co", 9)).toBeNull();
+    expect(activeMention("@Codexに", 7, [], ["Codex"])).toBeNull();
+    expect(activeMention("@Codex-w", 8, [], ["Codex"])).toEqual({ start: 0, query: "Codex-w" });
+    expect(hasMention("これは@src/a.tsを見て", "src/a.ts")).toBe(true);
+    expect(hasMention("@src/a.tsx", "src/a.ts")).toBe(false);
+    expect(removeMention("これは@src/a.tsを見て", "src/a.ts")).toBe("これはを見て");
+  });
+
   it("finds the @query right before the caret", () => {
     expect(mentionAt("fix @comp", 9)).toEqual({ start: 4, query: "comp" });
     expect(mentionAt("@", 1)).toEqual({ start: 0, query: "" });

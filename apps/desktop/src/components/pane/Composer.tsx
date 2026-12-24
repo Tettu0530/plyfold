@@ -607,7 +607,7 @@ function QueueEdit({
     textRef: ref,
     sessions,
     profiles,
-    exclude: recipients.map((r) => r.id),
+    recipients,
     onPick: (h) =>
       setAttached((cur) => (cur.some((a) => a.wire.kind === "file" && a.wire.path === h.abs) ? cur : [...cur, { ...fromPath(h.abs), mention: h.path }])),
     onPickRecipient: (r) => setPicked((cur) => [...cur.filter((x) => x.id !== r.id), r]),
@@ -836,7 +836,7 @@ export const Composer = memo(function Composer({
     textRef,
     sessions: sessionRecipients,
     profiles: profileRecipients,
-    exclude: recipients.map((r) => r.id),
+    recipients,
     onPick: (h) => att.addMention(h.abs, h.path),
     onPickRecipient: (picked) => setRecipients((cur) => (cur.some((r) => r.id === picked.id) ? cur : [...cur, picked])),
     picked: pickedMentions,
