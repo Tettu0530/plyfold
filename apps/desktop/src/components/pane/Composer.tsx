@@ -712,7 +712,12 @@ export function CommandLayer({
     if (ref.current && textRef.current) ref.current.scrollTop = textRef.current.scrollTop;
   }, [text, textRef]);
   return (
-    <div ref={ref} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden", COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP)}>
+    // A little wider than the text, so a logo at the start of a line is not cut off
+    <div
+      ref={ref}
+      aria-hidden
+      className={cn("pointer-events-none absolute -inset-x-1 inset-y-0 overflow-hidden", COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP, "px-1")}
+    >
       {recipients ? (
         <>
           {recipients.map((r, i) => (
