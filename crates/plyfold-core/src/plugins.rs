@@ -71,7 +71,7 @@ pub struct PluginInfo {
     pub hooks: Vec<HookSpec>,
     /// Lists it reads to start a session from (schema 5)
     pub sources: Vec<SourceSpec>,
-    /// Whether its hooks run (Settings → Plugins can turn them off)
+    /// Whether its hooks run (the Plugins screen can turn them off)
     pub hooks_enabled: bool,
     /// Values its hooks send to the hosts they may reach (schema 4), kept in the keychain
     pub secrets: Vec<SecretSpec>,
@@ -112,7 +112,7 @@ pub struct ContextRow {
     pub tokens: u64,
 }
 
-/// A value a plugin needs, such as a webhook URL or a token, that the person enters in Settings → Plugins. A hook writes
+/// A value a plugin needs, such as a webhook URL or a token, that the person enters on the Plugins screen. A hook writes
 /// it as `{{secret:name}}` in a request and never reads it
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1242,7 +1242,7 @@ pub fn fill_secrets(text: &str, secrets: &std::collections::HashMap<String, Stri
         let after = &rest[start + "{{secret:".len()..];
         let end = after.find("}}").ok_or("a {{secret:name}} is not closed")?;
         let name = &after[..end];
-        let value = secrets.get(name).ok_or_else(|| format!("the secret \"{name}\" is not declared or not set in Settings → Plugins"))?;
+        let value = secrets.get(name).ok_or_else(|| format!("the secret \"{name}\" is not declared or not set on the Plugins screen"))?;
         out.push_str(value);
         rest = &after[end + 2..];
     }

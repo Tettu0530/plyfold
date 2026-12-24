@@ -14,7 +14,6 @@ import {
   MessagesSquare,
   SlidersHorizontal,
   Plug,
-  Puzzle,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
@@ -37,7 +36,6 @@ import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
 import { WorktreeCleanup } from "./WorktreeCleanup";
-import { PluginSettings } from "./PluginSettings";
 import { SharedMcp } from "./SharedMcp";
 import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { bytes } from "@/lib/format";
@@ -70,7 +68,6 @@ const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "repos", label: "settings.sectionRepos", Icon: FolderGit2 },
   { id: "worktrees", label: "settings.sectionWorktrees", Icon: BrushCleaning },
   { id: "mcp", label: "settings.sectionMcp", Icon: Plug },
-  { id: "plugins", label: "settings.sectionPlugins", Icon: Puzzle },
   { id: "storage", label: "settings.sectionStorage", Icon: HardDrive },
 ];
 
@@ -492,10 +489,6 @@ export function SettingsView() {
 
               <Section id="mcp" title={t("settings.sectionMcp")}>
                 <SharedMcp />
-              </Section>
-
-              <Section id="plugins" title={t("settings.sectionPlugins")}>
-                <PluginSettings />
               </Section>
 
               <Section id="storage" title={t("settings.sectionStorage")}>

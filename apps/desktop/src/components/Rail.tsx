@@ -1,6 +1,6 @@
 // The strip of icons at the window's left edge: the places the app always offers, whatever the sidebar shows. It stays
-// when the sidebar is closed, and beside Settings and Profiles
-import { History, KeyRound, Search, Settings, Trash2 } from "lucide-react";
+// when the sidebar is closed, and beside Profiles, Settings and Plugins
+import { History, KeyRound, Puzzle, Search, Settings, Trash2 } from "lucide-react";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -48,12 +48,8 @@ export function Rail() {
   const historyOpen = useStore((s) => openTabs(s).includes(COMPARISON_HISTORY_PANE));
   const profilesOpen = useStore((s) => !!s.profilesView);
   const settingsOpen = useStore((s) => !!s.settingsView);
-  const { setSearchOpen, openInPane, openProfiles, closeProfiles, openSettings, closeSettings } = useStore.getState();
-  // Each place replaces the one it is opened from
-  const leave = () => {
-    closeProfiles();
-    closeSettings();
-  };
+  const pluginsOpen = useStore((s) => s.pluginsView);
+  const { setSearchOpen, openInPane, openProfiles, closeProfiles, openSettings, closeSettings, openPlugins, closePlugins } = useStore.getState();
   return (
     <nav aria-label={t("sidebar.rail")} className="flex w-11 shrink-0 flex-col items-center gap-1 border-r bg-sidebar py-1.5">
       <Tip label={t("sidebar.search")} keys={keysOf(bindings.search)}>
@@ -64,27 +60,27 @@ export function Rail() {
       <Tip label={t("compare.history")}>
         <RailButton
           label={t("compare.history")}
-          on={historyOpen && !profilesOpen && !settingsOpen}
+          on={historyOpen && !profilesOpen && !settingsOpen && !pluginsOpen}
           onClick={() => {
-            leave();
+            // It opens in a pane, which these screens cover
+            closeProfiles();
+            closeSettings();
+            closePlugins();
             void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE);
           }}
         >
           <History className="size-4" aria-hidden />
         </RailButton>
       </Tip>
+      <Tip label={t("settings.sectionPlugins")}>
+        <RailButton label={t("settings.sectionPlugins")} on={pluginsOpen} aria-pressed={pluginsOpen} onClick={pluginsOpen ? closePlugins : openPlugins}>
+          <Puzzle className="size-4" aria-hidden />
+        </RailButton>
+      </Tip>
       <span className="grow" />
       <TrashButton />
       <Tip label={t("sidebar.profiles")}>
-        <RailButton
-          label={t("sidebar.profiles")}
-          on={profilesOpen}
-          aria-pressed={profilesOpen}
-          onClick={() => {
-            leave();
-            if (!profilesOpen) openProfiles();
-          }}
-        >
+        <RailButton label={t("sidebar.profiles")} on={profilesOpen} aria-pressed={profilesOpen} onClick={profilesOpen ? closeProfiles : openProfiles}>
           <KeyRound className="size-4" aria-hidden />
         </RailButton>
       </Tip>
@@ -93,10 +89,7 @@ export function Rail() {
           label={t("sidebar.settings")}
           on={settingsOpen}
           aria-pressed={settingsOpen}
-          onClick={() => {
-            leave();
-            if (!settingsOpen) openSettings();
-          }}
+          onClick={() => (settingsOpen ? closeSettings() : openSettings())}
         >
           <Settings className="size-4" aria-hidden />
         </RailButton>

@@ -942,6 +942,8 @@ export interface State extends PaneTabs {
   profilesView: { closing: boolean } | null;
   /** `section`: the settings section to show on opening (else the one shown last) */
   settingsView: { closing: boolean; section?: string } | null;
+  /** Plugins screen. Profiles, Settings and Plugins cover the same area, so opening one closes the others */
+  pluginsView: boolean;
   /** Per-profile config options from the last session (used by drafts) */
   infoCache: InfoCache;
   effort: EffortPreferences;
@@ -959,6 +961,8 @@ export interface State extends PaneTabs {
   changeFolder: (id: string, path: string) => Promise<string | null>;
   openProfiles: () => void;
   closeProfiles: () => void;
+  openPlugins: () => void;
+  closePlugins: () => void;
   refreshProfiles: () => Promise<void>;
   focusPane: (pane: number) => void;
   setSearchOpen: (open: boolean) => void;
@@ -1613,6 +1617,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
     profilesView: null,
     settingsView: null,
+    pluginsView: false,
     infoCache: loadInfoCache(),
     effort: loadEffort(),
     unread: {},
@@ -2291,7 +2296,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     openProfiles: () => {
       if (get().profilesView) return;
-      set({ profilesView: { closing: false } });
+      set({ profilesView: { closing: false }, settingsView: null, pluginsView: false });
     },
 
     closeProfiles: () => {
@@ -2302,8 +2307,11 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     openSettings: (section) => {
       if (get().settingsView && !section) return;
-      set({ settingsView: { closing: false, section } });
+      set({ settingsView: { closing: false, section }, profilesView: null, pluginsView: false });
     },
+
+    openPlugins: () => set({ pluginsView: true, profilesView: null, settingsView: null }),
+    closePlugins: () => set({ pluginsView: false }),
 
     closeSettings: () => {
       const v = get().settingsView;

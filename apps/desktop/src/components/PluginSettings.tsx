@@ -1,4 +1,4 @@
-// Settings → Plugins: the user's plugins and those of the repositories with sessions, with their state. A repository
+// The Plugins screen's content: the user's plugins and those of the repositories with sessions, with their state. A repository
 // plugin runs only after it is approved here, and any change to its files asks again (see docs/plugins.md)
 
 import { open as openDialog } from "@tauri-apps/plugin-dialog";

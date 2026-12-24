@@ -28,10 +28,10 @@ the hosts the plugin declares. What a plugin may do is shown to the person befor
 
 ## Set up
 
-1. Open Settings → Plugins → Open folder. This is the user plugin folder (on macOS,
+1. Open the Plugins screen (the puzzle icon at the left edge of the window) and press Open folder. This is the user plugin folder (on macOS,
    `~/Library/Application Support/plyfold/plugins`).
 2. Make a folder named after your plugin's id, for example `plugins/hello/`.
-3. After each change, press Reload in Settings → Plugins. The list shows each plugin as loaded, shadowed, needs
+3. After each change, press Reload on the Plugins screen. The list shows each plugin as loaded, shadowed, needs
    approval or invalid, with the reason when it is invalid.
 
 A plugin can also live in a repository, at `<repo>/.plyfold/plugins/<id>/`. Plyfold asks once before loading it,
@@ -215,7 +215,7 @@ async function handle(event) {
 - A call the plugin has not declared a permission for throws, and never reaches Plyfold.
 - A hook that throws or runs past a limit shows a warning in the session and stops nothing.
 - A turn started by `plyfold.session.prompt` runs no `turn_end` hooks, so a hook cannot loop.
-- Settings → Plugins can turn off a plugin's hooks without removing it.
+- The Plugins screen can turn off a plugin's hooks without removing it.
 
 The events, what each adds to `event`, and what a hook may return are listed in the reference below.
 
@@ -249,7 +249,7 @@ async function handle(event) {
   hands over the request, so the script never sees the value. A secret value that comes back in a response is
   replaced with `[secret]`.
 - The request is sent only when the URL, once filled in, is `https` on a declared host.
-- The person enters secrets in Settings → Plugins. They are kept in the OS credential store: the macOS Keychain, the Windows Credential Manager or the Secret Service on Linux.
+- The person enters secrets on the Plugins screen. They are kept in the OS credential store: the macOS Keychain, the Windows Credential Manager or the Secret Service on Linux.
 
 ## Step 7: a source
 
@@ -327,7 +327,7 @@ A `.plyfold-plugin` file is a zip of the plugin folder. From inside the folder:
 zip -r ../hello-0.1.0.plyfold-plugin .
 ```
 
-The person installs it from Settings → Plugins → Install from file, by dropping it on the window, or by opening it.
+The person installs it with Install from file on the Plugins screen, by dropping it on the window, or by opening it.
 Before anything is added, Plyfold shows the name, the version, the commands, the hooks and permissions in plain words,
 and every host the plugin can reach.
 
@@ -430,11 +430,11 @@ transform with Node first: it is plain JavaScript and needs nothing from Plyfold
 
 | What you see | Likely cause |
 | --- | --- |
-| The plugin is invalid | The reason is shown in Settings → Plugins: an unknown field or variable, a bad path, a schema too new |
+| The plugin is invalid | The reason is shown on the Plugins screen: an unknown field or variable, a bad path, a schema too new |
 | A command does not appear | The agent offers a command with the same name (shadowed), or the plugin is not reloaded |
 | A call throws "needs the … permission" | The permission is not declared in `plugin.json` |
 | A source throws "has no session to use …" | A source may only call `plyfold.fetch` |
 | `fetch` throws "not one of the hosts this plugin declares" | Add `network:<host>` for that host, or check the URL is `https` with no redirect |
-| `fetch` throws "the secret … is not set" | Enter it in Settings → Plugins |
-| A repository plugin does nothing | It needs approval: Settings → Plugins, or the prompt when the repository opens |
-| A hook never runs | Its hooks are turned off in Settings → Plugins, or the turn was started by a hook |
+| `fetch` throws "the secret … is not set" | Enter it on the Plugins screen |
+| A repository plugin does nothing | It needs approval: on the Plugins screen, or the prompt when the repository opens |
+| A hook never runs | Its hooks are turned off on the Plugins screen, or the turn was started by a hook |

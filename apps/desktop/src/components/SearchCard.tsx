@@ -4,6 +4,7 @@ import {
   FileText,
   GitCompare,
   KeyRound,
+  Puzzle,
   ListChecks,
   MessageSquare,
   PanelBottom,
@@ -80,7 +81,7 @@ function SearchCardContent() {
   const records = useStore((s) => s.records);
   const repoNames = useStore((s) => s.repoNames);
   const recentFiles = useStore((s) => s.recentFiles);
-  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles } = useStore.getState();
+  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles, openPlugins } = useStore.getState();
   const focusedId = useStore((s) => s.panes[s.focusedPane]);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -246,6 +247,7 @@ function SearchCardContent() {
       },
       { key: "settings", label: t("search.settings"), keys: keysOf(bindings.settings), icon: <Settings className="size-3.5" />, run: () => openSettings() },
       { key: "profiles", label: t("search.profiles"), icon: <KeyRound className="size-3.5" />, run: () => openProfiles() },
+      { key: "plugins", label: t("settings.sectionPlugins"), icon: <Puzzle className="size-3.5" />, run: () => openPlugins() },
     ].filter((c) => match(c.label));
     return [
       { title: t("search.recent"), items: recent },
@@ -254,7 +256,23 @@ function SearchCardContent() {
       { title: t("search.messages"), items: messages },
       { title: t("search.commands"), items: commands },
     ].filter((g) => g.items.length > 0);
-  }, [q, listed, messageHits, focusedId, records, repoNames, recentFiles, switchToSession, newDraft, cancel, openSettings, openProfiles, t, bindings]);
+  }, [
+    q,
+    listed,
+    messageHits,
+    focusedId,
+    records,
+    repoNames,
+    recentFiles,
+    switchToSession,
+    newDraft,
+    cancel,
+    openSettings,
+    openProfiles,
+    openPlugins,
+    t,
+    bindings,
+  ]);
 
   const flat = entries.flatMap((g) => g.items);
   const choose = (e: Entry | undefined) => {
