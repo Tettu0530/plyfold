@@ -1,5 +1,6 @@
 // Installing a `.plyfold-plugin`: the file is unpacked and checked in Rust, shown in a dialog, and installed only when
-// the person confirms. Packages arrive from Settings, from a drop on the window or from the OS (a double-click)
+// the person confirms. Packages arrive from the Plugins screen (a file, or the registry), from a drop on the window or
+// from the OS (a double-click)
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 
@@ -10,9 +11,14 @@ import { usePluginsVersion } from "./plugins";
 
 const PACKAGE_EXT = ".plyfold-plugin";
 
+/** A file, or a plugin of the registry (downloaded when its turn comes) */
+type Source = { path: string } | { registry: string; name: string };
+
 interface PackageState {
   /** Packages waiting their turn, oldest first */
-  queue: string[];
+  queue: Source[];
+  /** The registry plugin being downloaded */
+  downloading: string | null;
   /** The package being shown */
   preview: PackagePreview | null;
   /** The file that could not be opened, with why */
@@ -20,7 +26,7 @@ interface PackageState {
   busy: boolean;
 }
 
-export const usePluginPackage = create<PackageState>(() => ({ queue: [], preview: null, failed: null, busy: false }));
+export const usePluginPackage = create<PackageState>(() => ({ queue: [], downloading: null, preview: null, failed: null, busy: false }));
 
 export function isPackage(path: string): boolean {
   return path.toLowerCase().endsWith(PACKAGE_EXT);
@@ -30,20 +36,27 @@ export function isPackage(path: string): boolean {
 export function openPackages(paths: string[]) {
   const found = paths.filter(isPackage);
   if (!found.length) return;
-  usePluginPackage.setState((s) => ({ queue: [...s.queue, ...found] }));
+  usePluginPackage.setState((s) => ({ queue: [...s.queue, ...found.map((path) => ({ path }))] }));
+  void next();
+}
+
+/** Download a plugin of the registry and show what it adds */
+export function openRegistryPlugin(id: string, name: string) {
+  usePluginPackage.setState((s) => ({ queue: [...s.queue, { registry: id, name }] }));
   void next();
 }
 
 async function next() {
   const s = usePluginPackage.getState();
   if (s.preview || s.failed || s.busy || !s.queue.length) return;
-  const [path, ...rest] = s.queue;
-  usePluginPackage.setState({ queue: rest, busy: true });
+  const [source, ...rest] = s.queue;
+  const registry = "registry" in source;
+  usePluginPackage.setState({ queue: rest, busy: true, downloading: registry ? source.registry : null });
   try {
-    const preview = await api.previewPluginPackage(path);
-    usePluginPackage.setState({ preview, busy: false });
+    const preview = await (registry ? api.previewRegistryPlugin(source.registry) : api.previewPluginPackage(source.path));
+    usePluginPackage.setState({ preview, busy: false, downloading: null });
   } catch (e) {
-    usePluginPackage.setState({ failed: { path, error: String(e) }, busy: false });
+    usePluginPackage.setState({ failed: { path: registry ? source.name : source.path, error: String(e) }, busy: false, downloading: null });
   }
 }
 

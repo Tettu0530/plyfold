@@ -216,6 +216,17 @@ export interface PluginHook {
 }
 
 /** A `.plyfold-plugin` unpacked and checked, waiting to be installed */
+/** An official plugin in the registry (src-tauri/src/plugin_registry.rs Listed) */
+export interface RegistryPlugin {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  source_url: string;
+  /** It needs a newer Plyfold */
+  needs_newer: boolean;
+}
+
 export interface PackagePreview {
   token: string;
   plugin: PluginInfo;

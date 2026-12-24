@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tauri::{Emitter, State};
 
-use crate::{AppState, CmdResult, blocking, err, platform};
+use crate::{AppState, CmdResult, blocking, err, platform, plugin_registry};
 
 /// The user's plugins and those of these repositories, with their state
 #[tauri::command]
@@ -136,6 +136,37 @@ pub(crate) async fn install_plugin_package(state: State<'_, AppState>, token: St
 #[tauri::command]
 pub(crate) fn discard_plugin_package(state: State<'_, AppState>, token: String) {
     state.engine.discard_plugin_package(&token);
+}
+
+/// The official plugins that can be added
+#[tauri::command]
+pub(crate) async fn registry_plugins(state: State<'_, AppState>) -> CmdResult<Vec<plugin_registry::Listed>> {
+    let dir = state.state_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || plugin_registry::list(&dir)).await.map_err(err)?
+}
+
+/// Download an official plugin and unpack it, to show what it adds before installing it
+#[tauri::command]
+pub(crate) async fn preview_registry_plugin(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_core::plugins::PackagePreview> {
+    let (dir, engine) = (state.state_dir.clone(), state.engine.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let package = plugin_registry::download(&dir, &id)?;
+        let preview = engine.preview_plugin_package(&package.path).map_err(err)?;
+        // The package has to be the plugin and the version that were asked for
+        if preview.plugin.id != id || preview.plugin.version.as_deref() != Some(package.version.as_str()) {
+            engine.discard_plugin_package(&preview.token);
+            return Err(format!("the package is not {id} {}", package.version));
+        }
+        Ok(preview)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Delete one of the user's plugins, with the keys saved for it
+#[tauri::command]
+pub(crate) async fn remove_plugin(state: State<'_, AppState>, dir: String) -> CmdResult<()> {
+    blocking(&state, move |e| e.remove_plugin(&dir)).await
 }
 
 /// What plugins' branch_status hooks say about the session's branch

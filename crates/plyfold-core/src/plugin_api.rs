@@ -177,6 +177,26 @@ impl Engine {
         plugins::discard_staged(&self.inner.state_dir, token);
     }
 
+    /// Delete one of the user's plugins and the secrets saved for it. A repository's plugin is not touched: its files
+    /// belong to the repository
+    pub fn remove_plugin(&self, dir: &str) -> Result<(), CoreError> {
+        let plugin = self
+            .list_plugins(&[])
+            .into_iter()
+            .find(|p| p.scope == plugins::Scope::User && p.dir == dir)
+            .ok_or_else(|| CoreError::Plugin(format!("not one of your plugins: {dir}")))?;
+        let names: Vec<String> = plugin.secrets.iter().map(|s| s.name.clone()).collect();
+        for name in self.plugin_secrets_set(dir, &names) {
+            self.set_plugin_secret(dir, None, &name, None)?;
+        }
+        let path = Path::new(dir);
+        self.set_plugin_hooks(dir, true)?;
+        // A plugin linked from elsewhere (its author's checkout) loses the link only
+        if path.is_symlink() { std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path)) } else { std::fs::remove_dir_all(path) }?;
+        self.forget_plugins();
+        Ok(())
+    }
+
     /// Plugins a session can use: the user's, and its repository's once approved
     pub(crate) fn session_plugins(&self, rec: &SessionRecord) -> Vec<plugins::PluginInfo> {
         let repos: Vec<String> = rec.repo_path.iter().cloned().collect();

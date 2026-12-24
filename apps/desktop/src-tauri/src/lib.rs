@@ -10,6 +10,7 @@ mod menu;
 mod notifications;
 mod open_artifact;
 mod platform;
+mod plugin_registry;
 mod quit;
 mod registry;
 mod shell;
@@ -234,6 +235,9 @@ pub fn run() {
             commands::plugins::preview_plugin_package,
             commands::plugins::install_plugin_package,
             commands::plugins::discard_plugin_package,
+            commands::plugins::registry_plugins,
+            commands::plugins::preview_registry_plugin,
+            commands::plugins::remove_plugin,
             commands::plugins::list_providers,
             commands::plugins::provider_models,
             commands::sessions::list_sessions,

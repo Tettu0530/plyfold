@@ -18,7 +18,8 @@ This is the design. To write a plugin, start with [plugin-guide.md](plugin-guide
 
 - Running native code, WASM or arbitrary external commands. Plugin JavaScript runs only in Plyfold's QuickJS
   sandbox, with no network, files, timers or keys, and reaches Plyfold only through the calls its permissions allow.
-- A registry, or auto-update of plugins. (A plugin can be shared as a package file; see Packages.)
+- Auto-update of plugins, or a registry anyone can publish to. (Official plugins are listed in the app, see Official
+  plugins; any other plugin can be shared as a package file, see Packages.)
 - Changing agent behavior, permissions, or the transcript.
 
 ## Where plugins live
@@ -334,8 +335,27 @@ has more than 200 files or unpacks to more than 4 MB, or when its plugin does no
 for a provider, every host it sends requests to. Installing moves the folder into place, replacing a plugin with the
 same id; cancelling deletes the staged copy.
 
-Official plugins are released from [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins), apart from the
-app, so a change in a provider's API does not need a Plyfold release.
+## Official plugins
+
+Official plugins live in [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins), apart from the app, so a
+change in a provider's API does not need a Plyfold release. That repository is the source of truth: its
+`registry.json` on `main` names each plugin's newest release, the package's address and its SHA-256, and the release
+workflow writes it.
+
+The Plugins screen reads that list when it opens and on Reload, and keeps the last copy for when the network is not
+there. It lists the plugins that are not installed, and offers an update on an installed user plugin with the same id
+and an older version. Nothing is downloaded or updated until the person presses the button.
+
+- Only an entry whose package is that plugin's and version's own release in plyfold-plugins is listed. Others are left
+  out, and a list in a newer `format` is refused with a request to update Plyfold.
+- The package is downloaded over HTTPS (8 MB at most) and must match the SHA-256. It must also turn out to be the
+  plugin and version that were asked for.
+- It then takes the same path as a file: the checks above, and the dialog that shows what it adds.
+- A plugin whose `schema` is newer than the app reads is listed, but cannot be added.
+
+Removing a user plugin deletes its folder and the secrets saved for it. A folder that is a link loses only the link.
+
+A development build reads the list from the file named by `PLYFOLD_PLUGIN_REGISTRY`, to try one before it is published.
 
 ## How a command runs
 
@@ -375,7 +395,7 @@ reads a file.
   Merging goes through `merge_checked`, which asks the `before_merge` hooks first.
 - Frontend: `Slash.tsx` merges plugin commands into the list it already filters; the send path in `Composer.tsx`
   calls `expand_plugin_command` when the leading command is a plugin command.
-- A Plugins screen, opened from the left edge of the window (list, reload, approve, open folder).
+- A Plugins screen, opened from the left edge of the window (list, reload, approve, open folder, remove, and the official plugins).
 - i18n: all new strings in the eight supported languages.
 
 ## Later steps (not in this design)
