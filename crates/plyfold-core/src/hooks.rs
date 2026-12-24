@@ -109,7 +109,7 @@ impl Engine {
         plugins::source_items(&out).map_err(CoreError::Plugin)
     }
 
-    /// Turn a plugin's hooks on or off (Settings → Plugins)
+    /// Turn a plugin's hooks on or off (the Plugins screen)
     pub fn set_plugin_hooks(&self, dir: &str, enabled: bool) -> Result<(), CoreError> {
         let path = self.plugin_approvals_path();
         let mut approvals = plugins::Approvals::load(&path);

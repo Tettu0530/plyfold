@@ -16,7 +16,8 @@ import { forkPoint, rewindPoint } from "./rewind";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
-import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
+import { applyTheme } from "@/lib/theme";
+import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { KeptBranch, SlashCommand, UltraRequest } from "@/lib/types";
 import type {
@@ -683,7 +684,7 @@ interface Layout extends PaneTabs {
 /** Sidebar width bounds and default (px) */
 export const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 420;
-export const SIDEBAR_DEFAULT = 240;
+export const SIDEBAR_DEFAULT = 220;
 const clampSidebar = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) ? Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, v))) : SIDEBAR_DEFAULT;
 
@@ -806,10 +807,12 @@ export interface State extends PaneTabs {
   /** The session whose working view is on screen, as last opened from the sidebar or the jump palette */
   viewOwner: string | null;
   /**
-   * Open a session the way the sidebar does: shown already, it is focused; otherwise the view on screen is saved for
-   * its session and the one saved for this session comes back (or the app-wide layout, for a session without one)
+   * Open a session the way the sidebar does: as a tab of the active pane, or where it is open already, in this view or
+   * another. An empty pane that was split off takes it from another view
    */
   switchToSession: (id: string) => Promise<void>;
+  /** Put a session, with its companion tabs, in a view of its own */
+  openInNewView: (id: string) => Promise<void>;
   /** The views open as tabs in the title bar (see state/viewTabs.ts); the one with `view: null` is on screen */
   viewTabs: ViewTab[];
   /** Put the view on screen away and bring another one back */
@@ -819,8 +822,6 @@ export interface State extends PaneTabs {
   closeOtherViews: (viewId: string) => void;
   /** Name a view; an empty name goes back to the names of its sessions */
   renameView: (viewId: string, name: string) => void;
-  /** Keep a view opened only to look at */
-  keepView: (viewId: string) => void;
   /** Move a session, with its companion tabs, into another view, beside what is there */
   moveToView: (id: string, viewId: string) => void;
   /** Files opened lately, newest first */
@@ -836,6 +837,11 @@ export interface State extends PaneTabs {
   /** Cancel a running child subagent without cancelling its parent turn. */
   cancelSubagent: (parentId: string, subagentId: string) => Promise<void>;
   sendToSession: (from: string, to: string, text: string, attachments: Attached[]) => Promise<string | null>;
+  /**
+   * Send a message addressed with @: to each session in a turn of its own, and to the profiles together. `text` is the
+   * message as written; `body` what follows the addresses when it is not simply the rest of it. The error, if any
+   */
+  sendTo: (from: string, recipients: SessionRecipient[], text: string, attachments: Attached[], body?: string) => Promise<string | null>;
   drafts: Record<string, Draft>;
   previews: Record<string, PreviewPage>;
   artifacts: Record<string, ArtifactPage>;
@@ -942,6 +948,8 @@ export interface State extends PaneTabs {
   profilesView: { closing: boolean } | null;
   /** `section`: the settings section to show on opening (else the one shown last) */
   settingsView: { closing: boolean; section?: string } | null;
+  /** Plugins screen. Profiles, Settings and Plugins cover the same area, so opening one closes the others */
+  pluginsView: boolean;
   /** Per-profile config options from the last session (used by drafts) */
   infoCache: InfoCache;
   effort: EffortPreferences;
@@ -959,6 +967,8 @@ export interface State extends PaneTabs {
   changeFolder: (id: string, path: string) => Promise<string | null>;
   openProfiles: () => void;
   closeProfiles: () => void;
+  openPlugins: () => void;
+  closePlugins: () => void;
   refreshProfiles: () => Promise<void>;
   focusPane: (pane: number) => void;
   setSearchOpen: (open: boolean) => void;
@@ -1021,8 +1031,11 @@ export interface State extends PaneTabs {
   unqueue: (id: string, key: string) => void;
   /** Start or stop editing a queued message (cancelling keeps the text it had) */
   editQueued: (id: string, key: string, editing: boolean) => void;
-  /** Save an edited queued message. If the agent is idle and it is first, it goes now */
-  saveQueued: (id: string, key: string, text: string) => void;
+  /**
+   * Save an edited queued message, with the files and recipients it has now when given. If the agent is idle and it is
+   * first, it goes now. The error, if any: the message is still being edited then
+   */
+  saveQueued: (id: string, key: string, text: string, now?: { attachments: Attached[]; recipients: SessionRecipient[] }) => Promise<string | null>;
   /** Send the ready prefix of the queue, optionally as an addition to the current turn */
   sendQueued: (id: string, duringTurn?: boolean) => void;
   /** Whether a folder is inside a git repository (checked once per folder; a missing entry is not known yet) */
@@ -1162,6 +1175,21 @@ async function applyStartingChoices(record: SessionRecord, choices: Partial<Reco
     }
   }
   return null;
+}
+
+/** The prompts that carry out a message addressed with @: one for each session, then one for all the profiles. Throws */
+async function handoffPrompts(from: string, recipients: readonly SessionRecipient[], text: string, body?: string): Promise<string[]> {
+  const { sessions } = useStore.getState();
+  const rest = body ?? text.slice(recipientMentions(text, recipients)?.leadEnd ?? 0).trim();
+  const peers = recipients.filter((r) => recipientProfile(r) === null);
+  if (peers.some((r) => r.id === from || !sessions[r.id] || !isListed(sessions[r.id]))) throw t("composer.sessionRecipientUnavailable");
+  const prompts = peers.map((r) => api.prepareSessionMessage(from, r.id, rest));
+  const profiles = recipients.flatMap((r) => {
+    const name = recipientProfile(r);
+    return name === null ? [] : [{ name, address: r.address }];
+  });
+  if (profiles.length) prompts.push(api.prepareProfileTask(from, profiles, profileInstruction(text, recipients, rest)));
+  return Promise.all(prompts);
 }
 
 async function sendStartingPrompt(id: string, text: string, attachments: Attached[], choiceError: string | null, ownTurn?: boolean) {
@@ -1613,6 +1641,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
     profilesView: null,
     settingsView: null,
+    pluginsView: false,
     infoCache: loadInfoCache(),
     effort: loadEffort(),
     unread: {},
@@ -1844,6 +1873,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
       applyLang(sv.settings.language);
       applyScale(sv.settings.ui_scale);
+      applyTheme(sv.settings.theme);
       // Views put away: only what still exists, and none with "Reopen panes" off
       const viewTabs = get().viewTabs.flatMap((tab) => {
         if (!tab.view) return [tab];
@@ -2291,7 +2321,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     openProfiles: () => {
       if (get().profilesView) return;
-      set({ profilesView: { closing: false } });
+      set({ profilesView: { closing: false }, settingsView: null, pluginsView: false });
     },
 
     closeProfiles: () => {
@@ -2302,8 +2332,11 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     openSettings: (section) => {
       if (get().settingsView && !section) return;
-      set({ settingsView: { closing: false, section } });
+      set({ settingsView: { closing: false, section }, profilesView: null, pluginsView: false });
     },
+
+    openPlugins: () => set({ pluginsView: true, profilesView: null, settingsView: null }),
+    closePlugins: () => set({ pluginsView: false }),
 
     closeSettings: () => {
       const v = get().settingsView;
@@ -2317,6 +2350,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set({ settings: next });
       if (patch.language) applyLang(next.language);
       if (patch.ui_scale) applyScale(next.ui_scale);
+      if (patch.theme) applyTheme(next.theme);
       try {
         await api.saveSettings(next);
         if (patch.steer_while_working) for (const id of Object.keys(get().queues)) scheduleSteering(id);
@@ -2324,6 +2358,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         set({ settings: prev });
         if (patch.language) applyLang(prev.language);
         if (patch.ui_scale) applyScale(prev.ui_scale);
+        if (patch.theme) applyTheme(prev.theme);
         throw e;
       }
     },
@@ -2569,31 +2604,32 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       return git;
     },
 
-    sendToSession: async (from, to, text, attachments) => {
-      const state = get();
-      const target = state.sessions[to];
-      const source = state.sessions[from];
-      if (!source || !target || from === to || !isListed(source) || !isListed(target)) {
-        return t("composer.sessionRecipientUnavailable");
-      }
-      let instruction: string;
+    sendToSession: (from, to, text, attachments) => get().sendTo(from, [{ id: to, address: "" }], text, attachments, text),
+    sendTo: async (from, recipients, text, attachments, body) => {
+      const source = get().sessions[from];
+      if (!source || !isListed(source)) return t("composer.sessionRecipientUnavailable");
+      let prompts: string[];
       try {
-        instruction = await api.prepareSessionMessage(from, to, text);
+        prompts = await handoffPrompts(from, recipients, text, body);
       } catch (error) {
         return String(error);
       }
-      const current = get();
-      if (!current.sessions[from]) return t("composer.sessionRecipientUnavailable");
-      if (current.sessions[from].transcript.inTurn || steeringRequests.has(from)) {
-        current.enqueue(from, instruction, attachments, true);
-        if (!current.sessions[from].transcript.inTurn) current.sendQueued(from);
-        return null;
+      for (const prompt of prompts) {
+        const current = get();
+        const session = current.sessions[from];
+        if (!session) return t("composer.sessionRecipientUnavailable");
+        if (session.transcript.inTurn || steeringRequests.has(from)) {
+          current.enqueue(from, prompt, attachments, true);
+          if (!session.transcript.inTurn) current.sendQueued(from);
+          continue;
+        }
+        const error = await current.sendPrompt(from, prompt, attachments);
+        if (error) return error;
       }
-      return current.sendPrompt(from, instruction, attachments);
+      return null;
     },
     queues: {},
     enqueue: (id, text, attachments, ownTurn) => {
-      keepViewOf(get(), id);
       const item = { key: `q${++queueSeq}`, text, attachments, ...(ownTurn && { ownTurn }) };
       set((s) => ({ queues: { ...s.queues, [id]: [...(s.queues[id] ?? []), item] } }));
       if (!ownTurn) scheduleSteering(id);
@@ -2616,10 +2652,24 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
       else get().sendQueued(id);
     },
-    saveQueued: (id, key, text) => {
-      set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).map((q) => (q.key === key ? { ...q, text, editing: false } : q)) } }));
+    saveQueued: async (id, key, text, now) => {
+      let prompts: string[] | null = null;
+      if (now?.recipients.length) {
+        try {
+          prompts = await handoffPrompts(id, now.recipients, text);
+        } catch (error) {
+          return String(error);
+        }
+      }
+      const saved = (q: Queued): Queued[] => {
+        const item: Queued = { ...q, text, editing: false, ...(now && { attachments: now.attachments, ownTurn: !!prompts }) };
+        // Addressed to several sessions, it becomes a message for each, in the same place
+        return prompts ? prompts.map((prompt, i) => ({ ...item, text: prompt, key: i === 0 ? key : `q${++queueSeq}` })) : [item];
+      };
+      set((s) => ({ queues: { ...s.queues, [id]: (s.queues[id] ?? []).flatMap((q) => (q.key === key ? saved(q) : [q])) } }));
       if (get().sessions[id]?.transcript.inTurn) scheduleSteering(id);
       else get().sendQueued(id);
+      return null;
     },
     sendQueued: (id, duringTurn = false) => {
       const s = get();
@@ -2690,19 +2740,13 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
 
     newDraft: (initialPrompt, slot, fresh) => {
       const prompt = typeof initialPrompt === "string" ? initialPrompt : "";
-      // One waiting in another view is brought forward the same way
+      // An empty pane beside others was split off to be filled
+      if (slot === undefined && !get().panes[get().focusedPane] && openTabs(get()).length > 0) slot = get().focusedPane;
       if (slot === undefined && !fresh && !openTabs(get()).some((id) => isDraft(id) && !get().drafts[id]?.busy)) {
-        const waiting = get().viewTabs.find((v) => v.view && shownTabs(v.view).some((id) => isDraft(id) && get().drafts[id] && !get().drafts[id].busy));
-        if (waiting) get().showView(waiting.id);
-        else {
-          // One with something typed, whose view was closed
-          const everywhere = new Set(get().viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : openTabs(get()))));
-          const kept = Object.keys(get().drafts).find((id) => !everywhere.has(id) && !get().drafts[id].busy);
-          if (kept) {
-            set(changeView(get(), null, asSaved(singleView([kept]))));
-            afterViewChange();
-          }
-        }
+        // One with something typed, whose view was closed
+        const everywhere = new Set(get().viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : openTabs(get()))));
+        const kept = Object.keys(get().drafts).find((id) => !everywhere.has(id) && !get().drafts[id].busy);
+        if (kept) set(placeTab(get(), kept) ?? {});
       }
       const s = get();
       // A new session that is already open and not started is brought forward rather than opened again
@@ -2727,11 +2771,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           },
         },
       });
-      // Not asked for in a pane: a view of its own
-      if (slot === undefined && openTabs(get()).length > 0) {
-        set(changeView(get(), null, asSaved(singleView([id]))));
-        afterViewChange();
-      }
       void get().openInPane(id, slot, "new-session");
       if (prompt) get().insertIntoComposer(id, prompt);
     },
@@ -2761,13 +2800,18 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const range = recipients.length ? recipientMentions(prompt, recipients) : null;
       const body = range ? prompt.slice(range.leadEnd).trim() : prompt;
       if (recipients.length) {
-        if (!range?.all || recipients.some((r) => !sessions[r.id] || !isListed(sessions[r.id]))) {
+        const gone = (r: SessionRecipient) => recipientProfile(r) === null && (!sessions[r.id] || !isListed(sessions[r.id]));
+        if (!range?.all || recipients.some(gone)) {
           get().updateDraft(id, { error: t("composer.sessionRecipientUnavailable") });
+          return null;
+        }
+        if (d.chat && recipients.some((r) => recipientProfile(r) !== null)) {
+          get().updateDraft(id, { error: t("composer.profileRecipientUnavailable") });
           return null;
         }
         if (!body && attachments.length === 0) return null;
       }
-      const recipient = recipients[0];
+      const recipient = recipients.find((r) => recipientProfile(r) === null);
       const choices = draftModelChoice(infoCache[d.profile], d.chat ? { model: d.choices.model, thought_level: d.choices.thought_level } : d.choices);
       const previews = attachments.map((file) => file.preview);
       const target = recipient ? sessions[recipient.id]?.record : undefined;
@@ -2775,7 +2819,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         body.trim() || previews.length
           ? target
             ? { kind: "user", text: body, attachments: previews, at: Date.now(), recipient: { id: target.id, title: target.title } }
-            : promptItem(body, previews, Date.now())
+            : recipients.length
+              ? { kind: "user", text: profileInstruction(prompt, recipients, body), attachments: previews, at: Date.now(), profiles: recipients }
+              : promptItem(body, previews, Date.now())
           : undefined;
       get().updateDraft(id, { busy: true, error: null, startingPrompt });
       let createdId: string | undefined;
@@ -2819,9 +2865,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         if (d.chat && d.approvalMode && d.approvalMode !== "ask") {
           await get().setApprovalMode(rec.id, d.approvalMode);
         }
-        const firstPrompt = recipient ? await api.prepareSessionMessage(rec.id, recipient.id, body) : body;
-        // Each further recipient is a turn of its own, after the first
-        const furtherPrompts = await Promise.all(recipients.slice(1).map((r) => api.prepareSessionMessage(rec.id, r.id, body)));
+        // Each prompt after the first is a turn of its own
+        const [firstPrompt, ...furtherPrompts] = recipients.length ? await handoffPrompts(rec.id, recipients, prompt, body) : [body];
         for (const further of furtherPrompts) get().enqueue(rec.id, further, attachments, true);
         set((s) => {
           const tabs = swapTab(s, id, rec.id);
@@ -2833,7 +2878,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
           return { ...tabs, drafts, sessions };
         });
-        await sendStartingPrompt(rec.id, firstPrompt, attachments, choiceError, !!recipient);
+        await sendStartingPrompt(rec.id, firstPrompt, attachments, choiceError, recipients.length > 0);
         return rec.id;
       } catch (e) {
         const session = createdId;
@@ -3020,7 +3065,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     sendPrompt: async (id, text, attachments = []) => {
-      keepViewOf(get(), id);
       const status = get().sessions[id]?.record.status;
       // A stopped session shows the prompt and "Reopening" until it is running again
       const reopening = isStopped(status);
@@ -3190,28 +3234,44 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     switchToSession: async (id) => {
       const s = get();
       const shape = shapeOf(s);
-      // An empty pane beside others was split off to be filled
-      const filling = !s.panes[s.focusedPane] && shownTabs(shape).length > 0;
-      const open = shownTabs(shape).includes(id) || !!viewWith(s.viewTabs, id);
-      if (!open && !filling && s.sessions[id] && isListed(s.sessions[id])) {
-        // In no view yet: a view of its own, the way it was when last closed if that is known. Sessions open in
-        // another view stay there
-        const mine = s.sessionLayouts[id];
-        const taken = new Set([...viewSessions(shape), ...s.viewTabs.flatMap((v) => (v.view ? viewSessions(v.view) : []))]);
-        const kept = mine && filterView(mine, (tab) => !taken.has(tab) && !taken.has(tabOwner(tab, mine.pages) ?? ""));
-        const back = kept && shownTabs(kept).includes(id) ? { ...mine, ...kept } : asSaved(singleView([id]));
-        // Just the session: only a look until something is done with it. It takes the place of the last such view
-        const look = shownTabs(back).length === 1;
-        const place = look ? s.viewTabs.find((v) => v.preview) : undefined;
-        set(changeView(s, place?.id ?? null, back));
-        set((st) => ({
-          ...(look ? { viewTabs: st.viewTabs.map((v) => (v.view ? v : { ...v, preview: true })) } : {}),
-          // Kept for a closed view: it is open now
-          sessionLayouts: withoutKeys(st.sessionLayouts, new Set(viewSessions(shapeOf(st)))),
-        }));
-        afterViewChange();
+      const here = shownTabs(shape);
+      const listed = s.sessions[id] && isListed(s.sessions[id]);
+      if (listed && !here.includes(id)) {
+        const elsewhere = viewWith(s.viewTabs, id);
+        if (here.length === 0 && !elsewhere) {
+          // Nothing on screen to disturb: the way it was when its view was closed
+          const current = s.viewTabs.find((v) => !v.view);
+          set(changeView(s, current?.id ?? null, lastLayout(s, id)));
+          set((st) => ({ sessionLayouts: withoutKeys(st.sessionLayouts, new Set(viewSessions(shapeOf(st)))) }));
+          afterViewChange();
+        } else if (elsewhere && !s.panes[s.focusedPane] && here.length > 0) {
+          // An empty pane beside others was split off to be filled, so the session comes here
+          const slot = s.focusedPane;
+          const { tabs } = lift(id);
+          set((st) => placeTab(st, id, slot) ?? st);
+          follow(id, tabs);
+        }
       }
-      return get().openInPane(id, !open && filling ? s.focusedPane : undefined);
+      return get().openInPane(id);
+    },
+
+    openInNewView: async (id) => {
+      const s = get();
+      if (!s.sessions[id]) return;
+      const away = viewWith(s.viewTabs, id);
+      const home = away?.view ?? shapeOf(s);
+      if (!shownTabs(home).includes(id)) {
+        set(changeView(s, null, lastLayout(s, id)));
+        set((st) => ({ sessionLayouts: withoutKeys(st.sessionLayouts, new Set(viewSessions(shapeOf(st)))) }));
+      } else if (viewSessions(home).length > 1) {
+        const { tabs, pages } = lift(id);
+        set(changeView(get(), null, { ...asSaved(singleView([id, ...tabs])), pages }));
+      } else if (away) {
+        // A view of its own already
+        get().showView(away.id);
+      }
+      afterViewChange();
+      return get().openInPane(id);
     },
 
     showView: (viewId) => {
@@ -3249,33 +3309,17 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       get().showView(viewId);
       for (const v of get().viewTabs) if (v.id !== viewId) get().closeView(v.id);
     },
-    renameView: (viewId, name) =>
-      set((s) => ({ viewTabs: s.viewTabs.map((v) => (v.id === viewId ? { ...v, name: name.trim() || undefined, preview: undefined } : v)) })),
-    keepView: (viewId) =>
-      set((s) =>
-        s.viewTabs.some((v) => v.id === viewId && v.preview) ? { viewTabs: s.viewTabs.map((v) => (v.id === viewId ? { ...v, preview: undefined } : v)) } : s,
-      ),
+    renameView: (viewId, name) => set((s) => ({ viewTabs: s.viewTabs.map((v) => (v.id === viewId ? { ...v, name: name.trim() || undefined } : v)) })),
 
     moveToView: (id, viewId) => {
       const s = get();
       if (!s.viewTabs.some((v) => v.id === viewId && v.view)) return;
-      // Take it off the view on screen first, then show the other view and split it
-      const away = viewWith(s.viewTabs, id);
-      if (away?.id === viewId) return get().showView(viewId);
-      const pages = away?.view?.pages ?? {};
-      const mine = shownTabs(away?.view ?? shapeOf(s)).filter((tab) => tab === id || tabOwner(tab, { ...pages, ...s.previews }) === id);
-      const rest = away ? null : filterView(shapeOf(s), (tab) => !mine.includes(tab));
-      if (rest) set({ ...rest, paneCount: leaves(rest.layout).length });
-      set((st) => ({ previews: { ...pages, ...st.previews } }));
+      if (viewWith(s.viewTabs, id)?.id === viewId) return get().showView(viewId);
+      const { tabs } = lift(id);
       get().showView(viewId);
       const next = placeTab(get(), id, get().focusedPane, "right");
       if (next) set(next);
-      // Its companions follow as tabs behind it
-      for (const tab of mine) {
-        if (tab === id) continue;
-        const slot = paneOf(get(), id)!;
-        set((st) => setTabs(st, slot, [...tabsAt(st, slot), tab], id));
-      }
+      follow(id, tabs);
       void loadSession(id).catch(console.error);
     },
 
@@ -3909,13 +3953,40 @@ const swapTab = (s: State, from: string, to: string) => ({ ...replaceTab(s, from
 
 const shapeOf = (s: State): ViewShape => ({ layout: s.layout, panes: s.panes, paneTabs: s.paneTabs, focusedPane: s.focusedPane });
 
-/** A session written to is no longer only looked at */
-function keepViewOf(s: State, id: string) {
-  const view = openTabs(s).includes(id) ? s.viewTabs.find((v) => !v.view) : viewWith(s.viewTabs, id);
-  if (view?.preview) s.keepView(view.id);
+const asSaved = (v: ViewShape): SessionLayout => ({ ...v, sidePanel: null, pages: {}, at: 0 });
+
+/** The view a session was last in, without what is open elsewhere now; just the session when that is not known */
+function lastLayout(s: State, id: string): SessionLayout {
+  const mine = s.sessionLayouts[id];
+  const taken = new Set([...viewSessions(shapeOf(s)), ...s.viewTabs.flatMap((v) => (v.view ? viewSessions(v.view) : []))]);
+  const kept = mine && filterView(mine, (tab) => !taken.has(tab) && !taken.has(tabOwner(tab, mine.pages) ?? ""));
+  return kept && shownTabs(kept).includes(id) ? { ...mine, ...kept } : asSaved(singleView([id]));
 }
 
-const asSaved = (v: ViewShape): SessionLayout => ({ ...v, sidePanel: null, pages: {}, at: 0 });
+/** Take a session off the view it is in, to be placed elsewhere. Returns its companion tabs and the web pages of its view */
+function lift(id: string) {
+  const s = useStore.getState();
+  const away = viewWith(s.viewTabs, id)?.view;
+  const pages = away?.pages ?? {};
+  const mine = shownTabs(away ?? shapeOf(s)).filter((tab) => tab === id || tabOwner(tab, { ...pages, ...s.previews }) === id);
+  if (!away) {
+    const rest = filterView(shapeOf(s), (tab) => !mine.includes(tab));
+    useStore.setState({ ...rest, paneCount: leaves(rest.layout).length });
+  }
+  // The tabs of a view put away leave it once the session is on screen (see the subscription below)
+  useStore.setState((st) => ({ previews: { ...pages, ...st.previews } }));
+  return { tabs: mine.filter((tab) => tab !== id), pages };
+}
+
+/** Put a session's companions behind it, in its pane */
+function follow(id: string, tabs: readonly string[]) {
+  for (const tab of tabs) {
+    useStore.setState((st) => {
+      const slot = paneOf(st, id);
+      return slot === undefined ? st : setTabs(st, slot, [...tabsAt(st, slot), tab], id);
+    });
+  }
+}
 
 /** Put the view on screen away and show `view` in its tab (`viewId`), or in a new tab after the current one (null) */
 function changeView(s: State, viewId: string | null, view: SessionLayout): Partial<State> {
@@ -3973,11 +4044,7 @@ function afterViewChange() {
 // A tab is in one view at a time: opening it on screen takes it out of the views put away
 useStore.subscribe((st, prev) => {
   if (st.panes === prev.panes && st.paneTabs === prev.paneTabs && st.layout === prev.layout) return;
-  let viewTabs = withoutTabs(st.viewTabs, new Set(openTabs(st)));
-  // More than the one session: it is being worked in, so it stays
-  if (openTabs(st).length > 1 || leaves(st.layout).length > 1) {
-    if (viewTabs.some((v) => !v.view && v.preview)) viewTabs = viewTabs.map((v) => (v.view ? v : { ...v, preview: undefined }));
-  }
+  const viewTabs = withoutTabs(st.viewTabs, new Set(openTabs(st)));
   if (viewTabs !== st.viewTabs) useStore.setState({ viewTabs });
 });
 

@@ -3,7 +3,7 @@
 import { t as translate } from "@/i18n";
 import { lineDiff } from "@/lib/lineDiff";
 import { previewsOfPrompt, type AttachmentPreview } from "@/lib/attachments";
-import { mailboxPrompt, type SessionPeer } from "@/lib/sessionAddress";
+import { mailboxPrompt, profilePrompt, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
 import { isRewindContext } from "./rewind";
 import type {
   AcpUpdate,
@@ -112,7 +112,14 @@ export interface HistorySubagent {
 
 export type TranscriptItem =
   /** `at` is when it was sent (ms) */
-  | { kind: "user"; text: string; attachments?: AttachmentPreview[]; at?: number; recipient?: SessionPeer }
+  | {
+      kind: "user";
+      text: string;
+      attachments?: AttachmentPreview[];
+      at?: number;
+      recipient?: SessionPeer;
+      /** Profiles the message hands work to, named in its text */ profiles?: SessionRecipient[];
+    }
   | { kind: "session_received"; sender: SessionPeer; reply: boolean; text: string; at: number | null }
   | { kind: "agent"; text: string }
   | { kind: "thought"; text: string }
@@ -1331,10 +1338,12 @@ export function promptItem(prompt: string, attachments: AttachmentPreview[], at:
   if (message && message.kind !== "handoff") {
     return { kind: "session_received", sender: message.peer, reply: message.kind === "reply", text: message.text, at };
   }
+  const task = message ? null : profilePrompt(prompt);
   return {
     kind: "user",
-    text: message?.text ?? prompt,
+    text: message?.text ?? task?.text ?? prompt,
     ...(message ? { recipient: message.peer } : {}),
+    ...(task ? { profiles: task.profiles } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(at ? { at } : {}),
   };

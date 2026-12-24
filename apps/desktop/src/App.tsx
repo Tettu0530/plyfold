@@ -11,14 +11,17 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ImagePreview } from "./components/ImagePreview";
 import { Notifications } from "./components/Notifications";
 import { Inbox } from "./components/Inbox";
+import { StatusBar, useStatusBar } from "./components/StatusBar";
 import { setInboxOpen, useInboxUi } from "./state/inbox";
 import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { PluginInstallDialog } from "./components/PluginInstallDialog";
 import { watchPackages } from "./state/pluginPackage";
+import { watchPluginThemes } from "./state/plugins";
 import { updatePromptIsOpen, useUpdate } from "./state/update";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { tabDomId } from "./components/pane/PaneTabs";
+import { Rail } from "@/components/Rail";
 import { Sidebar } from "./components/Sidebar";
 import { ViewTabs } from "./components/ViewTabs";
 import { useT } from "./i18n";
@@ -37,6 +40,7 @@ import { isMac, useFullscreen } from "./lib/platform";
 
 const ProfilesView = lazy(() => import("./components/ProfilesView").then((m) => ({ default: m.ProfilesView })));
 const SettingsView = lazy(() => import("./components/SettingsView").then((m) => ({ default: m.SettingsView })));
+const PluginsView = lazy(() => import("./components/PluginsView").then((m) => ({ default: m.PluginsView })));
 const SearchCard = lazy(() => import("./components/SearchCard").then((m) => ({ default: m.SearchCard })));
 const QuickOpen = lazy(() => import("./components/QuickOpen").then((m) => ({ default: m.QuickOpen })));
 
@@ -44,6 +48,7 @@ function useShortcuts() {
   // A hidden window (minimized, or behind a full-screen app) pauses every CSS animation (see index.css)
   const windowVisible = useDocumentVisible();
   useEffect(watchPackages, []);
+  useEffect(watchPluginThemes, []);
   // A clicked notification opens the session it is about
   useEffect(() => {
     const off = onNotificationOpened((session) => {
@@ -187,10 +192,12 @@ export default function App() {
   const sidebarWidth = useStore((s) => s.sidebarWidth);
   const profilesOpen = useStore((s) => s.profilesView !== null);
   const settingsOpen = useStore((s) => s.settingsView !== null);
+  const pluginsOpen = useStore((s) => s.pluginsView);
   const searchOpen = useStore((s) => s.searchOpen);
   const quickOpen = useStore((s) => s.quickOpen !== null);
   const uiScale = useStore((s) => s.settings.ui_scale ?? 100);
   const fullscreen = useFullscreen();
+  const statusBar = useStatusBar();
   // The macOS window controls are drawn by the system, not the page, so the header keeps its size when the page zooms
   const nativeTitleBar = isMac && inTauri && !fullscreen;
   // In full screen, macOS takes an Esc the page did not handle as "exit full screen". Esc closes menus, the find bar,
@@ -219,7 +226,7 @@ export default function App() {
         <header
           data-tauri-drag-region
           style={nativeTitleBar ? { zoom: 100 / uiScale } : undefined}
-          className={`grid shrink-0 grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-2 border-b ${nativeTitleBar ? "h-11" : "h-10"}`}
+          className="grid h-10 shrink-0 grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-2 border-b"
         >
           <div data-tauri-drag-region className={`flex items-center gap-2 ${nativeTitleBar ? "pl-[84px]" : "pl-2"}`}>
             <button
@@ -240,33 +247,42 @@ export default function App() {
           </div>
           <ViewTabs />
           <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
-            <UsageLimitsButton />
+            {!statusBar && <UsageLimitsButton />}
             <TerminalButton />
             <BrowserButton />
-            <Inbox />
-            <Notifications />
+            {!statusBar && (
+              <>
+                <Inbox />
+                <Notifications />
+              </>
+            )}
           </div>
         </header>
 
-        <div className="relative flex min-h-0 grow">
-          {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
+        <div className="flex min-h-0 grow">
+          <Rail />
+          <div className="relative flex min-w-0 grow">
+            {/* Closing the sidebar animates the clipping width only; the sidebar keeps its own width so its text never reflows.
               While closed it is inert, so focus and screen readers skip it */}
-          <div
-            style={{ width: sidebarOpen ? sidebarWidth : 0 }}
-            inert={!sidebarOpen}
-            data-sidebar-closed={sidebarOpen ? undefined : ""}
-            className="flex shrink-0 overflow-hidden"
-          >
-            <Sidebar />
+            <div
+              style={{ width: sidebarOpen ? sidebarWidth : 0 }}
+              inert={!sidebarOpen}
+              data-sidebar-closed={sidebarOpen ? undefined : ""}
+              className="flex shrink-0 overflow-hidden"
+            >
+              <Sidebar />
+            </div>
+            <PaneGrid />
+            {/* Profiles, Settings and Plugins cover the area beside the rail, under the header */}
+            <Suspense fallback={null}>
+              {profilesOpen && <ProfilesView />}
+              {settingsOpen && <SettingsView />}
+              {pluginsOpen && <PluginsView />}
+            </Suspense>
           </div>
-          <PaneGrid />
-          {/* Profiles and Settings cover the area under the header, whatever its height */}
-          <Suspense fallback={null}>
-            {profilesOpen && <ProfilesView />}
-            {settingsOpen && <SettingsView />}
-          </Suspense>
         </div>
-        {!inTauri && <p className="fixed right-3 bottom-3 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
+        {statusBar && <StatusBar />}
+        {!inTauri && <p className="fixed right-3 bottom-9 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
       </div>
       <Suspense fallback={null}>{searchOpen && <SearchCard />}</Suspense>
       <Suspense fallback={null}>{quickOpen && <QuickOpen />}</Suspense>

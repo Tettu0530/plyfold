@@ -21,17 +21,18 @@ export function sortQuotaProfiles<T extends { name: string; agent: string }>(
 export type QuotaSummaryWindow = "five_hour" | "week" | "lower" | "both";
 export const QUOTA_SUMMARY_WINDOWS: QuotaSummaryWindow[] = ["five_hour", "week", "lower", "both"];
 export const DEFAULT_QUOTA_SUMMARY_WINDOW: QuotaSummaryWindow = "lower";
-const WEEK_MINUTES = 7 * 24 * 60;
+export const WEEK_MINUTES = 7 * 24 * 60;
 
 interface SummaryWindow {
   kind: "five_hour" | "week";
   /** The limit's own name when the provider reports one per model */
   window: string | null;
-  remaining: number;
+  /** Percent of the limit used, as the usage list shows it */
+  used: number;
 }
 
 /** The account-wide window of that length. When the provider only reports model buckets, the tightest one */
-function pick(report: QuotaReport, minutes: number): QuotaWindow | undefined {
+export function limitWindow(report: QuotaReport, minutes: number): QuotaWindow | undefined {
   const windows = report.windows.filter((window) => window.minutes === minutes);
   return (
     windows.find((window) => window.name === null) ??
@@ -42,7 +43,7 @@ function pick(report: QuotaReport, minutes: number): QuotaWindow | undefined {
   );
 }
 
-/** The balances the header shows, in profile order, up to `count` profiles. A profile without the chosen window is skipped */
+/** The usage the status bar (or title bar) shows, in profile order, up to `count` profiles. A profile without the chosen window is skipped */
 export function quotaSummary<T extends { name: string }>(
   profiles: readonly T[],
   reports: Record<string, QuotaReport>,
@@ -54,18 +55,38 @@ export function quotaSummary<T extends { name: string }>(
     const report = reports[profile.name];
     if (report?.status !== "ready") continue;
     const found: SummaryWindow[] = [];
-    const five = pick(report, FIVE_HOUR_MINUTES);
-    const week = pick(report, WEEK_MINUTES);
-    if (five) found.push({ kind: "five_hour", window: five.name, remaining: Math.round(100 - five.used_percent) });
-    if (week) found.push({ kind: "week", window: week.name, remaining: Math.round(100 - week.used_percent) });
+    const five = limitWindow(report, FIVE_HOUR_MINUTES);
+    const week = limitWindow(report, WEEK_MINUTES);
+    if (five) found.push({ kind: "five_hour", window: five.name, used: Math.round(five.used_percent) });
+    if (week) found.push({ kind: "week", window: week.name, used: Math.round(week.used_percent) });
     let windows: SummaryWindow[];
     if (mode === "five_hour") windows = found.filter((w) => w.kind === "five_hour");
     else if (mode === "week") windows = found.filter((w) => w.kind === "week");
     else if (mode === "both") windows = found;
-    else windows = found.length ? [found.reduce((least, w) => (w.remaining < least.remaining ? w : least))] : [];
+    else windows = found.length ? [found.reduce((most, w) => (w.used > most.used ? w : most))] : [];
     if (windows.length === 0) continue;
     entries.push({ profile, windows });
     if (entries.length >= count) break;
   }
   return entries;
+}
+
+/** A plan as its provider's CLI names it ("self_serve_business_usage_based"), for reading ("Business") */
+export function planName(plan: string | null | undefined): string | null {
+  const words = (plan ?? "")
+    .replace(/^self_serve_/, "")
+    .replace(/_?usage_based$/, "")
+    .split(/[_\s]+/)
+    .filter(Boolean);
+  return words.map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") || null;
+}
+
+/** Billed by use: such a plan has no windows to run out of */
+export const isUsageBased = (plan: string | null | undefined) => !!plan?.endsWith("usage_based");
+
+/** The limits always shown for a profile (5-hour and weekly, or the tightest two when it has neither) and the rest */
+export function splitWindows(report: QuotaReport): { main: QuotaWindow[]; rest: QuotaWindow[] } {
+  const known = [limitWindow(report, FIVE_HOUR_MINUTES), limitWindow(report, WEEK_MINUTES)].filter((w) => w !== undefined);
+  const main = known.length ? known : [...report.windows].sort((a, b) => b.used_percent - a.used_percent).slice(0, 2);
+  return { main, rest: report.windows.filter((w) => !main.includes(w)) };
 }

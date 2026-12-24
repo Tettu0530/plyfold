@@ -7,7 +7,7 @@ use tauri::State;
 
 #[cfg(target_os = "macos")]
 use crate::menu;
-use crate::{AppState, CmdResult, err, platform};
+use crate::{AppState, CmdResult, err, platform, window_theme};
 
 /// App settings (<state_dir>/settings.json). Profiles live in config.toml
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +43,9 @@ pub(crate) struct AppSettings {
     pub(crate) notify_stalled: bool,
     /// Changed keyboard shortcuts: action → combo ("cmd+shift+k"; "" unbinds). Defaults live in the UI (lib/keymap.ts)
     pub(crate) keybindings: std::collections::BTreeMap<String, String>,
+    /// Color theme: "system" (Light or Dark, as the OS is set), one of window_theme.rs, or a plugin's
+    /// (`plugin:<plugin>/<theme>`)
+    pub(crate) theme: String,
     /// Size of the whole UI in percent (webview zoom)
     pub(crate) ui_scale: u32,
     /// Show the agent's thinking expanded instead of collapsed
@@ -61,9 +64,11 @@ pub(crate) struct AppSettings {
     pub(crate) sidebar_hide_suspended: bool,
     /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
     pub(crate) sidebar_group_order: Vec<String>,
-    /// Maximum number of profiles whose 5-hour balance appears in the header
+    /// Show the bar along the bottom of the window (usage limits, inbox, notifications); off puts them in the title bar
+    pub(crate) status_bar: bool,
+    /// Maximum number of profiles whose balance appears in the status bar (or the title bar)
     pub(crate) quota_summary_count: u32,
-    /// Which limit window the header shows: "five_hour" / "week" / "lower" (whichever has less left) / "both"
+    /// Which limit window that balance shows: "five_hour" / "week" / "lower" (whichever has less left) / "both"
     pub(crate) quota_summary_window: String,
     /// How many queued tasks may run at once
     pub(crate) max_parallel: u32,
@@ -99,6 +104,7 @@ impl Default for AppSettings {
             notify_limit: true,
             notify_stalled: true,
             keybindings: Default::default(),
+            theme: "dark".into(),
             ui_scale: 100,
             thoughts_expanded: false,
             restore_panes: true,
@@ -108,6 +114,7 @@ impl Default for AppSettings {
             sidebar_sort: "recent".into(),
             sidebar_hide_suspended: false,
             sidebar_group_order: Vec::new(),
+            status_bar: true,
             quota_summary_count: 2,
             quota_summary_window: "lower".into(),
             max_parallel: 2,
@@ -208,7 +215,7 @@ pub(crate) fn set_ui_lang(app: tauri::AppHandle, lang: String) {
 }
 
 #[tauri::command]
-pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult<()> {
+pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppState>, settings: AppSettings) -> CmdResult<()> {
     if !["auto", "zed", "cursor", "code", "finder"].contains(&settings.editor.as_str()) {
         return Err(plyfold_i18n::tr!(
             "エディタ '{}' は選べません",
@@ -246,7 +253,8 @@ pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -
             "Масштаб должен быть от 80% до 150%"
         ));
     }
-    if settings.default_profile.len() > 128
+    if !window_theme::is_known(&settings.theme)
+        || settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
         || !(1..=8).contains(&settings.quota_summary_count)
@@ -288,7 +296,23 @@ pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -
     state.engine.set_resume_after_limit(settings.resume_after_limit);
     state.engine.set_subagents_via_plyfold(settings.subagents_via_plyfold);
     state.engine.set_suspend_after(suspend_after(&settings));
-    *state.settings.write().unwrap() = settings;
+    let theme = settings.theme.clone();
+    let before = std::mem::replace(&mut *state.settings.write().unwrap(), settings).theme;
+    if before != theme {
+        window_theme::apply(&window, &theme, state.engine.plugin_theme(&theme));
+    }
+    Ok(())
+}
+
+/// Color the window again after the plugins changed, when its theme is a plugin's
+#[tauri::command]
+pub(crate) async fn refresh_window_theme(state: State<'_, AppState>, window: tauri::WebviewWindow) -> CmdResult<()> {
+    let theme = state.settings.read().unwrap().theme.clone();
+    if theme.starts_with("plugin:") {
+        let name = theme.clone();
+        let plugin = crate::blocking(&state, move |e| Ok(e.plugin_theme(&name))).await?;
+        window_theme::apply(&window, &theme, plugin);
+    }
     Ok(())
 }
 

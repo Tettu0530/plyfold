@@ -3,84 +3,14 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 @import "./ui-tokens.css";
+@import "./themes.css";
 
 @custom-variant dark (&:is(.dark *));
 
-/* Let the transcript scroll beneath the 24px control row when there is no notice or queue between them. */
-[data-transcript]:has(~ [data-session-composer] > [data-composer-controls] > button):not(
-    :has(~ [data-composer-notice]:not(:empty), ~ [data-session-composer] > [data-composer-queue])
-  ) {
-  @apply -mb-6;
-
-  > [data-transcript-scroll] {
-    @apply pb-8 scroll-pb-6;
-  }
-
-  > [data-transcript-jump] {
-    @apply bottom-9;
-  }
-}
-
-[data-session-composer] > [data-composer-controls] {
-  @apply pointer-events-none;
-
-  > button {
-    @apply pointer-events-auto;
-
-    &:not(:hover, [data-state="open"]) {
-      @apply bg-background;
-    }
-  }
-}
-
-/* shadcn/ui neutral (dark) + Plyfold's status colors. Rules live in .claude/skills/no-ai-slop-ui */
+/* shadcn/ui tokens + Plyfold's status colors, one set per theme (themes.css). Rules live in .claude/skills/no-ai-slop-ui.
+   --command is a slash command recognised in the composer (the one non-state color: it tells you the line runs a command) */
 :root {
   --radius: 0.625rem;
-  --background: #0a0a0a;
-  --foreground: #fafafa;
-  --card: #171717;
-  --card-foreground: #fafafa;
-  --popover: #171717;
-  --popover-foreground: #fafafa;
-  --primary: var(--plyfold-primary);
-  --primary-foreground: var(--plyfold-primary-foreground);
-  --secondary: #262626;
-  --secondary-foreground: #fafafa;
-  --muted: #262626;
-  --muted-foreground: #a1a1a1;
-  --accent: var(--plyfold-hover);
-  --accent-foreground: #fafafa;
-  --destructive: #f87171;
-  --border: rgb(255 255 255 / 0.1);
-  --input: rgb(255 255 255 / 0.15);
-  --ring: var(--plyfold-focus);
-  /* A slash command recognised in the composer (the one non-state color: it tells you the line runs a command) */
-  --command: #60a5fa;
-  --sidebar: #171717;
-  --sidebar-foreground: #fafafa;
-  --sidebar-border: rgb(255 255 255 / 0.1);
-
-  --state-working: #34d399;
-  --state-permission: #fbbf24;
-  --state-stalled: #fb923c;
-  --state-error: #f87171;
-
-  /* Syntax highlighting (lib/highlight.ts colours tokens with these through shiki's CSS-variable theme). Low in
-     saturation and close to the foreground, so code reads as text first and the colours stay a quiet hint */
-  --syntax-foreground: currentColor;
-  --syntax-background: transparent;
-  --syntax-token-comment: #a1a1a1;
-  --syntax-token-keyword: #b8c4d6;
-  --syntax-token-string: #bfcbb4;
-  --syntax-token-string-expression: #bfcbb4;
-  --syntax-token-constant: #d8c6aa;
-  --syntax-token-function: #ececec;
-  --syntax-token-parameter: #d4d4d4;
-  --syntax-token-punctuation: #b4b4b4;
-  --syntax-token-link: #b8c4d6;
-  --syntax-token-inserted: var(--state-working);
-  --syntax-token-deleted: var(--state-error);
-  --syntax-token-changed: var(--state-permission);
 }
 
 @theme inline {
@@ -112,6 +42,8 @@
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-border: var(--sidebar-border);
+  --color-terminal: var(--terminal);
+  --color-scrim: var(--scrim);
   --color-working: var(--state-working);
   --color-command: var(--command);
   --color-permission: var(--state-permission);
@@ -316,7 +248,7 @@
 }
 
 /* Scrollbars on Windows and Linux: thin, rounded and on a transparent track, like macOS's overlay bars, instead of the
-   system's grey bars that sit on top of the dark surfaces. macOS keeps its own */
+   system's grey bars that sit on top of the app's surfaces. macOS keeps its own */
 .own-scrollbars ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -328,10 +260,10 @@
 .own-scrollbars ::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.14) padding-box;
+  background: color-mix(in srgb, var(--foreground) 14%, transparent) padding-box;
 }
 .own-scrollbars ::-webkit-scrollbar-thumb:hover {
-  background: rgb(255 255 255 / 0.26) padding-box;
+  background: color-mix(in srgb, var(--foreground) 26%, transparent) padding-box;
 }
 .own-scrollbars ::-webkit-scrollbar-button {
   display: none;
@@ -375,4 +307,9 @@ body.dragging * {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
+}
+
+/* A logo drawn for dark surfaces (OpenCode's light grey frame) */
+.light .logo-for-dark {
+  filter: invert(1);
 }

@@ -9,7 +9,6 @@ export const app: Record<keyof typeof source, string> = {
   closeView: "Закрыть {title}",
   renameView: "Переименовать экран",
   closeOtherViews: "Закрыть другие экраны",
-  keepView: "Оставить открытым",
   allViews: "Все экраны",
   emptyView: "Пустой экран",
   viewName: "Имя экрана",

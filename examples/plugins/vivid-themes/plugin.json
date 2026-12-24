@@ -1,0 +1,44 @@
+{
+  "schema": 7,
+  "id": "vivid-themes",
+  "name": "Vivid themes",
+  "version": "0.1.0",
+  "description": "Two color themes: one that sets five colors, and one that sets most of them",
+  "themes": [
+    {
+      "id": "aubergine",
+      "name": "Aubergine",
+      "scheme": "dark",
+      "colors": {
+        "background": "#1c1024",
+        "foreground": "#f6ecfb",
+        "card": "#28182f",
+        "muted": "#3b2547",
+        "muted_foreground": "#bda6c9"
+      }
+    },
+    {
+      "id": "tangerine",
+      "name": "Tangerine",
+      "scheme": "light",
+      "colors": {
+        "background": "#fff3e6",
+        "foreground": "#33180a",
+        "card": "#ffe3c7",
+        "popover": "#fffaf4",
+        "sidebar": "#ffd6ad",
+        "muted": "#ffd0a1",
+        "muted_foreground": "#6e4022",
+        "border": "#b4500038",
+        "input": "#b450005c",
+        "primary": "#bf3d00",
+        "primary_foreground": "#ffffff",
+        "focus": "#bf3d00",
+        "syntax_keyword": "#a02c00",
+        "syntax_string": "#2f5a10",
+        "syntax_constant": "#7a2f7a",
+        "syntax_function": "#1a3fb8"
+      }
+    }
+  ]
+}

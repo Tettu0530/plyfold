@@ -1,10 +1,14 @@
 // QuotaSection.tsx (remaining limit windows)
 export const quota = {
   title: "Usage",
-  defaultProfile: "Default profile",
   refresh: "Refresh",
   updatedAt: "Updated {time}",
-  remaining: "{percent}% remaining",
+  usedShort: "Used",
+  manage: "Manage profiles",
+  noData: "Not available",
+  untilReset: "Resets in",
+  usageBased: "Billed by use",
+  moreLimits: "Other limits: {count}",
   loading: "Loading",
   fiveHours: "5 hours",
   week: "Weekly",

@@ -95,6 +95,8 @@ export const pane = {
   dropBottom: "下に分割",
   splitRight: "右に分割",
   splitDown: "下に分割",
+  splitUp: "上に分割",
+  splitLeft: "左に分割",
   evenLayout: "サイズを均等化",
   git: "Git",
   gitOverview: "概要",

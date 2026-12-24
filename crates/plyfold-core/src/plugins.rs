@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::themes::{self, MAX_THEMES, Theme, ThemeSpec};
+
 /// The manifest schema this Plyfold understands
-pub const SCHEMA: u32 = 6;
+pub const SCHEMA: u32 = 7;
 /// Files a plugin folder may hold, and their total size, so hashing and reading stay cheap
 const MAX_FILES: usize = 200;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -71,12 +73,14 @@ pub struct PluginInfo {
     pub hooks: Vec<HookSpec>,
     /// Lists it reads to start a session from (schema 5)
     pub sources: Vec<SourceSpec>,
-    /// Whether its hooks run (Settings → Plugins can turn them off)
+    /// Whether its hooks run (the Plugins screen can turn them off)
     pub hooks_enabled: bool,
     /// Values its hooks send to the hosts they may reach (schema 4), kept in the keychain
     pub secrets: Vec<SecretSpec>,
     /// How it reads an agent's context breakdown (schema 6)
     pub context: Vec<ContextSpec>,
+    /// Color themes for the app (schema 7), checked and filled in; only a user plugin's are offered
+    pub themes: Vec<Theme>,
 }
 
 /// How a plugin reads an agent's context breakdown (schema 6): Plyfold sends `command` to the agent in a turn kept out
@@ -112,7 +116,7 @@ pub struct ContextRow {
     pub tokens: u64,
 }
 
-/// A value a plugin needs, such as a webhook URL or a token, that the person enters in Settings → Plugins. A hook writes
+/// A value a plugin needs, such as a webhook URL or a token, that the person enters on the Plugins screen. A hook writes
 /// it as `{{secret:name}}` in a request and never reads it
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -360,6 +364,8 @@ struct Manifest {
     secrets: Vec<SecretSpec>,
     #[serde(default)]
     context: Vec<ContextSpec>,
+    #[serde(default)]
+    themes: Vec<ThemeSpec>,
 }
 
 #[derive(Deserialize)]
@@ -604,9 +610,10 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
         hooks_enabled: !approvals.hooks_off.contains(&dir_key(dir)),
         secrets: Vec::new(),
         context: Vec::new(),
+        themes: Vec::new(),
     };
     match read(dir, &folder) {
-        Ok((manifest, hash)) => {
+        Ok((manifest, themes, hash)) => {
             info.id = manifest.id;
             info.name = manifest.name;
             info.version = manifest.version;
@@ -620,6 +627,7 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
             info.sources = manifest.sources;
             info.secrets = manifest.secrets;
             info.context = manifest.context;
+            info.themes = themes;
             if let (Scope::Repo, Some(repo)) = (scope, repo)
                 && !approvals.allows(repo, &info.id, &info.hash)
             {
@@ -631,8 +639,8 @@ fn load(dir: &Path, scope: Scope, repo: Option<&str>, approvals: &Approvals) -> 
     info
 }
 
-/// The manifest, checked, and the hash of the folder
-fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
+/// The manifest, checked, its themes with every color filled in, and the hash of the folder
+fn read(dir: &Path, folder: &str) -> Result<(Manifest, Vec<Theme>, String), String> {
     let manifest_path = dir.join("plugin.json");
     let meta = std::fs::symlink_metadata(&manifest_path).map_err(|_| "plugin.json is missing".to_string())?;
     if !meta.is_file() || meta.len() > MAX_MANIFEST {
@@ -645,7 +653,7 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
     if schema > u64::from(SCHEMA) {
         return Err(format!("schema {schema} needs a newer Plyfold (this one reads {SCHEMA})"));
     }
-    let m: Manifest = serde_json::from_value(raw).map_err(|e| format!("plugin.json: {e}"))?;
+    let mut m: Manifest = serde_json::from_value(raw).map_err(|e| format!("plugin.json: {e}"))?;
     if m.schema == 0 {
         return Err("schema 0 is not supported".into());
     }
@@ -770,6 +778,21 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
     for (i, c) in m.context.iter().enumerate() {
         check_context(dir, c).map_err(|e| format!("context {}: {e}", i + 1))?;
     }
+    if m.schema < 7 && !m.themes.is_empty() {
+        return Err(format!("themes need schema 7 (this plugin has schema {})", m.schema));
+    }
+    if m.themes.len() > MAX_THEMES {
+        return Err(format!("at most {MAX_THEMES} themes"));
+    }
+    let mut themes: Vec<Theme> = Vec::new();
+    for spec in std::mem::take(&mut m.themes) {
+        let id = spec.id.clone();
+        let theme = themes::resolve(spec).map_err(|e| format!("theme \"{id}\": {e}"))?;
+        if themes.iter().any(|t| t.id == theme.id) {
+            return Err(format!("theme \"{id}\" is declared twice"));
+        }
+        themes.push(theme);
+    }
     let mut report_ids = BTreeSet::new();
     for rep in &m.reports {
         check_report(dir, rep).map_err(|e| format!("report \"{}\": {e}", rep.id))?;
@@ -778,7 +801,7 @@ fn read(dir: &Path, folder: &str) -> Result<(Manifest, String), String> {
         }
     }
     let hash = folder_hash(dir)?;
-    Ok((m, hash))
+    Ok((m, themes, hash))
 }
 
 /// A secret's name: what goes between `{{secret:` and `}}`
@@ -1242,7 +1265,7 @@ pub fn fill_secrets(text: &str, secrets: &std::collections::HashMap<String, Stri
         let after = &rest[start + "{{secret:".len()..];
         let end = after.find("}}").ok_or("a {{secret:name}} is not closed")?;
         let name = &after[..end];
-        let value = secrets.get(name).ok_or_else(|| format!("the secret \"{name}\" is not declared or not set in Settings → Plugins"))?;
+        let value = secrets.get(name).ok_or_else(|| format!("the secret \"{name}\" is not declared or not set on the Plugins screen"))?;
         out.push_str(value);
         rest = &after[end + 2..];
     }
@@ -1523,7 +1546,7 @@ mod tests {
                 PluginState::Invalid(r) => r,
                 other => panic!("{id}: {other:?}"),
             };
-        assert!(reason("newer", serde_json::json!({ "schema": 7, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
+        assert!(reason("newer", serde_json::json!({ "schema": SCHEMA + 1, "id": "newer", "name": "x", "future": true }), &[]).contains("newer Plyfold"));
         assert!(reason("perm", serde_json::json!({ "schema": 1, "id": "perm", "name": "x", "permissions": ["net"] }), &[]).contains("permissions"));
         assert!(reason("other", serde_json::json!({ "schema": 1, "id": "mismatch", "name": "x" }), &[]).contains("folder name"));
         let escape = serde_json::json!({ "schema": 1, "id": "escape", "name": "x", "commands": [{ "name": "a", "prompt": "../secret.md" }] });
@@ -1760,6 +1783,24 @@ mod tests {
         std::fs::write(&file, "not a zip").unwrap();
         assert!(stage_package(&state, &file, "bad").unwrap_err().contains("not a plugin package"));
         assert!(user_dir(&state).read_dir().map(|mut d| d.next().is_none()).unwrap_or(true));
+    }
+
+    #[test]
+    fn reads_themes() {
+        let root = tmp("themes");
+        let theme = serde_json::json!({ "id": "dusk", "name": "Dusk", "scheme": "dark", "colors": {
+            "background": "#101020", "foreground": "#ffffff", "card": "#202040", "muted": "#303060", "muted_foreground": "#c0c0e0" } });
+        let manifest = |schema: u32, themes: Value| serde_json::json!({ "schema": schema, "id": "colors", "name": "Colors", "themes": themes });
+        let state = |schema: u32, themes: Value| {
+            let dir = plugin(&root, "colors", manifest(schema, themes), &[]);
+            load(&dir, Scope::User, None, &Approvals::default())
+        };
+        let ok = state(7, serde_json::json!([theme]));
+        assert_eq!(ok.state, PluginState::Loaded);
+        assert_eq!(ok.themes[0].colors["--background"], "#101020");
+        for (found, why) in [(state(6, serde_json::json!([theme])), "need schema 7"), (state(7, serde_json::json!([theme, theme])), "declared twice")] {
+            assert!(matches!(found.state, PluginState::Invalid(ref e) if e.contains(why)), "{:?}", found.state);
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@ import {
   FileText,
   GitCompare,
   KeyRound,
+  Puzzle,
   ListChecks,
   MessageSquare,
   PanelBottom,
@@ -80,7 +81,7 @@ function SearchCardContent() {
   const records = useStore((s) => s.records);
   const repoNames = useStore((s) => s.repoNames);
   const recentFiles = useStore((s) => s.recentFiles);
-  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles } = useStore.getState();
+  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles, openPlugins } = useStore.getState();
   const focusedId = useStore((s) => s.panes[s.focusedPane]);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -246,6 +247,7 @@ function SearchCardContent() {
       },
       { key: "settings", label: t("search.settings"), keys: keysOf(bindings.settings), icon: <Settings className="size-3.5" />, run: () => openSettings() },
       { key: "profiles", label: t("search.profiles"), icon: <KeyRound className="size-3.5" />, run: () => openProfiles() },
+      { key: "plugins", label: t("settings.sectionPlugins"), icon: <Puzzle className="size-3.5" />, run: () => openPlugins() },
     ].filter((c) => match(c.label));
     return [
       { title: t("search.recent"), items: recent },
@@ -254,7 +256,23 @@ function SearchCardContent() {
       { title: t("search.messages"), items: messages },
       { title: t("search.commands"), items: commands },
     ].filter((g) => g.items.length > 0);
-  }, [q, listed, messageHits, focusedId, records, repoNames, recentFiles, switchToSession, newDraft, cancel, openSettings, openProfiles, t, bindings]);
+  }, [
+    q,
+    listed,
+    messageHits,
+    focusedId,
+    records,
+    repoNames,
+    recentFiles,
+    switchToSession,
+    newDraft,
+    cancel,
+    openSettings,
+    openProfiles,
+    openPlugins,
+    t,
+    bindings,
+  ]);
 
   const flat = entries.flatMap((g) => g.items);
   const choose = (e: Entry | undefined) => {
@@ -265,13 +283,13 @@ function SearchCardContent() {
 
   return (
     <>
-      <button key="backdrop" type="button" aria-label={t("search.close")} onClick={close} className="fixed inset-0 z-50 cursor-default bg-black/45" />
+      <button key="backdrop" type="button" aria-label={t("search.close")} onClick={close} className="fixed inset-0 z-50 cursor-default bg-scrim" />
 
       <div
         role="dialog"
         aria-label={t("search.label")}
         className={cn(
-          "fixed top-24 left-1/2 z-[70] -ml-[280px] flex w-[560px] flex-col nested-radius [--nested-padding:calc(var(--spacing)*2)] border bg-card/85 shadow-[0_16px_48px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-2xl backdrop-saturate-150 transition-opacity duration-150",
+          "fixed top-24 left-1/2 z-[70] -ml-[280px] flex w-[560px] flex-col nested-radius [--nested-padding:calc(var(--spacing)*2)] border bg-popover/85 shadow-[0_16px_48px_var(--shadow-color),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-2xl backdrop-saturate-150 transition-opacity duration-150",
         )}
         onKeyDown={(e) => {
           if (e.key === "Escape") close();

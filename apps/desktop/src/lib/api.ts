@@ -68,6 +68,7 @@ import type {
   PluginInfo,
   SourceItem,
   PackagePreview,
+  RegistryPlugin,
   Provider,
   ProviderModel,
   SlashCommand,
@@ -214,11 +215,16 @@ export const api = {
   takeOpenedPackages: () => invoke<string[]>("take_opened_packages"),
   previewPluginPackage: (path: string) => invoke<PackagePreview>("preview_plugin_package", { path }),
   installPluginPackage: (token: string, id: string) => invoke<void>("install_plugin_package", { token, id }),
+  registryPlugins: () => invoke<RegistryPlugin[]>("registry_plugins"),
+  previewRegistryPlugin: (id: string) => invoke<PackagePreview>("preview_registry_plugin", { id }),
+  removePlugin: (dir: string) => invoke<void>("remove_plugin", { dir }),
   discardPluginPackage: (token: string) => invoke<void>("discard_plugin_package", { token }),
   listProviders: () => invoke<Provider[]>("list_providers"),
   providerModels: (provider: string, key: string | null, profile: string | null) => invoke<ProviderModel[]>("provider_models", { provider, key, profile }),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
   prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
+  prepareProfileTask: (from: string, profiles: { name: string; address: string }[], text: string) =>
+    invoke<string>("prepare_profile_task", { from, profiles, text }),
   prepareSessionMessage: (from: string, to: string, text: string) => invoke<string>("prepare_session_message", { from, to, text }),
   steerPrompt: (id: string, text: string, attachments: AttachmentWire[]) => invoke<boolean>("steer_prompt", { id, text, attachments }),
   cancel: (id: string) => invoke<void>("cancel", { id }),
@@ -258,6 +264,8 @@ export const api = {
     invoke<{ target: string; cleaned: boolean; history_error: string | null; cleanup_error: string | null }>("merge_session", { id, comparison }),
   getSettings: () => invoke<SettingsView>("get_settings"),
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
+  /** Color the window again after a plugin with its theme changed */
+  refreshWindowTheme: () => invoke<void>("refresh_window_theme"),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
   /** Push the branch and open a PR. Plugins' pr_create hooks win over the given title and body */
   createPr: (id: string, draft?: { title?: string; body?: string }) => invoke<string>("create_pr", { id, title: draft?.title, body: draft?.body }),

@@ -9,7 +9,6 @@ export const app: Record<keyof typeof source, string> = {
   closeView: "关闭 {title}",
   renameView: "重命名视图",
   closeOtherViews: "关闭其他视图",
-  keepView: "保持打开",
   allViews: "所有视图",
   emptyView: "空视图",
   viewName: "视图名称",

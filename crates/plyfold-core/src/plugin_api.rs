@@ -177,6 +177,26 @@ impl Engine {
         plugins::discard_staged(&self.inner.state_dir, token);
     }
 
+    /// Delete one of the user's plugins and the secrets saved for it. A repository's plugin is not touched: its files
+    /// belong to the repository
+    pub fn remove_plugin(&self, dir: &str) -> Result<(), CoreError> {
+        let plugin = self
+            .list_plugins(&[])
+            .into_iter()
+            .find(|p| p.scope == plugins::Scope::User && p.dir == dir)
+            .ok_or_else(|| CoreError::Plugin(format!("not one of your plugins: {dir}")))?;
+        let names: Vec<String> = plugin.secrets.iter().map(|s| s.name.clone()).collect();
+        for name in self.plugin_secrets_set(dir, &names) {
+            self.set_plugin_secret(dir, None, &name, None)?;
+        }
+        let path = Path::new(dir);
+        self.set_plugin_hooks(dir, true)?;
+        // A plugin linked from elsewhere (its author's checkout) loses the link only
+        if path.is_symlink() { std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path)) } else { std::fs::remove_dir_all(path) }?;
+        self.forget_plugins();
+        Ok(())
+    }
+
     /// Plugins a session can use: the user's, and its repository's once approved
     pub(crate) fn session_plugins(&self, rec: &SessionRecord) -> Vec<plugins::PluginInfo> {
         let repos: Vec<String> = rec.repo_path.iter().cloned().collect();
@@ -226,6 +246,16 @@ impl Engine {
                 p.providers.iter().cloned().map(move |pr| (pr, dir.clone()))
             })
             .collect()
+    }
+
+    /// A theme of a user plugin, as the settings name it: `plugin:<plugin>/<theme>`. A repository's plugin cannot
+    /// change how the whole app looks
+    pub fn plugin_theme(&self, setting: &str) -> Option<crate::themes::Theme> {
+        let (plugin, theme) = setting.strip_prefix("plugin:")?.split_once('/')?;
+        self.cached_plugins(&[])
+            .iter()
+            .find(|p| p.state == plugins::PluginState::Loaded && p.scope == plugins::Scope::User && p.id == plugin)
+            .and_then(|p| p.themes.iter().find(|t| t.id == theme).cloned())
     }
 
     /// A provider and the folder of the plugin that declares it

@@ -143,7 +143,7 @@ mod tests {
     use super::*;
 
     fn repo() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("plyfold-explore-{}-{}", std::process::id(), rand_suffix()));
+        let dir = std::env::temp_dir().join(format!("plyfold-explore-{}-{}", std::process::id(), next_number()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         let run = |args: &[&str]| assert!(git_command().current_dir(&dir).args(args).output().unwrap().status.success(), "{args:?}");
         run(&["init", "-q"]);
@@ -157,8 +157,10 @@ mod tests {
         dir
     }
 
-    fn rand_suffix() -> u128 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    /// A number no other test of this run gets (the clock is too coarse: two tests starting together read the same time)
+    fn next_number() -> u32 {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     #[test]

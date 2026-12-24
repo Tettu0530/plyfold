@@ -1,5 +1,20 @@
 import { isStopped } from "@/lib/types";
-import { ArrowRightLeft, BrushCleaning, GitFork, ListRestart, Moon, Pencil, Pin, PinOff, Play, Repeat2, RotateCw, Square, Trash2 } from "lucide-react";
+import {
+  AppWindow,
+  ArrowRightLeft,
+  BrushCleaning,
+  GitFork,
+  ListRestart,
+  Moon,
+  Pencil,
+  Pin,
+  PinOff,
+  Play,
+  Repeat2,
+  RotateCw,
+  Square,
+  Trash2,
+} from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import { useRef, useState } from "react";
 
@@ -18,7 +33,7 @@ export const MENU_ITEM =
 export const Shortcut = ({ k }: { k: string }) => <Keys keys={[k]} className="ml-auto pl-4 opacity-70" />;
 
 /**
- * Keys that pick menu items while the menu is open: R rename, S stop, Z suspend or resume, E restart the agent, F fork, C clean up worktrees, D delete. In the fork options N uses a new
+ * Keys that pick menu items while the menu is open: R rename, V open in a new view, S stop, Z suspend or resume, E restart the agent, F fork, C clean up worktrees, D delete. In the fork options N uses a new
  * worktree and W keeps this workspace. In the delete options W also removes the worktree, D deletes the record only
  * (pressing D twice keeps the worktree) and esc goes back. A key clicks the item marked with data-key, so it behaves
  * exactly like choosing it with the pointer
@@ -83,7 +98,9 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
       <ContextMenu.Portal>
         <ContextMenu.Content
           ref={content}
-          className={cn("z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]")}
+          className={cn(
+            "z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_var(--shadow-color)]",
+          )}
           onCloseAutoFocus={(e) => {
             if (!renamePicked.current) return;
             renamePicked.current = false;
@@ -101,6 +118,12 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
         >
           {view === "main" ? (
             <>
+              <ContextMenu.Item data-key="v" className={MENU_ITEM} onSelect={() => run(() => useStore.getState().openInNewView(record.id))}>
+                <AppWindow className="size-3.5 text-muted-foreground" aria-hidden />
+                {t("sessionMenu.openInNewView")}
+                <Shortcut k="v" />
+              </ContextMenu.Item>
+              <ContextMenu.Separator className="my-0.5 h-px bg-border" />
               <ContextMenu.Item
                 data-key="r"
                 className={MENU_ITEM}

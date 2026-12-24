@@ -14,11 +14,6 @@ export interface ViewTab {
   view: SessionLayout | null;
   /** Set by the user; without one the tab is named after its sessions */
   name?: string;
-  /**
-   * Opened only to look at: the next session opened from the sidebar takes its place. Sending a message, adding a tab
-   * or a pane, or naming the view keeps it
-   */
-  preview?: boolean;
 }
 
 export const VIEW_TABS_KEY = "plyfold.viewTabs";
@@ -63,7 +58,7 @@ export function besideInViews(views: ViewTab[], beside: string, id: string): Vie
   const placed = placeTab(at.view, id, paneOf(at.view, beside), "right");
   if (!placed || !("layout" in placed)) return null;
   const { layout, panes, paneTabs, focusedPane } = placed;
-  return views.map((tab) => (tab === at ? { ...tab, preview: undefined, view: { ...at.view!, layout, panes, paneTabs, focusedPane } } : tab));
+  return views.map((tab) => (tab === at ? { ...tab, view: { ...at.view!, layout, panes, paneTabs, focusedPane } } : tab));
 }
 
 /** The layouts put away, by view, together with the ones kept for closed sessions (for terminals still running in them) */
@@ -93,7 +88,7 @@ export function parseViews(raw: unknown): { tabs: ViewTab[]; live: SessionLayout
     if (!tab || typeof tab.id !== "string") continue;
     const view = parseSaved({ version: 1, views: { [tab.id]: tab.view } })[tab.id];
     if (!view) continue;
-    tabs.push({ id: tab.id, view, ...(typeof tab.name === "string" ? { name: tab.name } : {}), ...(tab.preview === true ? { preview: true } : {}) });
+    tabs.push({ id: tab.id, view, ...(typeof tab.name === "string" ? { name: tab.name } : {}) });
   }
   if (!tabs.length) return null;
   const current = tabs.find((tab) => tab.id === saved.current);
@@ -102,9 +97,13 @@ export function parseViews(raw: unknown): { tabs: ViewTab[]; live: SessionLayout
   return { tabs: tabs.map((tab) => (tab === current ? { ...tab, view: null } : tab)), live: current.view };
 }
 
-/** The tabs of a view in reading order, sessions first: what its tab in the title bar is named after */
+/** The sessions selected in the panes of a view, in reading order */
+export const frontSessions = (v: ViewShape) => leaves(v.layout).flatMap((slot) => (v.panes[slot] && isSessionTab(v.panes[slot]) ? [v.panes[slot]] : []));
+
+/** What a view's tab in the title bar is named after: its sessions, the ones in front first, or else its first tab */
 export function viewNames(v: ViewShape): string[] {
   const all = leaves(v.layout).flatMap((slot) => [...tabsAt(v, slot)]);
-  const sessions = all.filter(isSessionTab);
+  const front = frontSessions(v);
+  const sessions = [...front, ...all.filter((id) => isSessionTab(id) && !front.includes(id))];
   return sessions.length ? sessions : all.slice(0, 1);
 }

@@ -230,7 +230,7 @@ export function DragLayer() {
           style={zoneRect(paneTarget!.rect, paneTarget!.zone)}
           className="pointer-events-none fixed z-[71] flex items-center justify-center rounded-[10px] border-2 border-foreground/40 bg-foreground/5"
         >
-          <span className="flex items-center gap-1.5 rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-[0_4px_12px_rgba(0,0,0,.45)]">
+          <span className="flex items-center gap-1.5 rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-[0_4px_12px_var(--shadow-color)]">
             <label.Icon className="size-3.5 text-muted-foreground" aria-hidden />
             {t(label.key)}
           </span>
@@ -256,7 +256,7 @@ export function DragLayer() {
       {item && (
         <div
           aria-hidden
-          className="pointer-events-none fixed top-0 left-0 z-[72] flex max-w-56 items-center gap-1.5 rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-[0_4px_12px_rgba(0,0,0,.45)]"
+          className="pointer-events-none fixed top-0 left-0 z-[72] flex max-w-56 items-center gap-1.5 rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-[0_4px_12px_var(--shadow-color)]"
           style={{ transform: `translate(${x + 12}px, ${y + 12}px)` }}
         >
           {item.agent && <ProviderLogo agent={item.agent} className="size-3 text-muted-foreground" />}

@@ -261,7 +261,7 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
   const changing = merging || combining || checks.running;
 
   return (
-    <section aria-label={label} onMouseDown={() => focusPane(index)} className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}>
+    <section aria-label={label} onMouseDown={() => focusPane(index)} className={cn("@container flex min-w-0 flex-col", focused && "bg-foreground/[0.01]")}>
       <div className="flex min-h-0 grow flex-col gap-2 overflow-y-auto p-3">
         {historyOnly && <ComparisonHistory />}
         {!historyOnly && members.length === 0 && <p className="p-1 text-xs text-muted-foreground">{t("compare.empty")}</p>}

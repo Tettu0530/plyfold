@@ -8,7 +8,7 @@ import { money, repoName, tokens } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { COMPARE_MAX, listedRecords, modeIds, useIsGitFolder, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "../icons";
-import { CommandLayer, ControlRow } from "./Composer";
+import { CommandLayer, hasChoices, ModelSelect, ModeSelect } from "./Composer";
 import { Transcript } from "./Transcript";
 import { InitGitButton } from "./InitGit";
 import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
@@ -22,7 +22,7 @@ import { SourcePicker } from "./SourcePicker";
 import { StartBranchPicker } from "./StartBranchPicker";
 import { chosenBase, useStartBranches } from "@/lib/startBranch";
 import { withChoices } from "@/state/infoCache";
-import type { Category, ProfileSummary, ProfileUsage, SlashCommand } from "@/lib/types";
+import type { Category, ProfileSummary, ProfileUsage, SessionDetails, SlashCommand } from "@/lib/types";
 import { api } from "@/lib/api";
 import type { CliSession } from "@/lib/types";
 import { isImeKey, isSendKey } from "@/lib/keys";
@@ -187,9 +187,11 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     setText: updateText,
     textRef,
     sessions: startKind === "conversation" || startKind === "coding" ? sessionChoices : undefined,
-    exclude: recipients.map((r) => r.id),
+    // Handing work to a profile takes a repository, as the delegate tool does
+    profiles: startKind === "coding" ? profiles : undefined,
+    recipients,
     onPick: (h) => att.addMention(h.abs, h.path),
-    onPickSession: (session, address) => setRecipients((cur) => (cur.some((r) => r.id === session.id) ? cur : [...cur, { id: session.id, address }])),
+    onPickRecipient: (picked) => setRecipients((cur) => (cur.some((r) => r.id === picked.id) ? cur : [...cur, picked])),
     picked: pickedMentions,
   });
   useEffect(() => {
@@ -308,6 +310,9 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const mode = info ? (info.config.find((o) => o.category === "mode")?.current ?? info.current_mode) : null;
   const continueMode = startKind === "continue";
   const ultraMode = startKind === "ultra";
+  // One session's model, effort and mode; a comparison lists them per profile, and a workflow has its own settings
+  const ownChoices = !activePicks && !ultraMode;
+  const approvalMode = draft.approvalMode ?? "ask";
   const ultraForm: UltraForm = { ...ultraSettings, goal: text, profile: draft.profile ?? "" };
   const ultraCheck = ultraMode
     ? checkUltraForm(
@@ -517,25 +522,6 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     onOpenChange={setContinueOpen}
                   />
                 )}
-                <span className="grow" />
-                {!activePicks && !ultraMode && (
-                  <ControlRow
-                    agent={current?.agent ?? ""}
-                    info={info}
-                    onSet={choose}
-                    showContext={false}
-                    approvalMode={startKind === "conversation" ? (draft.approvalMode ?? "ask") : undefined}
-                    approvalHint={
-                      startKind === "conversation"
-                        ? (draft.approvalMode ?? "ask") === "auto"
-                          ? t("composer.approvalChatAutoHint")
-                          : t("composer.approvalChatAskHint")
-                        : undefined
-                    }
-                    onApprovalMode={startKind === "conversation" ? (mode) => updateDraft(id, { approvalMode: mode }) : undefined}
-                    empty={draft.profile ? t("draft.choicesAfterStart") : undefined}
-                  />
-                )}
               </div>
               {/* Comparing: each profile's own model, effort and mode (every one runs the same prompt) */}
               {activePicks && activePicks.length > 0 && (
@@ -555,12 +541,10 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                           {profile && <ProviderLogo agent={profile.agent} className="size-3 shrink-0 text-muted-foreground" />}
                           <span className="truncate">{profile ? profileTitle(profile) : name}</span>
                         </span>
-                        <ControlRow
+                        <CompareChoices
                           agent={profile?.agent ?? ""}
                           info={shown}
                           onSet={(c, v) => updateDraft(id, { compareChoices: { ...draft.compareChoices, [name]: { ...chosen, [c]: v } } })}
-                          showContext={false}
-                          empty={t("draft.choicesAfterStart")}
                         />
                       </li>
                     );
@@ -583,7 +567,50 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
               )}
               <MentionMenu m={mention} boxRef={att.boxRef} />
               <SlashMenu m={slash} boxRef={att.boxRef} />
-              <AttachBox att={att}>
+              <AttachBox
+                att={att}
+                tools={
+                  ownChoices && (
+                    <ModeSelect
+                      info={info}
+                      onSet={choose}
+                      approvalMode={startKind === "conversation" ? approvalMode : undefined}
+                      approvalHint={approvalMode === "auto" ? t("composer.approvalChatAutoHint") : t("composer.approvalChatAskHint")}
+                      onApprovalMode={startKind === "conversation" ? (mode) => updateDraft(id, { approvalMode: mode }) : undefined}
+                      compact
+                    />
+                  )
+                }
+                actions={
+                  <>
+                    {ownChoices && <ModelSelect agent={current?.agent ?? ""} info={info} onSet={choose} align="end" />}
+                    {ownChoices && startKind !== "conversation" && draft.profile && !hasChoices(info) && (
+                      <span className="min-w-0 truncate px-1.5 text-xs text-muted-foreground">{t("draft.choicesAfterStart")}</span>
+                    )}
+                    {!draft.chat && !activePicks && !continueMode && !ultraMode && (
+                      <button
+                        type="button"
+                        aria-label={t("draft.queue")}
+                        title={t("draft.queueHint", { count: waiting })}
+                        disabled={!canStart || !text.trim() || !!range}
+                        onClick={() =>
+                          void queueTask(id, text).then(() => {
+                            setText("");
+                            setQueued(true);
+                            setTimeout(() => setQueued(false), 2000);
+                          })
+                        }
+                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+                      >
+                        {queued ? <Check className="size-3.5" aria-hidden /> : <ListPlus className="size-3.5" aria-hidden />}
+                      </button>
+                    )}
+                    <button type="button" aria-label={t("draft.start")} disabled={!canStart} onClick={send} className={COMPOSER_PRIMARY_BUTTON}>
+                      <ArrowUp className="size-3.5" aria-hidden />
+                    </button>
+                  </>
+                }
+              >
                 <div className="relative flex min-h-0 min-w-0 grow">
                   {range && <CommandLayer text={text} head={0} ghost={null} textRef={textRef} recipients={range.tokens} />}
                   <textarea
@@ -618,7 +645,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                         send();
                       } else if (e.key === "Tab" && e.shiftKey && startKind === "conversation") {
                         e.preventDefault();
-                        updateDraft(id, { approvalMode: (draft.approvalMode ?? "ask") === "ask" ? "auto" : "ask" });
+                        updateDraft(id, { approvalMode: approvalMode === "ask" ? "auto" : "ask" });
                       } else if (e.key === "Tab" && e.shiftKey && modes.length > 0) {
                         e.preventDefault();
                         const i = mode ? modes.indexOf(mode) : -1;
@@ -637,27 +664,6 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     )}
                   />
                 </div>
-                {!draft.chat && !activePicks && !continueMode && !ultraMode && (
-                  <button
-                    type="button"
-                    aria-label={t("draft.queue")}
-                    title={t("draft.queueHint", { count: waiting })}
-                    disabled={!canStart || !text.trim() || !!range}
-                    onClick={() =>
-                      void queueTask(id, text).then(() => {
-                        setText("");
-                        setQueued(true);
-                        setTimeout(() => setQueued(false), 2000);
-                      })
-                    }
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-                  >
-                    {queued ? <Check className="size-3.5" aria-hidden /> : <ListPlus className="size-3.5" aria-hidden />}
-                  </button>
-                )}
-                <button type="button" aria-label={t("draft.start")} disabled={!canStart} onClick={send} className={COMPOSER_PRIMARY_BUTTON}>
-                  <ArrowUp className="size-3.5" aria-hidden />
-                </button>
               </AttachBox>
             </div>
           </div>
@@ -716,6 +722,18 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
         </PopoverContent>
       </Popover>
     </section>
+  );
+}
+
+/** One compared profile's model, effort and mode, in a row of the list above the input */
+function CompareChoices({ agent, info, onSet }: { agent: string; info: SessionDetails | null; onSet: (c: Category, v: string) => void }) {
+  const t = useT();
+  return (
+    <div className="flex min-w-0 items-center gap-0.5 text-xs">
+      <ModelSelect agent={agent} info={info} onSet={onSet} />
+      <ModeSelect info={info} onSet={onSet} />
+      {!hasChoices(info) && <span className="px-1.5 text-muted-foreground">{t("draft.choicesAfterStart")}</span>}
+    </div>
   );
 }
 

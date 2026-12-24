@@ -1,4 +1,5 @@
 // Types matching the serde shapes on the Rust side (plyfold-core / plyfold-store)
+import type { ThemeSetting } from "./theme";
 import type { LangSetting } from "@/i18n";
 
 export type SessionStatus = "starting" | "idle" | "working" | "awaiting_permission" | "stalled" | "error" | "closed" | "suspended";
@@ -183,6 +184,8 @@ export interface PluginInfo {
   secrets?: PluginSecret[];
   /** Lists it reads to start a session from, such as a tracker's issues (schema 5) */
   sources?: PluginSource[];
+  /** Color themes it adds (schema 7), with every color filled in: custom property to value */
+  themes?: { id: string; name: string; scheme: "dark" | "light"; colors: Record<string, string> }[];
 }
 
 export interface PluginSource {
@@ -216,6 +219,19 @@ export interface PluginHook {
 }
 
 /** A `.plyfold-plugin` unpacked and checked, waiting to be installed */
+/** An official plugin in the registry (src-tauri/src/plugin_registry.rs Listed) */
+export interface RegistryPlugin {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  /** SVG text */
+  thumbnail: string | null;
+  source_url: string;
+  /** It needs a newer Plyfold */
+  needs_newer: boolean;
+}
+
 export interface PackagePreview {
   token: string;
   plugin: PluginInfo;
@@ -537,6 +553,8 @@ export interface AppSettings {
   notify_stalled: boolean;
   /** Changed keyboard shortcuts (action → combo; "" unbinds). See lib/keymap.ts */
   keybindings: Record<string, string>;
+  /** Color theme; "system" is Light or Dark, as the OS is set */
+  theme?: ThemeSetting;
   /** Size of the whole UI in percent */
   ui_scale: number;
   /** "system" follows macOS Reduce motion */
@@ -556,7 +574,9 @@ export interface AppSettings {
   sidebar_hide_suspended?: boolean;
   /** Sidebar groups in the order the user placed them (repository paths) */
   sidebar_group_order?: string[];
-  /** Maximum number of 5-hour balances in the header */
+  /** The bar along the bottom of the window; off puts what it holds in the title bar */
+  status_bar?: boolean;
+  /** Maximum number of balances in the status bar */
   quota_summary_count?: number;
   quota_summary_window?: "five_hour" | "week" | "lower" | "both";
   /** Add messages to a running turn when the agent supports it */

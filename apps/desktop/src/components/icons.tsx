@@ -86,7 +86,7 @@ export function ProviderLogo({ agent, className }: { agent: string; className?: 
   const registryIcon = useStore((s) => (logo ? null : (s.profiles.find((p) => p.agent === agent && p.agent_icon)?.agent_icon ?? null)));
   const icon = registryIcon ?? (logo ? null : (BUNDLED_MASKS[agent] ?? null));
   const size = cn("size-3.5 shrink-0", className);
-  if (logo) return <img src={logo} alt="" aria-hidden className={cn("object-contain", size)} />;
+  if (logo) return <img src={logo} alt="" aria-hidden className={cn("object-contain", agent === "opencode" && "logo-for-dark", size)} />;
   // Registry icons inherit the text color.
   if (icon) {
     const url = `url("data:image/svg+xml;utf8,${encodeURIComponent(icon)}")`;

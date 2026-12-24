@@ -11,10 +11,10 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  Palette,
   MessagesSquare,
   SlidersHorizontal,
   Plug,
-  Puzzle,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
@@ -37,13 +37,14 @@ import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
 import { WorktreeCleanup } from "./WorktreeCleanup";
-import { PluginSettings } from "./PluginSettings";
 import { SharedMcp } from "./SharedMcp";
+import { ThemePicker } from "./ThemePicker";
 import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { bytes } from "@/lib/format";
 import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo, Spinner } from "./icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SCALES } from "@/lib/scale";
+import { isPluginTheme, usePluginThemes } from "@/lib/theme";
 import { PlyfoldMark } from "./Logo";
 
 // The labels for auto and the OS file manager are resolved at render time (the language can change)
@@ -63,6 +64,7 @@ const SECTION_KEY = "plyfold.settingsSection";
 const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "info", label: "settings.sectionInfo", Icon: Info },
   { id: "general", label: "settings.sectionGeneral", Icon: SlidersHorizontal },
+  { id: "appearance", label: "settings.sectionAppearance", Icon: Palette },
   { id: "session", label: "settings.sectionSession", Icon: MessagesSquare },
   { id: "keyboard", label: "settings.sectionKeyboard", Icon: Keyboard },
   { id: "notifications", label: "settings.sectionNotifications", Icon: Bell },
@@ -70,7 +72,6 @@ const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "repos", label: "settings.sectionRepos", Icon: FolderGit2 },
   { id: "worktrees", label: "settings.sectionWorktrees", Icon: BrushCleaning },
   { id: "mcp", label: "settings.sectionMcp", Icon: Plug },
-  { id: "plugins", label: "settings.sectionPlugins", Icon: Puzzle },
   { id: "storage", label: "settings.sectionStorage", Icon: HardDrive },
 ];
 
@@ -80,6 +81,8 @@ export function SettingsView() {
   const view = useStore((s) => s.settingsView);
   const close = useStore((s) => s.closeSettings);
   const settings = useStore((s) => s.settings);
+  const pluginThemes = usePluginThemes();
+  const themeMissing = isPluginTheme(settings.theme ?? "") && !pluginThemes.some((p) => p.id === settings.theme);
   const save = useStore((s) => s.saveSettings);
 
   const [paths, setPaths] = useState<Paths | null>(null);
@@ -241,6 +244,9 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
+                <Row label={t("settings.statusBar")} htmlFor="st-status-bar" detail={t("settings.statusBarDetail")}>
+                  <Switch id="st-status-bar" checked={settings.status_bar ?? true} onCheckedChange={(v) => change({ status_bar: v })} />
+                </Row>
                 <Row label={t("settings.quotaSummaryCount")} detail={t("settings.quotaSummaryCountDetail")}>
                   <Segmented<number>
                     label={t("settings.quotaSummaryCount")}
@@ -278,6 +284,18 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
+              </Section>
+
+              <Section id="appearance" title={t("settings.sectionAppearance")}>
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-1">
+                    <span className="font-medium">{t("settings.theme")}</span>
+                    <span className="text-xs leading-relaxed text-muted-foreground">
+                      {settings.theme === "system" ? t("settings.themeSystemDetail") : themeMissing ? t("settings.themeMissing") : t("settings.themeDetail")}
+                    </span>
+                  </div>
+                  <ThemePicker value={settings.theme ?? "dark"} onChange={(theme) => change({ theme })} />
+                </div>
                 <Row label={t("settings.uiScale")} detail={t("settings.uiScaleDetail")}>
                   <Segmented<number>
                     label={t("settings.uiScale")}
@@ -489,10 +507,6 @@ export function SettingsView() {
 
               <Section id="mcp" title={t("settings.sectionMcp")}>
                 <SharedMcp />
-              </Section>
-
-              <Section id="plugins" title={t("settings.sectionPlugins")}>
-                <PluginSettings />
               </Section>
 
               <Section id="storage" title={t("settings.sectionStorage")}>

@@ -1,4 +1,4 @@
-// Title bar: "Needs you", everything across sessions waiting on the person. Simple choices are answered in place;
+// Status bar (or title bar): "Needs you", everything across sessions waiting on the person. Simple choices are answered in place;
 // anything else opens the session at the request. The count also goes to the Dock badge (macOS)
 import { invoke } from "@tauri-apps/api/core";
 import { CircleX, Columns2, Inbox as InboxIcon, MessageCircleQuestionMark, Network, Shield } from "lucide-react";
@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { age } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import {
   allowAll,
   allowAllKinds,
@@ -57,7 +58,7 @@ function moveFocus(e: KeyboardEvent<HTMLDivElement>) {
   rows[next].focus();
 }
 
-export function Inbox() {
+export function Inbox({ bar = false }: { bar?: boolean }) {
   const t = useT();
   const items = useInboxItems();
   const open = useInboxUi((s) => s.open);
@@ -81,9 +82,12 @@ export function Inbox() {
           type="button"
           aria-label={label}
           title={label}
-          className="flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
+          className={cn(
+            "flex items-center justify-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            bar ? "h-5 min-w-6" : "h-7 min-w-7",
+          )}
         >
-          <InboxIcon className="size-4" aria-hidden />
+          <InboxIcon className={bar ? "size-3.5" : "size-4"} aria-hidden />
           {count > 0 && <span className="font-mono text-xs text-permission tabular">{count}</span>}
         </button>
       </PopoverTrigger>

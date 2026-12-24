@@ -45,39 +45,63 @@ describe("view tabs", () => {
     useStore.setState(original);
   });
 
-  it("replaces a session only looked at, and keeps one that was worked in", async () => {
+  it("adds sessions and new ones to the active pane", async () => {
     await store().switchToSession("b");
-    expect(current().preview).toBe(true);
     await store().switchToSession("c");
-    expect(tabsOf()).toEqual([["a"], ["c"]]);
-    // Looked at again from another view: still the same place
-    store().showView("v1");
-    await store().switchToSession("d");
-    expect(tabsOf()).toEqual([["a"], ["d"]]);
-    // A pane beside it keeps it
-    store().openDiff("d", "git");
-    expect(current().preview).toBeUndefined();
-    await store().switchToSession("b");
-    expect(tabsOf()).toEqual([["a"], ["d", "git:d"], ["b"]]);
-    store().enqueue("b", "hello", []);
-    expect(current().preview).toBeUndefined();
+    expect(tabsOf()).toEqual([["a", "b", "c"]]);
+    expect(leaves(store().layout)).toHaveLength(1);
+    store().newDraft();
+    expect(store().viewTabs).toHaveLength(1);
+    expect(openTabs(store())).toHaveLength(4);
   });
 
-  it("fills an empty pane that was split off", async () => {
+  it("opens a session in a view of its own only when asked, and goes back to it", async () => {
+    await store().switchToSession("b");
+    store().openDiff("b", "git");
+    await store().openInNewView("b");
+    expect(tabsOf()).toEqual([["a"], ["b", "git:b"]]);
+    await store().openInNewView("c");
+    expect(tabsOf()).toEqual([["a"], ["b", "git:b"], ["c"]]);
+    await store().switchToSession("b");
+    expect(tabsOf()).toEqual([["a"], ["b", "git:b"], ["c"]]);
+    expect(openTabs(store())).toContain("b");
+    // Alone in its view already
+    await store().openInNewView("a");
+    expect(tabsOf()).toEqual([["a"], ["b", "git:b"], ["c"]]);
+    expect(openTabs(store())).toEqual(["a"]);
+  });
+
+  it("fills an empty pane that was split off, also from another view or with a new session", async () => {
+    await store().openInNewView("b");
+    store().openDiff("b", "git");
+    store().showView("v1");
     store().splitFocused("right");
+    await store().switchToSession("b");
+    expect(tabsOf()).toEqual([["a", "b", "git:b"]]);
+    store().splitFocused("right");
+    const slot = store().focusedPane;
+    store().newDraft();
+    expect(store().panes[slot]).toMatch(/^draft:/);
+    expect(store().viewTabs).toHaveLength(1);
+  });
+
+  it("brings a closed view back when nothing else is open", async () => {
+    await store().switchToSession("b");
+    store().closeView(current().id);
+    expect(tabsOf()).toEqual([[]]);
     await store().switchToSession("b");
     expect(tabsOf()).toEqual([["a", "b"]]);
   });
 
   it("keeps a new session's text when its view is closed", () => {
     store().newDraft();
-    const draft = openTabs(store())[0];
+    const draft = openTabs(store()).find((id) => id !== "a")!;
     saveComposerDraft(draft, { text: "half a thought" });
     store().closeView(current().id);
-    expect(tabsOf()).toEqual([["a"]]);
+    expect(tabsOf()).toEqual([[]]);
     expect(hasComposerDraft(draft)).toBe(true);
     store().newDraft();
-    expect(tabsOf()).toEqual([["a"], [draft]]);
+    expect(tabsOf()).toEqual([[draft]]);
     // Without text it goes
     saveComposerDraft(draft, { text: "" });
     store().closeView(current().id);
@@ -127,9 +151,9 @@ describe("view tabs", () => {
   });
 
   it("closes the only view to an empty one, and every other view", async () => {
-    await store().switchToSession("b");
+    await store().openInNewView("b");
     store().renameView(current().id, "Work");
-    await store().switchToSession("c");
+    await store().openInNewView("c");
     store().closeOtherViews(current().id);
     expect(tabsOf()).toEqual([["c"]]);
     store().closeView(current().id);
@@ -140,12 +164,11 @@ describe("view tabs", () => {
   it("saves the view on screen like the others", () => {
     const views = [
       { id: "v1", view: null, name: "Work" },
-      { id: "v2", view: saved(["b", "terminal:b:1"]), preview: true },
+      { id: "v2", view: saved(["b", "terminal:b:1"]) },
     ];
     const back = parseViews(JSON.parse(serializeViews(views, saved(["a", "git:a"]))))!;
     expect(shownTabs(back.live!)).toEqual(["a", "git:a"]);
     expect(back.tabs[0]).toEqual({ id: "v1", view: null, name: "Work" });
-    expect(back.tabs[1].preview).toBe(true);
     expect(shownTabs(back.tabs[1].view!)).toEqual(["b"]);
     expect(parseViews({ version: 1, tabs: [] })).toBeNull();
   });

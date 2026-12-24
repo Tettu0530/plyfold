@@ -423,7 +423,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
           step(e.key === "n" ? 1 : -1);
         }
       }}
-      className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
+      className={cn("@container flex min-w-0 flex-col", focused && "bg-foreground/[0.01]")}
     >
       <PaneActions slot={index} id={id}>
         {data && total.add + total.del > 0 && (

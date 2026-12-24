@@ -310,6 +310,40 @@ describe("queue", () => {
     }
   });
 
+  it("sends an edited message to the profiles and sessions it now names, with the files it still has", async () => {
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    const session = vi.spyOn(api, "prepareSessionMessage").mockImplementation(async (_from, to, text) => `to ${to}: ${text}`);
+    const profile = vi.spyOn(api, "prepareProfileTask").mockImplementation(async (_from, named, text) => `to ${named.map((p) => p.name).join()}: ${text}`);
+    try {
+      const st = idleQueue();
+      event({ type: "session_created", session: { ...record, id: "s2", title: "Docs", status: "idle" } });
+      useStore.setState((s) => ({ sessions: { ...s.sessions, s1: { ...s.sessions.s1, transcript: { ...s.sessions.s1.transcript, inTurn: true } } } }));
+      const file = fromPath("/r/a.txt");
+      st.enqueue("s1", "first", []);
+      st.enqueue("s1", "second", []);
+      const [first] = useStore.getState().queues.s1;
+      const recipients = [
+        { id: "profile:codex", address: "Codex" },
+        { id: "s2", address: "Docs" },
+      ];
+      profile.mockRejectedValueOnce("No such profile");
+      st.editQueued("s1", first.key, true);
+      expect(await st.saveQueued("s1", first.key, "@Codex @Docs check", { attachments: [file], recipients })).toBe("No such profile");
+      expect(useStore.getState().queues.s1[0]).toMatchObject({ text: "first", editing: true });
+      expect(await st.saveQueued("s1", first.key, "@Codex @Docs check", { attachments: [file], recipients })).toBeNull();
+      expect(useStore.getState().queues.s1).toMatchObject([
+        { text: "to s2: check", ownTurn: true, editing: false, attachments: [file] },
+        { text: "to codex: @Codex check", ownTurn: true, attachments: [file] },
+        { text: "second" },
+      ]);
+      // With nobody named any more it is an ordinary message again
+      await st.saveQueued("s1", first.key, "check", { attachments: [], recipients: [] });
+      expect(useStore.getState().queues.s1[0]).toMatchObject({ text: "check", ownTurn: false, attachments: [] });
+    } finally {
+      for (const spy of [prompt, session, profile]) spy.mockRestore();
+    }
+  });
+
   it("leaves slash commands and subsequent messages in order", () => {
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
     try {
@@ -1123,11 +1157,16 @@ describe("a new session", () => {
     useStore.getState().newDraft();
     const first = Object.keys(useStore.getState().drafts);
     expect(first).toHaveLength(1);
-    useStore.setState({ focusedPane: 1 });
+    useStore.setState({ panes: [first[0], "git:x", null, null], focusedPane: 1 });
     useStore.getState().newDraft();
     expect(Object.keys(useStore.getState().drafts)).toEqual(first);
     const s = useStore.getState();
     expect(s.panes[s.focusedPane]).toBe(first[0]);
+    // An empty pane was split off to be filled, so it gets one of its own
+    useStore.setState({ panes: [first[0], null, null, null], focusedPane: 1 });
+    useStore.getState().newDraft();
+    expect(Object.keys(useStore.getState().drafts)).toHaveLength(2);
+    expect(useStore.getState().panes[0]).toBe(first[0]);
   });
 });
 
@@ -1885,7 +1924,7 @@ describe("diffSessionOf", () => {
 });
 
 describe("per-session views", () => {
-  it("opens each session in the view that holds it, or in one of its own", async () => {
+  it("opens each session in the view that holds it", async () => {
     const original = useStore.getState();
     const info = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     const loaded = (id: string) => {
@@ -1906,8 +1945,8 @@ describe("per-session views", () => {
       const store = () => useStore.getState();
       const shown = () => leaves(store().layout).map((slot) => store().panes[slot]);
 
-      // b is in no view: it gets one of its own, and a's stays as it was
-      await store().switchToSession("b");
+      // b asked for in a new view: a's stays as it was
+      await store().openInNewView("b");
       expect(shown()).toEqual(["b"]);
       expect(store().viewTabs.map((v) => v.view?.panes.slice(0, 2) ?? null)).toEqual([["a", "git:a"], null]);
 
@@ -1932,11 +1971,11 @@ describe("per-session views", () => {
         expect(store().panes[store().focusedPane]).toBe(id);
       }
 
-      // Closed and opened again from either, the view comes back whole
+      // Closed and opened again in a view of its own from either, the view comes back whole
       store().closeView("v1");
       expect(shown()).toEqual(["compare:x"]);
       expect(store().viewTabs).toEqual([{ id: "v2", view: null }]);
-      await store().switchToSession("b");
+      await store().openInNewView("b");
       expect(shown().sort()).toEqual(["a", "b", "git:a"]);
       expect(store().sessionLayouts).toEqual({});
     } finally {

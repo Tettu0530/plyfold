@@ -1,110 +1,157 @@
-import { Gauge, RotateCw } from "lucide-react";
-import { Tabs } from "radix-ui";
+import { ChevronRight, Gauge, KeyRound, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
-import type { QuotaReport } from "@/lib/types";
+import type { QuotaReport, QuotaWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DEFAULT_QUOTA_SUMMARY_COUNT, DEFAULT_QUOTA_SUMMARY_WINDOW, quotaSummary, sortQuotaProfiles } from "@/state/quotaSummary";
+import {
+  DEFAULT_QUOTA_SUMMARY_COUNT,
+  DEFAULT_QUOTA_SUMMARY_WINDOW,
+  isUsageBased,
+  planName,
+  quotaSummary,
+  sortQuotaProfiles,
+  splitWindows,
+} from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "./icons";
-import { fetchQuota, QuotaUpdatedAt, QuotaWindows, supportsQuota } from "./QuotaSection";
+import { elapsedShare, fetchQuota, QuotaUpdatedAt, remaining, supportsQuota, windowDuration } from "./QuotaSection";
 
 const POLL_MS = 5 * 60_000;
+
+interface QuotaProfile {
+  name: string;
+  agent: string;
+  label: string;
+}
 
 function profileOfTab(s: ReturnType<typeof useStore.getState>, id: string): string | undefined {
   return s.sessions[id]?.record.profile || s.drafts[id]?.profile || undefined;
 }
 
-/** The profiles of open tabs whose CLI can report subscription limits */
-function useShownProfiles() {
+/** Every profile whose CLI can report subscription limits, by agent then name */
+function useQuotaProfiles(): QuotaProfile[] {
+  const profiles = useStore((s) => s.profiles);
+  return useMemo(
+    () =>
+      sortQuotaProfiles(
+        profiles.filter((p) => (supportsQuota(p.agent) && !p.keyed) || !!p.provider).map((p) => ({ name: p.name, agent: p.agent, label: p.label })),
+        agentName,
+        profileTitle,
+      ),
+    [profiles],
+  );
+}
+
+/** The profiles in use by open tabs */
+function useOpenProfiles(): string[] {
   // Names only, so the selection compares by value and does not renew itself on every store change
-  const names = useStore(
+  return useStore(
     useShallow((s) => {
       const seen = new Set<string>();
       for (const id of openTabs(s)) {
         const profile = profileOfTab(s, id);
         if (profile) seen.add(profile);
       }
-      return s.profiles.filter((p) => seen.has(p.name) && ((supportsQuota(p.agent) && !p.keyed) || !!p.provider)).map((p) => p.name);
+      return [...seen].sort();
     }),
   );
-  const profiles = useStore((s) => s.profiles);
-  return useMemo(() => profiles.filter((p) => names.includes(p.name)).map((p) => ({ name: p.name, agent: p.agent, label: p.label })), [names, profiles]);
 }
 
-function useQuotas(names: string[]) {
-  const key = names.join("\n");
+/** Reports by profile. Those in `polled` are read every few minutes; the others only when asked for, as each read starts a CLI */
+function useQuotas(polled: string[]) {
+  const key = polled.join("\n");
   const [reports, setReports] = useState<Record<string, QuotaReport>>({});
-  const [loadingKey, setLoadingKey] = useState<string | null>(null);
+  const [loading, setLoading] = useState(0);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const requests = useRef({ generation: 0 }).current;
-  const refresh = useCallback(() => {
-    const current = ++requests.generation;
-    setLoadingKey(key);
-    void Promise.all(key.split("\n").map(async (name) => [name, await fetchQuota(name)] as const)).then((entries) => {
-      if (requests.generation !== current) return;
-      setReports((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
+  const alive = useRef(true);
+  const load = useCallback((names: string[]) => {
+    if (!inTauri || !names.length) return;
+    setLoading((n) => n + 1);
+    // Each profile shows as soon as its own CLI answers
+    void Promise.all(
+      names.map(async (name) => {
+        const report = await fetchQuota(name);
+        if (alive.current) setReports((previous) => ({ ...previous, [name]: report }));
+      }),
+    ).then(() => {
+      if (!alive.current) return;
       setUpdatedAt(Date.now());
-      setLoadingKey(null);
+      setLoading((n) => n - 1);
     });
-  }, [key, requests]);
+  }, []);
   useEffect(() => {
-    if (!inTauri || !key) return;
-    refresh();
-    const timer = setInterval(refresh, POLL_MS);
+    alive.current = true;
     return () => {
-      requests.generation++;
-      clearInterval(timer);
+      alive.current = false;
     };
-  }, [key, refresh, requests]);
-  return { reports, loading: loadingKey === key, refresh, updatedAt };
+  }, []);
+  useEffect(() => {
+    if (!key) return;
+    const names = key.split("\n");
+    load(names);
+    const timer = setInterval(() => load(names), POLL_MS);
+    return () => clearInterval(timer);
+  }, [key, load]);
+  return { reports, loading: loading > 0, load, updatedAt };
 }
 
-/** Open panes' 5-hour balances in ascending agent-name order, with full limit reports in the popover. */
-export function UsageLimitsButton() {
+const usedColor = (percent: number, normal: string) => (percent >= 100 ? "text-error" : percent >= 80 ? "text-permission" : normal);
+
+/** The usage of the open tabs' plans, and in its popover that of every profile */
+export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
   const t = useT();
-  const profiles = useShownProfiles();
+  const profiles = useQuotaProfiles();
+  const openNames = useOpenProfiles();
   const count = useStore((s) => s.settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT);
   const mode = useStore((s) => s.settings.quota_summary_window ?? DEFAULT_QUOTA_SUMMARY_WINDOW);
-  const orderedProfiles = useMemo(() => sortQuotaProfiles(profiles, agentName, profileTitle), [profiles]);
-  const names = useMemo(() => orderedProfiles.map((p) => p.name), [orderedProfiles]);
-  const { reports, loading, refresh, updatedAt } = useQuotas(names);
-  const [selected, setSelected] = useState<string | null>(null);
-  if (!inTauri || orderedProfiles.length === 0) return null;
-  const agents = [...new Set(orderedProfiles.map((p) => p.agent))];
-  const active = selected && agents.includes(selected) ? selected : agents[0];
-  const balances = quotaSummary(orderedProfiles, reports, count, mode).map((entry) => ({
+  const inUse = useMemo(() => profiles.filter((p) => openNames.includes(p.name)), [profiles, openNames]);
+  const { reports, loading, load, updatedAt } = useQuotas(useMemo(() => inUse.map((p) => p.name), [inUse]));
+  const [open, setOpen] = useState(false);
+  if (!inTauri || profiles.length === 0) return null;
+  const summary = quotaSummary(inUse, reports, count, mode).map((entry) => ({
     ...entry,
     windows: entry.windows.map((w) => ({
       ...w,
-      label: [profileTitle(entry.profile), w.window, t(w.kind === "week" ? "quota.week" : "quota.fiveHours"), t("quota.remaining", { percent: w.remaining })]
+      label: [profileTitle(entry.profile), w.window, t(w.kind === "week" ? "quota.week" : "quota.fiveHours"), t("quota.used", { percent: w.used })]
         .filter(Boolean)
         .join(" "),
     })),
   }));
-  const summaryLabel = [t("quota.title"), ...balances.flatMap(({ windows }) => windows.map(({ label }) => label))].join("\n");
+  const label = [t("quota.title"), ...summary.flatMap(({ windows }) => windows.map((w) => w.label))].join("\n");
   return (
-    <Popover>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        // The profiles no open tab uses are read when the list is looked at
+        if (next) load(profiles.map((p) => p.name).filter((name) => !reports[name] || !openNames.includes(name)));
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={summaryLabel}
-          title={summaryLabel}
-          className="flex h-7 shrink-0 items-center gap-2 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
+          aria-label={label}
+          title={label}
+          className={cn(
+            "flex shrink-0 items-center gap-2.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            bar ? "h-5" : "h-7",
+          )}
         >
-          {balances.length === 0 && <Gauge className="size-4" aria-hidden />}
-          {balances.map(({ profile, windows }) => (
+          {summary.length === 0 ? <Gauge className={bar ? "size-3.5" : "size-4"} aria-hidden /> : bar && <span aria-hidden>{t("quota.usedShort")}</span>}
+          {summary.map(({ profile, windows }) => (
             <span key={profile.name} aria-hidden className="flex items-center gap-1">
               <ProviderLogo agent={profile.agent} className="size-3" />
-              {windows.map(({ kind, remaining, label }) => (
+              {/* Two profiles of one CLI share a logo, so their names tell them apart */}
+              {bar && summary.filter((e) => e.profile.agent === profile.agent).length > 1 && <span className="max-w-24 truncate">{profileTitle(profile)}</span>}
+              {windows.map(({ kind, used, label }) => (
                 <span key={kind} title={label} className="flex items-baseline gap-0.5">
-                  {/* Which window it is matters once the header can show either */}
-                  {mode !== "five_hour" && <span className="text-[10px]">{kind === "week" ? t("quota.weekShort") : "5h"}</span>}
-                  <span className={cn("font-mono tabular", remaining <= 0 ? "text-error" : remaining <= 20 && "text-permission")}>{remaining}%</span>
+                  {/* Which window it is matters once either can be shown */}
+                  {mode !== "five_hour" && <span>{kind === "week" ? t("quota.weekShort") : "5h"}</span>}
+                  <span className={cn("font-mono tabular", usedColor(used, "text-foreground"))}>{used}%</span>
                 </span>
               ))}
             </span>
@@ -112,11 +159,12 @@ export function UsageLimitsButton() {
         </button>
       </PopoverTrigger>
       <PopoverContent
-        align="end"
+        inset="compact"
+        align={bar ? "start" : "end"}
         sideOffset={6}
-        className="z-[58] flex max-h-[min(28rem,var(--radix-popover-content-available-height))] w-[min(24rem,var(--radix-popover-content-available-width))] flex-col gap-3"
+        className="z-[58] flex max-h-[min(32rem,var(--radix-popover-content-available-height))] w-[min(27rem,var(--radix-popover-content-available-width))] flex-col gap-1"
       >
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 py-0.5 pr-0.5 pl-2">
           <span className="font-medium">{t("quota.title")}</span>
           <span className="grow" />
           <QuotaUpdatedAt at={updatedAt} />
@@ -125,47 +173,154 @@ export function UsageLimitsButton() {
             aria-label={t("quota.refresh")}
             title={t("quota.refresh")}
             disabled={loading}
-            onClick={refresh}
+            onClick={() => load(profiles.map((p) => p.name))}
             className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
           >
             <RotateCw className="size-3.5" aria-hidden />
           </button>
         </div>
-        <Tabs.Root value={active} onValueChange={setSelected} className="flex min-h-0 flex-col gap-3">
-          <Tabs.List aria-label={t("profiles.agents")} className="flex shrink-0 gap-1 border-b">
-            {agents.map((agent) => (
-              <Tabs.Trigger
-                key={agent}
-                value={agent}
-                title={agentName(agent)}
-                className="flex h-8 min-w-0 grow items-center justify-center gap-1.5 border-b-2 border-transparent px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=active]:border-foreground data-[state=active]:text-foreground"
-              >
-                <ProviderLogo agent={agent} className="size-3" />
-                <span className="truncate">{agentName(agent)}</span>
-              </Tabs.Trigger>
-            ))}
-          </Tabs.List>
-          {agents.map((agent) => (
-            <Tabs.Content key={agent} value={agent} className="min-h-0 space-y-4 overflow-y-auto">
-              {orderedProfiles
-                .filter((p) => p.agent === agent)
-                .map((p) => {
-                  const report = reports[p.name];
-                  const title = p.name === p.agent ? t("quota.defaultProfile") : profileTitle(p);
-                  return (
-                    <section key={p.name} aria-label={title} className="flex flex-col gap-2">
-                      <div className="flex items-center gap-2 text-xs">
-                        <h3 className="m-0 truncate font-medium">{title}</h3>
-                        {report?.plan && <span className="rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground">{report.plan}</span>}
-                      </div>
-                      <QuotaWindows report={report ?? null} />
-                    </section>
-                  );
-                })}
-            </Tabs.Content>
-          ))}
-        </Tabs.Root>
+        <UsageList profiles={profiles} reports={reports} />
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            useStore.getState().openProfiles();
+          }}
+          className="flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-left hover:bg-accent"
+        >
+          <KeyRound className="size-3.5 text-muted-foreground" aria-hidden />
+          {t("quota.manage")}
+        </button>
       </PopoverContent>
     </Popover>
+  );
+}
+
+const COLUMNS = "grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_2.25rem_6.5rem] items-center gap-x-2.5";
+
+/** Every profile with its limits: how much is used, and how long until it starts again. Profiles without any go last */
+function UsageList({ profiles, reports }: { profiles: QuotaProfile[]; reports: Record<string, QuotaReport> }) {
+  const t = useT();
+  const missing = (p: QuotaProfile) => !!reports[p.name] && reports[p.name].status !== "ready";
+  const limited = profiles.filter((p) => !missing(p));
+  const others = profiles.filter(missing);
+  return (
+    <div className="min-h-0 overflow-y-auto border-b px-2 pb-2">
+      {limited.length > 0 && (
+        <div aria-hidden className={cn(COLUMNS, "text-xs text-muted-foreground")}>
+          <span className="col-start-3 justify-self-end whitespace-nowrap">{t("quota.usedShort")}</span>
+          <span className="justify-self-end whitespace-nowrap">{t("quota.untilReset")}</span>
+        </div>
+      )}
+      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        {limited.map((p) => (
+          <ProfileUsage key={p.name} profile={p} report={reports[p.name]} />
+        ))}
+      </ul>
+      {others.length > 0 && (
+        <ul className={cn("m-0 flex list-none flex-col gap-1.5 p-0", limited.length > 0 && "mt-3 border-t pt-2.5")}>
+          {others.map((p) => {
+            const { status, plan } = reports[p.name];
+            return (
+              <li key={p.name} className="flex items-center gap-2">
+                <ProfileName profile={p} plan={plan} />
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                  {t(isUsageBased(plan) ? "quota.usageBased" : status === "signed_out" ? "quota.signed_out" : "quota.noData")}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ProfileName({ profile, plan }: { profile: QuotaProfile; plan: string | null | undefined }) {
+  const title = profileTitle(profile);
+  const name = planName(plan);
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <ProviderLogo agent={profile.agent} className="size-3.5 shrink-0" />
+      <span className="truncate" title={title}>
+        {title}
+      </span>
+      {/* The plan gives way before the profile's own name does */}
+      {name && (
+        <span className="max-w-28 min-w-0 shrink-[4] truncate text-xs text-muted-foreground" title={name}>
+          {name}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ProfileUsage({ profile, report }: { profile: QuotaProfile; report: QuotaReport | undefined }) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  const { main, rest } = report ? splitWindows(report) : { main: [], rest: [] };
+  return (
+    <li className="flex flex-col gap-1">
+      <ProfileName profile={profile} plan={report?.plan} />
+      {!report && <span className="pl-5.5 text-xs text-muted-foreground">{t("quota.loading")}</span>}
+      {[...main, ...(all ? rest : [])].map((w, i) => (
+        <Limit key={i} window={w} />
+      ))}
+      {rest.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+          className="flex h-5 items-center gap-1 self-start rounded-md pr-1.5 pl-5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <ChevronRight className={cn("size-3", all && "rotate-90")} aria-hidden />
+          {t("quota.moreLimits", { count: rest.length })}
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** One limit on one line: its length, a bar, the percent used and the time until it resets */
+function Limit({ window: w }: { window: QuotaWindow }) {
+  const t = useT();
+  const now = Date.now();
+  const used = Math.round(w.used_percent);
+  const label = [w.name, windowDuration(t, w.minutes)].filter(Boolean).join(" ") || t("quota.title");
+  const elapsed = elapsedShare(w, now);
+  const reset = w.resets_at == null ? null : remaining(t, w.resets_at, now);
+  return (
+    <div className={cn(COLUMNS, "text-xs")}>
+      <span className="truncate pl-5.5 text-muted-foreground" title={label}>
+        {label}
+      </span>
+      <span className="relative" title={elapsed == null ? undefined : t("quota.timeElapsed", { percent: Math.round(elapsed * 100) })}>
+        <span
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={used}
+          aria-label={label}
+          className="block h-1.5 overflow-hidden rounded-full bg-muted"
+        >
+          <span
+            className={cn("block h-full rounded-full", used >= 100 ? "bg-error" : used >= 80 ? "bg-permission" : "bg-foreground")}
+            style={{ width: `${Math.min(100, used)}%` }}
+          />
+        </span>
+        {/* How far through the window the time is: usage left of the line is ahead of an even pace */}
+        {elapsed != null && (
+          <span
+            aria-hidden
+            className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground ring-2 ring-popover"
+            style={{ left: `${elapsed * 100}%` }}
+          />
+        )}
+      </span>
+      <span className={cn("text-right font-mono tabular", usedColor(used, "text-foreground"))}>{used}%</span>
+      <span className="truncate text-right text-muted-foreground tabular" title={reset ? t("quota.resetsIn", { time: reset }) : undefined}>
+        {reset ?? "—"}
+      </span>
+    </div>
   );
 }

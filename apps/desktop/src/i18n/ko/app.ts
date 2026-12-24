@@ -9,7 +9,6 @@ export const app: Record<keyof typeof source, string> = {
   closeView: "{title} 닫기",
   renameView: "화면 이름 변경",
   closeOtherViews: "다른 화면 닫기",
-  keepView: "열어 두기",
   allViews: "모든 화면",
   emptyView: "빈 화면",
   viewName: "화면 이름",

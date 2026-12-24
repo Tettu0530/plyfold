@@ -9,6 +9,7 @@ import type { PluginInfo } from "@/lib/types";
 import { dismissPackage, installPackage, usePluginPackage } from "@/state/pluginPackage";
 import { Spinner } from "./icons";
 import { PluginHooksSummary } from "./PluginHooks";
+import { PluginThemeSamples } from "./ThemePicker";
 
 /** The hosts a plugin's providers call */
 export function providerHosts(p: PluginInfo): string[] {
@@ -81,6 +82,12 @@ export function PluginInstallDialog() {
                     <li key={h}>{h}</li>
                   ))}
                 </ul>
+              </section>
+            )}
+            {(p.themes?.length ?? 0) > 0 && (
+              <section className="flex flex-col gap-1.5">
+                <h3 className="m-0 text-xs font-medium">{t("settings.pluginThemes")}</h3>
+                <PluginThemeSamples plugin={p} />
               </section>
             )}
             <PluginHooksSummary plugin={p} />

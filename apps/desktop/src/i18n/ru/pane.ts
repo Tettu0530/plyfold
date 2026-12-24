@@ -93,6 +93,8 @@ export const pane: Record<keyof typeof source, string> = {
   dropBottom: "Разделить вниз",
   splitRight: "Разделить вправо",
   splitDown: "Разделить вниз",
+  splitUp: "Разделить вверх",
+  splitLeft: "Разделить влево",
   evenLayout: "Выровнять панели",
   git: "Git",
   gitOverview: "Обзор",

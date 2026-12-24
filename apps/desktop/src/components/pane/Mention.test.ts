@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { activeMention, hasMention, insertMention, mentionAt, placeRecipient, removeMention, resolveFileHits } from "./Mention";
-import { addressRange, recipientMentions, recipientsRange } from "@/lib/sessionAddress";
+import { addressRange, profileAddresses, profileInstruction, profilePrompt, recipientMentions, recipientsRange, writtenMessage } from "@/lib/sessionAddress";
 
 describe("mentions", () => {
   it("only treats the full leading session address as a recipient", () => {
@@ -34,6 +34,36 @@ describe("mentions", () => {
     expect(placeRecipient("@re check", { start: 0 }, 3, "reviewer")).toEqual({ text: "@reviewer check", caret: 9 });
   });
 
+  it("gives each profile an address, by name when titles are the same", () => {
+    const profiles = [
+      { name: "codex", title: "Codex" },
+      { name: "work-a", title: "My work" },
+      { name: "work-b", title: "My work" },
+    ];
+    expect(profileAddresses(profiles, (p) => p.title).map((p) => p.address)).toEqual(["Codex", "work-a", "work-b"]);
+  });
+
+  it("keeps the profiles that lead a message in what the agent is told, and takes the sessions off", () => {
+    const recipients = [
+      { id: "s2", address: "docs" },
+      { id: "profile:codex", address: "Codex" },
+    ];
+    expect(profileInstruction("@docs @Codex Check this", recipients, "Check this")).toBe("@Codex Check this");
+    expect(profileInstruction("Have @Codex check this", recipients, "Have @Codex check this")).toBe("Have @Codex check this");
+  });
+
+  it("reads a queued message back as it was written", () => {
+    const task =
+      'Plyfold profile handoff. The user selected these profiles: [{"address":"a]. b","name":"codex"}]. Use the delegate tool from plyfold-mailbox once.\n\nUser instruction:\n@Codex Fix it\n\nThanks';
+    expect(profilePrompt(task)).toEqual({ profiles: [{ id: "profile:codex", address: "a]. b" }], text: "@Codex Fix it\n\nThanks" });
+    const handoff = (text: string) =>
+      `Plyfold session handoff. The user selected this recipient: {"id":"s2","title":"Docs","agent":"claude"}. Use the send_message tool from plyfold-mailbox.\n\nUser instruction:\n${text}`;
+    const recipients = [{ id: "s2", address: "Docs" }];
+    expect(writtenMessage(handoff("Check this"))).toEqual({ text: "@Docs Check this", recipients });
+    expect(writtenMessage(handoff("Ask @Docs to check"))).toEqual({ text: "Ask @Docs to check", recipients });
+    expect(writtenMessage("Plyfold profile handoff. hello")).toEqual({ text: "Plyfold profile handoff. hello", recipients: [] });
+  });
+
   it("finds recipients mentioned anywhere, and where the leading ones end", () => {
     const recipients = [
       { id: "a", address: "docs" },
@@ -48,6 +78,25 @@ describe("mentions", () => {
     expect(middle?.all).toBe(false);
     // Not inside another word or a longer address
     expect(recipientMentions("mail x@docs or @docs-old", recipients)).toBeNull();
+  });
+
+  it("takes an address written without spaces around it, as Japanese is", () => {
+    const codex = [{ id: "profile:codex", address: "Codex" }];
+    expect(recipientMentions("@Codexにテストを頼んで", codex)?.tokens).toEqual([{ start: 0, end: 6, id: "profile:codex", address: "Codex" }]);
+    // Nothing is cut off the front, so the sentence still reads
+    expect(recipientMentions("@Codexにテストを頼んで", codex)?.leadEnd).toBe(0);
+    expect(recipientMentions("テストは@Codexで", codex)?.all).toBe(true);
+    expect(recipientMentions("@Codex-workに", codex)).toBeNull();
+    const both = [...codex, { id: "s1", address: "Codexの調査" }];
+    expect(recipientMentions("@Codexの調査に聞いて", both)?.tokens.map((t) => t.address)).toEqual(["Codexの調査"]);
+
+    expect(mentionAt("テストは@co", 7)).toEqual({ start: 4, query: "co" });
+    expect(mentionAt("mail x@co", 9)).toBeNull();
+    expect(activeMention("@Codexに", 7, [], ["Codex"])).toBeNull();
+    expect(activeMention("@Codex-w", 8, [], ["Codex"])).toEqual({ start: 0, query: "Codex-w" });
+    expect(hasMention("これは@src/a.tsを見て", "src/a.ts")).toBe(true);
+    expect(hasMention("@src/a.tsx", "src/a.ts")).toBe(false);
+    expect(removeMention("これは@src/a.tsを見て", "src/a.ts")).toBe("これはを見て");
   });
 
   it("finds the @query right before the caret", () => {

@@ -331,6 +331,16 @@ pub(crate) fn prepare_session_message(state: State<'_, AppState>, from: String, 
     state.engine.prepare_session_message(&from, &to, &text).map_err(err)
 }
 
+#[tauri::command]
+pub(crate) fn prepare_profile_task(
+    state: State<'_, AppState>,
+    from: String,
+    profiles: Vec<plyfold_core::mailbox::MentionedProfile>,
+    text: String,
+) -> CmdResult<String> {
+    state.engine.prepare_profile_task(&from, &profiles, &text).map_err(err)
+}
+
 /// Messages from other sessions that are waiting for their recipient: (recipient session, message)
 #[tauri::command]
 pub(crate) fn waiting_mail(state: State<'_, AppState>) -> Vec<(String, plyfold_core::mailbox::PendingMail)> {

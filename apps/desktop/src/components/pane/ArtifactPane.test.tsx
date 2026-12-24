@@ -154,10 +154,10 @@ describe("ArtifactPane", () => {
       prompt: "",
     });
 
-    expect(buildHostHello()).toMatchObject({
+    expect(buildHostHello(true, "light")).toMatchObject({
       openArtifact: "host_hello",
       harness: "plyfold",
-      theme: { scheme: "dark" },
+      theme: { scheme: "light" },
       caps: { toolbar: true, artifacts: true },
     });
   });

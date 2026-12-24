@@ -2,6 +2,11 @@
   --plyfold-control-radius: 0.5rem;
   --plyfold-border-width: 1px;
   --plyfold-menu-inset: 0.25rem;
+}
+
+/* The dark theme's; the other themes set their own in themes.css */
+:root,
+[data-theme="dark"] {
   --plyfold-primary: #e5e5e5;
   --plyfold-primary-foreground: #171717;
   --plyfold-hover: #262626;

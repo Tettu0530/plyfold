@@ -1,121 +1,93 @@
-// Settings → Plugins: the user's plugins and those of the repositories with sessions, with their state. A repository
+// The Plugins screen's Installed tab: the user's plugins and those of the repositories with sessions, with their state. A repository
 // plugin runs only after it is approved here, and any change to its files asks again (see docs/plugins.md)
 
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronRight, CircleX, FolderOpen, KeyRound, PackagePlus, Puzzle, RefreshCw, Shield } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowUpCircle, ChevronRight, CircleX, KeyRound, Puzzle, Shield, Trash2 } from "lucide-react";
+import { useState } from "react";
 
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
-import type { PluginInfo } from "@/lib/types";
-import { openPackages } from "@/state/pluginPackage";
-import { usePluginsVersion } from "@/state/plugins";
-import { listedRecords, useStore } from "@/state/store";
+import type { PluginInfo, RegistryPlugin } from "@/lib/types";
+import { openRegistryPlugin, usePluginPackage } from "@/state/pluginPackage";
+import { useStore } from "@/state/store";
+import { Spinner } from "./icons";
 import { DetailGrid, DetailRow, PluginHookRows } from "./PluginHooks";
+import { pluginUpdate } from "./PluginMarket";
 import { SecretItem, usePluginSecrets } from "./PluginSecrets";
+import { PluginThemeSamples } from "./ThemePicker";
 
-export function PluginSettings() {
+/** `plugins`: null while they are read. `onChanged` reads them again */
+export function InstalledPlugins({
+  plugins,
+  registry,
+  query,
+  onChanged,
+}: {
+  plugins: PluginInfo[] | null;
+  registry: RegistryPlugin[] | null;
+  query: string;
+  onChanged: () => void;
+}) {
   const t = useT();
-  const records = useStore((s) => s.records);
-  const repoKey = useMemo(() => [...new Set(listedRecords(records).flatMap((r) => (r.repo_path ? [r.repo_path] : [])))].sort().join("\n"), [records]);
-  const bump = usePluginsVersion((s) => s.bump);
-  // Installs elsewhere (a drop, a double-click) refresh the list too
-  const version = usePluginsVersion((s) => s.n);
-  const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
+  const run = async (f: () => Promise<void>) => {
+    setError(null);
     try {
-      setPlugins(await api.listPlugins(repoKey ? repoKey.split("\n") : []));
-      setError(null);
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [repoKey]);
-  useEffect(() => {
-    void load();
-  }, [load, version]);
-  const installFile = async () => {
-    const picked = await openDialog({ multiple: false, filters: [{ name: t("settings.pluginPackageFilter"), extensions: ["plyfold-plugin"] }] }).catch(
-      () => null,
-    );
-    if (typeof picked === "string") openPackages([picked]);
-  };
-
-  // Bumping makes this list and open composers read the plugins again
-  const reload = async () => {
-    bump();
-  };
-  const setHooks = async (p: PluginInfo, enabled: boolean) => {
-    try {
-      await api.setPluginHooks(p.dir, enabled);
-      await reload();
+      await f();
+      onChanged();
     } catch (e) {
       setError(String(e));
     }
   };
-  const approve = async (p: PluginInfo) => {
-    if (!p.repo) return;
-    try {
-      await api.approvePlugin(p.repo, p.id, p.hash);
-      await reload();
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-
+  const shown = (plugins ?? []).filter((p) => !query || `${p.name} ${p.id} ${p.description ?? ""}`.toLowerCase().includes(query));
   return (
     <div className="flex flex-col gap-4">
-      <p className="m-0 text-xs leading-relaxed text-muted-foreground">{t("settings.pluginsHint")}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void installFile()}
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs hover:bg-accent"
-        >
-          <PackagePlus className="size-3.5" aria-hidden />
-          {t("settings.pluginsInstallFile")}
-        </button>
-        <button
-          type="button"
-          onClick={() => void reload()}
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs hover:bg-accent"
-        >
-          <RefreshCw className="size-3.5" aria-hidden />
-          {t("settings.pluginsReload")}
-        </button>
-        <button
-          type="button"
-          onClick={() => void api.openPluginsFolder().catch((e) => setError(String(e)))}
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs hover:bg-accent"
-        >
-          <FolderOpen className="size-3.5" aria-hidden />
-          {t("settings.pluginsOpenFolder")}
-        </button>
-      </div>
-      {plugins && plugins.length === 0 && <p className="text-xs text-muted-foreground">{t("settings.pluginsEmpty")}</p>}
-      {plugins && plugins.length > 0 && (
+      <p className="m-0 max-w-[720px] text-xs leading-relaxed text-muted-foreground">{t("settings.pluginsHint")}</p>
+      {plugins && shown.length === 0 && (
+        <p className="m-0 text-xs text-muted-foreground">{t(plugins.length ? "settings.pluginsNoMatch" : "settings.pluginsEmpty")}</p>
+      )}
+      {shown.length > 0 && (
         <ul className="flex flex-col divide-y divide-border rounded-[10px] border border-border">
-          {plugins.map((p) => (
-            <PluginRow key={`${p.scope}:${p.repo ?? ""}:${p.dir}`} plugin={p} onApprove={() => void approve(p)} onHooks={(on) => void setHooks(p, on)} />
+          {shown.map((p) => (
+            <PluginRow
+              key={`${p.scope}:${p.repo ?? ""}:${p.dir}`}
+              plugin={p}
+              update={pluginUpdate(p, registry)}
+              onApprove={() => void run(async () => void (p.repo && (await api.approvePlugin(p.repo, p.id, p.hash))))}
+              onHooks={(on) => void run(() => api.setPluginHooks(p.dir, on))}
+              onRemove={() => run(() => api.removePlugin(p.dir))}
+            />
           ))}
         </ul>
       )}
-      {error && <p className="text-xs whitespace-pre-wrap text-error">{error}</p>}
+      {error && <p className="m-0 text-xs whitespace-pre-wrap text-error">{error}</p>}
     </div>
   );
 }
 
-function PluginRow({ plugin: p, onApprove, onHooks }: { plugin: PluginInfo; onApprove: () => void; onHooks: (on: boolean) => void }) {
+function PluginRow({
+  plugin: p,
+  update,
+  onApprove,
+  onHooks,
+  onRemove,
+}: {
+  plugin: PluginInfo;
+  update?: RegistryPlugin;
+  onApprove: () => void;
+  onHooks: (on: boolean) => void;
+  onRemove: () => Promise<void>;
+}) {
   const t = useT();
+  const downloading = usePluginPackage((s) => s.downloading);
   const [open, setOpen] = useState(false);
   const invalid = p.state.kind === "invalid";
   const hasHooks = (p.hooks ?? []).length > 0 && !invalid;
   const secrets = usePluginSecrets(p);
   const where = p.scope === "user" ? t("settings.pluginUser") : (p.repo?.split(/[\\/]/).pop() ?? "");
-  const hasDetails = !invalid && (p.commands.length > 0 || p.providers.length > 0 || hasHooks || (p.secrets?.length ?? 0) > 0);
+  const hasDetails = !invalid && (p.commands.length > 0 || p.providers.length > 0 || (p.themes?.length ?? 0) > 0 || hasHooks || (p.secrets?.length ?? 0) > 0);
   const detailsId = `plugin-details-${p.scope}-${p.id}`;
   return (
     <li className="flex flex-col">
@@ -149,6 +121,17 @@ function PluginRow({ plugin: p, onApprove, onHooks }: { plugin: PluginInfo; onAp
             </span>
           )}
           <PluginStatus plugin={p} />
+          {update && (
+            <button
+              type="button"
+              disabled={downloading !== null}
+              onClick={() => openRegistryPlugin(update.id, update.name)}
+              className="flex h-7 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs hover:bg-accent disabled:opacity-50"
+            >
+              {downloading === p.id ? <Spinner className="size-3.5" aria-hidden /> : <ArrowUpCircle className="size-3.5" aria-hidden />}
+              {t("profiles.registryUpdate", { version: update.version })}
+            </button>
+          )}
           {p.state.kind === "needs_approval" && (
             <button type="button" onClick={onApprove} className="h-7 rounded-lg border border-border px-2.5 text-xs hover:bg-accent">
               {t("settings.pluginApprove")}
@@ -157,6 +140,7 @@ function PluginRow({ plugin: p, onApprove, onHooks }: { plugin: PluginInfo; onAp
           {hasHooks && (
             <Switch checked={p.hooks_enabled} onCheckedChange={onHooks} aria-label={t("settings.pluginHooksOn")} title={t("settings.pluginHooksOn")} />
           )}
+          {p.scope === "user" && <RemovePlugin plugin={p} onRemove={onRemove} />}
         </span>
       </div>
       {invalid && p.state.kind === "invalid" && <p className="m-0 px-3 pb-2.5 pl-[2.375rem] text-xs whitespace-pre-wrap text-error">{p.state.reason}</p>}
@@ -184,6 +168,11 @@ function PluginRow({ plugin: p, onApprove, onHooks }: { plugin: PluginInfo; onAp
                 </ul>
               </DetailRow>
             )}
+            {(p.themes?.length ?? 0) > 0 && (
+              <DetailRow label={t("settings.pluginThemes")}>
+                <PluginThemeSamples plugin={p} />
+              </DetailRow>
+            )}
             <PluginHookRows plugin={p} />
             {(p.secrets?.length ?? 0) > 0 && (
               <DetailRow label={t("settings.pluginSecrets")}>
@@ -199,6 +188,51 @@ function PluginRow({ plugin: p, onApprove, onHooks }: { plugin: PluginInfo; onAp
         </div>
       )}
     </li>
+  );
+}
+
+function RemovePlugin({ plugin: p, onRemove }: { plugin: PluginInfo; onRemove: () => Promise<void> }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // Profiles keep their base URL and key, but lose the plugin's model list and usage
+  const profiles = useStore((s) => s.profiles);
+  const users = profiles.filter((x) => x.provider && p.providers.some((pr) => pr.id === x.provider)).map((x) => x.label || x.name);
+  const label = t("settings.pluginRemove", { name: p.name });
+  return (
+    <Popover open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-error data-[state=open]:bg-accent"
+        >
+          <Trash2 className="size-3.5" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent inset="compact" align="end" aria-label={label} className="flex w-72 flex-col gap-0.5 text-xs">
+        <p className="m-0 px-2 py-1.5 leading-relaxed text-muted-foreground">
+          {t("settings.pluginRemoveNote")}
+          {users.length > 0 && <> {t("settings.pluginRemoveProfiles", { profiles: users.join(", ") })}</>}
+        </p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void onRemove().finally(() => {
+              setBusy(false);
+              setOpen(false);
+            });
+          }}
+          className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 text-left text-error hover:bg-error/10 disabled:opacity-50"
+        >
+          <Trash2 className="size-3.5 shrink-0" aria-hidden />
+          {label}
+        </button>
+      </PopoverContent>
+    </Popover>
   );
 }
 

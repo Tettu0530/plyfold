@@ -140,6 +140,14 @@ async fn sessions_write_back_and_forth_without_a_grant() {
     let target_args = args(&target.id);
     let handoff = eng.prepare_session_message(&source.id, &target.id, "Please request a review").unwrap();
     assert!(handoff.contains(&format!("with session {:?}", target.id)) && !handoff.contains("grant"));
+    // Work for profiles named with @: the agent delegates it; only to profiles that exist
+    let named = |name: &str| [plyfold_core::mailbox::MentionedProfile { name: name.into(), address: "Mock".into() }];
+    let task = eng.prepare_profile_task(&source.id, &named("mock"), "@Mock write the tests").unwrap();
+    assert!(
+        task.contains(r#"[{"name":"mock","address":"Mock"}]. Use the delegate tool"#) && task.ends_with("User instruction:\n@Mock write the tests"),
+        "{task}"
+    );
+    assert!(eng.prepare_profile_task(&source.id, &named("gone"), "x").is_err() && eng.prepare_profile_task(&source.id, &[], "x").is_err());
     // A wrong token is refused
     let mut forged = source_args.clone();
     forged[3] = "forged".into();
@@ -2419,6 +2427,51 @@ async fn a_plugin_command_expands_with_the_session_values() {
     let text = eng.expand_plugin_command(&s.id, "notes", " v2 ").unwrap();
     assert_eq!(text, format!("Notes for v2 on main in {} with mock", base.display()));
     assert!(eng.expand_plugin_command(&s.id, "missing", "").is_err());
+}
+
+#[tokio::test]
+async fn removing_a_plugin_deletes_its_folder_and_keys_and_nothing_else() {
+    let base = tmp("plugin-remove");
+    let state = base.join("state");
+    let eng = engine(&state, 60_000);
+    let add = |id: &str| {
+        let dir = state.join("plugins").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({ "schema": 4, "id": id, "name": id, "permissions": ["network:example.com"],
+            "secrets": [{ "name": "token", "label": "Token" }], "hooks": [{ "on": "turn_end", "script": "h.js" }] });
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.join("h.js"), "export default async function () {}").unwrap();
+        let dir = eng.list_plugins(&[]).into_iter().find(|p| p.id == id).unwrap().dir;
+        eng.set_plugin_secret(&dir, None, "token", Some("s3cret")).unwrap();
+        dir
+    };
+    let (gone, kept) = (add("gone"), add("kept"));
+    let names = ["token".to_string()];
+    eng.remove_plugin(&gone).unwrap();
+    assert!(!Path::new(&gone).exists());
+    assert!(eng.plugin_secrets_set(&gone, &names).is_empty());
+    assert_eq!(eng.list_plugins(&[]).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["kept"]);
+    assert_eq!(eng.plugin_secrets_set(&kept, &names), names);
+
+    // Only a listed plugin of the user's: not another folder, and not one a repository holds
+    let repo = base.join("repo");
+    let own = repo.join(".plyfold/plugins/kept");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::copy(Path::new(&kept).join("plugin.json"), own.join("plugin.json")).unwrap();
+    for dir in [&own, &state, &state.join("plugins")] {
+        assert!(eng.remove_plugin(&dir.display().to_string()).is_err());
+        assert!(dir.exists());
+    }
+
+    // A linked plugin loses its link; the folder it points to stays
+    #[cfg(unix)]
+    {
+        let source = base.join("linked");
+        std::fs::rename(&kept, &source).unwrap();
+        std::os::unix::fs::symlink(&source, &kept).unwrap();
+        eng.remove_plugin(&kept).unwrap();
+        assert!(!Path::new(&kept).is_symlink() && source.join("plugin.json").is_file());
+    }
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ mod menu;
 mod notifications;
 mod open_artifact;
 mod platform;
+mod plugin_registry;
 mod quit;
 mod registry;
 mod shell;
@@ -17,6 +18,7 @@ mod shell_path;
 mod single_flight;
 mod tasks;
 mod terminal;
+mod window_theme;
 
 pub use shell_path::adopt_login_path;
 
@@ -185,6 +187,9 @@ pub fn run() {
             // session registry in sync
             event_stream::forward(engine.clone(), app.handle().clone(), artifact.clone());
 
+            if let Some(window) = app.get_webview_window("main") {
+                window_theme::apply(&window, &settings.theme, engine.plugin_theme(&settings.theme));
+            }
             app.manage(AppState {
                 engine,
                 artifact,
@@ -234,6 +239,9 @@ pub fn run() {
             commands::plugins::preview_plugin_package,
             commands::plugins::install_plugin_package,
             commands::plugins::discard_plugin_package,
+            commands::plugins::registry_plugins,
+            commands::plugins::preview_registry_plugin,
+            commands::plugins::remove_plugin,
             commands::plugins::list_providers,
             commands::plugins::provider_models,
             commands::sessions::list_sessions,
@@ -327,6 +335,7 @@ pub fn run() {
             commands::sessions::prompt,
             commands::sessions::steer_prompt,
             commands::sessions::prepare_session_message,
+            commands::sessions::prepare_profile_task,
             commands::sessions::waiting_mail,
             commands::sessions::send_mail_now,
             commands::sessions::drop_mail,
@@ -380,6 +389,7 @@ pub fn run() {
             commands::git::open_in_editor,
             commands::settings::get_settings,
             commands::settings::save_settings,
+            commands::settings::refresh_window_theme,
             commands::settings::app_info,
             commands::settings::reveal_path,
             commands::settings::set_ui_lang,
@@ -400,6 +410,12 @@ pub fn run() {
                 }
             }
             // Launched to open a package (Windows and Linux pass it as an argument)
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::ThemeChanged(theme), .. } if label == "main" => {
+                let follows = app.state::<AppState>().settings.read().unwrap().theme == "system";
+                if let Some(window) = app.get_webview_window("main").filter(|_| follows) {
+                    window_theme::system_changed(&window, theme);
+                }
+            }
             tauri::RunEvent::Ready => commands::plugins::opened_packages(app, std::env::args_os().skip(1).map(PathBuf::from)),
             // A package double-clicked in Finder, whether or not the app was running
             #[cfg(target_os = "macos")]

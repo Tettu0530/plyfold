@@ -9,7 +9,6 @@ export const app: Record<keyof typeof source, string> = {
   closeView: "Cerrar {title}",
   renameView: "Renombrar vista",
   closeOtherViews: "Cerrar las demás vistas",
-  keepView: "Mantener abierta",
   allViews: "Todas las vistas",
   emptyView: "Vista vacía",
   viewName: "Nombre de la vista",

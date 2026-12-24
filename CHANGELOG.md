@@ -6,20 +6,35 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
-- Tabs in the title bar, one per view. A view is a whole pane layout, so sessions placed side by side stay together and open together from the sidebar, a notification or the inbox. Drop a session on a tab to move it into that view.
-- A session opened from the sidebar shows in a preview tab, in italics, which the next one replaces. Sending a message, splitting the view or renaming the tab keeps it.
+- Themes, under Settings → Appearance: Dark (as before), Black, Midnight, Espresso, Light and Paper, the more colorful Neon, Retro, Lagoon, Bubblegum and Citrus, or System, which follows the light or dark setting of your computer. The terminal, the window frame and artifact pages follow the theme.
+- Plugins can add color themes (schema 7). A theme is a list of colors, five of them required, and one whose text would be hard to read is refused. See the [plugin guide](docs/plugin-guide.md).
+- Tabs in the title bar, one per view. A view is a whole pane layout, so sessions placed side by side stay together, and opening one of them from the sidebar, a notification or the inbox goes to its view. Drop a session on a tab to move it into that view.
+- "Open in new view" in the menu of a session, in the sidebar or on its tab, gives it a view of its own.
 - ⌘⇧] and ⌘⇧[ (Ctrl+Shift) go to the next and previous view, and ⌘⇧W closes one. The keys can be changed in Settings.
 - Double-click a view's tab to rename it. The menu at the end of the tabs lists every view.
+- Usage lists every profile with its limits, how much of each is used and how long until it resets. Profiles without limits to show are listed below.
+- Tabs can be split up, down, left or right from their menu, and a browser tab can be opened in your own browser from there.
+- The Plugins screen shows the official plugins as cards, with a picture, version and description, and installs or updates one with a button. Installed plugins have a tab of their own, both can be searched, and Manual install takes a `.plyfold-plugin` file dropped or chosen. The list and the packages come from the plyfold-plugins repository, and a package is used only when it matches the SHA-256 in the list. Nothing is updated by itself.
+- Your own plugins can be removed from the Plugins screen, with the keys saved for them.
+- `@` also names profiles. The agent hands each one its part of the work, in a session of its own, and the answers come back to the session you asked in. For coding sessions, in the input and in a new session's first prompt. A named profile shows its agent's logo in place of the `@`.
 
 ### Changed
 
-- Opening a session no longer swaps the panes for the layout it was last seen in without a visible sign; its view's tab is selected instead. Views, with their Git, diff and file tabs, come back after a restart.
+- Search, past comparisons, plugins, the trash, profiles and settings are icons in a strip at the left edge of the window. It stays when the sidebar is closed, and the sidebar keeps its space for sessions.
+- Plugins have a screen of their own, opened from that strip or from search, instead of a section in Settings.
+- Opening a session, or starting one with ⌘N, adds a tab to the active pane. It no longer swaps the panes for the layout the session was last seen in; one that is open in another view is shown there. Views, with their Git, diff and file tabs, come back after a restart.
 - Artifacts and web pages share one Browser button. Its start page lists dev server addresses, session ports and your latest artifacts, and an artifact opens in the same tab under the same bar as a web page. Typing an artifact's address opens it there too.
+- The mode, model, effort and context usage are inside the input's frame, in a row with the attach and send buttons, instead of a line above it. The text takes the whole width.
+- Usage limits, the inbox and notifications moved from the title bar to a status bar along the bottom, which leaves the title bar to the view tabs. Settings can turn the bar off, which puts them back.
+- The usage summary shows how much is used instead of how much remains, the same way as the list it opens.
+- Tab menus start with the closing items, followed by renaming and splitting.
 - A view with a single tab does not repeat its name under the title bar.
 - The candidates of a comparison open together in the view they were started from, even when you move to another view meanwhile.
 
 ### Fixed
 
+- `@` works while editing a queued message: files are attached, and sessions and profiles become who it goes to. A file whose `@` is deleted from the text is no longer sent.
+- `@` works in text written without spaces, as Japanese and Chinese are: “@Codexに頼む” still goes to Codex, a file named that way stays attached, and typing `@` right after such text opens the list.
 - Starting several sessions at once in one repository, as workflows do, could fail one of them with "failed to read .git/worktrees/…/commondir": git had met another worktree still being written. Plyfold now tries again.
 
 ## [0.28.1] - 2026-12-23

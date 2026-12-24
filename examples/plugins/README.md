@@ -1,6 +1,6 @@
 # Example plugins
 
-Copy a folder into Plyfold's plugin folder (Settings → Plugins → Open folder) or into a repository's
+Copy a folder into Plyfold's plugin folder (Plugins → Manual install → Open folder) or into a repository's
 `.plyfold/plugins/`, then press Reload. See [docs/plugin-guide.md](../../docs/plugin-guide.md) for how to write one.
 
 - `release-notes`: a `/release-notes [tag]` slash command.
@@ -13,6 +13,7 @@ Copy a folder into Plyfold's plugin folder (Settings → Plugins → Open folder
   context reader, schema 6).
 - `github-issues`: lists a repository's open issues in the new session draft (From an issue), to start a session
   or a comparison from one (a source that reaches `api.github.com`).
+- `vivid-themes`: two color themes for Settings → Appearance (schema 7).
 
 Official plugins, such as the OpenKodo provider, are released as packages from
 [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins).

@@ -6,7 +6,7 @@ export default function TerminalPane({ index, id }: { index: number; id: string 
   const focusPane = useStore.getState().focusPane;
   return (
     <section onMouseDown={() => focusPane(index)} className="flex min-h-0 min-w-0 grow flex-col">
-      <div className="relative min-h-0 min-w-0 grow bg-black">
+      <div className="relative min-h-0 min-w-0 grow bg-terminal">
         <div className="absolute inset-0">
           <SessionTerminal session={terminalSessionOf(id)} />
         </div>

@@ -67,11 +67,11 @@ function QuickOpenContent({ sessionId, base, title }: { sessionId: string; base:
 
   return (
     <>
-      <button type="button" aria-label={t("search.close")} onClick={close} className="fixed inset-0 z-50 cursor-default bg-black/45" />
+      <button type="button" aria-label={t("search.close")} onClick={close} className="fixed inset-0 z-50 cursor-default bg-scrim" />
       <div
         role="dialog"
         aria-label={t("pane.quickOpen")}
-        className="fixed top-24 left-1/2 z-[70] -ml-[280px] flex w-[560px] flex-col nested-radius [--nested-padding:calc(var(--spacing)*2)] border bg-card/85 shadow-[0_16px_48px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-2xl backdrop-saturate-150"
+        className="fixed top-24 left-1/2 z-[70] -ml-[280px] flex w-[560px] flex-col nested-radius [--nested-padding:calc(var(--spacing)*2)] border bg-popover/85 shadow-[0_16px_48px_var(--shadow-color),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-2xl backdrop-saturate-150"
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();

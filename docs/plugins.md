@@ -1,7 +1,7 @@
 # Local plugins
 
 Status: commands, providers and packages since 0.21; transforms and reports since 0.21.1; hooks (schema 3) and integrations (schema 4) since 0.22; permission,
-pull request and branch status hooks and sources (schema 5) since 0.25; context readers (schema 6) since 0.27.
+pull request and branch status hooks and sources (schema 5) since 0.25; context readers (schema 6) since 0.27; themes (schema 7) since 0.29.
 
 This is the design. To write a plugin, start with [plugin-guide.md](plugin-guide.md).
 
@@ -18,7 +18,8 @@ This is the design. To write a plugin, start with [plugin-guide.md](plugin-guide
 
 - Running native code, WASM or arbitrary external commands. Plugin JavaScript runs only in Plyfold's QuickJS
   sandbox, with no network, files, timers or keys, and reaches Plyfold only through the calls its permissions allow.
-- A registry, or auto-update of plugins. (A plugin can be shared as a package file; see Packages.)
+- Auto-update of plugins, or a registry anyone can publish to. (Official plugins are listed in the app, see Official
+  plugins; any other plugin can be shared as a package file, see Packages.)
 - Changing agent behavior, permissions, or the transcript.
 
 ## Where plugins live
@@ -193,7 +194,7 @@ the permissions they use:
   beyond `plyfold.fetch` to the hosts it declares (schema 4, see Integrations). It may
   compute for 2 seconds at a time with 32 MB of memory, and run for 15 minutes in all, waiting included.
 - The hooks of a session's plugins run one after another: the user's plugins, and the repository's once approved.
-  Settings → Plugins lists each plugin's hooks and permissions in plain words, and can turn a plugin's hooks off.
+  The Plugins screen lists each plugin's hooks and permissions in plain words, and can turn a plugin's hooks off.
   Installing a package shows them before anything is added.
 - A hook that throws or runs past a limit is reported in the session as a warning and stops nothing.
 
@@ -273,7 +274,7 @@ can edit before starting a session or a comparison.
   start with `https://`, and `body` is cut at 16 KB. At most 100 items are read.
 - A source runs in the same sandbox as a hook, for at most 30 seconds. It is about no session, so it may only call
   `plyfold.fetch` to its declared hosts, with its secrets; any other call throws.
-- Settings → Plugins and the install dialog list a plugin's sources with what it can reach.
+- The Plugins screen and the install dialog list a plugin's sources with what it can reach.
 
 [examples/plugins/github-issues](../examples/plugins/github-issues) lists a repository's open issues.
 
@@ -294,8 +295,8 @@ A hook can reach a service on the network, one declared host at a time, with key
 
 - `network:<host>` allows `plyfold.fetch` to that host: one public DNS name in lowercase, with no scheme, port, path,
   wildcard, IP address or local name (`localhost`, `.local`). Declare one permission per host. The install dialog and
-  Settings → Plugins show each as "Connect to <host>".
-- `secrets`: values the person enters in Settings → Plugins (`name`: lowercase letters, digits and underscores;
+  the Plugins screen show each as "Connect to <host>".
+- `secrets`: values the person enters on the Plugins screen (`name`: lowercase letters, digits and underscores;
   `label`; `url`: where to get one). They are kept in the OS credential store (the macOS Keychain, the Windows Credential Manager or the Secret Service on Linux) under the plugin's folder, so another
   plugin with the same id cannot read them. Secrets need at least one `network:` permission.
 - `plyfold.fetch(url, { method, headers, body })` → `{ status, ok, text, json }`. `method` is GET (the default),
@@ -322,7 +323,7 @@ A hook can reach a service on the network, one declared host at a time, with key
 A `.plyfold-plugin` file is a zip of one plugin folder, with `plugin.json` at the top of the archive or inside its
 only folder. It installs into the user plugin folder:
 
-- from Settings → Plugins → Install from file;
+- with Manual install on the Plugins screen;
 - by dropping the file anywhere on the window (it is installed, not attached);
 - by opening it from Finder or Explorer (the app registers the extension; on Windows and Linux this works when the
   file starts the app).
@@ -334,8 +335,32 @@ has more than 200 files or unpacks to more than 4 MB, or when its plugin does no
 for a provider, every host it sends requests to. Installing moves the folder into place, replacing a plugin with the
 same id; cancelling deletes the staged copy.
 
-Official plugins are released from [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins), apart from the
-app, so a change in a provider's API does not need a Plyfold release.
+## Official plugins
+
+Official plugins live in [plyfold-plugins](https://github.com/Tettu0530/plyfold-plugins), apart from the app, so a
+change in a provider's API does not need a Plyfold release. That repository is the source of truth: its
+`registry.json` on `main` names each plugin's newest release, the package's address and its SHA-256, and the release
+workflow writes it.
+
+The Plugins screen reads that list when it opens and on Reload, and keeps the last copy for when the network is not
+there. Discover shows every listed plugin as a card, with its picture, version and description, and a button to install
+it, or to update an installed user plugin with the same id and an older version. The Installed tab offers the same
+update. Nothing is downloaded or updated until the person presses the button.
+
+- Only an entry whose package is that plugin's and version's own release in plyfold-plugins is listed. Others are left
+  out, and a list in a newer `format` is refused with a request to update Plyfold.
+- The package is downloaded over HTTPS (8 MB at most) and must match the SHA-256. It must also turn out to be the
+  plugin and version that were asked for.
+- It then takes the same path as a file: the checks above, and the dialog that shows what it adds.
+- A plugin whose `schema` is newer than the app reads is listed, but cannot be installed.
+- A card's picture is an SVG in the list (`thumbnail`, 32 KB at most). It is shown as an image, so nothing in it runs
+  or loads other files. Without one, the card shows a puzzle piece.
+
+Manual install, on the same screen, takes a `.plyfold-plugin` file dropped on it or chosen, and opens the plugin folder.
+
+Removing a user plugin deletes its folder and the secrets saved for it. A folder that is a link loses only the link.
+
+A development build reads the list from the file named by `PLYFOLD_PLUGIN_REGISTRY`, to try one before it is published.
 
 ## How a command runs
 
@@ -358,7 +383,7 @@ reads a file.
 
 ## Loading and reload
 
-- Plugins are read on startup and when the person presses "Reload plugins" in Settings.
+- Plugins are read on startup and when the person presses Reload on the Plugins screen.
 - A broken plugin does not stop the others. Settings lists each plugin with its state: loaded, shadowed, needs
   approval, or invalid (with the reason).
 - Reload is also how a plugin author tests changes: edit the folder, reload, type `/`.
@@ -375,7 +400,7 @@ reads a file.
   Merging goes through `merge_checked`, which asks the `before_merge` hooks first.
 - Frontend: `Slash.tsx` merges plugin commands into the list it already filters; the send path in `Composer.tsx`
   calls `expand_plugin_command` when the leading command is a plugin command.
-- Settings: a Plugins section (list, reload, approve, open folder).
+- A Plugins screen, opened from the left edge of the window (list, reload, approve, open folder, remove, and the official plugins).
 - i18n: all new strings in the eight supported languages.
 
 ## Later steps (not in this design)
@@ -405,7 +430,10 @@ earlier ones working and is gated by the manifest `schema`.
    Plyfold sends the command in a turn kept out of the transcript and draws the rows under the context meter. Reading
    the answer lives in a plugin so a change to the agent's output is fixed without a release; if an adapter sends the
    breakdown itself one day, Plyfold uses that instead.
-6. **Views.** A side panel tab, a small status on a tab, annotations on diff lines (coverage, lint) and actions on a
+6. **Themes (schema 7, done).** Named sets of colors for Settings → Appearance. Only hex values for a fixed list of
+   names are read, so a theme cannot bring CSS, load anything or move a control, and one whose text would be hard to
+   read is refused: a permission request must stay legible. Only the user's own plugins add themes, as with providers.
+7. **Views.** A side panel tab, a small status on a tab, annotations on diff lines (coverage, lint) and actions on a
    changed file. A plugin returns tables, cards and badges as data and Plyfold draws them with its own tokens.
    Free-form HTML, if ever needed, runs in an isolated frame that talks to Plyfold only through messages.
 

@@ -208,7 +208,7 @@ export function FilesPane({ index, id }: { index: number; id: string }) {
       ref={pane}
       aria-label={t("pane.filesOf", { title: r.title })}
       onMouseDown={() => focusPane(index)}
-      className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
+      className={cn("@container flex min-w-0 flex-col", focused && "bg-foreground/[0.01]")}
     >
       <PaneActions slot={index} id={id}>
         {!narrow && (
@@ -307,7 +307,7 @@ export function FilePane({ index, id }: { index: number; id: string }) {
     <section
       aria-label={t("pane.fileLabel", { name: fileNameOf(path) })}
       onMouseDown={() => focusPane(index)}
-      className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
+      className={cn("@container flex min-w-0 flex-col", focused && "bg-foreground/[0.01]")}
     >
       <FileView path={path} base={null} line={page?.line} endLine={page?.endLine} navSeq={page?.navSeq ?? 0} refreshVersion={refreshVersion} />
     </section>
@@ -995,7 +995,7 @@ function TextView({
                 data-line={num}
                 data-highlighted={highlighted || undefined}
                 onMouseEnter={onPick ? () => dragging.current && pickTo(num, true) : undefined}
-                className={cn("flex hover:bg-white/[0.02]", (highlighted || selected) && "bg-foreground/10 hover:bg-foreground/12")}
+                className={cn("flex hover:bg-foreground/[0.03]", (highlighted || selected) && "bg-foreground/10 hover:bg-foreground/12")}
               >
                 {onPick ? (
                   <button

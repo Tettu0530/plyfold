@@ -10,7 +10,7 @@ Do not ship anything that breaks the rules below unless you can explain why.
 
 ## 1. Color
 
-- Use only the shadcn/ui dark theme (neutral) tokens as the base. Never hard-code raw hex values (in prototypes, add the token name in a comment)
+- Use only the shadcn/ui tokens as the base. Never hard-code raw hex values, `white` or `black` (in prototypes, add the token name in a comment): the app has light and dark themes (`apps/desktop/src/themes.css`), and a fixed color breaks in some of them. The values below are the default Dark theme's
 
   | Token | Value | Use |
   |---|---|---|

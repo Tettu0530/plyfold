@@ -3,10 +3,14 @@ import type { quota as source } from "../ja/quota";
 
 export const quota: Record<keyof typeof source, string> = {
   title: "Uso",
-  defaultProfile: "Perfil predeterminado",
   refresh: "Actualizar",
   updatedAt: "Actualizado: {time}",
-  remaining: "{percent}% restante",
+  usedShort: "Usado",
+  manage: "Gestionar perfiles",
+  noData: "No disponible",
+  untilReset: "Se reinicia en",
+  usageBased: "Pago por uso",
+  moreLimits: "Otros límites: {count}",
   loading: "Cargando",
   fiveHours: "5 horas",
   week: "Semanal",

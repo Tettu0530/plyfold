@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { QuotaReport, QuotaWindow } from "@/lib/types";
-import { DEFAULT_QUOTA_SUMMARY_COUNT, QUOTA_SUMMARY_COUNTS, quotaSummary, sortQuotaProfiles } from "./quotaSummary";
+import { DEFAULT_QUOTA_SUMMARY_COUNT, QUOTA_SUMMARY_COUNTS, quotaSummary, sortQuotaProfiles, isUsageBased, planName, splitWindows } from "./quotaSummary";
 
 const limit = (minutes: number | null, used_percent: number, name: string | null = null): QuotaWindow => ({ minutes, used_percent, name, resets_at: null });
 const ready = (...windows: QuotaWindow[]): QuotaReport => ({ status: "ready", plan: null, windows });
@@ -41,13 +41,13 @@ describe("quota summary", () => {
     };
 
     expect(QUOTA_SUMMARY_COUNTS).toEqual([1, 2, 3, 4, 5, 6]);
-    const remaining = (count: number) => quotaSummary(profiles, reports, count, "five_hour").map(({ windows }) => windows[0].remaining);
+    const used = (count: number) => quotaSummary(profiles, reports, count, "five_hour").map(({ windows }) => windows[0].used);
     expect(quotaSummary(profiles, reports, DEFAULT_QUOTA_SUMMARY_COUNT, "five_hour")).toEqual([
-      { profile: { name: "work" }, windows: [{ kind: "five_hour", window: null, remaining: 25 }] },
-      { profile: { name: "personal" }, windows: [{ kind: "five_hour", window: "Flash", remaining: 40 }] },
+      { profile: { name: "work" }, windows: [{ kind: "five_hour", window: null, used: 75 }] },
+      { profile: { name: "personal" }, windows: [{ kind: "five_hour", window: "Flash", used: 60 }] },
     ]);
-    expect(remaining(1)).toHaveLength(1);
-    expect(remaining(4)).toEqual([25, 40, 0, 90]);
+    expect(used(1)).toHaveLength(1);
+    expect(used(4)).toEqual([75, 60, 100, 10]);
   });
 
   it("picks the week, the one with less left, or both", () => {
@@ -58,9 +58,29 @@ describe("quota summary", () => {
       fiveOnly: ready(limit(300, 10)),
     };
     const shown = (mode: Parameters<typeof quotaSummary>[3]) =>
-      quotaSummary(profiles, reports, 6, mode).map((e) => `${e.profile.name}:${e.windows.map((w) => `${w.kind}=${w.remaining}`).join(",")}`);
-    expect(shown("week")).toEqual(["a:week=10", "b:week=80"]);
-    expect(shown("lower")).toEqual(["a:week=10", "b:five_hour=20", "fiveOnly:five_hour=90"]);
-    expect(shown("both")).toEqual(["a:five_hour=60,week=10", "b:five_hour=20,week=80", "fiveOnly:five_hour=90"]);
+      quotaSummary(profiles, reports, 6, mode).map((e) => `${e.profile.name}:${e.windows.map((w) => `${w.kind}=${w.used}`).join(",")}`);
+    expect(shown("week")).toEqual(["a:week=90", "b:week=20"]);
+    expect(shown("lower")).toEqual(["a:week=90", "b:five_hour=80", "fiveOnly:five_hour=10"]);
+    expect(shown("both")).toEqual(["a:five_hour=40,week=90", "b:five_hour=80,week=20", "fiveOnly:five_hour=10"]);
+  });
+});
+
+describe("usage list", () => {
+  it("reads a plan's internal name", () => {
+    expect(planName("self_serve_business_usage_based")).toBe("Business");
+    expect(isUsageBased("self_serve_business_usage_based")).toBe(true);
+    expect(planName("max")).toBe("Max");
+    expect(planName("OpenCode Go")).toBe("OpenCode Go");
+    expect(planName(null)).toBeNull();
+  });
+
+  it("keeps the 5-hour and weekly limits in front of the others", () => {
+    const w = (name: string | null, minutes: number, used_percent: number) => ({ name, minutes, used_percent, resets_at: null });
+    const windows = [w(null, 300, 10), w(null, 10080, 20), w("Model", 10080, 90)];
+    const { main, rest } = splitWindows({ status: "ready", plan: null, windows });
+    expect(main).toEqual(windows.slice(0, 2));
+    expect(rest).toEqual([windows[2]]);
+    const monthly = [w("a", 43200, 1), w("b", 43200, 9), w("c", 43200, 5)];
+    expect(splitWindows({ status: "ready", plan: null, windows: monthly }).main.map((x) => x.name)).toEqual(["b", "c"]);
   });
 });
