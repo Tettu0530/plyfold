@@ -30,7 +30,7 @@ import { useT, contentLang } from "@/i18n";
 import { money, seconds, tokens } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
 import { useReducedMotion } from "@/lib/reducedMotion";
-import { recipientMentions, sessionAddress, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
+import { recipientMentions, recipientProfile, sessionAddress, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
 import type { SessionDetails, SlashCommand, TurnStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -53,6 +53,7 @@ import { isListed, type State, useStore } from "@/state/store";
 import { useHeldSelector } from "@/lib/visibility";
 import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
+import { ProfileMention } from "./ProfileMention";
 import { useNow } from "./useNow";
 import { dayOf, fullTime, hhmm, SentAt, TimeDivider } from "./TranscriptTime";
 
@@ -278,9 +279,7 @@ function MentionText({
       recipient ? (
         <SessionMention key={`m${token.start}`} peer={recipient} />
       ) : (
-        <span key={`m${token.start}`} data-profile-mention className={SESSION_MENTION}>
-          {text.slice(token.start, token.end)}
-        </span>
+        <ProfileMention key={`m${token.start}`} name={recipientProfile(token) ?? ""} text={text.slice(token.start, token.end)} />
       ),
     );
     at = token.end;

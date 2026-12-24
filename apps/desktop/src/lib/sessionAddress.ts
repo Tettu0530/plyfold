@@ -127,17 +127,17 @@ export function recipientsRange(
   return tokens.length ? { start: tokens[0].start, end: tokens[tokens.length - 1].end, tokens } : null;
 }
 
+/** One mention in a text, and who it stands for */
+export type MentionToken = SessionRecipient & { start: number; end: number };
+
 /**
  * Where the recipients are mentioned, anywhere in the message ("ask @docs about this" addresses @docs as well).
  * `tokens` are every mention in text order; `leadEnd` is where the addresses leading the message end (0 if none),
  * since those are taken off what is sent while mentions in the middle stay as written. `all` tells whether each
  * recipient is still mentioned.
  */
-export function recipientMentions(
-  text: string,
-  recipients: readonly SessionRecipient[],
-): { tokens: { start: number; end: number; address: string }[]; leadEnd: number; all: boolean } | null {
-  const tokens: { start: number; end: number; address: string }[] = [];
+export function recipientMentions(text: string, recipients: readonly SessionRecipient[]): { tokens: MentionToken[]; leadEnd: number; all: boolean } | null {
+  const tokens: MentionToken[] = [];
   // The longest address first: one may be the start of another
   for (const r of [...recipients].sort((a, b) => b.address.length - a.address.length)) {
     const token = `@${r.address}`;
@@ -145,7 +145,7 @@ export function recipientMentions(
       const end = at + token.length;
       const before = at === 0 || MENTION_BEFORE.test(text[at - 1]);
       const after = end === text.length || MENTION_AFTER.test(text[end]);
-      if (before && after && !tokens.some((t) => t.start < end && at < t.end)) tokens.push({ start: at, end, address: r.address });
+      if (before && after && !tokens.some((t) => t.start < end && at < t.end)) tokens.push({ start: at, end, id: r.id, address: r.address });
     }
   }
   if (tokens.length === 0) return null;

@@ -82,7 +82,7 @@ describe("mentions", () => {
 
   it("takes an address written without spaces around it, as Japanese is", () => {
     const codex = [{ id: "profile:codex", address: "Codex" }];
-    expect(recipientMentions("@Codexにテストを頼んで", codex)?.tokens).toEqual([{ start: 0, end: 6, address: "Codex" }]);
+    expect(recipientMentions("@Codexにテストを頼んで", codex)?.tokens).toEqual([{ start: 0, end: 6, id: "profile:codex", address: "Codex" }]);
     // Nothing is cut off the front, so the sentence still reads
     expect(recipientMentions("@Codexにテストを頼んで", codex)?.leadEnd).toBe(0);
     expect(recipientMentions("テストは@Codexで", codex)?.all).toBe(true);

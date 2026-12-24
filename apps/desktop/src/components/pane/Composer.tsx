@@ -47,7 +47,17 @@ import { isImeKey, isSendKey } from "@/lib/keys";
 import { useStore, type Queued } from "@/state/store";
 import { api, inTauri } from "@/lib/api";
 import { mergeCommands, pluginCommandAt, usePluginCommands } from "@/state/plugins";
-import { mailboxPrompt, profilePrompt, recipientMentions, sessionAddress, writtenMessage, type SessionRecipient } from "@/lib/sessionAddress";
+import {
+  mailboxPrompt,
+  profilePrompt,
+  recipientMentions,
+  recipientProfile,
+  sessionAddress,
+  writtenMessage,
+  type MentionToken,
+  type SessionRecipient,
+} from "@/lib/sessionAddress";
+import { ProfileMention, ProfileText } from "./ProfileMention";
 import { useT, type MessageKey } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
 
@@ -406,7 +416,8 @@ function QueueRow({
   const [open, setOpen] = useState(false);
   const { editQueued, saveQueued } = useStore.getState();
   const handoff = q.ownTurn ? mailboxPrompt(q.text) : null;
-  const body = handoff?.text ?? (q.ownTurn ? profilePrompt(q.text)?.text : undefined) ?? q.text;
+  const task = q.ownTurn ? profilePrompt(q.text) : null;
+  const body = handoff?.text ?? task?.text ?? q.text;
   const line = body.split("\n", 1)[0] || q.attachments.map((a) => a.preview.name).join(" ");
   const sendLabel = busy ? t("composer.sendNowInterrupt") : t("composer.sendNow");
   if (q.editing) {
@@ -431,7 +442,7 @@ function QueueRow({
             aria-hidden
           />
           {handoff && <span className={cn(SESSION_MENTION, "max-w-[40%] shrink-0 truncate")}>@{sessionAddress(handoff.peer)}</span>}
-          <span className="min-w-0 truncate">{line}</span>
+          <span className="min-w-0 truncate">{task ? <ProfileText text={line} profiles={task.profiles} /> : line}</span>
           {q.attachments.length > 0 && (
             <span
               className="ml-auto flex shrink-0 items-center gap-1 pl-1 text-xs text-muted-foreground"
@@ -457,7 +468,7 @@ function QueueRow({
           className="max-h-48 cursor-text overflow-y-auto px-3 pb-2 pl-8 leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
           onDoubleClick={() => editQueued(scope, q.key, true)}
         >
-          {body}
+          {task ? <ProfileText text={body} profiles={task.profiles} /> : body}
         </div>
       )}
     </div>
@@ -692,8 +703,8 @@ export function CommandLayer({
   head: number;
   ghost: string | null;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
-  /** The addresses at the start of the text, drawn as session mentions */
-  recipients: { start: number; end: number }[] | null;
+  /** Who the text names with @, each drawn as a mention */
+  recipients: MentionToken[] | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Follow the textarea's scroll when it is taller than its box
@@ -707,9 +718,13 @@ export function CommandLayer({
           {recipients.map((r, i) => (
             <span key={r.start}>
               {text.slice(i === 0 ? 0 : recipients[i - 1].end, r.start)}
-              <span data-session-mention className={SESSION_MENTION}>
-                {text.slice(r.start, r.end)}
-              </span>
+              {recipientProfile(r) !== null ? (
+                <ProfileMention typed name={recipientProfile(r)!} text={text.slice(r.start, r.end)} />
+              ) : (
+                <span data-session-mention className={SESSION_MENTION}>
+                  {text.slice(r.start, r.end)}
+                </span>
+              )}
             </span>
           ))}
           {text.slice(recipients[recipients.length - 1].end)}
