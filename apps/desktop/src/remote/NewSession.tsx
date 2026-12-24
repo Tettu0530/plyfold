@@ -139,8 +139,7 @@ function Form({ choices, onStarted }: { choices: Choices; onStarted: OnStarted }
           <MessageText
             ref={box}
             value={text}
-            layer={text}
-            minRows={3}
+            className="min-h-20"
             readOnly={busy}
             aria-label={t("remote.message")}
             placeholder={t("pane.placeholder")}

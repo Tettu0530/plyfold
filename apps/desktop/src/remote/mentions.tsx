@@ -6,7 +6,7 @@ import { SESSION_MENTION } from "@/components/pane/chip";
 import { FileKindIcon } from "@/components/pane/fileIcon";
 import { ProfileToken } from "@/components/pane/ProfileToken";
 import { useT } from "@/i18n";
-import { hasMention, mentionToken, queryPath } from "@/lib/mention";
+import { hasMention, queryPath } from "@/lib/mention";
 import {
   profileAddresses,
   profileInstruction,
@@ -160,21 +160,43 @@ export function MentionList({
   );
 }
 
-/** A message with its command, recipients and files marked. `typed`: behind the input, where no letter may move */
+/** Who a message being written goes to, and the files it names */
+export function Mentioned({ named, profiles, sessions }: { named: Named; profiles: Profile[]; sessions: RemoteSession[] }) {
+  if (named.recipients.length + named.files.length === 0) return null;
+  const chip = "flex max-w-full min-w-0 items-center gap-1.5 rounded-md bg-muted px-1.5 py-0.5";
+  return (
+    <ul className="flex flex-wrap gap-1 px-1.5 pt-1 pb-0.5 text-xs">
+      {named.recipients.map((r) => {
+        const profile = recipientProfile(r);
+        const agent = profile === null ? sessions.find((s) => s.id === r.id)?.agent : profiles.find((p) => p.name === profile)?.agent;
+        return (
+          <li key={r.id} className={chip}>
+            {agent && <AgentLogo agent={agent} className="size-3" />}
+            <span className="truncate">{r.address}</span>
+          </li>
+        );
+      })}
+      {named.files.map((path) => (
+        <li key={path} className={chip}>
+          <FileKindIcon path={path} className="size-3 shrink-0" />
+          <span className="truncate font-mono">{path.slice(path.lastIndexOf("/") + 1)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A sent message with its command and recipients marked */
 export function MarkedText({
   text,
   recipients,
-  files = [],
   commands,
   profiles,
-  typed = false,
 }: {
   text: string;
   recipients: readonly SessionRecipient[];
-  files?: readonly string[];
   commands: { name: string }[];
   profiles: Profile[];
-  typed?: boolean;
 }) {
   const marks: { start: number; end: number; node: React.ReactNode }[] = [];
   const command = /^\/(\S+)(?=\s|$)/.exec(text);
@@ -191,15 +213,9 @@ export function MarkedText({
         name === null ? (
           <span className={SESSION_MENTION}>{shown}</span>
         ) : (
-          <ProfileToken logo={agent ? (size) => <AgentLogo agent={agent} className={size} /> : undefined} text={shown} typed={typed} />
+          <ProfileToken logo={agent ? (size) => <AgentLogo agent={agent} className={size} /> : undefined} text={shown} />
         ),
     });
-  }
-  for (const path of files) {
-    const token = mentionToken(path);
-    for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + token.length)) {
-      marks.push({ start: at, end: at + token.length, node: <span className={SESSION_MENTION}>{token}</span> });
-    }
   }
   marks.sort((a, b) => a.start - b.start);
   const parts: React.ReactNode[] = [];

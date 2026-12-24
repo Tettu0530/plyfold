@@ -41,13 +41,6 @@ html * {
   font-size: 16px;
 }
 
-/* iOS keeps 3px at each side of a textarea's text. The colored layer over it needs the same, or its lines break elsewhere */
-@supports (-webkit-touch-callout: none) {
-  .remote-layer {
-    padding-inline: calc(0.375rem + 3px);
-  }
-}
-
 /* The question form is the desktop's: give it room for a finger */
 .remote-asks form :is(button, input, select) {
   min-height: 2.75rem;

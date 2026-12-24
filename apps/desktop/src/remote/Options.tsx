@@ -50,10 +50,9 @@ export function ModeChip(props: Props) {
         aria-label={`${t("remote.mode")}: ${label}`}
         disabled={busy || props.info.locked}
         onClick={() => setOpen(true)}
-        className={cn(CHIP, "shrink", danger(option.current))}
+        className={cn(CHIP, "size-9 shrink-0 justify-center px-0", danger(option.current) || "text-muted-foreground")}
       >
-        <ModeIcon mode={option.current} />
-        <span className="truncate">{label}</span>
+        <ModeIcon mode={option.current} className="size-4" />
       </button>
       <Sheet title={t("remote.mode")} open={open} onClose={() => setOpen(false)}>
         {option.choices.map((c) => (

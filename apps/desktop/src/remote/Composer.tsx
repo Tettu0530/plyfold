@@ -1,14 +1,14 @@
 import { ArrowUp, AtSign, ImagePlus, ListPlus, Plus, Square, SquareSlash } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { COMPOSER_FRAME, ContextRing } from "@/components/pane/composerParts";
-import { COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_WRAP } from "@/components/pane/chip";
+import { COMPOSER_PRIMARY_BUTTON } from "@/components/pane/chip";
 import { useT, type MessageKey } from "@/i18n";
 import { activeMention, insertMention, placeRecipient } from "@/lib/mention";
 import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { Info, RemoteSession } from "./feed";
-import { addressed, MarkedText, MentionList, NOTHING, stillNamed, useProfiles, type Named, type Pick } from "./mentions";
+import { addressed, Mentioned, MentionList, NOTHING, stillNamed, useProfiles, type Named, type Pick } from "./mentions";
 import { CHIP, ModeChip, ModelChip } from "./Options";
 import { MAX_PHOTOS, PhotoInput, PhotoRow, usePhotos } from "./photos";
 import { send, unsent, type Failure } from "./send";
@@ -38,34 +38,31 @@ const placeholder = (status: SessionStatus, asking: boolean): MessageKey =>
           ? "pane.placeholderWorking"
           : "pane.placeholder";
 
-/** The text of a message box: what is written is drawn on a layer over it, which can color a command and mentions */
+/** The text of a message box, as tall as what is written. The phone draws the letters itself: on an iPhone nothing laid
+ * over a field lines up with them, so what the text names is shown above it (Mentioned) instead of colored in it */
 export function MessageText({
   ref,
   value,
-  layer,
-  minRows = 1,
+  className,
   ...rest
-}: { ref: React.Ref<HTMLTextAreaElement>; value: string; layer: React.ReactNode; minRows?: number } & Omit<React.ComponentProps<"textarea">, "ref" | "value">) {
+}: { ref: React.RefObject<HTMLTextAreaElement | null>; value: string } & Omit<React.ComponentProps<"textarea">, "ref" | "value">) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [ref, value]);
   return (
-    <div className="max-h-40 min-h-0 overflow-y-auto overscroll-contain">
-      {/* The layer is as tall as the text, and the field takes that height */}
-      <div className="grid text-base leading-6" style={{ minHeight: `${minRows * 1.5 + 0.5}rem` }}>
-        <div aria-hidden className={cn("remote-layer pointer-events-none col-start-1 row-start-1 min-w-0 px-1.5 py-1", COMPOSER_TEXT_WRAP)}>
-          {layer}
-          {"\u200b"}
-        </div>
-        <textarea
-          ref={ref}
-          rows={1}
-          value={value}
-          className={cn(
-            "col-start-1 row-start-1 h-full w-full min-w-0 resize-none overflow-hidden bg-transparent px-1.5 py-1 text-transparent caret-foreground outline-none placeholder:text-muted-foreground",
-            COMPOSER_TEXT_WRAP,
-          )}
-          {...rest}
-        />
-      </div>
-    </div>
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      className={cn(
+        "max-h-40 w-full min-w-0 shrink-0 resize-none overflow-y-auto overscroll-contain bg-transparent px-1.5 py-1 leading-6 outline-none placeholder:text-muted-foreground",
+        className,
+      )}
+      {...rest}
+    />
   );
 }
 
@@ -199,10 +196,10 @@ export function Composer({
         <div className="px-1.5 pt-1.5 pb-1 empty:hidden">
           <PhotoRow photos={photos} disabled={busy} />
         </div>
+        <Mentioned named={named} profiles={profiles} sessions={sessions} />
         <MessageText
           ref={box}
           value={text}
-          layer={<MarkedText text={text} recipients={named.recipients} files={named.files} commands={commands} profiles={profiles} typed />}
           readOnly={busy}
           aria-label={t("remote.message")}
           placeholder={t(placeholder(session.status, asking))}
