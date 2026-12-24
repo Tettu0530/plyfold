@@ -5,8 +5,6 @@
 import {
   ArrowLeftToLine,
   Check,
-  Clock,
-  Copy,
   FileClock,
   GitFork,
   History,
@@ -18,39 +16,13 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { lastConversationItemIndex, type TranscriptItem, waitingOnSubagents } from "@/state/transcript";
 import { Keys } from "../Keys";
 import { isSendKey, sendKeys } from "@/lib/keys";
 import { COMPARE_MAX, useStore } from "@/state/store";
 import { useT } from "@/i18n";
 import { ProfileOption } from "../icons";
-
-const ICON_BUTTON =
-  "flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
-
-/** Copies the text on click and swaps the icon briefly */
-export function CopyButton({ text, label }: { text: string; label?: string }) {
-  const t = useT();
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const t = setTimeout(() => setDone(false), 1500);
-    return () => clearTimeout(t);
-  }, [done]);
-  return (
-    <button
-      type="button"
-      aria-label={done ? t("message.copied") : (label ?? t("message.copy"))}
-      title={done ? t("message.copied") : (label ?? t("message.copy"))}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true))}
-      className={ICON_BUTTON}
-    >
-      {done ? <Check className="size-3.5 text-working" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-    </button>
-  );
-}
+import { ActionRow, CopyButton, ICON_BUTTON } from "./messageParts";
 
 /** Put this text into another input (a side chat's answer into the main session's input) */
 export function QuoteButton({ text, label, onQuote }: { text: string; label: string; onQuote: (text: string) => void }) {
@@ -80,19 +52,6 @@ export function SendBackButton({ text, label, onSend }: { text: string; label: s
 }
 
 /** Actions under a message. Hidden by default; shown on hover or focus */
-export function ActionRow({ align, children }: { align: "start" | "end"; children: React.ReactNode }) {
-  return (
-    <div
-      className={cn(
-        "flex gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 has-data-[state=open]:opacity-100",
-        align === "end" ? "justify-end" : "justify-start",
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
 /** How a message can be rewound to: `files` is false when only the conversation can be (not a worktree session) */
 export interface RewindOptions {
   files: boolean;
@@ -333,38 +292,4 @@ export function EditBox({ initial, onSend, onCancel }: { initial: string; onSend
   );
 }
 
-/** Label for the generating indicator: what's happening now, based on the last thing received */
-export function workingLabel(items: TranscriptItem[], quiet = false) {
-  // If a tool is running in this turn, show "running" whatever arrived last
-  for (let i = items.length - 1; i >= 0 && items[i].kind !== "user" && items[i].kind !== "session_received"; i--) {
-    const it = items[i];
-    if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return "message.running";
-  }
-  // The main agent is idle while its subagents work: say so instead of "thinking"
-  if (waitingOnSubagents(items, quiet)) return "message.waitingSubagents";
-  const last = items[lastConversationItemIndex(items)];
-  if (!last || last.kind === "user") return "message.thinking";
-  if (last.kind === "thought") return "message.thinking";
-  if (last.kind === "tool") return last.status === "pending" || last.status === "in_progress" ? "message.running" : "message.thinking";
-  if (last.kind === "agent") return "message.writing";
-  if (last.kind === "plan") return "message.planning";
-  return "message.thinking";
-}
-
-/** `resting`: the turn is open but nothing in it is moving (waiting for subagents): no shimmer, a clock instead */
-export function Working({ label, resting = false }: { label: string; resting?: boolean }) {
-  if (resting) {
-    return (
-      <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Clock className="size-3.5 shrink-0" aria-hidden />
-        {label}
-      </span>
-    );
-  }
-  return (
-    // Keyed by the label so the sweep restarts at the new width when it changes (see ToolCalls)
-    <span key={label} role="status" className="shimmer text-xs">
-      {label}
-    </span>
-  );
-}
+export { ActionRow, CopyButton, Working, workingLabel } from "./messageParts";

@@ -30,7 +30,7 @@ import { isBusyStatus, useStore, workflowIdsOf } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
 import { mailboxTool } from "@/lib/mailboxTool";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
-import { TOOL_ICONS } from "./ToolCall";
+import { TOOL_ICONS } from "./ToolCalls";
 import { useNow } from "./useNow";
 import { AccessPicker, AuditList, CommandList, GovernanceLimits, StateList } from "./WorkflowGovernance";
 import { OrchestratorProfile, UltraGoal, UltraPlan } from "./WorkflowPlan";

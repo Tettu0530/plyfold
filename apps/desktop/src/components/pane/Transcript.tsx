@@ -1,33 +1,9 @@
-import {
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  CircleAlert,
-  CloudDownload,
-  CloudUpload,
-  GitCommitHorizontal,
-  GitMerge,
-  GitPullRequest,
-  CircleCheck,
-  Clock,
-  Coins,
-  FileDiff,
-  Gauge,
-  Info,
-  ListChecks,
-  Mail,
-  Reply,
-  TriangleAlert,
-  X,
-  Quote,
-} from "lucide-react";
+import { ArrowDown, ChevronDown, ChevronRight, ChevronUp, Mail, Reply, X, Quote } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
 import { useT, contentLang } from "@/i18n";
-import { money, seconds, tokens } from "@/lib/format";
+import { money } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
 import { useReducedMotion } from "@/lib/reducedMotion";
 import { recipientMentions, recipientProfile, sessionAddress, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
@@ -48,46 +24,15 @@ import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
 import { ShellBlock } from "./ShellBlock";
 import { ActionRow, AskSideButton, CopyButton, EditBox, ForkButton, QuoteButton, SendBackButton, UserActions, Working, workingLabel } from "./MessageActions";
-import { BackgroundTaskCall, QuestionCall, SubagentCall, SubagentEventCard, SubagentHandbackCall, ToolCalls } from "./ToolCall";
+import { QuestionCall, SubagentCall, SubagentEventCard, SubagentHandbackCall, WindowToolText } from "./ToolCall";
+import { BackgroundTaskCall, ToolCalls, ToolText } from "./ToolCalls";
 import { isListed, type State, useStore } from "@/state/store";
 import { useHeldSelector } from "@/lib/visibility";
 import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
 import { ProfileMention } from "./ProfileMention";
-import { useNow } from "./useNow";
 import { dayOf, fullTime, hhmm, SentAt, TimeDivider } from "./TranscriptTime";
-
-function Stat({ icon: Icon, children, title, className }: { icon: typeof Gauge; children: React.ReactNode; title: string; className?: string }) {
-  return (
-    <span title={title} className={cn("flex shrink-0 items-center gap-[3px] whitespace-nowrap", className)}>
-      <Icon className="size-3 shrink-0" aria-hidden />
-      {children}
-    </span>
-  );
-}
-
-const NOTICE_STYLE = {
-  info: { Icon: Info, className: "text-muted-foreground" },
-  success: { Icon: CircleCheck, className: "text-working" },
-  warning: { Icon: TriangleAlert, className: "text-permission" },
-  error: { Icon: CircleAlert, className: "text-error" },
-  commit: { Icon: GitCommitHorizontal, className: "text-working" },
-  merge: { Icon: GitMerge, className: "text-working" },
-  push: { Icon: CloudUpload, className: "text-working" },
-  pull: { Icon: CloudDownload, className: "text-working" },
-  pull_request: { Icon: GitPullRequest, className: "text-working" },
-} as const;
-
-/** Plyfold's own message in the conversation: plain, something that went well, a caution, or a failure. The icon says which */
-function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice" }> }) {
-  const { Icon, className } = NOTICE_STYLE[item.level ?? "info"];
-  return (
-    <p className={cn("m-0 flex gap-2 text-xs whitespace-pre-wrap", className)}>
-      <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-      <span className={item.level && item.level !== "info" ? "text-foreground" : undefined}>{item.text}</span>
-    </p>
-  );
-}
+import { Notice, PlanCard, ThoughtFold, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
 
 /**
  * A turn that used no tokens at all: a command the agent answers by itself, without the model (/usage, /context…).
@@ -96,16 +41,6 @@ function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice" }> })
 export function usedNoTokens(stats: TurnStats | null): boolean {
   const u = stats?.usage;
   return !!u && u.input + u.cached_read + u.cached_write + u.output === 0;
-}
-
-/** The time taken so far, counted from the start of the turn and updated every tenth of a second */
-function LiveElapsed({ startedAt, elapsedMs, title }: { startedAt: number; elapsedMs: number; title: string }) {
-  const now = useNow(true, startedAt);
-  return (
-    <Stat icon={Clock} title={title}>
-      {seconds(Math.max(elapsedMs, now - startedAt))}
-    </Stat>
-  );
 }
 
 const LiveTurnStats = memo(function LiveTurnStats({ sessionId, writing }: { sessionId: string; writing: boolean }) {
@@ -126,121 +61,12 @@ const LiveTurnStats = memo(function LiveTurnStats({ sessionId, writing }: { sess
   );
 });
 
-function TurnStatsRow({
-  stats,
-  cost,
-  error,
-  stopReason,
-  actions,
-  showMissingRate = false,
-  startedAt,
-  endedAt,
-  changes,
-}: {
-  stats: TurnStats | null;
-  /** What the turn changed in the session's folder */
-  changes?: TurnChanges;
-  showMissingRate?: boolean;
-  /** Start time of a turn still in progress */
-  startedAt?: number;
-  /** When the turn ended (ms): shown at the left, before the buttons, without an icon, so it reads apart from the time taken */
-  endedAt?: number | null;
-  cost?: string;
-  error?: string | null;
-  stopReason?: string | null;
-  /** The answer's buttons (copy…), on the left of the numbers */
-  actions?: React.ReactNode;
-}) {
-  const t = useT();
-  const openChanges = useContext(TurnChangesContext);
-  if (error) return <p className="text-xs text-error">{error}</p>;
-  const changed = changes && openChanges && (
-    <button
-      type="button"
-      onClick={() => openChanges(changes)}
-      title={t("transcript.openTurnChanges")}
-      aria-label={t("transcript.openTurnChanges")}
-      // An action like the buttons beside it: shown on hover or focus, as they are
-      className="flex h-6 items-center gap-1.5 rounded-md px-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 motion-reduce:transition-none"
-    >
-      <FileDiff className="size-3.5" aria-hidden />
-      <span>{changes.files}</span>
-      <span className="text-working">+{changes.added}</span>
-      <span className="text-error">−{changes.removed}</span>
-    </button>
-  );
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground tabular">
-      {(endedAt || actions || changed) && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {endedAt ? (
-            <time dateTime={new Date(endedAt).toISOString()} title={fullTime(endedAt)} className="whitespace-nowrap">
-              {hhmm(endedAt)}
-            </time>
-          ) : null}
-          {actions}
-          {changed}
-        </div>
-      )}
-      <div className="ml-auto flex w-max max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 empty:hidden">
-        {stats?.tokens_per_sec != null || showMissingRate ? (
-          <Stat icon={Gauge} title={stats?.estimated && !showMissingRate ? t("transcript.tokPerSecEstimated") : t("transcript.tokPerSec")}>
-            {stats?.tokens_per_sec == null ? "-" : `${stats.estimated ? "~" : ""}${Math.round(stats.tokens_per_sec)} tok/s`}
-          </Stat>
-        ) : null}
-        {stats?.usage && (
-          <>
-            <Stat icon={ArrowUp} title={t("transcript.inputTokens")}>
-              {tokens(stats.usage.input + stats.usage.cached_read + stats.usage.cached_write)}
-            </Stat>
-            <Stat icon={ArrowDown} title={t("transcript.outputTokens")}>
-              {tokens(stats.usage.output)}
-            </Stat>
-          </>
-        )}
-        {cost && (
-          <Stat icon={Coins} title={t("transcript.turnCost")}>
-            {cost}
-          </Stat>
-        )}
-        {startedAt != null ? (
-          <LiveElapsed startedAt={startedAt} elapsedMs={stats?.elapsed_ms ?? 0} title={t("transcript.elapsed")} />
-        ) : stats && stats.elapsed_ms > 0 ? (
-          <Stat icon={Clock} title={t("transcript.elapsed")}>
-            {seconds(stats.elapsed_ms)}
-          </Stat>
-        ) : null}
-      </div>
-      {/* How the turn ended stays in view */}
-      {stopReason === "cancelled" && <span>{t("transcript.stopped")}</span>}
-      {stopReason === INTERRUPTED && <span>{t("transcript.interrupted")}</span>}
-    </div>
-  );
-}
-
 const Thought = memo(function Thought({ text, growing }: { text: string; growing: boolean }) {
-  const t = useT();
   // Settings → Thinking: start expanded or collapsed
-  const [open, setOpen] = useState(() => useStore.getState().settings.thoughts_expanded === true);
   return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-      >
-        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} aria-hidden />
-        {t("transcript.thought")}
-      </button>
-      {/* Thinking is written in Markdown like answers (lists, emphasis, code); shown small and muted, headings
-          included, so it stays a side note */}
-      {open && (
-        <div className="mt-1 border-l pl-3 text-xs leading-relaxed text-muted-foreground [&_:is(h3,h4,h5,h6)]:text-xs [&_:is(h3,h4,h5,h6)]:text-foreground/80">
-          <Markdown text={text} incremental={growing} />
-        </div>
-      )}
-    </div>
+    <ThoughtFold defaultOpen={useStore.getState().settings.thoughts_expanded === true}>
+      <Markdown text={text} incremental={growing} />
+    </ThoughtFold>
   );
 });
 
@@ -651,8 +477,6 @@ interface Stick {
   pinned(): boolean;
   follow(): void;
 }
-/** Opens what a turn changed (absent where the conversation has no folder to read it from) */
-const TurnChangesContext = createContext<((changes: TurnChanges) => void) | null>(null);
 /** How far outside the view (in px, each way) turns are kept rendered: about two screens */
 const NEAR = 1500;
 const DEFAULT_HEIGHT = 400;
@@ -1062,19 +886,7 @@ const Segment = memo(
                   </div>
                 );
               case "plan":
-                return (
-                  <div key={b.itemIndex} className="rounded-[10px] border bg-card px-3 py-2">
-                    <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
-                      <ListChecks className="size-3.5" aria-hidden />
-                      {tr("transcript.plan")}
-                    </div>
-                    {b.entries.map((e, k) => (
-                      <div key={k} className={cn("text-xs leading-6", e.status === "completed" && "text-muted-foreground line-through")}>
-                        {e.content}
-                      </div>
-                    ))}
-                  </div>
-                );
+                return <PlanCard key={b.itemIndex} entries={b.entries} />;
               case "stats":
                 return (
                   <div key={b.itemIndex} className="group flex flex-col gap-3">
@@ -1490,47 +1302,49 @@ export function Transcript({
         )}
       >
         {items.length === 0 && !startup && <p className="m-auto text-xs text-muted-foreground">{tr("transcript.empty")}</p>}
-        <TurnChangesContext.Provider value={openTurnChanges}>
-          <LazyContext.Provider value={lazy}>
-            {segments.map((segment, s) => {
-              const isLast = s === segments.length - 1;
-              const first = segment[0].itemIndex;
-              const last = segment[segment.length - 1];
-              const lastIndex =
-                last.kind === "tools"
-                  ? Math.max(last.tools[last.tools.length - 1].itemIndex, last.tasks[last.tasks.length - 1]?.itemIndex ?? 0)
-                  : last.itemIndex;
-              const inside = (index: number | null | undefined) => (index != null && index >= first && index <= lastIndex ? index : null);
-              return (
-                <Segment
-                  key={first}
-                  dividerAt={dividers[s]}
-                  blocks={segment}
-                  isLast={isLast}
-                  eager={s >= segments.length - 3}
-                  pinned={inside(editing) != null || inside(current?.itemIndex) != null}
-                  live={isLast && (busy || streaming)}
-                  streaming={isLast && streaming}
-                  busy={busy}
-                  lastItem={isLast ? lastConversationIndex : -1}
-                  editing={inside(editing)}
-                  setEditing={setEditing}
-                  finding={finding}
-                  query={finding ? find.query : ""}
-                  currentItem={inside(current?.itemIndex)}
-                  currentOccurrence={inside(current?.itemIndex) != null ? current!.occurrence : null}
-                  permissionTool={typeof permissionTool === "string" ? permissionTool : undefined}
-                  commands={commands}
-                  base={base}
-                  sessionId={sessionId}
-                  onResend={resend}
-                  onQuote={quote}
-                  onSendBack={sendBack}
-                />
-              );
-            })}
-          </LazyContext.Provider>
-        </TurnChangesContext.Provider>
+        <ToolText.Provider value={WindowToolText}>
+          <TurnChangesContext.Provider value={openTurnChanges}>
+            <LazyContext.Provider value={lazy}>
+              {segments.map((segment, s) => {
+                const isLast = s === segments.length - 1;
+                const first = segment[0].itemIndex;
+                const last = segment[segment.length - 1];
+                const lastIndex =
+                  last.kind === "tools"
+                    ? Math.max(last.tools[last.tools.length - 1].itemIndex, last.tasks[last.tasks.length - 1]?.itemIndex ?? 0)
+                    : last.itemIndex;
+                const inside = (index: number | null | undefined) => (index != null && index >= first && index <= lastIndex ? index : null);
+                return (
+                  <Segment
+                    key={first}
+                    dividerAt={dividers[s]}
+                    blocks={segment}
+                    isLast={isLast}
+                    eager={s >= segments.length - 3}
+                    pinned={inside(editing) != null || inside(current?.itemIndex) != null}
+                    live={isLast && (busy || streaming)}
+                    streaming={isLast && streaming}
+                    busy={busy}
+                    lastItem={isLast ? lastConversationIndex : -1}
+                    editing={inside(editing)}
+                    setEditing={setEditing}
+                    finding={finding}
+                    query={finding ? find.query : ""}
+                    currentItem={inside(current?.itemIndex)}
+                    currentOccurrence={inside(current?.itemIndex) != null ? current!.occurrence : null}
+                    permissionTool={typeof permissionTool === "string" ? permissionTool : undefined}
+                    commands={commands}
+                    base={base}
+                    sessionId={sessionId}
+                    onResend={resend}
+                    onQuote={quote}
+                    onSendBack={sendBack}
+                  />
+                );
+              })}
+            </LazyContext.Provider>
+          </TurnChangesContext.Provider>
+        </ToolText.Provider>
         {work && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Working label={tr(work)} resting={work === "message.waitingSubagents"} />
