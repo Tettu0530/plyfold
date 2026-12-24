@@ -18,6 +18,7 @@ mod shell_path;
 mod single_flight;
 mod tasks;
 mod terminal;
+mod window_theme;
 
 pub use shell_path::adopt_login_path;
 
@@ -186,6 +187,9 @@ pub fn run() {
             // session registry in sync
             event_stream::forward(engine.clone(), app.handle().clone(), artifact.clone());
 
+            if let Some(window) = app.get_webview_window("main") {
+                window_theme::apply(&window, &settings.theme);
+            }
             app.manage(AppState {
                 engine,
                 artifact,
@@ -405,6 +409,12 @@ pub fn run() {
                 }
             }
             // Launched to open a package (Windows and Linux pass it as an argument)
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::ThemeChanged(theme), .. } if label == "main" => {
+                let follows = app.state::<AppState>().settings.read().unwrap().theme == "system";
+                if let Some(window) = app.get_webview_window("main").filter(|_| follows) {
+                    window_theme::system_changed(&window, theme);
+                }
+            }
             tauri::RunEvent::Ready => commands::plugins::opened_packages(app, std::env::args_os().skip(1).map(PathBuf::from)),
             // A package double-clicked in Finder, whether or not the app was running
             #[cfg(target_os = "macos")]

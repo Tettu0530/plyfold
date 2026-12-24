@@ -1,0 +1,209 @@
+/* The app's themes. Each sets the same tokens, picked with data-theme on <html> (lib/theme.ts); a theme also applies to
+   any element that carries the attribute, which is how Settings draws its samples. Every text, state and code color keeps
+   at least 4.5:1 on the theme's surfaces. The dark theme's --plyfold-* values are in ui-tokens.css, which embedded
+   artifacts share. A new theme needs a block here, an entry in lib/theme.ts and window_theme.rs, and a name in i18n */
+
+:root,
+[data-theme="dark"] {
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #171717;
+  --popover: #171717;
+  --muted: #262626;
+  --muted-foreground: #a1a1a1;
+  --border: rgb(255 255 255 / 0.1);
+  --input: rgb(255 255 255 / 0.15);
+  --terminal: #000000;
+  --shadow-color: rgb(0 0 0 / 0.45);
+  --scrim: rgb(0 0 0 / 0.45);
+  --command: #60a5fa;
+  --state-working: #34d399;
+  --state-permission: #fbbf24;
+  --state-stalled: #fb923c;
+  --state-error: #f87171;
+  --syntax-token-comment: #a1a1a1;
+  --syntax-token-keyword: #b8c4d6;
+  --syntax-token-string: #bfcbb4;
+  --syntax-token-constant: #d8c6aa;
+  --syntax-token-function: #ececec;
+  --syntax-token-parameter: #d4d4d4;
+  --syntax-token-punctuation: #b4b4b4;
+}
+
+[data-theme="black"] {
+  --background: #000000;
+  --foreground: #ffffff;
+  --card: #0c0c0c;
+  --popover: #121212;
+  --muted: #202020;
+  --muted-foreground: #b3b3b3;
+  --border: rgb(255 255 255 / 0.16);
+  --input: rgb(255 255 255 / 0.24);
+  --plyfold-primary: #f5f5f5;
+  --plyfold-primary-foreground: #0c0c0c;
+  --plyfold-hover: #202020;
+  --plyfold-focus: #8c8c8c;
+  --terminal: #000000;
+  --shadow-color: rgb(0 0 0 / 0.45);
+  --scrim: rgb(0 0 0 / 0.45);
+  --command: #60a5fa;
+  --state-working: #34d399;
+  --state-permission: #fbbf24;
+  --state-stalled: #fb923c;
+  --state-error: #f87171;
+  --syntax-token-comment: #a1a1a1;
+  --syntax-token-keyword: #b8c4d6;
+  --syntax-token-string: #bfcbb4;
+  --syntax-token-constant: #d8c6aa;
+  --syntax-token-function: #ececec;
+  --syntax-token-parameter: #d4d4d4;
+  --syntax-token-punctuation: #b4b4b4;
+}
+
+[data-theme="midnight"] {
+  --background: #0d1117;
+  --foreground: #eef2f7;
+  --card: #151b23;
+  --popover: #1a212b;
+  --muted: #242c37;
+  --muted-foreground: #9ba6b4;
+  --border: rgb(160 185 220 / 0.14);
+  --input: rgb(160 185 220 / 0.22);
+  --plyfold-primary: #dbe4ef;
+  --plyfold-primary-foreground: #151b23;
+  --plyfold-hover: #242c37;
+  --plyfold-focus: #6f7d90;
+  --terminal: #080b10;
+  --shadow-color: rgb(0 0 0 / 0.45);
+  --scrim: rgb(0 0 0 / 0.45);
+  --command: #60a5fa;
+  --state-working: #34d399;
+  --state-permission: #fbbf24;
+  --state-stalled: #fb923c;
+  --state-error: #f87171;
+  --syntax-token-comment: #9ba6b4;
+  --syntax-token-keyword: #b8c4d6;
+  --syntax-token-string: #bfcbb4;
+  --syntax-token-constant: #d8c6aa;
+  --syntax-token-function: #ececec;
+  --syntax-token-parameter: #d4d4d4;
+  --syntax-token-punctuation: #b4b4b4;
+}
+
+[data-theme="espresso"] {
+  --background: #181412;
+  --foreground: #f5efe8;
+  --card: #211c19;
+  --popover: #27211d;
+  --muted: #342c27;
+  --muted-foreground: #b5a89b;
+  --border: rgb(240 215 190 / 0.12);
+  --input: rgb(240 215 190 / 0.2);
+  --plyfold-primary: #eadfd3;
+  --plyfold-primary-foreground: #211c19;
+  --plyfold-hover: #342c27;
+  --plyfold-focus: #8d7e71;
+  --terminal: #100d0b;
+  --shadow-color: rgb(0 0 0 / 0.45);
+  --scrim: rgb(0 0 0 / 0.45);
+  --command: #60a5fa;
+  --state-working: #34d399;
+  --state-permission: #fbbf24;
+  --state-stalled: #fb923c;
+  --state-error: #f87171;
+  --syntax-token-comment: #b5a89b;
+  --syntax-token-keyword: #b8c4d6;
+  --syntax-token-string: #bfcbb4;
+  --syntax-token-constant: #d8c6aa;
+  --syntax-token-function: #ececec;
+  --syntax-token-parameter: #d4d4d4;
+  --syntax-token-punctuation: #b4b4b4;
+}
+
+[data-theme="light"] {
+  --background: #ffffff;
+  --foreground: #171717;
+  --card: #f6f6f6;
+  --popover: #ffffff;
+  --muted: #ebebeb;
+  --muted-foreground: #5c5c5c;
+  --border: rgb(0 0 0 / 0.12);
+  --input: rgb(0 0 0 / 0.2);
+  --plyfold-primary: #262626;
+  --plyfold-primary-foreground: #fafafa;
+  --plyfold-hover: #ebebeb;
+  --plyfold-focus: #8a8a8a;
+  --terminal: #ffffff;
+  --shadow-color: rgb(0 0 0 / 0.14);
+  --scrim: rgb(0 0 0 / 0.2);
+  --command: #1d4ed8;
+  --state-working: #046b4c;
+  --state-permission: #7d5200;
+  --state-stalled: #a83a08;
+  --state-error: #b91c1c;
+  --syntax-token-comment: #636363;
+  --syntax-token-keyword: #3d5273;
+  --syntax-token-string: #4a5c35;
+  --syntax-token-constant: #74521c;
+  --syntax-token-function: #1f1f1f;
+  --syntax-token-parameter: #3a3a3a;
+  --syntax-token-punctuation: #585858;
+}
+
+[data-theme="paper"] {
+  --background: #fbf8f1;
+  --foreground: #2a2520;
+  --card: #f3eee3;
+  --popover: #fdfbf6;
+  --muted: #e8e1d2;
+  --muted-foreground: #625849;
+  --border: rgb(80 60 30 / 0.16);
+  --input: rgb(80 60 30 / 0.26);
+  --plyfold-primary: #3b342c;
+  --plyfold-primary-foreground: #fbf8f1;
+  --plyfold-hover: #e8e1d2;
+  --plyfold-focus: #94866f;
+  --terminal: #fdfbf6;
+  --shadow-color: rgb(0 0 0 / 0.14);
+  --scrim: rgb(0 0 0 / 0.2);
+  --command: #1d4ed8;
+  --state-working: #046b4c;
+  --state-permission: #7d5200;
+  --state-stalled: #a83a08;
+  --state-error: #b91c1c;
+  --syntax-token-comment: #625849;
+  --syntax-token-keyword: #3d5273;
+  --syntax-token-string: #4a5c35;
+  --syntax-token-constant: #74521c;
+  --syntax-token-function: #1f1f1f;
+  --syntax-token-parameter: #3a3a3a;
+  --syntax-token-punctuation: #585858;
+}
+
+/* Tokens that follow from the ones above */
+:root,
+[data-theme] {
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --primary: var(--plyfold-primary);
+  --primary-foreground: var(--plyfold-primary-foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: var(--plyfold-hover);
+  --accent-foreground: var(--foreground);
+  --destructive: var(--state-error);
+  --ring: var(--plyfold-focus);
+  --sidebar: var(--card);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+
+  /* Syntax highlighting (lib/highlight.ts colours tokens with these through shiki's CSS-variable theme). Low in
+     saturation and close to the foreground, so code reads as text first and the colours stay a quiet hint */
+  --syntax-foreground: currentColor;
+  --syntax-background: transparent;
+  --syntax-token-string-expression: var(--syntax-token-string);
+  --syntax-token-link: var(--syntax-token-keyword);
+  --syntax-token-inserted: var(--state-working);
+  --syntax-token-deleted: var(--state-error);
+  --syntax-token-changed: var(--state-permission);
+}

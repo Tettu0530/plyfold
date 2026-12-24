@@ -531,7 +531,7 @@ function ToBottomButton({ unseen, label, title, onClick }: { unseen: boolean; la
       aria-label={label}
       title={title}
       onClick={onClick}
-      className="relative flex size-8 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-[0_4px_12px_rgba(0,0,0,.45)] hover:bg-accent hover:text-foreground"
+      className="relative flex size-8 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-[0_4px_12px_var(--shadow-color)] hover:bg-accent hover:text-foreground"
     >
       <span
         key={unseen ? "new" : "idle"}

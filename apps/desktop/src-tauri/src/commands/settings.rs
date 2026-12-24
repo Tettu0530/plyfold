@@ -7,7 +7,7 @@ use tauri::State;
 
 #[cfg(target_os = "macos")]
 use crate::menu;
-use crate::{AppState, CmdResult, err, platform};
+use crate::{AppState, CmdResult, err, platform, window_theme};
 
 /// App settings (<state_dir>/settings.json). Profiles live in config.toml
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +43,8 @@ pub(crate) struct AppSettings {
     pub(crate) notify_stalled: bool,
     /// Changed keyboard shortcuts: action → combo ("cmd+shift+k"; "" unbinds). Defaults live in the UI (lib/keymap.ts)
     pub(crate) keybindings: std::collections::BTreeMap<String, String>,
+    /// Color theme: "system" (Light or Dark, as the OS is set) or one of window_theme.rs
+    pub(crate) theme: String,
     /// Size of the whole UI in percent (webview zoom)
     pub(crate) ui_scale: u32,
     /// Show the agent's thinking expanded instead of collapsed
@@ -101,6 +103,7 @@ impl Default for AppSettings {
             notify_limit: true,
             notify_stalled: true,
             keybindings: Default::default(),
+            theme: "dark".into(),
             ui_scale: 100,
             thoughts_expanded: false,
             restore_panes: true,
@@ -211,7 +214,7 @@ pub(crate) fn set_ui_lang(app: tauri::AppHandle, lang: String) {
 }
 
 #[tauri::command]
-pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult<()> {
+pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppState>, settings: AppSettings) -> CmdResult<()> {
     if !["auto", "zed", "cursor", "code", "finder"].contains(&settings.editor.as_str()) {
         return Err(plyfold_i18n::tr!(
             "エディタ '{}' は選べません",
@@ -249,7 +252,8 @@ pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -
             "Масштаб должен быть от 80% до 150%"
         ));
     }
-    if settings.default_profile.len() > 128
+    if !window_theme::is_known(&settings.theme)
+        || settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
         || !(1..=8).contains(&settings.quota_summary_count)
@@ -291,7 +295,11 @@ pub(crate) fn save_settings(state: State<'_, AppState>, settings: AppSettings) -
     state.engine.set_resume_after_limit(settings.resume_after_limit);
     state.engine.set_subagents_via_plyfold(settings.subagents_via_plyfold);
     state.engine.set_suspend_after(suspend_after(&settings));
-    *state.settings.write().unwrap() = settings;
+    let theme = settings.theme.clone();
+    let before = std::mem::replace(&mut *state.settings.write().unwrap(), settings).theme;
+    if before != theme {
+        window_theme::apply(&window, &theme);
+    }
     Ok(())
 }
 

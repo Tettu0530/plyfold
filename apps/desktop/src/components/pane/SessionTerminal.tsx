@@ -5,18 +5,39 @@ import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 
 import { useT } from "@/i18n";
+import { useTheme } from "@/lib/theme";
+
+/** The theme's colors for xterm, which draws on its own and takes plain values. Programs pick from xterm's palette, made
+ * for dark: on a light theme each color is darkened until it can be read */
+function terminalColors(element: HTMLElement) {
+  const style = getComputedStyle(element);
+  const color = (name: string) => style.getPropertyValue(name).trim();
+  const background = color("--terminal");
+  const foreground = color("--foreground");
+  const light = document.documentElement.classList.contains("light");
+  return {
+    theme: { background, foreground, cursor: foreground, cursorAccent: background, selectionBackground: light ? "#00000026" : "#ffffff4d" },
+    minimumContrastRatio: light ? 4.5 : 1,
+  };
+}
 
 export function SessionTerminal({ session }: { session: string }) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [exited, setExited] = useState(false);
+  const terminal = useRef<Terminal | null>(null);
+  const theme = useTheme();
+  useEffect(() => {
+    if (terminal.current && host.current) Object.assign(terminal.current.options, terminalColors(host.current));
+  }, [theme]);
 
   useEffect(() => {
     const element = host.current;
     if (!element) return;
     const fit = new FitAddon();
-    const term = new Terminal({ fontSize: 13, scrollback: 2000 });
+    const term = new Terminal({ fontSize: 13, scrollback: 2000, ...terminalColors(element) });
+    terminal.current = term;
     term.loadAddon(fit);
     term.open(element);
     fit.fit();
@@ -74,13 +95,14 @@ export function SessionTerminal({ session }: { session: string }) {
       keys.dispose();
       binary.dispose();
       resize.dispose();
+      terminal.current = null;
       term.dispose();
       void start.then((terminal) => invoke("stop_terminal", { terminal })).catch(() => {});
     };
   }, [session]);
 
   return (
-    <div className="relative h-full min-w-0 overflow-hidden bg-black p-2" onKeyDown={(event) => event.stopPropagation()}>
+    <div className="relative h-full min-w-0 overflow-hidden bg-terminal p-2" onKeyDown={(event) => event.stopPropagation()}>
       <div ref={host} className="h-full min-w-0" />
       {(error || exited) && (
         <p role="status" className="absolute right-2 bottom-2 left-2 rounded bg-background px-2 py-1 text-xs text-muted-foreground">

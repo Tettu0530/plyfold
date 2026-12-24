@@ -1,0 +1,58 @@
+//! The window around the web page, in the colors of the theme picked in Settings → Appearance: its background (seen before
+//! the page is drawn and at the edges while resizing) and whether the OS draws it light or dark
+
+use tauri::window::Color;
+use tauri::{Theme, WebviewWindow};
+
+/// Each theme's `--background` (apps/desktop/src/themes.css) and whether it is a light one
+const THEMES: [(&str, Color, Theme); 6] = [
+    ("dark", Color(0x0a, 0x0a, 0x0a, 0xff), Theme::Dark),
+    ("black", Color(0x00, 0x00, 0x00, 0xff), Theme::Dark),
+    ("midnight", Color(0x0d, 0x11, 0x17, 0xff), Theme::Dark),
+    ("espresso", Color(0x18, 0x14, 0x12, 0xff), Theme::Dark),
+    ("light", Color(0xff, 0xff, 0xff, 0xff), Theme::Light),
+    ("paper", Color(0xfb, 0xf8, 0xf1, 0xff), Theme::Light),
+];
+/// Light or Dark, as the OS is set
+const SYSTEM: &str = "system";
+
+pub(crate) fn is_known(name: &str) -> bool {
+    name == SYSTEM || THEMES.iter().any(|(id, ..)| *id == name)
+}
+
+fn colors(name: &str) -> (Color, Theme) {
+    THEMES.iter().find(|(id, ..)| *id == name).map(|(_, color, theme)| (*color, *theme)).unwrap_or((THEMES[0].1, THEMES[0].2))
+}
+
+pub(crate) fn apply(window: &WebviewWindow, name: &str) {
+    if name == SYSTEM {
+        let _ = window.set_theme(None);
+        system_changed(window, window.theme().unwrap_or(Theme::Dark));
+    } else {
+        let (color, theme) = colors(name);
+        let _ = window.set_theme(Some(theme));
+        let _ = window.set_background_color(Some(color));
+    }
+}
+
+/// The OS switched between light and dark while the theme follows it
+pub(crate) fn system_changed(window: &WebviewWindow, theme: Theme) {
+    let _ = window.set_background_color(Some(colors(if theme == Theme::Light { "light" } else { "dark" }).0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_the_colors_of_the_page() {
+        let css = include_str!("../../src/themes.css");
+        assert_eq!(css.matches("--background: ").count(), THEMES.len());
+        for (id, Color(r, g, b, _), _) in THEMES {
+            let block = css.split_once(&format!("[data-theme=\"{id}\"] {{")).expect(id).1;
+            let background = block.split_once("--background: ").unwrap().1.split_once(';').unwrap().0;
+            assert_eq!(background, format!("#{r:02x}{g:02x}{b:02x}"), "{id}");
+        }
+        assert!(is_known("system") && is_known("paper") && !is_known("solar"));
+    }
+}

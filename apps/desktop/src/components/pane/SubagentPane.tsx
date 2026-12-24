@@ -98,7 +98,7 @@ export function SubagentPane({ index, id }: { index: number; id: string }) {
       <section
         aria-label={t("subagent.paneLabel", { n: index + 1, title })}
         onMouseDown={() => focusPane(index)}
-        className={cn("flex min-w-0 grow flex-col items-center justify-center gap-2 p-6 text-xs text-muted-foreground", focused && "bg-white/[0.01]")}
+        className={cn("flex min-w-0 grow flex-col items-center justify-center gap-2 p-6 text-xs text-muted-foreground", focused && "bg-foreground/[0.01]")}
       >
         <Bot className="size-6 text-muted-foreground/60" aria-hidden />
         <p className="m-0">{t("subagent.missing")}</p>
@@ -120,7 +120,7 @@ export function SubagentPane({ index, id }: { index: number; id: string }) {
     <section
       aria-label={t("subagent.paneLabel", { n: index + 1, title })}
       onMouseDown={() => focusPane(index)}
-      className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
+      className={cn("@container flex min-w-0 flex-col", focused && "bg-foreground/[0.01]")}
     >
       <header className="flex shrink-0 flex-col gap-1 border-b px-3 py-2">
         <div className="flex min-w-0 items-center gap-1.5 text-xs">

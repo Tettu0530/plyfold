@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Themes, under Settings → Appearance: Dark (as before), Black, Midnight, Espresso, Light and Paper, or System, which follows the light or dark setting of your computer. The terminal, the window frame and artifact pages follow the theme.
 - Tabs in the title bar, one per view. A view is a whole pane layout, so sessions placed side by side stay together, and opening one of them from the sidebar, a notification or the inbox goes to its view. Drop a session on a tab to move it into that view.
 - "Open in new view" in the menu of a session, in the sidebar or on its tab, gives it a view of its own.
 - ⌘⇧] and ⌘⇧[ (Ctrl+Shift) go to the next and previous view, and ⌘⇧W closes one. The keys can be changed in Settings.

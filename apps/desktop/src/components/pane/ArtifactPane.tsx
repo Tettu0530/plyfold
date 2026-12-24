@@ -38,6 +38,7 @@ import { api, inTauri } from "@/lib/api";
 import { isImeKey } from "@/lib/keys";
 import { isMac } from "@/lib/platform";
 import { artifactLibraryUrl, openArtifactLink } from "@/lib/urls";
+import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useStore, type ArtifactPage } from "@/state/store";
 import { Spinner } from "../icons";
@@ -155,6 +156,16 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
     return () => window.removeEventListener("blur", onBlur);
   }, [focusPane, index]);
 
+  // A theme picked while the page is open
+  const { scheme } = useTheme();
+  const schemeRef = useRef(scheme);
+  useEffect(() => {
+    if (schemeRef.current === scheme) return;
+    schemeRef.current = scheme;
+    const origin = libraryUrl && originOf(libraryUrl);
+    if (origin) iframeRef.current?.contentWindow?.postMessage(buildHostHello(true, scheme), origin);
+  }, [scheme, libraryUrl]);
+
   // Open Artifact host protocol: sync theme, unified top bar state, navigation, close, external links, and session links.
   useEffect(() => {
     if (!libraryUrl) return;
@@ -168,7 +179,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
 
       switch (message.kind) {
         case "home_hello":
-          frame.contentWindow?.postMessage(buildHostHello(true), origin);
+          frame.contentWindow?.postMessage(buildHostHello(true, schemeRef.current), origin);
           currentUrlRef.current = libraryUrl;
           setTitle("");
           setShell(null);
@@ -179,7 +190,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
         case "shell_hello": {
           const hasBridge = message.plyfoldChrome === true;
           setBridged(hasBridge);
-          frame.contentWindow?.postMessage(buildHostHello(hasBridge), origin);
+          frame.contentWindow?.postMessage(buildHostHello(hasBridge, schemeRef.current), origin);
           if (message.title !== undefined) setTitle(message.title);
           if (message.id) {
             const resolved = new URL(`/a/${message.id}`, libraryUrl).href;
@@ -288,7 +299,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
     <section
       aria-label={effectiveTitle ? t("pane.artifactLabel", { title: effectiveTitle }) : t("pane.artifact")}
       onMouseDown={() => focusPane(index)}
-      className={cn("@container relative flex min-w-0 grow flex-col", focused && "bg-white/[0.01]")}
+      className={cn("@container relative flex min-w-0 grow flex-col", focused && "bg-foreground/[0.01]")}
     >
       {/* The same bar as a web page's (PreviewPane): back at the left; reload, open outside and close at the right */}
       <PaneMenu slot={index}>
@@ -578,7 +589,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
           onLoad={() => {
             setLoaded(true);
             const origin = originOf(libraryUrl);
-            if (origin) iframeRef.current?.contentWindow?.postMessage(buildHostHello(true), origin);
+            if (origin) iframeRef.current?.contentWindow?.postMessage(buildHostHello(true, schemeRef.current), origin);
           }}
           className="absolute inset-0 size-full border-0"
         />
@@ -635,6 +646,6 @@ const ICON =
 const PILL =
   "flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 
-const MENU_CONTENT = "z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]";
+const MENU_CONTENT = "z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_var(--shadow-color)]";
 
 const MENU_SEP = "mx-1 my-0.5 h-px bg-border";

@@ -139,8 +139,14 @@ function makeLocaleResolver(fnName) {
 const PLYFOLD_DETECT_SNIPPET = `(()=>{try{const u=new URL(location.href),f=parent!==window;if(f&&u.searchParams.get("plyfold")==="1")sessionStorage.setItem("plyfold_embed","1");const l=u.searchParams.get("lang");if(f&&l)sessionStorage.setItem("plyfold_lang",l);if(f&&(u.searchParams.get("plyfold")==="1"||sessionStorage.getItem("plyfold_embed")==="1"))document.documentElement.dataset.plyfold="1"}catch{}})()`;
 
 const PLYFOLD_THEME_CSS = String.raw`
-/* Plyfold dark surface harmonization when embedded with ?plyfold=1 */
-:root[data-plyfold="1"],
+/* Plyfold dark surface harmonization when embedded with ?plyfold=1. In a light theme the page keeps its own light surfaces */
+:root[data-plyfold="1"][data-theme="light"] {
+  --plyfold-primary: #262626;
+  --plyfold-primary-foreground: #fafafa;
+  --plyfold-hover: #ebebeb;
+  --plyfold-focus: #8a8a8a;
+}
+
 :root[data-plyfold="1"]:not([data-theme="light"]),
 :root[data-plyfold="1"][data-theme="dark"] {
   --open-artifact-canvas: #0a0a0a;

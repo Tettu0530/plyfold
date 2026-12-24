@@ -29,7 +29,7 @@ export function Segmented<T extends string | number>({ label, value, options, on
               "disabled:pointer-events-none disabled:opacity-40",
             )}
           >
-            {on && <span className="absolute inset-0 -z-10 rounded-md bg-background shadow-[0_1px_2px_rgba(0,0,0,.4)]" />}
+            {on && <span className="absolute inset-0 -z-10 rounded-md bg-background shadow-[0_1px_2px_var(--shadow-color)]" />}
             {o.label}
           </button>
         );

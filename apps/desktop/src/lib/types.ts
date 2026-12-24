@@ -1,4 +1,5 @@
 // Types matching the serde shapes on the Rust side (plyfold-core / plyfold-store)
+import type { ThemeSetting } from "./theme";
 import type { LangSetting } from "@/i18n";
 
 export type SessionStatus = "starting" | "idle" | "working" | "awaiting_permission" | "stalled" | "error" | "closed" | "suspended";
@@ -550,6 +551,8 @@ export interface AppSettings {
   notify_stalled: boolean;
   /** Changed keyboard shortcuts (action → combo; "" unbinds). See lib/keymap.ts */
   keybindings: Record<string, string>;
+  /** Color theme; "system" is Light or Dark, as the OS is set */
+  theme?: ThemeSetting;
   /** Size of the whole UI in percent */
   ui_scale: number;
   /** "system" follows macOS Reduce motion */

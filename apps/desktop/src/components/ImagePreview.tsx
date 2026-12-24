@@ -311,7 +311,7 @@ function StepButton({ label, disabled, onClick, children }: { label: string; dis
         e.stopPropagation();
         onClick();
       }}
-      className="pointer-events-auto flex size-9 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-[0_4px_12px_rgba(0,0,0,.45)] hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-0"
+      className="pointer-events-auto flex size-9 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-[0_4px_12px_var(--shadow-color)] hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-0"
     >
       {children}
     </button>

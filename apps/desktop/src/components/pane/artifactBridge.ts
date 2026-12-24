@@ -1,6 +1,7 @@
 // The postMessage protocol between ArtifactPane and the Open Artifact page in its iframe. Messages come from page
 // script, so every field is checked before use and anything malformed is dropped or replaced with a neutral value.
 
+import type { Scheme } from "@/lib/theme";
 import type { Lang } from "@/i18n";
 import { isArtifactId } from "@/lib/urls";
 
@@ -206,12 +207,12 @@ export function parseArtifactMessage(data: unknown): ArtifactMessage | null {
   }
 }
 
-export function buildHostHello(unifiedToolbar = true) {
+export function buildHostHello(unifiedToolbar: boolean, scheme: Scheme) {
   return {
     openArtifact: "host_hello" as const,
     harness: "plyfold",
     protocol: 1,
-    theme: { scheme: "dark" as const },
+    theme: { scheme },
     caps: { toolbar: unifiedToolbar, artifacts: true },
   };
 }

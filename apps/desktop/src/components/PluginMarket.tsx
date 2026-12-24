@@ -57,7 +57,8 @@ function Card({ plugin: p, installed }: { plugin: RegistryPlugin; installed?: Pl
   const update = installed && isNewer(p.version, installed.version);
   return (
     <li data-plugin-card={p.id} className="flex flex-col overflow-hidden rounded-[10px] border border-border bg-card">
-      <div className="relative flex aspect-[2/1] items-center justify-center border-b bg-background">
+      {/* The pictures are drawn for a dark background, so they keep one in every theme. */}
+      <div data-theme={p.thumbnail ? "dark" : undefined} className="relative flex aspect-[2/1] items-center justify-center border-b bg-background">
         {p.thumbnail ? (
           <img src={`data:image/svg+xml,${encodeURIComponent(p.thumbnail)}`} alt="" className="absolute inset-0 size-full object-cover" draggable={false} />
         ) : (

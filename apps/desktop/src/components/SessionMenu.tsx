@@ -98,7 +98,9 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
       <ContextMenu.Portal>
         <ContextMenu.Content
           ref={content}
-          className={cn("z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]")}
+          className={cn(
+            "z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_var(--shadow-color)]",
+          )}
           onCloseAutoFocus={(e) => {
             if (!renamePicked.current) return;
             renamePicked.current = false;

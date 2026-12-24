@@ -16,6 +16,7 @@ import { forkPoint, rewindPoint } from "./rewind";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
 import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
+import { applyTheme } from "@/lib/theme";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
 import type { KeptBranch, SlashCommand, UltraRequest } from "@/lib/types";
@@ -1872,6 +1873,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
       applyLang(sv.settings.language);
       applyScale(sv.settings.ui_scale);
+      applyTheme(sv.settings.theme);
       // Views put away: only what still exists, and none with "Reopen panes" off
       const viewTabs = get().viewTabs.flatMap((tab) => {
         if (!tab.view) return [tab];
@@ -2348,6 +2350,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       set({ settings: next });
       if (patch.language) applyLang(next.language);
       if (patch.ui_scale) applyScale(next.ui_scale);
+      if (patch.theme) applyTheme(next.theme);
       try {
         await api.saveSettings(next);
         if (patch.steer_while_working) for (const id of Object.keys(get().queues)) scheduleSteering(id);
@@ -2355,6 +2358,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         set({ settings: prev });
         if (patch.language) applyLang(prev.language);
         if (patch.ui_scale) applyScale(prev.ui_scale);
+        if (patch.theme) applyTheme(prev.theme);
         throw e;
       }
     },

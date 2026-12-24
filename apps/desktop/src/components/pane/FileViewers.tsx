@@ -193,7 +193,7 @@ export function TableView({ path, refreshKey, initialFile }: { path: string; ref
           {body.slice(start, end).map((row, offset) => {
             const n = start + offset + 1;
             return (
-              <tr key={n} style={{ height: ROW_HEIGHT }} className="hover:bg-white/[0.02]">
+              <tr key={n} style={{ height: ROW_HEIGHT }} className="hover:bg-foreground/[0.03]">
                 <td className="border-r border-b px-2 text-right text-muted-foreground tabular select-none">{n}</td>
                 {cells(row).map((c, i) => (
                   <td key={i} title={c.length > MAX_CELL_CHARS ? c : undefined} className="max-w-80 truncate border-r border-b px-2 whitespace-pre">

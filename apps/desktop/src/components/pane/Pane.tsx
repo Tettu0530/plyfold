@@ -270,7 +270,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
       ref={paneRef}
       aria-label={t("pane.label", { n: index + 1, title: r.title })}
       onMouseDown={() => focusPane(index)}
-      className={cn("@container flex min-w-0 flex-col", focused && "bg-white/[0.01]")}
+      className={cn("@container flex min-w-0 flex-col", focused && "bg-foreground/[0.01]")}
     >
       <div className="flex min-h-0 grow">
         <div data-drop-scope className="flex min-w-0 grow flex-col">

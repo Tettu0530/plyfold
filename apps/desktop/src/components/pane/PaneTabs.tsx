@@ -348,7 +348,7 @@ function AddMenu({ slot }: { slot: number }) {
         <DropdownMenu.Content
           align="start"
           sideOffset={2}
-          className="z-[80] flex min-w-48 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,.45)]"
+          className="z-[80] flex min-w-48 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-[0_8px_24px_var(--shadow-color)]"
         >
           <DropdownMenu.Item className={MENU_ITEM} onSelect={() => useStore.getState().newDraft(undefined, slot, true)}>
             <MessageSquarePlus className="size-3.5 text-muted-foreground" aria-hidden />

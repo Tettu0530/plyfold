@@ -11,6 +11,7 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  Palette,
   MessagesSquare,
   SlidersHorizontal,
   Plug,
@@ -37,6 +38,7 @@ import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
 import { WorktreeCleanup } from "./WorktreeCleanup";
 import { SharedMcp } from "./SharedMcp";
+import { ThemePicker } from "./ThemePicker";
 import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { bytes } from "@/lib/format";
 import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo, Spinner } from "./icons";
@@ -61,6 +63,7 @@ const SECTION_KEY = "plyfold.settingsSection";
 const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "info", label: "settings.sectionInfo", Icon: Info },
   { id: "general", label: "settings.sectionGeneral", Icon: SlidersHorizontal },
+  { id: "appearance", label: "settings.sectionAppearance", Icon: Palette },
   { id: "session", label: "settings.sectionSession", Icon: MessagesSquare },
   { id: "keyboard", label: "settings.sectionKeyboard", Icon: Keyboard },
   { id: "notifications", label: "settings.sectionNotifications", Icon: Bell },
@@ -278,6 +281,18 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
+              </Section>
+
+              <Section id="appearance" title={t("settings.sectionAppearance")}>
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-1">
+                    <span className="font-medium">{t("settings.theme")}</span>
+                    <span className="text-xs leading-relaxed text-muted-foreground">
+                      {settings.theme === "system" ? t("settings.themeSystemDetail") : t("settings.themeDetail")}
+                    </span>
+                  </div>
+                  <ThemePicker value={settings.theme ?? "dark"} onChange={(theme) => change({ theme })} />
+                </div>
                 <Row label={t("settings.uiScale")} detail={t("settings.uiScaleDetail")}>
                   <Segmented<number>
                     label={t("settings.uiScale")}
