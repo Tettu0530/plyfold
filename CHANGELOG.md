@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- A new side chat or fork no longer starts thinking by itself. When the original conversation had background work, Claude Code answered a notice about it in the copy, which used up usage and could hang.
+
 ## [0.29.0] - 2026-12-24
 
 ### Added

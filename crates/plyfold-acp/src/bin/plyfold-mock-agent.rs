@@ -821,6 +821,22 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
                 "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]},
                 "configOptions": config_options(&values)
             }));
+            // "wake the copy" in the conversation: the copy starts a turn without a prompt and keeps at it until it is
+            // cancelled, the way Claude Code answers the notice about background work of the original
+            let wakes = st.history_path(&sid).and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|h| h.contains("wake the copy"));
+            if wakes {
+                let st = st.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    let task = "autonomous-turn-copy";
+                    st.update(&sid, json!({"sessionUpdate": "async_task_spawned", "asyncTaskId": task, "name": "Claude is working", "taskType": "turn", "description": "Claude Code started a turn without a prompt.", "showInTranscript": false}));
+                    while !st.is_cancelled(&sid) {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    st.update(&sid, text_chunk("agent_message_chunk", "nobody asked"));
+                    st.update(&sid, json!({"sessionUpdate": "async_task_state_update", "asyncTaskId": task, "state": "stopped"}));
+                });
+            }
         }
         "session/set_mode" => {
             let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
