@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { resolveTheme, THEMES } from "./theme";
+import { resolveTheme, THEMES, themesOf } from "./theme";
+import type { PluginInfo } from "./types";
 
 const css = readFileSync(join(import.meta.dirname, "../themes.css"), "utf8");
 const tokens = readFileSync(join(import.meta.dirname, "../ui-tokens.css"), "utf8");
@@ -29,6 +30,17 @@ describe("themes", () => {
     expect(resolveTheme("paper", false)).toEqual({ id: "paper", scheme: "light" });
     expect(resolveTheme("removed", true).id).toBe("dark");
     expect(resolveTheme(undefined, true).id).toBe("dark");
+  });
+
+  it("offers the themes of the user's loaded plugins, and keeps the last one until they are read", () => {
+    const theme = { id: "dusk", name: "Dusk", scheme: "light" as const, colors: { "--background": "#ffffff" } };
+    const plugin = (id: string, scope: "user" | "repo", kind: string) => ({ id, name: id, scope, state: { kind }, themes: [theme] }) as unknown as PluginInfo;
+    const themes = themesOf([plugin("mine", "user", "loaded"), plugin("repo", "repo", "loaded"), plugin("broken", "user", "invalid")]);
+    expect(themes.map((t) => t.id)).toEqual(["plugin:mine/dusk"]);
+    expect(resolveTheme("plugin:mine/dusk", false, themes)).toBe(themes[0]);
+    expect(resolveTheme("plugin:mine/dusk", false, null, themes[0])).toBe(themes[0]);
+    expect(resolveTheme("plugin:mine/dusk", false, null, null).id).toBe("dark");
+    expect(resolveTheme("plugin:mine/dusk", false, [], themes[0]).id).toBe("dark");
   });
 
   it("sets the same tokens in every theme", () => {

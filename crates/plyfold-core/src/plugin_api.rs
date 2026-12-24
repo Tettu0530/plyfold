@@ -248,6 +248,16 @@ impl Engine {
             .collect()
     }
 
+    /// A theme of a user plugin, as the settings name it: `plugin:<plugin>/<theme>`. A repository's plugin cannot
+    /// change how the whole app looks
+    pub fn plugin_theme(&self, setting: &str) -> Option<crate::themes::Theme> {
+        let (plugin, theme) = setting.strip_prefix("plugin:")?.split_once('/')?;
+        self.cached_plugins(&[])
+            .iter()
+            .find(|p| p.state == plugins::PluginState::Loaded && p.scope == plugins::Scope::User && p.id == plugin)
+            .and_then(|p| p.themes.iter().find(|t| t.id == theme).cloned())
+    }
+
     /// A provider and the folder of the plugin that declares it
     fn provider_in(&self, id: &str) -> Result<(plugins::Provider, PathBuf), CoreError> {
         self.providers().into_iter().find(|(p, _)| p.id == id).ok_or_else(|| CoreError::Plugin(format!("No loaded plugin provides \"{id}\"")))

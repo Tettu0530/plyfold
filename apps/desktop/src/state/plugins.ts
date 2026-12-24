@@ -2,13 +2,30 @@
 // session can use and for the prompt one expands to (see docs/plugins.md)
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { api } from "@/lib/api";
+import { api, inTauri } from "@/lib/api";
+import { setPluginThemes, themesOf } from "@/lib/theme";
 import type { SlashCommand } from "@/lib/types";
 
 const EMPTY: SlashCommand[] = [];
 
 /** Bumped when plugins are reloaded or approved, so open composers read their commands again */
 export const usePluginsVersion = create<{ n: number; bump: () => void }>((set) => ({ n: 0, bump: () => set((s) => ({ n: s.n + 1 })) }));
+
+/** Read the themes of the user's plugins, now and whenever the plugins change */
+export function watchPluginThemes() {
+  if (!inTauri) return;
+  let live = true;
+  const read = async () => {
+    const plugins = await api.listPlugins([]).catch(() => []);
+    if (live) setPluginThemes(themesOf(plugins));
+  };
+  void read();
+  const off = usePluginsVersion.subscribe(() => void read().then(() => api.refreshWindowTheme().catch(() => {})));
+  return () => {
+    live = false;
+    off();
+  };
+}
 
 /** The slash commands the session's plugins add (none for a scope that is not a session) */
 export function usePluginCommands(scope: string): SlashCommand[] {

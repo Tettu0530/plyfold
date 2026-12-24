@@ -17,6 +17,7 @@ import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { PluginInstallDialog } from "./components/PluginInstallDialog";
 import { watchPackages } from "./state/pluginPackage";
+import { watchPluginThemes } from "./state/plugins";
 import { updatePromptIsOpen, useUpdate } from "./state/update";
 import { PaneGrid } from "./components/pane/PaneGrid";
 import { tabDomId } from "./components/pane/PaneTabs";
@@ -47,6 +48,7 @@ function useShortcuts() {
   // A hidden window (minimized, or behind a full-screen app) pauses every CSS animation (see index.css)
   const windowVisible = useDocumentVisible();
   useEffect(watchPackages, []);
+  useEffect(watchPluginThemes, []);
   // A clicked notification opens the session it is about
   useEffect(() => {
     const off = onNotificationOpened((session) => {

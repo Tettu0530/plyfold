@@ -16,6 +16,7 @@ import { Spinner } from "./icons";
 import { DetailGrid, DetailRow, PluginHookRows } from "./PluginHooks";
 import { pluginUpdate } from "./PluginMarket";
 import { SecretItem, usePluginSecrets } from "./PluginSecrets";
+import { PluginThemeSamples } from "./ThemePicker";
 
 /** `plugins`: null while they are read. `onChanged` reads them again */
 export function InstalledPlugins({
@@ -86,7 +87,7 @@ function PluginRow({
   const hasHooks = (p.hooks ?? []).length > 0 && !invalid;
   const secrets = usePluginSecrets(p);
   const where = p.scope === "user" ? t("settings.pluginUser") : (p.repo?.split(/[\\/]/).pop() ?? "");
-  const hasDetails = !invalid && (p.commands.length > 0 || p.providers.length > 0 || hasHooks || (p.secrets?.length ?? 0) > 0);
+  const hasDetails = !invalid && (p.commands.length > 0 || p.providers.length > 0 || (p.themes?.length ?? 0) > 0 || hasHooks || (p.secrets?.length ?? 0) > 0);
   const detailsId = `plugin-details-${p.scope}-${p.id}`;
   return (
     <li className="flex flex-col">
@@ -165,6 +166,11 @@ function PluginRow({
                     <li key={pr.id}>{pr.name}</li>
                   ))}
                 </ul>
+              </DetailRow>
+            )}
+            {(p.themes?.length ?? 0) > 0 && (
+              <DetailRow label={t("settings.pluginThemes")}>
+                <PluginThemeSamples plugin={p} />
               </DetailRow>
             )}
             <PluginHookRows plugin={p} />

@@ -188,7 +188,7 @@ pub fn run() {
             event_stream::forward(engine.clone(), app.handle().clone(), artifact.clone());
 
             if let Some(window) = app.get_webview_window("main") {
-                window_theme::apply(&window, &settings.theme);
+                window_theme::apply(&window, &settings.theme, engine.plugin_theme(&settings.theme));
             }
             app.manage(AppState {
                 engine,
@@ -389,6 +389,7 @@ pub fn run() {
             commands::git::open_in_editor,
             commands::settings::get_settings,
             commands::settings::save_settings,
+            commands::settings::refresh_window_theme,
             commands::settings::app_info,
             commands::settings::reveal_path,
             commands::settings::set_ui_lang,

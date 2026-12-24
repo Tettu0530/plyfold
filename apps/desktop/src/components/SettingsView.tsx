@@ -44,6 +44,7 @@ import { bytes } from "@/lib/format";
 import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo, Spinner } from "./icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SCALES } from "@/lib/scale";
+import { isPluginTheme, usePluginThemes } from "@/lib/theme";
 import { PlyfoldMark } from "./Logo";
 
 // The labels for auto and the OS file manager are resolved at render time (the language can change)
@@ -80,6 +81,8 @@ export function SettingsView() {
   const view = useStore((s) => s.settingsView);
   const close = useStore((s) => s.closeSettings);
   const settings = useStore((s) => s.settings);
+  const pluginThemes = usePluginThemes();
+  const themeMissing = isPluginTheme(settings.theme ?? "") && !pluginThemes.some((p) => p.id === settings.theme);
   const save = useStore((s) => s.saveSettings);
 
   const [paths, setPaths] = useState<Paths | null>(null);
@@ -288,7 +291,7 @@ export function SettingsView() {
                   <div className="flex flex-col gap-1">
                     <span className="font-medium">{t("settings.theme")}</span>
                     <span className="text-xs leading-relaxed text-muted-foreground">
-                      {settings.theme === "system" ? t("settings.themeSystemDetail") : t("settings.themeDetail")}
+                      {settings.theme === "system" ? t("settings.themeSystemDetail") : themeMissing ? t("settings.themeMissing") : t("settings.themeDetail")}
                     </span>
                   </div>
                   <ThemePicker value={settings.theme ?? "dark"} onChange={(theme) => change({ theme })} />

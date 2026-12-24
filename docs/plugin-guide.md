@@ -4,7 +4,7 @@ This guide walks through making a plugin, from a one-file slash command to a hoo
 with a reference of everything a plugin can declare and call. The design and its reasoning are in
 [plugins.md](plugins.md); the working examples are in [examples/plugins](../examples/plugins).
 
-Requires Plyfold 0.25 or later for everything below, and 0.27 for a context breakdown (schema 6). Each section names
+Requires Plyfold 0.25 or later for everything below, 0.27 for a context breakdown (schema 6) and 0.29 for themes (schema 7). Each section names
 the `schema` it needs.
 
 ## What a plugin is
@@ -21,8 +21,9 @@ A plugin is a folder with a `plugin.json` and the files it names. It can add:
 | Integrations | Let hooks reach declared hosts on the network, with keys Plyfold keeps | 4 |
 | Sources | List items from a service (open issues) to start a session from | 5 |
 | Context | Read what fills an agent's context window, shown under the context meter | 6 |
+| Themes | Color themes for the whole app, in Settings → Appearance | 7 |
 
-Plyfold never runs native code from a plugin. Commands and providers are declarations only. Scripts (transforms,
+Plyfold never runs native code from a plugin. Commands, providers and themes are declarations only. Scripts (transforms,
 reports, hooks, sources, context readers) are JavaScript run in a QuickJS sandbox with no files, timers or keys, and no network beyond
 the hosts the plugin declares. What a plugin may do is shown to the person before it is installed.
 
@@ -319,6 +320,46 @@ function transform(input) {
 
 See [examples/plugins/claude-context](../examples/plugins/claude-context), which reads Claude Code's `/context`.
 
+## Step 9: a theme
+
+A theme gives the app its colors (schema 7). It is only a list of colors, and appears in Settings → Appearance next to
+Plyfold's own:
+
+```json
+{
+  "schema": 7,
+  "id": "vivid-themes",
+  "name": "Vivid themes",
+  "version": "0.1.0",
+  "themes": [
+    {
+      "id": "aubergine",
+      "name": "Aubergine",
+      "scheme": "dark",
+      "colors": {
+        "background": "#1c1024",
+        "foreground": "#f6ecfb",
+        "card": "#28182f",
+        "muted": "#3b2547",
+        "muted_foreground": "#bda6c9"
+      }
+    }
+  ]
+}
+```
+
+- `scheme` is `dark` or `light`. It decides the window frame, how artifact pages are shown, and the colors Plyfold
+  fills in.
+- The five colors above are required; the rest follow from them, or from Plyfold's own dark or light theme. See
+  [Theme colors](#theme-colors) for all of them.
+- Colors are written `#rrggbb`. `border` and `input` may be see-through: `#rrggbbaa`.
+- Text has to stay readable, so a permission request or an error can never be hidden by a theme. Plyfold refuses a
+  theme whose `foreground` has a contrast below 4.5 on any surface, or another text color below 3, and names the pair.
+- Only plugins you installed add themes. A repository's plugin cannot change how the app looks.
+
+While you try colors, edit `plugin.json` in the plugin folder and press Reload on the Plugins screen: the app takes the
+new colors at once if the theme is the one in use. See [examples/plugins/vivid-themes](../examples/plugins/vivid-themes).
+
 ## Share it
 
 A `.plyfold-plugin` file is a zip of the plugin folder. From inside the folder:
@@ -343,7 +384,7 @@ checker (`node scripts/check.mjs`) and a packer (`scripts/pack.sh <id>`). Pull r
 
 | Field | Rule |
 | --- | --- |
-| `schema` | 1 to 6. Plyfold refuses a schema newer than it understands, and says so |
+| `schema` | 1 to 7. Plyfold refuses a schema newer than it understands, and says so |
 | `id` | Lowercase letters, digits and hyphens. Unique within a scope |
 | `name`, `version`, `description` | Shown in Settings and the install dialog |
 | `permissions` | Empty before schema 3. An unknown kind is rejected, not ignored |
@@ -354,8 +395,29 @@ checker (`node scripts/check.mjs`) and a packer (`scripts/pack.sh <id>`). Pull r
 | `secrets[]` | `name` (lowercase letters, digits, underscores), `label`, `url?`. Needs a `network:` permission (schema 4) |
 | `sources[]` | `id`, `name` (up to 80 characters), `script`. At most 8 (schema 5) |
 | `context[]` | `agents` (1 to 8 agent names), `command` (one slash command), `transform`. At most 8 (schema 6) |
+| `themes[]` | `id`, `name` (up to 40 characters), `scheme` (`dark` or `light`), `colors`. At most 16 (schema 7) |
 
 Every path is relative to the plugin folder and stays inside it: no `..`, no absolute paths, no links leading out.
+
+### Theme colors
+
+| Color | Used for | When left out |
+| --- | --- | --- |
+| `background`, `foreground` | The window and its text | Required |
+| `card` | Cards and other raised surfaces | Required |
+| `muted`, `muted_foreground` | Emphasized surfaces, and secondary text | Required |
+| `popover`, `sidebar` | Menus and dialogs; the sidebar, title bar and status bar | `card` |
+| `border`, `input` | Lines; outlines of inputs | `foreground` at 15% and 25% |
+| `primary`, `primary_foreground` | The main button and its label | `foreground`, `background` |
+| `hover`, `focus` | The surface under the pointer; the focus ring | `muted`, `muted_foreground` |
+| `terminal` | The terminal's background | `background` |
+| `command` | A slash command in the input | Plyfold's own |
+| `working`, `permission`, `stalled`, `error` | A session's state, and added and removed lines | Plyfold's own |
+| `syntax_keyword`, `syntax_string`, `syntax_constant` | Code | Plyfold's own |
+| `syntax_function`, `syntax_parameter` | Code | `foreground` |
+| `syntax_comment`, `syntax_punctuation` | Code | `muted_foreground` |
+
+Keep `working` green, `permission` yellow, `stalled` orange and `error` red: people read a session's state by them.
 
 ### Events
 

@@ -184,6 +184,8 @@ export interface PluginInfo {
   secrets?: PluginSecret[];
   /** Lists it reads to start a session from, such as a tracker's issues (schema 5) */
   sources?: PluginSource[];
+  /** Color themes it adds (schema 7), with every color filled in: custom property to value */
+  themes?: { id: string; name: string; scheme: "dark" | "light"; colors: Record<string, string> }[];
 }
 
 export interface PluginSource {

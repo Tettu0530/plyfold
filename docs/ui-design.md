@@ -5,8 +5,8 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 
 ## Visual foundation
 
-- shadcn/ui (Tailwind v4, Radix) tokens. The default theme is its neutral dark one; the others (Black, Midnight, Espresso, Light, Paper) give the same tokens other values in `apps/desktop/src/themes.css`. Color is used only for state and diffs
-- A new theme needs a block in `themes.css`, an entry in `src/lib/theme.ts` and `src-tauri/src/window_theme.rs`, and a name in every language. Tests check that no token is missing and that text keeps a contrast of 4.5:1
+- shadcn/ui (Tailwind v4, Radix) tokens. The default theme is its neutral dark one; the others give the same tokens other values in `apps/desktop/src/themes.css`. Color is used only for state and diffs
+- A new theme needs a block in `themes.css`, an entry in `src/lib/theme.ts` and `src-tauri/src/window_theme.rs`, and a name in every language. Tests check that no token is missing and that text keeps a contrast of 4.5:1. Plugins can add themes too ([plugin-guide.md](plugin-guide.md))
 - Typefaces are Geist / Geist Mono. Numbers are monospaced
 - For agent-specific components we use only AffectUI's free (MIT) ones (Tool Call Card, Code Block).
   Permission requests (Approval Card, Permission Request), the input (Run Controls) and usage (Usage Meter) are Pro, so we build our own

@@ -54,6 +54,7 @@ pub mod rewind;
 mod sessions;
 pub mod setup;
 mod subagents;
+pub mod themes;
 mod turn;
 pub mod usage;
 pub mod workflow;

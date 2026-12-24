@@ -43,7 +43,8 @@ pub(crate) struct AppSettings {
     pub(crate) notify_stalled: bool,
     /// Changed keyboard shortcuts: action → combo ("cmd+shift+k"; "" unbinds). Defaults live in the UI (lib/keymap.ts)
     pub(crate) keybindings: std::collections::BTreeMap<String, String>,
-    /// Color theme: "system" (Light or Dark, as the OS is set) or one of window_theme.rs
+    /// Color theme: "system" (Light or Dark, as the OS is set), one of window_theme.rs, or a plugin's
+    /// (`plugin:<plugin>/<theme>`)
     pub(crate) theme: String,
     /// Size of the whole UI in percent (webview zoom)
     pub(crate) ui_scale: u32,
@@ -298,7 +299,19 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppSt
     let theme = settings.theme.clone();
     let before = std::mem::replace(&mut *state.settings.write().unwrap(), settings).theme;
     if before != theme {
-        window_theme::apply(&window, &theme);
+        window_theme::apply(&window, &theme, state.engine.plugin_theme(&theme));
+    }
+    Ok(())
+}
+
+/// Color the window again after the plugins changed, when its theme is a plugin's
+#[tauri::command]
+pub(crate) async fn refresh_window_theme(state: State<'_, AppState>, window: tauri::WebviewWindow) -> CmdResult<()> {
+    let theme = state.settings.read().unwrap().theme.clone();
+    if theme.starts_with("plugin:") {
+        let name = theme.clone();
+        let plugin = crate::blocking(&state, move |e| Ok(e.plugin_theme(&name))).await?;
+        window_theme::apply(&window, &theme, plugin);
     }
     Ok(())
 }

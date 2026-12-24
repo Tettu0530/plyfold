@@ -264,6 +264,8 @@ export const api = {
     invoke<{ target: string; cleaned: boolean; history_error: string | null; cleanup_error: string | null }>("merge_session", { id, comparison }),
   getSettings: () => invoke<SettingsView>("get_settings"),
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
+  /** Color the window again after a plugin with its theme changed */
+  refreshWindowTheme: () => invoke<void>("refresh_window_theme"),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
   /** Push the branch and open a PR. Plugins' pr_create hooks win over the given title and body */
   createPr: (id: string, draft?: { title?: string; body?: string }) => invoke<string>("create_pr", { id, title: draft?.title, body: draft?.body }),
