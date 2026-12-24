@@ -248,7 +248,7 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 </ContextMenu.Item>
               )}
               {record.worktree_path && !record.chat && (
-                <ContextMenu.Item data-key="c" className={MENU_ITEM} onSelect={() => useStore.getState().openSettings("worktrees")}>
+                <ContextMenu.Item data-key="c" className={MENU_ITEM} onSelect={() => useStore.getState().openSettings("repos")}>
                   <BrushCleaning className="size-3.5 text-muted-foreground" aria-hidden />
                   {t("sessionMenu.cleanUpWorktrees")}
                   <Shortcut k="c" />

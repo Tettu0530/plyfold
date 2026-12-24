@@ -409,6 +409,8 @@ export function FileView({
     doc.flush();
     doc.saveNow();
     setMode(v);
+    // The next Markdown file opens the same way
+    if (v !== preferredMode) void useStore.getState().saveSettings({ markdown_mode: v });
     setPicked(null);
   };
   useEffect(() => {

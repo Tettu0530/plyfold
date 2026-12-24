@@ -1,21 +1,16 @@
 import {
-  BrushCleaning,
-  Bell,
+  Cable,
   ChevronLeft,
   CircleArrowUp,
-  RefreshCw,
   ExternalLink,
   FolderGit2,
   FolderOpen,
-  GitCompare,
-  HardDrive,
   Info,
   Keyboard,
-  Palette,
   MessagesSquare,
+  Palette,
+  RefreshCw,
   SlidersHorizontal,
-  Plug,
-  Smartphone,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
@@ -23,15 +18,9 @@ import { Switch } from "@/components/ui/switch";
 import { useT, LANGS, type Lang, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isMac, isWindows } from "@/lib/platform";
-import type { AppInfo, AppSettings, EditorChoice, MarkdownMode, SettingsView as Paths } from "@/lib/types";
+import type { AppInfo, AppSettings, EditorChoice, SettingsView as Paths } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import {
-  DEFAULT_QUOTA_SUMMARY_COUNT,
-  DEFAULT_QUOTA_SUMMARY_WINDOW,
-  QUOTA_SUMMARY_COUNTS,
-  QUOTA_SUMMARY_WINDOWS,
-  type QuotaSummaryWindow,
-} from "@/state/quotaSummary";
+import { DEFAULT_QUOTA_SUMMARY_WINDOW, QUOTA_SUMMARY_WINDOWS, type QuotaSummaryWindow } from "@/state/quotaSummary";
 import { useStore } from "@/state/store";
 import { Keys } from "./Keys";
 import { Segmented } from "./Segmented";
@@ -64,19 +53,18 @@ const SUSPEND = [0, 5, 15, 30, 60];
 const SECTION_KEY = "plyfold.settingsSection";
 
 const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
-  { id: "info", label: "settings.sectionInfo", Icon: Info },
   { id: "general", label: "settings.sectionGeneral", Icon: SlidersHorizontal },
   { id: "appearance", label: "settings.sectionAppearance", Icon: Palette },
   { id: "session", label: "settings.sectionSession", Icon: MessagesSquare },
   { id: "keyboard", label: "settings.sectionKeyboard", Icon: Keyboard },
-  { id: "notifications", label: "settings.sectionNotifications", Icon: Bell },
-  { id: "diff", label: "settings.sectionDiff", Icon: GitCompare },
   { id: "repos", label: "settings.sectionRepos", Icon: FolderGit2 },
-  { id: "worktrees", label: "settings.sectionWorktrees", Icon: BrushCleaning },
-  { id: "mcp", label: "settings.sectionMcp", Icon: Plug },
-  { id: "remote", label: "remote.enable", Icon: Smartphone },
-  { id: "storage", label: "settings.sectionStorage", Icon: HardDrive },
+  { id: "connections", label: "settings.sectionConnections", Icon: Cable },
+  { id: "info", label: "settings.sectionInfo", Icon: Info },
 ];
+
+/** Notifications come as two choices; the kinds within each are switched together */
+const NEEDS = ["notify_permission", "notify_limit", "notify_stalled"] as const;
+const DONE = ["notify_turn_end", "notify_delegate", "notify_workflow"] as const;
 
 /** Settings screen. Expands out of the sidebar's Settings item. Changes are saved immediately */
 export function SettingsView() {
@@ -195,10 +183,6 @@ export function SettingsView() {
         <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${current}`} className="min-h-0 grow overflow-y-auto">
           <CurrentSection.Provider value={current}>
             <div className="mx-auto flex max-w-[640px] min-w-0 flex-col gap-10 px-6 py-8">
-              <Section id="info" title={t("settings.sectionInfo")}>
-                <InfoSection />
-              </Section>
-
               <Section id="general" title={t("settings.sectionGeneral")}>
                 <Row
                   label={t("settings.language")}
@@ -219,74 +203,38 @@ export function SettingsView() {
                     </SelectContent>
                   </Select>
                 </Row>
-                <Row
-                  label={t("settings.sidebarDensity")}
-                  detail={settings.sidebar_density === "compact" ? t("settings.sidebarCompactDetail") : t("settings.sidebarComfortableDetail")}
-                >
-                  <Segmented<"comfortable" | "compact">
-                    label={t("settings.sidebarDensity")}
-                    value={settings.sidebar_density ?? "comfortable"}
-                    onChange={(v) => change({ sidebar_density: v })}
-                    options={[
-                      { value: "comfortable", label: <span className="px-2">{t("settings.sidebarComfortable")}</span> },
-                      { value: "compact", label: <span className="px-2">{t("settings.sidebarCompact")}</span> },
-                    ]}
+                <Row label={t("settings.openInEditor")} detail={settings.editor === "auto" ? t("settings.editorAutoDetail") : t("settings.editorDetail")}>
+                  <Segmented<EditorChoice>
+                    label={t("settings.editor")}
+                    value={settings.editor}
+                    onChange={(editor) => change({ editor })}
+                    options={EDITORS.map((e) => ({
+                      value: e.value,
+                      label: (
+                        <span className="px-1.5">
+                          {e.label ??
+                            (e.value === "finder" ? (isMac ? "Finder" : isWindows ? "Explorer" : t("settings.editorFileManager")) : t("settings.auto"))}
+                        </span>
+                      ),
+                    }))}
                   />
                 </Row>
-                <Row
-                  label={t("settings.sidebarSort")}
-                  detail={settings.sidebar_sort === "manual" ? t("settings.sidebarSortManualDetail") : t("settings.sidebarSortRecentDetail")}
-                >
-                  <Segmented<"recent" | "manual">
-                    label={t("settings.sidebarSort")}
-                    value={settings.sidebar_sort ?? "recent"}
-                    onChange={(v) => change({ sidebar_sort: v })}
-                    options={[
-                      { value: "recent", label: <span className="px-2">{t("settings.sidebarSortRecent")}</span> },
-                      { value: "manual", label: <span className="px-2">{t("settings.sidebarSortManual")}</span> },
-                    ]}
-                  />
-                </Row>
-                <Row label={t("settings.statusBar")} htmlFor="st-status-bar" detail={t("settings.statusBarDetail")}>
-                  <Switch id="st-status-bar" checked={settings.status_bar ?? true} onCheckedChange={(v) => change({ status_bar: v })} />
-                </Row>
-                <Row label={t("settings.quotaSummaryCount")} detail={t("settings.quotaSummaryCountDetail")}>
-                  <Segmented<number>
-                    label={t("settings.quotaSummaryCount")}
-                    value={settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT}
-                    onChange={(v) => change({ quota_summary_count: v })}
-                    options={QUOTA_SUMMARY_COUNTS.map((v) => ({ value: v, label: <span className="px-1.5 font-mono tabular">{v}</span> }))}
-                  />
-                </Row>
-                <Row label={t("settings.quotaSummaryWindow")} detail={t("settings.quotaSummaryWindowDetail")}>
-                  <Segmented<QuotaSummaryWindow>
-                    label={t("settings.quotaSummaryWindow")}
-                    value={settings.quota_summary_window ?? DEFAULT_QUOTA_SUMMARY_WINDOW}
-                    onChange={(v) => change({ quota_summary_window: v })}
-                    options={QUOTA_SUMMARY_WINDOWS.map((v) => ({ value: v, label: <span className="px-2">{t(`settings.quotaWindow_${v}` as const)}</span> }))}
-                  />
-                </Row>
-                <Row
-                  label={t("settings.panelMode")}
-                  detail={
-                    settings.panel_mode === "subpanel"
-                      ? t("settings.panelModeSubpanelDetail")
-                      : settings.panel_mode === "legacy"
-                        ? t("settings.panelModeLegacyDetail")
-                        : t("settings.panelModeHybridDetail")
-                  }
-                >
-                  <Segmented<"subpanel" | "hybrid" | "legacy">
-                    label={t("settings.panelMode")}
-                    value={settings.panel_mode ?? "hybrid"}
-                    onChange={(v) => change({ panel_mode: v })}
-                    options={[
-                      { value: "subpanel", label: <span className="px-2">{t("settings.panelModeSubpanel")}</span> },
-                      { value: "hybrid", label: <span className="px-2">{t("settings.panelModeHybrid")}</span> },
-                      { value: "legacy", label: <span className="px-2">{t("settings.panelModeLegacy")}</span> },
-                    ]}
-                  />
-                </Row>
+                <Part title={t("settings.sectionNotifications")}>
+                  <Row label={t("settings.notifyNeeds")} htmlFor="st-notify-needs" detail={t("settings.notifyNeedsDetail")}>
+                    <Switch
+                      id="st-notify-needs"
+                      checked={NEEDS.some((k) => settings[k] !== false)}
+                      onCheckedChange={(v) => change(Object.fromEntries(NEEDS.map((k) => [k, v])))}
+                    />
+                  </Row>
+                  <Row label={t("settings.notifyDone")} htmlFor="st-notify-done" detail={t("settings.notifyDoneDetail")}>
+                    <Switch
+                      id="st-notify-done"
+                      checked={DONE.some((k) => settings[k] !== false)}
+                      onCheckedChange={(v) => change(Object.fromEntries(DONE.map((k) => [k, v])))}
+                    />
+                  </Row>
+                </Part>
               </Section>
 
               <Section id="appearance" title={t("settings.sectionAppearance")}>
@@ -310,19 +258,53 @@ export function SettingsView() {
                     }))}
                   />
                 </Row>
+                <Row
+                  label={t("settings.sidebarDensity")}
+                  detail={settings.sidebar_density === "compact" ? t("settings.sidebarCompactDetail") : t("settings.sidebarComfortableDetail")}
+                >
+                  <Segmented<"comfortable" | "compact">
+                    label={t("settings.sidebarDensity")}
+                    value={settings.sidebar_density ?? "comfortable"}
+                    onChange={(v) => change({ sidebar_density: v })}
+                    options={[
+                      { value: "comfortable", label: <span className="px-2">{t("settings.sidebarComfortable")}</span> },
+                      { value: "compact", label: <span className="px-2">{t("settings.sidebarCompact")}</span> },
+                    ]}
+                  />
+                </Row>
+                <Row
+                  label={t("settings.thoughts")}
+                  detail={settings.thoughts_expanded ? t("settings.thoughtsDetailExpanded") : t("settings.thoughtsDetailCollapsed")}
+                >
+                  <Segmented<string>
+                    label={t("settings.thoughts")}
+                    value={settings.thoughts_expanded ? "open" : "closed"}
+                    onChange={(v) => change({ thoughts_expanded: v === "open" })}
+                    options={[
+                      { value: "closed", label: <span className="px-2">{t("settings.thoughtsCollapsed")}</span> },
+                      { value: "open", label: <span className="px-2">{t("settings.thoughtsExpanded")}</span> },
+                    ]}
+                  />
+                </Row>
+                <Row label={t("settings.quotaSummaryWindow")} detail={t("settings.quotaSummaryWindowDetail")}>
+                  <Segmented<QuotaSummaryWindow>
+                    label={t("settings.quotaSummaryWindow")}
+                    value={settings.quota_summary_window ?? DEFAULT_QUOTA_SUMMARY_WINDOW}
+                    onChange={(v) => change({ quota_summary_window: v })}
+                    options={QUOTA_SUMMARY_WINDOWS.map((v) => ({ value: v, label: <span className="px-2">{t(`settings.quotaWindow_${v}` as const)}</span> }))}
+                  />
+                </Row>
               </Section>
 
               <Section id="session" title={t("settings.sectionSession")}>
-                <Row label={t("settings.busySend")} detail={t("settings.busySendDetail")}>
-                  <Segmented<"steer" | "queue">
-                    label={t("settings.busySend")}
-                    value={settings.steer_while_working === false ? "queue" : "steer"}
-                    onChange={(value) => change({ steer_while_working: value === "steer" })}
-                    options={[
-                      { value: "steer", label: <span className="px-2">{t("settings.busySendSteer")}</span> },
-                      { value: "queue", label: <span className="px-2">{t("settings.busySendQueue")}</span> },
-                    ]}
-                  />
+                <Row
+                  label={t("settings.defaultProfile")}
+                  detail={settings.default_profile ? t("settings.defaultProfileDetailFixed") : t("settings.defaultProfileDetailLast")}
+                >
+                  <ProfilePicker value={settings.default_profile ?? ""} onChange={(v) => change({ default_profile: v })} />
+                </Row>
+                <Row label={t("settings.defaultMode")} detail={t("settings.defaultModeDetail")}>
+                  <ModePicker value={settings.default_mode ?? ""} onChange={(v) => change({ default_mode: v })} />
                 </Row>
                 <Row label={t("settings.workspace")} detail={settings.worktree_default ? t("settings.workspaceWorktree") : t("settings.workspaceInPlace")}>
                   <Segmented<string>
@@ -335,27 +317,30 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
-                <Row label={t("settings.maxParallel")} detail={t("settings.maxParallelDetail")}>
-                  <Segmented<number>
-                    label={t("settings.maxParallel")}
-                    value={settings.max_parallel ?? 2}
-                    onChange={(v) => change({ max_parallel: v })}
-                    options={[1, 2, 3, 4].map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
+                <Row label={t("settings.busySend")} detail={t("settings.busySendDetail")}>
+                  <Segmented<"steer" | "queue">
+                    label={t("settings.busySend")}
+                    value={settings.steer_while_working === false ? "queue" : "steer"}
+                    onChange={(value) => change({ steer_while_working: value === "steer" })}
+                    options={[
+                      { value: "steer", label: <span className="px-2">{t("settings.busySendSteer")}</span> },
+                      { value: "queue", label: <span className="px-2">{t("settings.busySendQueue")}</span> },
+                    ]}
                   />
                 </Row>
-                <Row label={t("settings.maxParallelChecks")} detail={t("settings.maxParallelChecksDetail")}>
-                  <Segmented<number>
-                    label={t("settings.maxParallelChecks")}
-                    value={settings.max_parallel_checks ?? 2}
-                    onChange={(v) => change({ max_parallel_checks: v })}
-                    options={[1, 2, 3, 4].map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
-                  />
+                <Row label={t("settings.subagentsViaPlyfold")} htmlFor="st-subagents" detail={t("settings.subagentsViaPlyfoldDetail")}>
+                  <Switch id="st-subagents" checked={settings.subagents_via_plyfold ?? true} onCheckedChange={(v) => change({ subagents_via_plyfold: v })} />
                 </Row>
                 <Row label={t("settings.resumeAfterLimit")} htmlFor="st-resume" detail={t("settings.resumeAfterLimitDetail")}>
                   <Switch id="st-resume" checked={settings.resume_after_limit ?? true} onCheckedChange={(v) => change({ resume_after_limit: v })} />
                 </Row>
-                <Row label={t("settings.subagentsViaPlyfold")} htmlFor="st-subagents" detail={t("settings.subagentsViaPlyfoldDetail")}>
-                  <Switch id="st-subagents" checked={settings.subagents_via_plyfold ?? true} onCheckedChange={(v) => change({ subagents_via_plyfold: v })} />
+                <Row label={t("settings.maxParallel")} detail={t("settings.maxParallelDetail")}>
+                  <Segmented<number>
+                    label={t("settings.maxParallel")}
+                    value={settings.max_parallel ?? 2}
+                    onChange={(v) => change({ max_parallel: v, max_parallel_checks: v })}
+                    options={[1, 2, 3, 4].map((v) => ({ value: v, label: <span className="px-2 font-mono tabular">{v}</span> }))}
+                  />
                 </Row>
                 <Row label={t("settings.stall")} detail={t("settings.stallDetail")}>
                   <Segmented<number>
@@ -381,36 +366,6 @@ export function SettingsView() {
                       value: v,
                       label: <span className="px-1.5 font-mono tabular">{v === 0 ? t("settings.suspendIdleOff") : t("settings.minutes", { count: v })}</span>,
                     }))}
-                  />
-                </Row>
-                <Row
-                  label={t("settings.defaultProfile")}
-                  detail={settings.default_profile ? t("settings.defaultProfileDetailFixed") : t("settings.defaultProfileDetailLast")}
-                >
-                  <ProfilePicker value={settings.default_profile ?? ""} onChange={(v) => change({ default_profile: v })} />
-                </Row>
-                <Row label={t("settings.defaultMode")} detail={t("settings.defaultModeDetail")}>
-                  <ModePicker value={settings.default_mode ?? ""} onChange={(v) => change({ default_mode: v })} />
-                </Row>
-                <Row
-                  label={t("settings.restorePanes")}
-                  htmlFor="st-restore"
-                  detail={settings.restore_panes === false ? t("settings.restorePanesOff") : t("settings.restorePanesOn")}
-                >
-                  <Switch id="st-restore" checked={settings.restore_panes !== false} onCheckedChange={(v) => change({ restore_panes: v })} />
-                </Row>
-                <Row
-                  label={t("settings.thoughts")}
-                  detail={settings.thoughts_expanded ? t("settings.thoughtsDetailExpanded") : t("settings.thoughtsDetailCollapsed")}
-                >
-                  <Segmented<string>
-                    label={t("settings.thoughts")}
-                    value={settings.thoughts_expanded ? "open" : "closed"}
-                    onChange={(v) => change({ thoughts_expanded: v === "open" })}
-                    options={[
-                      { value: "closed", label: <span className="px-2">{t("settings.thoughtsCollapsed")}</span> },
-                      { value: "open", label: <span className="px-2">{t("settings.thoughtsExpanded")}</span> },
-                    ]}
                   />
                 </Row>
               </Section>
@@ -441,85 +396,34 @@ export function SettingsView() {
                 <ShortcutSettings onError={setError} />
               </Section>
 
-              <Section id="notifications" title={t("settings.sectionNotifications")}>
-                <Row label={t("settings.notifyTurnEnd")} htmlFor="st-notify-turn" detail={t("settings.notifyTurnEndDetail")}>
-                  <Switch id="st-notify-turn" checked={settings.notify_turn_end !== false} onCheckedChange={(v) => change({ notify_turn_end: v })} />
-                </Row>
-                <Row label={t("settings.notifyPermission")} htmlFor="st-notify-perm" detail={t("settings.notifyPermissionDetail")}>
-                  <Switch id="st-notify-perm" checked={settings.notify_permission !== false} onCheckedChange={(v) => change({ notify_permission: v })} />
-                </Row>
-                <Row label={t("settings.notifyWorkflow")} htmlFor="st-notify-wf" detail={t("settings.notifyWorkflowDetail")}>
-                  <Switch id="st-notify-wf" checked={settings.notify_workflow !== false} onCheckedChange={(v) => change({ notify_workflow: v })} />
-                </Row>
-                <Row label={t("settings.notifyDelegate")} htmlFor="st-notify-delegate" detail={t("settings.notifyDelegateDetail")}>
-                  <Switch id="st-notify-delegate" checked={settings.notify_delegate !== false} onCheckedChange={(v) => change({ notify_delegate: v })} />
-                </Row>
-                <Row label={t("settings.notifyLimit")} htmlFor="st-notify-limit" detail={t("settings.notifyLimitDetail")}>
-                  <Switch id="st-notify-limit" checked={settings.notify_limit !== false} onCheckedChange={(v) => change({ notify_limit: v })} />
-                </Row>
-                <Row label={t("settings.notifyStalled")} htmlFor="st-notify-stalled" detail={t("settings.notifyStalledDetail")}>
-                  <Switch id="st-notify-stalled" checked={settings.notify_stalled !== false} onCheckedChange={(v) => change({ notify_stalled: v })} />
-                </Row>
-              </Section>
-
-              <Section id="diff" title={t("settings.sectionDiff")}>
-                <Row label={t("settings.openInEditor")} detail={settings.editor === "auto" ? t("settings.editorAutoDetail") : t("settings.editorDetail")}>
-                  <Segmented<EditorChoice>
-                    label={t("settings.editor")}
-                    value={settings.editor}
-                    onChange={(editor) => change({ editor })}
-                    options={EDITORS.map((e) => ({
-                      value: e.value,
-                      label: (
-                        <span className="px-1.5">
-                          {e.label ??
-                            (e.value === "finder" ? (isMac ? "Finder" : isWindows ? "Explorer" : t("settings.editorFileManager")) : t("settings.auto"))}
-                        </span>
-                      ),
-                    }))}
-                  />
-                </Row>
-                <Row label={t("settings.markdownMode")} detail={t("settings.markdownModeDetail")}>
-                  <Segmented<MarkdownMode>
-                    label={t("settings.markdownMode")}
-                    value={settings.markdown_mode ?? "preview"}
-                    onChange={(v) => change({ markdown_mode: v })}
-                    options={[
-                      { value: "preview", label: <span className="px-2">{t("settings.markdownModePreview")}</span> },
-                      { value: "edit", label: <span className="px-2">{t("settings.markdownModeEdit")}</span> },
-                      { value: "source", label: <span className="px-2">{t("settings.markdownModeSource")}</span> },
-                    ]}
-                  />
-                </Row>
-                <Row
-                  label={t("settings.cleanup")}
-                  htmlFor="st-cleanup"
-                  detail={settings.cleanup_after_merge ? t("settings.cleanupOn") : t("settings.cleanupOff")}
-                >
-                  <Switch id="st-cleanup" checked={settings.cleanup_after_merge} onCheckedChange={(v) => change({ cleanup_after_merge: v })} />
-                </Row>
-              </Section>
-
               <Section id="repos" title={t("settings.sectionRepos")}>
                 <RepoSettings onError={setError} />
+                <Part title={t("settings.sectionWorktrees")}>
+                  <Row
+                    label={t("settings.cleanup")}
+                    htmlFor="st-cleanup"
+                    detail={settings.cleanup_after_merge ? t("settings.cleanupOn") : t("settings.cleanupOff")}
+                  >
+                    <Switch id="st-cleanup" checked={settings.cleanup_after_merge} onCheckedChange={(v) => change({ cleanup_after_merge: v })} />
+                  </Row>
+                  <WorktreeCleanup />
+                </Part>
               </Section>
 
-              <Section id="worktrees" title={t("settings.sectionWorktrees")}>
-                <WorktreeCleanup />
-              </Section>
-
-              <Section id="mcp" title={t("settings.sectionMcp")}>
-                <SharedMcp />
-              </Section>
-
-              <Section id="remote" title={t("remote.enable")}>
+              <Section id="connections" title={t("settings.sectionConnections")}>
                 <RemoteSettings enabled={settings.remote ?? false} onChange={(remote) => change({ remote })} />
+                <Part title={t("settings.sectionMcp")}>
+                  <SharedMcp />
+                </Part>
               </Section>
 
-              <Section id="storage" title={t("settings.sectionStorage")}>
-                <PathRow label={t("settings.profileConfig")} path={paths?.config_path} onReveal={() => void api.revealPath("config")} />
-                <PathRow label={t("settings.stateDir")} path={paths?.state_dir} onReveal={() => void api.revealPath("data")} />
-                <p className="text-xs leading-relaxed text-muted-foreground">{t("settings.keychainNote")}</p>
+              <Section id="info" title={t("settings.sectionInfo")}>
+                <InfoSection />
+                <Part title={t("settings.sectionStorage")}>
+                  <PathRow label={t("settings.profileConfig")} path={paths?.config_path} onReveal={() => void api.revealPath("config")} />
+                  <PathRow label={t("settings.stateDir")} path={paths?.state_dir} onReveal={() => void api.revealPath("data")} />
+                  <p className="text-xs leading-relaxed text-muted-foreground">{t("settings.keychainNote")}</p>
+                </Part>
               </Section>
 
               {error && <p className="text-xs whitespace-pre-wrap text-error">{t("settings.saveFailed", { error })}</p>}
@@ -532,7 +436,7 @@ export function SettingsView() {
 }
 
 /** Which section is shown (only that one renders) */
-const CurrentSection = createContext("info");
+const CurrentSection = createContext("general");
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   if (useContext(CurrentSection) !== id) return null;
@@ -540,6 +444,16 @@ function Section({ id, title, children }: { id: string; title: string; children:
     <section aria-label={title} className="flex flex-col gap-4">
       <h2 className="text-base font-medium">{title}</h2>
       <div className="flex flex-col gap-5">{children}</div>
+    </section>
+  );
+}
+
+/** A titled part of a section that holds more than one subject */
+function Part({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-5 border-t pt-6 first:border-t-0 first:pt-0">
+      <h3 className="font-medium">{title}</h3>
+      {children}
     </section>
   );
 }

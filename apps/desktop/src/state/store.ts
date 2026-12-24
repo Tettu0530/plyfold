@@ -784,7 +784,9 @@ export type SessionSidePanel =
   | { tab: "workflow"; workflowId: string | null; sessionId: string | null };
 
 export function panelModeOf(settings: Pick<AppSettings, "panel_mode">): "subpanel" | "hybrid" | "legacy" {
-  return settings.panel_mode === "subpanel" || settings.panel_mode === "legacy" ? settings.panel_mode : "hybrid";
+  // Trial: everything of a session is in its side panel, whatever was chosen before
+  void settings;
+  return "subpanel";
 }
 
 export interface State extends PaneTabs {
@@ -1870,22 +1872,20 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       for (const r of records) sessions[r.id] = newView(r);
       // Restore the previous layout and the sessions shown in panes
       const restored = restoreLayout(readLayout(), (id) => !!sessions[id] && isListed(sessions[id]));
-      // With "Reopen panes" off, keep the layout but start with empty panes
-      const layout = restored && sv.settings.restore_panes === false ? { ...restored, panes: restored.panes.map(() => null), paneTabs: {} } : restored;
+      const layout = restored;
       applyLang(sv.settings.language);
       applyScale(sv.settings.ui_scale);
       applyTheme(sv.settings.theme);
-      // Views put away: only what still exists, and none with "Reopen panes" off
+      // Views put away: only what still exists
       const viewTabs = get().viewTabs.flatMap((tab) => {
         if (!tab.view) return [tab];
-        if (sv.settings.restore_panes === false) return [];
         const view = filterView(tab.view, (id) => {
           const owner = tabOwner(id, tab.view!.pages);
           return owner === null || (!!sessions[owner] && isListed(sessions[owner]));
         });
         return shownTabs(view).length ? [{ ...tab, view: { ...tab.view, ...view } }] : [];
       });
-      const live = sv.settings.restore_panes !== false && savedViews.live;
+      const live = savedViews.live;
       const current = viewTabs.find((v) => !v.view);
       set({ profiles, sessions, viewTabs, settings: sv.settings, ready: true, ...(layout ? { ...layout, paneCount: leaves(layout.layout).length } : {}) });
       // The view that was on screen, with its companion tabs (the saved layout above has only its sessions)

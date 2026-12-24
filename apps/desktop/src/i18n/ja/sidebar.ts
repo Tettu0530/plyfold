@@ -34,6 +34,7 @@ export const sidebar = {
   unmergedKept: "{branch} には {against} にないコミットが {count} 件あるので、ブランチは削除せずに残します",
   unmergedKeptMany: "マージしていないコミットのあるブランチ {count} 本は、削除せずに残します。",
   keptBranch: "ブランチ {branch} には {against} にないコミットが {count} 件あるので残しました。不要なら git branch -D {branch} で削除できます",
+  listOptions: "一覧の表示",
   hideSuspended: "休止中を隠す",
   suspendedHidden: "休止中の {count} 件を隠しています",
   gitConflict: "コンフリクトで止まっています",

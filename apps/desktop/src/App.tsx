@@ -9,11 +9,8 @@ import { onNotificationOpened } from "@/lib/notify";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ImagePreview } from "./components/ImagePreview";
-import { Notifications } from "./components/Notifications";
-import { Inbox } from "./components/Inbox";
-import { StatusBar, useStatusBar } from "./components/StatusBar";
+import { StatusBar } from "./components/StatusBar";
 import { setInboxOpen, useInboxUi } from "./state/inbox";
-import { UsageLimitsButton } from "./components/UsageLimitsButton";
 import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { PluginInstallDialog } from "./components/PluginInstallDialog";
 import { watchPackages } from "./state/pluginPackage";
@@ -212,7 +209,6 @@ export default function App() {
   const quickOpen = useStore((s) => s.quickOpen !== null);
   const uiScale = useStore((s) => s.settings.ui_scale ?? 100);
   const fullscreen = useFullscreen();
-  const statusBar = useStatusBar();
   // The macOS window controls are drawn by the system, not the page, so the header keeps its size when the page zooms
   const nativeTitleBar = isMac && inTauri && !fullscreen;
   // In full screen, macOS takes an Esc the page did not handle as "exit full screen". Esc closes menus, the find bar,
@@ -262,15 +258,8 @@ export default function App() {
           </div>
           <ViewTabs />
           <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
-            {!statusBar && <UsageLimitsButton />}
             <TerminalButton />
             <BrowserButton />
-            {!statusBar && (
-              <>
-                <Inbox />
-                <Notifications />
-              </>
-            )}
           </div>
         </header>
 
@@ -296,7 +285,7 @@ export default function App() {
             </Suspense>
           </div>
         </div>
-        {statusBar && <StatusBar />}
+        <StatusBar />
         {!inTauri && <p className="fixed right-3 bottom-9 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{t("app.browserOnly")}</p>}
       </div>
       <Suspense fallback={null}>{searchOpen && <SearchCard />}</Suspense>

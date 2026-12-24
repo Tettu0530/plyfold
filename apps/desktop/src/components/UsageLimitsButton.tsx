@@ -7,15 +7,7 @@ import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
 import type { QuotaReport, QuotaWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import {
-  DEFAULT_QUOTA_SUMMARY_COUNT,
-  DEFAULT_QUOTA_SUMMARY_WINDOW,
-  isUsageBased,
-  planName,
-  quotaSummary,
-  sortQuotaProfiles,
-  splitWindows,
-} from "@/state/quotaSummary";
+import { DEFAULT_QUOTA_SUMMARY_WINDOW, isUsageBased, planName, quotaSummary, sortQuotaProfiles, splitWindows } from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "./icons";
 import { elapsedShare, fetchQuota, QuotaUpdatedAt, remaining, supportsQuota, windowDuration } from "./QuotaSection";
@@ -106,13 +98,12 @@ export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
   const t = useT();
   const profiles = useQuotaProfiles();
   const openNames = useOpenProfiles();
-  const count = useStore((s) => s.settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT);
   const mode = useStore((s) => s.settings.quota_summary_window ?? DEFAULT_QUOTA_SUMMARY_WINDOW);
   const inUse = useMemo(() => profiles.filter((p) => openNames.includes(p.name)), [profiles, openNames]);
   const { reports, loading, load, updatedAt } = useQuotas(useMemo(() => inUse.map((p) => p.name), [inUse]));
   const [open, setOpen] = useState(false);
   if (!inTauri || profiles.length === 0) return null;
-  const summary = quotaSummary(inUse, reports, count, mode).map((entry) => ({
+  const summary = quotaSummary(inUse, reports, inUse.length, mode).map((entry) => ({
     ...entry,
     windows: entry.windows.map((w) => ({
       ...w,
@@ -137,13 +128,22 @@ export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
           aria-label={label}
           title={label}
           className={cn(
-            "flex shrink-0 items-center gap-2.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            // As many profiles as fit on the line: the rest wrap out of sight, and are in the list
+            "flex min-w-0 flex-wrap items-center gap-x-2.5 overflow-hidden rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
             bar ? "h-5" : "h-7",
           )}
         >
-          {summary.length === 0 ? <Gauge className={bar ? "size-3.5" : "size-4"} aria-hidden /> : bar && <span aria-hidden>{t("quota.usedShort")}</span>}
+          {summary.length === 0 ? (
+            <Gauge className={bar ? "size-3.5" : "size-4"} aria-hidden />
+          ) : (
+            bar && (
+              <span aria-hidden className="leading-5">
+                {t("quota.usedShort")}
+              </span>
+            )
+          )}
           {summary.map(({ profile, windows }) => (
-            <span key={profile.name} aria-hidden className="flex items-center gap-1">
+            <span key={profile.name} aria-hidden className="flex h-5 items-center gap-1 whitespace-nowrap">
               <ProviderLogo agent={profile.agent} className="size-3" />
               {/* Two profiles of one CLI share a logo, so their names tell them apart */}
               {bar && summary.filter((e) => e.profile.agent === profile.agent).length > 1 && <span className="max-w-24 truncate">{profileTitle(profile)}</span>}
