@@ -9,7 +9,7 @@
 //! The conversation is sent as the session's log, by event id: a phone that comes back asks for what follows the last
 //! id it has, so nothing is lost or shown twice.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -25,13 +25,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use plyfold_core::{CoreError, Engine, EngineEvent, FormAnswer, Waiting};
-use plyfold_store::EventRecord;
+use plyfold_store::{EventRecord, SessionStatus, WorkflowStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::{OnceCell, broadcast, mpsc, watch};
 
+use crate::remote_push::{self, Sender, Subscription};
 use crate::{AppState, CmdResult, err, platform};
 
 /// Fixed, because `tailscale serve` is pointed at it once. A development build runs beside the installed app
@@ -51,6 +52,13 @@ const MAX_BODY: usize = 512 * 1024;
 const MAX_SENT: usize = 64;
 /// What a permission is for must be seen whole to be allowed. Longer than this, it can only be refused from a phone
 const MAX_DETAIL: usize = 60_000;
+/// Someone who used this computer this recently is still at it, and sees its own notifications
+const AT_COMPUTER: Duration = Duration::from_secs(60);
+/// A phone says it is on screen every 10 seconds
+const ON_SCREEN: Duration = Duration::from_secs(15);
+/// News that asks for nothing is dropped if the person stays at the computer or on the page this long
+const NEWS_LIFE: Duration = Duration::from_secs(120);
+const NOTIFY_CHECK: Duration = Duration::from_secs(5);
 /// Changes are gathered this long before they are sent
 const GATHER: Duration = Duration::from_millis(200);
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -67,6 +75,9 @@ struct Device {
     approved: bool,
     #[serde(default)]
     access: Access,
+    /// Where its notifications go, if it wants them
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push: Option<Subscription>,
 }
 
 /// What a device may do. Operating is as good as running commands here: the agent does what it is told
@@ -97,6 +108,9 @@ pub(crate) struct Remote {
     epoch: watch::Sender<u64>,
     listening: Mutex<Result<bool, String>>,
     sent: Mutex<Sent>,
+    /// When each device last said its page is on screen
+    on_screen: Mutex<HashMap<String, Instant>>,
+    push_key: Mutex<Option<Arc<Sender>>>,
 }
 
 /// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once
@@ -150,8 +164,11 @@ impl Remote {
             epoch: watch::Sender::new(0),
             listening: Mutex::new(Ok(false)),
             sent: Mutex::default(),
+            on_screen: Mutex::default(),
+            push_key: Mutex::default(),
         });
         tauri::async_runtime::spawn(remote.clone().run());
+        tauri::async_runtime::spawn(remote.clone().announce());
         remote
     }
 
@@ -205,11 +222,7 @@ impl Remote {
     }
 
     fn save(&self, devices: &[Device]) -> std::io::Result<()> {
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(devices)?)?;
-        #[cfg(unix)]
-        std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-        std::fs::rename(tmp, &self.path)
+        write_private(&self.path, &serde_json::to_vec_pretty(devices)?)
     }
 
     /// The device a request comes from, by the token in its cookie
@@ -250,8 +263,16 @@ impl Remote {
     fn add_device(&self, name: String) -> Result<String, String> {
         let token = random_hex(32).map_err(err)?;
         let at = now_ms();
-        let device =
-            Device { id: random_hex(8).map_err(err)?, name, token_hash: hash(&token), created_at: at, last_seen: at, approved: false, access: Access::View };
+        let device = Device {
+            id: random_hex(8).map_err(err)?,
+            name,
+            token_hash: hash(&token),
+            created_at: at,
+            last_seen: at,
+            approved: false,
+            access: Access::View,
+            push: None,
+        };
         let mut devices = self.devices.lock().unwrap();
         if devices.len() >= MAX_DEVICES {
             return Err("Too many devices".into());
@@ -266,6 +287,19 @@ impl Remote {
     fn allowed_host(&self, host: &str) -> bool {
         host == format!("127.0.0.1:{PORT}") || host == format!("localhost:{PORT}") || self.hosts.read().unwrap().contains(host)
     }
+}
+
+/// Write a file only this person can read, whole or not at all
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&tmp)?.write_all(bytes)?;
+    std::fs::rename(tmp, path)
 }
 
 /// Check a code. It works once, and a few wrong ones end it
@@ -295,6 +329,8 @@ fn router(remote: Arc<Remote>) -> axum::Router {
         .route("/api/events", get(events))
         .route("/api/prompt", post(prompt).layer(DefaultBodyLimit::max(MAX_BODY)))
         .route("/api/stop", post(stop))
+        .route("/api/push", get(push_state).post(set_push).layer(DefaultBodyLimit::max(8 * 1024)))
+        .route("/api/screen", post(screen))
         .route("/api/permission", post(permission))
         .route("/api/form", post(form).layer(DefaultBodyLimit::max(MAX_BODY)))
         .fallback(page)
@@ -329,6 +365,10 @@ async fn guard(Shared(remote): Shared<Arc<Remote>>, request: Request, next: Next
 fn page_file(path: &str) -> Option<&str> {
     if path == "/" {
         return Some("remote.html");
+    }
+    // At the top, because a service worker only looks after pages below its own address
+    if path == "/sw.js" {
+        return Some("remote/sw.js");
     }
     let file = path.strip_prefix('/')?;
     let plain = file.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/')) && !file.contains("..");
@@ -542,6 +582,372 @@ impl Asked {
             schema: w.schema.clone(),
         }
     }
+}
+
+/// Something worth telling a phone about
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct News {
+    session: String,
+    body: String,
+    /// The permission or question it is about: told only while that waits
+    ask: Option<String>,
+    /// A workflow or session waits for the person
+    urgent: bool,
+}
+
+/// What the watcher remembers, to tell a change from a repeat
+#[derive(Default)]
+struct Known {
+    stalled: HashSet<String>,
+    /// A workflow's status, and whether it had asked something
+    workflows: HashMap<String, (WorkflowStatus, bool)>,
+}
+
+/// The kinds of notifications turned on in Settings, shared with this computer's own
+struct Kinds {
+    permission: bool,
+    turn_end: bool,
+    delegate: bool,
+    limit: bool,
+    stalled: bool,
+    workflow: bool,
+}
+
+/// What an event is worth telling. Never what was said or would be run: a notification shows on a locked screen
+fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn(&str) -> bool, in_workflow: impl Fn(&str) -> bool) -> Option<News> {
+    use EngineEvent as E;
+    let tell = |session: &String, body: String, ask: Option<&String>, urgent: bool| Some(News { session: session.clone(), body, ask: ask.cloned(), urgent });
+    match event {
+        E::PermissionRequested { session_id, permission_id, .. } if on.permission => tell(
+            session_id,
+            plyfold_i18n::tr!(
+                "権限の確認待ちです",
+                "Waiting for permission",
+                "等待授权",
+                "Esperando permiso",
+                "Aguardando permissão",
+                "En attente d'autorisation",
+                "권한 확인 대기 중",
+                "Ожидает разрешения"
+            ),
+            Some(permission_id),
+            true,
+        ),
+        E::FormRequested { session_id, form_id, .. } if on.permission => tell(
+            session_id,
+            plyfold_i18n::tr!(
+                "エージェントからの質問",
+                "Question from the agent",
+                "代理发来的问题",
+                "Pregunta del agente",
+                "Pergunta do agente",
+                "Question de l'agent",
+                "에이전트의 질문",
+                "Вопрос агента"
+            ),
+            Some(form_id),
+            true,
+        ),
+        E::Status { session_id, status } => {
+            if *status != SessionStatus::Stalled {
+                known.stalled.remove(session_id);
+                return None;
+            }
+            let new = known.stalled.insert(session_id.clone());
+            if new && on.stalled {
+                tell(session_id, plyfold_i18n::tr!("停滞しています", "Stalled", "已停滞", "Estancada", "Parada", "Bloquée", "정체됨", "Зависла"), None, true)
+            } else {
+                None
+            }
+        }
+        E::TurnEnded { session_id, error, limited, .. } => {
+            if *limited {
+                return if on.limit {
+                    tell(
+                        session_id,
+                        plyfold_i18n::tr!(
+                            "使用量の上限で止まりました",
+                            "Stopped at a usage limit",
+                            "因用量上限停止",
+                            "Detenida por un límite de uso",
+                            "Parou num limite de uso",
+                            "Arrêtée à une limite d’utilisation",
+                            "사용량 한도로 멈췄습니다",
+                            "Остановлено на лимите использования"
+                        ),
+                        None,
+                        true,
+                    )
+                } else {
+                    None
+                };
+            }
+            if in_workflow(session_id) || !(if is_delegate(session_id) { on.delegate } else { on.turn_end }) {
+                return None;
+            }
+            if error.is_some() {
+                tell(
+                    session_id,
+                    plyfold_i18n::tr!(
+                        "エラーで停止しました",
+                        "Stopped with an error",
+                        "因错误停止",
+                        "Detenida por un error",
+                        "Parou com um erro",
+                        "Arrêtée par une erreur",
+                        "오류로 중지되었습니다",
+                        "Остановлено из-за ошибки"
+                    ),
+                    None,
+                    true,
+                )
+            } else {
+                tell(
+                    session_id,
+                    plyfold_i18n::tr!(
+                        "ターンが完了しました",
+                        "Turn ended",
+                        "轮次已结束",
+                        "Turno finalizado",
+                        "Turno encerrado",
+                        "Tour terminé",
+                        "턴 종료",
+                        "Ход завершён"
+                    ),
+                    None,
+                    false,
+                )
+            }
+        }
+        E::Workflow { workflow: w } => {
+            let (before, asked) = known.workflows.insert(w.id.clone(), (w.status, w.question.is_some())).map_or((None, false), |(s, q)| (Some(s), q));
+            let was_running = before == Some(WorkflowStatus::Running);
+            match w.status {
+                WorkflowStatus::Pending if before != Some(WorkflowStatus::Pending) && on.permission => tell(
+                    &w.session_id,
+                    plyfold_i18n::tr!(
+                        "ワークフローの実行許可",
+                        "A workflow wants to run",
+                        "工作流请求运行",
+                        "Un flujo de trabajo quiere ejecutarse",
+                        "Um fluxo de trabalho quer ser executado",
+                        "Un workflow demande à s'exécuter",
+                        "워크플로 실행 요청",
+                        "Рабочий процесс просит запуска"
+                    ),
+                    None,
+                    true,
+                ),
+                _ if w.question.is_some() && !asked && on.permission => tell(
+                    &w.session_id,
+                    plyfold_i18n::tr!(
+                        "ワークフローが回答を待っています",
+                        "A workflow is waiting for your answer",
+                        "工作流正在等待你的回答",
+                        "Un flujo de trabajo espera tu respuesta",
+                        "Um fluxo de trabalho aguarda sua resposta",
+                        "Un workflow attend votre réponse",
+                        "워크플로가 답변을 기다립니다",
+                        "Рабочий процесс ждёт ответа"
+                    ),
+                    None,
+                    true,
+                ),
+                WorkflowStatus::Done if was_running && on.workflow => tell(
+                    &w.session_id,
+                    plyfold_i18n::tr!(
+                        "ワークフローが完了しました",
+                        "A workflow finished",
+                        "工作流已完成",
+                        "Un flujo de trabajo terminó",
+                        "Um fluxo de trabalho foi concluído",
+                        "Un workflow est terminé",
+                        "워크플로가 완료되었습니다",
+                        "Рабочий процесс завершён"
+                    ),
+                    None,
+                    false,
+                ),
+                WorkflowStatus::Failed if was_running && on.workflow => tell(
+                    &w.session_id,
+                    plyfold_i18n::tr!(
+                        "ワークフローが失敗しました",
+                        "A workflow failed",
+                        "工作流失败",
+                        "Un flujo de trabajo falló",
+                        "Um fluxo de trabalho falhou",
+                        "Un workflow a échoué",
+                        "워크플로가 실패했습니다",
+                        "Сбой рабочего процесса"
+                    ),
+                    None,
+                    true,
+                ),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+impl Remote {
+    fn sender(&self) -> std::io::Result<Arc<Sender>> {
+        let mut key = self.push_key.lock().unwrap();
+        if let Some(k) = &*key {
+            return Ok(k.clone());
+        }
+        let loaded = Arc::new(Sender::load(&self.path.with_file_name("remote-push.key"))?);
+        *key = Some(loaded.clone());
+        Ok(loaded)
+    }
+
+    fn is_on_screen(&self, device: &str) -> bool {
+        self.on_screen.lock().unwrap().get(device).is_some_and(|at| at.elapsed() < ON_SCREEN)
+    }
+
+    /// Tell the phones what happens, for as long as the app runs
+    async fn announce(self: Arc<Self>) {
+        let mut events = self.engine.subscribe();
+        let mut known = Known::default();
+        loop {
+            let event = match events.recv().await {
+                Ok(event) => event,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            if matches!(event, EngineEvent::Update { .. }) {
+                continue;
+            }
+            let on = self.app.try_state::<AppState>().map(|state| {
+                let s = state.settings.read().unwrap();
+                Kinds {
+                    permission: s.notify_permission,
+                    turn_end: s.notify_turn_end,
+                    delegate: s.notify_delegate,
+                    limit: s.notify_limit,
+                    stalled: s.notify_stalled,
+                    workflow: s.notify_workflow,
+                }
+            });
+            let Some(on) = on else { continue };
+            let is_delegate = |id: &str| self.engine.store().get_session(id).is_ok_and(|s| s.delegate_of.is_some());
+            let Some(news) = news(&event, &mut known, &on, is_delegate, |id| self.engine.in_workflow(id)) else { continue };
+            if !*self.wanted.borrow() {
+                continue;
+            }
+            let Some(title) = self.engine.store().get_session(&news.session).ok().filter(visible).map(|s| s.title) else { continue };
+            let devices: Vec<String> = self.devices.lock().unwrap().iter().filter(|d| d.approved && d.push.is_some()).map(|d| d.id.clone()).collect();
+            for device in devices {
+                tauri::async_runtime::spawn(self.clone().tell(device, title.clone(), news.clone()));
+            }
+        }
+    }
+
+    /// Send news to a phone once the person is neither at this computer nor looking at the page there
+    async fn tell(self: Arc<Self>, device: String, title: String, news: News) {
+        let since = Instant::now();
+        loop {
+            if !*self.wanted.borrow() || news.ask.as_ref().is_some_and(|ask| !self.engine.waiting().iter().any(|w| w.id == *ask)) {
+                return;
+            }
+            let here = self.is_on_screen(&device) || remote_push::untouched_for().is_some_and(|t| t < AT_COMPUTER);
+            if !here {
+                break;
+            }
+            if news.ask.is_none() && since.elapsed() > NEWS_LIFE {
+                return;
+            }
+            tokio::time::sleep(NOTIFY_CHECK).await;
+        }
+        let waiting = self.engine.waiting().iter().map(|w| w.session_id.clone()).collect::<HashSet<_>>().len();
+        let text = json!({ "title": cut(&title, 100), "body": news.body, "session": news.session, "waiting": waiting }).to_string();
+        self.push(&device, &news.session, news.urgent, &text).await;
+    }
+
+    async fn push(&self, device: &str, topic: &str, urgent: bool, text: &str) {
+        let Ok(sender) = self.sender() else { return };
+        for wait in [5, 30, 120, 0] {
+            // Read each time: notifications may have been turned off, or the device removed
+            let Some(to) = self.devices.lock().unwrap().iter().find(|d| d.id == device && d.approved).and_then(|d| d.push.clone()) else { return };
+            match remote_push::send(&sender, &to, topic, urgent, text).await {
+                remote_push::Sent::Yes => return,
+                remote_push::Sent::Gone => {
+                    let _ = self.change(device, |d| {
+                        if d.push.as_ref() == Some(&to) {
+                            d.push = None;
+                        }
+                    });
+                    return;
+                }
+                remote_push::Sent::Refused(why) => {
+                    eprintln!("the push service refused a notification: {why}");
+                    return;
+                }
+                remote_push::Sent::Later => tokio::time::sleep(Duration::from_secs(wait)).await,
+            }
+        }
+    }
+
+    fn change(&self, id: &str, change: impl FnOnce(&mut Device)) -> std::io::Result<()> {
+        let mut devices = self.devices.lock().unwrap();
+        let mut next = devices.clone();
+        let Some(device) = next.iter_mut().find(|d| d.id == id) else { return Ok(()) };
+        change(device);
+        self.save(&next)?;
+        *devices = next;
+        Ok(())
+    }
+}
+
+/// The key a phone subscribes with, and whether this computer has its subscription
+async fn push_state(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Response {
+    let Some(device) = remote.device(&headers).filter(|d| d.approved) else { return StatusCode::UNAUTHORIZED.into_response() };
+    match remote.sender() {
+        Ok(sender) => Json(json!({ "key": sender.public(), "endpoint": device.push.map(|p| p.endpoint) })).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PushBody {
+    /// None turns notifications off
+    subscription: Option<Subscription>,
+    /// The person just turned them on: send one at once, to show that they arrive
+    #[serde(default)]
+    hello: bool,
+}
+
+async fn set_push(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<PushBody>) -> StatusCode {
+    let Some(device) = remote.device(&headers).filter(|d| d.approved) else { return StatusCode::UNAUTHORIZED };
+    if body.subscription.as_ref().is_some_and(|s| !s.valid()) {
+        return StatusCode::BAD_REQUEST;
+    }
+    let hello = body.hello && body.subscription.is_some();
+    if remote.change(&device.id, |d| d.push = body.subscription).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR;
+    }
+    if hello {
+        let text = json!({ "title": "Plyfold", "body": plyfold_i18n::tr!("通知をオンにしました", "Notifications are on", "通知已开启", "Notificaciones activadas", "Notificações ativadas", "Notifications activées", "알림을 켰습니다", "Уведомления включены"), "session": null }).to_string();
+        tauri::async_runtime::spawn(async move { remote.push(&device.id, "plyfold", true, &text).await });
+    }
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct ScreenBody {
+    on: bool,
+}
+
+/// The page came on screen, still is, or left it
+async fn screen(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<ScreenBody>) -> StatusCode {
+    let Some(device) = remote.device(&headers).filter(|d| d.approved) else { return StatusCode::UNAUTHORIZED };
+    let mut on_screen = remote.on_screen.lock().unwrap();
+    if body.on {
+        on_screen.insert(device.id, Instant::now());
+    } else {
+        on_screen.remove(&device.id);
+    }
+    StatusCode::NO_CONTENT
 }
 
 #[derive(Deserialize)]
@@ -859,14 +1265,7 @@ pub(crate) fn remote_unpair(state: State<'_, AppState>, id: String) -> CmdResult
 #[tauri::command]
 pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: Access) -> CmdResult<()> {
     let remote = &state.remote;
-    {
-        let mut devices = remote.devices.lock().unwrap();
-        let mut next = devices.clone();
-        let Some(device) = next.iter_mut().find(|d| d.id == id) else { return Ok(()) };
-        (device.approved, device.access) = (true, access);
-        remote.save(&next).map_err(err)?;
-        *devices = next;
-    }
+    remote.change(&id, |d| (d.approved, d.access) = (true, access)).map_err(err)?;
     remote.epoch.send_modify(|e| *e += 1);
     Ok(())
 }
@@ -884,6 +1283,7 @@ mod tests {
     #[test]
     fn serves_only_the_phone_page() {
         assert_eq!(page_file("/"), Some("remote.html"));
+        assert_eq!(page_file("/sw.js"), Some("remote/sw.js"));
         assert_eq!(page_file("/assets/remote-a1.js"), Some("assets/remote-a1.js"));
         for other in ["/index.html", "/assets/../index.html", "/assets/%2e%2e/x", "/theme.js", "//etc/passwd", "/remote.html/.."] {
             assert_eq!(page_file(other), None, "{other}");
@@ -978,6 +1378,47 @@ mod tests {
         let a = asked(json!({ "command": "a".repeat(MAX_DETAIL + 1) }));
         assert!(a.cut);
         assert_eq!(ids(&a), ["no"]);
+    }
+
+    #[test]
+    fn tells_what_needs_the_person_once() {
+        let mut known = Known::default();
+        let mut on = Kinds { permission: true, turn_end: true, delegate: false, limit: true, stalled: true, workflow: true };
+        let mut told = |e: &EngineEvent, on: &Kinds| news(e, &mut known, on, |id| id == "child", |id| id == "step");
+        let ended = |id: &str, error: Option<&str>, limited: bool| EngineEvent::TurnEnded {
+            session_id: id.into(),
+            stop_reason: None,
+            error: error.map(str::to_string),
+            limited,
+        };
+        let status = |status| EngineEvent::Status { session_id: "s".into(), status };
+
+        let ask = EngineEvent::PermissionRequested {
+            session_id: "s".into(),
+            permission_id: "p".into(),
+            subagent_id: None,
+            title: "rm -rf secret".into(),
+            tool_call: json!({}),
+            options: vec![],
+        };
+        let n = told(&ask, &on).unwrap();
+        assert!(n.urgent && n.ask.as_deref() == Some("p") && !n.body.contains("secret"));
+
+        assert!(!told(&ended("s", None, false), &on).unwrap().urgent);
+        let failed = told(&ended("s", Some("secret"), false), &on).unwrap();
+        assert!(failed.urgent && !failed.body.contains("secret"));
+        assert!(told(&ended("child", None, false), &on).is_none());
+        assert!(told(&ended("step", None, false), &on).is_none());
+
+        assert!(told(&status(SessionStatus::Stalled), &on).is_some());
+        assert!(told(&status(SessionStatus::Stalled), &on).is_none());
+        assert!(told(&status(SessionStatus::Working), &on).is_none());
+        assert!(told(&status(SessionStatus::Stalled), &on).is_some());
+
+        (on.permission, on.turn_end) = (false, false);
+        assert!(told(&ask, &on).is_none());
+        assert!(told(&ended("s", None, false), &on).is_none());
+        assert!(told(&ended("s", None, true), &on).is_some());
     }
 
     #[test]

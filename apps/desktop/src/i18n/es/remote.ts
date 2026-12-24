@@ -60,4 +60,11 @@ export const remote = {
   awaitingApproval: "Pendiente de aprobación",
   approve: "Aprobar",
   refuse: "Rechazar",
+  notifyOff: "Las notificaciones están desactivadas",
+  notifyTurnOn: "Activar notificaciones",
+  notifyTurnOff: "Desactivar notificaciones",
+  notifyHint:
+    "Recibe avisos aquí cuando una sesión necesite permiso, termine un turno, etc. Los tipos siguen los ajustes de notificaciones del ordenador, y no llega ninguno mientras lo usas. Van cifrados y pasan por el servicio de entrega de Apple, Google o el fabricante de tu navegador.",
+  notifyBlocked: "Este teléfono no permite las notificaciones de Plyfold. Actívalas en los ajustes del teléfono.",
+  notifyFailed: "No se pudieron cambiar las notificaciones. Inténtalo de nuevo.",
 } satisfies Record<string, string>;

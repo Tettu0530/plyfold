@@ -1,4 +1,6 @@
 import {
+  Bell,
+  BellOff,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -15,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { useT, type MessageKey } from "@/i18n";
 import { age } from "@/lib/format";
 import type { SessionStatus } from "@/lib/types";
@@ -22,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { Conversation } from "./Conversation";
 import { useFeed, type RemoteSession, type Waiting } from "./feed";
 import { Pair } from "./Pair";
+import { useBadge, useOnScreen, usePush } from "./push";
 
 /** The open conversation lives in the address, so the phone's back gesture closes it */
 function useOpenSession(): string | null {
@@ -29,8 +33,16 @@ function useOpenSession(): string | null {
   const [open, setOpen] = useState(read);
   useEffect(() => {
     const changed = () => setOpen(read());
+    // A tapped notification, when the page was already open
+    const told = (e: MessageEvent<{ open?: string }>) => {
+      if (e.data.open) openSession(e.data.open);
+    };
     window.addEventListener("hashchange", changed);
-    return () => window.removeEventListener("hashchange", changed);
+    navigator.serviceWorker?.addEventListener("message", told);
+    return () => {
+      window.removeEventListener("hashchange", changed);
+      navigator.serviceWorker?.removeEventListener("message", told);
+    };
   }, []);
   return open;
 }
@@ -44,6 +56,10 @@ export function RemoteApp() {
   const [tab, setTab] = useState<"waiting" | "sessions">("waiting");
   const current = sessions?.find((s) => s.id === open) ?? null;
   const attention = useMemo(() => needsYou(sessions ?? [], waiting), [sessions, waiting]);
+
+  const notifications = usePush(phase === "live");
+  useOnScreen(phase === "live");
+  useBadge(sessions && attention.length);
 
   if (phase === "unpaired") return <Pair onPaired={reconnect} />;
   if (phase === "unapproved") return <Unapproved />;
@@ -72,12 +88,24 @@ export function RemoteApp() {
         </>
       ) : (
         <>
-          <header className="flex h-12 shrink-0 items-center px-4">
-            <h1 className="text-base font-medium">{t(tab === "waiting" ? "remote.needsYou" : "remote.sessions")}</h1>
+          <header className="flex h-12 shrink-0 items-center pl-4">
+            <h1 className="grow text-base font-medium">{t(tab === "waiting" ? "remote.needsYou" : "remote.sessions")}</h1>
+            {notifications.push === "on" && (
+              <button
+                type="button"
+                aria-label={t("remote.notifyTurnOff")}
+                disabled={notifications.busy}
+                onClick={() => void notifications.toggle()}
+                className="grid size-12 place-items-center text-muted-foreground"
+              >
+                <Bell className="size-5" aria-hidden />
+              </button>
+            )}
           </header>
           <main className="min-h-0 grow overflow-y-auto overscroll-contain">
             {/* A pixel taller than the screen, so a short list still moves under the finger and springs back */}
             <div className="min-h-[calc(100%+1px)]">
+              {tab === "waiting" && sessions && <Notifications {...notifications} />}
               {!sessions ? (
                 <Empty text={t("remote.connecting")} />
               ) : tab === "waiting" ? (
@@ -104,6 +132,32 @@ export function RemoteApp() {
         </>
       )}
     </div>
+  );
+}
+
+/** Offers notifications until they are on */
+function Notifications({ push, busy, failed, toggle }: ReturnType<typeof usePush>) {
+  const t = useT();
+  if (push !== "off" && push !== "blocked" && !failed) return null;
+  return (
+    <section className="flex flex-col items-start gap-3 border-b px-4 py-4">
+      <p className="flex items-center gap-2 font-medium">
+        <BellOff className="size-4 text-muted-foreground" aria-hidden />
+        {t("remote.notifyOff")}
+      </p>
+      <p className="text-xs leading-relaxed text-muted-foreground">{t(push === "blocked" ? "remote.notifyBlocked" : "remote.notifyHint")}</p>
+      {push === "off" && (
+        <Button variant="outline" className="h-11" disabled={busy} onClick={() => void toggle()}>
+          <Bell aria-hidden />
+          {t("remote.notifyTurnOn")}
+        </Button>
+      )}
+      {failed && (
+        <p role="alert" className="text-xs text-error">
+          {t("remote.notifyFailed")}
+        </p>
+      )}
+    </section>
   );
 }
 

@@ -59,4 +59,11 @@ export const remote = {
   awaitingApproval: "承認待ち",
   approve: "承認",
   refuse: "拒否",
+  notifyOff: "通知はオフです",
+  notifyTurnOn: "通知をオンにする",
+  notifyTurnOff: "通知をオフにする",
+  notifyHint:
+    "権限の確認待ちやターンの完了などを、この端末に通知します。通知する種類は、パソコンの通知設定と同じです。パソコンの操作中は届きません。内容は暗号化され、Apple や Google などの配信サービスを経由します。",
+  notifyBlocked: "この端末の設定で、Plyfold の通知が許可されていません。設定アプリで許可してください。",
+  notifyFailed: "通知の設定を変更できませんでした。もう一度試してください。",
 } satisfies Record<string, string>;

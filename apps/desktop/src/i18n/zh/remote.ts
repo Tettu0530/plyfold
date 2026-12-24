@@ -58,4 +58,11 @@ export const remote = {
   awaitingApproval: "等待批准",
   approve: "批准",
   refuse: "拒绝",
+  notifyOff: "通知已关闭",
+  notifyTurnOn: "开启通知",
+  notifyTurnOff: "关闭通知",
+  notifyHint:
+    "会话等待授权、轮次结束等情况会通知到此设备。通知类型与电脑上的通知设置相同，使用电脑期间不会发送。内容经过加密，通过 Apple、Google 等的推送服务传送。",
+  notifyBlocked: "此设备未允许 Plyfold 发送通知。请在系统设置中允许。",
+  notifyFailed: "无法更改通知设置。请重试。",
 } satisfies Record<string, string>;

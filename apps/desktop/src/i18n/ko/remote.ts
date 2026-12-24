@@ -59,4 +59,11 @@ export const remote = {
   awaitingApproval: "승인 대기",
   approve: "승인",
   refuse: "거부",
+  notifyOff: "알림이 꺼져 있습니다",
+  notifyTurnOn: "알림 켜기",
+  notifyTurnOff: "알림 끄기",
+  notifyHint:
+    "권한 확인 대기나 턴 종료 등을 이 기기로 알립니다. 알림 종류는 컴퓨터의 알림 설정을 따르며, 컴퓨터를 사용하는 동안에는 오지 않습니다. 내용은 암호화되어 Apple, Google 등의 전송 서비스를 거칩니다.",
+  notifyBlocked: "이 기기에서 Plyfold 알림이 허용되지 않았습니다. 설정 앱에서 허용하세요.",
+  notifyFailed: "알림 설정을 변경하지 못했습니다. 다시 시도하세요.",
 } satisfies Record<string, string>;

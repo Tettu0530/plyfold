@@ -14,6 +14,7 @@ mod plugin_registry;
 mod quit;
 mod registry;
 mod remote;
+mod remote_push;
 mod shell;
 mod shell_path;
 mod single_flight;
