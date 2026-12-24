@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-24
+
 ### Added
 
 - Themes, under Settings → Appearance: Dark (as before), Black, Midnight, Espresso, Light and Paper, the more colorful Neon, Retro, Lagoon, Bubblegum and Citrus, or System, which follows the light or dark setting of your computer. The terminal, the window frame and artifact pages follow the theme.
@@ -1033,6 +1035,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.29.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.29.0
 [0.28.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.28.1
 [0.28.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.28.0
 [0.27.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.27.1
