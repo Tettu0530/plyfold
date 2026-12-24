@@ -40,12 +40,13 @@ const openSession = (id: string) => (location.hash = encodeURIComponent(id));
 export function RemoteApp() {
   const t = useT();
   const open = useOpenSession();
-  const { phase, sessions, waiting, log, reconnect } = useFeed(open);
+  const { phase, access, sessions, waiting, log, reconnect } = useFeed(open);
   const [tab, setTab] = useState<"waiting" | "sessions">("waiting");
   const current = sessions?.find((s) => s.id === open) ?? null;
   const attention = useMemo(() => needsYou(sessions ?? [], waiting), [sessions, waiting]);
 
   if (phase === "unpaired") return <Pair onPaired={reconnect} />;
+  if (phase === "unapproved") return <Unapproved />;
   return (
     <div className="remote-screen flex flex-col bg-background pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
       {phase === "offline" && (
@@ -63,10 +64,10 @@ export function RemoteApp() {
             <h1 className="min-w-0 grow truncate font-medium">{current?.title ?? ""}</h1>
             {current && <Status session={current} waiting={waiting} />}
           </header>
-          {sessions && !current ? (
-            <Empty text={t("remote.gone")} />
+          {!current ? (
+            <Empty text={t(sessions ? "remote.gone" : "remote.connecting")} />
           ) : (
-            <Conversation key={open} log={log} waiting={waiting.filter((w) => w.session_id === open)} />
+            <Conversation key={open} session={current} log={log} waiting={waiting.filter((w) => w.session_id === open)} operate={access === "operate"} />
           )}
         </>
       ) : (
@@ -102,6 +103,18 @@ export function RemoteApp() {
           </nav>
         </>
       )}
+    </div>
+  );
+}
+
+function Unapproved() {
+  const t = useT();
+  return (
+    <div className="remote-screen flex flex-col gap-4 bg-background px-6 text-sm text-foreground">
+      <h1 className="pt-8 text-base font-medium">{t("remote.unapproved")}</h1>
+      <p role="status" className="leading-relaxed text-muted-foreground">
+        {t("remote.unapprovedHint")}
+      </p>
     </div>
   );
 }

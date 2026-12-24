@@ -32,6 +32,20 @@ impl Engine {
         self.start_checked_turn(id, text, attachments, Vec::new(), starting, false).await
     }
 
+    /// Send a prompt typed somewhere other than the window (a paired phone). It joins the turn that is running when the
+    /// agent can take it there, a stopped session is opened again first, and the window shows it as it is sent
+    pub async fn prompt_from_outside(&self, id: &str, text: &str) -> Result<(), CoreError> {
+        if self.steer(id, text, &[]).await? {
+            return Ok(());
+        }
+        let starting = self.reserve_turn_start(id)?;
+        self.drop_resume(id);
+        if !self.is_running(id) {
+            self.reopen_session(id).await?;
+        }
+        self.start_checked_turn(id, text, &[], Vec::new(), starting, true).await
+    }
+
     /// Add to the current turn, leaving the prompt with the caller if the agent could not take it.
     pub async fn steer(&self, id: &str, text: &str, attachments: &[Attachment]) -> Result<bool, CoreError> {
         let Ok(live) = self.inner.live(id) else { return Ok(false) };

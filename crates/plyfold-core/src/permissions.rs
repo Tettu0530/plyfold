@@ -21,6 +21,12 @@ pub struct Waiting {
     /// "permission" or "question"
     pub kind: &'static str,
     pub title: String,
+    /// The tool call a permission is for, as the agent sent it
+    pub tool_call: Option<Value>,
+    /// The answers a permission can be given
+    pub options: Vec<PermissionChoice>,
+    /// The fields of a question
+    pub schema: Option<Value>,
 }
 
 impl Engine {
@@ -30,10 +36,26 @@ impl Engine {
         let mut out = Vec::new();
         for (session, live) in running {
             for (id, p) in live.permissions.lock().unwrap().iter() {
-                out.push(Waiting { session_id: session.clone(), id: id.clone(), kind: "permission", title: p.title.clone() });
+                out.push(Waiting {
+                    session_id: session.clone(),
+                    id: id.clone(),
+                    kind: "permission",
+                    title: p.title.clone(),
+                    tool_call: Some(p.tool_call.clone()),
+                    options: p.options.clone(),
+                    schema: None,
+                });
             }
             for (id, form) in live.forms.lock().unwrap().iter() {
-                out.push(Waiting { session_id: session.clone(), id: id.clone(), kind: "question", title: form.message.clone() });
+                out.push(Waiting {
+                    session_id: session.clone(),
+                    id: id.clone(),
+                    kind: "question",
+                    title: form.message.clone(),
+                    tool_call: None,
+                    options: Vec::new(),
+                    schema: Some(form.schema.clone()),
+                });
             }
         }
         out.sort_by(|a, b| (&a.session_id, &a.id).cmp(&(&b.session_id, &b.id)));
@@ -147,6 +169,9 @@ pub(crate) struct Pending {
     pub(crate) kind: Option<String>,
     /// What the agent wants to do, as shown to the person
     pub(crate) title: String,
+    /// The tool call and the answers offered, for a screen that opens after the request came
+    pub(crate) tool_call: Value,
+    pub(crate) options: Vec<PermissionChoice>,
 }
 
 /// Take the waiting permission requests that match out of the session, to be answered
@@ -648,11 +673,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
                     "(Беззапятнанный)"
                 )
             });
-            live.permissions
-                .lock()
-                .unwrap()
-                .insert(pid.clone(), Pending { request_id, subagent_id: subagent_id.clone(), allow, auto_allow_once, kind, title: title.clone() });
-            let options = v["options"]
+            let options: Vec<PermissionChoice> = v["options"]
                 .as_array()
                 .map(|a| {
                     a.iter()
@@ -664,6 +685,19 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
                         .collect()
                 })
                 .unwrap_or_default();
+            live.permissions.lock().unwrap().insert(
+                pid.clone(),
+                Pending {
+                    request_id,
+                    subagent_id: subagent_id.clone(),
+                    allow,
+                    auto_allow_once,
+                    kind,
+                    title: title.clone(),
+                    tool_call: v["toolCall"].clone(),
+                    options: options.clone(),
+                },
+            );
             Ok(EngineEvent::PermissionRequested {
                 session_id: id.to_string(),
                 permission_id: pid,

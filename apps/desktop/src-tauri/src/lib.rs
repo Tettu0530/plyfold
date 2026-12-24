@@ -214,6 +214,7 @@ pub fn run() {
             remote::remote_status,
             remote::remote_pair,
             remote::remote_unpair,
+            remote::remote_set_access,
             quit::quit_now,
             commands::sessions::notify,
             commands::sessions::set_attention_badge,

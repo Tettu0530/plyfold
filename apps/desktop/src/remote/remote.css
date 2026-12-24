@@ -6,8 +6,13 @@ html * {
   touch-action: manipulation;
 }
 
+/* --home: the strip of the home indicator. main.tsx sets both while the keyboard is up */
+:root {
+  --home: env(safe-area-inset-bottom);
+}
+
 .remote-screen {
-  height: 100dvh;
+  height: var(--screen, 100dvh);
   padding-top: env(safe-area-inset-top);
 }
 
@@ -16,13 +21,30 @@ html * {
 @media (display-mode: standalone) {
   html,
   body,
-  #root,
-  .remote-screen {
+  #root {
     height: 100vh;
+  }
+
+  .remote-screen {
+    height: var(--screen, 100vh);
   }
 
   /* iOS blurs the edge of the page next to the status bar, a little way down. Start the title below that */
   .remote-screen {
     padding-top: calc(env(safe-area-inset-top) + 1rem);
   }
+}
+
+/* iOS zooms into a field with smaller text when it is tapped */
+.remote-screen :is(input, select, textarea) {
+  font-size: 16px;
+}
+
+/* The question form is the desktop's: give it room for a finger */
+.remote-asks form :is(button, input, select) {
+  min-height: 2.75rem;
+}
+
+.remote-asks form button {
+  align-items: center;
 }

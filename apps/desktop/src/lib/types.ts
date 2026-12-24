@@ -1196,6 +1196,9 @@ export interface CombineOutcome {
 }
 
 /** Settings → Remote */
+/** What a paired device may do */
+export type RemoteAccess = "view" | "operate";
+
 export interface RemoteStatus {
   listening: boolean;
   error: string | null;
@@ -1206,5 +1209,5 @@ export interface RemoteStatus {
   address: string | null;
   /** The address as a QR code (SVG) */
   qr: string | null;
-  devices: { id: string; name: string; created_at: number; last_seen: number }[];
+  devices: { id: string; name: string; created_at: number; last_seen: number; approved: boolean; access: RemoteAccess }[];
 }

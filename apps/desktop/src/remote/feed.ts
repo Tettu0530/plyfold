@@ -2,7 +2,7 @@
 // Coming back (the phone was locked, the network changed), it asks for what follows the last event it has
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { EventRecord, SessionStatus } from "@/lib/types";
+import type { AgentForm, EventRecord, SessionStatus } from "@/lib/types";
 
 export interface RemoteSession {
   id: string;
@@ -21,7 +21,18 @@ export interface Waiting {
   id: string;
   kind: "permission" | "question";
   title: string;
+  /** The whole command that would run */
+  command: string | null;
+  /** For anything but a command: everything the agent said it would do */
+  detail: string | null;
+  /** Too long to show whole, so it can only be refused here */
+  cut: boolean;
+  answers: { id: string; name: string; kind: string }[];
+  schema: AgentForm["schema"] | null;
 }
+
+/** What this phone may do */
+export type Access = "view" | "operate";
 
 export interface Log {
   events: EventRecord[];
@@ -45,7 +56,8 @@ export function mergeLog(log: Log | undefined, message: LogMessage): Log {
   return { ...log, events: [...log.events, ...message.events.filter((e) => e.id > log.upto)], upto: message.upto };
 }
 
-export type Phase = "connecting" | "unpaired" | "live" | "offline";
+/** unapproved: paired, but nobody has let it in on the computer yet */
+export type Phase = "connecting" | "unpaired" | "unapproved" | "live" | "offline";
 
 const RETRY_MS = 3000;
 
@@ -53,6 +65,7 @@ export function useFeed(session: string | null) {
   const [phase, setPhase] = useState<Phase>("connecting");
   const [sessions, setSessions] = useState<RemoteSession[] | null>(null);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
+  const [access, setAccess] = useState<Access>("view");
   const [logs, setLogs] = useState<Record<string, Log>>({});
   const upto = useRef(new Map<string, number>());
   const [attempt, setAttempt] = useState(0);
@@ -64,7 +77,8 @@ export function useFeed(session: string | null) {
     let retry: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
     source.addEventListener("state", (e: MessageEvent<string>) => {
-      const state = JSON.parse(e.data) as { sessions: RemoteSession[]; waiting: Waiting[] };
+      const state = JSON.parse(e.data) as { access: Access; sessions: RemoteSession[]; waiting: Waiting[] };
+      setAccess(state.access);
       setSessions(state.sessions);
       setWaiting(state.waiting);
       setPhase("live");
@@ -78,12 +92,15 @@ export function useFeed(session: string | null) {
     source.onerror = () => {
       source.close();
       void fetch("/api/me", { cache: "no-store" })
-        .then((r) => r.status === 401)
-        .catch(() => false)
-        .then((unpaired) => {
+        .then(async (r): Promise<Phase> => {
+          if (r.status === 401) return "unpaired";
+          return r.ok && !((await r.json()) as { approved: boolean }).approved ? "unapproved" : "offline";
+        })
+        .catch((): Phase => "offline")
+        .then((next) => {
           if (ended) return;
-          setPhase(unpaired ? "unpaired" : "offline");
-          if (!unpaired) retry = setTimeout(reconnect, RETRY_MS);
+          setPhase(next);
+          if (next !== "unpaired") retry = setTimeout(reconnect, RETRY_MS);
         });
     };
     return () => {
@@ -106,5 +123,5 @@ export function useFeed(session: string | null) {
     };
   }, [reconnect]);
 
-  return { phase, sessions, waiting, log: session ? logs[session] : undefined, reconnect };
+  return { phase, access, sessions, waiting, log: session ? logs[session] : undefined, reconnect };
 }

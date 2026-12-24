@@ -891,6 +891,31 @@ async fn switching_to_a_mode_that_does_not_ask_allows_what_is_waiting() {
 }
 
 #[tokio::test]
+async fn a_prompt_from_outside_is_shown_and_what_waits_can_be_answered_once() {
+    let base = tmp("outside");
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    // A stopped session is opened again
+    eng.close_session(&s.id).await.unwrap();
+    eng.prompt_from_outside(&s.id, "permission fetch").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["text"] == "permission fetch")).await;
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await;
+
+    let waiting = eng.waiting();
+    let [asked] = waiting.as_slice() else { panic!("{waiting:?}") };
+    assert!(asked.tool_call.as_ref().is_some_and(|t| t["toolCallId"].is_string()));
+    let once = asked.options.iter().find(|o| o.kind == "allow_once").unwrap();
+    eng.respond_permission(&s.id, &asked.id, Some(&once.option_id)).await.unwrap();
+    let late = eng.respond_permission(&s.id, &asked.id, None).await;
+    assert!(matches!(late, Err(plyfold_core::CoreError::UnknownPermission(_))), "{late:?}");
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+    assert!(eng.waiting().is_empty());
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_new_worktree_is_prepared_and_the_repository_rules_answer_for_it() {
     use plyfold_core::repos::RepoSettings;
     let base = tmp("prepare");

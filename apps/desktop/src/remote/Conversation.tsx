@@ -1,13 +1,15 @@
-import { ArrowDown, Brain, ChevronRight, CircleQuestionMark, CircleX, Info, ListChecks, Paperclip, Shield, Users, Wrench } from "lucide-react";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Brain, ChevronRight, CircleQuestionMark, CircleX, Info, ListChecks, Paperclip, Users, Wrench } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { useT } from "@/i18n";
-import { cn } from "@/lib/utils";
 import { fromHistory, type ToolCall, type TranscriptItem } from "@/state/transcript";
+import { Asks } from "./Asks";
+import { Composer } from "./Composer";
 import { Empty } from "./RemoteApp";
-import type { Log, Waiting } from "./feed";
+import type { Log, RemoteSession, Waiting } from "./feed";
+import type { Failure } from "./send";
 
 type Block = { kind: "tools"; tools: ToolCall[] } | { kind: "item"; item: TranscriptItem };
 
@@ -26,7 +28,9 @@ function toBlocks(items: TranscriptItem[]): Block[] {
 
 const PAGE = 60;
 
-export function Conversation({ log, waiting }: { log: Log | undefined; waiting: Waiting[] }) {
+const NOTE_MS = 8000;
+
+export function Conversation({ session, log, waiting, operate }: { session: RemoteSession; log: Log | undefined; waiting: Waiting[]; operate: boolean }) {
   const t = useT();
   const events = log?.events;
   const blocks = useMemo(() => (events ? toBlocks(fromHistory(events).items) : null), [events]);
@@ -36,23 +40,34 @@ export function Conversation({ log, waiting }: { log: Log | undefined; waiting: 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && following) el.scrollTop = el.scrollHeight;
-  }, [blocks, following, waiting.length]);
+  }, [blocks, following]);
+  // The keyboard, a question or a longer draft takes room from the conversation: its end stays in view
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !following) return;
+    const watch = new ResizeObserver(() => (el.scrollTop = el.scrollHeight));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [following, blocks === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Kept here, not in the card it is about: a card already answered elsewhere is gone by the time this is read
+  const [failure, setFailure] = useState<Failure | null>(null);
+  useEffect(() => {
+    if (!failure) return;
+    const timer = setTimeout(() => setFailure(null), NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [failure]);
 
   if (!blocks) return <Empty text={t("remote.connecting")} />;
   const start = Math.max(0, blocks.length - shown);
   return (
-    <div className="relative flex min-h-0 grow flex-col">
+    <div className="flex min-h-0 grow flex-col">
       <div
         ref={scroller}
         onScroll={(e) => {
           const el = e.currentTarget;
           setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
         }}
-        // The text runs on behind the home indicator; only its end stays clear of it
-        className={cn(
-          "flex min-h-0 grow flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 select-text",
-          waiting.length > 0 ? "pb-4" : "pb-[calc(env(safe-area-inset-bottom)+1rem)]",
-        )}
+        className="flex min-h-0 grow flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 select-text"
       >
         {start > 0 ? (
           <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-11 shrink-0 text-muted-foreground">
@@ -64,30 +79,28 @@ export function Conversation({ log, waiting }: { log: Log | undefined; waiting: 
         {blocks.length === 0 && <p className="text-muted-foreground">{t("remote.noMessages")}</p>}
         {blocks.slice(start).map((b, i) => (b.kind === "tools" ? <Tools key={start + i} tools={b.tools} /> : <Item key={start + i} item={b.item} />))}
       </div>
-      {!following && (
-        <button
-          type="button"
-          aria-label={t("remote.toLatest")}
-          onClick={() => setFollowing(true)}
-          className="absolute right-4 bottom-[calc(env(safe-area-inset-bottom)+1rem)] grid size-11 place-items-center rounded-lg border bg-popover shadow-lg"
-        >
-          <ArrowDown className="size-5" aria-hidden />
-        </button>
+      <div className="relative">
+        {!following && (
+          <button
+            type="button"
+            aria-label={t("remote.toLatest")}
+            onClick={() => setFollowing(true)}
+            className="absolute right-4 bottom-4 grid size-11 place-items-center rounded-lg border bg-popover shadow-lg"
+          >
+            <ArrowDown className="size-5" aria-hidden />
+          </button>
+        )}
+      </div>
+      <Asks session={session} waiting={waiting} operate={operate} onFailure={setFailure} />
+      {failure && (
+        <p role="alert" className="shrink-0 border-t px-4 py-2 text-xs break-words">
+          {t(`remote.${failure.reason}`, { error: failure.message })}
+        </p>
       )}
-      {waiting.length > 0 && (
-        <div className="flex max-h-48 shrink-0 flex-col gap-3 overflow-y-auto border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-          {waiting.map((w) => (
-            <p key={w.id} className="flex gap-2">
-              {w.kind === "permission" ? (
-                <Shield className="mt-0.5 size-4 shrink-0 text-permission" aria-hidden />
-              ) : (
-                <CircleQuestionMark className="mt-0.5 size-4 shrink-0 text-permission" aria-hidden />
-              )}
-              <span className="min-w-0 break-words">{w.title}</span>
-            </p>
-          ))}
-          <p className="text-xs text-muted-foreground">{t("remote.answerOnComputer")}</p>
-        </div>
+      {operate ? (
+        <Composer session={session} onFailure={setFailure} onSent={() => setFollowing(true)} />
+      ) : (
+        <p className="shrink-0 border-t px-4 pt-3 pb-[calc(var(--home)+0.75rem)] text-xs leading-relaxed text-muted-foreground">{t("remote.viewing")}</p>
       )}
     </div>
   );

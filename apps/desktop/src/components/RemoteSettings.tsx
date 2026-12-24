@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { age } from "@/lib/format";
-import type { RemoteStatus } from "@/lib/types";
+import type { RemoteAccess, RemoteStatus } from "@/lib/types";
 import { CopyButton } from "./pane/MessageActions";
 
 const REFRESH_MS = 3000;
@@ -47,6 +47,7 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
   const devices = status?.devices ?? [];
   const showCode = code && devices.length <= code.devices && code.expires_at > Date.now();
   const fail = (e: unknown) => setError(String(e));
+  const set = (id: string, access: RemoteAccess) => void api.remoteSetAccess(id, access).then(load).catch(fail);
 
   return (
     <>
@@ -118,12 +119,28 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
             {devices.map((d) => (
               <div key={d.id} className="flex items-center gap-4">
                 <span className="grow">{d.name}</span>
-                <span className="text-xs text-muted-foreground tabular-nums">{t("remote.lastSeen", { time: age(d.last_seen) })}</span>
+                {d.approved ? (
+                  <>
+                    <span className="text-xs text-muted-foreground tabular-nums">{t("remote.lastSeen", { time: age(d.last_seen) })}</span>
+                    <label className="flex items-center gap-2 text-xs">
+                      {t("remote.operate")}
+                      <Switch checked={d.access === "operate"} onCheckedChange={(on) => set(d.id, on ? "operate" : "view")} />
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-xs text-permission">{t("remote.awaitingApproval")}</span>
+                    <Button variant="outline" size="sm" onClick={() => set(d.id, "view")}>
+                      {t("remote.approve")}
+                    </Button>
+                  </>
+                )}
                 <Button variant="outline" size="sm" onClick={() => void api.remoteUnpair(d.id).then(load).catch(fail)}>
-                  {t("remote.remove")}
+                  {t(d.approved ? "remote.remove" : "remote.refuse")}
                 </Button>
               </div>
             ))}
+            {devices.length > 0 && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.operateHint")}</p>}
           </div>
         </>
       )}
