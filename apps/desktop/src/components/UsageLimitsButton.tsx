@@ -65,7 +65,7 @@ function useQuotas(names: string[]) {
 }
 
 /** Open panes' 5-hour balances in ascending agent-name order, with full limit reports in the popover. */
-export function UsageLimitsButton() {
+export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
   const t = useT();
   const profiles = useShownProfiles();
   const count = useStore((s) => s.settings.quota_summary_count ?? DEFAULT_QUOTA_SUMMARY_COUNT);
@@ -94,15 +94,18 @@ export function UsageLimitsButton() {
           type="button"
           aria-label={summaryLabel}
           title={summaryLabel}
-          className="flex h-7 shrink-0 items-center gap-2 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
+          className={cn(
+            "flex shrink-0 items-center gap-2 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            bar ? "h-5" : "h-7",
+          )}
         >
-          {balances.length === 0 && <Gauge className="size-4" aria-hidden />}
+          {balances.length === 0 && <Gauge className={bar ? "size-3.5" : "size-4"} aria-hidden />}
           {balances.map(({ profile, windows }) => (
             <span key={profile.name} aria-hidden className="flex items-center gap-1">
               <ProviderLogo agent={profile.agent} className="size-3" />
               {windows.map(({ kind, remaining, label }) => (
                 <span key={kind} title={label} className="flex items-baseline gap-0.5">
-                  {/* Which window it is matters once the header can show either */}
+                  {/* Which window it is matters once either can be shown */}
                   {mode !== "five_hour" && <span className="text-[10px]">{kind === "week" ? t("quota.weekShort") : "5h"}</span>}
                   <span className={cn("font-mono tabular", remaining <= 0 ? "text-error" : remaining <= 20 && "text-permission")}>{remaining}%</span>
                 </span>
@@ -112,7 +115,7 @@ export function UsageLimitsButton() {
         </button>
       </PopoverTrigger>
       <PopoverContent
-        align="end"
+        align={bar ? "start" : "end"}
         sideOffset={6}
         className="z-[58] flex max-h-[min(28rem,var(--radix-popover-content-available-height))] w-[min(24rem,var(--radix-popover-content-available-width))] flex-col gap-3"
       >

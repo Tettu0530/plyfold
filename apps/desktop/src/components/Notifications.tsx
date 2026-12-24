@@ -33,7 +33,7 @@ const URGENT: Partial<Record<SessionStatus, { reasonKey: MessageKey; color: stri
 };
 
 /** Header bell: sessions that need attention and turns that finished while you weren't looking */
-export function Notifications() {
+export function Notifications({ bar = false }: { bar?: boolean }) {
   const t = useT();
   const records = useStore((s) => s.records);
   // Primitive key so Notifications only re-renders when the set of question-waiting sessions changes, not on streaming updates
@@ -138,14 +138,19 @@ export function Notifications() {
           type="button"
           aria-label={label}
           className={cn(
-            "relative flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            "relative flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            bar ? "h-5 w-6" : "size-7",
           )}
         >
-          <Bell className="size-4" aria-hidden />
+          <Bell className={bar ? "size-3.5" : "size-4"} aria-hidden />
           {unreadItems.length > 0 && (
             <span
               aria-hidden
-              className={cn("absolute top-1 right-1 size-[7px] rounded-full border-2 border-background", urgent ? "bg-permission" : "bg-foreground")}
+              className={cn(
+                "absolute size-[7px] rounded-full border-2",
+                bar ? "top-0.5 right-0.5 border-sidebar" : "top-1 right-1 border-background",
+                urgent ? "bg-permission" : "bg-foreground",
+              )}
             />
           )}
         </button>

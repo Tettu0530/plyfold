@@ -556,7 +556,9 @@ export interface AppSettings {
   sidebar_hide_suspended?: boolean;
   /** Sidebar groups in the order the user placed them (repository paths) */
   sidebar_group_order?: string[];
-  /** Maximum number of 5-hour balances in the header */
+  /** The bar along the bottom of the window; off puts what it holds in the title bar */
+  status_bar?: boolean;
+  /** Maximum number of balances in the status bar */
   quota_summary_count?: number;
   quota_summary_window?: "five_hour" | "week" | "lower" | "both";
   /** Add messages to a running turn when the agent supports it */

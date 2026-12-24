@@ -61,9 +61,11 @@ pub(crate) struct AppSettings {
     pub(crate) sidebar_hide_suspended: bool,
     /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
     pub(crate) sidebar_group_order: Vec<String>,
-    /// Maximum number of profiles whose 5-hour balance appears in the header
+    /// Show the bar along the bottom of the window (usage limits, inbox, notifications); off puts them in the title bar
+    pub(crate) status_bar: bool,
+    /// Maximum number of profiles whose balance appears in the status bar (or the title bar)
     pub(crate) quota_summary_count: u32,
-    /// Which limit window the header shows: "five_hour" / "week" / "lower" (whichever has less left) / "both"
+    /// Which limit window that balance shows: "five_hour" / "week" / "lower" (whichever has less left) / "both"
     pub(crate) quota_summary_window: String,
     /// How many queued tasks may run at once
     pub(crate) max_parallel: u32,
@@ -108,6 +110,7 @@ impl Default for AppSettings {
             sidebar_sort: "recent".into(),
             sidebar_hide_suspended: false,
             sidebar_group_order: Vec::new(),
+            status_bar: true,
             quota_summary_count: 2,
             quota_summary_window: "lower".into(),
             max_parallel: 2,

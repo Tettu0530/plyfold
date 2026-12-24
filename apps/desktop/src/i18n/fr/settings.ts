@@ -129,11 +129,13 @@ export const settings: Record<keyof typeof source, string> = {
     "Regroupe les sous-agents, fichiers, discussion annexe et revue dans le sous-panneau droit, avec détachement dans des volets séparés au besoin.",
   panelModeLegacyDetail:
     "Ouvre les sous-agents et les fichiers dans des volets séparés, et affiche la discussion annexe et la revue comme colonnes indépendantes à droite.",
-  quotaSummaryCount: "Soldes dans l'en-tête",
+  statusBar: "Barre d'état",
+  statusBarDetail:
+    "Affiche les limites d'utilisation, la boîte de réception et les notifications en bas de la fenêtre. Désactivée, ils passent dans la barre de titre",
+  quotaSummaryCount: "Soldes affichés",
   quotaSummaryCountDetail: "Nombre de profils des volets ouverts à afficher",
-  quotaSummaryWindow: "Période dans l'en-tête",
-  quotaSummaryWindowDetail:
-    "Quelle période de limite le solde de l'en-tête affiche. « Plus bas » affiche celle qui a le moins de marge entre 5 heures et hebdomadaire",
+  quotaSummaryWindow: "Période du solde",
+  quotaSummaryWindowDetail: "Quelle période de limite le solde affiche. « Plus bas » affiche celle qui a le moins de marge entre 5 heures et hebdomadaire",
   quotaWindow_five_hour: "5 heures",
   quotaWindow_week: "Hebdo",
   quotaWindow_lower: "Plus bas",

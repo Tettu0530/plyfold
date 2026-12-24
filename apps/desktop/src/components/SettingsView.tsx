@@ -241,6 +241,9 @@ export function SettingsView() {
                     ]}
                   />
                 </Row>
+                <Row label={t("settings.statusBar")} htmlFor="st-status-bar" detail={t("settings.statusBarDetail")}>
+                  <Switch id="st-status-bar" checked={settings.status_bar ?? true} onCheckedChange={(v) => change({ status_bar: v })} />
+                </Row>
                 <Row label={t("settings.quotaSummaryCount")} detail={t("settings.quotaSummaryCountDetail")}>
                   <Segmented<number>
                     label={t("settings.quotaSummaryCount")}
