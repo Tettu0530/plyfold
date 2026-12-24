@@ -73,6 +73,13 @@ See [docs/agents.md](docs/agents.md) for the details.
 
 ![A slide deck artifact open in the Artifacts pane next to the session that made it](docs/assets/open-artifact.png)
 
+### On your phone
+
+- Follow sessions, answer permissions and questions, and send messages from your phone, with notifications when a session needs you
+- It runs over your own Tailscale network. No account, and no server run by Plyfold's makers. Off until you turn it on
+
+See [docs/remote.md](docs/remote.md) for the setup and what a phone may do.
+
 The app also has ⌘K search, notifications for finished turns and permission requests, changeable keyboard shortcuts, in-app updates, and an event log of every ACP message with secrets redacted.
 
 ## Supported agents
@@ -121,6 +128,7 @@ You also need the agent CLIs you want to use, with their logins or API keys. `np
 | `config.toml` | Profiles, agent overrides and MCP servers |
 | `settings.json` | App settings |
 | `plyfold.db` | Sessions, comparisons and the ACP event log (SQLite) |
+| `remote.json` | Phones paired with Plyfold Remote, with hashes of their tokens |
 | `worktrees/` | One git worktree per session |
 | `profiles/<name>/` | Separate config directories for profiles that use one |
 

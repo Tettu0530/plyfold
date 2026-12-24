@@ -50,7 +50,7 @@ export const remote = {
   failed: "Échec : {error}",
   operate: "Autoriser à agir",
   operateHint:
-    "Un appareil autorisé à agir peut envoyer des messages, arrêter l'agent et répondre aux autorisations et aux questions. Par l'intermédiaire de l'agent, il peut de fait exécuter des commandes sur cet ordinateur. N'autorisez que vos propres appareils.",
+    "Un appareil autorisé à agir peut démarrer des sessions, envoyer des messages, arrêter l'agent, répondre aux autorisations et aux questions, et autoriser des workflows. Par l'intermédiaire de l'agent, il peut de fait exécuter des commandes sur cet ordinateur. N'autorisez que vos propres appareils.",
   awaitingApproval: "En attente d'approbation",
   approve: "Approuver",
   refuse: "Refuser",

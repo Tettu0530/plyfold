@@ -50,7 +50,7 @@ export const remote = {
   failed: "That did not work: {error}",
   operate: "Allow operating",
   operateHint:
-    "A device allowed to operate can send messages, stop the agent, and answer permissions and questions. Through the agent, it can in effect run commands on this computer. Allow only your own devices.",
+    "A device allowed to operate can start sessions, send messages, stop the agent, answer permissions and questions, and allow workflows. Through the agent, it can in effect run commands on this computer. Allow only your own devices.",
   awaitingApproval: "Waiting for approval",
   approve: "Approve",
   refuse: "Refuse",

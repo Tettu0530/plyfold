@@ -50,7 +50,7 @@ export const remote = {
   failed: "No se pudo hacer: {error}",
   operate: "Permitir operar",
   operateHint:
-    "Un dispositivo con permiso para operar puede enviar mensajes, detener el agente y responder a permisos y preguntas. A través del agente, en la práctica puede ejecutar comandos en este ordenador. Permítelo solo en tus propios dispositivos.",
+    "Un dispositivo con permiso para operar puede iniciar sesiones, enviar mensajes, detener el agente, responder a permisos y preguntas y autorizar flujos de trabajo. A través del agente, en la práctica puede ejecutar comandos en este ordenador. Permítelo solo en tus propios dispositivos.",
   awaitingApproval: "Pendiente de aprobación",
   approve: "Aprobar",
   refuse: "Rechazar",

@@ -29,7 +29,7 @@ Reopening a comparison restores its evidence, and editing a candidate marks outd
 - Limit concurrent verification and add serial runs for timing comparisons. [#115](https://github.com/Tettu0530/plyfold/issues/115)
 - Stabilize data formats and migrations. Verify accessibility, updates and recovery on real macOS, Windows, and Linux systems. Review credential handling and track distribution signing separately from updater signatures. [#116](https://github.com/Tettu0530/plyfold/issues/116)
 
-Remote execution, a web client, mobile apps, and a general automation dashboard are outside the 1.0 scope.
+Plyfold Remote opens your sessions from a phone, over your own network ([docs/remote.md](docs/remote.md)). Operating one computer's Plyfold from another is next. A hosted service, accounts, native mobile apps, and a general automation dashboard are outside the 1.0 scope.
 
 ## Future exploration
 

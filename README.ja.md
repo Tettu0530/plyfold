@@ -75,6 +75,13 @@ Plyfold は独自のエージェントのループを持ちません。モデル
 
 ![セッションの横の Artifacts のペインでスライドのアーティファクトを開いている画面](docs/assets/open-artifact.png)
 
+### スマホから使う
+
+- スマホからセッションを見て、許可や質問に答え、メッセージを送れます。対応が必要になると通知が届きます
+- 自分の Tailscale のネットワークを通ります。アカウントは不要で、開発元のサーバーもありません。既定ではオフです
+
+設定の手順とスマホでできることは [docs/remote.md](docs/remote.md)（英語）を見てください。
+
 このほか、⌘K の検索、ターンの終了や許可の確認の通知、キーボードショートカットの変更、アプリ内の自動更新があります。ACP のメッセージはすべてイベントログに記録し、秘密の値は伏せます。
 
 ## 対応しているエージェント
@@ -123,6 +130,7 @@ irm https://raw.githubusercontent.com/Tettu0530/plyfold/main/install.ps1 | iex
 | `config.toml` | プロファイル、エージェントの設定の上書き、MCP サーバー |
 | `settings.json` | アプリの設定 |
 | `plyfold.db` | セッション、比較、ACP のイベントログ（SQLite） |
+| `remote.json` | Plyfold Remote に登録したスマホ（トークンはハッシュだけ） |
 | `worktrees/` | セッションごとの git worktree |
 | `profiles/<name>/` | 専用の設定ディレクトリを使うプロファイルのフォルダ |
 

@@ -1,10 +1,11 @@
 //! Plyfold Remote: a small web server on this computer that lets paired phones follow and steer the sessions.
 //!
 //! It is off until turned on in Settings, listens on 127.0.0.1 only (Tailscale Serve, or another proxy the person sets
-//! up, brings it to their own devices), and is a list of what may be done: reading sessions, and for a device allowed to
-//! operate, sending a prompt, stopping a turn, and answering a permission or a question. Files, settings, keys, plugins,
-//! terminals and merging have no route here. A phone pairs with a code shown on this computer, is let in by someone at
-//! it, and keeps a token in a cookie; only its hash is stored.
+//! up, brings it to their own devices), and is a list of what may be done: reading sessions and their changes, and for a
+//! device allowed to operate, starting a session, sending a prompt, switching the mode or model, stopping a turn,
+//! answering a permission or a question, and starting, answering or stopping a workflow. Writing files, settings, keys,
+//! plugins, terminals and merging have no route here. A phone pairs with a code shown on this computer, is let in by
+//! someone at it, and keeps a token in a cookie; only its hash is stored.
 //!
 //! The conversation is sent as the session's log, by event id: a phone that comes back asks for what follows the last
 //! id it has, so nothing is lost or shown twice.
@@ -125,9 +126,9 @@ pub(crate) struct Remote {
     push_key: Mutex<Option<Arc<Sender>>>,
 }
 
-/// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once
-#[derive(Default)]
+/// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once.
 /// Each keeps what was answered: nothing for a message, the session for a new one
+#[derive(Default)]
 struct Sent(VecDeque<(String, Arc<OnceCell<String>>)>);
 
 impl Sent {
