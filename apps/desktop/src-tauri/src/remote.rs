@@ -625,7 +625,7 @@ async fn files(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(qu
     }
     let engine = remote.engine.clone();
     let found = tauri::async_runtime::spawn_blocking(move || match root_of(&engine, &query.session) {
-        Some(root) if root.is_dir() => crate::files::INDEX.search(&root, &query.q, 30).into_iter().map(|h| h.path).collect(),
+        Some(root) if root.is_dir() => crate::files::INDEX.search(&root, &query.q, 30).into_iter().filter(|h| !h.directory).map(|h| h.path).collect(),
         _ => Vec::new(),
     });
     Json(found.await.unwrap_or_default()).into_response()
@@ -1839,6 +1839,34 @@ mod tests {
         assert!(message("", "hello", &[]).is_none());
         assert!(message("1", "hello", &["aGVsbG8=".into()]).is_none(), "not an image");
         assert!(message("1", "hello", &vec![png; MAX_IMAGES + 1]).is_none());
+    }
+
+    #[test]
+    fn a_named_file_must_be_in_the_folder() {
+        let dir = std::env::temp_dir().join(format!("plyfold-inside-{}", std::process::id()));
+        let root = dir.join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "").unwrap();
+        std::fs::write(dir.join("secret"), "").unwrap();
+        assert_eq!(inside(&root, "src/a.rs"), Some(root.join("src/a.rs").to_string_lossy().into_owned()));
+        let absolute = dir.join("secret").to_string_lossy().into_owned();
+        for other in ["../secret", "src", "missing", absolute.as_str()] {
+            assert_eq!(inside(&root, other), None, "{other}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_a_phone_sends_is_understood() {
+        let act = |v: Value| serde_json::from_value::<WorkflowBody>(v).map(|b| b.act);
+        assert!(matches!(act(json!({"id": "w", "act": "allow", "access": "read_only"})), Ok(WorkflowAct::Allow { access: Some(_) })));
+        assert!(matches!(act(json!({"id": "w", "act": "answer", "answer": ["a"]})), Ok(WorkflowAct::Answer { .. })));
+        assert!(act(json!({"id": "w", "act": "start"})).is_err());
+        let to = |v: Value| serde_json::from_value::<Recipients>(v);
+        assert!(matches!(to(json!({"kind": "session", "session": "s"})), Ok(Recipients::Session { .. })));
+        assert!(
+            matches!(to(json!({"kind": "profiles", "profiles": [{"name": "work", "address": "Codex"}]})), Ok(Recipients::Profiles { profiles }) if profiles.len() == 1)
+        );
     }
 
     #[test]

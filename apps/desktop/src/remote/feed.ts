@@ -2,19 +2,37 @@
 // Coming back (the phone was locked, the network changed), it asks for what follows the last event it has
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { AgentForm, ConfigOption, EventRecord, SessionStatus } from "@/lib/types";
+import type { AgentForm, ConfigOption, EventRecord, SessionStatus, WorkflowRecord } from "@/lib/types";
 
 export interface RemoteSession {
   id: string;
   title: string;
   agent: string;
   profile: string;
+  /** The name the person gave the profile */
+  label: string | null;
   status: SessionStatus;
   chat: boolean;
   branch: string | null;
   folder: string | null;
+  /** Stands for the folder, whose path stays on the computer. Named as in SessionRecord, for state/sidebarOrder.ts */
+  repo_path: string | null;
+  pinned_at: number | null;
+  sort_rank: number | null;
+  /** The session that started it */
+  delegate_of: string | null;
   updated_at: number;
 }
+
+/** How the window's sidebar is arranged */
+export interface Arrangement {
+  sort: "recent" | "manual";
+  chat_name: string;
+  order: string[];
+}
+
+/** `cut`: too long to show whole, so it can only be refused here */
+export type RemoteWorkflow = WorkflowRecord & { cut: boolean };
 
 export interface Waiting {
   session_id: string;
@@ -73,11 +91,15 @@ export function mergeLog(log: Log | undefined, message: LogMessage): Log {
 export type Phase = "connecting" | "unpaired" | "unapproved" | "live" | "offline";
 
 const RETRY_MS = 3000;
+const NO_WORKFLOWS: RemoteWorkflow[] = [];
 
 export function useFeed(session: string | null) {
   const [phase, setPhase] = useState<Phase>("connecting");
   const [sessions, setSessions] = useState<RemoteSession[] | null>(null);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
+  const [asking, setAsking] = useState<RemoteWorkflow[]>([]);
+  const [arrangement, setArrangement] = useState<Arrangement>({ sort: "recent", chat_name: "", order: [] });
+  const [flows, setFlows] = useState<{ session: string; workflows: RemoteWorkflow[] } | null>(null);
   const [access, setAccess] = useState<Access>("view");
   const [logs, setLogs] = useState<Record<string, Log>>({});
   const [info, setInfo] = useState<Info | null>(null);
@@ -91,13 +113,22 @@ export function useFeed(session: string | null) {
     let retry: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
     source.addEventListener("state", (e: MessageEvent<string>) => {
-      const state = JSON.parse(e.data) as { access: Access; sessions: RemoteSession[]; waiting: Waiting[] };
+      const state = JSON.parse(e.data) as {
+        access: Access;
+        sessions: RemoteSession[];
+        waiting: Waiting[];
+        workflows: RemoteWorkflow[];
+        list: Arrangement;
+      };
       setAccess(state.access);
       setSessions(state.sessions);
       setWaiting(state.waiting);
+      setAsking(state.workflows);
+      setArrangement(state.list);
       setPhase("live");
     });
     source.addEventListener("info", (e: MessageEvent<string>) => setInfo(JSON.parse(e.data) as Info));
+    source.addEventListener("workflows", (e: MessageEvent<string>) => setFlows(JSON.parse(e.data) as { session: string; workflows: RemoteWorkflow[] }));
     source.addEventListener("log", (e: MessageEvent<string>) => {
       const message = JSON.parse(e.data) as LogMessage;
       upto.current.set(message.session, message.upto);
@@ -138,5 +169,18 @@ export function useFeed(session: string | null) {
     };
   }, [reconnect]);
 
-  return { phase, access, sessions, waiting, log: session ? logs[session] : undefined, info: info && info.session === session ? info : null, reconnect };
+  return {
+    phase,
+    access,
+    sessions,
+    waiting,
+    /** Workflows that wait for the person, of every session */
+    asking,
+    arrangement,
+    log: session ? logs[session] : undefined,
+    info: info && info.session === session ? info : null,
+    /** Those of the open session, oldest first */
+    workflows: flows && flows.session === session ? flows.workflows : NO_WORKFLOWS,
+    reconnect,
+  };
 }

@@ -44,19 +44,14 @@ export function ChangesScreen({ session, sessionId }: { session: RemoteSession |
   const sum = (key: "added" | "removed") => files.reduce((n, f) => n + f[key], 0);
   return (
     <>
-      <TopBar
-        title={t("remote.changes")}
-        parent={{ page: "session", session: sessionId }}
-        below={
-          files.length > 0 && (
-            <>
-              <span className="tabular-nums">{t("remote.fileCount", { count: files.length })}</span>
-              <Plus added={sum("added")} removed={sum("removed")} />
-            </>
-          )
-        }
-      >
-        <IconButton Icon={RotateCw} label={t("remote.refresh")} onClick={refresh} className="text-muted-foreground" />
+      <TopBar title={t("remote.changes")} parent={{ page: "session", session: sessionId }}>
+        {files.length > 0 && (
+          <>
+            <span className="shrink-0 pr-1.5 text-xs text-muted-foreground tabular">{t("remote.fileCount", { count: files.length })}</span>
+            <Plus added={sum("added")} removed={sum("removed")} />
+          </>
+        )}
+        <IconButton Icon={RotateCw} label={t("remote.refresh")} onClick={refresh} iconClassName="size-3.5" />
       </TopBar>
       <Scroll>
         {error ? (
@@ -84,15 +79,15 @@ function File({ stat, patch }: { stat: FileStat; patch: FilePatch | undefined })
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left active:bg-accent"
+          className="flex min-h-11 w-full items-center gap-2 px-3 py-1.5 text-left text-xs active:bg-accent"
         >
-          <FileKindIcon path={stat.path} className="size-4" />
-          <span className="flex min-w-0 grow flex-col gap-0.5">
-            <span className={cn("truncate", patch?.status === "deleted" && "line-through")}>{stat.path.slice(at)}</span>
-            {at > 0 && <span className="truncate text-xs text-muted-foreground">{stat.path.slice(0, at - 1)}</span>}
+          <FileKindIcon path={stat.path} className="size-3.5 shrink-0" />
+          <span className="flex min-w-0 grow flex-col">
+            <span className={cn("truncate font-mono", patch?.status === "deleted" && "line-through")}>{stat.path.slice(at)}</span>
+            {at > 0 && <span className="truncate font-mono text-muted-foreground">{stat.path.slice(0, at - 1)}</span>}
           </span>
           {!stat.binary && <Plus added={stat.added} removed={stat.removed} />}
-          <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground", open && "rotate-90")} aria-hidden />
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-90")} aria-hidden />
         </button>
       </h2>
       {open &&

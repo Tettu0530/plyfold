@@ -28,7 +28,7 @@ import {
   type UltraField,
   type UltraForm,
 } from "./ultraForm";
-import { AccessPicker } from "./WorkflowGovernance";
+import { AccessPicker } from "./workflowParts";
 
 function FieldError({ field, errors }: { field: UltraField; errors: Partial<Record<UltraField, string>> | null }) {
   const message = errors?.[field];

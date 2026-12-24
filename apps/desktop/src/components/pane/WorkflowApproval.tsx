@@ -11,9 +11,10 @@ import { useStore } from "@/state/store";
 import { Keys } from "../Keys";
 import { ASK_FRAME } from "./askParts";
 import { newestPending, openWorkflowPanel } from "./WorkflowCard";
-import { AccessPicker, CommandList, GovernanceLimits } from "./WorkflowGovernance";
-import { OrchestratorProfile, UltraGoal } from "./WorkflowPlan";
+import { GovernanceLimits } from "./WorkflowGovernance";
+import { OrchestratorProfile } from "./WorkflowPlan";
 import type { WorkflowAccess } from "@/lib/types";
+import { AccessPicker, CommandList, UltraGoal } from "./workflowParts";
 
 export function WorkflowApproval({ sessionId }: { sessionId: string }) {
   const t = useT();

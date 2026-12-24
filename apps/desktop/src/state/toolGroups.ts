@@ -13,6 +13,19 @@ export function isWorkflowCall(tool: Named): boolean {
   return name === "run_workflow" || name === "run_ultra_workflow";
 }
 
+/** The session a delegate call started, from the tool's result ({"session": ...}); null until it has answered */
+export function delegatedSession(tool: ToolCall): string | null {
+  const text = tool.result.trim();
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  try {
+    const value = JSON.parse(text.slice(start)) as { session?: unknown };
+    return typeof value.session === "string" ? value.session : null;
+  } catch {
+    return null;
+  }
+}
+
 export type ToolGroup = {
   kind: "tools";
   itemIndex: number;

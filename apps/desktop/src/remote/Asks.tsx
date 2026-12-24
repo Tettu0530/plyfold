@@ -1,51 +1,45 @@
 import { CircleQuestionMark, Shield } from "lucide-react";
 import { useState } from "react";
 
+import { ASK_FRAME, AskText } from "@/components/pane/askParts";
 import { QuestionForm } from "@/components/pane/QuestionForm";
+import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
-import { cn } from "@/lib/utils";
-import type { RemoteSession, Waiting } from "./feed";
+import type { RemoteSession, RemoteWorkflow, Waiting } from "./feed";
 import { send, type Failure } from "./send";
+import { WorkflowAsk } from "./Workflows";
 
-/** What the session waits for. The buttons come after the whole command, so it is scrolled past before it is allowed */
-export function Asks({
-  session,
-  waiting,
-  operate,
-  onFailure,
-}: {
-  session: RemoteSession;
-  waiting: Waiting[];
+export interface AskProps {
   operate: boolean;
   onFailure: (failure: Failure | null) => void;
-}) {
-  if (waiting.length === 0) return null;
+}
+
+/** What the session waits for, above the message box. The buttons come after the whole command, so it is scrolled past
+ * before it is allowed */
+export function Asks({ session, waiting, asking, ...rest }: AskProps & { session: RemoteSession; waiting: Waiting[]; asking: RemoteWorkflow[] }) {
+  if (waiting.length === 0 && asking.length === 0) return null;
   return (
-    <div className="remote-asks flex max-h-[60%] shrink-0 flex-col gap-4 overflow-y-auto overscroll-contain border-t px-4 py-3">
+    <div className="remote-asks flex max-h-[60%] shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain px-3 pt-1 pb-2">
       {waiting.map((w) => (
-        <Ask key={w.id} session={session} asked={w} operate={operate} onFailure={onFailure} />
+        <Ask key={w.id} agent={session.agent} asked={w} {...rest} />
+      ))}
+      {asking.map((w) => (
+        <WorkflowAsk key={w.id} workflow={w} {...rest} />
       ))}
     </div>
   );
 }
 
-interface AskProps {
-  session: RemoteSession;
-  asked: Waiting;
-  operate: boolean;
-  onFailure: (failure: Failure | null) => void;
-}
-
-/** One thing to answer */
-export function Ask(props: AskProps) {
-  const { session, asked, operate, onFailure } = props;
+/** One thing to answer. `agent`: whose session asks */
+export function Ask(props: AskProps & { agent: string; asked: Waiting }) {
+  const { asked, operate, onFailure } = props;
   if (asked.kind !== "question" || !asked.schema || !operate) return <Permission {...props} />;
   return (
     <QuestionForm
       form={{ id: asked.id, message: asked.title, schema: asked.schema }}
-      className="shrink-0 rounded-none border-0 bg-transparent p-0"
+      className="max-h-none shrink-0"
       onAnswer={async (answer) => {
-        const failure = await send.form(session.id, asked.id, answer);
+        const failure = await send.form(asked.session_id, asked.id, answer);
         onFailure(failure);
         // Lets the form be sent again. The reason is shown on the page
         if (failure) throw new Error();
@@ -54,43 +48,38 @@ export function Ask(props: AskProps) {
   );
 }
 
-function Permission({ session, asked, operate, onFailure }: AskProps) {
+function Permission({ agent, asked, operate, onFailure }: AskProps & { agent: string; asked: Waiting }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
-  const Icon = asked.kind === "question" ? CircleQuestionMark : Shield;
-  const what = asked.command ?? asked.detail;
   const answer = async (option: string) => {
     setBusy(true);
-    const failure = await send.permission(session.id, asked.id, option);
+    const failure = await send.permission(asked.session_id, asked.id, option);
     onFailure(failure);
     // Once done, the card goes with the next update from the computer
     if (failure) setBusy(false);
   };
   return (
-    <div className="flex shrink-0 flex-col gap-3">
-      <p className="flex gap-2 font-medium">
-        <Icon className="mt-0.5 size-4 shrink-0 text-permission" aria-hidden />
-        <span className="min-w-0 break-words">{asked.title}</span>
-      </p>
-      {what && <pre className="rounded-md bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{what}</pre>}
+    <div className={ASK_FRAME}>
+      <AskText Icon={asked.kind === "question" ? CircleQuestionMark : Shield} title={asked.title} command={asked.command ?? asked.detail} />
       {asked.kind === "permission" && operate && (
         <>
           {!asked.answers.some((a) => a.kind === "allow_once") && (
             <p className="text-xs text-muted-foreground">{t(asked.cut ? "remote.tooLong" : "remote.allowOnComputer")}</p>
           )}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {asked.answers.map((a) => {
               const allow = a.kind === "allow_once";
               return (
-                <button
+                <Button
                   key={a.id}
-                  type="button"
+                  size="sm"
+                  variant={allow ? "default" : "outline"}
                   disabled={busy}
                   onClick={() => void answer(a.id)}
-                  className={cn("h-11 grow basis-0 rounded-md px-3 font-medium disabled:opacity-50", allow ? "bg-primary text-primary-foreground" : "border")}
+                  className="h-10 min-w-24 px-4"
                 >
-                  {t(allow ? "permission.allow" : session.agent === "codex" ? "permission.denyAndEndTurn" : "permission.deny")}
-                </button>
+                  {t(allow ? "permission.allow" : agent === "codex" ? "permission.denyAndEndTurn" : "permission.deny")}
+                </Button>
               );
             })}
           </div>

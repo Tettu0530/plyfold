@@ -1,5 +1,5 @@
 // What a phone allowed to operate can ask of the computer
-import type { FormAnswer } from "@/lib/types";
+import type { FormAnswer, WorkflowAccess } from "@/lib/types";
 
 export interface Failure {
   /** answered: someone was first. unreachable: no reply came, so it may or may not have been done */
@@ -49,14 +49,40 @@ export interface Choices {
   profile: string;
 }
 
+/** Who a message is for, when not the session's own agent */
+export type Recipients = { kind: "session"; session: string } | { kind: "profiles"; profiles: { name: string; address: string }[] };
+
+export interface Message {
+  /** The same when the same message is sent again, so the computer runs it once */
+  id: string;
+  text: string;
+  images: string[];
+  /** Paths in the session's folder */
+  files: string[];
+  to: Recipients | null;
+}
+
+export type WorkflowAct = { act: "allow"; access: WorkflowAccess } | { act: "deny" | "stop" } | { act: "answer"; answer: string | string[] };
+
+export async function choices(): Promise<Choices> {
+  const answer = await fetch("/api/new", { cache: "no-store" });
+  if (!answer.ok) throw new Error(String(answer.status));
+  return (await answer.json()) as Choices;
+}
+
+export async function findFiles(session: string, q: string): Promise<string[]> {
+  const answer = await fetch(`/api/files?${new URLSearchParams({ session, q }).toString()}`, { cache: "no-store" });
+  return answer.ok ? ((await answer.json()) as string[]) : [];
+}
+
 export const send = {
   start: async (session: NewSession): Promise<{ session: string; unsent: string | null } | Failure> => {
     const answer = await ask("/api/start", session);
     return answer instanceof Response ? ((await answer.json()) as { session: string; unsent: string | null }) : answer;
   },
-  /** `id` is the same when the same message is sent again, so the computer runs it once */
   option: (session: string, option: string, value: string) => post("/api/option", { session, option, value }),
-  prompt: (session: string, id: string, text: string, images: string[]) => post("/api/prompt", { session, id, text, images }),
+  prompt: (session: string, message: Message) => post("/api/prompt", { session, ...message }),
+  workflow: (id: string, act: WorkflowAct) => post("/api/workflow", { id, ...act }),
   stop: (session: string) => post("/api/stop", { session }),
   permission: (session: string, id: string, option: string) => post("/api/permission", { session, id, option }),
   form: (session: string, id: string, answer: FormAnswer) => post("/api/form", { session, id, answer }),

@@ -10,7 +10,8 @@ import { cn } from "@/lib/utils";
 import { CHILD_LIST, delegatedPaneId, isBusyStatus, loadSession, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
 import { seconds } from "@/lib/format";
-import { agentName, Spinner } from "../icons";
+import { delegatedSession } from "@/state/toolGroups";
+import { agentName, ProviderLogo, Spinner } from "../icons";
 import { ChildCard, ChildHeader, ChildRow, sessionAsChild } from "./ChildCard";
 import { useNow } from "./useNow";
 import { Composer } from "./Composer";
@@ -44,7 +45,7 @@ export function DelegatedListRow({ mainId, sessionId }: { mainId: string; sessio
   return (
     <ChildRow
       title={record.title}
-      chip={{ agent: line.agent, text: line.text }}
+      chip={{ logo: <ProviderLogo agent={line.agent} className="size-3" />, text: line.text }}
       state={sessionAsChild(record.status)}
       onOpen={() => useStore.getState().openSidePanel(mainId, { tab: "subagent", subagentId: delegatedPaneId(sessionId) })}
       stopLabel={t("subagent.stopLabel", { title: record.title })}
@@ -72,7 +73,7 @@ export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: st
     <div className="flex min-h-0 grow flex-col">
       <ChildHeader
         title={record.title}
-        chip={{ agent: line.agent, text: line.text }}
+        chip={{ logo: <ProviderLogo agent={line.agent} className="size-3" />, text: line.text }}
         subtitle={record.branch}
         state={sessionAsChild(record.status)}
         onBack={onBack ?? (() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST }))}
@@ -127,19 +128,6 @@ export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: st
   );
 }
 
-/** The session a delegate call started, from the tool's result ({"session": ...}); null until it has answered */
-function delegatedSession(tool: ToolCall): string | null {
-  const text = tool.result.trim();
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  try {
-    const value = JSON.parse(text.slice(start)) as { session?: unknown };
-    return typeof value.session === "string" ? value.session : null;
-  } catch {
-    return null;
-  }
-}
-
 /** A delegate call in the asking session's transcript: the delegated session's card, which opens it in the side panel */
 export function DelegateCall({ tool, parentId }: { tool: ToolCall; parentId?: string }) {
   const t = useT();
@@ -165,7 +153,7 @@ export function DelegateCall({ tool, parentId }: { tool: ToolCall; parentId?: st
   return (
     <ChildCard
       title={record.title}
-      chip={{ agent: line.agent, text: line.text }}
+      chip={{ logo: <ProviderLogo agent={line.agent} className="size-3" />, text: line.text }}
       subtitle={record.branch}
       state={childState}
       time={time}

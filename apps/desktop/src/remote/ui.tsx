@@ -1,5 +1,5 @@
-// The parts every screen of the phone's page is made of. Anything touched is at least 44px (size-11) in one direction
-import { ChevronLeft, Check, X, type LucideIcon } from "lucide-react";
+// The parts every screen of the phone's page is made of. They look as the window's do; what is touched is larger
+import { Check, ChevronLeft, X, type LucideIcon } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useRef } from "react";
 
@@ -18,26 +18,27 @@ export function IconButton({
     <button
       type="button"
       aria-label={label}
-      className={cn("grid size-11 shrink-0 place-items-center rounded-lg active:bg-accent disabled:opacity-50", className)}
+      className={cn(
+        "grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent disabled:opacity-40",
+        className,
+      )}
       {...rest}
     >
-      <Icon className={cn("size-5", iconClassName)} aria-hidden />
+      <Icon className={cn("size-4", iconClassName)} aria-hidden />
     </button>
   );
 }
 
-/** A screen's top. `parent`: where its back button leads; none on the first screens */
-export function TopBar({ title, below, parent, children }: { title: string; below?: React.ReactNode; parent?: Route; children?: React.ReactNode }) {
+/** A screen's top, like the window's row of tabs. `parent`: where its back button leads; none on the first screens */
+export function TopBar({ title, icon, parent, children }: { title: string; icon?: React.ReactNode; parent?: Route; children?: React.ReactNode }) {
   const t = useT();
   // The list is beside it
   const back = useWide() && parent?.page === "home" ? undefined : parent;
   return (
-    <header className={cn("flex h-14 shrink-0 items-center gap-1 pr-2", parent && "border-b", back ? "pl-1" : "pl-4")}>
+    <header className={cn("flex h-11 shrink-0 items-center gap-1 pr-1", parent ? "border-b bg-card" : "text-muted-foreground", back ? "pl-1" : "pl-4")}>
       {back && <IconButton Icon={ChevronLeft} label={t("remote.back")} onClick={() => goBack(back)} />}
-      <div className="flex min-w-0 grow flex-col">
-        <h1 className={cn("truncate font-medium", !parent && "text-base")}>{title}</h1>
-        {below && <div className="flex min-w-0 items-center gap-3 text-xs text-muted-foreground">{below}</div>}
-      </div>
+      {icon}
+      <h1 className={cn("min-w-0 grow truncate", icon && "pl-1", !parent && "text-xs")}>{title}</h1>
       {children}
     </header>
   );
@@ -53,18 +54,13 @@ export function Scroll({ children, className }: { children: React.ReactNode; cla
   );
 }
 
-export function Empty({ Icon, text, children }: { Icon?: LucideIcon; text: string; children?: React.ReactNode }) {
-  return (
-    <div className="flex flex-col items-start gap-3 px-4 py-8 text-muted-foreground">
-      {Icon && <Icon className="size-5" aria-hidden />}
-      <p className="leading-relaxed">{text}</p>
-      {children}
-    </div>
-  );
+export function Empty({ text }: { text: string }) {
+  return <p className="px-4 py-3 text-xs leading-relaxed text-muted-foreground">{text}</p>;
 }
 
+/** Above a part of a list, as the sidebar names its groups */
 export function Heading({ children }: { children: React.ReactNode }) {
-  return <h2 className="px-4 pt-5 pb-2 text-xs font-medium text-muted-foreground">{children}</h2>;
+  return <h2 className="mt-1 flex h-7 items-center px-2 text-xs text-muted-foreground">{children}</h2>;
 }
 
 const CLOSE_AFTER = 80;
@@ -84,7 +80,7 @@ export function Sheet({ title, open, onClose, children }: { title: string; open:
         <Dialog.Content
           ref={sheet}
           aria-describedby={undefined}
-          className="remote-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[85%] max-w-xl flex-col rounded-t-xl border-t bg-popover text-sm text-foreground outline-none"
+          className="remote-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[85%] max-w-xl flex-col rounded-t-xl border-t bg-popover text-sm text-popover-foreground shadow-md outline-none"
         >
           <div
             className="shrink-0 touch-none border-b"
@@ -98,22 +94,22 @@ export function Sheet({ title, open, onClose, children }: { title: string; open:
               else pull(0);
             }}
           >
-            <div className="mx-auto mt-2 h-1 w-9 rounded-sm bg-muted-foreground/50" aria-hidden />
-            <div className="flex h-12 items-center pr-1 pl-4">
-              <Dialog.Title className="min-w-0 grow truncate font-medium">{title}</Dialog.Title>
+            <div className="mx-auto mt-1.5 h-1 w-9 rounded-sm bg-muted-foreground/50" aria-hidden />
+            <div className="flex h-10 items-center pr-1 pl-3">
+              <Dialog.Title className="min-w-0 grow truncate text-xs font-medium text-muted-foreground">{title}</Dialog.Title>
               <Dialog.Close asChild>
-                <IconButton Icon={X} label={t("remote.close")} className="text-muted-foreground" />
+                <IconButton Icon={X} label={t("remote.close")} />
               </Dialog.Close>
             </div>
           </div>
-          <div className="min-h-0 overflow-y-auto overscroll-contain pb-[calc(env(safe-area-inset-bottom)+0.5rem)]">{children}</div>
+          <div className="min-h-0 overflow-y-auto overscroll-contain p-1 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]">{children}</div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );
 }
 
-/** One thing to press in a sheet. `on`: it is one of several to choose from, and whether it is chosen */
+/** One thing to press in a sheet, like a menu's row. `on`: it is one of several to choose from, and whether it is chosen */
 export function SheetRow({
   icon,
   label,
@@ -135,21 +131,21 @@ export function SheetRow({
       aria-pressed={on}
       disabled={disabled}
       onClick={onClick}
-      className="flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-accent disabled:opacity-50"
+      className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent active:bg-accent disabled:opacity-40"
     >
       {icon}
-      <span className="flex min-w-0 grow flex-col gap-0.5">
-        <span className="break-words">{label}</span>
-        {detail && <span className="text-xs leading-relaxed break-words text-muted-foreground">{detail}</span>}
+      <span className="flex min-w-0 grow flex-col">
+        <span className="wrap-anywhere">{label}</span>
+        {detail && <span className="text-xs leading-relaxed wrap-anywhere text-muted-foreground">{detail}</span>}
       </span>
-      {on && <Check className="size-4 shrink-0" aria-hidden />}
+      {on && <Check className="size-3.5 shrink-0" aria-hidden />}
     </button>
   );
 }
 
 export function Plus({ added, removed }: { added: number; removed: number }) {
   return (
-    <span className="flex shrink-0 gap-1.5 font-mono text-xs tabular-nums">
+    <span className="flex shrink-0 gap-1.5 font-mono text-xs tabular">
       <span className="text-working">+{added}</span>
       <span className="text-error">−{removed}</span>
     </span>

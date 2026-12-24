@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-
-import { answerOf } from "./WorkflowQuestion";
+import { answerOf } from "./workflowParts";
 
 const q = (multiple: boolean, other: boolean, labels = ["a", "b"]) => ({
   question: "Which?",

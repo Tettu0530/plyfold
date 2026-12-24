@@ -1,3 +1,4 @@
+import { ProviderLogo } from "../icons";
 import { isStopped } from "@/lib/types";
 // Unified right-hand companion subpanel inside a session pane:
 // consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
@@ -371,7 +372,7 @@ function SubagentPanelTab({
       <div className="flex min-h-0 grow flex-col">
         <ChildHeader
           title={title}
-          chip={{ agent: parentAgent, text: info.model }}
+          chip={{ logo: parentAgent && <ProviderLogo agent={parentAgent} className="size-3" />, text: info.model }}
           subtitle={showDescription ? info.description : null}
           state={{ state: info.state, stopReason: info.stop_reason, hasPermission, handedBack: !!info.handed_back }}
           onBack={() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST })}
@@ -410,7 +411,7 @@ function SubagentPanelListRow({ mainId, paneId }: { mainId: string; paneId: stri
   return (
     <ChildRow
       title={title}
-      chip={{ agent: parentAgent, text: info.model }}
+      chip={{ logo: parentAgent && <ProviderLogo agent={parentAgent} className="size-3" />, text: info.model }}
       state={{ state: info.state, stopReason: info.stop_reason, hasPermission, handedBack: !!info.handed_back }}
       onOpen={() => useStore.getState().openSidePanel(mainId, { tab: "subagent", subagentId: info.id })}
       stopLabel={t("subagent.stopLabel", { title })}

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkflowAgent, WorkflowRecord } from "@/lib/types";
 import { mergeWorkflow } from "@/state/store";
-import { isWorkflowCall, isWorkflowSender, newestPending, phaseGroups, requestedWorkflow, workflowOutcome } from "./WorkflowCard";
+import { isWorkflowCall, newestPending } from "./WorkflowCard";
+import { isWorkflowSender, phaseGroups, requestedWorkflow, workflowOutcome } from "./workflowParts";
 
 const record = (script: string, status: WorkflowRecord["status"]): WorkflowRecord => ({
   id: "w1",

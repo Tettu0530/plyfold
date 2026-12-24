@@ -41,7 +41,7 @@ import { fromPath, type Attached } from "@/lib/attachments";
 import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
 
 import { AttachBox, useAttachments } from "./Attachments";
-import { hasMention, MentionMenu, removeMention, useMention } from "./Mention";
+import { MentionMenu, useMention } from "./Mention";
 import { commandAt, ghostHint, SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
 import { isImeKey, isSendKey } from "@/lib/keys";
@@ -61,6 +61,7 @@ import {
 import { ProfileMention, ProfileText } from "./ProfileMention";
 import { useT, type MessageKey } from "@/i18n";
 import { ModelMenu } from "./ModelMenu";
+import { hasMention, removeMention } from "@/lib/mention";
 
 function option(info: SessionDetails | null, c: Category): ConfigOption | undefined {
   return info?.config.find((o) => o.category === c);

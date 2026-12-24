@@ -12,6 +12,7 @@ import { Pair } from "./Pair";
 import { useBadge, useOnScreen, usePush } from "./push";
 import type { Failure } from "./send";
 import { Empty, IconButton, TopBar } from "./ui";
+import { Sessions } from "./Workflows";
 
 const NOTE_MS = 8000;
 
@@ -20,7 +21,7 @@ export function RemoteApp() {
   const route = useRoute();
   const wide = useWide();
   const open = route.page === "session" || route.page === "changes" ? route.session : null;
-  const { phase, access, sessions, waiting, log, info, reconnect } = useFeed(open);
+  const { phase, access, sessions, waiting, asking, arrangement, log, info, workflows, reconnect } = useFeed(open);
   // The list may not have it yet when its page opens
   const [started, setStarted] = useState<string | null>(null);
   // Kept here, not in the card it is about: a card already answered elsewhere is gone by the time this is read
@@ -28,9 +29,10 @@ export function RemoteApp() {
   const current = sessions?.find((s) => s.id === open) ?? null;
   // Sessions that cannot go on without the person
   const attention = useMemo(() => {
-    const asked = new Set(waiting.map((w) => w.session_id));
+    const asked = new Set([...waiting.map((w) => w.session_id), ...asking.map((w) => w.session_id)]);
     return (sessions ?? []).filter((s) => asked.has(s.id) || s.status === "error" || s.status === "stalled").length;
-  }, [sessions, waiting]);
+  }, [sessions, waiting, asking]);
+  const byId = useMemo(() => new Map((sessions ?? []).map((s) => [s.id, s])), [sessions]);
   const notifications = usePush(phase === "live");
   useOnScreen(phase === "live");
   useBadge(sessions && attention);
@@ -78,6 +80,8 @@ export function RemoteApp() {
         log={log}
         info={info}
         waiting={waiting.filter((w) => w.session_id === open)}
+        asking={asking.filter((w) => w.session_id === open)}
+        workflows={workflows}
         operate={operate}
         onFailure={setFailure}
       />
@@ -89,39 +93,50 @@ export function RemoteApp() {
     );
 
   return (
-    <div className="remote-screen flex flex-col bg-background pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
-      {phase === "offline" && (
-        <p role="status" className="flex shrink-0 items-center justify-center gap-2 bg-muted px-4 py-2 text-xs">
-          <WifiOff className="size-4" aria-hidden />
-          {t("remote.offline")}
-        </p>
-      )}
-      <div className="relative flex min-h-0 grow">
-        {/* Stays under what is open, so it is where it was on the way back */}
-        <div className={wide ? "flex w-80 shrink-0 flex-col border-r" : "absolute inset-0 flex flex-col"} inert={!wide && detail !== null}>
-          <HomeScreen
-            sessions={sessions}
-            waiting={waiting}
-            access={access}
-            selected={wide ? open : null}
-            attention={attention}
-            notifications={notifications}
-            onFailure={setFailure}
-          />
-        </div>
-        {detail ? (
-          <div className={wide ? "flex min-w-0 grow flex-col" : "absolute inset-0 flex flex-col bg-background"}>{detail}</div>
-        ) : (
-          wide && <Empty text={t("remote.chooseSession")} />
+    <Sessions value={byId}>
+      <div className="remote-screen flex flex-col bg-sidebar pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
+        {phase === "offline" && (
+          <p role="status" className="flex shrink-0 items-center justify-center gap-2 bg-muted px-4 py-2 text-xs">
+            <WifiOff className="size-4" aria-hidden />
+            {t("remote.offline")}
+          </p>
         )}
-        {failure && (
-          <div role="alert" className="absolute inset-x-3 top-16 z-40 mx-auto flex max-w-md items-start rounded-lg border bg-popover pl-4 shadow-lg">
-            <p className="min-w-0 grow py-3 leading-relaxed break-words">{t(`remote.${failure.reason}`, { error: failure.message })}</p>
-            <IconButton Icon={X} label={t("remote.close")} onClick={() => setFailure(null)} className="text-muted-foreground" iconClassName="size-4" />
+        <div className="relative flex min-h-0 grow">
+          {/* Stays under what is open, so it is where it was on the way back */}
+          <div
+            className={wide ? "flex w-80 shrink-0 flex-col border-r bg-sidebar" : "absolute inset-0 flex flex-col bg-sidebar"}
+            inert={!wide && detail !== null}
+          >
+            <HomeScreen
+              sessions={sessions}
+              waiting={waiting}
+              asking={asking}
+              arrangement={arrangement}
+              access={access}
+              selected={wide ? open : null}
+              attention={attention}
+              notifications={notifications}
+              onFailure={setFailure}
+            />
           </div>
-        )}
+          {detail ? (
+            <div className={wide ? "flex min-w-0 grow flex-col bg-background" : "absolute inset-0 flex flex-col bg-background"}>{detail}</div>
+          ) : (
+            wide && (
+              <div className="grow bg-background">
+                <Empty text={t("remote.chooseSession")} />
+              </div>
+            )
+          )}
+          {failure && (
+            <div role="alert" className="absolute inset-x-3 top-14 z-40 mx-auto flex max-w-md items-start rounded-lg border bg-popover pl-3 text-xs shadow-md">
+              <p className="min-w-0 grow py-3 leading-relaxed break-words">{t(`remote.${failure.reason}`, { error: failure.message })}</p>
+              <IconButton Icon={X} label={t("remote.close")} onClick={() => setFailure(null)} />
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </Sessions>
   );
 }
 

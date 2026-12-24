@@ -6,10 +6,15 @@ import { ArrowLeft, ArrowUpRight, Bot, Square } from "lucide-react";
 import { useT } from "@/i18n";
 import type { SessionStatus, SubagentState } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ProviderLogo } from "../icons";
 import { SubagentStateBadge, SubagentStateIcon, subagentStateLabelKey } from "./subagentStatus";
 
 const FRAME = "overflow-hidden rounded-[10px] border bg-card";
+
+interface Chip {
+  /** Its agent's logo, size-3 */
+  logo?: React.ReactNode;
+  text: string | null;
+}
 
 interface ChildState {
   state: SubagentState;
@@ -35,11 +40,11 @@ export function sessionAsChild(status: SessionStatus): ChildState {
 }
 
 /** The agent (its logo) and what the child runs as: the model for a subagent, "profile · model" for a delegated session */
-function ChildChip({ agent, text }: { agent?: string | null; text: string | null }) {
+function ChildChip({ logo, text }: Chip) {
   if (!text) return null;
   return (
     <span className="flex min-w-0 shrink items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-      {agent && <ProviderLogo agent={agent} className="size-3" />}
+      {logo}
       <span className="truncate font-mono">{text}</span>
     </span>
   );
@@ -64,7 +69,7 @@ export function ChildCard({
   title: string;
   /** The title with the find highlight */
   titleNode?: React.ReactNode;
-  chip: { agent?: string | null; text: string | null };
+  chip: Chip;
   subtitle?: string | null;
   subtitleNode?: React.ReactNode;
   /** The subtitle says what it is waiting for (colored like work) */
@@ -93,7 +98,7 @@ export function ChildCard({
           <div className="flex min-w-0 grow flex-col gap-0.5">
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="min-w-0 truncate text-xs font-medium text-foreground">{titleNode ?? title}</span>
-              <ChildChip agent={chip.agent} text={chip.text} />
+              <ChildChip {...chip} />
             </div>
             {subtitle && <span className={cn("truncate text-xs", subtitleActive ? "text-working" : "text-muted-foreground")}>{subtitleNode ?? subtitle}</span>}
           </div>
@@ -130,7 +135,7 @@ export function ChildRow({
   onStop,
 }: {
   title: string;
-  chip: { agent?: string | null; text: string | null };
+  chip: Chip;
   state: ChildState;
   onOpen: () => void;
   stopLabel: string;
@@ -148,7 +153,7 @@ export function ChildRow({
           className="size-3.5"
         />
         <span className="min-w-0 grow truncate text-foreground">{title}</span>
-        <ChildChip agent={chip.agent} text={chip.text} />
+        <ChildChip {...chip} />
         <span className="shrink-0 text-[11px] text-muted-foreground">
           {t(subagentStateLabelKey(state.state, state.stopReason, state.hasPermission, state.handedBack))}
         </span>
@@ -179,7 +184,7 @@ export function ChildHeader({
   onStop,
 }: {
   title: string;
-  chip: { agent?: string | null; text: string | null };
+  chip: Chip;
   subtitle?: string | null;
   state: ChildState;
   onBack: () => void;
@@ -202,7 +207,7 @@ export function ChildHeader({
         <span className="min-w-0 truncate font-medium text-foreground" title={title}>
           {title}
         </span>
-        <ChildChip agent={chip.agent} text={chip.text} />
+        <ChildChip {...chip} />
         <span className="grow" />
         <SubagentStateBadge state={state.state} stopReason={state.stopReason} hasPermission={state.hasPermission} handedBack={state.handedBack} />
         {onStop && (

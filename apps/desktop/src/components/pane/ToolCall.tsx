@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { subagentPaneOf, useStore } from "@/state/store";
 import { isBackgroundTaskOutcome, type SubagentCallItem, type SubagentEventItem, type SubagentHandbackItem } from "@/state/transcript";
 import { Marked } from "./Marked";
-import { Spinner } from "../icons";
+import { ProviderLogo, Spinner } from "../icons";
 import { Markdown, openLink } from "./Markdown";
 import { isSubagentActive } from "./subagentStatus";
 import { ChildCard } from "./ChildCard";
@@ -65,7 +65,7 @@ export const SubagentCall = memo(function SubagentCall({
       itemIndex={itemIndex}
       title={title}
       titleNode={query ? <Marked text={title} query={query} active={active} /> : undefined}
-      chip={{ agent: parentAgent, text: model ?? null }}
+      chip={{ logo: parentAgent && <ProviderLogo agent={parentAgent} className="size-3" />, text: model ?? null }}
       subtitle={subtitle}
       subtitleNode={query && !waitingLine && subtitle ? <Marked text={subtitle} query={query} active={active} /> : undefined}
       subtitleActive={!!waitingLine}

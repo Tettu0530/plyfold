@@ -18,7 +18,7 @@ import { Marked } from "./Marked";
 import { resendable, type Attached } from "@/lib/attachments";
 import { SentAttachments } from "./Attachments";
 import { DelegateCall } from "./DelegatedSession";
-import { WorkflowCall, WorkflowDone, isWorkflowSender } from "./WorkflowCard";
+import { WorkflowCall, WorkflowDone } from "./WorkflowCard";
 import { MailCall } from "./MailCall";
 import { loadPromptImage } from "../ImagePreview";
 import { Markdown } from "./Markdown";
@@ -35,6 +35,7 @@ import { ProfileMention } from "./ProfileMention";
 import { dayOf, fullTime, hhmm, SentAt, TimeDivider } from "./TranscriptTime";
 import { groupTools } from "@/state/toolGroups";
 import { Notice, PlanCard, PromptBubble, ThoughtFold, ToBottomButton, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
+import { isWorkflowSender } from "./workflowParts";
 
 /**
  * A turn that used no tokens at all: a command the agent answers by itself, without the model (/usage, /context…).

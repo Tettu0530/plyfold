@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { activeMention, hasMention, insertMention, mentionAt, placeRecipient, removeMention, resolveFileHits } from "./Mention";
+import { resolveFileHits } from "./Mention";
 import { addressRange, profileAddresses, profileInstruction, profilePrompt, recipientMentions, recipientsRange, writtenMessage } from "@/lib/sessionAddress";
+import { activeMention, hasMention, insertMention, mentionAt, placeRecipient, removeMention } from "@/lib/mention";
 
 describe("mentions", () => {
   it("only treats the full leading session address as a recipient", () => {

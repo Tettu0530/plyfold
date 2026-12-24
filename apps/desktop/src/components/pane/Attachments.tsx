@@ -8,7 +8,6 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { inTauri } from "@/lib/api";
 import { fromPath, readImage, type Attached, type AttachmentPreview } from "@/lib/attachments";
 import { addDropTarget, dropScopeOf } from "@/lib/drop";
-import { hasMention } from "./Mention";
 import { openImagePreview, PreviewGroup, useImageSrc, usePreviewGroup } from "../ImagePreview";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
@@ -16,6 +15,7 @@ import { Keys } from "../Keys";
 import { useT } from "@/i18n";
 import { actionFor } from "@/lib/keymap";
 import { currentBindings, useKeys } from "@/state/keys";
+import { hasMention } from "@/lib/mention";
 
 /**
  * onMentionRemoved: called with the path when a chip that came from an @-mention is removed, so the caller can

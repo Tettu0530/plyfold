@@ -5,7 +5,7 @@ import { useT, type MessageKey } from "@/i18n";
 import type { SubagentState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { INTERRUPTED } from "@/state/transcript";
-import { Spinner } from "../icons";
+import { Spinner } from "../agentLogo";
 
 export function isSubagentActive(state: SubagentState): boolean {
   return state === "running" || state === "waiting" || state === "requires_action";
