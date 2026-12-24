@@ -75,23 +75,26 @@ export function RemoteApp() {
             <h1 className="text-base font-medium">{t(tab === "waiting" ? "remote.needsYou" : "remote.sessions")}</h1>
           </header>
           <main className="min-h-0 grow overflow-y-auto overscroll-contain">
-            {!sessions ? (
-              <Empty text={t("remote.connecting")} />
-            ) : tab === "waiting" ? (
-              attention.length === 0 ? (
-                <Empty text={t("remote.nothingWaiting")} />
+            {/* A pixel taller than the screen, so a short list still moves under the finger and springs back */}
+            <div className="min-h-[calc(100%+1px)]">
+              {!sessions ? (
+                <Empty text={t("remote.connecting")} />
+              ) : tab === "waiting" ? (
+                attention.length === 0 ? (
+                  <Empty text={t("remote.nothingWaiting")} />
+                ) : (
+                  <ul>
+                    {attention.map(({ session, title }) => (
+                      <Row key={session.id} session={session} waiting={waiting} detail={title} />
+                    ))}
+                  </ul>
+                )
+              ) : sessions.length === 0 ? (
+                <Empty text={t("remote.noSessions")} />
               ) : (
-                <ul>
-                  {attention.map(({ session, title }) => (
-                    <Row key={session.id} session={session} waiting={waiting} detail={title} />
-                  ))}
-                </ul>
-              )
-            ) : sessions.length === 0 ? (
-              <Empty text={t("remote.noSessions")} />
-            ) : (
-              <SessionList sessions={sessions} waiting={waiting} />
-            )}
+                <SessionList sessions={sessions} waiting={waiting} />
+              )}
+            </div>
           </main>
           <nav className="flex shrink-0 border-t pb-[env(safe-area-inset-bottom)]">
             <Tab Icon={Inbox} label={t("remote.needsYou")} count={attention.length} on={tab === "waiting"} onClick={() => setTab("waiting")} />
