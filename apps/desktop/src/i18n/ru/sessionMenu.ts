@@ -2,6 +2,7 @@
 import type { sessionMenu as source } from "../ja/sessionMenu";
 
 export const sessionMenu: Record<keyof typeof source, string> = {
+  openInNewView: "Открыть в новом экране",
   rename: "Переименовать",
   stop: "Остановить",
   fork: "Ответвить…",

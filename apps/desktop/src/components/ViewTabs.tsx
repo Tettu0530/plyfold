@@ -1,6 +1,6 @@
 // The views open, as tabs in the title bar. Each is a whole pane layout, named after the sessions in it (or by the
-// user). They look unlike the tabs inside a pane: rounded, with a split mark when the view holds several sessions
-import { ChevronDown, Columns2, ListX, Pencil, Pin, X } from "lucide-react";
+// user). They look unlike the tabs inside a pane: rounded, with a split mark when the view has several panes
+import { ChevronDown, Columns2, ListX, Pencil, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -11,7 +11,8 @@ import { isImeKey } from "@/lib/keys";
 import type { SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { awaitsWorkflow, isArtifact, isAsking, isCompare, isDraft, isFiles, isGit, isResting, isTerminal, useStore, type State } from "@/state/store";
-import { viewNames, type ViewTab } from "@/state/viewTabs";
+import { leaves } from "@/state/layout";
+import { frontSessions, viewNames, type ViewTab } from "@/state/viewTabs";
 import { MenuDivider, SplitItems } from "./pane/PaneMenu";
 import { MENU_ITEM, pickByKey } from "./SessionMenu";
 import { ProviderLogo, StatusIcon } from "./icons";
@@ -41,6 +42,8 @@ function markOf(s: State, ids: readonly string[]): Mark {
 function useView(tab: ViewTab) {
   const t = useT();
   const ids = useStore(useShallow((s) => viewNames(tab.view ?? s)));
+  const front = useStore((s) => frontSessions(tab.view ?? s).length);
+  const split = useStore((s) => leaves((tab.view ?? s).layout).length > 1);
   const titles = useStore(
     useShallow((s) =>
       ids.map((id) => {
@@ -61,17 +64,17 @@ function useView(tab: ViewTab) {
   const unread = useStore((s) => ids.some((id) => s.unread[id]));
   // Candidates of one comparison share a title: it is said once, with how many there are
   const same = titles.length > 1 && titles.every((title) => title === titles[0]);
-  const shown = tab.name ? [tab.name] : same ? [titles[0]] : titles.slice(0, NAMED);
+  const shown = tab.name ? [tab.name] : same ? [titles[0]] : titles.slice(0, Math.min(NAMED, Math.max(1, front)));
   const more = tab.name ? 0 : same ? titles.length : titles.length - shown.length;
   const label = tab.name ?? (titles.join(", ") || t("app.emptyView"));
-  return { ids, titles, agents, mark, unread, same, shown, more, label };
+  return { ids, titles, agents, mark, unread, same, shown, more, label, split };
 }
 
 function Names({ view }: { view: ReturnType<typeof useView> }) {
   const t = useT();
   return (
     <>
-      {view.ids.length > 1 && <Columns2 className="size-3.5 shrink-0" aria-hidden />}
+      {view.split && <Columns2 className="size-3.5 shrink-0" aria-hidden />}
       <span className="flex shrink-0 items-center gap-1">
         {view.agents.slice(0, 3).map((agent) => (
           <ProviderLogo key={agent} agent={agent} className="size-3.5 shrink-0" />
@@ -103,7 +106,7 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
   const cancelled = useRef(false);
   const renamePicked = useRef(false);
   const root = useRef<HTMLDivElement>(null);
-  const { showView, closeView, closeOtherViews, renameView, renameSession, keepView } = useStore.getState();
+  const { showView, closeView, closeOtherViews, renameView, renameSession } = useStore.getState();
   // Its only session is what the tab names, so that is what gets renamed
   const only = !tab.name && view.ids.length === 1 && useStore.getState().records[view.ids[0]] ? view.ids[0] : null;
 
@@ -119,7 +122,6 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
     setEditing(false);
     const name = value.trim();
     if (cancelled.current) return;
-    keepView(tab.id);
     if (!only) renameView(tab.id, name);
     else if (name && name !== view.titles[0]) void renameSession(only, name);
   };
@@ -161,7 +163,7 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
               onClick={() => showView(tab.id)}
               onDoubleClick={edit}
               onAuxClick={(e) => e.button === 1 && closeView(tab.id)}
-              className={cn("flex h-full min-w-0 grow items-center gap-1.5 rounded-md pl-2", tab.preview && "italic")}
+              className="flex h-full min-w-0 grow items-center gap-1.5 rounded-md pl-2"
             >
               <Names view={view} />
             </button>
@@ -209,12 +211,6 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
             <Pencil className="size-3.5 text-muted-foreground" aria-hidden />
             {t(only ? "sessionMenu.rename" : "app.renameView")}
           </ContextMenu.Item>
-          {tab.preview && (
-            <ContextMenu.Item className={MENU_ITEM} onSelect={() => keepView(tab.id)}>
-              <Pin className="size-3.5 text-muted-foreground" aria-hidden />
-              {t("app.keepView")}
-            </ContextMenu.Item>
-          )}
           <MenuDivider />
           <SplitItems
             onSplit={(edge) => {

@@ -1,5 +1,6 @@
 // SessionMenu.tsx (row context menu)
 export const sessionMenu = {
+  openInNewView: "新しいビューで開く",
   rename: "名前を変える",
   stop: "停止",
   fork: "フォーク…",

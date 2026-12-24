@@ -5,10 +5,10 @@ import { currentLang, useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import type { QuotaReport, QuotaWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { FIVE_HOUR_MINUTES } from "@/state/quotaSummary";
+import { FIVE_HOUR_MINUTES, planName } from "@/state/quotaSummary";
 
 /** "2 hours 15 minutes" from now, in the units that matter at that distance */
-function remaining(t: ReturnType<typeof useT>, at: number, now: number): string {
+export function remaining(t: ReturnType<typeof useT>, at: number, now: number): string {
   const minutes = Math.max(0, Math.ceil((at - now) / 60_000));
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
@@ -26,7 +26,7 @@ export function supportsQuota(agent: string): boolean {
   return QUOTA_AGENTS.includes(agent);
 }
 
-function windowDuration(t: ReturnType<typeof useT>, minutes: number | null): string | null {
+export function windowDuration(t: ReturnType<typeof useT>, minutes: number | null): string | null {
   if (minutes === null) return null;
   if (minutes === FIVE_HOUR_MINUTES) return t("quota.fiveHours");
   if (minutes === 10080) return t("quota.week");
@@ -133,7 +133,7 @@ export function QuotaSection({ profile }: { profile: string }) {
         <h3 id="pf-quota" className="font-medium">
           {t("quota.title")}
         </h3>
-        {report?.plan && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{report.plan}</span>}
+        {planName(report?.plan) && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{planName(report?.plan)}</span>}
         <span className="grow" />
         <QuotaUpdatedAt at={updatedAt} />
         <button

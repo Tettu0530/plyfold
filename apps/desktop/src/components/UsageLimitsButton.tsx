@@ -5,20 +5,20 @@ import { useShallow } from "zustand/react/shallow";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
 import { inTauri } from "@/lib/api";
-import type { QuotaReport } from "@/lib/types";
+import type { QuotaReport, QuotaWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_QUOTA_SUMMARY_COUNT,
   DEFAULT_QUOTA_SUMMARY_WINDOW,
-  FIVE_HOUR_MINUTES,
-  limitWindow,
+  isUsageBased,
+  planName,
   quotaSummary,
   sortQuotaProfiles,
-  WEEK_MINUTES,
+  splitWindows,
 } from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "./icons";
-import { fetchQuota, QuotaUpdatedAt, QuotaWindows, supportsQuota } from "./QuotaSection";
+import { elapsedShare, fetchQuota, QuotaUpdatedAt, remaining, supportsQuota, windowDuration } from "./QuotaSection";
 
 const POLL_MS = 5 * 60_000;
 
@@ -196,91 +196,131 @@ export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
   );
 }
 
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_0.875rem] items-center gap-x-3";
+const COLUMNS = "grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_2.25rem_6.5rem] items-center gap-x-2.5";
 
-/** One row per profile with its 5-hour and weekly use side by side, so profiles compare down a column. A row opens to
- *  every limit with its reset time; the focused session's profile starts open */
+/** Every profile with its limits: how much is used, and how long until it starts again. Profiles without any go last */
 function UsageList({ profiles, reports }: { profiles: QuotaProfile[]; reports: Record<string, QuotaReport> }) {
   const t = useT();
-  const focused = useStore((s) => {
-    const id = s.panes[s.focusedPane];
-    return id ? profileOfTab(s, id) : undefined;
-  });
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const missing = (p: QuotaProfile) => !!reports[p.name] && reports[p.name].status !== "ready";
+  const limited = profiles.filter((p) => !missing(p));
+  const others = profiles.filter(missing);
   return (
-    <div className="min-h-0 overflow-y-auto border-b pb-1">
-      <div aria-hidden className={cn(COLUMNS, "px-2 pb-0.5 text-xs text-muted-foreground")}>
-        <span />
-        <span>{t("quota.fiveHours")}</span>
-        <span>{t("quota.week")}</span>
-      </div>
-      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {profiles.map((p) => {
-          const report = reports[p.name];
-          const ready = report?.status === "ready";
-          const expanded = toggled[p.name] ?? p.name === focused;
-          const five = ready ? limitWindow(report, FIVE_HOUR_MINUTES) : undefined;
-          const week = ready ? limitWindow(report, WEEK_MINUTES) : undefined;
-          const title = profileTitle(p);
-          return (
-            <li key={p.name} className="flex flex-col">
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => setToggled((now) => ({ ...now, [p.name]: !expanded }))}
-                className={cn(COLUMNS, "h-8 rounded-md px-2 text-left hover:bg-accent focus-visible:outline focus-visible:outline-ring")}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <ProviderLogo agent={p.agent} className="size-3.5 shrink-0" />
-                  <span className="truncate" title={title}>
-                    {title}
-                  </span>
-                  {report?.plan && <span className="shrink-0 text-xs text-muted-foreground">{report.plan}</span>}
-                </span>
-                {ready ? (
-                  <>
-                    <Use label={t("quota.fiveHours")} percent={five?.used_percent} />
-                    <Use label={t("quota.week")} percent={week?.used_percent} />
-                  </>
-                ) : (
-                  <span className="col-span-2 truncate text-xs text-muted-foreground">
-                    {report ? t(report.status === "signed_out" ? "quota.signed_out" : "quota.noData") : t("quota.loading")}
-                  </span>
-                )}
-                <ChevronRight className={cn("size-3.5 text-muted-foreground", expanded && "rotate-90")} aria-hidden />
-              </button>
-              {expanded && (
-                <div className="px-2 pt-1 pb-2 pl-7.5">
-                  <QuotaWindows report={report ?? null} />
-                </div>
-              )}
-            </li>
-          );
-        })}
+    <div className="min-h-0 overflow-y-auto border-b px-2 pb-2">
+      {limited.length > 0 && (
+        <div aria-hidden className={cn(COLUMNS, "text-xs text-muted-foreground")}>
+          <span className="col-start-3 justify-self-end whitespace-nowrap">{t("quota.usedShort")}</span>
+          <span className="justify-self-end whitespace-nowrap">{t("quota.untilReset")}</span>
+        </div>
+      )}
+      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        {limited.map((p) => (
+          <ProfileUsage key={p.name} profile={p} report={reports[p.name]} />
+        ))}
       </ul>
+      {others.length > 0 && (
+        <ul className={cn("m-0 flex list-none flex-col gap-1.5 p-0", limited.length > 0 && "mt-3 border-t pt-2.5")}>
+          {others.map((p) => {
+            const { status, plan } = reports[p.name];
+            return (
+              <li key={p.name} className="flex items-center gap-2">
+                <ProfileName profile={p} plan={plan} />
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                  {t(isUsageBased(plan) ? "quota.usageBased" : status === "signed_out" ? "quota.signed_out" : "quota.noData")}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
 
-/** A short bar and its percent; a dash when the plan has no such limit */
-function Use({ label, percent }: { label: string; percent: number | undefined }) {
-  if (percent === undefined)
-    return (
-      <span className="text-xs text-muted-foreground" aria-label={label}>
-        —
-      </span>
-    );
-  const used = Math.round(percent);
+function ProfileName({ profile, plan }: { profile: QuotaProfile; plan: string | null | undefined }) {
+  const title = profileTitle(profile);
+  const name = planName(plan);
   return (
-    <span className="flex items-center gap-2">
-      <span aria-hidden className="h-1 min-w-0 grow overflow-hidden rounded-full bg-muted">
-        <span
-          className={cn("block h-full rounded-full", used >= 100 ? "bg-error" : used >= 80 ? "bg-permission" : "bg-foreground")}
-          style={{ width: `${Math.min(100, used)}%` }}
-        />
+    <span className="flex min-w-0 items-center gap-2">
+      <ProviderLogo agent={profile.agent} className="size-3.5 shrink-0" />
+      <span className="truncate" title={title}>
+        {title}
       </span>
-      <span className="sr-only">{label}</span>
-      <span className={cn("w-9 text-right font-mono text-xs tabular", usedColor(used, ""))}>{used}%</span>
+      {/* The plan gives way before the profile's own name does */}
+      {name && (
+        <span className="max-w-28 min-w-0 shrink-[4] truncate text-xs text-muted-foreground" title={name}>
+          {name}
+        </span>
+      )}
     </span>
+  );
+}
+
+function ProfileUsage({ profile, report }: { profile: QuotaProfile; report: QuotaReport | undefined }) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  const { main, rest } = report ? splitWindows(report) : { main: [], rest: [] };
+  return (
+    <li className="flex flex-col gap-1">
+      <ProfileName profile={profile} plan={report?.plan} />
+      {!report && <span className="pl-5.5 text-xs text-muted-foreground">{t("quota.loading")}</span>}
+      {[...main, ...(all ? rest : [])].map((w, i) => (
+        <Limit key={i} window={w} />
+      ))}
+      {rest.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+          className="flex h-5 items-center gap-1 self-start rounded-md pr-1.5 pl-5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <ChevronRight className={cn("size-3", all && "rotate-90")} aria-hidden />
+          {t("quota.moreLimits", { count: rest.length })}
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** One limit on one line: its length, a bar, the percent used and the time until it resets */
+function Limit({ window: w }: { window: QuotaWindow }) {
+  const t = useT();
+  const now = Date.now();
+  const used = Math.round(w.used_percent);
+  const label = [w.name, windowDuration(t, w.minutes)].filter(Boolean).join(" ") || t("quota.title");
+  const elapsed = elapsedShare(w, now);
+  const reset = w.resets_at == null ? null : remaining(t, w.resets_at, now);
+  return (
+    <div className={cn(COLUMNS, "text-xs")}>
+      <span className="truncate pl-5.5 text-muted-foreground" title={label}>
+        {label}
+      </span>
+      <span className="relative" title={elapsed == null ? undefined : t("quota.timeElapsed", { percent: Math.round(elapsed * 100) })}>
+        <span
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={used}
+          aria-label={label}
+          className="block h-1.5 overflow-hidden rounded-full bg-muted"
+        >
+          <span
+            className={cn("block h-full rounded-full", used >= 100 ? "bg-error" : used >= 80 ? "bg-permission" : "bg-foreground")}
+            style={{ width: `${Math.min(100, used)}%` }}
+          />
+        </span>
+        {/* How far through the window the time is: usage left of the line is ahead of an even pace */}
+        {elapsed != null && (
+          <span
+            aria-hidden
+            className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground ring-2 ring-popover"
+            style={{ left: `${elapsed * 100}%` }}
+          />
+        )}
+      </span>
+      <span className={cn("text-right font-mono tabular", usedColor(used, "text-foreground"))}>{used}%</span>
+      <span className="truncate text-right text-muted-foreground tabular" title={reset ? t("quota.resetsIn", { time: reset }) : undefined}>
+        {reset ?? "—"}
+      </span>
+    </div>
   );
 }

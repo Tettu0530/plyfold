@@ -1123,11 +1123,16 @@ describe("a new session", () => {
     useStore.getState().newDraft();
     const first = Object.keys(useStore.getState().drafts);
     expect(first).toHaveLength(1);
-    useStore.setState({ focusedPane: 1 });
+    useStore.setState({ panes: [first[0], "git:x", null, null], focusedPane: 1 });
     useStore.getState().newDraft();
     expect(Object.keys(useStore.getState().drafts)).toEqual(first);
     const s = useStore.getState();
     expect(s.panes[s.focusedPane]).toBe(first[0]);
+    // An empty pane was split off to be filled, so it gets one of its own
+    useStore.setState({ panes: [first[0], null, null, null], focusedPane: 1 });
+    useStore.getState().newDraft();
+    expect(Object.keys(useStore.getState().drafts)).toHaveLength(2);
+    expect(useStore.getState().panes[0]).toBe(first[0]);
   });
 });
 
@@ -1885,7 +1890,7 @@ describe("diffSessionOf", () => {
 });
 
 describe("per-session views", () => {
-  it("opens each session in the view that holds it, or in one of its own", async () => {
+  it("opens each session in the view that holds it", async () => {
     const original = useStore.getState();
     const info = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     const loaded = (id: string) => {
@@ -1906,8 +1911,8 @@ describe("per-session views", () => {
       const store = () => useStore.getState();
       const shown = () => leaves(store().layout).map((slot) => store().panes[slot]);
 
-      // b is in no view: it gets one of its own, and a's stays as it was
-      await store().switchToSession("b");
+      // b asked for in a new view: a's stays as it was
+      await store().openInNewView("b");
       expect(shown()).toEqual(["b"]);
       expect(store().viewTabs.map((v) => v.view?.panes.slice(0, 2) ?? null)).toEqual([["a", "git:a"], null]);
 
@@ -1932,11 +1937,11 @@ describe("per-session views", () => {
         expect(store().panes[store().focusedPane]).toBe(id);
       }
 
-      // Closed and opened again from either, the view comes back whole
+      // Closed and opened again in a view of its own from either, the view comes back whole
       store().closeView("v1");
       expect(shown()).toEqual(["compare:x"]);
       expect(store().viewTabs).toEqual([{ id: "v2", view: null }]);
-      await store().switchToSession("b");
+      await store().openInNewView("b");
       expect(shown().sort()).toEqual(["a", "b", "git:a"]);
       expect(store().sessionLayouts).toEqual({});
     } finally {

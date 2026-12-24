@@ -70,3 +70,23 @@ export function quotaSummary<T extends { name: string }>(
   }
   return entries;
 }
+
+/** A plan as its provider's CLI names it ("self_serve_business_usage_based"), for reading ("Business") */
+export function planName(plan: string | null | undefined): string | null {
+  const words = (plan ?? "")
+    .replace(/^self_serve_/, "")
+    .replace(/_?usage_based$/, "")
+    .split(/[_\s]+/)
+    .filter(Boolean);
+  return words.map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") || null;
+}
+
+/** Billed by use: such a plan has no windows to run out of */
+export const isUsageBased = (plan: string | null | undefined) => !!plan?.endsWith("usage_based");
+
+/** The limits always shown for a profile (5-hour and weekly, or the tightest two when it has neither) and the rest */
+export function splitWindows(report: QuotaReport): { main: QuotaWindow[]; rest: QuotaWindow[] } {
+  const known = [limitWindow(report, FIVE_HOUR_MINUTES), limitWindow(report, WEEK_MINUTES)].filter((w) => w !== undefined);
+  const main = known.length ? known : [...report.windows].sort((a, b) => b.used_percent - a.used_percent).slice(0, 2);
+  return { main, rest: report.windows.filter((w) => !main.includes(w)) };
+}

@@ -6,16 +6,16 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
-- Tabs in the title bar, one per view. A view is a whole pane layout, so sessions placed side by side stay together and open together from the sidebar, a notification or the inbox. Drop a session on a tab to move it into that view.
-- A session opened from the sidebar shows in a preview tab, in italics, which the next one replaces. Sending a message, splitting the view or renaming the tab keeps it.
+- Tabs in the title bar, one per view. A view is a whole pane layout, so sessions placed side by side stay together, and opening one of them from the sidebar, a notification or the inbox goes to its view. Drop a session on a tab to move it into that view.
+- "Open in new view" in the menu of a session, in the sidebar or on its tab, gives it a view of its own.
 - ⌘⇧] and ⌘⇧[ (Ctrl+Shift) go to the next and previous view, and ⌘⇧W closes one. The keys can be changed in Settings.
 - Double-click a view's tab to rename it. The menu at the end of the tabs lists every view.
-- Usage lists every profile that reports limits, with its 5-hour and weekly use side by side. Open a row for the reset times.
+- Usage lists every profile with its limits, how much of each is used and how long until it resets. Profiles without limits to show are listed below.
 - Tabs can be split up, down, left or right from their menu, and a browser tab can be opened in your own browser from there.
 
 ### Changed
 
-- Opening a session no longer swaps the panes for the layout it was last seen in without a visible sign; its view's tab is selected instead. Views, with their Git, diff and file tabs, come back after a restart.
+- Opening a session, or starting one with ⌘N, adds a tab to the active pane. It no longer swaps the panes for the layout the session was last seen in; one that is open in another view is shown there. Views, with their Git, diff and file tabs, come back after a restart.
 - Artifacts and web pages share one Browser button. Its start page lists dev server addresses, session ports and your latest artifacts, and an artifact opens in the same tab under the same bar as a web page. Typing an artifact's address opens it there too.
 - Usage limits, the inbox and notifications moved from the title bar to a status bar along the bottom, which leaves the title bar to the view tabs. Settings can turn the bar off, which puts them back.
 - The usage summary shows how much is used instead of how much remains, the same way as the list it opens.

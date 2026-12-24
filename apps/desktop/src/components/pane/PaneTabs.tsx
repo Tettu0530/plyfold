@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, ExternalLink, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
+import { AppWindow, Bot, ChevronDown, ExternalLink, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
@@ -300,6 +300,15 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
           )}
           <MenuDivider />
           <SplitItems onSplit={split} />
+          {record && (
+            <>
+              <MenuDivider />
+              <ContextMenu.Item className={MENU_ITEM} onSelect={() => void useStore.getState().openInNewView(id).catch(console.error)}>
+                <AppWindow className="size-3.5 text-muted-foreground" aria-hidden />
+                {t("sessionMenu.openInNewView")}
+              </ContextMenu.Item>
+            </>
+          )}
           {pageUrl && (
             <>
               <MenuDivider />

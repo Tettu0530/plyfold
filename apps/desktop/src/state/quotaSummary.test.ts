@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { QuotaReport, QuotaWindow } from "@/lib/types";
-import { DEFAULT_QUOTA_SUMMARY_COUNT, QUOTA_SUMMARY_COUNTS, quotaSummary, sortQuotaProfiles } from "./quotaSummary";
+import { DEFAULT_QUOTA_SUMMARY_COUNT, QUOTA_SUMMARY_COUNTS, quotaSummary, sortQuotaProfiles, isUsageBased, planName, splitWindows } from "./quotaSummary";
 
 const limit = (minutes: number | null, used_percent: number, name: string | null = null): QuotaWindow => ({ minutes, used_percent, name, resets_at: null });
 const ready = (...windows: QuotaWindow[]): QuotaReport => ({ status: "ready", plan: null, windows });
@@ -62,5 +62,25 @@ describe("quota summary", () => {
     expect(shown("week")).toEqual(["a:week=90", "b:week=20"]);
     expect(shown("lower")).toEqual(["a:week=90", "b:five_hour=80", "fiveOnly:five_hour=10"]);
     expect(shown("both")).toEqual(["a:five_hour=40,week=90", "b:five_hour=80,week=20", "fiveOnly:five_hour=10"]);
+  });
+});
+
+describe("usage list", () => {
+  it("reads a plan's internal name", () => {
+    expect(planName("self_serve_business_usage_based")).toBe("Business");
+    expect(isUsageBased("self_serve_business_usage_based")).toBe(true);
+    expect(planName("max")).toBe("Max");
+    expect(planName("OpenCode Go")).toBe("OpenCode Go");
+    expect(planName(null)).toBeNull();
+  });
+
+  it("keeps the 5-hour and weekly limits in front of the others", () => {
+    const w = (name: string | null, minutes: number, used_percent: number) => ({ name, minutes, used_percent, resets_at: null });
+    const windows = [w(null, 300, 10), w(null, 10080, 20), w("Model", 10080, 90)];
+    const { main, rest } = splitWindows({ status: "ready", plan: null, windows });
+    expect(main).toEqual(windows.slice(0, 2));
+    expect(rest).toEqual([windows[2]]);
+    const monthly = [w("a", 43200, 1), w("b", 43200, 9), w("c", 43200, 5)];
+    expect(splitWindows({ status: "ready", plan: null, windows: monthly }).main.map((x) => x.name)).toEqual(["b", "c"]);
   });
 });
