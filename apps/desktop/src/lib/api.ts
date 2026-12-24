@@ -186,6 +186,7 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   openArtifactView: (reference: string) => invoke<string>("open_artifact_view", { reference }),
   openArtifactLibrary: () => invoke<string>("open_artifact_library"),
+  listArtifacts: () => invoke<{ title: string; kind: string; url: string; updated_at: string }[]>("list_artifacts"),
   appInfo: () => invoke<AppInfo>("app_info"),
   readImage: (path: string) => invoke<string>("read_image", { path }),
   /** An image sent in a prompt, as a data: URL, by where it is in the log */

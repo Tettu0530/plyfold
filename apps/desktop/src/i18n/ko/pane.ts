@@ -195,7 +195,7 @@ export const pane: Record<keyof typeof source, string> = {
   gitFixChecksPrompt:
     "PR #{number}({url})의 체크가 실패하고 있습니다.\n{checks}\n\n로그에서 원인을 찾아 고친 뒤 커밋하세요. 로그는 gh pr checks {number} 또는 gh run view --log-failed로 볼 수 있습니다. push는 하지 마세요. 마지막에 무엇을 고쳤는지 정리해 주세요.",
   gitFailedChecksCount: "실패한 체크 {count}개",
-  previewNew: "새로운 브라우저",
+  previewNew: "브라우저",
   previewStart: "위의 필드에 URL을 입력하여 해당 페이지를 열어보세요",
   viewChanges: "Git 및 변경 사항 보기",
   resumeAt: "사용 제한에 도달했습니다. {when} 시점에 동일한 키로 다시 실행됩니다",

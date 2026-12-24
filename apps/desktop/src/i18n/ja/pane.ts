@@ -197,7 +197,7 @@ export const pane = {
   gitFixChecksPrompt:
     "PR #{number}（{url}）のチェックが失敗しています。\n{checks}\n\n失敗の原因をログで調べて直し、コミットしてください。ログは gh pr checks {number} や gh run view --log-failed で読めます。push はしないでください。最後に、何を直したかをまとめてください。",
   gitFailedChecksCount: "失敗したチェック {count} 件",
-  previewNew: "新規ブラウザ",
+  previewNew: "ブラウザ",
   previewStart: "上の欄に URL を入力すると開きます。",
   viewChanges: "Git と変更を見る",
   resumeAt: "利用上限に達しました。{when} に同じキーで自動再開します。",

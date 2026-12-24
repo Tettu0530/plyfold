@@ -195,7 +195,7 @@ export const pane: Record<keyof typeof source, string> = {
   gitFixChecksPrompt:
     "В PR #{number} ({url}) не проходят проверки.\n{checks}\n\nНайдите причину в логах, исправьте её и сделайте коммит. Логи можно прочитать командой gh pr checks {number} или gh run view --log-failed. Не отправляйте ветку (push). В конце кратко опишите, что вы исправили.",
   gitFailedChecksCount: "{count, plural, one {# проверка не прошла} few {# проверки не прошли} many {# проверок не прошло} other {# проверки не прошли}}",
-  previewNew: "Новый браузер",
+  previewNew: "Браузер",
   previewStart: "Введите URL-адрес в поле выше, чтобы открыть его",
   viewChanges: "Просмотр Git-а и изменений",
   resumeAt: "Приходит к лимиту использования. Возобновляется с той же клавиши в {when}",

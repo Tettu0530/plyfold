@@ -1,14 +1,14 @@
 // A pane that shows a web page: a dev server the agent started (http://localhost:5173 and the like), or any site.
 // In the app the page is a native webview over the pane (BrowserView), so no site is refused for being framed and
 // sign-ins persist. In a browser (development) it is a sandboxed iframe, and pages that forbid framing stay blank.
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, X } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Globe, LayoutGrid, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
 import { useT } from "@/i18n";
 import { api, browser, inTauri, onBrowserEvent } from "@/lib/api";
 import { nativeBrowser } from "@/lib/platform";
-import { normalizeUrl } from "@/lib/urls";
+import { artifactIdOfUrl, normalizeUrl } from "@/lib/urls";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { useFoundUrls, useSessionPorts } from "../BrowserButton";
@@ -86,6 +86,15 @@ export function PreviewPane({ index, id, active }: { index: number; id: string; 
   const go = () => {
     const next = normalizeUrl(draft);
     if (!next) return;
+    // An artifact's own address opens in the artifact view, once the bundled runtime confirms that it serves it
+    const artifact = inTauri ? artifactIdOfUrl(next) : null;
+    if (artifact) {
+      void api.openArtifactView(`open-artifact://artifact/${artifact}`).then(
+        (view) => useStore.getState().showArtifactIn(id, view),
+        () => setPreviewUrl(id, next),
+      );
+      return;
+    }
     if (next === url) setNonce((n) => n + 1);
     else setPreviewUrl(id, next);
   };
@@ -185,7 +194,7 @@ export function PreviewPane({ index, id, active }: { index: number; id: string; 
         </div>
       </PaneMenu>
       {empty ? (
-        <StartPage onOpen={(u) => setPreviewUrl(id, u)} />
+        <StartPage onOpen={(u) => setPreviewUrl(id, u)} onArtifact={(u) => useStore.getState().showArtifactIn(id, u)} />
       ) : nativeBrowser ? (
         <>
           {/* The page itself is drawn by the native view; what is told about a slow load goes here, above it */}
@@ -221,13 +230,71 @@ export function PreviewPane({ index, id, active }: { index: number; id: string; 
   );
 }
 
-/** What an empty browser pane shows: the URLs agents printed in the sessions on screen */
-function StartPage({ onOpen }: { onOpen: (url: string) => void }) {
+/** Artifacts listed on the start page; the library has the rest */
+const RECENT_ARTIFACTS = 6;
+
+/** The latest artifacts, and the way to the whole library */
+function RecentArtifacts({ onOpen }: { onOpen: (url: string) => void }) {
+  const t = useT();
+  const [items, setItems] = useState<Awaited<ReturnType<typeof api.listArtifacts>> | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api.listArtifacts().then(
+      (list) => alive && setItems(list),
+      (problem) => alive && setError(String(problem)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const openLibrary = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      onOpen(await api.openArtifactLibrary());
+    } catch (problem) {
+      setError(String(problem));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col">
+      <span className="pb-1 text-xs font-medium text-muted-foreground">{t("pane.artifact")}</span>
+      {items?.slice(0, RECENT_ARTIFACTS).map((item) => (
+        <button key={item.url} type="button" onClick={() => onOpen(item.url)} className={ROW}>
+          <AppWindow className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 truncate text-sm">{item.title || t("pane.artifact")}</span>
+        </button>
+      ))}
+      <button type="button" disabled={busy} onClick={() => void openLibrary()} className={ROW}>
+        {busy || (!items && !error) ? (
+          <Spinner className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        ) : (
+          <LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        )}
+        <span className="text-sm">{t("pane.artifactAll")}</span>
+        {items && items.length > RECENT_ARTIFACTS && <span className="text-xs text-muted-foreground tabular">{items.length}</span>}
+      </button>
+      {error && (
+        <p role="alert" className="m-0 pt-1 text-xs break-words text-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const ROW = "-mx-1.5 flex h-7 items-center gap-2 rounded-md px-1.5 text-left hover:bg-accent disabled:opacity-40";
+
+/** What an empty browser tab shows: the URLs agents printed in the sessions on screen, their ports, and artifacts */
+function StartPage({ onOpen, onArtifact }: { onOpen: (url: string) => void; onArtifact: (url: string) => void }) {
   const t = useT();
   const urls = useFoundUrls();
   const ports = useSessionPorts().filter((p) => !urls.some((u) => u.startsWith(p.url.replace(/\/$/, ""))));
   return (
-    <div className="flex min-h-0 grow flex-col gap-2 overflow-y-auto px-4 py-4">
+    <div className="flex min-h-0 grow flex-col gap-4 overflow-y-auto px-4 py-4">
       <p className="m-0 text-xs text-muted-foreground">{t("pane.previewStart")}</p>
       {urls.length > 0 && (
         <div className="flex flex-col">
@@ -257,6 +324,7 @@ function StartPage({ onOpen }: { onOpen: (url: string) => void }) {
           ))}
         </div>
       )}
+      {inTauri && <RecentArtifacts onOpen={onArtifact} />}
     </div>
   );
 }

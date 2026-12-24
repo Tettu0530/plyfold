@@ -850,6 +850,10 @@ export interface State extends PaneTabs {
   setPreviewUrl: (id: string, url: string) => void;
   /** Open Open Artifact (library or a specific artifact) in its dedicated pane */
   openArtifact: (url: string, anchor: string, slot?: number) => void;
+  /** Show an artifact page (the library or one artifact) in place of a browser tab */
+  showArtifactIn: (tab: string, url: string) => void;
+  /** Put the browser's start page in place of an artifact tab */
+  showBrowserStart: (tab: string) => void;
   setArtifactUrl: (id: string, url: string, fromLibrary?: boolean) => void;
   /** Handle an event pushed from the Open Artifact harness bridge */
   applyArtifactEvent: (event: ArtifactEvent) => void;
@@ -1504,6 +1508,29 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         return;
       }
       void get().openInPane(id, slot ?? s.focusedPane, anchor);
+    },
+    showArtifactIn: (tab, url) => {
+      const s = get();
+      const slot = paneOf(s, tab);
+      const artifactId = artifactIdOfUrl(url);
+      const id = artifactId ? `artifact:${artifactId}` : ARTIFACT_LIBRARY_PANE;
+      const anchor = s.previews[tab]?.anchor ?? "app:browser";
+      // Already open somewhere: that tab is shown, and the browser tab it was picked in goes away
+      if (slot === undefined || paneOf(s, id) !== undefined || viewWith(s.viewTabs, id)) {
+        if (slot !== undefined) get().closeTab(slot, tab);
+        get().openArtifact(url, anchor);
+        return;
+      }
+      const page: ArtifactPage = { url, libraryUrl: artifactLibraryUrl(url) ?? url, fromLibrary: true, anchor };
+      set({ artifacts: { ...s.artifacts, [id]: page }, ...swapTab(s, tab, id) });
+      set((now) => ({ previews: Object.fromEntries(Object.entries(now.previews).filter(([key]) => key !== tab)) }));
+    },
+    showBrowserStart: (tab) => {
+      const s = get();
+      if (!s.artifacts[tab]) return;
+      const id = `preview:${Date.now()}`;
+      set({ previews: { ...s.previews, [id]: { url: "", anchor: s.artifacts[tab].anchor } }, ...swapTab(s, tab, id) });
+      set((now) => ({ artifacts: Object.fromEntries(Object.entries(now.artifacts).filter(([key]) => key !== tab)) }));
     },
     setArtifactUrl: (id, url, fromLibrary) =>
       set((s) => {

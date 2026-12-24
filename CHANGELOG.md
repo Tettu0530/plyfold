@@ -14,6 +14,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Changed
 
 - Opening a session no longer swaps the panes for the layout it was last seen in without a visible sign; its view's tab is selected instead. Views, with their Git, diff and file tabs, come back after a restart.
+- Artifacts and web pages share one Browser button. Its start page lists dev server addresses, session ports and your latest artifacts, and an artifact opens in the same tab under the same bar as a web page. Typing an artifact's address opens it there too.
 - A view with a single tab does not repeat its name under the title bar.
 - The candidates of a comparison open together in the view they were started from, even when you move to another view meanwhile.
 

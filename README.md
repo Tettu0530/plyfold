@@ -69,7 +69,7 @@ See [docs/agents.md](docs/agents.md) for the details.
 
 - A browser pane for dev servers the agent started or any site (a native webview, so sites that forbid framing work and sign-ins stay)
 - Terminals in the session's folder, and a viewer for Markdown and local files
-- [Open Artifact](https://openartifact.net/): ask an agent that supports stdio MCP to make a slide deck or a whiteboard, then browse and edit it in the Artifacts pane. Artifacts are kept per session, apart from the worktree
+- [Open Artifact](https://openartifact.net/): ask an agent that supports stdio MCP to make a slide deck or a whiteboard, then browse and edit it from the Browser start page. Artifacts are kept per session, apart from the worktree
 
 ![A slide deck artifact open in the Artifacts pane next to the session that made it](docs/assets/open-artifact.png)
 
