@@ -817,6 +817,8 @@ export interface State extends PaneTabs {
   openInNewView: (id: string) => Promise<void>;
   /** The views open as tabs in the title bar (see state/viewTabs.ts); the one with `view: null` is on screen */
   viewTabs: ViewTab[];
+  /** Open an empty view after the one on screen, ready to be filled. One that is empty already is used as it is */
+  openEmptyView: () => void;
   /** Put the view on screen away and bring another one back */
   showView: (viewId: string) => void;
   /** Close a view. Its sessions stay in the sidebar, and opening one brings the view back */
@@ -3274,6 +3276,12 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       }
       afterViewChange();
       return get().openInPane(id);
+    },
+
+    openEmptyView: () => {
+      set({ profilesView: null, settingsView: null, pluginsView: false });
+      if (openTabs(get()).length > 0) set((s) => changeView(s, null, asSaved(singleView([]))));
+      afterViewChange();
     },
 
     showView: (viewId) => {

@@ -147,6 +147,7 @@ function useShortcuts() {
         closePane: () => s.paneCount > 1 && s.removePane(s.focusedPane),
         focusNext: () => step(1),
         focusPrev: () => step(-1),
+        newView: () => s.openEmptyView(),
         nextView: () => stepView(1),
         prevView: () => stepView(-1),
         closeView: () => {

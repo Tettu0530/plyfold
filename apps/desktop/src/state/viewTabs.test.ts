@@ -93,6 +93,27 @@ describe("view tabs", () => {
     expect(tabsOf()).toEqual([["a", "b"]]);
   });
 
+  it("opens an empty view to fill, and only one at a time", async () => {
+    store().openSettings();
+    store().openEmptyView();
+    expect(store().settingsView).toBeNull();
+    expect(tabsOf()).toEqual([["a"], []]);
+    store().openEmptyView();
+    expect(tabsOf()).toEqual([["a"], []]);
+    await store().switchToSession("b");
+    expect(tabsOf()).toEqual([["a"], ["b"]]);
+    // Left empty, it goes when another view is shown
+    store().openEmptyView();
+    store().showView("v1");
+    expect(tabsOf()).toEqual([["a"], ["b"]]);
+  });
+
+  it("starts a new session in an empty view", () => {
+    store().openEmptyView();
+    store().newDraft();
+    expect(tabsOf()).toEqual([["a"], [expect.stringMatching(/^draft:/)]]);
+  });
+
   it("keeps a new session's text when its view is closed", () => {
     store().newDraft();
     const draft = openTabs(store()).find((id) => id !== "a")!;
