@@ -192,11 +192,6 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
             e.preventDefault();
           }}
         >
-          <ContextMenu.Item className={MENU_ITEM} onSelect={openEmptyView}>
-            <Plus className="size-3.5 text-muted-foreground" aria-hidden />
-            {t("app.newView")}
-          </ContextMenu.Item>
-          <MenuDivider />
           <ContextMenu.Item className={MENU_ITEM} onSelect={() => closeView(tab.id)}>
             <X className="size-3.5 text-muted-foreground" aria-hidden />
             {t("common.close")}
@@ -217,6 +212,10 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
             {t(only ? "sessionMenu.rename" : "app.renameView")}
           </ContextMenu.Item>
           <MenuDivider />
+          <ContextMenu.Item className={MENU_ITEM} onSelect={openEmptyView}>
+            <Plus className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("app.newView")}
+          </ContextMenu.Item>
           <SplitItems
             onSplit={(edge) => {
               showView(tab.id);
