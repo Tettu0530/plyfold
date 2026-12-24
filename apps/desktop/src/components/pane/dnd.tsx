@@ -2,7 +2,7 @@
 // so HTML5 drag events are not reliable here).
 //
 // Tabs and sidebar sessions insert into a tab strip, join a pane at its center, or split along its edges.
-// Dragging a pane header moves the entire group.
+// Dragging a pane header moves the entire group. Dragging a view's tab in the title bar reorders the views.
 // While dragging, the target pane is blurred and the drop area is outlined with a label saying what will happen.
 // esc cancels. A drag starts only after the pointer moves a few pixels, so clicks stay clicks
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, ArrowLeftRight, PanelTop } from "lucide-react";
@@ -20,6 +20,8 @@ export type DragItem =
   | { kind: "session"; id: string; title: string; agent: string }
   | { kind: "tab"; id: string; title: string; agent?: string }
   | { kind: "pane"; slot: number; title: string; agent?: string }
+  /** A view's tab in the title bar, dragged to reorder the views */
+  | { kind: "view"; id: string; title: string; agent?: undefined }
   /** A sidebar group header, dragged to reorder the groups */
   | { kind: "group"; key: string; title: string; agent?: undefined };
 
@@ -46,7 +48,30 @@ const EDGE = 0.25;
 const MIN_W = 240;
 const MIN_H = 160;
 
+/** How far above or below the title bar's tabs a dragged view still finds its place (px) */
+const VIEW_BAR_REACH = 40;
+
+/** Where a dragged view goes among the tabs of the title bar */
+function viewPlace(x: number, y: number, id: string): ReorderTarget | null {
+  const bar = document.querySelector<HTMLElement>("[data-view-bar]");
+  if (!bar) return null;
+  const box = bar.getBoundingClientRect();
+  if (y < box.top - VIEW_BAR_REACH || y > box.bottom + VIEW_BAR_REACH) return null;
+  const tabs = [...bar.querySelectorAll<HTMLElement>("[data-view-tab]")].map((el) => ({ id: el.dataset.viewTab!, rect: el.getBoundingClientRect() }));
+  const at = tabs.findIndex((tab) => x < (tab.rect.left + tab.rect.right) / 2);
+  const next = at < 0 ? undefined : tabs[at];
+  const from = tabs.findIndex((tab) => tab.id === id);
+  const to = at < 0 ? tabs.length : at;
+  // Beside itself it stays where it is
+  if (from < 0 || to === from || to === from + 1) return null;
+  const edge = next ? next.rect.left - 2 : tabs[tabs.length - 1].rect.right + 2;
+  const left = Math.min(box.right - 2, Math.max(box.left, edge - 1));
+  const { top, height } = tabs[from].rect;
+  return { zone: "reorder", rect: new DOMRect(left, top, 2, height), apply: () => useStore.getState().moveView(id, next?.id ?? null) };
+}
+
 function hitTest(x: number, y: number, item: DragItem): Target | null {
+  if (item.kind === "view") return viewPlace(x, y, item.id);
   // Over the sidebar a drop reorders; it never opens a pane from there
   const inSidebar = sidebarTarget(x, y, item);
   if (inSidebar !== undefined) return inSidebar;
@@ -94,7 +119,7 @@ function hitTest(x: number, y: number, item: DragItem): Target | null {
 
 function drop(item: DragItem, target: Target) {
   if (target.zone === "reorder") return target.apply();
-  if (item.kind === "group") return;
+  if (item.kind === "group" || item.kind === "view") return;
   const s = useStore.getState();
   if (target.zone === "view") {
     if (item.kind !== "pane") s.moveToView(item.id, target.id);

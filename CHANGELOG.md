@@ -13,6 +13,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
   - Encrypted notifications, sent straight from your computer to the phone's push service. None come while you are using the computer.
 - ⌃⌘1 to ⌃⌘9 (Ctrl+Shift+1 to 9 on Windows and Linux) go to a view by its place in the title bar.
 - Open a new, empty view with the + after the tabs in the title bar, ⌘⇧N (Ctrl+Shift+N), search (⌘K) or the menu of a view's tab.
+- Drag a view's tab in the title bar to reorder the views.
 - Settings → Repositories can be searched, lists the repositories used last first, and opens each on a page of its own. The settings button on a repository in the sidebar goes straight to it.
 
 ### Changed

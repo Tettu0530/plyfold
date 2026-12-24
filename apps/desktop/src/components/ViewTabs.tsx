@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { awaitsWorkflow, isArtifact, isAsking, isCompare, isDraft, isFiles, isGit, isResting, isTerminal, useStore, type State } from "@/state/store";
 import { leaves } from "@/state/layout";
 import { frontSessions, viewNames, type ViewTab } from "@/state/viewTabs";
+import { startDrag } from "./pane/dnd";
 import { MenuDivider, SplitItems } from "./pane/PaneMenu";
 import { MENU_ITEM, pickByKey } from "./SessionMenu";
 import { ProviderLogo, StatusIcon } from "./icons";
@@ -158,6 +159,8 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
           ) : (
             <button
               type="button"
+              data-drag-ok
+              onPointerDown={(e) => others && startDrag(e, () => ({ kind: "view", id: tab.id, title: view.label }))}
               aria-current={current ? "true" : undefined}
               title={tab.name ? `${tab.name}\n${view.titles.join("\n")}` : view.titles.join("\n") || undefined}
               onClick={() => showView(tab.id)}
@@ -247,7 +250,12 @@ export function ViewTabs() {
   const tabs = useStore((s) => s.viewTabs);
   return (
     <div data-tauri-drag-region className="flex h-full min-w-0 items-center gap-1 pr-10 pl-2">
-      <nav data-tauri-drag-region aria-label={t("app.views")} className="flex h-full min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      <nav
+        data-tauri-drag-region
+        data-view-bar
+        aria-label={t("app.views")}
+        className="flex h-full min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+      >
         {tabs.map((tab) => (
           <View key={tab.id} tab={tab} others={tabs.length > 1} />
         ))}

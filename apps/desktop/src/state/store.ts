@@ -113,6 +113,7 @@ import {
   besideInViews,
   newViewId,
   parseViews,
+  placeView,
   putAway,
   replaceInViews,
   serializeViews,
@@ -820,6 +821,8 @@ export interface State extends PaneTabs {
   closeOtherViews: (viewId: string) => void;
   /** Name a view; an empty name goes back to the names of its sessions */
   renameView: (viewId: string, name: string) => void;
+  /** Reorder the tabs in the title bar: put a view before another one, or last (null) */
+  moveView: (viewId: string, before: string | null) => void;
   /** Move a session, with its companion tabs, into another view, beside what is there */
   moveToView: (id: string, viewId: string) => void;
   /** Files opened lately, newest first */
@@ -3231,6 +3234,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       for (const v of get().viewTabs) if (v.id !== viewId) get().closeView(v.id);
     },
     renameView: (viewId, name) => set((s) => ({ viewTabs: s.viewTabs.map((v) => (v.id === viewId ? { ...v, name: name.trim() || undefined } : v)) })),
+
+    moveView: (viewId, before) => set((s) => ({ viewTabs: placeView(s.viewTabs, viewId, before) })),
 
     moveToView: (id, viewId) => {
       const s = get();
