@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- The app icon on Windows fills its space, so it is as large as other apps' icons in the taskbar. It kept the margin that macOS icons have.
+
 ## [0.29.0] - 2026-12-24
 
 ### Added
