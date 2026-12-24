@@ -186,6 +186,8 @@ impl Engine {
                 turn_text: Mutex::new(String::new()),
                 quiet: Mutex::new(None),
                 autonomous_turn: Mutex::new(None),
+                unprompted_copy: AtomicBool::new(matches!(resume, Resume::Fork(_))),
+                dropped_turn: Mutex::new(None),
                 tasks: Mutex::new(HashSet::new()),
                 tool_calls: Mutex::new(HashMap::new()),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
