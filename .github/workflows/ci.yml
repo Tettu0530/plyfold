@@ -93,6 +93,34 @@ jobs:
         working-directory: apps/desktop
         run: npm run tauri build
 
+      # Open Artifact's Node outlives the app, and a running program cannot be overwritten on Windows
+      - name: Update and uninstall while the bundled Node runs
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $setup = (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          function Install { (Start-Process $setup -ArgumentList '/S' -PassThru -Wait).ExitCode }
+          if ((Install) -ne 0) { throw 'the first install failed' }
+          $node = Get-ChildItem $env:LOCALAPPDATA/Plyfold/artifact/node/win32-*.exe | Select-Object -First 1
+          if (-not $node) { throw 'the bundled Node was not installed' }
+          function Run { Start-Process $node.FullName -ArgumentList '-e', '"setInterval(()=>{},1000)"' -PassThru -WindowStyle Hidden }
+          $other = Start-Process node -ArgumentList '-e', '"setInterval(()=>{},1000)"' -PassThru -WindowStyle Hidden
+          $held = Run
+          Start-Sleep 2
+          if ($held.HasExited) { throw 'the bundled Node did not keep running' }
+          Add-Content (Get-ChildItem $node.DirectoryName -Filter 'LICENSE-node*' | Select-Object -First 1).FullName 'changed'
+          if ((Install) -ne 0) { throw 'the update failed while the bundled Node was running' }
+          if (-not $held.HasExited) { throw 'the bundled Node still runs after the update' }
+          if ((Get-Content (Get-ChildItem $node.DirectoryName -Filter 'LICENSE-node*' | Select-Object -First 1).FullName -Tail 1) -eq 'changed') { throw 'the update did not replace the files' }
+          $held = Run
+          Start-Sleep 2
+          Start-Process "$env:LOCALAPPDATA/Plyfold/uninstall.exe" -ArgumentList '/S' -Wait
+          $until = (Get-Date).AddSeconds(60)
+          while ((Test-Path $node.FullName) -and (Get-Date) -lt $until) { Start-Sleep 1 }
+          if (Test-Path $node.FullName) { throw 'the uninstaller left the bundled Node behind' }
+          if ($other.HasExited) { throw 'a Node outside the install folder was stopped' }
+          Stop-Process $other
+
       - name: Upload installers
         uses: actions/upload-artifact@v7
         with:
