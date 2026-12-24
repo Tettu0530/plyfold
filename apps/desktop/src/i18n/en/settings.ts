@@ -83,6 +83,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbReserved: "The system or text editing already uses these keys",
   kbMoved: "Removed from “{action}”",
   kbSelectTab: "Switch tabs in the focused pane",
+  kbSelectView: "Go to view",
   kbCloseTab: "Close the active tab",
   kbFixed: "Can't be changed",
   kbNewSession: "New session",

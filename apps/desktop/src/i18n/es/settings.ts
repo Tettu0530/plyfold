@@ -85,6 +85,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbReserved: "El sistema o la edición de texto ya usan estas teclas.",
   kbMoved: "Quitado de “{action}”",
   kbSelectTab: "Cambiar pestañas en el panel activo",
+  kbSelectView: "Ir a la vista",
   kbCloseTab: "Cerrar la pestaña activa",
   kbFixed: "No se puede cambiar",
   kbNewSession: "Nueva sesión",

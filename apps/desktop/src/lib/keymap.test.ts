@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { actionFor, bindingsOf, comboOf, comboProblem, DEFAULT_BINDINGS, keysOf, rebind } from "./keymap";
+import { actionFor, bindingsOf, comboOf, comboProblem, DEFAULT_BINDINGS, keysOf, rebind, VIEW_MODS } from "./keymap";
 
 const ev = (code: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
   code,
@@ -43,6 +43,7 @@ describe("keymap", () => {
     expect(comboProblem("f5")).toBeNull();
     expect(comboProblem("cmd+c")).toBe("reserved");
     expect(comboProblem("cmd+3")).toBe("reserved");
+    expect(comboProblem(`${VIEW_MODS}+3`)).toBe("reserved");
     expect(comboProblem("ctrl+k")).toBeNull();
   });
 

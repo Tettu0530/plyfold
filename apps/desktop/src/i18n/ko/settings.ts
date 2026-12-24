@@ -79,6 +79,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbReserved: "시스템 또는 텍스트 편집에서 이미 사용 중인 키입니다",
   kbMoved: "“{action}”에서 제거됨",
   kbSelectTab: "포커스된 패널의 탭 전환",
+  kbSelectView: "화면으로 이동",
   kbCloseTab: "활성 탭 닫기",
   kbFixed: "변경할 수 없습니다",
   kbNewSession: "새 세션",

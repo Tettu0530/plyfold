@@ -81,6 +81,7 @@ export const settings = {
   kbReserved: "システムまたはテキスト編集で使用されているキーです",
   kbMoved: "「{action}」の割り当てを解除しました",
   kbSelectTab: "ペイン内のタブに切り替え",
+  kbSelectView: "画面に切り替え",
   kbCloseTab: "選択中のタブを閉じる",
   kbFixed: "変更できません",
   kbNewSession: "新しいセッション",

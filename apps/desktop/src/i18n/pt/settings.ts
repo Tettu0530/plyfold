@@ -85,6 +85,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbReserved: "O sistema ou a edição de texto já usa estas teclas",
   kbMoved: "Removido de “{action}”",
   kbSelectTab: "Alternar abas no painel em foco",
+  kbSelectView: "Ir para a visualização",
   kbCloseTab: "Fechar a aba ativa",
   kbFixed: "Não pode ser alterado",
   kbNewSession: "Nova sessão",
