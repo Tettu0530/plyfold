@@ -51,7 +51,7 @@ export const SESSION_LAYOUTS_KEY = "plyfold.sessionLayouts";
 export const isCompanion = (id: string) => isGit(id) || isFiles(id) || isDiff(id) || isTerminal(id) || isPreview(id) || isFile(id) || isSubagent(id);
 
 /** A tab that shows a session itself (not a draft, companion, comparison or artifact) */
-export const isSessionTab = (id: string) => !isDraft(id) && !isCompanion(id) && !isCompare(id) && !isArtifact(id);
+export const isSessionTab = (id: string): boolean => !isDraft(id) && !isCompanion(id) && !isCompare(id) && !isArtifact(id);
 
 /**
  * The session a tab belongs to: a session tab is its own; a Git, Files, diff or terminal tab names its session; a
@@ -172,7 +172,7 @@ export function trimSaved(saved: Record<string, SessionLayout>, max = MAX_SAVED)
  * Tabs that can come back after a restart. Drafts, artifacts and subagent peeks need state that is gone by then, and a
  * terminal's shell ends with the app (a saved one would start a shell out of sight, as a parked terminal)
  */
-const persistable = (id: string) => !isDraft(id) && !isArtifact(id) && !isSubagent(id) && !isTerminal(id);
+export const persistable = (id: string) => !isDraft(id) && !isArtifact(id) && !isSubagent(id) && !isTerminal(id);
 
 /** For localStorage: only what can come back after a restart */
 export function serializeSaved(saved: Record<string, SessionLayout>): string {

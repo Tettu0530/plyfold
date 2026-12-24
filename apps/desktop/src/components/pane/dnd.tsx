@@ -23,7 +23,11 @@ export type DragItem =
   /** A sidebar group header, dragged to reorder the groups */
   | { kind: "group"; key: string; title: string; agent?: undefined };
 
-type Target = { slot: number; zone: Zone; rect: DOMRect } | { slot: number; zone: "insert"; rect: DOMRect; index: number } | ReorderTarget;
+type Target =
+  | { zone: "view"; id: string; rect: DOMRect }
+  | { slot: number; zone: Zone; rect: DOMRect }
+  | { slot: number; zone: "insert"; rect: DOMRect; index: number }
+  | ReorderTarget;
 
 interface DragState {
   item: DragItem | null;
@@ -47,6 +51,12 @@ function hitTest(x: number, y: number, item: DragItem): Target | null {
   const inSidebar = sidebarTarget(x, y, item);
   if (inSidebar !== undefined) return inSidebar;
   if (item.kind === "group") return null;
+  // A session dropped on a view's tab in the title bar moves into that view
+  const viewTab = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-view-tab]");
+  if (viewTab) {
+    const movable = item.kind !== "pane" && !!useStore.getState().sessions[item.id] && viewTab.dataset.current !== "true";
+    return movable ? { zone: "view", id: viewTab.dataset.viewTab!, rect: viewTab.getBoundingClientRect() } : null;
+  }
   const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-pane-index]");
   if (!el) return null;
   const slot = Number(el.dataset.paneIndex);
@@ -58,7 +68,7 @@ function hitTest(x: number, y: number, item: DragItem): Target | null {
   if (item.kind !== "pane" && bar && barRect && x >= barRect.left && x <= barRect.right && y >= barRect.top && y <= barRect.bottom) {
     const tabs = Array.from(bar.querySelectorAll("[data-tab-item]"), (tab) => tab.getBoundingClientRect());
     const before = tabs.findIndex((tab) => x < (tab.left + tab.right) / 2);
-    const index = before < 0 ? tabs.length : before;
+    const index = before < 0 ? tabsAt(state, slot).length : before;
     const position = tabs[index]?.left ?? tabs.at(-1)?.right ?? barRect.left;
     const left = Math.min(barRect.right - 2, Math.max(barRect.left, position - 1));
     return { slot, zone: "insert", index, rect: new DOMRect(left, barRect.top + 4, 2, barRect.height - 8) };
@@ -86,6 +96,10 @@ function drop(item: DragItem, target: Target) {
   if (target.zone === "reorder") return target.apply();
   if (item.kind === "group") return;
   const s = useStore.getState();
+  if (target.zone === "view") {
+    if (item.kind !== "pane") s.moveToView(item.id, target.id);
+    return;
+  }
   const { slot, zone } = target;
   if (item.kind === "pane") {
     if (zone !== "insert") s.movePane(item.slot, slot, zone);
@@ -188,7 +202,7 @@ function zoneRect(r: DOMRect, zone: Zone) {
 export function DragLayer() {
   const t = useT();
   const { item, x, y, target } = useDrag();
-  const paneTarget = target && target.zone !== "insert" && target.zone !== "reorder" ? target : null;
+  const paneTarget = target && target.zone !== "insert" && target.zone !== "reorder" && target.zone !== "view" ? target : null;
   const swap = item?.kind === "pane" && target?.zone === "center";
   const label = paneTarget
     ? swap
@@ -228,6 +242,14 @@ export function DragLayer() {
           aria-hidden
           style={{ left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}
           className="pointer-events-none fixed z-[71] rounded-full bg-foreground"
+        />
+      )}
+
+      {target?.zone === "view" && (
+        <div
+          aria-hidden
+          style={{ left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}
+          className="pointer-events-none fixed z-[71] rounded-md border-2 border-foreground/40"
         />
       )}
 

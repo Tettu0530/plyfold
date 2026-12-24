@@ -40,7 +40,7 @@ function openItem(item: InboxItem) {
   setInboxOpen(false);
   if (item.kind === "checkFailed" && item.group?.kind === "comparison") return s.openCompare(item.group.id, item.sessionId);
   if (item.kind === "error") s.markNotificationsRead([{ kind: "attention", sessionId: item.sessionId, status: "error", at: item.at }]);
-  void s.openInPane(item.sessionId);
+  void s.switchToSession(item.sessionId);
   // A failed workflow shows why in its side panel
   if (item.kind === "workflowFailed") s.openSidePanel(item.sessionId, { tab: "workflow", workflowId: item.workflowId, sessionId: null });
 }

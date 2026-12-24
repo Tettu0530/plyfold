@@ -4,6 +4,19 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Tabs in the title bar, one per view. A view is a whole pane layout, so sessions placed side by side stay together and open together from the sidebar, a notification or the inbox. Drop a session on a tab to move it into that view.
+- A session opened from the sidebar shows in a preview tab, in italics, which the next one replaces. Sending a message, splitting the view or renaming the tab keeps it.
+- ⌘⇧] and ⌘⇧[ (Ctrl+Shift) go to the next and previous view, and ⌘⇧W closes one. The keys can be changed in Settings.
+- Double-click a view's tab to rename it. The menu at the end of the tabs lists every view.
+
+### Changed
+
+- Opening a session no longer swaps the panes for the layout it was last seen in without a visible sign; its view's tab is selected instead. Views, with their Git, diff and file tabs, come back after a restart.
+- A view with a single tab does not repeat its name under the title bar.
+- The candidates of a comparison open together in the view they were started from, even when you move to another view meanwhile.
+
 ### Fixed
 
 - Starting several sessions at once in one repository, as workflows do, could fail one of them with "failed to read .git/worktrees/…/commondir": git had met another worktree still being written. Plyfold now tries again.

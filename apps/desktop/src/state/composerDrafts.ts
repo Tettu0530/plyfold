@@ -81,3 +81,9 @@ export function dropComposerDrafts(scopes: Iterable<string>) {
   for (const scope of scopes) changed = drafts.delete(scope) || changed;
   if (changed) schedule();
 }
+
+/** Something is typed or attached in this input */
+export function hasComposerDraft(scope: string): boolean {
+  const d = drafts.get(scope);
+  return !!d && !empty(d);
+}

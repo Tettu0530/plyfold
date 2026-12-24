@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { leaves, type LayoutNode } from "@/state/layout";
 import { tabsAt } from "@/state/paneTabs";
 import { parkedTerminals } from "@/state/sessionLayouts";
+import { putAway } from "@/state/viewTabs";
 import { isTerminal, useStore } from "@/state/store";
 import { EmptyPane, Pane } from "./Pane";
 import { PaneMenu } from "./PaneMenu";
@@ -76,10 +77,11 @@ function TabContents({ layout }: { layout: LayoutNode }) {
   const panes = useStore((s) => s.panes);
   const paneTabs = useStore((s) => s.paneTabs);
   const sessionLayouts = useStore((s) => s.sessionLayouts);
+  const viewTabs = useStore((s) => s.viewTabs);
   const shown = leaves(layout).flatMap((index) => tabsAt({ panes, paneTabs }, index).map((id) => ({ index, id })));
   // Terminals of a session whose view is put away keep running, out of sight, until that view comes back
   const parked = parkedTerminals(
-    sessionLayouts,
+    putAway(sessionLayouts, viewTabs),
     shown.map((tab) => tab.id),
   );
   return [

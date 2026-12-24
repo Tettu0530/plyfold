@@ -71,7 +71,7 @@ export function MailCall({ tool }: { tool: ToolCall }) {
         {to && title ? (
           <button
             type="button"
-            onClick={() => void useStore.getState().openInPane(to).catch(console.error)}
+            onClick={() => void useStore.getState().switchToSession(to).catch(console.error)}
             className="min-w-0 truncate rounded-sm text-left font-medium hover:underline"
           >
             {t("transcript.mailTo", { title })}

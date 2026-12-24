@@ -48,7 +48,6 @@ export function Notifications() {
   const backgroundNotices = useStore((s) => s.backgroundNotices);
   const readAttention = useStore((s) => s.readAttention);
   const markNotificationsRead = useStore((s) => s.markNotificationsRead);
-  const openInPane = useStore((s) => s.openInPane);
   const [open, setOpen] = useState(false);
 
   // When the app regains focus, mark notifications for sessions shown in panes as read
@@ -177,7 +176,7 @@ export function Notifications() {
                 onClick={() => {
                   if (!i.read) markNotificationsRead([i.target]);
                   setOpen(false);
-                  void openInPane(i.id);
+                  void useStore.getState().switchToSession(i.id);
                 }}
                 className="flex min-w-0 grow items-start gap-2.5 rounded-md px-2 py-1.5 text-left"
               >
