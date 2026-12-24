@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use plyfold_store::{EventKind, SessionStatus};
+use plyfold_store::{EventKind, REPLAY_BEGIN, REPLAY_END, SessionStatus};
 use serde_json::Value;
 
 use crate::git::session_in_workspace;
@@ -221,6 +221,7 @@ impl Engine {
         if live.in_turn.swap(true, Ordering::SeqCst) {
             return Err(CoreError::Busy(id.into()));
         }
+        copy_prompted(&inner, id, &live);
         live.touch();
         live.stalled.store(false, Ordering::SeqCst);
         let clock = TurnClock::new();
@@ -406,6 +407,56 @@ pub(crate) fn yield_autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live) {
     inner.emit(EngineEvent::TurnEnded { session_id: id.to_string(), stop_reason: Some("cancelled".into()), error: None, limited: false });
     if !live.closing.load(Ordering::SeqCst) {
         inner.set_status(id, SessionStatus::Idle);
+    }
+}
+
+/// A conversation copied while its original has background work gets a notice about that work, and Claude Code answers
+/// the notice with a turn of its own: a side chat nobody has written in yet starts thinking, spends usage and can
+/// hang. Such a turn is stopped at the agent and kept out of the window and the history. Returns whether the update
+/// belongs to one, so the caller skips it
+pub(crate) async fn drop_copied_turn(inner: &Arc<Inner>, id: &str, live: &Live, acp_sid: &str, update: &Value) -> bool {
+    let task = update["asyncTaskId"].as_str().unwrap_or_default();
+    match update["sessionUpdate"].as_str() {
+        Some("async_task_spawned") if update["taskType"] == "turn" && !task.is_empty() => {
+            if !live.unprompted_copy.load(Ordering::SeqCst) || live.in_turn.load(Ordering::SeqCst) {
+                return false;
+            }
+            let first = live.dropped_turn.lock().unwrap().replace(task.to_string()).is_none();
+            if first {
+                let _ = inner.store.append_event(id, EventKind::Note, REPLAY_BEGIN);
+            }
+            let _ = live.client.cancel(acp_sid).await;
+            true
+        }
+        Some("async_task_state_update") => {
+            let ended = {
+                let mut dropped = live.dropped_turn.lock().unwrap();
+                if task.is_empty() || dropped.as_deref() != Some(task) {
+                    return false;
+                }
+                let ended = matches!(update["state"].as_str(), Some("completed" | "failed" | "stopped"));
+                if ended {
+                    *dropped = None;
+                }
+                ended
+            };
+            if ended {
+                let _ = inner.store.append_event(id, EventKind::Note, REPLAY_END);
+            }
+            true
+        }
+        Some("agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk" | "tool_call" | "tool_call_update" | "plan") => {
+            live.dropped_turn.lock().unwrap().is_some()
+        }
+        _ => false,
+    }
+}
+
+/// A prompt goes to the session: from here on the agent may start turns of its own, and what it sends is shown
+pub(crate) fn copy_prompted(inner: &Inner, id: &str, live: &Live) {
+    live.unprompted_copy.store(false, Ordering::SeqCst);
+    if live.dropped_turn.lock().unwrap().take().is_some() {
+        let _ = inner.store.append_event(id, EventKind::Note, REPLAY_END);
     }
 }
 

@@ -57,6 +57,11 @@ pub(crate) struct Live {
     /// A turn the agent started on its own (Claude Code, woken by a background task or an event), by the async task
     /// that stands for it. While it runs the session works like in a prompted turn
     pub(crate) autonomous_turn: Mutex<Option<String>>,
+    /// A copy of another conversation (a fork or a side chat) that has not been given a prompt yet. The agent has
+    /// nothing to do in it, so a turn it starts there by itself is stopped (see drop_copied_turn)
+    pub(crate) unprompted_copy: AtomicBool,
+    /// The async task of the turn being stopped that way. Until it ends, what it sends is not shown
+    pub(crate) dropped_turn: Mutex<Option<String>>,
     /// Background tasks of the main agent (async tasks other than turns) that have not ended. Stopping the agent
     /// would end them, so the session is not suspended while any run
     pub(crate) tasks: Mutex<HashSet<String>>,
