@@ -2,7 +2,7 @@
 // Coming back (the phone was locked, the network changed), it asks for what follows the last event it has
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { AgentForm, EventRecord, SessionStatus } from "@/lib/types";
+import type { AgentForm, ConfigOption, EventRecord, SessionStatus } from "@/lib/types";
 
 export interface RemoteSession {
   id: string;
@@ -49,6 +49,19 @@ export interface LogMessage {
   upto: number;
 }
 
+/** How the open session is set. Without options while its agent is not running */
+export interface Info {
+  session: string;
+  options: ConfigOption[];
+  /** Plyfold chose the mode, and it stays */
+  locked: boolean;
+  commands: { name: string; description: string; hint: string | null }[];
+  used: number | null;
+  size: number | null;
+  /** When the running turn began (ms) */
+  started: number | null;
+}
+
 /** Add what arrived to what the phone has. Events it already has are ignored */
 export function mergeLog(log: Log | undefined, message: LogMessage): Log {
   if (message.reset || !log) return { events: message.events, upto: message.upto, cut: message.cut ?? false };
@@ -67,6 +80,7 @@ export function useFeed(session: string | null) {
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   const [access, setAccess] = useState<Access>("view");
   const [logs, setLogs] = useState<Record<string, Log>>({});
+  const [info, setInfo] = useState<Info | null>(null);
   const upto = useRef(new Map<string, number>());
   const [attempt, setAttempt] = useState(0);
   const reconnect = useCallback(() => setAttempt((n) => n + 1), []);
@@ -83,6 +97,7 @@ export function useFeed(session: string | null) {
       setWaiting(state.waiting);
       setPhase("live");
     });
+    source.addEventListener("info", (e: MessageEvent<string>) => setInfo(JSON.parse(e.data) as Info));
     source.addEventListener("log", (e: MessageEvent<string>) => {
       const message = JSON.parse(e.data) as LogMessage;
       upto.current.set(message.session, message.upto);
@@ -123,5 +138,5 @@ export function useFeed(session: string | null) {
     };
   }, [reconnect]);
 
-  return { phase, access, sessions, waiting, log: session ? logs[session] : undefined, reconnect };
+  return { phase, access, sessions, waiting, log: session ? logs[session] : undefined, info: info && info.session === session ? info : null, reconnect };
 }

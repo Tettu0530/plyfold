@@ -30,8 +30,8 @@ async function post(path: string, body: unknown): Promise<Failure | null> {
   return answer instanceof Response ? null : answer;
 }
 
-/** First messages whose session started but which did not go, by session: the photos (the text is its draft) and why */
-export const unsent = new Map<string, { photos: string[]; failure: Failure }>();
+/** Photos of first messages that did not go though their session started, by session. The text is its draft */
+export const unsent = new Map<string, { photos: string[] }>();
 
 export interface NewSession {
   id: string;
@@ -55,6 +55,7 @@ export const send = {
     return answer instanceof Response ? ((await answer.json()) as { session: string; unsent: string | null }) : answer;
   },
   /** `id` is the same when the same message is sent again, so the computer runs it once */
+  option: (session: string, option: string, value: string) => post("/api/option", { session, option, value }),
   prompt: (session: string, id: string, text: string, images: string[]) => post("/api/prompt", { session, id, text, images }),
   stop: (session: string) => post("/api/stop", { session }),
   permission: (session: string, id: string, option: string) => post("/api/permission", { session, id, option }),

@@ -1,6 +1,6 @@
 // Photos for a message. The phone makes them smaller before sending: agents need no more, and a photo is several MB
-import { ImagePlus, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { X } from "lucide-react";
+import { useState } from "react";
 
 import { useT } from "@/i18n";
 
@@ -58,34 +58,22 @@ export function usePhotos(onChange: () => void, initial: string[] = []) {
 
 type Photos = ReturnType<typeof usePhotos>;
 
-export function AddPhoto({ photos, disabled }: { photos: Photos; disabled: boolean }) {
-  const t = useT();
-  const input = useRef<HTMLInputElement>(null);
+/** The phone's picker, opened by pressing something else */
+export function PhotoInput({ photos, ref }: { photos: Photos; ref: React.Ref<HTMLInputElement> }) {
   return (
-    <>
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        multiple
-        hidden
-        onChange={(e) => {
-          const files = [...(e.target.files ?? [])];
-          // The same photo can be picked again
-          e.target.value = "";
-          if (files.length) void photos.add(files);
-        }}
-      />
-      <button
-        type="button"
-        aria-label={t("remote.addPhoto")}
-        disabled={disabled || photos.reading || photos.photos.length >= MAX_PHOTOS}
-        onClick={() => input.current?.click()}
-        className="grid size-11 shrink-0 place-items-center text-muted-foreground disabled:opacity-50"
-      >
-        <ImagePlus className="size-5" aria-hidden />
-      </button>
-    </>
+    <input
+      ref={ref}
+      type="file"
+      accept="image/*"
+      multiple
+      hidden
+      onChange={(e) => {
+        const files = [...(e.target.files ?? [])];
+        // The same photo can be picked again
+        e.target.value = "";
+        if (files.length) void photos.add(files);
+      }}
+    />
   );
 }
 

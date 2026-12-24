@@ -25,8 +25,8 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine as _;
-use plyfold_core::{Attachment, Category, CoreError, Engine, EngineEvent, FormAnswer, StartSession, Waiting};
-use plyfold_store::{EventRecord, SessionStatus, WorkflowStatus};
+use plyfold_core::{Attachment, Category, ConfigOption, CoreError, Engine, EngineEvent, FormAnswer, SessionInfo, StartSession, Waiting};
+use plyfold_store::{EventKind, EventRecord, SessionStatus, WorkflowStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -52,6 +52,10 @@ const MAX_SENT_PROMPT: usize = 100_000;
 const MAX_BODY: usize = 512 * 1024;
 /// Photos the phone has already made smaller
 const MAX_IMAGES: usize = 4;
+/// The changes of one file, and of all files, that are sent whole
+const MAX_PATCH: usize = 200 * 1024;
+const MAX_PATCHES: usize = 1024 * 1024;
+const MAX_COMMANDS: usize = 200;
 const MAX_IMAGE: usize = 3 * 1024 * 1024;
 const MAX_MESSAGE: usize = MAX_BODY + MAX_IMAGES * (MAX_IMAGE / 3 * 4 + 1024);
 const MAX_SENT: usize = 64;
@@ -251,6 +255,18 @@ impl Remote {
         Ok(device.id)
     }
 
+    /// Whether the device behind a request may read this session
+    fn reads(&self, headers: &HeaderMap, session: &str) -> Result<(), StatusCode> {
+        let device = self.device(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        if !device.approved {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if !self.engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        Ok(())
+    }
+
     /// The same, for something done in this session
     fn operator(&self, headers: &HeaderMap, session: &str) -> Result<String, StatusCode> {
         let device = self.operates(headers)?;
@@ -341,6 +357,9 @@ fn router(remote: Arc<Remote>) -> axum::Router {
         .route("/api/events", get(events))
         .route("/api/prompt", post(prompt).layer(DefaultBodyLimit::max(MAX_MESSAGE)))
         .route("/api/new", get(choices))
+        .route("/api/option", post(option))
+        .route("/api/changes", get(changes))
+        .route("/api/image", get(image))
         .route("/api/start", post(start).layer(DefaultBodyLimit::max(MAX_MESSAGE)))
         .route("/api/stop", post(stop))
         .route("/api/push", get(push_state).post(set_push).layer(DefaultBodyLimit::max(8 * 1024)))
@@ -1125,6 +1144,132 @@ async fn screen(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bo
 }
 
 #[derive(Deserialize)]
+struct OptionBody {
+    session: String,
+    /// The option's id, or empty for the mode of an agent that has modes instead of options
+    option: String,
+    value: String,
+}
+
+/// Change the model, effort or mode of a running session, to one its agent offers
+async fn option(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<OptionBody>) -> Response {
+    if let Err(status) = remote.operator(&headers, &body.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    act(async move {
+        let info = engine.session_info(&body.session).ok_or_else(|| CoreError::NotRunning(body.session.clone()))?;
+        let offered = options_of(&info).into_iter().find(|o| o.id == body.option).is_some_and(|o| o.choices.iter().any(|c| c.value == body.value));
+        if !offered {
+            return Err(CoreError::Io(std::io::ErrorKind::InvalidInput.into()));
+        }
+        if body.option.is_empty() {
+            engine.set_mode(&body.session, &body.value).await
+        } else {
+            engine.set_config_option(&body.session, &body.option, &body.value).await
+        }
+    })
+    .await
+}
+
+/// What can be chosen in a session, with the modes of an agent that has no option for them
+fn options_of(info: &SessionInfo) -> Vec<ConfigOption> {
+    let mut options: Vec<_> = info.config.iter().filter(|o| o.category != Category::Other).cloned().collect();
+    if info.option(Category::Mode).is_none() && !info.modes.is_empty() {
+        options.push(ConfigOption {
+            id: String::new(),
+            name: String::new(),
+            category: Category::Mode,
+            current: info.current_mode.clone(),
+            choices: info.modes.clone(),
+        });
+    }
+    options
+}
+
+/// How the open session is set, how full its context is and since when it works; empty while its agent is not running
+fn info_data(engine: &Engine, session: &str) -> Option<Value> {
+    if !engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
+        return None;
+    }
+    let info = engine.session_info(session).unwrap_or_default();
+    let commands: Vec<_> =
+        info.commands.iter().take(MAX_COMMANDS).map(|c| json!({ "name": c.name, "description": cut(&c.description, 160), "hint": c.hint })).collect();
+    Some(json!({
+        "session": session, "options": options_of(&info), "locked": info.mode_locked, "commands": commands,
+        "used": info.context_used, "size": info.context_size, "started": info.live.map(|l| l.started_at_ms),
+    }))
+}
+
+#[derive(Deserialize)]
+struct ChangesQuery {
+    session: String,
+}
+
+/// What the session changed in its folder
+async fn changes(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(query): Query<ChangesQuery>) -> Response {
+    if let Err(status) = remote.reads(&headers, &query.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    match tauri::async_runtime::spawn_blocking(move || engine.diff(&query.session)).await {
+        Ok(Ok(diff)) => Json(json!({ "files": diff.files, "patch": small_patches(&diff.patch) })).into_response(),
+        Ok(Err(error)) => {
+            let (status, reason) = refusal(&error);
+            (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// A patch without the files too large to read on a phone, which are then only listed
+fn small_patches(patch: &str) -> String {
+    let mut left = MAX_PATCHES;
+    // Every line of a file's content starts with a space, a sign or a backslash
+    let mut starts: Vec<_> = patch.match_indices("diff --git ").map(|(at, _)| at).filter(|&at| at == 0 || patch.as_bytes()[at - 1] == b'\n').collect();
+    starts.push(patch.len());
+    let mut out = String::new();
+    for file in starts.windows(2).map(|w| &patch[w[0]..w[1]]) {
+        if file.len() <= MAX_PATCH && file.len() <= left {
+            left -= file.len();
+            out.push_str(file);
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct ImageQuery {
+    session: String,
+    /// The prompt's event in the log, and the image's place in the prompt
+    event: i64,
+    index: usize,
+}
+
+/// An image a person sent in this session. The log the phone gets leaves them out
+async fn image(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(query): Query<ImageQuery>) -> Response {
+    if let Err(status) = remote.reads(&headers, &query.session) {
+        return status.into_response();
+    }
+    let engine = remote.engine.clone();
+    let read = move || {
+        let event = engine.store().event(query.event).ok()??;
+        if event.session_id != query.session || !matches!(event.kind, EventKind::FrameOut | EventKind::ForkOut) {
+            return None;
+        }
+        let message: Value = serde_json::from_str(&event.payload).ok()?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(message["params"]["prompt"][query.index]["data"].as_str()?).ok()?;
+        // By what it is, not by what the log says: this answer must never be a page
+        let kind = plyfold_core::attach::sniff_image(&bytes)?;
+        Some((kind, bytes))
+    };
+    match tauri::async_runtime::spawn_blocking(read).await {
+        Ok(Some((kind, bytes))) => ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "private, max-age=86400, immutable")], bytes).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 struct EventsQuery {
     /// The conversation on screen
     session: Option<String>,
@@ -1167,8 +1312,11 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
     let mut engine_events = remote.engine.subscribe();
     let mut epoch = remote.epoch.subscribe();
     let (mut list, mut log) = (true, query.session.is_some());
+    let (mut info, mut last_info) = (query.session.is_some(), None);
     let mut after = query.after;
     let mut due = tokio::time::Instant::now();
+    // The first of everything goes at once
+    let mut gathering = true;
     loop {
         tokio::select! {
             () = tx.closed() => return,
@@ -1180,24 +1328,44 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 list = true;
             }
             event = engine_events.recv() => {
+                if let Ok(EngineEvent::Info { session_id, .. } | EngineEvent::Status { session_id, .. }) = &event {
+                    info |= query.session.as_ref() == Some(session_id);
+                }
                 let (l, g) = match event {
                     Ok(event) => touches(&event, query.session.as_deref()),
-                    Err(broadcast::error::RecvError::Lagged(_)) => (true, query.session.is_some()),
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        info = query.session.is_some();
+                        (true, info)
+                    }
                     Err(broadcast::error::RecvError::Closed) => return,
                 };
-                if (l || g) && !list && !log {
+                if (l || g || info) && !gathering {
                     due = tokio::time::Instant::now() + GATHER;
                 }
                 list |= l;
                 log |= g;
+                gathering = list || log || info;
             }
-            () = tokio::time::sleep_until(due), if list || log => {
+            () = tokio::time::sleep_until(due), if list || log || info => {
+                gathering = false;
                 if std::mem::take(&mut list) {
                     let engine = remote.engine.clone();
                     let Some(access) = remote.access(&device) else { return };
                     let Ok(Some(event)) = tauri::async_runtime::spawn_blocking(move || state_event(&engine, access)).await else { return };
                     if tx.send(event).await.is_err() {
                         return;
+                    }
+                }
+                if std::mem::take(&mut info) && let Some(session) = query.session.clone() {
+                    let engine = remote.engine.clone();
+                    let Ok(data) = tauri::async_runtime::spawn_blocking(move || info_data(&engine, &session)).await else { return };
+                    // Most changes to it are ones the phone does not show
+                    if data.is_some() && data != last_info {
+                        let Ok(event) = Event::default().event("info").json_data(&data) else { return };
+                        if tx.send(event).await.is_err() {
+                            return;
+                        }
+                        last_info = data;
                     }
                 }
                 if std::mem::take(&mut log) && let Some(session) = query.session.clone() {
@@ -1491,6 +1659,23 @@ mod tests {
         assert!(message("", "hello", &[]).is_none());
         assert!(message("1", "hello", &["aGVsbG8=".into()]).is_none(), "not an image");
         assert!(message("1", "hello", &vec![png; MAX_IMAGES + 1]).is_none());
+    }
+
+    #[test]
+    fn a_huge_file_is_left_out_of_the_changes() {
+        let file = |name: &str, line: &str| format!("diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -0,0 +1 @@\n+{line}\n");
+        let (small, huge) = (file("a", "diff --git a/x b/x"), file("b", &"x".repeat(MAX_PATCH)));
+        assert_eq!(small_patches(&format!("{small}{huge}{small}")), format!("{small}{small}"));
+        assert_eq!(small_patches(""), "");
+    }
+
+    #[test]
+    fn modes_without_an_option_are_offered_as_one() {
+        let mode = |v: &str| plyfold_core::info::Choice { value: v.into(), name: v.into(), description: None };
+        let info = SessionInfo { modes: vec![mode("plan"), mode("default")], current_mode: Some("plan".into()), ..Default::default() };
+        let [only] = options_of(&info).try_into().unwrap();
+        assert_eq!((only.id.as_str(), only.current.as_deref(), only.choices.len()), ("", Some("plan"), 2));
+        assert!(options_of(&SessionInfo::default()).is_empty());
     }
 
     #[test]

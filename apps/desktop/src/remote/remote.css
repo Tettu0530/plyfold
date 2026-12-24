@@ -4,6 +4,7 @@
    main.tsx. Not "pan-x pan-y", which would stop both: with it on every element, lists did not scroll on an iPhone */
 html * {
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* --home: the strip of the home indicator. main.tsx sets both while the keyboard is up */
@@ -36,7 +37,7 @@ html * {
 }
 
 /* iOS zooms into a field with smaller text when it is tapped */
-.remote-screen :is(input, select, textarea) {
+:is(input, select, textarea) {
   font-size: 16px;
 }
 
@@ -47,4 +48,55 @@ html * {
 
 .remote-asks form button {
   align-items: center;
+}
+
+@keyframes remote-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes remote-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.remote-scrim {
+  animation: remote-fade 150ms ease-out;
+}
+
+.remote-sheet {
+  animation: remote-up 200ms ease-out;
+}
+
+.remote-scrim[data-state="closed"] {
+  animation: remote-fade 120ms ease-in reverse forwards;
+}
+
+.remote-sheet[data-state="closed"] {
+  animation: remote-out 150ms ease-in forwards;
+}
+
+/* From where a finger left it */
+@keyframes remote-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .remote-sheet,
+  .remote-sheet[data-state="closed"] {
+    animation-name: remote-fade;
+  }
+
+  .remote-sheet[data-state="closed"] {
+    animation-direction: reverse;
+  }
+}
+
+/* The browser draws this one in its own blue */
+input[type="search"]::-webkit-search-cancel-button {
+  filter: grayscale(1);
 }

@@ -22,38 +22,39 @@ export function Asks({
   if (waiting.length === 0) return null;
   return (
     <div className="remote-asks flex max-h-[60%] shrink-0 flex-col gap-4 overflow-y-auto overscroll-contain border-t px-4 py-3">
-      {waiting.map((w) =>
-        w.kind === "question" && w.schema && operate ? (
-          <QuestionForm
-            key={w.id}
-            form={{ id: w.id, message: w.title, schema: w.schema }}
-            className="shrink-0"
-            onAnswer={async (answer) => {
-              const failure = await send.form(session.id, w.id, answer);
-              onFailure(failure);
-              // Lets the form be sent again. The reason is shown below it
-              if (failure) throw new Error();
-            }}
-          />
-        ) : (
-          <Permission key={w.id} session={session} asked={w} operate={operate} onFailure={onFailure} />
-        ),
-      )}
+      {waiting.map((w) => (
+        <Ask key={w.id} session={session} asked={w} operate={operate} onFailure={onFailure} />
+      ))}
     </div>
   );
 }
 
-function Permission({
-  session,
-  asked,
-  operate,
-  onFailure,
-}: {
+interface AskProps {
   session: RemoteSession;
   asked: Waiting;
   operate: boolean;
   onFailure: (failure: Failure | null) => void;
-}) {
+}
+
+/** One thing to answer */
+export function Ask(props: AskProps) {
+  const { session, asked, operate, onFailure } = props;
+  if (asked.kind !== "question" || !asked.schema || !operate) return <Permission {...props} />;
+  return (
+    <QuestionForm
+      form={{ id: asked.id, message: asked.title, schema: asked.schema }}
+      className="shrink-0 rounded-none border-0 bg-transparent p-0"
+      onAnswer={async (answer) => {
+        const failure = await send.form(session.id, asked.id, answer);
+        onFailure(failure);
+        // Lets the form be sent again. The reason is shown on the page
+        if (failure) throw new Error();
+      }}
+    />
+  );
+}
+
+function Permission({ session, asked, operate, onFailure }: AskProps) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const Icon = asked.kind === "question" ? CircleQuestionMark : Shield;
