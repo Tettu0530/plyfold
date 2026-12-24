@@ -9,6 +9,7 @@ html * {
 
 .remote-screen {
   height: 100dvh;
+  padding-top: env(safe-area-inset-top);
 }
 
 /* Opened from the Home Screen, iOS can leave the status bar's height out of dvh and percentages, which leaves a gap at
@@ -19,5 +20,10 @@ html * {
   #root,
   .remote-screen {
     height: 100vh;
+  }
+
+  /* iOS blurs the edge of the page next to the status bar, a little way down. Start the title below that */
+  .remote-screen {
+    padding-top: calc(env(safe-area-inset-top) + 1rem);
   }
 }

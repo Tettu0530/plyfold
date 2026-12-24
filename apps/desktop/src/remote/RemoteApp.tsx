@@ -47,7 +47,7 @@ export function RemoteApp() {
 
   if (phase === "unpaired") return <Pair onPaired={reconnect} />;
   return (
-    <div className="remote-screen flex flex-col bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
+    <div className="remote-screen flex flex-col bg-background pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
       {phase === "offline" && (
         <p role="status" className="flex shrink-0 items-center justify-center gap-2 bg-muted px-4 py-2 text-xs">
           <WifiOff className="size-4" aria-hidden />

@@ -25,8 +25,8 @@ export function Pair({ onPaired }: { onPaired: () => void }) {
     }
   };
   return (
-    <div className="remote-screen flex flex-col gap-6 overflow-y-auto bg-background px-6 pt-[calc(env(safe-area-inset-top)+3rem)] pb-[env(safe-area-inset-bottom)] text-sm text-foreground">
-      <h1 className="text-base font-medium">{t("remote.pairTitle")}</h1>
+    <div className="remote-screen flex flex-col gap-6 overflow-y-auto bg-background px-6 pb-[env(safe-area-inset-bottom)] text-sm text-foreground">
+      <h1 className="pt-8 text-base font-medium">{t("remote.pairTitle")}</h1>
       {!standalone() ? (
         <p className="flex gap-3 leading-relaxed">
           <Share className="mt-0.5 size-4 shrink-0" aria-hidden />
