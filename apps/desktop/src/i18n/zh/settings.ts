@@ -125,7 +125,7 @@ export const settings: Record<keyof typeof source, string> = {
   panelModeLegacyDetail: "子智能体和文件在独立窗格中打开，侧边对话和评审作为独立右侧栏显示",
   statusBar: "状态栏",
   statusBarDetail: "在窗口底部显示用量、收件箱和通知。关闭后移至标题栏",
-  quotaSummaryCount: "额度显示数量",
+  quotaSummaryCount: "用量显示数量",
   quotaSummaryCountDetail: "所有打开的窗格中最多显示多少个配置",
   quotaSummaryWindow: "显示的额度周期",
   quotaSummaryWindowDetail: "剩余额度显示哪个周期。“较少”显示 5 小时与每周中剩余更少的一个",

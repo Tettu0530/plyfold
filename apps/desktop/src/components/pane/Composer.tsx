@@ -899,7 +899,7 @@ export const Composer = memo(function Composer({
 
   return (
     // Same width as the conversation above in a wide pane (its edges line up with the messages, as in a narrow one)
-    <div data-session-composer className="flex shrink-0 flex-col gap-1 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-3">
+    <div data-session-composer className="flex shrink-0 flex-col gap-1 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-1.5">
       <MailList scope={scope} busy={busy} />
       <QueueList scope={scope} items={queue} busy={busy} steer={steer} onRemove={handleRemoveQueued} onSendNow={handleSendQueued} />
       <ControlRow

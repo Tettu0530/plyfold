@@ -221,7 +221,7 @@ export default function App() {
         <header
           data-tauri-drag-region
           style={nativeTitleBar ? { zoom: 100 / uiScale } : undefined}
-          className={`grid shrink-0 grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-2 border-b ${nativeTitleBar ? "h-11" : "h-10"}`}
+          className="grid h-10 shrink-0 grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-2 border-b"
         >
           <div data-tauri-drag-region className={`flex items-center gap-2 ${nativeTitleBar ? "pl-[84px]" : "pl-2"}`}>
             <button

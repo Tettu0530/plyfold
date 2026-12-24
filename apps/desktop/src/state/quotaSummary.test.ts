@@ -41,13 +41,13 @@ describe("quota summary", () => {
     };
 
     expect(QUOTA_SUMMARY_COUNTS).toEqual([1, 2, 3, 4, 5, 6]);
-    const remaining = (count: number) => quotaSummary(profiles, reports, count, "five_hour").map(({ windows }) => windows[0].remaining);
+    const used = (count: number) => quotaSummary(profiles, reports, count, "five_hour").map(({ windows }) => windows[0].used);
     expect(quotaSummary(profiles, reports, DEFAULT_QUOTA_SUMMARY_COUNT, "five_hour")).toEqual([
-      { profile: { name: "work" }, windows: [{ kind: "five_hour", window: null, remaining: 25 }] },
-      { profile: { name: "personal" }, windows: [{ kind: "five_hour", window: "Flash", remaining: 40 }] },
+      { profile: { name: "work" }, windows: [{ kind: "five_hour", window: null, used: 75 }] },
+      { profile: { name: "personal" }, windows: [{ kind: "five_hour", window: "Flash", used: 60 }] },
     ]);
-    expect(remaining(1)).toHaveLength(1);
-    expect(remaining(4)).toEqual([25, 40, 0, 90]);
+    expect(used(1)).toHaveLength(1);
+    expect(used(4)).toEqual([75, 60, 100, 10]);
   });
 
   it("picks the week, the one with less left, or both", () => {
@@ -58,9 +58,9 @@ describe("quota summary", () => {
       fiveOnly: ready(limit(300, 10)),
     };
     const shown = (mode: Parameters<typeof quotaSummary>[3]) =>
-      quotaSummary(profiles, reports, 6, mode).map((e) => `${e.profile.name}:${e.windows.map((w) => `${w.kind}=${w.remaining}`).join(",")}`);
-    expect(shown("week")).toEqual(["a:week=10", "b:week=80"]);
-    expect(shown("lower")).toEqual(["a:week=10", "b:five_hour=20", "fiveOnly:five_hour=90"]);
-    expect(shown("both")).toEqual(["a:five_hour=60,week=10", "b:five_hour=20,week=80", "fiveOnly:five_hour=90"]);
+      quotaSummary(profiles, reports, 6, mode).map((e) => `${e.profile.name}:${e.windows.map((w) => `${w.kind}=${w.used}`).join(",")}`);
+    expect(shown("week")).toEqual(["a:week=90", "b:week=20"]);
+    expect(shown("lower")).toEqual(["a:week=90", "b:five_hour=80", "fiveOnly:five_hour=10"]);
+    expect(shown("both")).toEqual(["a:five_hour=40,week=90", "b:five_hour=80,week=20", "fiveOnly:five_hour=10"]);
   });
 });

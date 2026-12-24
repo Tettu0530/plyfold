@@ -1,10 +1,11 @@
 // QuotaSection.tsx (remaining limit windows)
 export const quota = {
   title: "使用情况",
-  defaultProfile: "默认配置文件",
   refresh: "重新获取",
   updatedAt: "最后更新：{time}",
-  remaining: "剩余 {percent}%",
+  usedShort: "已用",
+  manage: "管理配置",
+  noData: "无法获取",
   loading: "获取中",
   fiveHours: "5 小时",
   week: "每周",

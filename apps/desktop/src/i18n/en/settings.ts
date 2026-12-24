@@ -127,7 +127,7 @@ export const settings: Record<keyof typeof source, string> = {
   panelModeLegacyDetail: "Open subagents and files in separate panes, and show side chat and review as independent right columns",
   statusBar: "Status bar",
   statusBarDetail: "Shows usage limits, the inbox and notifications along the bottom. Turn off to move them to the title bar",
-  quotaSummaryCount: "Balances shown",
+  quotaSummaryCount: "Profiles in usage",
   quotaSummaryCountDetail: "How many profiles from open panes to show",
   quotaSummaryWindow: "Usage limit window",
   quotaSummaryWindowDetail: "Which limit period the balance shows. “Lower” shows whichever of 5-hour and weekly has less left",

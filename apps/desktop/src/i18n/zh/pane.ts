@@ -97,6 +97,8 @@ export const pane: Record<keyof typeof source, string> = {
   dropBottom: "向下拆分",
   splitRight: "向右拆分",
   splitDown: "向下拆分",
+  splitUp: "向上拆分",
+  splitLeft: "向左拆分",
   evenLayout: "均分窗格",
   git: "Git",
   gitOverview: "概览",

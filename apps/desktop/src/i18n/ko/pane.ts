@@ -93,6 +93,8 @@ export const pane: Record<keyof typeof source, string> = {
   dropBottom: "아래로 분할",
   splitRight: "오른쪽으로 분할",
   splitDown: "아래로 분할",
+  splitUp: "위로 분할",
+  splitLeft: "왼쪽으로 분할",
   evenLayout: "패널 크기 균등화",
   git: "Git",
   gitOverview: "개요",

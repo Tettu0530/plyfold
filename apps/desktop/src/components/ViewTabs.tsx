@@ -12,7 +12,8 @@ import type { SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { awaitsWorkflow, isArtifact, isAsking, isCompare, isDraft, isFiles, isGit, isResting, isTerminal, useStore, type State } from "@/state/store";
 import { viewNames, type ViewTab } from "@/state/viewTabs";
-import { MENU_ITEM } from "./SessionMenu";
+import { MenuDivider, SplitItems } from "./pane/PaneMenu";
+import { MENU_ITEM, pickByKey } from "./SessionMenu";
 import { ProviderLogo, StatusIcon } from "./icons";
 
 /** Sessions named on a tab before the rest are counted */
@@ -181,13 +182,23 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content
-          className="z-[80] flex min-w-44 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
+          onKeyDown={pickByKey}
+          className="z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
           onCloseAutoFocus={(e) => {
             if (!renamePicked.current) return;
             renamePicked.current = false;
             e.preventDefault();
           }}
         >
+          <ContextMenu.Item className={MENU_ITEM} onSelect={() => closeView(tab.id)}>
+            <X className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("common.close")}
+          </ContextMenu.Item>
+          <ContextMenu.Item className={MENU_ITEM} disabled={!others} onSelect={() => closeOtherViews(tab.id)}>
+            <ListX className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("app.closeOtherViews")}
+          </ContextMenu.Item>
+          <MenuDivider />
           <ContextMenu.Item
             className={MENU_ITEM}
             onSelect={() => {
@@ -204,14 +215,14 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
               {t("app.keepView")}
             </ContextMenu.Item>
           )}
-          <ContextMenu.Item className={MENU_ITEM} onSelect={() => closeView(tab.id)}>
-            <X className="size-3.5 text-muted-foreground" aria-hidden />
-            {t("common.close")}
-          </ContextMenu.Item>
-          <ContextMenu.Item className={MENU_ITEM} disabled={!others} onSelect={() => closeOtherViews(tab.id)}>
-            <ListX className="size-3.5 text-muted-foreground" aria-hidden />
-            {t("app.closeOtherViews")}
-          </ContextMenu.Item>
+          <MenuDivider />
+          <SplitItems
+            onSplit={(edge) => {
+              showView(tab.id);
+              const now = useStore.getState();
+              now.focusPane(now.splitPane(now.focusedPane, edge, null));
+            }}
+          />
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>

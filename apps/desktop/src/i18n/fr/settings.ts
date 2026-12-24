@@ -132,7 +132,7 @@ export const settings: Record<keyof typeof source, string> = {
   statusBar: "Barre d'état",
   statusBarDetail:
     "Affiche les limites d'utilisation, la boîte de réception et les notifications en bas de la fenêtre. Désactivée, ils passent dans la barre de titre",
-  quotaSummaryCount: "Soldes affichés",
+  quotaSummaryCount: "Profils affichés dans l'utilisation",
   quotaSummaryCountDetail: "Nombre de profils des volets ouverts à afficher",
   quotaSummaryWindow: "Période du solde",
   quotaSummaryWindowDetail: "Quelle période de limite le solde affiche. « Plus bas » affiche celle qui a le moins de marge entre 5 heures et hebdomadaire",

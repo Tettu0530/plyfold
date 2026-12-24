@@ -130,7 +130,7 @@ export const settings: Record<keyof typeof source, string> = {
   panelModeLegacyDetail: "Abre subagentes e arquivos em painéis separados e mostra chat lateral e revisão como colunas independentes à direita.",
   statusBar: "Barra de status",
   statusBarDetail: "Mostra os limites de uso, a caixa de entrada e as notificações na parte inferior. Desativada, eles vão para a barra de título",
-  quotaSummaryCount: "Saldos exibidos",
+  quotaSummaryCount: "Perfis no uso",
   quotaSummaryCountDetail: "Quantos perfis dos painéis abertos exibir",
   quotaSummaryWindow: "Período do saldo",
   quotaSummaryWindowDetail: "Qual período de limite o saldo mostra. «Menor» mostra o que tiver menos disponível entre 5 horas e semanal",

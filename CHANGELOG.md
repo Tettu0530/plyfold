@@ -10,12 +10,16 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - A session opened from the sidebar shows in a preview tab, in italics, which the next one replaces. Sending a message, splitting the view or renaming the tab keeps it.
 - ⌘⇧] and ⌘⇧[ (Ctrl+Shift) go to the next and previous view, and ⌘⇧W closes one. The keys can be changed in Settings.
 - Double-click a view's tab to rename it. The menu at the end of the tabs lists every view.
+- Usage lists every profile that reports limits, with its 5-hour and weekly use side by side. Open a row for the reset times.
+- Tabs can be split up, down, left or right from their menu, and a browser tab can be opened in your own browser from there.
 
 ### Changed
 
 - Opening a session no longer swaps the panes for the layout it was last seen in without a visible sign; its view's tab is selected instead. Views, with their Git, diff and file tabs, come back after a restart.
 - Artifacts and web pages share one Browser button. Its start page lists dev server addresses, session ports and your latest artifacts, and an artifact opens in the same tab under the same bar as a web page. Typing an artifact's address opens it there too.
 - Usage limits, the inbox and notifications moved from the title bar to a status bar along the bottom, which leaves the title bar to the view tabs. Settings can turn the bar off, which puts them back.
+- The usage summary shows how much is used instead of how much remains, the same way as the list it opens.
+- Tab menus start with the closing items, followed by renaming and splitting.
 - A view with a single tab does not repeat its name under the title bar.
 - The candidates of a comparison open together in the view they were started from, even when you move to another view meanwhile.
 

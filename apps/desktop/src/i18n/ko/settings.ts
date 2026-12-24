@@ -115,7 +115,7 @@ export const settings: Record<keyof typeof source, string> = {
   uiScale: "표시 크기",
   statusBar: "상태 표시줄",
   statusBarDetail: "사용 한도, 받은 편지함, 알림을 창 아래쪽에 표시합니다. 끄면 제목 표시줄로 옮깁니다",
-  quotaSummaryCount: "표시할 사용 한도 수",
+  quotaSummaryCount: "사용량에 표시할 프로필 수",
   quotaSummaryCountDetail: "열려 있는 패널에서 표시할 프로필의 개수입니다.",
   quotaSummaryWindow: "표시할 한도 기간",
   quotaSummaryWindowDetail: "남은 한도에 어느 기간을 표시할지 정합니다. '적은 쪽'은 5시간과 주간 중 남은 양이 적은 쪽을 표시합니다",

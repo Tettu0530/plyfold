@@ -118,7 +118,7 @@ export const settings: Record<keyof typeof source, string> = {
   uiScale: "Масштаб интерфейса",
   statusBar: "Строка состояния",
   statusBarDetail: "Показывает лимиты, входящие и уведомления внизу окна. Если выключить, они перейдут в строку заголовка",
-  quotaSummaryCount: "Сколько остатков показывать",
+  quotaSummaryCount: "Профилей в сводке лимитов",
   quotaSummaryCountDetail: "Сколько профилей из открытых панелей показывать",
   quotaSummaryWindow: "Период лимита",
   quotaSummaryWindowDetail: "Какой период лимита показывать. «Меньший» показывает тот, где осталось меньше: пять часов или неделя",

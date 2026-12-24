@@ -1,13 +1,14 @@
-import { Bot, ChevronDown, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
+import { Bot, ChevronDown, ExternalLink, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { useT } from "@/i18n";
-import { inTauri } from "@/lib/api";
+import { api, inTauri } from "@/lib/api";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { fileNameOf } from "@/lib/urls";
 import { cn } from "@/lib/utils";
+import type { Edge } from "@/state/layout";
 import { leaves } from "@/state/layout";
 import { tabsAt } from "@/state/paneTabs";
 import {
@@ -35,12 +36,12 @@ import {
   terminalSessionOf,
   useStore,
 } from "@/state/store";
-import { MENU_ITEM } from "../SessionMenu";
+import { MENU_ITEM, pickByKey } from "../SessionMenu";
 import { openTerminalHere } from "../TerminalButton";
 import { agentName, ProviderLogo, StatusIcon, statusLabelKey } from "../icons";
 import { startDrag } from "./dnd";
 import { useWidth } from "./columnLayout";
-import { PaneMenu } from "./PaneMenu";
+import { MenuDivider, PaneMenu, SplitItems } from "./PaneMenu";
 import { SessionPaneActions } from "./SessionPaneActions";
 import { SubagentStateIcon, subagentStateLabelKey } from "./subagentStatus";
 
@@ -59,6 +60,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
     return target ? s.records[target.parentId]?.title : undefined;
   });
   const previewUrl = useStore((s) => s.previews[id]?.url);
+  const pageUrl = useStore((s) => s.previews[id]?.url || s.artifacts[id]?.url);
   const filesSession = useStore((s) => (isFiles(id) ? s.records[filesSessionOf(id)]?.title : undefined));
   const terminalScope = useStore((s) => {
     if (!isTerminal(id)) return undefined;
@@ -103,6 +105,12 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   const renamePicked = useRef(false);
   const openTab = () => useStore.getState().selectTab(id, slot);
   const closeTab = () => useStore.getState().closeTab(slot, id);
+  // The tab moves to the new pane; a pane's only tab stays, with an empty pane beside it
+  const split = (edge: Edge) => {
+    const s = useStore.getState();
+    if (tabsAt(s, slot).length > 1) s.dropTab(id, slot, edge);
+    else s.focusPane(s.splitPane(slot, edge, null));
+  };
   const closeTabs = (keep?: string) => {
     const s = useStore.getState();
     s.closeTabs(
@@ -255,25 +263,14 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content
-          className="z-[80] flex min-w-44 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
+          onKeyDown={pickByKey}
+          className="z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
           onCloseAutoFocus={(e) => {
             if (!renamePicked.current) return;
             renamePicked.current = false;
             e.preventDefault();
           }}
         >
-          {record && (
-            <ContextMenu.Item
-              className={MENU_ITEM}
-              onSelect={() => {
-                renamePicked.current = true;
-                edit();
-              }}
-            >
-              <Pencil className="size-3.5 text-muted-foreground" aria-hidden />
-              {t("sessionMenu.rename")}
-            </ContextMenu.Item>
-          )}
           <ContextMenu.Item className={MENU_ITEM} onSelect={closeTab}>
             <X className="size-3.5 text-muted-foreground" aria-hidden />
             {t("common.close")}
@@ -286,6 +283,38 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
             <ListX className="size-3.5 text-muted-foreground" aria-hidden />
             {t("pane.closeAllTabs")}
           </ContextMenu.Item>
+          {record && (
+            <>
+              <MenuDivider />
+              <ContextMenu.Item
+                className={MENU_ITEM}
+                onSelect={() => {
+                  renamePicked.current = true;
+                  edit();
+                }}
+              >
+                <Pencil className="size-3.5 text-muted-foreground" aria-hidden />
+                {t("sessionMenu.rename")}
+              </ContextMenu.Item>
+            </>
+          )}
+          <MenuDivider />
+          <SplitItems onSplit={split} />
+          {pageUrl && (
+            <>
+              <MenuDivider />
+              <ContextMenu.Item
+                className={MENU_ITEM}
+                onSelect={() => {
+                  if (inTauri) void api.openUrl(pageUrl).catch(() => {});
+                  else window.open(pageUrl, "_blank", "noopener");
+                }}
+              >
+                <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />
+                {t("pane.previewExternal")}
+              </ContextMenu.Item>
+            </>
+          )}
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>
