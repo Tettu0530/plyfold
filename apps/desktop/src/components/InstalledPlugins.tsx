@@ -1,9 +1,8 @@
-// The Plugins screen's content: the user's plugins and those of the repositories with sessions, with their state. A repository
+// The Plugins screen's Installed tab: the user's plugins and those of the repositories with sessions, with their state. A repository
 // plugin runs only after it is approved here, and any change to its files asks again (see docs/plugins.md)
 
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowUpCircle, ChevronRight, CircleX, FolderOpen, KeyRound, PackagePlus, Puzzle, RefreshCw, Shield, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowUpCircle, ChevronRight, CircleX, KeyRound, Puzzle, Shield, Trash2 } from "lucide-react";
+import { useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
@@ -11,141 +10,58 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import type { PluginInfo, RegistryPlugin } from "@/lib/types";
-import { isNewer } from "@/lib/pluginVersion";
-import { openPackages, openRegistryPlugin, usePluginPackage } from "@/state/pluginPackage";
-import { usePluginsVersion } from "@/state/plugins";
-import { listedRecords, useStore } from "@/state/store";
+import { openRegistryPlugin, usePluginPackage } from "@/state/pluginPackage";
+import { useStore } from "@/state/store";
 import { Spinner } from "./icons";
 import { DetailGrid, DetailRow, PluginHookRows } from "./PluginHooks";
-import { PluginRegistry } from "./PluginRegistry";
+import { pluginUpdate } from "./PluginMarket";
 import { SecretItem, usePluginSecrets } from "./PluginSecrets";
 
-export function PluginSettings() {
+/** `plugins`: null while they are read. `onChanged` reads them again */
+export function InstalledPlugins({
+  plugins,
+  registry,
+  query,
+  onChanged,
+}: {
+  plugins: PluginInfo[] | null;
+  registry: RegistryPlugin[] | null;
+  query: string;
+  onChanged: () => void;
+}) {
   const t = useT();
-  const records = useStore((s) => s.records);
-  const repoKey = useMemo(() => [...new Set(listedRecords(records).flatMap((r) => (r.repo_path ? [r.repo_path] : [])))].sort().join("\n"), [records]);
-  const bump = usePluginsVersion((s) => s.bump);
-  // Installs elsewhere (a drop, a double-click) refresh the list too
-  const version = usePluginsVersion((s) => s.n);
-  const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The official plugins, read when the screen opens and on Reload
-  const [registry, setRegistry] = useState<RegistryPlugin[] | null>(null);
-  const [registryError, setRegistryError] = useState<string | null>(null);
-  const loadRegistry = useCallback(async () => {
+  const run = async (f: () => Promise<void>) => {
+    setError(null);
     try {
-      setRegistry(await api.registryPlugins());
-      setRegistryError(null);
-    } catch (e) {
-      setRegistryError(String(e));
-    }
-  }, []);
-  useEffect(() => {
-    void loadRegistry();
-  }, [loadRegistry]);
-  /** The registry's newer version of an installed plugin that this Plyfold can run */
-  const updateOf = (p: PluginInfo) =>
-    p.scope === "user" ? registry?.find((r) => r.id === p.id && !r.needs_newer && isNewer(r.version, p.version)) : undefined;
-
-  const load = useCallback(async () => {
-    try {
-      setPlugins(await api.listPlugins(repoKey ? repoKey.split("\n") : []));
-      setError(null);
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [repoKey]);
-  useEffect(() => {
-    void load();
-  }, [load, version]);
-  const installFile = async () => {
-    const picked = await openDialog({ multiple: false, filters: [{ name: t("settings.pluginPackageFilter"), extensions: ["plyfold-plugin"] }] }).catch(
-      () => null,
-    );
-    if (typeof picked === "string") openPackages([picked]);
-  };
-
-  // Bumping makes this list and open composers read the plugins again
-  const reload = async () => {
-    bump();
-  };
-  const setHooks = async (p: PluginInfo, enabled: boolean) => {
-    try {
-      await api.setPluginHooks(p.dir, enabled);
-      await reload();
+      await f();
+      onChanged();
     } catch (e) {
       setError(String(e));
     }
   };
-  const remove = async (p: PluginInfo) => {
-    try {
-      await api.removePlugin(p.dir);
-      await reload();
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-  const approve = async (p: PluginInfo) => {
-    if (!p.repo) return;
-    try {
-      await api.approvePlugin(p.repo, p.id, p.hash);
-      await reload();
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-
+  const shown = (plugins ?? []).filter((p) => !query || `${p.name} ${p.id} ${p.description ?? ""}`.toLowerCase().includes(query));
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-col gap-4">
-        <p className="m-0 text-xs leading-relaxed text-muted-foreground">{t("settings.pluginsHint")}</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void installFile()}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs hover:bg-accent"
-          >
-            <PackagePlus className="size-3.5" aria-hidden />
-            {t("settings.pluginsInstallFile")}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void reload();
-              void loadRegistry();
-            }}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs hover:bg-accent"
-          >
-            <RefreshCw className="size-3.5" aria-hidden />
-            {t("settings.pluginsReload")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void api.openPluginsFolder().catch((e) => setError(String(e)))}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs hover:bg-accent"
-          >
-            <FolderOpen className="size-3.5" aria-hidden />
-            {t("settings.pluginsOpenFolder")}
-          </button>
-        </div>
-        {plugins && plugins.length === 0 && <p className="text-xs text-muted-foreground">{t("settings.pluginsEmpty")}</p>}
-        {plugins && plugins.length > 0 && (
-          <ul className="flex flex-col divide-y divide-border rounded-[10px] border border-border">
-            {plugins.map((p) => (
-              <PluginRow
-                key={`${p.scope}:${p.repo ?? ""}:${p.dir}`}
-                plugin={p}
-                update={updateOf(p)}
-                onApprove={() => void approve(p)}
-                onHooks={(on) => void setHooks(p, on)}
-                onRemove={() => remove(p)}
-              />
-            ))}
-          </ul>
-        )}
-        {error && <p className="text-xs whitespace-pre-wrap text-error">{error}</p>}
-      </div>
-      <PluginRegistry plugins={registry} installed={plugins ?? []} error={registryError} />
+    <div className="flex flex-col gap-4">
+      <p className="m-0 max-w-[720px] text-xs leading-relaxed text-muted-foreground">{t("settings.pluginsHint")}</p>
+      {plugins && shown.length === 0 && (
+        <p className="m-0 text-xs text-muted-foreground">{t(plugins.length ? "settings.pluginsNoMatch" : "settings.pluginsEmpty")}</p>
+      )}
+      {shown.length > 0 && (
+        <ul className="flex flex-col divide-y divide-border rounded-[10px] border border-border">
+          {shown.map((p) => (
+            <PluginRow
+              key={`${p.scope}:${p.repo ?? ""}:${p.dir}`}
+              plugin={p}
+              update={pluginUpdate(p, registry)}
+              onApprove={() => void run(async () => void (p.repo && (await api.approvePlugin(p.repo, p.id, p.hash))))}
+              onHooks={(on) => void run(() => api.setPluginHooks(p.dir, on))}
+              onRemove={() => run(() => api.removePlugin(p.dir))}
+            />
+          ))}
+        </ul>
+      )}
+      {error && <p className="m-0 text-xs whitespace-pre-wrap text-error">{error}</p>}
     </div>
   );
 }

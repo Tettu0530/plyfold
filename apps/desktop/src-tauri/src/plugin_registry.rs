@@ -21,6 +21,7 @@ const FORMAT: u64 = 1;
 /// Bytes. The index is a short list; a package holds at most 4 MB of files
 const MAX_INDEX: usize = 1024 * 1024;
 const MAX_PACKAGE: usize = 8 * 1024 * 1024;
+const MAX_THUMBNAIL: usize = 32 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 struct Entry {
@@ -31,6 +32,8 @@ struct Entry {
     description: String,
     /// The manifest schema the plugin needs
     schema: u32,
+    /// The picture on its card: an SVG, shown as an image (so nothing in it runs or loads)
+    thumbnail: Option<String>,
     package: Package,
 }
 
@@ -47,6 +50,7 @@ pub struct Listed {
     name: String,
     version: String,
     description: String,
+    thumbnail: Option<String>,
     /// Where its files can be read
     source_url: String,
     /// It needs a newer Plyfold
@@ -139,18 +143,22 @@ fn load(state_dir: &Path) -> Result<Vec<Entry>, String> {
     }
 }
 
-pub fn list(state_dir: &Path) -> Result<Vec<Listed>, String> {
-    let mut out: Vec<Listed> = load(state_dir)?
-        .into_iter()
-        .map(|e| Listed {
+impl From<Entry> for Listed {
+    fn from(e: Entry) -> Self {
+        Listed {
             source_url: format!("{SOURCE_PREFIX}{0}-v{1}/plugins/{0}", e.id, e.version),
             needs_newer: e.schema > SCHEMA,
+            thumbnail: e.thumbnail.filter(|svg| svg.starts_with("<svg") && svg.len() <= MAX_THUMBNAIL),
             id: e.id,
             name: e.name,
             version: e.version,
             description: e.description,
-        })
-        .collect();
+        }
+    }
+}
+
+pub fn list(state_dir: &Path) -> Result<Vec<Listed>, String> {
+    let mut out: Vec<Listed> = load(state_dir)?.into_iter().map(Listed::from).collect();
     out.sort_by_key(|e| e.name.to_lowercase());
     Ok(out)
 }
@@ -257,6 +265,20 @@ mod tests {
         for e in bad {
             assert_eq!(ids(vec![e.clone(), entry("good", "0.1.0")]), ["good"], "{e}");
         }
+    }
+
+    #[test]
+    fn a_wrong_thumbnail_only_loses_the_picture() {
+        let shown = |thumbnail: Value| {
+            let mut e = entry("a", "1.0.0");
+            e["thumbnail"] = thumbnail;
+            let e = parse(json!({ "format": 1, "plugins": [e] }).to_string().as_bytes()).unwrap().remove(0);
+            Listed::from(e).thumbnail
+        };
+        assert_eq!(shown(json!("<svg/>")).as_deref(), Some("<svg/>"));
+        assert_eq!(shown(json!("https://example.com/a.svg")), None);
+        assert_eq!(shown(json!(format!("<svg>{}</svg>", " ".repeat(MAX_THUMBNAIL)))), None);
+        assert_eq!(shown(Value::Null), None);
     }
 
     #[test]

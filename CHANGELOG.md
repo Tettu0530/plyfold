@@ -12,7 +12,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Double-click a view's tab to rename it. The menu at the end of the tabs lists every view.
 - Usage lists every profile with its limits, how much of each is used and how long until it resets. Profiles without limits to show are listed below.
 - Tabs can be split up, down, left or right from their menu, and a browser tab can be opened in your own browser from there.
-- The Plugins screen lists the official plugins and adds or updates one with a button. The list and the packages come from the plyfold-plugins repository, and a package is used only when it matches the SHA-256 in the list. Nothing is updated by itself.
+- The Plugins screen shows the official plugins as cards, with a picture, version and description, and installs or updates one with a button. Installed plugins have a tab of their own, both can be searched, and Manual install takes a `.plyfold-plugin` file dropped or chosen. The list and the packages come from the plyfold-plugins repository, and a package is used only when it matches the SHA-256 in the list. Nothing is updated by itself.
 - Your own plugins can be removed from the Plugins screen, with the keys saved for them.
 
 ### Changed

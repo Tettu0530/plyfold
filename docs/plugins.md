@@ -323,7 +323,7 @@ A hook can reach a service on the network, one declared host at a time, with key
 A `.plyfold-plugin` file is a zip of one plugin folder, with `plugin.json` at the top of the archive or inside its
 only folder. It installs into the user plugin folder:
 
-- with Install from file on the Plugins screen;
+- with Manual install on the Plugins screen;
 - by dropping the file anywhere on the window (it is installed, not attached);
 - by opening it from Finder or Explorer (the app registers the extension; on Windows and Linux this works when the
   file starts the app).
@@ -343,15 +343,20 @@ change in a provider's API does not need a Plyfold release. That repository is t
 workflow writes it.
 
 The Plugins screen reads that list when it opens and on Reload, and keeps the last copy for when the network is not
-there. It lists the plugins that are not installed, and offers an update on an installed user plugin with the same id
-and an older version. Nothing is downloaded or updated until the person presses the button.
+there. Discover shows every listed plugin as a card, with its picture, version and description, and a button to install
+it, or to update an installed user plugin with the same id and an older version. The Installed tab offers the same
+update. Nothing is downloaded or updated until the person presses the button.
 
 - Only an entry whose package is that plugin's and version's own release in plyfold-plugins is listed. Others are left
   out, and a list in a newer `format` is refused with a request to update Plyfold.
 - The package is downloaded over HTTPS (8 MB at most) and must match the SHA-256. It must also turn out to be the
   plugin and version that were asked for.
 - It then takes the same path as a file: the checks above, and the dialog that shows what it adds.
-- A plugin whose `schema` is newer than the app reads is listed, but cannot be added.
+- A plugin whose `schema` is newer than the app reads is listed, but cannot be installed.
+- A card's picture is an SVG in the list (`thumbnail`, 32 KB at most). It is shown as an image, so nothing in it runs
+  or loads other files. Without one, the card shows a puzzle piece.
+
+Manual install, on the same screen, takes a `.plyfold-plugin` file dropped on it or chosen, and opens the plugin folder.
 
 Removing a user plugin deletes its folder and the secrets saved for it. A folder that is a link loses only the link.
 

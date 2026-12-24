@@ -28,10 +28,10 @@ the hosts the plugin declares. What a plugin may do is shown to the person befor
 
 ## Set up
 
-1. Open the Plugins screen (the puzzle icon at the left edge of the window) and press Open folder. This is the user plugin folder (on macOS,
-   `~/Library/Application Support/plyfold/plugins`).
+1. Open the Plugins screen (the puzzle icon at the left edge of the window), press Manual install, then Open folder. This is the
+   user plugin folder (on macOS, `~/Library/Application Support/plyfold/plugins`).
 2. Make a folder named after your plugin's id, for example `plugins/hello/`.
-3. After each change, press Reload on the Plugins screen. The list shows each plugin as loaded, shadowed, needs
+3. After each change, press Reload on the Plugins screen. Its Installed tab shows each plugin as loaded, shadowed, needs
    approval or invalid, with the reason when it is invalid.
 
 A plugin can also live in a repository, at `<repo>/.plyfold/plugins/<id>/`. Plyfold asks once before loading it,
@@ -327,7 +327,7 @@ A `.plyfold-plugin` file is a zip of the plugin folder. From inside the folder:
 zip -r ../hello-0.1.0.plyfold-plugin .
 ```
 
-The person installs it with Install from file on the Plugins screen, by dropping it on the window, or by opening it.
+The person installs it with Manual install on the Plugins screen, by dropping it on the window, or by opening it.
 Before anything is added, Plyfold shows the name, the version, the commands, the hooks and permissions in plain words,
 and every host the plugin can reach.
 

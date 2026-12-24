@@ -222,6 +222,8 @@ export interface RegistryPlugin {
   name: string;
   version: string;
   description: string;
+  /** SVG text */
+  thumbnail: string | null;
   source_url: string;
   /** It needs a newer Plyfold */
   needs_newer: boolean;
