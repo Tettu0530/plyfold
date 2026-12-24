@@ -17,8 +17,8 @@ use sha2::{Digest, Sha256};
 
 /// A phone that was off gets what it missed for this long
 const TTL_SECONDS: u32 = 12 * 60 * 60;
-/// The push services ask who sends, as an address to reach them. There is nobody to name: every computer sends for itself
-const CONTACT: &str = "https://example.com";
+/// The push services ask for an address to reach whoever makes the sender. The site of the project, the same for everyone
+const CONTACT: &str = "https://plyfold.ungrange.com";
 
 /// Where a phone's browser takes notifications, as `PushSubscription.toJSON()` gives it
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
