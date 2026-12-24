@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- A pane with a single tab shows that tab again. Without it, the empty tab bar looked as if nothing was open.
+
 ## [0.29.0] - 2026-12-24
 
 ### Added
