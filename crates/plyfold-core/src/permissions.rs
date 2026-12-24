@@ -12,7 +12,34 @@ use crate::live::{Live, Policy};
 use crate::subagents::canonical_subagent_id;
 use crate::{ApprovalMode, CoreError, Engine, EngineEvent, Inner, PermissionChoice, artifact_workspace, elicitation, plugins, workflow};
 
+/// Something a session is waiting for the person to answer
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Waiting {
+    pub session_id: String,
+    /// The permission or form id
+    pub id: String,
+    /// "permission" or "question"
+    pub kind: &'static str,
+    pub title: String,
+}
+
 impl Engine {
+    /// Every permission request and question waiting for an answer now
+    pub fn waiting(&self) -> Vec<Waiting> {
+        let running: Vec<(String, Arc<Live>)> = self.inner.live.lock().unwrap().iter().map(|(id, live)| (id.clone(), live.clone())).collect();
+        let mut out = Vec::new();
+        for (session, live) in running {
+            for (id, p) in live.permissions.lock().unwrap().iter() {
+                out.push(Waiting { session_id: session.clone(), id: id.clone(), kind: "permission", title: p.title.clone() });
+            }
+            for (id, form) in live.forms.lock().unwrap().iter() {
+                out.push(Waiting { session_id: session.clone(), id: id.clone(), kind: "question", title: form.message.clone() });
+            }
+        }
+        out.sort_by(|a, b| (&a.session_id, &a.id).cmp(&(&b.session_id, &b.id)));
+        out
+    }
+
     /// An option_id of None is treated as a cancel
     pub async fn respond_permission(&self, id: &str, permission_id: &str, option_id: Option<&str>) -> Result<(), CoreError> {
         let live = self.inner.live(id)?;
@@ -118,6 +145,8 @@ pub(crate) struct Pending {
     pub(crate) auto_allow_once: Option<String>,
     /// The tool call's kind (edit, execute, fetch…)
     pub(crate) kind: Option<String>,
+    /// What the agent wants to do, as shown to the person
+    pub(crate) title: String,
 }
 
 /// Take the waiting permission requests that match out of the session, to be answered
@@ -607,7 +636,22 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         if modes.get(id) == Some(&ApprovalMode::Auto) && auto_allow_once.is_some() {
             Err((request_id, auto_allow_once))
         } else {
-            live.permissions.lock().unwrap().insert(pid.clone(), Pending { request_id, subagent_id: subagent_id.clone(), allow, auto_allow_once, kind });
+            let title = v["toolCall"]["title"].as_str().map(str::to_string).unwrap_or_else(|| {
+                plyfold_i18n::tr!(
+                    "（タイトルなし）",
+                    "(untitled)",
+                    "（无标题）",
+                    "(sin título)",
+                    "(sem título)",
+                    "(sans titre)",
+                    "(제목 없음)",
+                    "(Беззапятнанный)"
+                )
+            });
+            live.permissions
+                .lock()
+                .unwrap()
+                .insert(pid.clone(), Pending { request_id, subagent_id: subagent_id.clone(), allow, auto_allow_once, kind, title: title.clone() });
             let options = v["options"]
                 .as_array()
                 .map(|a| {
@@ -624,18 +668,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
                 session_id: id.to_string(),
                 permission_id: pid,
                 subagent_id,
-                title: v["toolCall"]["title"].as_str().map(str::to_string).unwrap_or_else(|| {
-                    plyfold_i18n::tr!(
-                        "（タイトルなし）",
-                        "(untitled)",
-                        "（无标题）",
-                        "(sin título)",
-                        "(sem título)",
-                        "(sans titre)",
-                        "(제목 없음)",
-                        "(Беззапятнанный)"
-                    )
-                }),
+                title,
                 tool_call: v["toolCall"].clone(),
                 options,
             })

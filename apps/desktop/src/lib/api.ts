@@ -6,6 +6,7 @@ import type {
   RewindTurn,
   AppInfo,
   AppSettings,
+  RemoteStatus,
   ApprovalMode,
   Category,
   CandidateChecks,
@@ -266,6 +267,9 @@ export const api = {
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   /** Color the window again after a plugin with its theme changed */
   refreshWindowTheme: () => invoke<void>("refresh_window_theme"),
+  remoteStatus: () => invoke<RemoteStatus>("remote_status"),
+  remotePair: () => invoke<{ code: string; expires_at: number }>("remote_pair"),
+  remoteUnpair: (id: string) => invoke<void>("remote_unpair", { id }),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
   /** Push the branch and open a PR. Plugins' pr_create hooks win over the given title and body */
   createPr: (id: string, draft?: { title?: string; body?: string }) => invoke<string>("create_pr", { id, title: draft?.title, body: draft?.body }),

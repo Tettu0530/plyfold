@@ -16,6 +16,8 @@ pub(super) struct PendingForm {
     blocking: bool,
     /// Antigravity encodes a question as a permission request with these selectable IDs.
     choices: Option<Vec<String>>,
+    /// The question, as shown to the person
+    pub(super) message: String,
 }
 
 impl PendingForm {
@@ -98,7 +100,16 @@ pub(super) async fn request(inner: &Inner, id: &str, live: &Live, request_id: Va
         let _ = connection.respond(request_id, json!({"action": "decline"})).await;
         return;
     }
-    offer(inner, id, live, PendingForm { request_id, blocking, choices: None }, None, request.message, json!(form.requested_schema)).await;
+    offer(
+        inner,
+        id,
+        live,
+        PendingForm { request_id, blocking, choices: None, message: request.message.clone() },
+        None,
+        request.message,
+        json!(form.requested_schema),
+    )
+    .await;
 }
 
 /// Antigravity's fixed-choice question shape. Ordinary permissions continue through the permission policy.
@@ -143,9 +154,10 @@ pub(super) async fn antigravity_question(inner: &Inner, id: &str, live: &Live, r
         },
         "required": ["choice"]
     });
-    let form = PendingForm { request_id, blocking: true, choices: Some(choices) };
+    let message = request.tool_call.fields.title.clone().unwrap_or_default();
+    let form = PendingForm { request_id, blocking: true, choices: Some(choices), message: message.clone() };
     let tool_call_id = Some(request.tool_call.tool_call_id.0.to_string());
-    offer(inner, id, live, form, tool_call_id, request.tool_call.fields.title.clone().unwrap_or_default(), schema).await;
+    offer(inner, id, live, form, tool_call_id, message, schema).await;
 }
 
 async fn offer(inner: &Inner, id: &str, live: &Live, form: PendingForm, tool_call_id: Option<String>, message: String, schema: Value) {

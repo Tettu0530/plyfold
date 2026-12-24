@@ -15,6 +15,7 @@ import {
   MessagesSquare,
   SlidersHorizontal,
   Plug,
+  Smartphone,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
@@ -37,6 +38,7 @@ import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
 import { WorktreeCleanup } from "./WorktreeCleanup";
+import { RemoteSettings } from "./RemoteSettings";
 import { SharedMcp } from "./SharedMcp";
 import { ThemePicker } from "./ThemePicker";
 import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
@@ -72,6 +74,7 @@ const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "repos", label: "settings.sectionRepos", Icon: FolderGit2 },
   { id: "worktrees", label: "settings.sectionWorktrees", Icon: BrushCleaning },
   { id: "mcp", label: "settings.sectionMcp", Icon: Plug },
+  { id: "remote", label: "remote.enable", Icon: Smartphone },
   { id: "storage", label: "settings.sectionStorage", Icon: HardDrive },
 ];
 
@@ -507,6 +510,10 @@ export function SettingsView() {
 
               <Section id="mcp" title={t("settings.sectionMcp")}>
                 <SharedMcp />
+              </Section>
+
+              <Section id="remote" title={t("remote.enable")}>
+                <RemoteSettings enabled={settings.remote ?? false} onChange={(remote) => change({ remote })} />
               </Section>
 
               <Section id="storage" title={t("settings.sectionStorage")}>

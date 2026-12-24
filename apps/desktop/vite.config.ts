@@ -37,6 +37,8 @@ export default defineConfig({
     target: "safari17",
     outDir: "dist",
     rolldownOptions: {
+      // remote.html is the page phones open (Plyfold Remote)
+      input: { main: path.resolve(import.meta.dirname, "index.html"), remote: path.resolve(import.meta.dirname, "remote.html") },
       output: {
         codeSplitting: {
           groups: [

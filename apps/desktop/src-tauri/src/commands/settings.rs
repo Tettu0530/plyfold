@@ -84,6 +84,8 @@ pub(crate) struct AppSettings {
     pub(crate) panel_mode: String,
     /// How a Markdown file opens in the file view: "preview" / "edit" (rich editor) / "source" (plain text)
     pub(crate) markdown_mode: String,
+    /// Plyfold Remote: let paired phones view the sessions
+    pub(crate) remote: bool,
 }
 
 impl Default for AppSettings {
@@ -124,6 +126,7 @@ impl Default for AppSettings {
             suspend_after_minutes: 15,
             panel_mode: "hybrid".into(),
             markdown_mode: "preview".into(),
+            remote: false,
         }
     }
 }
@@ -296,6 +299,7 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppSt
     state.engine.set_resume_after_limit(settings.resume_after_limit);
     state.engine.set_subagents_via_plyfold(settings.subagents_via_plyfold);
     state.engine.set_suspend_after(suspend_after(&settings));
+    state.remote.set_enabled(settings.remote);
     let theme = settings.theme.clone();
     let before = std::mem::replace(&mut *state.settings.write().unwrap(), settings).theme;
     if before != theme {

@@ -529,6 +529,8 @@ export type EditorChoice = "auto" | "zed" | "cursor" | "code" | "finder";
 export type PanelMode = "subpanel" | "hybrid" | "legacy";
 
 export interface AppSettings {
+  /** Plyfold Remote: let paired phones view the sessions */
+  remote: boolean;
   editor: EditorChoice;
   cleanup_after_merge: boolean;
   stall_seconds: number;
@@ -1191,4 +1193,18 @@ export interface CombineOutcome {
   applies: boolean;
   conflict: boolean;
   message: string | null;
+}
+
+/** Settings → Remote */
+export interface RemoteStatus {
+  listening: boolean;
+  error: string | null;
+  port: number;
+  tailscale: "missing" | "stopped" | "ready";
+  /** Whether `tailscale serve` points at Plyfold */
+  serving: boolean;
+  address: string | null;
+  /** The address as a QR code (SVG) */
+  qr: string | null;
+  devices: { id: string; name: string; created_at: number; last_seen: number }[];
 }

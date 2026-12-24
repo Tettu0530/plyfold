@@ -1,0 +1,200 @@
+import {
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  CircleQuestionMark,
+  CircleX,
+  Hourglass,
+  Inbox,
+  LoaderCircle,
+  MessagesSquare,
+  PowerOff,
+  Shield,
+  WifiOff,
+  type LucideIcon,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+import { useT, type MessageKey } from "@/i18n";
+import { age } from "@/lib/format";
+import type { SessionStatus } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { Conversation } from "./Conversation";
+import { useFeed, type RemoteSession, type Waiting } from "./feed";
+import { Pair } from "./Pair";
+
+/** The open conversation lives in the address, so the phone's back gesture closes it */
+function useOpenSession(): string | null {
+  const read = () => decodeURIComponent(location.hash.slice(1)) || null;
+  const [open, setOpen] = useState(read);
+  useEffect(() => {
+    const changed = () => setOpen(read());
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  return open;
+}
+
+const openSession = (id: string) => (location.hash = encodeURIComponent(id));
+
+export function RemoteApp() {
+  const t = useT();
+  const open = useOpenSession();
+  const { phase, sessions, waiting, log, reconnect } = useFeed(open);
+  const [tab, setTab] = useState<"waiting" | "sessions">("waiting");
+  const current = sessions?.find((s) => s.id === open) ?? null;
+  const attention = useMemo(() => needsYou(sessions ?? [], waiting), [sessions, waiting]);
+
+  if (phase === "unpaired") return <Pair onPaired={reconnect} />;
+  return (
+    <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
+      {phase === "offline" && (
+        <p role="status" className="flex shrink-0 items-center justify-center gap-2 bg-muted px-4 py-2 text-xs">
+          <WifiOff className="size-4" aria-hidden />
+          {t("remote.offline")}
+        </p>
+      )}
+      {open ? (
+        <>
+          <header className="flex h-12 shrink-0 items-center gap-1 border-b pr-4">
+            <button type="button" aria-label={t("remote.back")} onClick={() => (location.hash = "")} className="grid size-12 place-items-center">
+              <ChevronLeft className="size-5" aria-hidden />
+            </button>
+            <h1 className="min-w-0 grow truncate font-medium">{current?.title ?? ""}</h1>
+            {current && <Status session={current} waiting={waiting} />}
+          </header>
+          {sessions && !current ? (
+            <Empty text={t("remote.gone")} />
+          ) : (
+            <Conversation key={open} log={log} waiting={waiting.filter((w) => w.session_id === open)} />
+          )}
+        </>
+      ) : (
+        <>
+          <header className="flex h-12 shrink-0 items-center px-4">
+            <h1 className="text-base font-medium">{t(tab === "waiting" ? "remote.needsYou" : "remote.sessions")}</h1>
+          </header>
+          <main className="min-h-0 grow overflow-y-auto overscroll-contain">
+            {!sessions ? (
+              <Empty text={t("remote.connecting")} />
+            ) : tab === "waiting" ? (
+              attention.length === 0 ? (
+                <Empty text={t("remote.nothingWaiting")} />
+              ) : (
+                <ul>
+                  {attention.map(({ session, title }) => (
+                    <Row key={session.id} session={session} waiting={waiting} detail={title} />
+                  ))}
+                </ul>
+              )
+            ) : sessions.length === 0 ? (
+              <Empty text={t("remote.noSessions")} />
+            ) : (
+              <SessionList sessions={sessions} waiting={waiting} />
+            )}
+          </main>
+          <nav className="flex shrink-0 border-t pb-[env(safe-area-inset-bottom)]">
+            <Tab Icon={Inbox} label={t("remote.needsYou")} count={attention.length} on={tab === "waiting"} onClick={() => setTab("waiting")} />
+            <Tab Icon={MessagesSquare} label={t("remote.sessions")} on={tab === "sessions"} onClick={() => setTab("sessions")} />
+          </nav>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Sessions that cannot go on without the person, each with what it asks */
+function needsYou(sessions: RemoteSession[], waiting: Waiting[]) {
+  return sessions.flatMap((session) => {
+    const asked = waiting.find((w) => w.session_id === session.id);
+    if (asked) return [{ session, title: asked.title }];
+    return session.status === "error" || session.status === "stalled" ? [{ session, title: "" }] : [];
+  });
+}
+
+const PAGE = 40;
+
+function SessionList({ sessions, waiting }: { sessions: RemoteSession[]; waiting: Waiting[] }) {
+  const t = useT();
+  const [shown, setShown] = useState(PAGE);
+  const recent = useMemo(() => [...sessions].sort((a, b) => b.updated_at - a.updated_at), [sessions]);
+  return (
+    <>
+      <ul>
+        {recent.slice(0, shown).map((s) => (
+          <Row key={s.id} session={s} waiting={waiting} />
+        ))}
+      </ul>
+      {recent.length > shown && (
+        <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-12 w-full text-muted-foreground">
+          {t("remote.more")}
+        </button>
+      )}
+    </>
+  );
+}
+
+function Row({ session, waiting, detail }: { session: RemoteSession; waiting: Waiting[]; detail?: string }) {
+  return (
+    <li className="border-b">
+      <button type="button" onClick={() => openSession(session.id)} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left active:bg-accent">
+        <span className="flex min-w-0 grow flex-col gap-1">
+          <span className="truncate font-medium">{session.title}</span>
+          {detail && <span className="line-clamp-2 text-xs break-all text-muted-foreground">{detail}</span>}
+          <span className="flex items-center gap-3 text-xs text-muted-foreground">
+            <Status session={session} waiting={waiting} />
+            {session.folder && <span className="truncate">{session.folder}</span>}
+            <span className="ml-auto shrink-0 tabular-nums">{age(session.updated_at)}</span>
+          </span>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      </button>
+    </li>
+  );
+}
+
+function Tab({ Icon, label, count = 0, on, onClick }: { Icon: LucideIcon; label: string; count?: number; on: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-current={on ? "page" : undefined}
+      onClick={onClick}
+      className={cn("flex h-14 grow basis-0 flex-col items-center justify-center gap-1 text-xs", on ? "text-foreground" : "text-muted-foreground")}
+    >
+      <Icon className="size-5" aria-hidden />
+      <span className="flex gap-1">
+        {label}
+        {count > 0 && <span className="text-permission tabular-nums">{count}</span>}
+      </span>
+    </button>
+  );
+}
+
+export function Empty({ text }: { text: string }) {
+  return <p className="px-4 py-8 text-muted-foreground">{text}</p>;
+}
+
+const STATUS: Record<SessionStatus, { Icon: LucideIcon; label: MessageKey; color: string; spin?: boolean }> = {
+  starting: { Icon: LoaderCircle, label: "status.starting", color: "text-muted-foreground", spin: true },
+  working: { Icon: LoaderCircle, label: "status.working", color: "text-working", spin: true },
+  awaiting_permission: { Icon: Shield, label: "status.awaitingPermission", color: "text-permission" },
+  stalled: { Icon: Hourglass, label: "status.stalled", color: "text-stalled" },
+  error: { Icon: CircleX, label: "status.error", color: "text-error" },
+  idle: { Icon: Circle, label: "status.idle", color: "text-muted-foreground" },
+  suspended: { Icon: Circle, label: "status.idle", color: "text-muted-foreground" },
+  closed: { Icon: PowerOff, label: "status.closed", color: "text-muted-foreground" },
+};
+
+function Status({ session, waiting }: { session: RemoteSession; waiting: Waiting[] }) {
+  const t = useT();
+  const asking = session.status === "awaiting_permission" && waiting.some((w) => w.session_id === session.id && w.kind === "question");
+  const { Icon, label, color, spin } = asking
+    ? { Icon: CircleQuestionMark, label: "status.awaitingAnswer" as const, color: "text-permission", spin: false }
+    : STATUS[session.status];
+  return (
+    <span className={cn("flex shrink-0 items-center gap-1.5 text-xs", color)}>
+      <Icon className={cn("size-3.5", spin && "animate-spin motion-reduce:animate-none")} aria-hidden />
+      {t(label)}
+    </span>
+  );
+}

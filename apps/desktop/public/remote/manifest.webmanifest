@@ -1,0 +1,10 @@
+{
+  "name": "Plyfold",
+  "short_name": "Plyfold",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [{ "src": "/remote/icon.png", "sizes": "512x512", "type": "image/png" }]
+}

@@ -1572,6 +1572,40 @@ mod tests {
     }
 
     #[test]
+    fn history_tail_starts_at_a_prompt_and_the_rest_follows_by_id() {
+        let store = Store::open_in_memory().unwrap();
+        let s = new(&store, "tail");
+        let prompt = r#"{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"a","prompt":[]}}"#;
+        for turn in 0..400 {
+            store.append_event(&s.id, EventKind::FrameOut, prompt).unwrap();
+            for i in 0..3 {
+                store.append_event(&s.id, EventKind::Note, &format!("{turn}-{i} {}", "x".repeat(50))).unwrap();
+            }
+        }
+        let keep = |_: &mut EventRecord| true;
+        let all = store.events(&s.id, None, 10_000).unwrap();
+        let (whole, cut) = store.history_tail(&s.id, usize::MAX, keep).unwrap();
+        assert!(!cut);
+        assert_eq!(whole.events, all);
+
+        // More than one page back, but not all of it
+        let (tail, cut) = store.history_tail(&s.id, 60_000, keep).unwrap();
+        assert!(cut);
+        assert_eq!(tail.events[0].payload, prompt);
+        assert!(tail.events.len() > 500 && tail.events.len() < all.len());
+        assert_eq!(tail.events, all[all.len() - tail.events.len()..]);
+        assert_eq!(tail.upto, all.last().unwrap().id);
+
+        // A dropped event still counts as read
+        let next = store.append_event(&s.id, EventKind::Note, "next").unwrap();
+        let last = store.append_event(&s.id, EventKind::Note, "dropped").unwrap();
+        let since = store.history_since(&s.id, tail.upto, 100, |e| e.payload != "dropped").unwrap();
+        assert_eq!(since.events.iter().map(|e| e.id).collect::<Vec<_>>(), [next]);
+        assert_eq!(since.upto, last);
+        assert!(store.history_since(&s.id, last, 100, keep).unwrap().events.is_empty());
+    }
+
+    #[test]
     fn saved_transcript_is_used_only_while_the_log_has_not_grown() {
         let store = Store::open_in_memory().unwrap();
         let s = new(&store, "pages");
