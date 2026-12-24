@@ -6,7 +6,7 @@ import { isMac } from "./platform";
 // A combo is written "cmd+shift+\\": modifiers in a fixed order (cmd, ctrl, option, shift) and then one key. Keys come
 // from KeyboardEvent.code (the physical key), so ⌥ and ⇧ don't change which key was pressed; the ¥ key on Japanese
 // keyboards counts as "\\". Settings store only the overrides; "" unbinds an action.
-// ⌘1–⌘9 and ⌘W (tab shortcuts) and the keys inside the composer stay fixed.
+// ⌘1–⌘9 and ⌘W (tab shortcuts), ⌃⌘1–⌃⌘9 (views, see VIEW_MODS) and the keys inside the composer stay fixed.
 
 export const ACTIONS = [
   "newSession",
@@ -145,7 +145,10 @@ export function actionFor(e: KeyEventLike, bindings: Bindings, mac = isMac): Act
   return ACTIONS.find((a) => bindings[a] === c) ?? null;
 }
 
-/** Combos reserved for the OS, text editing, or fixed tab shortcuts */
+/** Held with 1–9 to go to a view. Not ⌘⇧ on macOS, which takes ⌘⇧3 to ⌘⇧5 for screenshots; elsewhere Ctrl is "cmd" */
+export const VIEW_MODS = isMac ? "cmd+ctrl" : "cmd+shift";
+
+/** Combos reserved for the OS, text editing, or the fixed tab and view shortcuts */
 const RESERVED = new Set([
   "cmd+c",
   "cmd+v",
@@ -159,7 +162,7 @@ const RESERVED = new Set([
   "cmd+m",
   "cmd+tab",
   "cmd+space",
-  ...Array.from({ length: 9 }, (_, i) => `cmd+${i + 1}`),
+  ...Array.from({ length: 9 }, (_, i) => [`cmd+${i + 1}`, `${VIEW_MODS}+${i + 1}`]).flat(),
 ]);
 
 type ComboProblem = "needsModifier" | "reserved";

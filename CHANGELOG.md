@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- ⌃⌘1 to ⌃⌘9 (Ctrl+Shift+1 to 9 on Windows and Linux) go to a view by its place in the title bar.
+
 ## [0.29.1] - 2026-12-24
 
 ### Changed

@@ -85,6 +85,7 @@ export const settings: Record<keyof typeof source, string> = {
   kbReserved: "Le système ou l'édition de texte utilise déjà ces touches.",
   kbMoved: "Retiré de « {action} »",
   kbSelectTab: "Changer d'onglet dans le volet actif",
+  kbSelectView: "Aller à la vue",
   kbCloseTab: "Fermer l'onglet actif",
   kbFixed: "Non modifiable",
   kbNewSession: "Nouvelle session",

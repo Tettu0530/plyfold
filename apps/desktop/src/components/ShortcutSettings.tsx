@@ -4,7 +4,7 @@ import { RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useT, type MessageKey } from "@/i18n";
-import { ACTIONS, DEFAULT_BINDINGS, comboOf, comboProblem, keysOf, rebind, type Action } from "@/lib/keymap";
+import { ACTIONS, DEFAULT_BINDINGS, VIEW_MODS, comboOf, comboProblem, keysOf, rebind, type Action } from "@/lib/keymap";
 import { cn } from "@/lib/utils";
 import { useBindings } from "@/state/keys";
 import { useStore } from "@/state/store";
@@ -123,13 +123,21 @@ export function ShortcutSettings({ onError }: { onError: (e: string) => void }) 
           </div>
         );
       })}
-      {/* Tab shortcuts are fixed */}
+      {/* The shortcuts for tabs and numbered views are fixed */}
       <div className="flex h-9 items-center gap-2" title={t("settings.kbFixed")}>
         <span className="grow">{t("settings.kbSelectTab")}</span>
         <span className="flex h-7 min-w-28 items-center justify-center gap-1 px-2 text-xs text-muted-foreground">
           <Keys keys={["cmd", "1"]} />
           –
           <Keys keys={["cmd", "9"]} />
+        </span>
+      </div>
+      <div className="flex h-9 items-center gap-2" title={t("settings.kbFixed")}>
+        <span className="grow">{t("settings.kbSelectView")}</span>
+        <span className="flex h-7 min-w-28 items-center justify-center gap-1 px-2 text-xs text-muted-foreground">
+          <Keys keys={keysOf(`${VIEW_MODS}+1`)} />
+          –
+          <Keys keys={keysOf(`${VIEW_MODS}+9`)} />
         </span>
       </div>
       <div className="flex h-9 items-center gap-2" title={t("settings.kbFixed")}>
