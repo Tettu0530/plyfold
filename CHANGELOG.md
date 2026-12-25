@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- A plugin's report also reads a check that starts by moving into a folder: `cd web && npm test` shows the same counts as `npm test`.
+
 ## [0.30.0] - 2026-12-24
 
 ### Added

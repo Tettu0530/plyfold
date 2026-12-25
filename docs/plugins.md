@@ -159,7 +159,7 @@ command and kept with the comparison's evidence. Declared under `reports` (schem
 ```
 
 - `commands`: the commands it reads, as typed or as their start (`cargo test` also matches `cargo test -p core`, not
-  `cargo tests`). The first loaded plugin whose report matches is used.
+  `cargo tests`). A `cd <folder> &&` in front is skipped. The first loaded plugin whose report matches is used.
 - `files`: up to 8 paths in the session's folder to pass along, such as a JUnit XML file. Each is given as text, or
   `null` when it is missing, larger than 1 MB or outside the folder.
 - The transform receives `{ command, exit_code, output, files }` (`output` is the end of what the command printed)
