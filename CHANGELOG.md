@@ -14,6 +14,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Reading usage limits no longer stops the Claude Code or Codex CLI right after it answers, which could sign you out if it was renewing its sign-in, and never runs two of them at once.
 
+### Fixed
+
+- Plyfold Remote opened from an iPhone's Home Screen no longer has its bottom, such as the tabs, cut off.
+
 ## [0.30.0] - 2026-12-24
 
 ### Added
