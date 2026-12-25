@@ -17,17 +17,24 @@ html * {
   padding-top: env(safe-area-inset-top);
 }
 
-/* Opened from the Home Screen, iOS can leave the status bar's height out of dvh and percentages, which leaves a gap at
-   the bottom. vh is the whole screen there */
+/* Opened from the Home Screen, the page lies either below the status bar or under it, and iOS decides which.
+   - Below it (no inset at the top): dvh is what can be seen. vh is still the whole screen, so a page that tall has its
+     bottom, the tabs, cut off.
+   - Under it: iOS can leave the status bar's height out of dvh, which leaves a gap at the bottom. Adding the inset back
+     fills it, and vh is the limit for when iOS did count it */
 @media (display-mode: standalone) {
+  :root {
+    --full: min(100vh, calc(100dvh + env(safe-area-inset-top)));
+  }
+
   html,
   body,
   #root {
-    height: 100vh;
+    height: var(--full);
   }
 
   .remote-screen {
-    height: var(--screen, 100vh);
+    height: var(--screen, var(--full));
   }
 
   /* iOS blurs the edge of the page next to the status bar, a little way down. Start the title below that */
