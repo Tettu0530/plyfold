@@ -8,6 +8,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - A plugin's report also reads a check that starts by moving into a folder: `cd web && npm test` shows the same counts as `npm test`.
 
+### Fixed
+
+- Plyfold Remote opened from an iPhone's Home Screen no longer has its bottom, such as the tabs, cut off.
+
 ## [0.30.0] - 2026-12-24
 
 ### Added
