@@ -931,9 +931,41 @@ pub fn context_from_transform(v: &Value) -> Result<ContextBreakdown, String> {
     Ok(ContextBreakdown { rows, used: number("used"), size: number("size") })
 }
 
-/// Whether a report reads this command: the same command, or the command followed by more arguments
-fn reads_command(rep: &ReportSpec, command: &str) -> bool {
+/// What a command runs after moving into a folder: `cd web && npm test` is `npm test`
+fn after_cd(command: &str) -> &str {
     let command = command.trim();
+    let Some(rest) = command.strip_prefix("cd").filter(|r| r.starts_with([' ', '\t'])) else {
+        return command;
+    };
+    let rest = rest.trim_start();
+    // The folder is one word, which may be quoted or have escaped spaces
+    let mut quote = None;
+    let mut escaped = false;
+    let end = rest.find(|c: char| {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if quote.is_some() {
+            if quote == Some(c) {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+        } else {
+            return c.is_whitespace() || matches!(c, '&' | ';' | '|');
+        }
+        false
+    });
+    match end {
+        Some(at) if at > 0 => rest[at..].trim_start().strip_prefix("&&").map_or(command, after_cd),
+        _ => command,
+    }
+}
+
+/// Whether a report reads this command: the same command, or the command followed by more arguments, also after a `cd`
+fn reads_command(rep: &ReportSpec, command: &str) -> bool {
+    let command = after_cd(command);
     rep.commands.iter().any(|c| {
         let c = c.trim();
         command == c || command.strip_prefix(c).is_some_and(|rest| rest.starts_with(char::is_whitespace))
@@ -1946,6 +1978,14 @@ mod tests {
         let found = scan(&examples, Scope::User, None, &Approvals::default());
         assert!(report_for(&found, "npm test").is_none());
         assert!(report_for(&found, "cargo tests").is_none());
+        for command in ["cd core && cargo test", "cd 'my core'&&cargo test -q", "cd \"a && b\" && cargo test", "cd my\\ core && cd src && cargo test"] {
+            assert!(report_for(&found, command).is_some(), "{command}");
+        }
+        for command in
+            ["cd core", "cd && cargo test", "cd core || cargo test", "cd core; cargo test", "cd core && npm ci && cargo test", "cdx core && cargo test"]
+        {
+            assert!(report_for(&found, command).is_none(), "{command}");
+        }
         let (dir, spec) = report_for(&found, "cargo test -p plyfold-core").unwrap();
         let output = "running 3 tests\n---- parse::reads_numbers stdout ----\n\nthread 'parse::reads_numbers' panicked at src/parse.rs:42:9:\nassertion failed: left == right\n\nfailures:\n    parse::reads_numbers\n\ntest result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n\ntest result: ok. 4 passed; 0 failed; 1 ignored; 0 measured\n";
         let out = run_transform(&dir, &spec.transform, serde_json::json!({ "command": "cargo test", "exit_code": 101, "output": output, "files": {} }))

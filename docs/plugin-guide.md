@@ -176,6 +176,7 @@ function transform(input) {
 ```
 
 - `commands` match the check as typed or by its start: `cargo test` matches `cargo test -p core`, not `cargo tests`.
+  From Plyfold 0.31, a `cd <folder> &&` in front is skipped, so `cd web && npm test` matches `npm test`.
 - `files` names up to 8 paths in the session's folder, such as a JUnit XML file. Each arrives as text, or `null` when
   it is missing, over 1 MB or outside the folder.
 - Return `{ passed, failed, skipped?, failures?: [{ name, message?, file?, line? }] }`. A report never changes
