@@ -43,20 +43,23 @@ export function limitWindow(report: QuotaReport, minutes: number): QuotaWindow |
   );
 }
 
-/** The usage the status bar (or title bar) shows, in profile order, up to `count` profiles. A profile without the chosen window is skipped */
+/** The usage the status bar (or title bar) shows, in profile order, up to `count` profiles. A profile without the chosen
+ * window is skipped, and so is a window that has reset since it was read */
 export function quotaSummary<T extends { name: string }>(
   profiles: readonly T[],
   reports: Record<string, QuotaReport>,
   count: number,
   mode: QuotaSummaryWindow,
+  now = Date.now(),
 ) {
   const entries: { profile: T; windows: SummaryWindow[] }[] = [];
   for (const profile of profiles) {
     const report = reports[profile.name];
     if (report?.status !== "ready") continue;
     const found: SummaryWindow[] = [];
-    const five = limitWindow(report, FIVE_HOUR_MINUTES);
-    const week = limitWindow(report, WEEK_MINUTES);
+    const current = (w: QuotaWindow | undefined) => (w && (w.resets_at == null || w.resets_at > now) ? w : undefined);
+    const five = current(limitWindow(report, FIVE_HOUR_MINUTES));
+    const week = current(limitWindow(report, WEEK_MINUTES));
     if (five) found.push({ kind: "five_hour", window: five.name, used: Math.round(five.used_percent) });
     if (week) found.push({ kind: "week", window: week.name, used: Math.round(week.used_percent) });
     let windows: SummaryWindow[];

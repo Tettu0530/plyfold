@@ -6,7 +6,7 @@ Plyfold starts each agent as an ACP server over stdio. This page lists the built
 
 | Agent | Command Plyfold runs | Config directory variable | Key variables not inherited by non-default profiles |
 |---|---|---|---|
-| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.117.1` | `CLAUDE_CONFIG_DIR` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` |
+| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.119.2` | `CLAUDE_CONFIG_DIR` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` |
 | Codex | `npx -y @agentclientprotocol/codex-acp@2.15.0` | `CODEX_HOME` | `OPENAI_API_KEY`, `CODEX_API_KEY` |
 | OpenCode | `opencode acp` | `XDG_DATA_HOME` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` |
 | Antigravity | `agy_acp_server`, downloaded from the ACP Registry the first time a session needs it | `GEMINI_HOME` | `GEMINI_API_KEY` |
@@ -45,7 +45,9 @@ API keys are kept in the OS credential store (the macOS Keychain, the Windows Cr
 
 ## Usage limits
 
-The header shows subscription usage limits for profiles with a session tab open, and Profiles shows them too. Install the corresponding CLI on your `PATH` and sign in there.
+The status bar shows subscription usage limits for profiles with a session tab open, and Profiles shows them too. Install the corresponding CLI on your `PATH` and sign in there.
+
+Plyfold asks the CLI itself and never reads its tokens. It asks only when you open the usage list (at most every five minutes), press refresh or open a profile, never on its own in the background. One CLI of a kind runs at a time and is left to end by itself, because stopping it while it renews its sign-in can sign you out.
 
 - Codex and Claude Code support separate config directories for usage checks.
 - Antigravity usage checks use the default `agy` sign-in.
