@@ -63,6 +63,14 @@ describe("quota summary", () => {
     expect(shown("lower")).toEqual(["a:week=90", "b:five_hour=80", "fiveOnly:five_hour=10"]);
     expect(shown("both")).toEqual(["a:five_hour=40,week=90", "b:five_hour=80,week=20", "fiveOnly:five_hour=10"]);
   });
+
+  it("leaves out a limit that has reset since it was read", () => {
+    const report = ready({ ...limit(300, 90), resets_at: 1000 }, { ...limit(10080, 20), resets_at: 5000 });
+    const shown = (now: number) => quotaSummary([{ name: "a" }], { a: report }, 1, "lower", now).flatMap((e) => e.windows.map((w) => w.used));
+    expect(shown(999)).toEqual([90]);
+    expect(shown(1000)).toEqual([20]);
+    expect(shown(5000)).toEqual([]);
+  });
 });
 
 describe("usage list", () => {

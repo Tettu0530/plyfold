@@ -1,6 +1,7 @@
 //! How much of a subscription's rate limit windows (the 5-hour and weekly ones) is used, read from the agent CLI itself.
 //!
-//! Each CLI uses its own sign-in.
+//! Each CLI uses its own sign-in. A CLI may renew that sign-in while it answers, and being stopped halfway, or two of them
+//! renewing at once, can leave the person signed out. So one CLI of a kind runs at a time, and it is left to end by itself.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -10,9 +11,16 @@ use plyfold_acp::agent_command;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::{Mutex, MutexGuard};
 
 const TIMEOUT: Duration = Duration::from_secs(25);
+/// How long a CLI gets to end by itself once its input is closed (it takes about a second)
+const ENDING: Duration = Duration::from_secs(30);
+
+/// Held while a CLI runs, until it has ended
+static CLAUDE: Mutex<()> = Mutex::const_new(());
+static CODEX: Mutex<()> = Mutex::const_new(());
 
 /// One window of a plan's limit
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -86,6 +94,38 @@ async fn reply(lines: &mut Lines, matches: impl Fn(&Value) -> bool) -> Option<Va
     None
 }
 
+/// A CLI that answers questions over its input and output
+struct Conversation {
+    child: Child,
+    stdin: ChildStdin,
+    lines: Lines,
+}
+
+impl Conversation {
+    fn start(mut cmd: Command) -> Option<Self> {
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let (stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
+        Some(Self { child, stdin, lines: BufReader::new(stdout).lines() })
+    }
+
+    /// Close its input and let it end by itself, in the background. The next one starts after that
+    fn finish(self, running: MutexGuard<'static, ()>) {
+        let Self { mut child, stdin, mut lines } = self;
+        drop(stdin);
+        tokio::spawn(async move {
+            let ended = tokio::time::timeout(ENDING, async {
+                // Read on, so that it never waits for room to write
+                while let Ok(Some(_)) = lines.next_line().await {}
+                child.wait().await
+            });
+            if ended.await.is_err() {
+                let _ = child.kill().await;
+            }
+            drop(running);
+        });
+    }
+}
+
 async fn put(stdin: &mut ChildStdin, v: Value) -> bool {
     let mut line = v.to_string();
     line.push('\n');
@@ -94,30 +134,28 @@ async fn put(stdin: &mut ChildStdin, v: Value) -> bool {
 
 /// Ask `codex app-server` for the account's limits. `home` is the CODEX_HOME to use (None: the usual one)
 pub async fn read_codex(command: &str, home: Option<&Path>) -> QuotaReport {
-    match tokio::time::timeout(TIMEOUT, read_codex_inner(command, home)).await {
-        Ok(report) => report,
-        Err(_) => QuotaReport::only(QuotaStatus::Unavailable),
-    }
-}
-
-async fn read_codex_inner(command: &str, home: Option<&Path>) -> QuotaReport {
-    let unavailable = || QuotaReport::only(QuotaStatus::Unavailable);
+    let running = CODEX.lock().await;
     let mut cmd = agent_command(command);
-    cmd.arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
+    cmd.arg("app-server");
     if let Some(home) = home {
         cmd.env("CODEX_HOME", home);
     }
-    let Ok(mut child) = cmd.spawn() else { return unavailable() };
-    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return unavailable() };
-    let mut lines = BufReader::new(stdout).lines();
+    let Some(mut codex) = Conversation::start(cmd) else { return QuotaReport::only(QuotaStatus::Unavailable) };
+    let report = tokio::time::timeout(TIMEOUT, ask_codex(&mut codex)).await;
+    codex.finish(running);
+    report.unwrap_or_else(|_| QuotaReport::only(QuotaStatus::Unavailable))
+}
+
+async fn ask_codex(Conversation { stdin, lines, .. }: &mut Conversation) -> QuotaReport {
+    let unavailable = || QuotaReport::only(QuotaStatus::Unavailable);
     let hello = json!({"id": 1, "method": "initialize", "params": {
         "clientInfo": {"name": "plyfold_usage", "title": "Plyfold", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}}});
-    if !put(&mut stdin, hello).await || reply(&mut lines, |v| v["id"] == 1 && v["result"].is_object()).await.is_none() {
+    if !put(stdin, hello).await || reply(lines, |v| v["id"] == 1 && v["result"].is_object()).await.is_none() {
         return unavailable();
     }
-    let _ = put(&mut stdin, json!({"method": "initialized"})).await;
-    let _ = put(&mut stdin, json!({"id": 2, "method": "account/read", "params": {}})).await;
-    let Some(account) = reply(&mut lines, |v| v["id"] == 2).await else { return unavailable() };
+    let _ = put(stdin, json!({"method": "initialized"})).await;
+    let _ = put(stdin, json!({"id": 2, "method": "account/read", "params": {}})).await;
+    let Some(account) = reply(lines, |v| v["id"] == 2).await else { return unavailable() };
     if account["result"].get("account").is_none() {
         return unavailable();
     }
@@ -129,8 +167,8 @@ async fn read_codex_inner(command: &str, home: Option<&Path>) -> QuotaReport {
     if current["type"].as_str() != Some("chatgpt") {
         return QuotaReport { status: QuotaStatus::Unsupported, plan, windows: Vec::new() };
     }
-    let _ = put(&mut stdin, json!({"id": 3, "method": "account/rateLimits/read"})).await;
-    let Some(limits) = reply(&mut lines, |v| v["id"] == 3).await else { return QuotaReport { status: QuotaStatus::Unavailable, plan, windows: Vec::new() } };
+    let _ = put(stdin, json!({"id": 3, "method": "account/rateLimits/read"})).await;
+    let Some(limits) = reply(lines, |v| v["id"] == 3).await else { return QuotaReport { status: QuotaStatus::Unavailable, plan, windows: Vec::new() } };
     let windows = codex_windows(&limits["result"]);
     let status = if !limits["result"].is_object() {
         QuotaStatus::Unavailable
@@ -179,27 +217,24 @@ async fn claude_request(stdin: &mut ChildStdin, lines: &mut Lines, id: &str, req
 
 /// Use Claude Code's experimental control protocol without sending a prompt or persisting a session.
 pub async fn read_claude(command: &str, home: Option<&Path>) -> QuotaReport {
-    tokio::time::timeout(TIMEOUT, read_claude_inner(command, home)).await.ok().flatten().unwrap_or_else(|| QuotaReport::only(QuotaStatus::Unavailable))
-}
-
-async fn read_claude_inner(command: &str, home: Option<&Path>) -> Option<QuotaReport> {
+    let running = CLAUDE.lock().await;
     let mut cmd = agent_command(command);
-    cmd.args(["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--no-session-persistence", "--setting-sources", "user"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+    cmd.args(["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--no-session-persistence", "--setting-sources", "user"]);
     if let Some(home) = home {
         cmd.env("CLAUDE_CONFIG_DIR", home);
         for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"] {
             cmd.env_remove(key);
         }
     }
-    let mut child = cmd.spawn().ok()?;
-    let mut stdin = child.stdin.take()?;
-    let mut lines = BufReader::new(child.stdout.take()?).lines();
-    claude_request(&mut stdin, &mut lines, "init", json!({"subtype": "initialize"})).await?;
-    let usage = claude_request(&mut stdin, &mut lines, "usage", json!({"subtype": "get_usage", "skip_behaviors": true})).await?;
+    let Some(mut claude) = Conversation::start(cmd) else { return QuotaReport::only(QuotaStatus::Unavailable) };
+    let report = tokio::time::timeout(TIMEOUT, ask_claude(&mut claude)).await;
+    claude.finish(running);
+    report.ok().flatten().unwrap_or_else(|| QuotaReport::only(QuotaStatus::Unavailable))
+}
+
+async fn ask_claude(Conversation { stdin, lines, .. }: &mut Conversation) -> Option<QuotaReport> {
+    claude_request(stdin, lines, "init", json!({"subtype": "initialize"})).await?;
+    let usage = claude_request(stdin, lines, "usage", json!({"subtype": "get_usage", "skip_behaviors": true})).await?;
     Some(claude_report(&usage))
 }
 
@@ -377,6 +412,26 @@ mod tests {
         assert_eq!(opencode_report(&json!({"data": null})).unwrap().status, QuotaStatus::SignedOut);
         assert_eq!(opencode_report(&json!({"data": {"budgets": []}})).unwrap().status, QuotaStatus::Unsupported);
         assert!(opencode_report(&json!({"data": {"go": {}}})).is_none());
+    }
+
+    /// A CLI that is slow to end is not stopped, and the next one waits for it
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cli_ends_by_itself_before_the_next_starts() {
+        static RUNNING: Mutex<()> = Mutex::const_new(());
+        let log = std::env::temp_dir().join(format!("plyfold-quota-{}", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        for _ in 0..2 {
+            let running = RUNNING.lock().await;
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "echo start >> \"$0\"; echo '{}'; cat > /dev/null; sleep 0.3; echo end >> \"$0\""]).arg(&log);
+            let mut cli = Conversation::start(cmd).unwrap();
+            assert!(reply(&mut cli.lines, |_| true).await.is_some());
+            cli.finish(running);
+        }
+        drop(RUNNING.lock().await);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\nend\nstart\nend\n");
+        let _ = std::fs::remove_file(&log);
     }
 
     /// Against the installed Codex (needs `codex` on PATH and a sign-in): `cargo test -p plyfold-core live_codex -- --ignored`

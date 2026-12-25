@@ -12,7 +12,8 @@ import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo } from "./icons";
 import { elapsedShare, fetchQuota, QuotaUpdatedAt, remaining, supportsQuota, windowDuration } from "./QuotaSection";
 
-const POLL_MS = 5 * 60_000;
+/** Opening the list reads a profile again only when what is shown is older than this */
+const FRESH_MS = 5 * 60_000;
 
 interface QuotaProfile {
   name: string;
@@ -53,42 +54,41 @@ function useOpenProfiles(): string[] {
   );
 }
 
-/** Reports by profile. Those in `polled` are read every few minutes; the others only when asked for, as each read starts a CLI */
-function useQuotas(polled: string[]) {
-  const key = polled.join("\n");
+/** Reports by profile. Nothing is read on its own: each read starts a CLI that uses the person's sign-in */
+function useQuotas() {
   const [reports, setReports] = useState<Record<string, QuotaReport>>({});
   const [loading, setLoading] = useState(0);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const alive = useRef(true);
-  const load = useCallback((names: string[]) => {
-    if (!inTauri || !names.length) return;
+  const readAt = useRef<Record<string, number>>({});
+  /** Read these profiles, or only those not read lately. One that failed counts as read, so it is not tried over and over */
+  const load = useCallback((names: string[], staleOnly = false) => {
+    const now = Date.now();
+    const wanted = staleOnly ? names.filter((name) => now - (readAt.current[name] ?? 0) >= FRESH_MS) : names;
+    if (!inTauri || !wanted.length) return;
+    for (const name of wanted) readAt.current[name] = now;
     setLoading((n) => n + 1);
     // Each profile shows as soon as its own CLI answers
     void Promise.all(
-      names.map(async (name) => {
+      wanted.map(async (name) => {
         const report = await fetchQuota(name);
-        if (alive.current) setReports((previous) => ({ ...previous, [name]: report }));
+        setReports((previous) => ({ ...previous, [name]: report }));
       }),
     ).then(() => {
-      if (!alive.current) return;
       setUpdatedAt(Date.now());
       setLoading((n) => n - 1);
     });
   }, []);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (!key) return;
-    const names = key.split("\n");
-    load(names);
-    const timer = setInterval(() => load(names), POLL_MS);
-    return () => clearInterval(timer);
-  }, [key, load]);
   return { reports, loading: loading > 0, load, updatedAt };
+}
+
+/** The time, renewed every minute: a limit that has reset since it was read is no longer shown as used */
+function useMinute() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
 }
 
 const usedColor = (percent: number, normal: string) => (percent >= 100 ? "text-error" : percent >= 80 ? "text-permission" : normal);
@@ -100,10 +100,11 @@ export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
   const openNames = useOpenProfiles();
   const mode = useStore((s) => s.settings.quota_summary_window ?? DEFAULT_QUOTA_SUMMARY_WINDOW);
   const inUse = useMemo(() => profiles.filter((p) => openNames.includes(p.name)), [profiles, openNames]);
-  const { reports, loading, load, updatedAt } = useQuotas(useMemo(() => inUse.map((p) => p.name), [inUse]));
+  const { reports, loading, load, updatedAt } = useQuotas();
+  const now = useMinute();
   const [open, setOpen] = useState(false);
   if (!inTauri || profiles.length === 0) return null;
-  const summary = quotaSummary(inUse, reports, inUse.length, mode).map((entry) => ({
+  const summary = quotaSummary(inUse, reports, inUse.length, mode, now).map((entry) => ({
     ...entry,
     windows: entry.windows.map((w) => ({
       ...w,
@@ -118,8 +119,11 @@ export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        // The profiles no open tab uses are read when the list is looked at
-        if (next) load(profiles.map((p) => p.name).filter((name) => !reports[name] || !openNames.includes(name)));
+        if (next)
+          load(
+            profiles.map((p) => p.name),
+            true,
+          );
       }}
     >
       <PopoverTrigger asChild>

@@ -365,7 +365,7 @@ pub fn builtin_agents() -> BTreeMap<String, AgentDef> {
             "claude".into(),
             a(
                 "npx",
-                &["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"],
+                &["-y", "@agentclientprotocol/claude-agent-acp@0.119.2"],
                 Some("CLAUDE_CONFIG_DIR"),
                 &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"],
             ),

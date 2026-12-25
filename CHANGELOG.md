@@ -7,6 +7,12 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Changed
 
 - A plugin's report also reads a check that starts by moving into a folder: `cd web && npm test` shows the same counts as `npm test`.
+- Usage limits are read only when you open the usage list, press refresh or open a profile. Before, every profile with an open tab was read every five minutes in the background.
+- Claude Code sessions use claude-agent-acp 0.119.2 (Claude Code 2.1.355), which has the latest fixes for being signed out unexpectedly. An agent whose launch you set yourself keeps it.
+
+### Fixed
+
+- Reading usage limits no longer stops the Claude Code or Codex CLI right after it answers, which could sign you out if it was renewing its sign-in, and never runs two of them at once.
 
 ### Fixed
 
