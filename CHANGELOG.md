@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Security
+
+- What an agent may do without being asked is judged by where a path really leads: a link inside the workspace never makes a place outside it count as inside, also when the file or its folder does not exist yet.
+
 ## [0.30.2] - 2026-12-26
 
 ### Fixed

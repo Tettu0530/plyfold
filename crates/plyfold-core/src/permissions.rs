@@ -285,26 +285,49 @@ fn locations(v: &Value) -> Vec<PathBuf> {
     v["toolCall"]["locations"].as_array().map(|a| a.iter().filter_map(|l| l["path"].as_str()).map(PathBuf::from).collect()).unwrap_or_default()
 }
 
-/// A path with `.` and `..` resolved, through links where it exists
+/// A path with `.`, `..` and every link on the way resolved as the system will when the file is opened: also where the
+/// end does not exist yet, and through a link whose target does not
 fn resolved(p: &Path) -> PathBuf {
     if let Ok(c) = std::fs::canonicalize(p) {
         return c;
     }
+    let mut links = 0;
     let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            std::path::Component::ParentDir => {
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    push_components(&mut rest, p);
+    while let Some(part) = rest.pop() {
+        match Path::new(&part).components().next() {
+            Some(std::path::Component::ParentDir) => {
                 out.pop();
             }
-            std::path::Component::CurDir => {}
-            other => out.push(other),
+            Some(std::path::Component::Normal(_)) => {
+                let next = out.join(&part);
+                if let Ok(c) = std::fs::canonicalize(&next) {
+                    out = c;
+                } else if let Ok(target) = std::fs::read_link(&next) {
+                    links += 1;
+                    // Links in a circle lead nowhere: an empty path is inside nothing
+                    if links > 40 {
+                        return PathBuf::new();
+                    }
+                    push_components(&mut rest, &target);
+                } else {
+                    out = next;
+                }
+            }
+            Some(std::path::Component::CurDir) | None => {}
+            // A prefix or the root starts over, as in an absolute link's target
+            Some(_) => out.push(&part),
         }
     }
-    // An existing parent may itself be a link
-    match (out.parent().and_then(|d| std::fs::canonicalize(d).ok()), out.file_name()) {
-        (Some(d), Some(f)) => d.join(f),
-        _ => out,
-    }
+    out
+}
+
+/// Put a path's components on the stack of those still to walk, the first on top
+fn push_components(rest: &mut Vec<std::ffi::OsString>, p: &Path) {
+    let from = rest.len();
+    rest.extend(p.components().map(|c| c.as_os_str().to_os_string()));
+    rest[from..].reverse();
 }
 
 /// Whether there are paths and each is inside one of the roots
@@ -745,6 +768,37 @@ mod policy_tests {
         assert!(!workflow_allows(Access::WorkspaceWrite, &serde_json::json!({ "toolCall": { "kind": "edit" } }), &roots, &prompts), "no path, no edit");
         assert!(chat_auto_allows(&edit(&inner), &roots));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_in_the_workspace_does_not_widen_it() {
+        use plyfold_store::Access;
+        let base = std::env::temp_dir().join(format!("plyfold-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("work"), base.join("outside"));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(outside.join("deep")).unwrap();
+        let link = |target: &Path, name: &str| std::os::unix::fs::symlink(target, root.join(name)).unwrap();
+        link(&outside.join("deep"), "link");
+        link(&outside.join("new.txt"), "dangling");
+        link(Path::new("../outside/new.txt"), "relative");
+        link(Path::new("loop"), "loop");
+        link(Path::new("src"), "within");
+        let roots = [root.clone()];
+        let allowed = |path: &str| {
+            let edit = json!({ "toolCall": { "kind": "edit", "rawInput": { "file_path": root.join(path).display().to_string() } } });
+            workflow_allows(Access::WorkspaceWrite, &edit, &roots, &root.join("no-prompts"))
+        };
+        for path in
+            ["link/new.txt", "link/a/b/new.txt", "link/../new.txt", "link/../a/new.txt", "dangling", "relative", "loop", "loop/a", "src/../../outside/a/b"]
+        {
+            assert!(!allowed(path), "{path}");
+        }
+        for path in ["src/new.rs", "a/b/new.rs", "a/../src/new.rs", "within/new.rs", "within/a/new.rs", "within/../new.rs"] {
+            assert!(allowed(path), "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
