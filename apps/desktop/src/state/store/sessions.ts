@@ -93,3 +93,14 @@ export const workflowIdsOf = (s: Pick<State, "workflowsBySession">, sessionId: s
 // ---- the task queue
 
 export const BUSY: SessionStatus[] = ["starting", "working", "awaiting_permission", "stalled"];
+
+/** Remove one key from each id in `ids`, copying the map only when something goes */
+export function withoutKeys<T>(map: Record<string, T>, ids: ReadonlySet<string>): Record<string, T> {
+  let next = map;
+  for (const id of ids) {
+    if (!(id in next)) continue;
+    if (next === map) next = { ...map };
+    delete next[id];
+  }
+  return next;
+}
