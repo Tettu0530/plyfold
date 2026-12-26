@@ -1,26 +1,32 @@
 // UI state. Engine events are received here and turned into a per-session view model
 
-import { isStopped } from "@/lib/types";
+import {
+  type AppSettings,
+  type Category,
+  isStopped,
+  type PendingMail,
+  type ProfileSummary,
+  type QueuedTask,
+  type SessionInfo,
+  type SessionRecord,
+  type ShellEvent,
+} from "@/lib/types";
 import { useEffect } from "react";
 import { create } from "zustand";
 
 import type { Attached } from "@/lib/attachments";
 import { evenSizes, freeSlot, leaves, moveSlot, preset, removeSlot, setSizes, splitAt, swapSlots, validLayout, type LayoutNode } from "./layout";
-import { detachTabs, paneOf, placeTab, replaceTab, setTabs, tabsAt, type PaneTabs } from "./paneTabs";
+import { detachTabs, paneOf, placeTab, setTabs, tabsAt, type PaneTabs } from "./paneTabs";
 import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent } from "@/lib/api";
 import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
 import { dropComposerDrafts, hasComposerDraft, saveComposerDraft } from "./composerDrafts";
 import { forkPoint, rewindPoint } from "./rewind";
-import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
-import { commandsFromHistory } from "@/lib/commands";
-import { pageReader, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
+import { loadInfoCache } from "./infoCache";
 import { applyTheme } from "@/lib/theme";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
-import type { HistoryCursor, SlashCommand } from "@/lib/types";
-import type { AppSettings, Category, PendingMail, ProfileSummary, QueuedTask, SessionInfo, SessionRecord, ShellEvent } from "@/lib/types";
 import {
   addNotice,
   addShell,
@@ -28,10 +34,7 @@ import {
   canonicalSubagentId,
   emptyTranscript,
   endTurn,
-  historyReader,
-  isBackgroundTaskOutcome,
   promptItem,
-  reconcilePendingForms,
   type Transcript,
   type TranscriptItem,
   updateShell,
@@ -41,13 +44,10 @@ import {
   COMPARE_MAX,
   comparePaneOf,
   diffPaneOf,
-  diffSessionOf,
   filePaneOf,
   filePathOf,
   filesPaneOf,
-  filesSessionOf,
   gitPaneOf,
-  gitSessionOf,
   isArtifact,
   isCompare,
   isDiff,
@@ -85,7 +85,6 @@ import {
   parseViews,
   placeView,
   putAway,
-  replaceInViews,
   serializeViews,
   singleView,
   VIEW_TABS_KEY,
@@ -98,19 +97,12 @@ import { addRecentFile, parseRecentFiles, RECENT_FILES_KEY, type RecentFile } fr
 import { forgetGitStatus } from "./gitStatus";
 import { setSetupProgress } from "./setups";
 import type { Queued, SessionView, State, EffortPreferences, ArtifactPage, SessionSidePanel, FilePage, SideChat } from "./store/types";
+import { connectStore } from "./store/access";
 import { isListed, newView, BUSY, RUNNING } from "./store/sessions";
-import {
-  type StreamEvent,
-  applyStreamEvents,
-  syncRecords,
-  syncPending,
-  mergeWorkflow,
-  indexWorkflows,
-  reduceEvent,
-  updateLiveTurn,
-  keepUnchanged,
-  fresherLiveTurn,
-} from "./store/reduce";
+import { type StreamEvent, applyStreamEvents, syncRecords, syncPending, mergeWorkflow, indexWorkflows, reduceEvent, updateLiveTurn } from "./store/reduce";
+import { evictInactiveTranscripts, loadedSessionOrder, scheduleEviction } from "./store/eviction";
+import { focusAfterClose, markTabRead, openTabs, swapTab, visibleSessions, withoutTabResources } from "./store/tabs";
+import { freshOptions, loadSession, maybeUpdateInfoCache, reloadTranscript } from "./store/history";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -146,6 +138,9 @@ export {
   workflowIdsOf,
 } from "./store/sessions";
 export { applyStreamEvents, keepUnchanged, reduceEvent, fresherLiveTurn, mergeWorkflow } from "./store/reduce";
+export { openTabs, leavesShowing, visibleSessions } from "./store/tabs";
+export { evictInactiveTranscripts } from "./store/eviction";
+export { restoreTranscript, loadSession } from "./store/history";
 
 /** Whether this folder is in a git repository: true until it is known not to be (so a repository's Git view never waits) */
 export function useIsGitFolder(path: string | null | undefined): boolean {
@@ -309,18 +304,6 @@ function flushStreamEvents() {
   for (const id of toolSessions) scheduleSteering(id);
   // A background task that finished may have been all that kept a session busy
   if (taskFinished) scheduleEviction();
-}
-
-let evictionScheduled = false;
-
-/** Run evictInactiveTranscripts once after the current burst of events (after the store has settled) */
-function scheduleEviction() {
-  if (evictionScheduled) return;
-  evictionScheduled = true;
-  setTimeout(() => {
-    evictionScheduled = false;
-    evictInactiveTranscripts();
-  }, 0);
 }
 
 function streamTargetSubagent(e: StreamEvent): string | null {
@@ -613,19 +596,6 @@ async function applyChoices(id: string, choices: Partial<Record<Category, string
   }
 }
 
-/** Profiles whose remembered options came from the agent during this run of the app */
-const freshOptions = new Set<string>();
-
-function maybeUpdateInfoCache(infoCache: InfoCache, profile: string, info: SessionInfo): InfoCache | null {
-  if (info.config.length === 0) return null;
-  freshOptions.add(profile);
-  const snap = snapshot(info);
-  if (sameSnapshot(infoCache[profile], snap)) return null;
-  const next = { ...infoCache, [profile]: snap };
-  saveInfoCache(next);
-  return next;
-}
-
 export const useStore = create<State>((rawSet, get, storeApi) => {
   const set: typeof rawSet = (partial, replace) => {
     const patch = (state: State) => {
@@ -649,6 +619,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     return replace ? rawSet(patch as (s: State) => State, true) : rawSet(patch);
   };
   storeApi.setState = set;
+  connectStore(storeApi);
   return {
     sessions: {},
     records: {},
@@ -2739,279 +2710,6 @@ function forgetSessions(ids: readonly string[]) {
   }
 }
 
-/** Maximum number of closed, inactive sessions whose transcripts remain cached in memory */
-const MAX_LOADED_INACTIVE = 4;
-
-/** Tracks recently loaded/accessed session ids from oldest to newest for transcript LRU eviction */
-const loadedSessionOrder = new Set<string>();
-
-function touchLoadedSession(id: string) {
-  loadedSessionOrder.delete(id);
-  loadedSessionOrder.add(id);
-}
-
-/** Release transcripts of oldest closed, inactive sessions above `limit` (reopened sessions reload from SQLite). */
-export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
-  useStore.setState((st) => {
-    const keep = new Set<string>();
-    for (const tab of openTabs(st)) {
-      if (st.sessions[tab]) keep.add(tab);
-      else if (isGit(tab)) keep.add(gitSessionOf(tab));
-      else if (isDiff(tab)) keep.add(diffSessionOf(tab));
-      else if (isFiles(tab)) keep.add(filesSessionOf(tab));
-      else if (isTerminal(tab)) keep.add(terminalSessionOf(tab));
-      else {
-        const sub = subagentTargetOf(tab);
-        if (sub) keep.add(sub.parentId);
-      }
-    }
-    for (const [mainId, side] of Object.entries(st.sideChats)) {
-      keep.add(mainId);
-      if (side.id) keep.add(side.id);
-    }
-    // Mounted side panels belong to sessions in openTabs(st), already in `keep`. Off-screen views keep their panel
-    // tab choice in `sidePanels` so returning restores it, but must not pin their transcripts in memory forever.
-    if (st.find) keep.add(st.find.sessionId);
-
-    const candidates: string[] = [];
-    const seen = new Set<string>();
-    const consider = (id: string) => {
-      if (seen.has(id)) return;
-      seen.add(id);
-      const v = st.sessions[id];
-      if (!v || !v.historyLoaded || keep.has(id)) return;
-      if (BUSY.includes(v.record.status) || v.permissions.length > 0 || v.forms.length > 0 || v.sendingFirstPrompt || (st.queues[id]?.length ?? 0) > 0) return;
-      // A running background task still needs its card, so that its result is shown and noticed when it ends
-      if (v.transcript.backgroundTasks.some((task) => !isBackgroundTaskOutcome(task.state))) return;
-      candidates.push(id);
-    };
-    // Any loaded session not tracked in loadedSessionOrder is considered oldest first
-    for (const id of Object.keys(st.sessions)) {
-      if (!loadedSessionOrder.has(id)) consider(id);
-    }
-    for (const id of loadedSessionOrder) consider(id);
-
-    const excess = candidates.length - Math.max(0, limit);
-    if (excess <= 0) return st;
-
-    const sessions = { ...st.sessions };
-    let subagents = st.subagents;
-    let subagentsByParent = st.subagentsByParent;
-    let subagentsCopied = false;
-    for (let i = 0; i < excess; i++) {
-      const id = candidates[i];
-      loadedSessionOrder.delete(id);
-      sessions[id] = { ...sessions[id], transcript: emptyTranscript(), historyLoaded: false, whole: false };
-      if (subagentsByParent[id]?.length) {
-        if (!subagentsCopied) {
-          subagents = { ...st.subagents };
-          subagentsByParent = { ...st.subagentsByParent };
-          subagentsCopied = true;
-        }
-        for (const paneId of subagentsByParent[id]) delete subagents[paneId];
-        delete subagentsByParent[id];
-      }
-    }
-    // Finished workflow records of those sessions (they can be large) are read again when their card is shown
-    let workflows = st.workflows;
-    let workflowsBySession = st.workflowsBySession;
-    for (let i = 0; i < excess; i++) {
-      const id = candidates[i];
-      const ids = st.workflowsBySession[id];
-      if (!ids?.length) continue;
-      const kept = ids.filter((wid) => {
-        const status = st.workflows[wid]?.status;
-        return status === "running" || status === "pending";
-      });
-      if (kept.length === ids.length) continue;
-      if (workflows === st.workflows) {
-        workflows = { ...st.workflows };
-        workflowsBySession = { ...st.workflowsBySession };
-      }
-      for (const wid of ids) if (!kept.includes(wid)) delete workflows[wid];
-      if (kept.length) workflowsBySession[id] = kept;
-      else delete workflowsBySession[id];
-    }
-    const dropped = workflows === st.workflows ? {} : { workflows, workflowsBySession };
-    return subagentsCopied ? { sessions, subagents, subagentsByParent, ...dropped } : { sessions, ...dropped };
-  });
-}
-
-/** For a stopped session, load the conversation from the log, and fetch config options if missing */
-const sessionLoads = new Map<string, Promise<void>>();
-
-/**
- * A session's transcript: the one saved when it was last built, while the log has not grown since; otherwise built
- * from the log, and saved for next time when the session is not running (a running one would add to the log at once)
- */
-export async function restoreTranscript(id: string, whole = false): Promise<Restored> {
-  const saved = whole ? null : await savedTranscript(id);
-  if (saved) return saved;
-  // Part by part, each let go of once read: a long session's log is more than the window can hold
-  const reader = historyReader();
-  let commands: SlashCommand[] = [];
-  let upto: number;
-  let from: HistoryCursor | null = null;
-  do {
-    const part: Awaited<ReturnType<typeof api.sessionHistory>> = await api.sessionHistory(id, from, whole);
-    reader.add(part.events);
-    commands = commandsFromHistory(part.events) ?? commands;
-    upto = part.upto;
-    from = part.next;
-  } while (from);
-  const restored = { ...reader.finish(), commands };
-  const status = useStore.getState().sessions[id]?.record.status;
-  if (!whole && upto > 0 && isStopped(status)) {
-    void api.saveTranscriptPages(id, TRANSCRIPT_FORMAT, upto, toPages(restored)).catch(() => {});
-  }
-  return restored;
-}
-
-async function savedTranscript(id: string): Promise<Restored | null> {
-  try {
-    const reader = pageReader();
-    let from: number | null = 0;
-    let ok = true;
-    while (from !== null) {
-      const chunk = await api.transcriptPages(id, TRANSCRIPT_FORMAT, from);
-      if (!chunk || !reader.add(chunk.pages)) {
-        ok = false;
-        break;
-      }
-      from = chunk.next;
-    }
-    return ok ? reader.finish() : null;
-  } catch {
-    // An unreadable save is built again from the log
-    return null;
-  }
-}
-
-/** Build a session's transcript again from its log: from where its context was last reset, or `whole` */
-async function reloadTranscript(id: string, whole: boolean) {
-  await sessionLoads.get(id)?.catch(() => {});
-  const cur = useStore.getState().sessions[id];
-  if (!cur) return;
-  const restored = await restoreTranscript(id, whole);
-  useStore.setState((s) => {
-    const v = s.sessions[id];
-    return v ? { sessions: { ...s.sessions, [id]: { ...v, transcript: restored.transcript, historyLoaded: true, whole } } } : s;
-  });
-}
-
-export function loadSession(id: string): Promise<void> {
-  const pending = sessionLoads.get(id);
-  if (pending) return pending;
-  const load = readSession(id).finally(() => sessionLoads.delete(id));
-  sessionLoads.set(id, load);
-  return load;
-}
-
-async function readSession(id: string) {
-  const v = useStore.getState().sessions[id];
-  if (!v) return;
-  touchLoadedSession(id);
-  // The log, the agent's details and the approval mode are read at the same time: each fills in its own part
-  await Promise.all([readHistory(id, v), readInfo(id, v), readApprovalMode(id, v)]);
-}
-
-async function readHistory(id: string, v: SessionView) {
-  if (!v.historyLoaded) {
-    const restored = await restoreTranscript(id, !!v.whole);
-    const commands = restored.commands;
-    useStore.setState((st) => {
-      if (!st.sessions[id]) return st;
-      let transcript = restored.transcript;
-      // Live updates can arrive while the log is loading. Keep the latest state of those tasks.
-      const live = st.sessions[id].transcript;
-      const liveIds = new Set(live.backgroundTasks.map((task) => task.id));
-      transcript.backgroundTasks = [...transcript.backgroundTasks.filter((task) => !liveIds.has(task.id)), ...live.backgroundTasks];
-      const liveResults = new Map(live.items.filter((item) => item.kind === "background_result").map((item) => [item.taskId, item]));
-      if (liveResults.size) {
-        transcript.items = transcript.items.map((item) => {
-          if (item.kind !== "background_result") return item;
-          const result = liveResults.get(item.taskId);
-          liveResults.delete(item.taskId);
-          return result ?? item;
-        });
-        transcript.items.push(...liveResults.values());
-      }
-      transcript = reconcilePendingForms(transcript, st.sessions[id].forms);
-      const sessions = { ...st.sessions, [id]: { ...st.sessions[id], transcript, historyLoaded: true, commands } };
-      let subagents = st.subagents;
-      let subagentsByParent = st.subagentsByParent;
-      if (restored.subagents.length) {
-        const nextSubagents = { ...st.subagents };
-        const existingIds = st.subagentsByParent[id] ?? [];
-        const mergedIds = [...existingIds];
-        for (const sub of restored.subagents) {
-          const paneId = subagentPaneOf(id, sub.info.id);
-          const liveSub = nextSubagents[paneId];
-          if (liveSub) {
-            nextSubagents[paneId] = {
-              ...liveSub,
-              info: {
-                ...sub.info,
-                ...liveSub.info,
-                title: liveSub.info.title ?? sub.info.title,
-                description: liveSub.info.description ?? sub.info.description,
-                model: liveSub.info.model ?? sub.info.model,
-                mode: liveSub.info.mode ?? sub.info.mode,
-              },
-              transcript: liveSub.transcript.items.length >= sub.transcript.items.length ? liveSub.transcript : sub.transcript,
-            };
-          } else {
-            nextSubagents[paneId] = {
-              paneId,
-              parentId: id,
-              info: sub.info,
-              transcript: sub.transcript,
-              permissions: [],
-            };
-          }
-          if (!mergedIds.includes(paneId)) mergedIds.push(paneId);
-        }
-        subagents = nextSubagents;
-        subagentsByParent = { ...st.subagentsByParent, [id]: mergedIds };
-      }
-      const patch: Partial<State> = { sessions };
-      if (subagents !== st.subagents) patch.subagents = subagents;
-      if (subagentsByParent !== st.subagentsByParent) patch.subagentsByParent = subagentsByParent;
-      // New sessions with this profile can offer the same commands (when the profile's options are already remembered)
-      const profile = st.sessions[id].record.profile;
-      const known = st.infoCache[profile];
-      if (!commands.length || !known || known.commands?.length) return patch;
-      const infoCache = { ...st.infoCache, [profile]: { ...known, commands } };
-      saveInfoCache(infoCache);
-      return { ...patch, infoCache };
-    });
-    evictInactiveTranscripts();
-  }
-}
-
-async function readInfo(id: string, v: SessionView) {
-  if (v.info === null) {
-    const info = await api.sessionInfo(id);
-    if (info) {
-      useStore.setState((st) => {
-        const cur = st.sessions[id];
-        if (!cur) return st;
-        const sessions = { ...st.sessions, [id]: { ...cur, info: keepUnchanged(cur.info, info) } };
-        const liveTurns = updateLiveTurn(st.liveTurns, id, fresherLiveTurn(st.liveTurns[id], info.live ?? null));
-        const infoCache = maybeUpdateInfoCache(st.infoCache, cur.record.profile, info);
-        return { sessions, liveTurns, ...(infoCache ? { infoCache } : {}) };
-      });
-    }
-  }
-}
-
-async function readApprovalMode(id: string, v: SessionView) {
-  if (v.record.chat || (v.record.side_of && !v.record.review)) {
-    const mode = await api.getApprovalMode(id).catch(() => null);
-    if (mode) useStore.setState((st) => (st.sessions[id] ? { approvalModes: { ...st.approvalModes, [id]: mode } } : st));
-  }
-}
-
 // Coalesce layout saves so drag updates do not write synchronously on every frame.
 let layoutSaveTimer: ReturnType<typeof setTimeout> | undefined;
 function saveLayout() {
@@ -3105,21 +2803,6 @@ function readLastProfile(): string | null {
     return null;
   }
 }
-
-/**
- * Where the focus goes when a pane closes: it stays where it was, unless it was on the closed pane. Then it goes to the
- * neighbour that is left, the one before it in the layout (which takes its room), else the one after
- */
-function focusAfterClose(before: LayoutNode, after: LayoutNode, closed: number, focused: number): number {
-  const shown = leaves(after);
-  if (focused !== closed && shown.includes(focused)) return focused;
-  const order = leaves(before);
-  const at = order.indexOf(closed);
-  return [...order.slice(0, Math.max(at, 0)).reverse(), ...order.slice(at + 1)].find((i) => shown.includes(i)) ?? shown[0];
-}
-
-/** Put a tab in another's place, in whichever view that is */
-const swapTab = (s: State, from: string, to: string) => ({ ...replaceTab(s, from, to), viewTabs: replaceInViews(s.viewTabs, from, to) });
 
 const shapeOf = (s: State): ViewShape => ({ layout: s.layout, panes: s.panes, paneTabs: s.paneTabs, focusedPane: s.focusedPane });
 
@@ -3217,30 +2900,3 @@ useStore.subscribe((st, prev) => {
   const viewTabs = withoutTabs(st.viewTabs, new Set(openTabs(st)));
   if (viewTabs !== st.viewTabs) useStore.setState({ viewTabs });
 });
-
-function withoutTabResources(s: State, ids: readonly string[]) {
-  const drafts = { ...s.drafts };
-  const previews = { ...s.previews };
-  const artifacts = { ...s.artifacts };
-  const filePages = { ...s.filePages };
-  for (const id of ids) {
-    if (isDraft(id)) {
-      delete drafts[id];
-      dropComposerDrafts([id]);
-    }
-    if (isPreview(id)) delete previews[id];
-    if (isArtifact(id)) delete artifacts[id];
-    if (isFile(id)) delete filePages[id];
-  }
-  return { drafts, previews, artifacts, filePages };
-}
-
-function markTabRead(s: State, id: string) {
-  const notification = s.unread[id];
-  if (notification) s.markNotificationsRead([{ kind: "turn", sessionId: id, at: notification.at }]);
-}
-
-/** Tabs can be open in the background. Only selected tabs are visible on screen. */
-export const openTabs = (s: PaneTabs & { layout: LayoutNode }) => leaves(s.layout).flatMap((slot) => tabsAt(s, slot));
-export const leavesShowing = (s: { panes: (string | null)[]; layout: LayoutNode }, id: string) => leaves(s.layout).some((i) => s.panes[i] === id);
-export const visibleSessions = (s: { panes: (string | null)[]; layout: LayoutNode }) => leaves(s.layout).map((i) => s.panes[i]);

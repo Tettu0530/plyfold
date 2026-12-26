@@ -1,5 +1,7 @@
 // The shape of the UI state and of what is in it
 
+import type { StoreApi } from "zustand";
+
 import type {
   SessionRecord,
   SessionDetails,
@@ -491,3 +493,6 @@ export interface State extends PaneTabs {
 }
 
 export type EffortPreferences = { profiles: Record<string, string>; sessions: Record<string, string> };
+
+export type SetState = StoreApi<State>["setState"];
+export type GetState = StoreApi<State>["getState"];
