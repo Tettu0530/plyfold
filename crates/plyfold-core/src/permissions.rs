@@ -467,7 +467,8 @@ fn access_label(access: plyfold_store::Access) -> String {
     }
 }
 
-/// What a workflow's session may do without the person: reading inside its folders always; editing from
+/// What a workflow's session may do without the person: reading inside its folders always, and anywhere with
+/// `FullAccess` (its commands can read there already, so declining the read tool only got in the way); editing from
 /// `WorkspaceWrite`, only in the first of them (its own worktree; the repository after it is the person's) and not in its
 /// `.git`; commands and other tools only with `FullAccess`. `prompts` is the folder Plyfold writes its long prompts to
 /// when its own folder is the person's (see prompt_file): read at every level, never edited
@@ -478,6 +479,7 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
     }
     match effective_kind(v) {
         Some("fetch" | "think") => true,
+        Some("read" | "search") if access == Access::FullAccess => true,
         Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| {
             let readable: Vec<PathBuf> = roots.iter().cloned().chain([prompts.to_path_buf()]).collect();
             paths.is_empty() || inside(&paths, &readable)
@@ -805,6 +807,14 @@ mod policy_tests {
         }
         // Reading the repository stays allowed
         assert!(workflow_allows(Access::ReadOnly, &call("read", repo.join("a.rs")), &roots, &base.join("none")));
+        // Reading elsewhere needs the level that could do it with a command; editing there is never allowed
+        let elsewhere = base.join("elsewhere/a.rs");
+        for kind in ["read", "search"] {
+            assert!(!workflow_allows(Access::ReadOnly, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
+            assert!(!workflow_allows(Access::WorkspaceWrite, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
+            assert!(workflow_allows(Access::FullAccess, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
+        }
+        assert!(!workflow_allows(Access::FullAccess, &call("edit", elsewhere), &roots, &base.join("none")));
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -888,9 +898,9 @@ mod policy_tests {
             assert!(workflow_allows(access, &read(&file), &roots, &prompts), "{access:?}");
             // Only reading: the file is not the session's to change
             assert!(!workflow_allows(access, &edit(&file), &roots, &prompts), "{access:?}");
-            // Another session's prompts stay out of reach
+            // Another session's prompts stay out of reach, short of the level that can run commands
             let other = state_prompts(&state, "s2").join("1.md");
-            assert!(!workflow_allows(access, &read(&other), &roots, &prompts), "{access:?}");
+            assert_eq!(workflow_allows(access, &read(&other), &roots, &prompts), access == Access::FullAccess, "{access:?}");
         }
         let _ = std::fs::remove_dir_all(&base);
     }

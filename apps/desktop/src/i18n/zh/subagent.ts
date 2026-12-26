@@ -97,7 +97,7 @@ export const subagent: Record<keyof typeof source, string> = {
   wfCapRead: "读取和搜索文件",
   wfCapEdit: "在 worktree 内编辑",
   wfCapRun: "运行命令",
-  wfCapOutside: "worktree 之外",
+  wfCapOutside: "编辑 worktree 之外的文件",
   wfCapAllowed: "允许",
   wfCapDeclined: "拒绝",
   wfMaxSessions: "最多 {count} 个",
