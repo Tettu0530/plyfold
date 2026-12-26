@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-26
+
 ### Added
 
 - One phone, several computers: add more under Settings on the phone, without another icon on the Home Screen. Waiting requests are in one list and notifications come from each. The phone connects to every computer directly, so the others work while one is asleep.
@@ -12,9 +14,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Turning Remote on is all the setup a computer needs: Plyfold runs `tailscale serve` itself, again at every start, gets the certificate ready and shows the QR code with a pairing code. It leaves anything else you serve alone, and turning Remote off takes its own part back. Remote is marked as beta.
 - The refresh button of the usage list shows a spinner while the limits are read.
 - Settings are shorter to read: a description is there only where the name does not tell what a setting does or risks.
-- Turning Remote on is all the setup a computer needs: Plyfold runs `tailscale serve` itself, again at every start, gets the certificate ready and shows the QR code with a pairing code. It leaves anything else you serve alone, and turning Remote off takes its own part back. Remote is marked as beta.
 - A long conversation stays quick while an answer comes in: only the part that changed is worked out again, not every earlier turn.
 - With several agents working, the view tabs, pane tabs, sidebar and status bar no longer do work for every piece of text that arrives.
 - Images and audio in a tool's result, which the conversation does not show, are no longer sent to the window while an agent works. The session's log still keeps them.
@@ -1132,6 +1134,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.31.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.31.0
 [0.30.3]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.3
 [0.30.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.2
 [0.30.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.1
