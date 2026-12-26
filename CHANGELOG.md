@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - A delegated or workflow session with its own worktree edits files only there, as its access level says. The repository beside it can be read, not changed.
 - What a session's agent uses to reach Plyfold's own tools (messages, delegating, workflows) no longer shows whole on a command line, which other users of the same computer can read.
 - Git reads a session's worktree (before and after each turn, on a rewind, and for the file view's marks and changes) only while its `.git` is still the repository's. The check now also covers submodules: one whose own settings would run a program is refused.
+- Plyfold Remote shows everything a permission request would do next to its command, such as the file it writes or the folder it runs in.
 
 ## [0.30.2] - 2026-12-26
 
