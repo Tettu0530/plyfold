@@ -7,6 +7,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Changed
 
 - Live tool results that include images, audio or binary blobs no longer send that media data to the window, while keeping the full frame in the session log.
+- Saved transcripts of long sessions are now sent and parsed in ~4 MB parts instead of all at once, and stale saves are skipped without reading their page bodies.
 
 ## [0.30.2] - 2026-12-26
 

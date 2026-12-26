@@ -22,7 +22,7 @@ mod workflow;
 
 use batcher::{EventBatcher, PendingEvent, insert_event};
 pub use comparison::{CandidateChecks, CheckRecord, ComparisonFilter, ComparisonHistory, ComparisonOutcome, ComparisonRecord, ComparisonRun};
-pub use history::{History, HistoryCursor, HistoryPage};
+pub use history::{History, HistoryCursor, HistoryPage, TranscriptPageChunk};
 pub use tool_activity::{ToolActivity, ToolTally};
 pub(crate) use usage::usage_kind;
 pub use usage::{ResultCursor, UsageEvent};
@@ -1667,6 +1667,39 @@ mod tests {
         assert_eq!(store.transcript_pages(&s.id, "v1").unwrap(), Some(pages[..1].to_vec()));
         store.delete_session(&s.id).unwrap();
         assert_eq!(store.transcript_pages(&s.id, "v1").unwrap(), None);
+    }
+
+    #[test]
+    fn saved_transcript_reads_in_byte_bounded_chunks() {
+        let store = Store::open_in_memory().unwrap();
+        let s = new(&store, "chunked");
+        let last = store.append_event(&s.id, EventKind::Note, "hello").unwrap();
+        let pages = vec![
+            r#"{"meta":1}"#.to_string(),
+            format!(r#"[{{"kind":"agent","text":"{}"}}]"#, "a".repeat(80)),
+            format!(r#"[{{"kind":"agent","text":"{}"}}]"#, "b".repeat(80)),
+            format!(r#"[{{"kind":"agent","text":"{}"}}]"#, "c".repeat(80)),
+        ];
+        assert!(store.save_transcript_pages(&s.id, "v1", last, &pages).unwrap());
+
+        let mut collected = Vec::new();
+        let mut from = 0;
+        let mut calls = 0;
+        loop {
+            // Budget smaller than two item pages so the read must span multiple chunks, yet even a single larger page advances
+            let chunk = store.transcript_pages_chunk(&s.id, "v1", from, 100).unwrap().unwrap();
+            calls += 1;
+            collected.extend(chunk.pages);
+            match chunk.next {
+                Some(next) => from = next,
+                None => break,
+            }
+        }
+        assert!(calls >= 3);
+        assert_eq!(collected, pages);
+        assert_eq!(store.transcript_pages_chunk(&s.id, "v1", -1, 100).unwrap(), None);
+        assert_eq!(store.transcript_pages_chunk(&s.id, "v1", pages.len() as i64, 100).unwrap(), None);
+        assert_eq!(store.transcript_pages_chunk(&s.id, "v2", 0, 100).unwrap(), None);
     }
 
     #[test]

@@ -96,8 +96,8 @@ export const api = {
   /** The next part of a session's log: from the start, or from the `next` of the part before (null at the end) */
   sessionHistory: (id: string, from: HistoryCursor | null) =>
     invoke<{ events: EventRecord[]; upto: number; next: HistoryCursor | null }>("session_history", { id, from }),
-  /** The transcript saved for a session (its pages), when the log has not grown since */
-  transcriptPages: (id: string, format: number) => invoke<unknown[] | null>("transcript_pages", { id, format }),
+  /** The next part of the transcript saved for a session, when the log has not grown since */
+  transcriptPages: (id: string, format: number, from = 0) => invoke<{ pages: unknown[]; next: number | null } | null>("transcript_pages", { id, format, from }),
   saveTranscriptPages: (id: string, format: number, upto: number, pages: string[]) => invoke<boolean>("save_transcript_pages", { id, format, upto, pages }),
   /** `branch`: where a worktree starts (null: the remote's default branch) and the text its branch is named after */
   startSession: (

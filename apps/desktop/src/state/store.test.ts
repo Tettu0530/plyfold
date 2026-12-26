@@ -1801,17 +1801,24 @@ describe("saved transcripts", () => {
 
   it("opens a session from its saved pages without reading the log", async () => {
     const original = useStore.getState();
-    const pages = [
-      { transcript: { backgroundTasks: [], inTurn: false, toolsVersion: 0 }, subagents: [], commands: [] },
-      [{ kind: "agent", text: "saved answer" }],
-    ];
-    const pagesSpy = vi.spyOn(api, "transcriptPages").mockResolvedValue(pages);
+    const meta = { transcript: { backgroundTasks: [], inTurn: false, toolsVersion: 0 }, subagents: [], commands: [] };
+    const pagesSpy = vi
+      .spyOn(api, "transcriptPages")
+      .mockResolvedValueOnce({ pages: [meta, [{ kind: "agent", text: "part one" }]], next: 2 })
+      .mockResolvedValueOnce({ pages: [[{ kind: "agent", text: "part two" }]], next: null });
     const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0, next: null });
     const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     useStore.setState({ sessions: { saved: closedView(false) } });
     try {
       await loadSession("saved");
-      expect(useStore.getState().sessions.saved.transcript.items).toEqual([{ kind: "agent", text: "saved answer" }]);
+      expect(pagesSpy.mock.calls).toEqual([
+        ["saved", expect.any(Number), 0],
+        ["saved", expect.any(Number), 2],
+      ]);
+      expect(useStore.getState().sessions.saved.transcript.items).toEqual([
+        { kind: "agent", text: "part one" },
+        { kind: "agent", text: "part two" },
+      ]);
       expect(historySpy).not.toHaveBeenCalled();
     } finally {
       pagesSpy.mockRestore();

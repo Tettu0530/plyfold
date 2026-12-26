@@ -15,7 +15,7 @@ import { dropComposerDrafts, hasComposerDraft, saveComposerDraft } from "./compo
 import { forkPoint, rewindPoint } from "./rewind";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
-import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
+import { pageReader, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
 import { applyTheme } from "@/lib/theme";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
@@ -3641,7 +3641,18 @@ const sessionLoads = new Map<string, Promise<void>>();
  */
 export async function restoreTranscript(id: string): Promise<Restored> {
   try {
-    const saved = fromPages(await api.transcriptPages(id, TRANSCRIPT_FORMAT));
+    const reader = pageReader();
+    let from: number | null = 0;
+    let ok = true;
+    while (from !== null) {
+      const chunk = await api.transcriptPages(id, TRANSCRIPT_FORMAT, from);
+      if (!chunk || !reader.add(chunk.pages)) {
+        ok = false;
+        break;
+      }
+      from = chunk.next;
+    }
+    const saved = ok ? reader.finish() : null;
     if (saved) return saved;
   } catch {
     // An unreadable save is built again from the log

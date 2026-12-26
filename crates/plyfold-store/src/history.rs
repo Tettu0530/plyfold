@@ -20,6 +20,13 @@ pub struct HistoryCursor {
     pub replaying: bool,
 }
 
+/// One part of a saved transcript, and the page index where the next part starts (None at the end)
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TranscriptPageChunk {
+    pub pages: Vec<String>,
+    pub next: Option<i64>,
+}
+
 /// One part of a session's log, the id of the latest event read for it, and where the next part starts (None at the
 /// end of the log)
 #[derive(Debug, Clone, Serialize)]
@@ -120,14 +127,53 @@ impl Store {
     /// A saved transcript, when it was saved in this `format` and the log has not grown since. The pages in order:
     /// the first holds everything but the items, the rest hold the items
     pub fn transcript_pages(&self, session_id: &str, format: &str) -> Result<Option<Vec<String>>, StoreError> {
+        Ok(self.transcript_pages_chunk(session_id, format, 0, usize::MAX)?.map(|chunk| chunk.pages))
+    }
+
+    /// The next part of a saved transcript starting at page `from_page`, up to about `budget` bytes (always at least
+    /// one page). Checks page metadata before reading any `body` blobs so stale or wrong-format saves return cheaply
+    pub fn transcript_pages_chunk(&self, session_id: &str, format: &str, from_page: i64, budget: usize) -> Result<Option<TranscriptPageChunk>, StoreError> {
+        if from_page < 0 {
+            return Ok(None);
+        }
         let last = self.last_event_id(session_id)?;
         let conn = self.read_conn();
-        let mut stmt = conn.prepare_cached("SELECT page, format, upto, body FROM transcript_pages WHERE session_id = ?1 ORDER BY page")?;
-        let rows = stmt
-            .query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let complete = !rows.is_empty() && rows.iter().enumerate().all(|(i, (page, f, upto, _))| *page == i as i64 && f == format && *upto == last);
-        Ok(complete.then(|| rows.into_iter().map(|(.., body)| body).collect()))
+        let mut meta_stmt = conn.prepare_cached("SELECT page, format, upto FROM transcript_pages WHERE session_id = ?1 ORDER BY page")?;
+        let mut expected_page = 0i64;
+        let mut valid = true;
+        let mut meta_rows = meta_stmt.query([session_id])?;
+        while let Some(row) = meta_rows.next()? {
+            let page: i64 = row.get(0)?;
+            let fmt = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let upto: i64 = row.get(2)?;
+            if page != expected_page || fmt != format || upto != last {
+                valid = false;
+                break;
+            }
+            expected_page += 1;
+        }
+        drop(meta_rows);
+        if !valid || expected_page == 0 || from_page >= expected_page {
+            return Ok(None);
+        }
+
+        let mut body_stmt = conn.prepare_cached("SELECT page, body FROM transcript_pages WHERE session_id = ?1 AND page >= ?2 ORDER BY page")?;
+        let mut pages = Vec::new();
+        let mut size = 0usize;
+        let mut last_page = from_page;
+        let mut rows = body_stmt.query(params![session_id, from_page])?;
+        while let Some(row) = rows.next()? {
+            let page: i64 = row.get(0)?;
+            let body: String = row.get(1)?;
+            size += body.len();
+            pages.push(body);
+            last_page = page;
+            if size >= budget {
+                break;
+            }
+        }
+        let next = (last_page + 1 < expected_page).then_some(last_page + 1);
+        Ok(Some(TranscriptPageChunk { pages, next }))
     }
 
     /// Save a transcript built from the log up to event `upto`, replacing any earlier one. Refused (Ok(false)) when

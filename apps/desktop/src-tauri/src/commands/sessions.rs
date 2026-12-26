@@ -65,15 +65,26 @@ fn transcript_format(format: u32) -> String {
     format!("{}:{format}", env!("CARGO_PKG_VERSION"))
 }
 
-/// The transcript the window saved for this session, as one JSON array of its pages, when it is still current
+/// One chunk of saved transcript pages, as a raw JSON array, and where the next chunk starts
+#[derive(serde::Serialize)]
+pub(crate) struct TranscriptPagesChunk {
+    pages: Box<serde_json::value::RawValue>,
+    next: Option<i64>,
+}
+
+/// The next part of the transcript the window saved for this session, when it is still current
 #[tauri::command]
-pub(crate) async fn transcript_pages(state: State<'_, AppState>, id: String, format: u32) -> CmdResult<Option<Box<serde_json::value::RawValue>>> {
+pub(crate) async fn transcript_pages(state: State<'_, AppState>, id: String, format: u32, from: Option<i64>) -> CmdResult<Option<TranscriptPagesChunk>> {
     let engine = state.engine.clone();
+    let from = from.unwrap_or(0);
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(pages) = engine.store().transcript_pages(&id, &transcript_format(format)).map_err(err)? else { return Ok(None) };
+        let Some(chunk) = engine.store().transcript_pages_chunk(&id, &transcript_format(format), from, HISTORY_PAGE).map_err(err)? else {
+            return Ok(None);
+        };
         // The pages are JSON already: join them as they are instead of parsing and writing them again
-        let joined = format!("[{}]", pages.join(","));
-        serde_json::value::RawValue::from_string(joined).map(Some).map_err(err)
+        let joined = format!("[{}]", chunk.pages.join(","));
+        let pages = serde_json::value::RawValue::from_string(joined).map_err(err)?;
+        Ok(Some(TranscriptPagesChunk { pages, next: chunk.next }))
     })
     .await
     .map_err(err)?
@@ -82,13 +93,15 @@ pub(crate) async fn transcript_pages(state: State<'_, AppState>, id: String, for
 /// Save the transcript the window built from the log up to event `upto`. Each page is a JSON text
 #[tauri::command]
 pub(crate) async fn save_transcript_pages(state: State<'_, AppState>, id: String, format: u32, upto: i64, pages: Vec<String>) -> CmdResult<bool> {
-    if pages.iter().any(|p| serde_json::from_str::<serde::de::IgnoredAny>(p).is_err()) {
-        return Err("invalid transcript page".into());
-    }
     let engine = state.engine.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.store().save_transcript_pages(&id, &transcript_format(format), upto, &pages).map_err(err))
-        .await
-        .map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        if pages.iter().any(|p| serde_json::from_str::<serde::de::IgnoredAny>(p).is_err()) {
+            return Err("invalid transcript page".into());
+        }
+        engine.store().save_transcript_pages(&id, &transcript_format(format), upto, &pages).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// Where a new session's worktree starts and what its branch is named after
