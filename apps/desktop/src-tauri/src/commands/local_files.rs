@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use tauri::State;
 
-use crate::{AppState, CmdResult, dirs, err, expand_home, files, platform};
+use crate::{AppState, CmdResult, blocking, dirs, err, expand_home, files, platform};
 
 /// An image file as a data: URL, for thumbnails and previews of attached images that were added by path
 /// (dropped or picked). Only common image types, up to 20 MB
@@ -268,16 +268,24 @@ pub(crate) async fn list_dir(root: String, rel: String) -> CmdResult<Vec<plyfold
 
 /// What git thinks of each changed or new file in `root`, for the file explorer's marks
 #[tauri::command]
-pub(crate) async fn file_states(root: String) -> Vec<plyfold_worktree::explore::FileState> {
-    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::explore::file_states(std::path::Path::new(&root))).await.unwrap_or_default()
+pub(crate) async fn file_states(state: State<'_, AppState>, root: String) -> CmdResult<Vec<plyfold_worktree::explore::FileState>> {
+    blocking(&state, move |e| {
+        let root = std::path::Path::new(&root);
+        // A worktree whose .git was changed shows no marks
+        Ok(e.verify_folder(root).map(|()| plyfold_worktree::explore::file_states(root)).unwrap_or_default())
+    })
+    .await
 }
 
 /// One file's change against the last commit, as a unified patch
 #[tauri::command]
-pub(crate) async fn file_patch(root: String, rel: String) -> CmdResult<String> {
-    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::explore::file_patch(std::path::Path::new(&root), &rel).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+pub(crate) async fn file_patch(state: State<'_, AppState>, root: String, rel: String) -> CmdResult<String> {
+    blocking(&state, move |e| {
+        let root = std::path::Path::new(&root);
+        e.verify_folder(root)?;
+        Ok(plyfold_worktree::explore::file_patch(root, &rel)?)
+    })
+    .await
 }
 
 /// Completion for the repository picker (dirs.rs)

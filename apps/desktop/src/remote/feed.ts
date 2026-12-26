@@ -41,7 +41,7 @@ export interface Waiting {
   title: string;
   /** The whole command that would run */
   command: string | null;
-  /** For anything but a command: everything the agent said it would do */
+  /** Everything else the agent said it would do */
   detail: string | null;
   /** Too long to show whole, so it can only be refused here */
   cut: boolean;

@@ -855,7 +855,7 @@ struct Asked {
     title: String,
     /// The whole command that would run
     command: Option<String>,
-    /// For anything but a command: everything the agent said it would do
+    /// Everything else the agent said it would do
     detail: Option<String>,
     /// Too long to show whole, so it can only be refused
     cut: bool,
@@ -874,16 +874,24 @@ impl Asked {
     fn new(w: &Waiting) -> Self {
         let call = w.tool_call.as_ref();
         let input = call.map(|c| &c["rawInput"]);
-        let command = input.and_then(|i| ["command", "cmd", "CommandLine"].iter().find_map(|k| i.get(k))).and_then(|c| match c {
+        let command_key = ["command", "cmd", "CommandLine"].into_iter().find(|k| input.is_some_and(|i| i.get(k).is_some()));
+        let command = input.zip(command_key).and_then(|(i, k)| match &i[k] {
             Value::String(s) => Some(s.clone()),
-            Value::Array(_) => Some(c.to_string()),
+            c @ Value::Array(_) => Some(c.to_string()),
             _ => None,
         });
+        // What goes with a command, such as the file an editing tool's "create" writes or a command's folder. The
+        // agent's own words about it and how long it may take change nothing about what is allowed
+        let rest = input.filter(|_| command.is_some()).and_then(Value::as_object).map(|i| {
+            let said = |k: &str| Some(k) == command_key || matches!(k, "description" | "timeout");
+            Value::Object(i.iter().filter(|(k, v)| !said(k) && !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect())
+        });
         let full = |v: &Value| v.as_object().is_some_and(|o| !o.is_empty()) || v.as_array().is_some_and(|a| !a.is_empty());
-        let detail = call
-            .filter(|_| command.is_none())
-            .and_then(|c| [&c["rawInput"], &c["content"], &c["locations"]].into_iter().find(|v| full(v)))
-            .and_then(|v| serde_json::to_string_pretty(v).ok());
+        let detail = match &rest {
+            Some(rest) => Some(rest).filter(|v| full(v)),
+            None => call.and_then(|c| [&c["rawInput"], &c["content"], &c["locations"]].into_iter().find(|v| full(v))),
+        }
+        .and_then(|v| serde_json::to_string_pretty(v).ok());
         let cut = [&command, &detail].into_iter().flatten().any(|t| t.chars().count() > MAX_DETAIL);
         // Allowing for good is left to the computer
         let allow = w.options.iter().find(|o| o.kind == "allow_once").filter(|_| !cut);
@@ -1955,6 +1963,15 @@ mod tests {
         assert_eq!(a.command.as_deref(), Some(long.as_str()));
         assert_eq!(ids(&a), ["once", "no"]);
         assert_eq!(asked(json!({ "cmd": ["rm", "-rf", "a b"] })).command.as_deref(), Some(r#"["rm","-rf","a b"]"#));
+
+        // A command says what it is for, which is not something to allow; anything else that goes with it is shown
+        let a = asked(json!({ "command": "ls", "description": "List files", "timeout": 1000, "cwd": null }));
+        assert!(a.detail.is_none() && ids(&a) == ["once", "no"]);
+        let a = asked(json!({ "command": "create", "path": "/home/me/.profile", "file_text": "x" }));
+        assert_eq!(a.command.as_deref(), Some("create"));
+        assert!(a.detail.as_deref().is_some_and(|d| d.contains("/home/me/.profile") && d.contains("file_text")));
+        let a = asked(json!({ "command": "create", "file_text": "a".repeat(MAX_DETAIL + 1) }));
+        assert!(a.cut && ids(&a) == ["no"]);
 
         let edit = asked(json!({ "file_path": "/a", "new_string": "b" }));
         assert!(edit.command.is_none() && edit.detail.unwrap().contains("new_string"));

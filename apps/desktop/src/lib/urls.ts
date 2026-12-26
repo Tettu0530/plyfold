@@ -135,6 +135,12 @@ function hasControlChar(s: string): boolean {
   return false;
 }
 
+/** Whether a path names another computer's share (`\\host\share`, however its slashes are written): on Windows, only
+ * looking at one signs in to that computer */
+export function isSharePath(path: string): boolean {
+  return /^[\\/]{2}/.test(path);
+}
+
 /** Parse a local `file://` link (including optional `#L10` / `#L10-L20` line anchors) into a filesystem path. */
 export function parseFileLink(href: string | undefined): FileLinkTarget | null {
   if (!href || !/^file:/i.test(href)) return null;
@@ -149,7 +155,7 @@ export function parseFileLink(href: string | undefined): FileLinkTarget | null {
   let path = decodePath(url.pathname);
   // file:///C:/x → /C:/x
   if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
-  if (!path || hasControlChar(path)) return null;
+  if (!path || hasControlChar(path) || isSharePath(path)) return null;
   return { path, ...parseLineHash(url.hash) };
 }
 
@@ -162,7 +168,7 @@ export function resolveRelativeFileLink(base: string, href: string | undefined):
   const withoutHash = hashAt >= 0 ? href.slice(0, hashAt) : href;
   const queryAt = withoutHash.indexOf("?");
   const rawRel = decodePath(queryAt >= 0 ? withoutHash.slice(0, queryAt) : withoutHash);
-  if (!rawRel || hasControlChar(rawRel)) return null;
+  if (!rawRel || hasControlChar(rawRel) || (rawRel.startsWith("/") && isSharePath(rawRel))) return null;
   if (rawRel.startsWith("/") || /^[A-Za-z]:[\\/]/.test(rawRel)) return { path: rawRel, ...parseLineHash(hash) };
 
   const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
