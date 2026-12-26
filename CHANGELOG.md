@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Saved transcripts of long sessions are now sent and parsed in ~4 MB parts instead of all at once, and stale saves are skipped without reading their page bodies.
 - Streaming into a long conversation no longer regroups every earlier turn or clones the item list per event in a flush, and turn segments share one store subscription instead of four per turn.
 - View tabs, the status bar (usage limits, inbox and notifications) and pane tabs skip per-chunk allocations and full-session scans while agents stream.
+- Closed sessions that had a side panel open in another view are now eligible for transcript eviction instead of staying loaded in memory indefinitely.
 
 ## [0.30.2] - 2026-12-26
 

@@ -1579,6 +1579,45 @@ describe("session side panels", () => {
     }
   });
 
+  it("evicts off-screen sessions even when their side panel preference is still recorded", () => {
+    const original = useStore.getState();
+    const makeLoaded = (id: string): SessionView => ({
+      ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],
+      historyLoaded: true,
+      transcript: { items: [{ kind: "agent", text: `hello ${id}` }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
+    });
+    const sessions: Record<string, SessionView> = {};
+    const sidePanels: Record<string, { tab: "files" }> = {};
+    for (let i = 0; i < 8; i++) {
+      const id = `sp${i}`;
+      sessions[id] = makeLoaded(id);
+      sidePanels[id] = { tab: "files" };
+    }
+    useStore.setState({
+      layout: preset(1),
+      panes: ["sp0"],
+      paneTabs: {},
+      focusedPane: 0,
+      paneCount: 1,
+      sessions,
+      sideChats: {},
+      sidePanels,
+      queues: {},
+      find: null,
+    });
+    try {
+      evictInactiveTranscripts(2);
+      const st = useStore.getState();
+      // Open tab plus at most 2 inactive sessions stay loaded; the rest are evicted while preserving sidePanels
+      expect(st.sessions.sp0.historyLoaded).toBe(true);
+      const loadedCount = Object.values(st.sessions).filter((s) => s.historyLoaded).length;
+      expect(loadedCount).toBe(3);
+      expect(st.sidePanels.sp7).toEqual({ tab: "files" });
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
   it("drops the finished workflow records of evicted sessions and keeps those still running", () => {
     const original = useStore.getState();
     const makeLoaded = (id: string): SessionView => ({

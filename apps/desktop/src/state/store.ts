@@ -3300,6 +3300,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const done = shownTabs(closed).filter((id) => isDraft(id) && !st.drafts[id]?.busy && !hasComposerDraft(id));
         return { viewTabs, sessionLayouts: trimSaved({ ...st.sessionLayouts, ...kept }), ...withoutTabResources(st, done) };
       });
+      evictInactiveTranscripts();
     },
     closeOtherViews: (viewId) => {
       get().showView(viewId);
@@ -3637,7 +3638,8 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
       keep.add(mainId);
       if (side.id) keep.add(side.id);
     }
-    for (const sessionId of Object.keys(st.sidePanels)) keep.add(sessionId);
+    // Mounted side panels belong to sessions in openTabs(st), already in `keep`. Off-screen views keep their panel
+    // tab choice in `sidePanels` so returning restores it, but must not pin their transcripts in memory forever.
     if (st.find) keep.add(st.find.sessionId);
 
     const candidates: string[] = [];
