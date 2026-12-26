@@ -256,7 +256,7 @@ impl Inner {
 
 /// Event-log notes around the history that session/load resends. The UI skips the updates between them
 /// when it rebuilds a conversation from the log, and never shows these notes
-pub use plyfold_store::{REPLAY_BEGIN, REPLAY_END};
+pub use plyfold_store::{CONTEXT_RESET, REPLAY_BEGIN, REPLAY_END};
 
 #[derive(Clone)]
 pub struct Engine {

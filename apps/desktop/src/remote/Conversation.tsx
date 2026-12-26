@@ -7,7 +7,17 @@ import { SESSION_MENTION } from "@/components/pane/chip";
 import { ActionRow, CopyButton, Working, workingLabel } from "@/components/pane/messageParts";
 import { QuestionCall } from "@/components/pane/QuestionCall";
 import { BackgroundTaskCall, TOOL_FRAME, ToolCalls, ToolDisclosure, ToolText } from "@/components/pane/ToolCalls";
-import { LiveElapsed, Notice, PlanCard, PromptBubble, ThoughtFold, ToBottomButton, TurnChangesContext, TurnStatsRow } from "@/components/pane/transcriptParts";
+import {
+  LiveElapsed,
+  ContextReset,
+  Notice,
+  PlanCard,
+  PromptBubble,
+  ThoughtFold,
+  ToBottomButton,
+  TurnChangesContext,
+  TurnStatsRow,
+} from "@/components/pane/transcriptParts";
 import { dayOf, SentAt, TimeDivider } from "@/components/pane/TranscriptTime";
 import { isWorkflowSender, requestedWorkflow } from "@/components/pane/workflowParts";
 import { StatusIcon } from "@/components/status";
@@ -219,6 +229,8 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
             {i < blocks.length - 1 && <div className="h-px bg-border" />}
           </div>
         );
+      case "reset":
+        return <ContextReset note={b.note} />;
       case "notice":
         return <Notice item={b} />;
       case "background_result":

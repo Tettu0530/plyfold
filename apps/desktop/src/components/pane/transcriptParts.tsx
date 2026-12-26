@@ -62,6 +62,40 @@ export function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice
   );
 }
 
+/** Where the agent started over with an empty context, with the note it was given. `onEarlier` loads what came before */
+export function ContextReset({ note, onEarlier }: { note: string | null; onEarlier?: () => Promise<void> }) {
+  const t = useT();
+  const [loading, setLoading] = useState(false);
+  return (
+    <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+      <div className="flex items-center gap-3">
+        <span className="h-px grow bg-border" />
+        <span>{t("pane.contextReset")}</span>
+        {onEarlier && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setLoading(true);
+              void onEarlier().finally(() => setLoading(false));
+            }}
+            className="rounded-md px-1.5 py-0.5 text-foreground hover:bg-accent disabled:opacity-40"
+          >
+            {t("pane.showEarlier")}
+          </button>
+        )}
+        <span className="h-px grow bg-border" />
+      </div>
+      {note && (
+        <details>
+          <summary className="w-fit cursor-pointer rounded-md hover:text-foreground">{t("pane.handoffCarried")}</summary>
+          <p className="m-0 mt-1.5 text-[13px] wrap-anywhere whitespace-pre-wrap">{note}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export const TurnChangesContext = createContext<((changes: TurnChanges) => void) | null>(null);
 
 /** The time taken so far, counted from the start of the turn and updated every tenth of a second */

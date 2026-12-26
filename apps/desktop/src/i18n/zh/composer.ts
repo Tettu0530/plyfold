@@ -82,4 +82,7 @@ export const composer: Record<keyof typeof source, string> = {
   ctxCompactBuffer: "压缩预留",
   ultraDescription: "交给编排者一个目标，由它计划并执行",
   ultraHint: "[目标]",
+  clearDescription: "重置上下文（保留对话记录和工作文件夹）",
+  handoffDescription: "先写交接说明，再重置上下文",
+  handoffReset: "交接并重置",
 };

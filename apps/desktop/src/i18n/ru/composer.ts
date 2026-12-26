@@ -82,4 +82,7 @@ export const composer: Record<keyof typeof source, string> = {
   ctxCompactBuffer: "Резерв сжатия",
   ultraDescription: "Передать цель оркестратору, который планирует и выполняет работу",
   ultraHint: "[цель]",
+  clearDescription: "Сбросить контекст (разговор и рабочая папка сохраняются)",
+  handoffDescription: "Составить заметку для передачи и сбросить контекст",
+  handoffReset: "Передать и сбросить",
 };

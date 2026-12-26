@@ -355,4 +355,13 @@ export const pane: Record<keyof typeof source, string> = {
   rewoundFrom: "Откат из {title}",
   rewoundFromHint: "Открыть исходный сеанс",
   forkedFrom: "Ответвление от {title}",
+  contextReset: "Контекст сброшен",
+  showEarlier: "Показать прежний разговор",
+  handoffCarried: "Переданная заметка",
+  handoffWriting: "Составляется заметка для передачи",
+  handoffTitle: "Заметка для передачи",
+  handoffHint: "При необходимости исправьте. После сброса она уйдёт агенту вместе с вашим следующим сообщением",
+  handoffReset: "Сбросить",
+  handoffResetting: "Сброс…",
+  handoffCancel: "Отмена",
 };

@@ -352,4 +352,13 @@ export const pane: Record<keyof typeof source, string> = {
   rewoundFrom: "{title}에서 되감음",
   rewoundFromHint: "원래 세션 열기",
   forkedFrom: "{title}에서 분기",
+  contextReset: "컨텍스트를 초기화했습니다",
+  showEarlier: "이전 대화 표시",
+  handoffCarried: "전달한 인계 메모",
+  handoffWriting: "인계 메모를 작성하는 중",
+  handoffTitle: "인계 메모",
+  handoffHint: "필요하면 수정하세요. 초기화한 뒤 다음 메시지와 함께 에이전트에 전달합니다",
+  handoffReset: "초기화",
+  handoffResetting: "초기화 중…",
+  handoffCancel: "취소",
 };

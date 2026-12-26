@@ -7,7 +7,7 @@ import type { HistorySubagent, Transcript, TranscriptItem } from "./transcript";
  * Bump when the transcript built from a log changes shape or meaning (fromHistory, the item types). The engine also
  * ties saved pages to the app version, so this matters within one version (development builds)
  */
-export const TRANSCRIPT_FORMAT = 3;
+export const TRANSCRIPT_FORMAT = 4;
 
 /** Items per page, ended at the next prompt so a page holds whole turns (later, pages load as the view scrolls) */
 const PAGE_ITEMS = 200;

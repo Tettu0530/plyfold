@@ -279,6 +279,32 @@ impl Engine {
         self.reopen_session(id).await
     }
 
+    /// Give the session's agent an empty context: it starts a new conversation in the same workspace, with the same
+    /// model and mode. What was said so far stays in the log, before the point the window shows by default. With
+    /// `handoff`, the next prompt carries that note. Refused while it would cut something short (see suspend_block)
+    pub async fn reset_context(&self, id: &str, handoff: Option<&str>) -> Result<SessionRecord, CoreError> {
+        let inner = &self.inner;
+        let rec = inner.store.get_session(id)?;
+        if rec.side_of.is_some() || rec.status == SessionStatus::Starting {
+            return Err(CoreError::CannotReset);
+        }
+        let live = inner.live.lock().unwrap().get(id).cloned();
+        if let Some(live) = live {
+            // The old conversation is not reopened, so an agent that cannot reload one is fine
+            if self.suspend_block(id, &live).is_some_and(|block| block != SuspendBlock::CannotReload) || !self.suspend(id, &live).await {
+                return Err(CoreError::CannotReset);
+            }
+        }
+        let note = handoff.map(str::trim).filter(|n| !n.is_empty());
+        inner.store.reset_context(id, note, note.map(crate::rewind::handoff_context).as_deref())?;
+        // It is this session's past, not a conversation of the CLI to offer opening
+        if let Some(acp) = &rec.acp_session_id {
+            inner.store.dismiss_conversation(acp)?;
+        }
+        self.reopen_session(id).await?;
+        Ok(inner.store.get_session(id)?)
+    }
+
     /// Reopen a suspended session now (its next prompt would also do it). Other sessions are left as they are
     pub async fn resume_session(&self, id: &str) -> Result<(), CoreError> {
         self.wake(id).await

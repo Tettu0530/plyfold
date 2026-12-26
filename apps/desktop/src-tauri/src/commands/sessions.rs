@@ -26,15 +26,26 @@ pub(crate) async fn usage_summary(state: State<'_, AppState>, days: Option<u32>,
 /// How much of a session's log goes to the window at a time
 const HISTORY_PAGE: usize = 4_000_000;
 
-/// The next part of a session's log, from the start or from where the last part ended
+/// The next part of a session's log, from where the last part ended, or from the start: of its current context, or with
+/// `whole` of everything before it was reset too
 #[tauri::command]
 pub(crate) async fn session_history(
     state: State<'_, AppState>,
     id: String,
     from: Option<plyfold_store::HistoryCursor>,
+    whole: bool,
 ) -> CmdResult<plyfold_store::HistoryPage> {
     let engine = state.engine.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.store().history_page(&id, from, HISTORY_PAGE).map_err(err)).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = engine.store();
+        let from = match from {
+            None if !whole => store.context_from(&id).map_err(err)?.map(|start| plyfold_store::HistoryCursor { after: start - 1, replaying: false }),
+            from => from,
+        };
+        store.history_page(&id, from, HISTORY_PAGE).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// An image the user sent in a prompt, as a data: URL: block `index` of the prompt in log event `event`. A restored
@@ -156,6 +167,18 @@ pub(crate) async fn resume_session(state: State<'_, AppState>, id: String) -> Cm
 #[tauri::command]
 pub(crate) async fn restart_session(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.engine.restart_session(&id).await.map_err(err)
+}
+
+/// Start the session's agent over with an empty context, carrying a handoff note when there is one
+#[tauri::command]
+pub(crate) async fn reset_context(state: State<'_, AppState>, id: String, handoff: Option<String>) -> CmdResult<SessionRecord> {
+    state.engine.reset_context(&id, handoff.as_deref()).await.map_err(err)
+}
+
+/// The handoff note the session's agent writes before its context is reset
+#[tauri::command]
+pub(crate) async fn write_handoff(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    state.engine.write_handoff(&id).await.map_err(err)
 }
 
 #[tauri::command]

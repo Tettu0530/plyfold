@@ -29,6 +29,7 @@ import { withChoices } from "@/state/infoCache";
 import { Keys } from "../Keys";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
+import { HandoffCard } from "./HandoffCard";
 import { UltraWorkflowStart } from "./UltraWorkflowStart";
 import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
@@ -254,6 +255,25 @@ function SessionPane({ index, id }: { index: number; id: string }) {
     setUltraKey((k) => k + 1);
   }, []);
 
+  const resetContext = useStore((s) => s.resetContext);
+  const writeHandoff = useStore((s) => s.writeHandoff);
+  const onReset = useCallback(
+    () =>
+      resetContext(id).then(
+        () => null,
+        (e: unknown) => String(e),
+      ),
+    [resetContext, id],
+  );
+  const onHandoff = useCallback(
+    () =>
+      writeHandoff(id).then(
+        () => null,
+        (e: unknown) => String(e),
+      ),
+    [writeHandoff, id],
+  );
+
   if (!view) return null;
   const r = view.record;
   // As the engine allows: a coding session in a repository, not started by another session or a workflow
@@ -315,6 +335,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             <QuestionForms session={id} forms={view.forms} />
             <WorkflowQuestions sessionId={id} />
             <SetupBar sessionId={id} />
+            <HandoffCard sessionId={id} />
             {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} goal={ultraGoal} onClose={() => setUltraGoal(null)} />}
           </div>
 
@@ -347,6 +368,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             onShell={onShell}
             onCd={!r.worktree_path && r.repo_path && !r.chat && !r.side_of ? onCd : undefined}
             onUltraWorkflow={canRunWorkflow ? openUltra : undefined}
+            onReset={r.side_of ? undefined : onReset}
+            onHandoff={r.side_of ? undefined : onHandoff}
             root={r.worktree_path ?? r.repo_path}
             // The running agent's list, else the last one in this session's log, else the one remembered for the profile
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
