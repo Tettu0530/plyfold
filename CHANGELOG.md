@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Live tool results that include images, audio or binary blobs no longer send that media data to the window, while keeping the full frame in the session log.
+
 ## [0.30.2] - 2026-12-26
 
 ### Fixed

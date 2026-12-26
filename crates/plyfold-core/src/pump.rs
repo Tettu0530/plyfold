@@ -111,7 +111,8 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
             // History resent by session/load stays out of the live transcript (see Live::replaying)
             // (The window reads the slash commands from the session info, not from this update, so the list is not sent twice)
             if !live.replaying.load(Ordering::SeqCst) && update_kind != Some("available_commands_update") {
-                let update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
+                let mut update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
+                strip_update_media(&mut update);
                 inner.emit(EngineEvent::Update { session_id: id.to_string(), update });
             }
             if live.ready.load(Ordering::SeqCst) {
@@ -246,5 +247,76 @@ pub(crate) async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
                 idle.as_secs()
             ),
         );
+    }
+}
+
+/// Empty image, audio and binary blob data in a live update before broadcasting it.
+/// The raw frame is already in the event log; the window's transcript never renders tool-result media.
+pub(crate) fn strip_update_media(v: &mut Value) -> bool {
+    if matches!(v["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk")) && v["content"]["type"].as_str() == Some("text") {
+        return false;
+    }
+    clear_media(v)
+}
+
+fn clear_media(v: &mut Value) -> bool {
+    match v {
+        Value::Array(a) => a.iter_mut().fold(false, |cut, item| clear_media(item) | cut),
+        Value::Object(o) => {
+            let media = o.contains_key("mimeType") || o.contains_key("media_type");
+            o.iter_mut().fold(false, |cut, (key, val)| match val {
+                Value::String(s) if !s.is_empty() && ((media && key == "data") || key == "blob") => {
+                    // Replace instead of clear() so the broadcast ring buffer drops the old heap allocation.
+                    *s = String::new();
+                    true
+                }
+                val => clear_media(val) | cut,
+            })
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn strip_update_media_clears_tool_images_and_blobs_without_touching_text_or_plain_data() {
+        let mut update = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "completed",
+            "content": [
+                { "type": "content", "content": { "type": "text", "text": "screenshot captured" } },
+                { "type": "content", "content": { "type": "image", "mimeType": "image/png", "data": "A".repeat(8192) } },
+                { "type": "content", "content": { "type": "resource", "resource": { "uri": "file:///a.bin", "blob": "B".repeat(4096) } } }
+            ],
+            "rawOutput": {
+                "media_type": "image/jpeg",
+                "data": "C".repeat(4096),
+                "nested": { "data": "keep plain data field" }
+            }
+        });
+        assert!(strip_update_media(&mut update));
+        assert_eq!(update["content"][0]["content"]["text"], "screenshot captured");
+        assert_eq!(update["content"][1]["content"]["data"], "");
+        assert_eq!(update["content"][2]["content"]["resource"]["blob"], "");
+        assert_eq!(update["rawOutput"]["data"], "");
+        assert_eq!(update["rawOutput"]["nested"]["data"], "keep plain data field");
+        if let Value::String(ref s) = update["content"][1]["content"]["data"] {
+            assert_eq!(s.capacity(), 0, "freed heap allocation");
+        }
+    }
+
+    #[test]
+    fn strip_update_media_skips_plain_text_chunks() {
+        let mut chunk = json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "hello" }
+        });
+        assert!(!strip_update_media(&mut chunk));
+        assert_eq!(chunk["content"]["text"], "hello");
     }
 }
