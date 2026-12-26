@@ -20,7 +20,6 @@ import { addPromptBlocks, attachTurnChanges, finishTurn, noticeItem, parseTurnCh
 import { cancelPendingQuestions, recordFormRequested, recordFormResolved } from "./questions";
 import { rebuildHistoryTools, reduceUpdate } from "./update";
 
-/** Rebuild the conversation from the saved ACP traffic (readable even when the agent is stopped) */
 /** Event-log notes written by the engine around a session/load history resend (plyfold-core REPLAY_BEGIN / REPLAY_END) */
 const REPLAY_BEGIN = "replay:begin";
 /** The note where a session's context was reset, with a handoff on the next lines (CONTEXT_RESET in plyfold-store) */

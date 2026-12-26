@@ -22,9 +22,6 @@ const usePreview = create<{ current: Preview | null; items: Preview[]; index: nu
 }));
 const MAX_ZOOM = 5;
 
-/** Whether the large preview is open (it takes ← and → for itself) */
-export const isImagePreviewOpen = () => usePreview.getState().current !== null;
-
 /** Open p large. With items (p among them), ← and → step through them */
 export function openImagePreview(p: Preview, items: Preview[] = [p]) {
   const index = Math.max(
