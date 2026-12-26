@@ -4,6 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- `/clear` resets the context of any agent: it starts over in the same session, with the same folder, branch, model and mode. The conversation so far stays, one click away above the point of the reset, and a long session opens faster because only what follows is read.
+- `/handoff`, also in the context menu of the input, has the agent write a note first. You can edit the note, and it goes to the agent with your next message after the reset.
+
 ### Changed
 
 - A long conversation stays quick while an answer comes in: only the part that changed is worked out again, not every earlier turn.

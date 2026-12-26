@@ -354,4 +354,13 @@ export const pane: Record<keyof typeof source, string> = {
   rewoundFrom: "Rembobinée depuis {title}",
   rewoundFromHint: "Ouvrir la session d'origine",
   forkedFrom: "Bifurquée de {title}",
+  contextReset: "Contexte réinitialisé",
+  showEarlier: "Afficher la conversation précédente",
+  handoffCarried: "Note de passation transmise",
+  handoffWriting: "Rédaction de la note de passation",
+  handoffTitle: "Note de passation",
+  handoffHint: "Modifiez-la si besoin. Après la réinitialisation, elle est envoyée à l'agent avec votre prochain message",
+  handoffReset: "Réinitialiser",
+  handoffResetting: "Réinitialisation…",
+  handoffCancel: "Annuler",
 };

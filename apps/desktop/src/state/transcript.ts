@@ -131,6 +131,8 @@ export type TranscriptItem =
   | { kind: "plan"; entries: { content: string; status: string }[] }
   | { kind: "stats"; stats: TurnStats | null; stopReason: string | null; error: string | null; endedAt: number | null; changes?: TurnChanges }
   | { kind: "notice"; text: string; level?: NoticeLevel }
+  /** The agent started over with an empty context here. `note`: the handoff its next prompt carried */
+  | { kind: "reset"; note: string | null }
   | BackgroundTaskResult
   | ShellRun;
 
@@ -1461,6 +1463,8 @@ export const INTERRUPTED = "interrupted";
 /** Rebuild the conversation from the saved ACP traffic (readable even when the agent is stopped) */
 /** Event-log notes written by the engine around a session/load history resend (plyfold-core REPLAY_BEGIN / REPLAY_END) */
 const REPLAY_BEGIN = "replay:begin";
+/** The note where a session's context was reset, with a handoff on the next lines (CONTEXT_RESET in plyfold-store) */
+const CONTEXT_RESET = "context:reset";
 const REPLAY_END = "replay:end";
 
 function requestKey(id: unknown): string | null {
@@ -1672,6 +1676,10 @@ export function historyReader(): HistoryReader {
       } catch {
         // An unreadable note shows nothing
       }
+      return;
+    }
+    if (e.kind === "note" && (e.payload === CONTEXT_RESET || e.payload.startsWith(`${CONTEXT_RESET}\n`))) {
+      appendItem(t.items, { kind: "reset", note: e.payload.slice(CONTEXT_RESET.length + 1) || null }, true);
       return;
     }
     if (e.kind.startsWith("note")) {

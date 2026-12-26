@@ -134,14 +134,28 @@ impl Engine {
         Ok(inner.store.get_session(&rec.id)?)
     }
 
-    /// The session's agent, asked to sum up its work for whoever continues. None when it has no conversation, cannot
-    /// be started, or takes longer than HANDOVER_WAIT
-    async fn ask_summary(&self, src: &SessionRecord) -> Option<String> {
-        src.acp_session_id.as_ref()?;
-        if !self.is_running(&src.id) {
-            self.reopen_session(&src.id).await.ok()?;
+    /// Have the session's agent write a handoff note for itself, to carry on from after its context is reset
+    /// (reset_context). It is an ordinary turn of the conversation
+    pub async fn write_handoff(&self, id: &str) -> Result<String, CoreError> {
+        let src = self.inner.store.get_session(id)?;
+        if src.status == SessionStatus::Starting || self.inner.live(id).is_ok_and(|l| l.in_turn.load(Ordering::SeqCst)) {
+            return Err(CoreError::Busy(id.into()));
         }
-        let mut rx = self.subscribe();
+        let ask = plyfold_i18n::tr!(
+            "このあとコンテキストをリセットし、新しい会話でこの作業を続けます。ファイルは変えずに、引き継ぎのメモを書いてください: 目的、決まったことと理由、済んだこと、残っていること、関係するファイル、気をつけること。メモの本文だけを返してください。",
+            "The context is about to be reset, and this work goes on in a new conversation. Without changing any files, write a handover note: the goal, what was decided and why, what is done, what is left, the files involved, and anything to watch out for. Answer with the note only.",
+            "接下来将重置上下文，并在新的对话中继续这项工作。请不要更改任何文件，写一份交接说明：目标、已做的决定及理由、已完成的内容、剩余的内容、相关文件、需要注意的事项。只回复说明正文。",
+            "El contexto se va a restablecer y este trabajo continuará en una conversación nueva. Sin modificar ningún archivo, escribe una nota de traspaso: el objetivo, lo que se decidió y por qué, lo hecho, lo que falta, los archivos implicados y cualquier aspecto a tener en cuenta. Responde solo con la nota.",
+            "O contexto será redefinido e este trabalho continuará em uma nova conversa. Sem alterar nenhum arquivo, escreva uma nota de passagem: o objetivo, o que foi decidido e por quê, o que foi feito, o que falta, os arquivos envolvidos e qualquer ponto de atenção. Responda apenas com a nota.",
+            "Le contexte va être réinitialisé et ce travail se poursuivra dans une nouvelle conversation. Sans modifier aucun fichier, rédigez une note de passation : l'objectif, ce qui a été décidé et pourquoi, ce qui est fait, ce qu'il reste à faire, les fichiers concernés et tout point d'attention. Répondez uniquement avec la note.",
+            "곧 컨텍스트를 초기화하고 새 대화에서 이 작업을 이어갑니다. 파일을 변경하지 말고 인계 메모를 작성해 주세요. 목표, 결정한 내용과 이유, 완료한 작업, 남은 작업, 관련 파일, 주의할 점을 적고 메모 본문만 답하세요.",
+            "Контекст будет сброшен, и работа продолжится в новом разговоре. Не меняя файлов, напишите заметку для передачи: цель, что решено и почему, что сделано, что осталось, связанные файлы и на что обратить внимание. Ответьте только текстом заметки."
+        );
+        self.ask_note(&src, &ask).await.ok_or(CoreError::NoHandoff)
+    }
+
+    /// The session's agent, asked to sum up its work for whoever continues
+    async fn ask_summary(&self, src: &SessionRecord) -> Option<String> {
         let ask = plyfold_i18n::tr!(
             "この作業を別のエージェントに引き継ぎます。ファイルは変えずに、引き継ぎのメモを書いてください: 何を頼まれたか、何をしたか、何が残っているか、気をつけること。",
             "This work is being handed over to another agent. Without changing any files, write a handover note: what was asked, what was done, what is left, and anything to watch out for.",
@@ -152,7 +166,18 @@ impl Engine {
             "이 작업을 다른 에이전트에게 인계합니다. 파일을 변경하지 말고 인계 메모를 작성해 주세요. 받은 요청, 완료한 작업, 남은 작업, 주의할 점을 적어 주세요.",
             "Работа передаётся другому агенту. Не меняя файлов, напишите заметку для передачи: что было поручено, что сделано, что осталось и на что обратить внимание."
         );
-        self.prompt(&src.id, &ask).await.ok()?;
+        self.ask_note(src, &ask).await
+    }
+
+    /// What the session's agent answers to `ask`. None when it has no conversation, cannot be started, or takes longer
+    /// than HANDOVER_WAIT
+    async fn ask_note(&self, src: &SessionRecord, ask: &str) -> Option<String> {
+        src.acp_session_id.as_ref()?;
+        if !self.is_running(&src.id) {
+            self.reopen_session(&src.id).await.ok()?;
+        }
+        let mut rx = self.subscribe();
+        self.prompt(&src.id, ask).await.ok()?;
         let mut text = String::new();
         let ended = tokio::time::timeout(HANDOVER_WAIT, async {
             loop {

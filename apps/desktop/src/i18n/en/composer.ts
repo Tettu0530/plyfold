@@ -82,4 +82,7 @@ export const composer: Record<keyof typeof source, string> = {
   ctxCompactBuffer: "Compact reserve",
   ultraDescription: "Hand a goal to an orchestrator that plans and runs the work",
   ultraHint: "[goal]",
+  clearDescription: "Reset the context (the conversation and working folder are kept)",
+  handoffDescription: "Have a handoff note written, then reset the context",
+  handoffReset: "Hand off and reset",
 };

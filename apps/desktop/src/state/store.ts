@@ -236,6 +236,8 @@ export interface SessionView {
   forms: AgentForm[];
   /** Whether the conversation has been loaded from the log */
   historyLoaded: boolean;
+  /** The conversation from before the context was reset is loaded too */
+  whole?: boolean;
   lastError: string | null;
   sendingFirstPrompt?: boolean;
   /** The first prompt, shown while the agent starts, until the engine has recorded it */
@@ -1107,6 +1109,15 @@ export interface State extends PaneTabs {
   suspendSession: (id: string) => Promise<void>;
   /** Restart the agent and reopen the same conversation, so it loads its MCP servers and settings again */
   restartSession: (id: string) => Promise<void>;
+  /** Handoff notes on their way: null while the agent writes, then the note to check before the reset */
+  handoffs: Record<string, string | null>;
+  /** Have the agent write a handoff note, kept in `handoffs` until used or dropped */
+  writeHandoff: (id: string) => Promise<void>;
+  dropHandoff: (id: string) => void;
+  /** The agent starts over with an empty context, given `handoff` with its next prompt */
+  resetContext: (id: string, handoff?: string) => Promise<void>;
+  /** Load the conversation from before the context was reset as well */
+  showEarlier: (id: string) => Promise<void>;
   /** Delete along with the log. With removeWorktree, also delete the worktree and branch */
   /** Sessions whose prompt waits for a usage limit to lift, and when it goes out (ms) */
   resumes: Record<string, number>;
@@ -3221,6 +3232,36 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       await api.restartSession(id);
     },
 
+    handoffs: {},
+
+    writeHandoff: async (id) => {
+      if (id in get().handoffs) return;
+      set((s) => ({ handoffs: { ...s.handoffs, [id]: null } }));
+      try {
+        const note = await api.writeHandoff(id);
+        set((s) => (id in s.handoffs ? { handoffs: { ...s.handoffs, [id]: note } } : s));
+      } catch (e) {
+        // Cancelled by the person: nothing to tell
+        if (!(id in get().handoffs)) return;
+        get().dropHandoff(id);
+        throw e;
+      }
+    },
+
+    dropHandoff: (id) => set((s) => ({ handoffs: withoutKeys(s.handoffs, new Set([id])) })),
+
+    resetContext: async (id, handoff) => {
+      try {
+        await api.resetContext(id, handoff?.trim() || null);
+        get().dropHandoff(id);
+      } finally {
+        // Also when the agent did not come back: the reset itself may have been made
+        await reloadTranscript(id, false);
+      }
+    },
+
+    showEarlier: (id) => reloadTranscript(id, true),
+
     switchToSession: async (id) => {
       const s = get();
       const shape = shapeOf(s);
@@ -3670,7 +3711,7 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
     for (let i = 0; i < excess; i++) {
       const id = candidates[i];
       loadedSessionOrder.delete(id);
-      sessions[id] = { ...sessions[id], transcript: emptyTranscript(), historyLoaded: false };
+      sessions[id] = { ...sessions[id], transcript: emptyTranscript(), historyLoaded: false, whole: false };
       if (subagentsByParent[id]?.length) {
         if (!subagentsCopied) {
           subagents = { ...st.subagents };
@@ -3713,7 +3754,30 @@ const sessionLoads = new Map<string, Promise<void>>();
  * A session's transcript: the one saved when it was last built, while the log has not grown since; otherwise built
  * from the log, and saved for next time when the session is not running (a running one would add to the log at once)
  */
-export async function restoreTranscript(id: string): Promise<Restored> {
+export async function restoreTranscript(id: string, whole = false): Promise<Restored> {
+  const saved = whole ? null : await savedTranscript(id);
+  if (saved) return saved;
+  // Part by part, each let go of once read: a long session's log is more than the window can hold
+  const reader = historyReader();
+  let commands: SlashCommand[] = [];
+  let upto: number;
+  let from: HistoryCursor | null = null;
+  do {
+    const part: Awaited<ReturnType<typeof api.sessionHistory>> = await api.sessionHistory(id, from, whole);
+    reader.add(part.events);
+    commands = commandsFromHistory(part.events) ?? commands;
+    upto = part.upto;
+    from = part.next;
+  } while (from);
+  const restored = { ...reader.finish(), commands };
+  const status = useStore.getState().sessions[id]?.record.status;
+  if (!whole && upto > 0 && isStopped(status)) {
+    void api.saveTranscriptPages(id, TRANSCRIPT_FORMAT, upto, toPages(restored)).catch(() => {});
+  }
+  return restored;
+}
+
+async function savedTranscript(id: string): Promise<Restored | null> {
   try {
     const reader = pageReader();
     let from: number | null = 0;
@@ -3726,29 +3790,23 @@ export async function restoreTranscript(id: string): Promise<Restored> {
       }
       from = chunk.next;
     }
-    const saved = ok ? reader.finish() : null;
-    if (saved) return saved;
+    return ok ? reader.finish() : null;
   } catch {
     // An unreadable save is built again from the log
+    return null;
   }
-  // Part by part, each let go of once read: a long session's log is more than the window can hold
-  const reader = historyReader();
-  let commands: SlashCommand[] = [];
-  let upto: number;
-  let from: HistoryCursor | null = null;
-  do {
-    const part: Awaited<ReturnType<typeof api.sessionHistory>> = await api.sessionHistory(id, from);
-    reader.add(part.events);
-    commands = commandsFromHistory(part.events) ?? commands;
-    upto = part.upto;
-    from = part.next;
-  } while (from);
-  const restored = { ...reader.finish(), commands };
-  const status = useStore.getState().sessions[id]?.record.status;
-  if (upto > 0 && isStopped(status)) {
-    void api.saveTranscriptPages(id, TRANSCRIPT_FORMAT, upto, toPages(restored)).catch(() => {});
-  }
-  return restored;
+}
+
+/** Build a session's transcript again from its log: from where its context was last reset, or `whole` */
+async function reloadTranscript(id: string, whole: boolean) {
+  await sessionLoads.get(id)?.catch(() => {});
+  const cur = useStore.getState().sessions[id];
+  if (!cur) return;
+  const restored = await restoreTranscript(id, whole);
+  useStore.setState((s) => {
+    const v = s.sessions[id];
+    return v ? { sessions: { ...s.sessions, [id]: { ...v, transcript: restored.transcript, historyLoaded: true, whole } } } : s;
+  });
 }
 
 export function loadSession(id: string): Promise<void> {
@@ -3769,7 +3827,7 @@ async function readSession(id: string) {
 
 async function readHistory(id: string, v: SessionView) {
   if (!v.historyLoaded) {
-    const restored = await restoreTranscript(id);
+    const restored = await restoreTranscript(id, !!v.whole);
     const commands = restored.commands;
     useStore.setState((st) => {
       if (!st.sessions[id]) return st;

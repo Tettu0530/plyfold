@@ -349,4 +349,13 @@ export const pane = {
   rewoundFrom: "{title} から巻き戻し",
   rewoundFromHint: "元のセッションを開く",
   forkedFrom: "{title} から分岐",
+  contextReset: "コンテキストをリセットしました",
+  showEarlier: "以前の会話を表示",
+  handoffCarried: "引き継いだメモ",
+  handoffWriting: "引き継ぎのメモを書いています",
+  handoffTitle: "引き継ぎのメモ",
+  handoffHint: "必要なら直してください。リセットしたあと、次のメッセージと一緒にエージェントに渡します",
+  handoffReset: "リセット",
+  handoffResetting: "リセット中…",
+  handoffCancel: "キャンセル",
 } satisfies Record<string, string>;

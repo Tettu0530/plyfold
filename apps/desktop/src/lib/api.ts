@@ -94,8 +94,9 @@ export const api = {
   listSessions: () => invoke<SessionRecord[]>("list_sessions"),
   /** The log as the transcript is built from it, and the latest event it covers */
   /** The next part of a session's log: from the start, or from the `next` of the part before (null at the end) */
-  sessionHistory: (id: string, from: HistoryCursor | null) =>
-    invoke<{ events: EventRecord[]; upto: number; next: HistoryCursor | null }>("session_history", { id, from }),
+  /** `whole`: also what came before the context was reset */
+  sessionHistory: (id: string, from: HistoryCursor | null, whole = false) =>
+    invoke<{ events: EventRecord[]; upto: number; next: HistoryCursor | null }>("session_history", { id, from, whole }),
   /** The next part of the transcript saved for a session, when the log has not grown since */
   transcriptPages: (id: string, format: number, from = 0) => invoke<{ pages: unknown[]; next: number | null } | null>("transcript_pages", { id, format, from }),
   saveTranscriptPages: (id: string, format: number, upto: number, pages: string[]) => invoke<boolean>("save_transcript_pages", { id, format, upto, pages }),
@@ -114,6 +115,10 @@ export const api = {
   reopenSession: (id: string) => invoke<void>("reopen_session", { id }),
   suspendSession: (id: string) => invoke<void>("suspend_session", { id }),
   restartSession: (id: string) => invoke<void>("restart_session", { id }),
+  /** The agent starts over with an empty context; its next prompt carries `handoff` */
+  resetContext: (id: string, handoff: string | null) => invoke<SessionRecord>("reset_context", { id, handoff }),
+  /** Have the agent write the note to carry over a reset */
+  writeHandoff: (id: string) => invoke<string>("write_handoff", { id }),
   changeFolder: (id: string, path: string) => invoke<SessionRecord>("change_folder", { id, path }),
   forkSession: (id: string, newWorktree: boolean) => invoke<SessionRecord>("fork_session", { id, newWorktree }),
   /** A new session that carries on from one of `id`'s messages: `turns` are the exchanges before it, and with `files`

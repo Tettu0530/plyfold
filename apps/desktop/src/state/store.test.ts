@@ -1877,7 +1877,7 @@ describe("saved transcripts", () => {
     useStore.setState({ sessions: { saved: closedView(false) } });
     try {
       await loadSession("saved");
-      expect(historySpy).toHaveBeenCalledWith("saved", null);
+      expect(historySpy).toHaveBeenCalledWith("saved", null, false);
       expect(saveSpy).toHaveBeenCalledWith("saved", expect.any(Number), 42, expect.any(Array));
       expect(useStore.getState().sessions.saved.historyLoaded).toBe(true);
     } finally {
@@ -1915,8 +1915,8 @@ describe("saved transcripts", () => {
     try {
       await loadSession("saved");
       expect(historySpy.mock.calls).toEqual([
-        ["saved", null],
-        ["saved", next],
+        ["saved", null, false],
+        ["saved", next, false],
       ]);
       const view = useStore.getState().sessions.saved;
       expect(view.transcript.items).toMatchObject([{ kind: "agent", text: "one two" }]);

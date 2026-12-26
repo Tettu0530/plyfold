@@ -186,6 +186,36 @@ pub enum CoreError {
     /// Restarting the agent now would lose something (see Engine::restart_session)
     #[error("{}", crate::lifecycle::restart_refusal(.0))]
     CannotRestart(crate::SuspendBlock),
+    /// The context cannot be reset now (see Engine::reset_context)
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "作業中か、回答待ちや裏で動いている作業があるため、コンテキストをリセットできません。終わるのを待つか、停止してからもう一度試してください",
+            "Cannot reset the context while the session is working, waiting for an answer or has work in the background. Wait for it to end or stop it, then try again",
+            "会话正在工作、等待答复或有后台任务，无法重置上下文。请等待其结束或先停止，然后重试",
+            "No se puede restablecer el contexto mientras la sesión trabaja, espera una respuesta o tiene tareas en segundo plano. Espera a que termine o detenla e inténtalo de nuevo",
+            "Não é possível redefinir o contexto enquanto a sessão trabalha, aguarda uma resposta ou tem tarefas em segundo plano. Aguarde terminar ou pare-a e tente novamente",
+            "Impossible de réinitialiser le contexte pendant que la session travaille, attend une réponse ou a des tâches en arrière-plan. Attendez la fin ou arrêtez-la, puis réessayez",
+            "세션이 작업 중이거나 답변을 기다리거나 백그라운드 작업이 있어 컨텍스트를 초기화할 수 없습니다. 끝날 때까지 기다리거나 중지한 뒤 다시 시도하세요",
+            "Нельзя сбросить контекст, пока сеанс работает, ждёт ответа или выполняет фоновые задачи. Дождитесь окончания или остановите его и повторите"
+        )
+    )]
+    CannotReset,
+    /// The agent did not write a handoff note (see Engine::write_handoff)
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "引き継ぎのメモを受け取れませんでした。会話はそのままです",
+            "No handoff note came back. The conversation is unchanged",
+            "未收到交接说明。对话保持不变",
+            "No se recibió ninguna nota de traspaso. La conversación no ha cambiado",
+            "Nenhuma nota de passagem foi recebida. A conversa não mudou",
+            "Aucune note de passation reçue. La conversation est inchangée",
+            "인계 메모를 받지 못했습니다. 대화는 그대로입니다",
+            "Заметка для передачи не получена. Разговор не изменился"
+        )
+    )]
+    NoHandoff,
     #[error(
         "{}",
         plyfold_i18n::tr!(

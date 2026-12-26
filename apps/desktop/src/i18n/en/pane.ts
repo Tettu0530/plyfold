@@ -352,4 +352,13 @@ export const pane: Record<keyof typeof source, string> = {
   rewoundFrom: "Rewound from {title}",
   rewoundFromHint: "Open the original session",
   forkedFrom: "Forked from {title}",
+  contextReset: "Context reset",
+  showEarlier: "Show earlier conversation",
+  handoffCarried: "Handoff note carried over",
+  handoffWriting: "Writing a handoff note",
+  handoffTitle: "Handoff note",
+  handoffHint: "Edit it if needed. After the reset, it goes to the agent with your next message",
+  handoffReset: "Reset",
+  handoffResetting: "Resetting…",
+  handoffCancel: "Cancel",
 };

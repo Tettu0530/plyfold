@@ -80,4 +80,7 @@ export const composer = {
   ctxCompactBuffer: "圧縮の予約",
   ultraDescription: "目標を渡し、オーケストレーターに計画と実行を任せる",
   ultraHint: "[目標]",
+  clearDescription: "コンテキストをリセット（会話の表示は残り、作業フォルダはそのまま）",
+  handoffDescription: "引き継ぎのメモを書かせてから、コンテキストをリセット",
+  handoffReset: "引き継いでリセット",
 } satisfies Record<string, string>;

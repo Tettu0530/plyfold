@@ -35,6 +35,9 @@ pub use workflow::{
 pub const REPLAY_BEGIN: &str = "replay:begin";
 pub const REPLAY_END: &str = "replay:end";
 
+/// The note where a session's context was reset; a handoff note, when there is one, follows on the next lines
+pub const CONTEXT_RESET: &str = "context:reset";
+
 fn replay_mark(kind: EventKind, payload: &str) -> Option<bool> {
     match (kind, payload) {
         (EventKind::Note, REPLAY_BEGIN) => Some(true),
@@ -675,6 +678,25 @@ impl Store {
         Ok(stmt.query_row([id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten())
     }
 
+    /// Mark that the session's agent starts over with an empty context here. The conversation so far stays in the log,
+    /// before the note this adds. `note` is shown there, and the next prompt carries `context`
+    pub fn reset_context(&self, id: &str, note: Option<&str>, context: Option<&str>) -> Result<(), StoreError> {
+        let payload = note.map_or_else(|| CONTEXT_RESET.to_string(), |n| format!("{CONTEXT_RESET}\n{n}"));
+        let at = self.append_event(id, EventKind::Note, &payload)?;
+        self.update_session(
+            id,
+            "UPDATE sessions SET context_from = ?1, acp_session_id = NULL, rewind_context = ?2, updated_at = ?3 WHERE id = ?4",
+            params![at, context, now_ms(), id],
+        )
+    }
+
+    /// The event the session's current context starts at (None when it was never reset)
+    pub fn context_from(&self, id: &str) -> Result<Option<i64>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT context_from FROM sessions WHERE id = ?1")?;
+        Ok(stmt.query_row([id], |r| r.get::<_, Option<i64>>(0)).optional()?.flatten())
+    }
+
     /// The rewound session's first prompt went out with its context
     pub fn clear_rewind_context(&self, id: &str) -> Result<(), StoreError> {
         self.update_session(id, "UPDATE sessions SET rewind_context = NULL WHERE id = ?1", params![id])
@@ -791,6 +813,7 @@ impl Store {
                  SELECT ?1, ts, CASE kind WHEN 'frame_in' THEN 'fork_in' ELSE 'fork_out' END, payload,
                         CASE usage_kind WHEN 'prompt' THEN 'fork_prompt' END
                  FROM events WHERE session_id = ?2 AND kind IN ('frame_in', 'frame_out')
+                   AND id >= coalesce((SELECT context_from FROM sessions WHERE id = ?2), 0)
                  ORDER BY id",
             )?
             .execute(params![to, from])?;
@@ -844,13 +867,14 @@ impl Store {
         Ok(conn.prepare_cached("SELECT coalesce(max(id), 0) FROM events WHERE session_id = ?1")?.query_row([session_id], |r| r.get(0))?)
     }
 
-    /// Up to `limit` most recent prompt events (`frame_out` / `fork_out`) for a session, oldest first.
+    /// Up to `limit` most recent prompt events (`frame_out` / `fork_out`) of a session's current context, oldest first.
     pub fn recent_prompt_events(&self, session_id: &str, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
         self.flush();
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached(
             "SELECT id, session_id, ts, kind, payload FROM events
              WHERE session_id = ?1 AND usage_kind IN ('prompt', 'fork_prompt') AND kind IN ('frame_out', 'fork_out')
+               AND id >= coalesce((SELECT context_from FROM sessions WHERE id = ?1), 0)
              ORDER BY id DESC LIMIT ?2",
         )?;
         let mut rows = stmt.query_map(params![session_id, limit as i64], row_to_event)?.collect::<Result<Vec<_>, _>>()?;
@@ -858,8 +882,6 @@ impl Store {
         Ok(rows)
     }
 }
-
-impl Store {}
 
 #[cfg(test)]
 mod tests {

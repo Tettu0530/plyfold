@@ -349,4 +349,13 @@ export const pane: Record<keyof typeof source, string> = {
   rewoundFrom: "回退自 {title}",
   rewoundFromHint: "打开原会话",
   forkedFrom: "分叉自 {title}",
+  contextReset: "上下文已重置",
+  showEarlier: "显示之前的对话",
+  handoffCarried: "已带入的交接说明",
+  handoffWriting: "正在写交接说明",
+  handoffTitle: "交接说明",
+  handoffHint: "可按需修改。重置后，会随你的下一条消息一起发给代理",
+  handoffReset: "重置",
+  handoffResetting: "正在重置…",
+  handoffCancel: "取消",
 };

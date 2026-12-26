@@ -352,4 +352,13 @@ export const pane: Record<keyof typeof source, string> = {
   rewoundFrom: "Rebobinada desde {title}",
   rewoundFromHint: "Abrir la sesión original",
   forkedFrom: "Bifurcada de {title}",
+  contextReset: "Contexto restablecido",
+  showEarlier: "Mostrar la conversación anterior",
+  handoffCarried: "Nota de traspaso incluida",
+  handoffWriting: "Escribiendo la nota de traspaso",
+  handoffTitle: "Nota de traspaso",
+  handoffHint: "Edítala si hace falta. Tras restablecer, se envía al agente con tu próximo mensaje",
+  handoffReset: "Restablecer",
+  handoffResetting: "Restableciendo…",
+  handoffCancel: "Cancelar",
 };

@@ -8,6 +8,7 @@ import {
   ListPlus,
   Mail,
   Minimize2,
+  NotebookPen,
   Paperclip,
   Pencil,
   Repeat,
@@ -166,12 +167,14 @@ function ContextMeter({
   pct,
   session,
   onCompact,
+  onHandoff,
   compactDisabled,
 }: {
   info: SessionDetails;
   pct: number;
   session?: string;
   onCompact?: () => void;
+  onHandoff?: () => void;
   compactDisabled?: boolean;
 }) {
   const t = useT();
@@ -228,6 +231,17 @@ function ContextMeter({
           >
             <Minimize2 className="size-3.5" aria-hidden />
             {t("composer.compactContext")}
+          </button>
+        )}
+        {onHandoff && (
+          <button
+            type="button"
+            disabled={compactDisabled}
+            onClick={onHandoff}
+            className="flex items-center justify-center gap-1.5 rounded-md border border-input px-2 py-1.5 hover:bg-accent disabled:opacity-40"
+          >
+            <NotebookPen className="size-3.5" aria-hidden />
+            {t("composer.handoffReset")}
           </button>
         )}
       </PopoverContent>
@@ -564,6 +578,8 @@ const EMPTY_COMMANDS: SlashCommand[] = [];
 /** Plyfold's own command that opens the form for an Ultra Workflow, and a line that runs it */
 const ULTRA_COMMAND = "ultra-workflow";
 const ULTRA_LINE = /^\/ultra-workflow(?:\s+([\s\S]*))?$/;
+const CLEAR_COMMAND = "clear";
+const HANDOFF_COMMAND = "handoff";
 const EMPTY_MODELS: string[] = [];
 
 /**
@@ -748,6 +764,8 @@ export const Composer = memo(function Composer({
   onShell,
   onCd,
   onUltraWorkflow,
+  onReset,
+  onHandoff,
   root = null,
   commands,
   noPickers = false,
@@ -781,6 +799,10 @@ export const Composer = memo(function Composer({
   onCd?: (path: string) => Promise<string | null>;
   /** /ultra-workflow opens the form that starts an Ultra Workflow from this session, with what was typed after it */
   onUltraWorkflow?: (goal: string) => void;
+  /** /clear: the agent starts over with an empty context. Resolves to why it could not, or null */
+  onReset?: () => Promise<string | null>;
+  /** /handoff: the same after the agent has written a note to carry over */
+  onHandoff?: () => Promise<string | null>;
   /** Working directory for @-mentions (the session's worktree or repository) */
   root?: string | null;
   /** Slash commands to complete after "/" */
@@ -856,16 +878,23 @@ export const Composer = memo(function Composer({
     () => (onUltraWorkflow ? { name: ULTRA_COMMAND, description: t("composer.ultraDescription"), hint: t("composer.ultraHint"), local: true } : null),
     [onUltraWorkflow, t],
   );
+  const contextCommands = useMemo<SlashCommand[]>(
+    () => [
+      ...(onReset ? [{ name: CLEAR_COMMAND, description: t("composer.clearDescription"), hint: null, local: true }] : []),
+      ...(onHandoff ? [{ name: HANDOFF_COMMAND, description: t("composer.handoffDescription"), hint: null, local: true }] : []),
+    ],
+    [onReset, onHandoff, t],
+  );
   const cmds = useMemo(() => {
     const merged = mergeCommands(commands ?? info?.commands ?? EMPTY_COMMANDS, pluginCommands);
-    const own = [cdCommand, ultraCommand].filter((c): c is SlashCommand => c !== null);
+    const own = [cdCommand, ultraCommand, ...contextCommands].filter((c): c is SlashCommand => c !== null);
     return own.length
       ? mergeCommands(
           own,
           merged.filter((c) => !own.some((o) => o.name === c.name)),
         )
       : merged;
-  }, [commands, info?.commands, pluginCommands, cdCommand, ultraCommand]);
+  }, [commands, info?.commands, pluginCommands, cdCommand, ultraCommand, contextCommands]);
   // Folders for what is typed after /cd, relative to the session's folder unless it starts with / or ~
   const cdQuery = cdCommand && !shellMode ? (/^\/cd\s+(\S*)$/.exec(text)?.[1] ?? null) : null;
   const [dirs, setDirs] = useState<string[]>([]);
@@ -892,6 +921,17 @@ export const Composer = memo(function Composer({
   const handleRemoveQueued = useCallback((k: string) => onUnqueue?.(k), [onUnqueue]);
   const handleSendQueued = useCallback((key: string) => onSendQueued?.(key), [onSendQueued]);
   const handleCompact = useCallback(() => onSend("/compact", []), [onSend]);
+  const runContext = useCallback(
+    (name: string) => {
+      const run = name === CLEAR_COMMAND ? onReset : name === HANDOFF_COMMAND ? onHandoff : undefined;
+      if (!run) return false;
+      setRecipientError(null);
+      void run().then(setRecipientError);
+      return true;
+    },
+    [onReset, onHandoff],
+  );
+  const handleHandoff = useCallback(() => void runContext(HANDOFF_COMMAND), [runContext]);
   const runLocal = useCallback(
     (c: SlashCommand, rest: string) => {
       if (!c.local || c.name !== ULTRA_COMMAND || !onUltraWorkflow) return false;
@@ -940,6 +980,13 @@ export const Composer = memo(function Composer({
         setRecipientError(error);
         return;
       }
+      updateText("");
+      att.clear();
+      return;
+    }
+    // /clear and /handoff are Plyfold's own, for every agent
+    const own = /^\/(\S+)$/.exec(typed)?.[1];
+    if (own && runContext(own)) {
       updateText("");
       att.clear();
       return;
@@ -1040,6 +1087,7 @@ export const Composer = memo(function Composer({
                 pct={ctxPct}
                 session={scope}
                 onCompact={supportsCompaction ? handleCompact : undefined}
+                onHandoff={onHandoff ? handleHandoff : undefined}
                 compactDisabled={disabled || busy}
               />
             )}

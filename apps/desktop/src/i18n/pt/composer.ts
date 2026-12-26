@@ -82,4 +82,7 @@ export const composer: Record<keyof typeof source, string> = {
   ctxCompactBuffer: "Reserva de compactação",
   ultraDescription: "Entregue um objetivo a um orquestrador que planeja e executa o trabalho",
   ultraHint: "[objetivo]",
+  clearDescription: "Redefinir o contexto (a conversa e a pasta de trabalho são mantidas)",
+  handoffDescription: "Escrever uma nota de passagem e redefinir o contexto",
+  handoffReset: "Passar e redefinir",
 };

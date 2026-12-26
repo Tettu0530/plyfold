@@ -14,6 +14,21 @@ use crate::{CoreError, Engine, EngineEvent, workspace_in_use};
 
 /// Marks the context block in a rewound session's first prompt, so the transcript and the handover leave it out
 pub const REWIND_CONTEXT_TAG: &str = "plyfold-rewind-context";
+/// The context block carrying a handoff note into a session's first prompt after its context was reset
+pub(crate) fn handoff_context(note: &str) -> String {
+    let intro = plyfold_i18n::tr!(
+        "この作業フォルダで続けている作業です。コンテキストをリセットしたので、それまでの会話の引き継ぎメモを渡します。ファイルの今の状態を確かめながら進めてください。",
+        "This is work already under way in this folder. The context was reset, so here is the handoff note from the conversation before it. Check the files as they are now as you go on.",
+        "这是在此文件夹中已经进行的工作。上下文已重置，以下是之前对话的交接说明。请在继续时确认文件的当前状态。",
+        "Este es un trabajo ya en curso en esta carpeta. El contexto se restableció, así que aquí está la nota de traspaso de la conversación anterior. Comprueba el estado actual de los archivos a medida que avanzas.",
+        "Este é um trabalho já em andamento nesta pasta. O contexto foi redefinido, então aqui está a nota de passagem da conversa anterior. Verifique o estado atual dos arquivos ao continuar.",
+        "Ce travail est déjà en cours dans ce dossier. Le contexte a été réinitialisé : voici la note de passation de la conversation précédente. Vérifiez l'état actuel des fichiers en poursuivant.",
+        "이 폴더에서 이미 진행 중인 작업입니다. 컨텍스트를 초기화했으므로 이전 대화의 인계 메모를 전달합니다. 파일의 현재 상태를 확인하면서 진행하세요.",
+        "Это уже начатая работа в этой папке. Контекст был сброшен, поэтому ниже заметка из предыдущего разговора. По ходу работы проверяйте текущее состояние файлов."
+    );
+    format!("<{REWIND_CONTEXT_TAG}>\n{intro}\n\n{note}\n</{REWIND_CONTEXT_TAG}>")
+}
+
 /// The longest summary carried (the oldest turns are dropped first)
 const REWIND_CONTEXT_MAX: usize = 60_000;
 /// The longest message or answer kept in the summary

@@ -82,4 +82,7 @@ export const composer: Record<keyof typeof source, string> = {
   ctxCompactBuffer: "압축 예약",
   ultraDescription: "오케스트레이터에게 목표를 맡겨 계획과 실행을 진행",
   ultraHint: "[목표]",
+  clearDescription: "컨텍스트 초기화(대화 기록과 작업 폴더는 유지)",
+  handoffDescription: "인계 메모를 작성한 뒤 컨텍스트 초기화",
+  handoffReset: "인계 후 초기화",
 };

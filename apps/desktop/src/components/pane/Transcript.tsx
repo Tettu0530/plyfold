@@ -34,7 +34,7 @@ import { SESSION_MENTION } from "./chip";
 import { ProfileMention } from "./ProfileMention";
 import { dayOf, fullTime, hhmm, SentAt, TimeDivider } from "./TranscriptTime";
 import { updateSegments, type SegmentsCache, type TranscriptBlock } from "@/state/toolGroups";
-import { Notice, PlanCard, PromptBubble, ThoughtFold, ToBottomButton, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
+import { ContextReset, Notice, PlanCard, PromptBubble, ThoughtFold, ToBottomButton, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
 import { isWorkflowSender } from "./workflowParts";
 
 /**
@@ -776,6 +776,14 @@ const Segment = memo(
                   <div key={b.itemIndex} data-find-item={b.itemIndex}>
                     <ShellBlock item={b} sessionId={sessionId} />
                   </div>
+                );
+              case "reset":
+                return (
+                  <ContextReset
+                    key={b.itemIndex}
+                    note={b.note}
+                    onEarlier={b.itemIndex === 0 && sessionId ? () => useStore.getState().showEarlier(sessionId) : undefined}
+                  />
                 );
               case "notice":
                 return <Notice key={b.itemIndex} item={b} />;
