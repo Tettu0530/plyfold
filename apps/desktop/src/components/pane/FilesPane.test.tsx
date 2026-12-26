@@ -5,7 +5,8 @@ import { t } from "@/i18n";
 import { leaves, preset } from "@/state/layout";
 import { tabsAt } from "@/state/paneTabs";
 import { filePaneOf, useStore } from "@/state/store";
-import { FileView, isMarkdownPath, sameTextFile, splitDisplayPath } from "./FilesPane";
+import { FileView, isMarkdownPath, splitDisplayPath } from "./FileView";
+import { sameTextFile } from "./TextView";
 import { openLink } from "./Markdown";
 
 describe("FilesPane FileView", () => {

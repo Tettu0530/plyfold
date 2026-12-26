@@ -10,8 +10,6 @@ import { useVerifications, type Verification } from "./compareChecks";
 import { useStore, type State } from "./store";
 import type { PendingPermission } from "./transcript";
 
-export type InboxKind = "permission" | "question" | "workflowApproval" | "workflowQuestion" | "taskFailed" | "workflowFailed" | "error" | "checkFailed";
-
 /** What an item belongs to beside its session: a comparison (run_group) or a workflow */
 export type InboxGroupRef = { kind: "comparison"; id: string } | { kind: "workflow"; id: string } | null;
 

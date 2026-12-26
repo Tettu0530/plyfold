@@ -1,4 +1,3 @@
-export { isDelegateCall } from "@/state/toolGroups";
 import { isStopped } from "@/lib/types";
 // A session another session's agent started with the delegate tool, shown in the starting session's side panel the way
 // a subagent is: its transcript, its state and a Stop control. Unlike a subagent it is a full Plyfold session, so it
