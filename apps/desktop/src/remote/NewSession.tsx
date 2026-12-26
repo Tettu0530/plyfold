@@ -7,19 +7,20 @@ import { COMPOSER_FRAME } from "@/components/pane/composerParts";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { draftKey, MessageText } from "./Composer";
+import { computerName, useComputer, useComputers, useSend } from "./computers";
 import { CHIP } from "./Options";
 import { MAX_PHOTOS, PhotoInput, PhotoRow, usePhotos } from "./photos";
-import { choices as readChoices, send, unsent, type Choices, type Failure } from "./send";
+import { choices as readChoices, unsent, type Choices, type Failure } from "./send";
 import { profileName } from "./status";
 import { Empty, IconButton, Sheet, SheetRow, TopBar } from "./ui";
 
 const DRAFT = draftKey("new");
-/** What the last session was started with */
-const LAST = "plyfold.newSession";
+/** What the last session on a computer was started with */
+const lastKey = (computer: string) => `plyfold.newSession${computer && `.${computer}`}`;
 
-function last(): { folder?: string; profile?: string; worktree?: boolean } {
+function last(computer: string): { folder?: string; profile?: string; worktree?: boolean } {
   try {
-    return (JSON.parse(localStorage.getItem(LAST) ?? "{}") ?? {}) as ReturnType<typeof last>;
+    return (JSON.parse(localStorage.getItem(lastKey(computer)) ?? "{}") ?? {}) as ReturnType<typeof last>;
   } catch {
     return {};
   }
@@ -32,18 +33,23 @@ export function NewSession({ onStarted }: { onStarted: OnStarted }) {
   const [choices, setChoices] = useState<Choices | null>(null);
   const [failed, setFailed] = useState(false);
   const t = useT();
+  const computer = useComputer();
+  const computers = useComputers();
+  const one = computers.length > 1 && computers.find((c) => c.id === computer);
   useEffect(() => {
     let gone = false;
-    readChoices()
+    readChoices(computer)
       .then((c) => !gone && setChoices(c))
       .catch(() => !gone && setFailed(true));
     return () => {
       gone = true;
     };
-  }, []);
+  }, [computer]);
   return (
     <>
-      <TopBar title={t("remote.newSession")} parent={{ page: "home" }} />
+      <TopBar title={t("remote.newSession")} parent={{ page: "home" }}>
+        {one && <span className="max-w-[50%] shrink-0 truncate pr-2 text-xs text-muted-foreground">{computerName(one)}</span>}
+      </TopBar>
       {choices?.folders.length ? (
         <Form choices={choices} onStarted={onStarted} />
       ) : (
@@ -57,12 +63,14 @@ const nameOf = (p: Choices["profiles"][number]) => profileName({ ...p, profile: 
 
 function Form({ choices, onStarted }: { choices: Choices; onStarted: OnStarted }) {
   const t = useT();
+  const computer = useComputer();
+  const send = useSend();
   const { folders, profiles } = choices;
-  const [folderId, setFolder] = useState(() => folders.find((f) => f.id === last().folder)?.id ?? folders[0].id);
+  const [folderId, setFolder] = useState(() => folders.find((f) => f.id === last(computer).folder)?.id ?? folders[0].id);
   const [profileId, setProfile] = useState(
-    () => (profiles.find((p) => p.name === choices.profile) ?? profiles.find((p) => p.name === last().profile) ?? profiles[0])?.name ?? "",
+    () => (profiles.find((p) => p.name === choices.profile) ?? profiles.find((p) => p.name === last(computer).profile) ?? profiles[0])?.name ?? "",
   );
-  const [worktree, setWorktree] = useState(() => last().worktree ?? true);
+  const [worktree, setWorktree] = useState(() => last(computer).worktree ?? true);
   const [text, setText] = useState(() => localStorage.getItem(DRAFT) ?? "");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -91,7 +99,7 @@ function Form({ choices, onStarted }: { choices: Choices; onStarted: OnStarted }
     });
     setBusy(false);
     if ("reason" in answer) return setFailure(answer);
-    localStorage.setItem(LAST, JSON.stringify({ folder: folder.id, profile: profileId, worktree }));
+    localStorage.setItem(lastKey(computer), JSON.stringify({ folder: folder.id, profile: profileId, worktree }));
     const why: Failure | null = answer.unsent ? { reason: "failed", message: answer.unsent } : null;
     if (why) {
       // It waits in that session's box

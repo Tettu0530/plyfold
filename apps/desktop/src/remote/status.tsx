@@ -5,8 +5,8 @@ import { SESSION_ROW, SessionLines } from "@/components/SessionLines";
 import { age } from "@/lib/format";
 import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useGo } from "./computers";
 import type { RemoteSession, Waiting } from "./feed";
-import { go } from "./nav";
 
 /** A turn is on */
 export const isRunning = (status: SessionStatus) => status === "starting" || status === "working" || status === "awaiting_permission" || status === "stalled";
@@ -29,6 +29,7 @@ export const SessionRow = memo(function SessionRow({
   /** Name its folder: the list around it does not */
   repo?: boolean;
 }) {
+  const go = useGo();
   return (
     <button
       type="button"

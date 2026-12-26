@@ -9,11 +9,27 @@ export interface Failure {
 
 const REASONS = ["answered", "busy", "stopped", "failed"] as const;
 
+/** Where a computer answers. Empty: the one this page is from */
+export const urlOf = (computer: string, path: string) => (computer ? `https://${computer}${path}` : path);
+
+/** Another computer lets this phone in by its own cookie, which the browser adds only when told to */
+export const read = (computer: string, path: string, signal?: AbortSignal) =>
+  fetch(urlOf(computer, path), { cache: "no-store", credentials: "include", signal });
+
+export const write = (computer: string, path: string, body: unknown, keepalive = false) =>
+  fetch(urlOf(computer, path), {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    keepalive,
+  });
+
 /** The answer when it was done, else why not */
-async function ask(path: string, body: unknown): Promise<Response | Failure> {
+async function ask(computer: string, path: string, body: unknown): Promise<Response | Failure> {
   let response: Response;
   try {
-    response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    response = await write(computer, path, body);
   } catch {
     return { reason: "unreachable", message: "" };
   }
@@ -25,8 +41,8 @@ async function ask(path: string, body: unknown): Promise<Response | Failure> {
   return { reason: REASONS.find((r) => r === said?.reason) ?? "failed", message: said?.message ?? String(response.status) };
 }
 
-async function post(path: string, body: unknown): Promise<Failure | null> {
-  const answer = await ask(path, body);
+async function post(computer: string, path: string, body: unknown): Promise<Failure | null> {
+  const answer = await ask(computer, path, body);
   return answer instanceof Response ? null : answer;
 }
 
@@ -64,26 +80,26 @@ export interface Message {
 
 export type WorkflowAct = { act: "allow"; access: WorkflowAccess } | { act: "deny" | "stop" } | { act: "answer"; answer: string | string[] };
 
-export async function choices(): Promise<Choices> {
-  const answer = await fetch("/api/new", { cache: "no-store" });
+export async function choices(computer: string): Promise<Choices> {
+  const answer = await read(computer, "/api/new");
   if (!answer.ok) throw new Error(String(answer.status));
   return (await answer.json()) as Choices;
 }
 
-export async function findFiles(session: string, q: string): Promise<string[]> {
-  const answer = await fetch(`/api/files?${new URLSearchParams({ session, q }).toString()}`, { cache: "no-store" });
+export async function findFiles(computer: string, session: string, q: string): Promise<string[]> {
+  const answer = await read(computer, `/api/files?${new URLSearchParams({ session, q }).toString()}`);
   return answer.ok ? ((await answer.json()) as string[]) : [];
 }
 
-export const send = {
+export const sender = (computer: string) => ({
   start: async (session: NewSession): Promise<{ session: string; unsent: string | null } | Failure> => {
-    const answer = await ask("/api/start", session);
+    const answer = await ask(computer, "/api/start", session);
     return answer instanceof Response ? ((await answer.json()) as { session: string; unsent: string | null }) : answer;
   },
-  option: (session: string, option: string, value: string) => post("/api/option", { session, option, value }),
-  prompt: (session: string, message: Message) => post("/api/prompt", { session, ...message }),
-  workflow: (id: string, act: WorkflowAct) => post("/api/workflow", { id, ...act }),
-  stop: (session: string) => post("/api/stop", { session }),
-  permission: (session: string, id: string, option: string) => post("/api/permission", { session, id, option }),
-  form: (session: string, id: string, answer: FormAnswer) => post("/api/form", { session, id, answer }),
-};
+  option: (session: string, option: string, value: string) => post(computer, "/api/option", { session, option, value }),
+  prompt: (session: string, message: Message) => post(computer, "/api/prompt", { session, ...message }),
+  workflow: (id: string, act: WorkflowAct) => post(computer, "/api/workflow", { id, ...act }),
+  stop: (session: string) => post(computer, "/api/stop", { session }),
+  permission: (session: string, id: string, option: string) => post(computer, "/api/permission", { session, id, option }),
+  form: (session: string, id: string, answer: FormAnswer) => post(computer, "/api/form", { session, id, answer }),
+});

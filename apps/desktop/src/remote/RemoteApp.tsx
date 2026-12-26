@@ -1,45 +1,83 @@
 import { WifiOff, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useT } from "@/i18n";
+import { AddComputer } from "./AddComputer";
 import { ChangesScreen } from "./ChangesScreen";
+import { computerName, nameComputer, OnComputer, useComputers, useShown, type Computer } from "./computers";
 import { Conversation } from "./Conversation";
-import { useFeed } from "./feed";
+import { attentionOf, useFeed, type Feed } from "./feed";
 import { HomeScreen } from "./HomeScreen";
-import { go, replace, useRoute, useWide } from "./nav";
+import { go, replace, useRoute, useWide, type Route } from "./nav";
 import { NewSession } from "./NewSession";
 import { Pair } from "./Pair";
-import { useBadge, useOnScreen, usePush } from "./push";
+import { toKey, useBadge, useOnScreen, usePush } from "./push";
 import type { Failure } from "./send";
 import { Empty, IconButton, TopBar } from "./ui";
 import { Sessions } from "./Workflows";
 
 const NOTE_MS = 8000;
 
+const NO_FEED: Feed = {
+  phase: "connecting",
+  name: null,
+  access: "view",
+  sessions: null,
+  waiting: [],
+  asking: [],
+  arrangement: { sort: "recent", chat_name: "", order: [] },
+  log: undefined,
+  info: null,
+  workflows: [],
+  reconnect: () => {},
+};
+
+/** The connection to one computer, kept while it is on the list */
+function Connection({ computer, session, onFeed }: { computer: string; session: string | null; onFeed: (computer: string, feed: Feed) => void }) {
+  const feed = useFeed(computer, session);
+  useOnScreen(computer, feed.phase === "live");
+  useEffect(() => onFeed(computer, feed), [computer, feed, onFeed]);
+  useEffect(() => {
+    if (feed.name) nameComputer(computer, feed.name);
+  }, [computer, feed.name]);
+  return null;
+}
+
 export function RemoteApp() {
-  const t = useT();
   const route = useRoute();
+  const computers = useComputers();
+  const [feeds, setFeeds] = useState<Record<string, Feed>>({});
+  const onFeed = useCallback((computer: string, feed: Feed) => setFeeds((all) => ({ ...all, [computer]: feed })), []);
+  const open = route.page === "session" || route.page === "changes" ? route : null;
+  return (
+    <>
+      {computers.map((c) => (
+        <Connection key={c.id} computer={c.id} session={open?.computer === c.id ? open.session : null} onFeed={onFeed} />
+      ))}
+      <Screens route={route} computers={computers} feeds={feeds} />
+    </>
+  );
+}
+
+function Screens({ route, computers, feeds }: { route: Route; computers: Computer[]; feeds: Record<string, Feed> }) {
+  const t = useT();
   const wide = useWide();
+  const shown = useShown();
   const open = route.page === "session" || route.page === "changes" ? route.session : null;
-  const { phase, access, sessions, waiting, asking, arrangement, log, info, workflows, reconnect } = useFeed(open);
   // The list may not have it yet when its page opens
   const [started, setStarted] = useState<string | null>(null);
   // Kept here, not in the card it is about: a card already answered elsewhere is gone by the time this is read
   const [failure, setFailure] = useState<Failure | null>(null);
-  const current = sessions?.find((s) => s.id === open) ?? null;
-  // Sessions that cannot go on without the person
-  const attention = useMemo(() => {
-    const asked = new Set([...waiting.map((w) => w.session_id), ...asking.map((w) => w.session_id)]);
-    return (sessions ?? []).filter((s) => asked.has(s.id) || s.status === "error" || s.status === "stalled").length;
-  }, [sessions, waiting, asking]);
-  const byId = useMemo(() => new Map((sessions ?? []).map((s) => [s.id, s])), [sessions]);
-  const notifications = usePush(phase === "live");
-  useOnScreen(phase === "live");
-  useBadge(sessions && attention);
+  const counts = useMemo(
+    () => Object.fromEntries(computers.flatMap((c) => (feeds[c.id]?.sessions ? [[c.id, attentionOf(feeds[c.id])]] : []))) as Record<string, number>,
+    [computers, feeds],
+  );
+  const notifications = usePush(computers.filter((c) => feeds[c.id]?.phase === "live").map((c) => toKey(c.id)));
+  useBadge(counts);
   useEffect(() => {
     // A tapped notification, when the page was already open
-    const told = (e: MessageEvent<{ open?: string }>) => {
-      if (e.data.open) go({ page: "session", session: e.data.open });
+    const told = (e: MessageEvent<{ open?: string; computer?: string }>) => {
+      if (e.data.open) go({ page: "session", computer: e.data.computer ?? "", session: e.data.open });
     };
     navigator.serviceWorker?.addEventListener("message", told);
     return () => navigator.serviceWorker?.removeEventListener("message", told);
@@ -50,19 +88,34 @@ export function RemoteApp() {
     return () => clearTimeout(timer);
   }, [failure]);
 
-  if (phase === "unpaired") return <Pair onPaired={reconnect} />;
-  if (phase === "unapproved") return <Unapproved />;
+  /** The computer what is open is on, or whose sessions are listed */
+  const computer = "computer" in route ? route.computer : shown;
+  const { phase, access, sessions, waiting, asking, log, info, workflows } = feeds[computer] ?? NO_FEED;
+  const byId = useMemo(() => new Map((sessions ?? []).map((s) => [s.id, s])), [sessions]);
+  const current = byId.get(open ?? "") ?? null;
+
+  // With one computer there is nothing else to show. With more, the settings say it
+  if (computers.length === 1 && phase === "unpaired") return <Pair onPaired={feeds[""].reconnect} />;
+  if (computers.length === 1 && phase === "unapproved") return <Unapproved />;
 
   const operate = access === "operate";
   const detail =
-    route.page === "home" ? null : route.page === "new" ? (
+    route.page === "home" ? null : route.page === "add" || route.page === "pair" ? (
+      <AddComputer
+        key={route.page}
+        again={route.page === "pair" ? route.computer : null}
+        from={computers.find((c) => feeds[c.id]?.phase === "live")?.id ?? null}
+        onPaired={(id) => feeds[id]?.reconnect()}
+      />
+    ) : route.page === "new" ? (
       operate ? (
         <NewSession
+          key={computer}
           onStarted={(id, failure) => {
             setStarted(id);
             setFailure(failure);
             // Back from the new session goes to the list, not to this form
-            replace({ page: "session", session: id });
+            replace({ page: "session", computer, session: id });
           }}
         />
       ) : (
@@ -93,12 +146,13 @@ export function RemoteApp() {
     );
 
   return (
-    <Sessions value={byId}>
+    <>
       <div className="remote-screen flex flex-col bg-sidebar pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
         {phase === "offline" && (
           <p role="status" className="flex shrink-0 items-center justify-center gap-2 bg-muted px-4 py-2 text-xs">
             <WifiOff className="size-4" aria-hidden />
             {t("remote.offline")}
+            {computers.length > 1 && <span className="min-w-0 truncate text-muted-foreground">{nameOf(computers, computer)}</span>}
           </p>
         )}
         <div className="relative flex min-h-0 grow">
@@ -108,19 +162,21 @@ export function RemoteApp() {
             inert={!wide && detail !== null}
           >
             <HomeScreen
-              sessions={sessions}
-              waiting={waiting}
-              asking={asking}
-              arrangement={arrangement}
-              access={access}
+              computers={computers}
+              feeds={feeds}
+              shown={shown}
               selected={wide ? open : null}
-              attention={attention}
+              attention={Object.values(counts).reduce((sum, n) => sum + n, 0)}
               notifications={notifications}
               onFailure={setFailure}
             />
           </div>
           {detail ? (
-            <div className={wide ? "flex min-w-0 grow flex-col bg-background" : "absolute inset-0 flex flex-col bg-background"}>{detail}</div>
+            <div className={wide ? "flex min-w-0 grow flex-col bg-background" : "absolute inset-0 flex flex-col bg-background"}>
+              <OnComputer value={computer}>
+                <Sessions value={byId}>{detail}</Sessions>
+              </OnComputer>
+            </div>
           ) : (
             wide && (
               <div className="grow bg-background">
@@ -136,9 +192,14 @@ export function RemoteApp() {
           )}
         </div>
       </div>
-    </Sessions>
+    </>
   );
 }
+
+const nameOf = (computers: Computer[], id: string) => {
+  const computer = computers.find((c) => c.id === id);
+  return computer && computerName(computer);
+};
 
 function Unapproved() {
   const t = useT();

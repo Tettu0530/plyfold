@@ -5,8 +5,9 @@ import { ASK_FRAME, AskText } from "@/components/pane/askParts";
 import { QuestionForm } from "@/components/pane/QuestionForm";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
+import { useSend } from "./computers";
 import type { RemoteSession, RemoteWorkflow, Waiting } from "./feed";
-import { send, type Failure } from "./send";
+import type { Failure } from "./send";
 import { WorkflowAsk } from "./Workflows";
 
 export interface AskProps {
@@ -33,6 +34,7 @@ export function Asks({ session, waiting, asking, ...rest }: AskProps & { session
 /** One thing to answer. `agent`: whose session asks */
 export function Ask(props: AskProps & { agent: string; asked: Waiting }) {
   const { asked, operate, onFailure } = props;
+  const send = useSend();
   if (asked.kind !== "question" || !asked.schema || !operate) return <Permission {...props} />;
   return (
     <QuestionForm
@@ -50,6 +52,7 @@ export function Ask(props: AskProps & { agent: string; asked: Waiting }) {
 
 function Permission({ agent, asked, operate, onFailure }: AskProps & { agent: string; asked: Waiting }) {
   const t = useT();
+  const send = useSend();
   const [busy, setBusy] = useState(false);
   const answer = async (option: string) => {
     setBusy(true);

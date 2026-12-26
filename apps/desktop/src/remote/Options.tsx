@@ -7,8 +7,9 @@ import { ModelLabel } from "@/components/pane/composerParts";
 import { useT } from "@/i18n";
 import type { Category, ConfigOption } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useSend } from "./computers";
 import type { Info } from "./feed";
-import { send, type Failure } from "./send";
+import type { Failure } from "./send";
 import { Heading, Sheet, SheetRow } from "./ui";
 
 export const CHIP = "flex h-9 min-w-0 items-center gap-1 rounded-md px-1.5 text-xs hover:bg-accent active:bg-accent disabled:opacity-50";
@@ -25,6 +26,7 @@ const optionOf = (info: Info, category: Category) => {
 const currentName = (option: ConfigOption | null) => option && (option.choices.find((c) => c.value === option.current)?.name ?? option.current);
 
 function useChoose({ info, onFailure }: Props) {
+  const send = useSend();
   const [busy, setBusy] = useState(false);
   const choose = async (option: ConfigOption, value: string) => {
     if (value === option.current) return;

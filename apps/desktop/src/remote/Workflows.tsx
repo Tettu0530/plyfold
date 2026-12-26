@@ -28,9 +28,9 @@ import { useT } from "@/i18n";
 import type { UltraTask, WorkflowAccess, WorkflowAgent } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { AskProps } from "./Asks";
+import { useGo, useSend } from "./computers";
 import type { RemoteSession, RemoteWorkflow } from "./feed";
-import { go } from "./nav";
-import { send, type Failure, type WorkflowAct } from "./send";
+import type { Failure, WorkflowAct } from "./send";
 import { isRunning } from "./status";
 import { Sheet } from "./ui";
 
@@ -38,6 +38,7 @@ import { Sheet } from "./ui";
 export const Sessions = createContext<ReadonlyMap<string, RemoteSession>>(new Map());
 
 function useAct(id: string, onFailure: (failure: Failure | null) => void) {
+  const send = useSend();
   const [busy, setBusy] = useState(false);
   const act = async (what: WorkflowAct) => {
     setBusy(true);
@@ -214,6 +215,7 @@ function Details({ workflow, operate, onFailure }: AskProps & { workflow: Remote
 
 /** A row that opens a session, when this phone can */
 function OpenRow({ session, children }: { session: string | null; children: React.ReactNode }) {
+  const go = useGo();
   const known = useContext(Sessions).has(session ?? "");
   return (
     <button

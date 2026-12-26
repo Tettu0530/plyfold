@@ -7,11 +7,12 @@ import { useT, type MessageKey } from "@/i18n";
 import { activeMention, insertMention, placeRecipient } from "@/lib/mention";
 import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useSend } from "./computers";
 import type { Info, RemoteSession } from "./feed";
 import { addressed, Mentioned, MentionList, NOTHING, stillNamed, useProfiles, type Named, type Pick } from "./mentions";
 import { CHIP, ModeChip, ModelChip } from "./Options";
 import { MAX_PHOTOS, PhotoInput, PhotoRow, usePhotos } from "./photos";
-import { send, unsent, type Failure } from "./send";
+import { unsent, type Failure } from "./send";
 import { isRunning } from "./status";
 import { IconButton, Sheet, SheetRow } from "./ui";
 
@@ -97,6 +98,7 @@ export function Composer({
   const box = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const profiles = useProfiles();
+  const send = useSend();
   const commands = info?.commands ?? [];
   const named = stillNamed(text, picked);
 

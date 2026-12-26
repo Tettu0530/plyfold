@@ -32,8 +32,8 @@ import { Composer } from "./Composer";
 import type { Info, Log, RemoteSession, RemoteWorkflow, Waiting } from "./feed";
 import { Markdown, openLink } from "./Markdown";
 import { MarkedText, useProfiles, type Profile } from "./mentions";
-import { go } from "./nav";
-import type { Failure } from "./send";
+import { useComputer, useGo } from "./computers";
+import { urlOf, type Failure } from "./send";
 import { profileName } from "./status";
 import { Empty, IconButton, Sheet, TopBar } from "./ui";
 import { Sessions, WorkflowRow, WorkflowSheet } from "./Workflows";
@@ -88,6 +88,7 @@ interface Props {
 export function Conversation(props: Props) {
   const { session, waiting, asking, workflows, operate, onFailure } = props;
   const t = useT();
+  const go = useGo();
   const [details, setDetails] = useState(false);
   const [flow, setFlow] = useState<string | null>(null);
   const openFlow = useCallback((id: string) => {
@@ -128,6 +129,7 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
   const t = useT();
   const sessions = useContext(Sessions);
   const profiles = useProfiles();
+  const go = useGo();
   const events = log?.events;
   const items = useMemo(() => (events ? fromHistory(events).items : null), [events]);
   const blocks = useMemo(() => (items ? groupTools(items) : null), [items]);
@@ -161,7 +163,7 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
     });
     return at;
   }, [blocks]);
-  const openChanges = useMemo(() => (session.folder ? () => go({ page: "changes", session: session.id }) : null), [session.folder, session.id]);
+  const openChanges = useMemo(() => (session.folder ? () => go({ page: "changes", session: session.id }) : null), [session.folder, session.id, go]);
 
   if (!blocks || !items) return <Empty text={t("remote.loading")} />;
   const start = Math.max(0, blocks.length - shown);
@@ -339,6 +341,7 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
 
 /** Another session, by its address. Opens it when this phone can */
 function Peer({ peer, className }: { peer: SessionPeer; className?: string }) {
+  const go = useGo();
   const known = useContext(Sessions).has(peer.id);
   const shown = <span className={SESSION_MENTION}>@{sessionAddress(peer)}</span>;
   if (!known) return <span className={className}>{shown}</span>;
@@ -397,7 +400,7 @@ function Said({
       {images.length > 0 && (
         <div className="flex flex-wrap justify-end gap-1.5">
           {images.map((f: AttachmentPreview, i) => (
-            <Photo key={i} src={`/api/image?session=${encodeURIComponent(session)}&event=${f.ref!.event}&index=${f.ref!.index}`} />
+            <Photo key={i} path={`/api/image?session=${encodeURIComponent(session)}&event=${f.ref!.event}&index=${f.ref!.index}`} />
           ))}
         </div>
       )}
@@ -429,16 +432,19 @@ function Said({
   );
 }
 
-function Photo({ src }: { src: string }) {
+function Photo({ path }: { path: string }) {
   const t = useT();
+  const computer = useComputer();
+  // Another computer sends it only to a request that says which page it is from
+  const image = { src: urlOf(computer, path), alt: "", crossOrigin: computer ? ("use-credentials" as const) : undefined };
   const [open, setOpen] = useState(false);
   return (
     <>
       <button type="button" aria-label={t("remote.openImage")} onClick={() => setOpen(true)} className="size-28 overflow-hidden rounded-lg border bg-muted">
-        <img src={src} alt="" loading="lazy" className="size-full object-cover" />
+        <img {...image} loading="lazy" className="size-full object-cover" />
       </button>
       <Sheet title={t("remote.image")} open={open} onClose={() => setOpen(false)}>
-        <img src={src} alt="" className="mx-auto max-h-[70vh] max-w-full object-contain" />
+        <img {...image} className="mx-auto max-h-[70vh] max-w-full object-contain" />
       </Sheet>
     </>
   );

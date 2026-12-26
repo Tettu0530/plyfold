@@ -5,8 +5,10 @@ import { FileKindIcon } from "@/components/pane/fileIcon";
 import { useT } from "@/i18n";
 import { parsePatch, type FilePatch } from "@/lib/patch";
 import { cn } from "@/lib/utils";
+import { useComputer } from "./computers";
 import { DiffLines } from "./DiffLines";
 import type { RemoteSession } from "./feed";
+import { read } from "./send";
 import { Empty, IconButton, Plus, Scroll, TopBar } from "./ui";
 
 interface FileStat {
@@ -18,6 +20,7 @@ interface FileStat {
 
 export function ChangesScreen({ session, sessionId }: { session: RemoteSession | null; sessionId: string }) {
   const t = useT();
+  const computer = useComputer();
   const [changes, setChanges] = useState<{ files: FileStat[]; patch: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
@@ -25,7 +28,7 @@ export function ChangesScreen({ session, sessionId }: { session: RemoteSession |
   const status = session?.status;
   useEffect(() => {
     let gone = false;
-    fetch(`/api/changes?session=${encodeURIComponent(sessionId)}`, { cache: "no-store" })
+    read(computer, `/api/changes?session=${encodeURIComponent(sessionId)}`)
       .then(async (r) => {
         const body = (await r.json()) as { files: FileStat[]; patch: string; message?: string };
         if (!r.ok) throw new Error(body.message);
@@ -38,13 +41,13 @@ export function ChangesScreen({ session, sessionId }: { session: RemoteSession |
       gone = true;
     };
     // Read again when a turn starts or ends
-  }, [sessionId, asked, status]);
+  }, [computer, sessionId, asked, status]);
   const patches = useMemo(() => new Map(parsePatch(changes?.patch ?? "").map((p) => [p.path, p])), [changes]);
   const files = changes?.files ?? [];
   const sum = (key: "added" | "removed") => files.reduce((n, f) => n + f[key], 0);
   return (
     <>
-      <TopBar title={t("remote.changes")} parent={{ page: "session", session: sessionId }}>
+      <TopBar title={t("remote.changes")} parent={{ page: "session", computer, session: sessionId }}>
         {files.length > 0 && (
           <>
             <span className="shrink-0 pr-1.5 text-xs text-muted-foreground tabular">{t("remote.fileCount", { count: files.length })}</span>

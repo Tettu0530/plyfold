@@ -15,6 +15,7 @@ mod quit;
 mod registry;
 mod remote;
 mod remote_push;
+mod remote_serve;
 mod shell;
 mod shell_path;
 mod single_flight;
@@ -113,6 +114,8 @@ fn data_dir(state_dir: &std::path::Path) -> PathBuf {
 }
 
 pub fn run() {
+    // Before anything makes an HTTPS client: without it, making one panics
+    let _ = rustls::crypto::ring::default_provider().install_default();
     // The manual test launcher supplies a separate state directory and uses only mock profiles.
     let test_dir = if cfg!(debug_assertions) { std::env::var_os("PLYFOLD_TEST_STATE_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from) } else { None };
     let mut context = tauri::generate_context!();

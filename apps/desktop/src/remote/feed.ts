@@ -1,8 +1,9 @@
-// The phone's connection to the computer: one event stream carrying the session list and the open conversation's log.
+// The phone's connection to one computer: one event stream carrying the session list and the open conversation's log.
 // Coming back (the phone was locked, the network changed), it asks for what follows the last event it has
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { AgentForm, ConfigOption, EventRecord, SessionStatus, WorkflowRecord } from "@/lib/types";
+import { read, urlOf } from "./send";
 
 export interface RemoteSession {
   id: string;
@@ -87,19 +88,28 @@ export function mergeLog(log: Log | undefined, message: LogMessage): Log {
   return { ...log, events: [...log.events, ...message.events.filter((e) => e.id > log.upto)], upto: message.upto };
 }
 
-/** unapproved: paired, but nobody has let it in on the computer yet */
-export type Phase = "connecting" | "unpaired" | "unapproved" | "live" | "offline";
+/** unapproved: paired, but nobody has let it in on the computer yet. outdated: its Plyfold and this page's cannot talk */
+export type Phase = "connecting" | "unpaired" | "unapproved" | "live" | "offline" | "outdated";
+
+/** PROTOCOL in remote.rs */
+const PROTOCOL = 1;
+/** A computer that is asleep does not refuse: it says nothing */
+const SILENT_MS = 8000;
 
 const RETRY_MS = 3000;
 const NO_WORKFLOWS: RemoteWorkflow[] = [];
 
-export function useFeed(session: string | null) {
+export type Feed = ReturnType<typeof useFeed>;
+
+export function useFeed(computer: string, session: string | null) {
   const [phase, setPhase] = useState<Phase>("connecting");
   const [sessions, setSessions] = useState<RemoteSession[] | null>(null);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   const [asking, setAsking] = useState<RemoteWorkflow[]>([]);
   const [arrangement, setArrangement] = useState<Arrangement>({ sort: "recent", chat_name: "", order: [] });
   const [flows, setFlows] = useState<{ session: string; workflows: RemoteWorkflow[] } | null>(null);
+  /** What the computer is called */
+  const [name, setName] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>("view");
   const [logs, setLogs] = useState<Record<string, Log>>({});
   const [info, setInfo] = useState<Info | null>(null);
@@ -109,17 +119,27 @@ export function useFeed(session: string | null) {
 
   useEffect(() => {
     const query = session ? `?session=${encodeURIComponent(session)}&after=${upto.current.get(session) ?? 0}` : "";
-    const source = new EventSource(`/api/events${query}`);
+    const source = new EventSource(urlOf(computer, `/api/events${query}`), { withCredentials: true });
     let retry: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
+    const silent = setTimeout(() => setPhase("offline"), SILENT_MS);
+    source.onopen = () => clearTimeout(silent);
     source.addEventListener("state", (e: MessageEvent<string>) => {
       const state = JSON.parse(e.data) as {
+        protocol: number;
+        computer: string | null;
         access: Access;
         sessions: RemoteSession[];
         waiting: Waiting[];
         workflows: RemoteWorkflow[];
         list: Arrangement;
       };
+      if (state.protocol !== PROTOCOL) {
+        source.close();
+        setPhase("outdated");
+        return;
+      }
+      setName(state.computer);
       setAccess(state.access);
       setSessions(state.sessions);
       setWaiting(state.waiting);
@@ -137,7 +157,8 @@ export function useFeed(session: string | null) {
     // The browser would reconnect with the address it has, asking for the same events again: connect anew instead
     source.onerror = () => {
       source.close();
-      void fetch("/api/me", { cache: "no-store" })
+      clearTimeout(silent);
+      void read(computer, "/api/me")
         .then(async (r): Promise<Phase> => {
           if (r.status === 401) return "unpaired";
           return r.ok && !((await r.json()) as { approved: boolean }).approved ? "unapproved" : "offline";
@@ -152,9 +173,10 @@ export function useFeed(session: string | null) {
     return () => {
       ended = true;
       clearTimeout(retry);
+      clearTimeout(silent);
       source.close();
     };
-  }, [session, attempt, reconnect]);
+  }, [computer, session, attempt, reconnect]);
 
   // A phone that was locked may hold a connection that is dead without knowing
   useEffect(() => {
@@ -169,18 +191,28 @@ export function useFeed(session: string | null) {
     };
   }, [reconnect]);
 
-  return {
-    phase,
-    access,
-    sessions,
-    waiting,
-    /** Workflows that wait for the person, of every session */
-    asking,
-    arrangement,
-    log: session ? logs[session] : undefined,
-    info: info && info.session === session ? info : null,
-    /** Those of the open session, oldest first */
-    workflows: flows && flows.session === session ? flows.workflows : NO_WORKFLOWS,
-    reconnect,
-  };
+  return useMemo(
+    () => ({
+      phase,
+      name,
+      access,
+      sessions,
+      waiting,
+      /** Workflows that wait for the person, of every session */
+      asking,
+      arrangement,
+      log: session ? logs[session] : undefined,
+      info: info && info.session === session ? info : null,
+      /** Those of the open session, oldest first */
+      workflows: flows && flows.session === session ? flows.workflows : NO_WORKFLOWS,
+      reconnect,
+    }),
+    [phase, name, access, sessions, waiting, asking, arrangement, logs, info, flows, session, reconnect],
+  );
+}
+
+/** Sessions that cannot go on without the person */
+export function attentionOf({ sessions, waiting, asking }: Pick<Feed, "sessions" | "waiting" | "asking">): number {
+  const asked = new Set([...waiting.map((w) => w.session_id), ...asking.map((w) => w.session_id)]);
+  return (sessions ?? []).filter((s) => asked.has(s.id) || s.status === "error" || s.status === "stalled").length;
 }

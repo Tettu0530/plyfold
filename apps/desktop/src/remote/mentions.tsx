@@ -16,6 +16,7 @@ import {
   sessionAddress,
   type SessionRecipient,
 } from "@/lib/sessionAddress";
+import { useComputer } from "./computers";
 import type { RemoteSession } from "./feed";
 import { choices, findFiles, type Choices, type Recipients } from "./send";
 import { profileName } from "./status";
@@ -23,23 +24,25 @@ import { Heading, SheetRow } from "./ui";
 
 export type Profile = Choices["profiles"][number];
 
-let asked: Promise<Profile[]> | null = null;
+const asked = new Map<string, Promise<Profile[]>>();
 
 /** The computer's profiles, read once */
 export function useProfiles(): Profile[] {
+  const computer = useComputer();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   useEffect(() => {
     let gone = false;
-    asked ??= choices().then((c) => c.profiles);
-    asked.then(
+    const answer = asked.get(computer) ?? choices(computer).then((c) => c.profiles);
+    asked.set(computer, answer);
+    answer.then(
       (p) => !gone && setProfiles(p),
       // Asked again next time
-      () => (asked = null),
+      () => asked.delete(computer),
     );
     return () => {
       gone = true;
     };
-  }, []);
+  }, [computer]);
   return profiles;
 }
 
@@ -94,17 +97,18 @@ export function MentionList({
   const t = useT();
   const q = queryPath(query).toLowerCase();
   const [files, setFiles] = useState<string[] | null>(null);
+  const computer = useComputer();
   const latest = useRef(0);
   useEffect(() => {
     if (!session.folder) return;
     const mine = ++latest.current;
     const timer = setTimeout(() => {
-      findFiles(session.id, queryPath(query))
+      findFiles(computer, session.id, queryPath(query))
         .catch(() => [])
         .then((found) => latest.current === mine && setFiles(found));
     }, WAIT_MS);
     return () => clearTimeout(timer);
-  }, [query, session.id, session.folder]);
+  }, [computer, query, session.id, session.folder]);
 
   // One message goes to one session, or to any number of profiles
   const toSession = named.recipients.some((r) => recipientProfile(r) === null);

@@ -6,11 +6,13 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- One phone, several computers: add more under Settings on the phone, without another icon on the Home Screen. Waiting requests are in one list and notifications come from each. The phone connects to every computer directly, so the others work while one is asleep.
 - `/clear` resets the context of any agent: it starts over in the same session, with the same folder, branch, model and mode. The conversation so far stays, one click away above the point of the reset, and a long session opens faster because only what follows is read.
 - `/handoff`, also in the context menu of the input, has the agent write a note first. You can edit the note, and it goes to the agent with your next message after the reset.
 
 ### Changed
 
+- Turning Remote on is all the setup a computer needs: Plyfold runs `tailscale serve` itself, again at every start, gets the certificate ready and shows the QR code with a pairing code. It leaves anything else you serve alone, and turning Remote off takes its own part back. Remote is marked as beta.
 - A long conversation stays quick while an answer comes in: only the part that changed is worked out again, not every earlier turn.
 - With several agents working, the view tabs, pane tabs, sidebar and status bar no longer do work for every piece of text that arrives.
 - Images and audio in a tool's result, which the conversation does not show, are no longer sent to the window while an agent works. The session's log still keeps them.
