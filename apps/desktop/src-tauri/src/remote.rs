@@ -235,7 +235,7 @@ impl Remote {
             if wanted.wait_for(|on| *on).await.is_err() {
                 return;
             }
-            let address = SocketAddr::from((Ipv4Addr::LOCALHOST, PORT));
+            let address = SocketAddr::from((Ipv4Addr::LOCALHOST, *PORT));
             match tokio::net::TcpListener::bind(address).await {
                 Ok(listener) => {
                     *self.listening.lock().unwrap() = Ok(true);
@@ -2224,7 +2224,7 @@ mod tests {
     #[test]
     fn reads_its_cookie_among_others() {
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, "a=1; plyfold_remote=abc; plyfold_remote_x=2".parse().unwrap());
+        h.insert(header::COOKIE, format!("a=1; {}=abc; plyfold_remote_x=2", *OWN_COOKIE).parse().unwrap());
         assert_eq!(cookie(&h), Some("abc"));
         h.insert(header::COOKIE, "plyfold_remote_x=2".parse().unwrap());
         assert_eq!(cookie(&h), None);
