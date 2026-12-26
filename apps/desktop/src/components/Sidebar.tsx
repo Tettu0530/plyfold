@@ -241,7 +241,7 @@ const SessionRow = memo(function SessionRow({
   switchToSession,
 }: RowProps) {
   const t = useT();
-  const asking = useStore((s) => isAsking(s.sessions[r.id]));
+  const asking = useStore((s) => isAsking(s.pending[r.id]));
   const resting = useStore((s) => isResting(s.sessions[r.id]));
   // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, r.id));

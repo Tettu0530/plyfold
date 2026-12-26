@@ -1999,4 +1999,43 @@ describe("applyStreamEvents batching", () => {
       { kind: "tool", id: "t1", status: "completed" },
     ]);
   });
+
+  it("keeps pending decoupled from transcript chunks and syncs it on permission/form changes", () => {
+    const original = useStore.getState();
+    try {
+      const s1 = reduceEvent({}, { type: "session_created", session: { ...record, id: "s1", status: "working" } }).s1;
+      useStore.setState({ sessions: { s1 } });
+      expect(useStore.getState().pending).toEqual({});
+
+      // Adding a form populates s.pending
+      const withForm = reduceEvent(useStore.getState().sessions, {
+        type: "form_requested",
+        session_id: "s1",
+        form_id: "f1",
+        message: "Choose",
+        schema: { properties: {} },
+      });
+      useStore.setState({ sessions: withForm });
+      const pendingBeforeStream = useStore.getState().pending;
+      expect(pendingBeforeStream.s1?.forms).toHaveLength(1);
+
+      // Streaming updates keep the exact same s.pending reference
+      const applied = applyStreamEvents(
+        useStore.getState().sessions,
+        {},
+        {},
+        [],
+        [{ type: "update", session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "streaming" } } }],
+      );
+      useStore.setState((s) => ({ sessions: applied.sessions, records: s.records, pending: s.pending }));
+      expect(useStore.getState().pending).toBe(pendingBeforeStream);
+
+      // Resolving the form removes s1 from s.pending
+      const resolved = reduceEvent(useStore.getState().sessions, { type: "form_resolved", session_id: "s1", form_id: "f1" });
+      useStore.setState({ sessions: resolved });
+      expect(useStore.getState().pending).toEqual({});
+    } finally {
+      useStore.setState(original);
+    }
+  });
 });

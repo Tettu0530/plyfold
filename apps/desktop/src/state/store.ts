@@ -638,6 +638,7 @@ function flushStreamEvents() {
     if (applied.sessions !== s.sessions) {
       patch.sessions = applied.sessions;
       patch.records = s.records;
+      patch.pending = s.pending;
     }
     if (applied.subagents !== s.subagents) patch.subagents = applied.subagents;
     if (applied.subagentsByParent !== s.subagentsByParent) patch.subagentsByParent = applied.subagentsByParent;
@@ -826,6 +827,8 @@ export interface State extends PaneTabs {
   liveTurns: Record<string, LiveTurn>;
   /** Session metadata decoupled from high-frequency transcript updates (only changes when a session record is added, removed, or edited). */
   records: Record<string, SessionRecord>;
+  /** Pending permissions and forms by session, decoupled from high-frequency transcript updates. */
+  pending: Record<string, { permissions: PendingPermission[]; forms: AgentForm[] }>;
   /** Child subagents keyed by pane id (`subagent:<parentId>:<subagentId>`). */
   subagents: Record<string, SubagentView>;
   /** Ordered child subagent pane ids per parent session id. */
@@ -1439,6 +1442,31 @@ function syncRecords(
   return records;
 }
 
+function syncPending(prevSessions: Record<string, SessionView>, nextSessions: Record<string, SessionView>, prevPending: State["pending"]): State["pending"] {
+  if (nextSessions === prevSessions) return prevPending;
+  let count = 0;
+  let same = true;
+  for (const id in nextSessions) {
+    const v = nextSessions[id];
+    if (v.permissions.length || v.forms.length) {
+      count++;
+      const prev = prevPending[id];
+      if (!prev || prev.permissions !== v.permissions || prev.forms !== v.forms) same = false;
+    } else if (prevPending[id]) {
+      same = false;
+    }
+  }
+  if (same && count === Object.keys(prevPending).length) return prevPending;
+  const pending: State["pending"] = {};
+  for (const id in nextSessions) {
+    const v = nextSessions[id];
+    if (!v.permissions.length && !v.forms.length) continue;
+    const prev = prevPending[id];
+    pending[id] = prev && prev.permissions === v.permissions && prev.forms === v.forms ? prev : { permissions: v.permissions, forms: v.forms };
+  }
+  return pending;
+}
+
 /**
  * A clock read with a session's info can be older than live_turn events that arrived while it was being read: keep
  * the newer one (a later turn, or more time in the same turn). The info event at the end of a turn clears it
@@ -1497,18 +1525,21 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
   const set: typeof rawSet = (partial, replace) => {
     const patch = (state: State) => {
       const resolved = typeof partial === "function" ? partial(state) : partial;
-      // Stream patches carry the existing records because chunks only affect the session view.
-      if (!resolved || resolved === state || !resolved.sessions || resolved.records) return resolved;
-      const records = syncRecords(state.sessions, resolved.sessions, state.records);
-      if (records === state.records) return resolved;
+      // Stream patches carry the existing records/pending because chunks only affect the transcript.
+      if (!resolved || resolved === state || !resolved.sessions || (resolved.records && resolved.pending)) return resolved;
+      const records = resolved.records ?? syncRecords(state.sessions, resolved.sessions, state.records);
+      const pending = resolved.pending ?? syncPending(state.sessions, resolved.sessions, state.pending);
+      if (records === state.records && pending === state.pending) return resolved;
       const currentTurns = resolved.liveTurns ?? state.liveTurns;
       let liveTurns = currentTurns;
-      for (const id in currentTurns) {
-        if (resolved.sessions[id]?.info) continue;
-        if (liveTurns === currentTurns) liveTurns = { ...currentTurns };
-        delete liveTurns[id];
+      if (records !== state.records) {
+        for (const id in currentTurns) {
+          if (resolved.sessions[id]?.info) continue;
+          if (liveTurns === currentTurns) liveTurns = { ...currentTurns };
+          delete liveTurns[id];
+        }
       }
-      return { ...resolved, records, liveTurns };
+      return { ...resolved, records, pending, liveTurns };
     };
     return replace ? rawSet(patch as (s: State) => State, true) : rawSet(patch);
   };
@@ -1516,6 +1547,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
   return {
     sessions: {},
     records: {},
+    pending: {},
     liveTurns: {},
     subagents: {},
     subagentsByParent: {},
@@ -1834,7 +1866,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           if (backgroundNotices !== s.backgroundNotices) patch.backgroundNotices = backgroundNotices;
           if (e.type === "live_turn") {
             if (sessions[e.session_id]?.info) patch.liveTurns = updateLiveTurn(s.liveTurns, e.session_id, e.live);
-            if (patch.sessions) patch.records = s.records;
+            if (patch.sessions) {
+              patch.records = s.records;
+              patch.pending = s.pending;
+            }
             return Object.keys(patch).length ? patch : s;
           }
           if (e.type === "info") {

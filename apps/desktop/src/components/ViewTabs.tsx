@@ -2,8 +2,7 @@
 // user). They look unlike the tabs inside a pane: rounded, with a split mark when the view has several panes
 import { ChevronDown, Columns2, ListX, Pencil, Plus, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { useEffect, useRef, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
@@ -27,7 +26,7 @@ type Mark = { status: SessionRecord["status"]; chat: boolean; asking: boolean; r
 function markOf(s: State, ids: readonly string[]): Mark {
   const urgency = (id: string) => {
     const status = s.records[id]?.status;
-    if (status === "awaiting_permission" || awaitsWorkflow(s, id) || isAsking(s.sessions[id])) return 5;
+    if (status === "awaiting_permission" || awaitsWorkflow(s, id) || isAsking(s.pending[id])) return 5;
     if (status === "error") return 4;
     if (status === "stalled") return 3;
     if (status === "working" || status === "starting") return 2;
@@ -37,17 +36,62 @@ function markOf(s: State, ids: readonly string[]): Mark {
   if (!top) return null;
   const r = s.records[top];
   const status = urgency(top) === 5 ? "awaiting_permission" : r.status;
-  return { status, chat: !!r.chat, asking: isAsking(s.sessions[top]), resting: isResting(s.sessions[top]) };
+  return { status, chat: !!r.chat, asking: isAsking(s.pending[top]), resting: isResting(s.sessions[top]) };
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function sameMark(a: Mark, b: Mark): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.status === b.status && a.chat === b.chat && a.asking === b.asking && a.resting === b.resting;
+}
+
+interface ViewShapeSummary {
+  ids: string[];
+  front: number;
+  split: boolean;
+}
+
+function summarizeShape(shape: Pick<State, "layout" | "panes" | "paneTabs" | "focusedPane">): ViewShapeSummary {
+  return {
+    ids: viewNames(shape),
+    front: frontSessions(shape).length,
+    split: leaves(shape.layout).length > 1,
+  };
 }
 
 function useView(tab: ViewTab) {
   const t = useT();
-  const ids = useStore(useShallow((s) => viewNames(tab.view ?? s)));
-  const front = useStore((s) => frontSessions(tab.view ?? s).length);
-  const split = useStore((s) => leaves((tab.view ?? s).layout).length > 1);
-  const titles = useStore(
-    useShallow((s) =>
-      ids.map((id) => {
+  const staticShape = useMemo(() => (tab.view ? summarizeShape(tab.view) : null), [tab.view]);
+  // For put-away views, layout/panes/paneTabs are frozen in `tab.view`; skip reading store slices on every stream flush.
+  const selectShape = useMemo(() => {
+    if (staticShape) return () => staticShape;
+    let prevLayout: State["layout"] | undefined;
+    let prevPanes: State["panes"] | undefined;
+    let prevPaneTabs: State["paneTabs"] | undefined;
+    let prev: ViewShapeSummary = { ids: [], front: 0, split: false };
+    return (s: State): ViewShapeSummary => {
+      if (s.layout === prevLayout && s.panes === prevPanes && s.paneTabs === prevPaneTabs) return prev;
+      prevLayout = s.layout;
+      prevPanes = s.panes;
+      prevPaneTabs = s.paneTabs;
+      const next = summarizeShape(s);
+      if (next.front === prev.front && next.split === prev.split && sameStringArray(next.ids, prev.ids)) return prev;
+      prev = next;
+      return next;
+    };
+  }, [staticShape]);
+  const { ids, front, split } = useStore(selectShape);
+  const selectMeta = useMemo(() => {
+    let prevRecords: State["records"] | undefined;
+    let prev: { titles: string[]; agents: string[] } = { titles: [], agents: [] };
+    return (s: State) => {
+      if (s.records === prevRecords) return prev;
+      prevRecords = s.records;
+      const titles = ids.map((id) => {
         const record = s.records[id];
         if (record) return record.title;
         if (isDraft(id)) return t("draft.title");
@@ -57,11 +101,44 @@ function useView(tab: ViewTab) {
         if (isTerminal(id)) return t("pane.terminal");
         if (isArtifact(id)) return t("pane.artifact");
         return t("pane.previewNew");
-      }),
-    ),
-  );
-  const agents = useStore(useShallow((s) => [...new Set(ids.flatMap((id) => s.records[id]?.agent ?? []))]));
-  const mark = useStore(useShallow((s) => markOf(s, ids)));
+      });
+      const agents = [...new Set(ids.flatMap((id) => s.records[id]?.agent ?? []))];
+      if (sameStringArray(titles, prev.titles) && sameStringArray(agents, prev.agents)) return prev;
+      prev = { titles, agents };
+      return prev;
+    };
+  }, [ids, t]);
+  const { titles, agents } = useStore(selectMeta);
+  const selectMark = useMemo(() => {
+    let prevRecords: State["records"] | undefined;
+    let prevPending: State["pending"] | undefined;
+    let prevWorkflows: State["workflows"] | undefined;
+    let prevWfBySession: State["workflowsBySession"] | undefined;
+    let prevHasWorking = false;
+    let prevMark: Mark = null;
+    return (s: State): Mark => {
+      // If none of this view's sessions are working, transcript chunks cannot change `resting`, so skip recomputing.
+      if (
+        !prevHasWorking &&
+        s.records === prevRecords &&
+        s.pending === prevPending &&
+        s.workflows === prevWorkflows &&
+        s.workflowsBySession === prevWfBySession
+      ) {
+        return prevMark;
+      }
+      prevRecords = s.records;
+      prevPending = s.pending;
+      prevWorkflows = s.workflows;
+      prevWfBySession = s.workflowsBySession;
+      prevHasWorking = ids.some((id) => s.records[id]?.status === "working");
+      const next = markOf(s, ids);
+      if (sameMark(next, prevMark)) return prevMark;
+      prevMark = next;
+      return next;
+    };
+  }, [ids]);
+  const mark = useStore(selectMark);
   const unread = useStore((s) => ids.some((id) => s.unread[id]));
   // Candidates of one comparison share a title: it is said once, with how many there are
   const same = titles.length > 1 && titles.every((title) => title === titles[0]);
@@ -99,7 +176,7 @@ function Names({ view }: { view: ReturnType<typeof useView> }) {
   );
 }
 
-function View({ tab, others }: { tab: ViewTab; others: boolean }) {
+const View = memo(function View({ tab, others }: { tab: ViewTab; others: boolean }) {
   const t = useT();
   const view = useView(tab);
   const current = tab.view === null;
@@ -230,7 +307,7 @@ function View({ tab, others }: { tab: ViewTab; others: boolean }) {
       </ContextMenu.Portal>
     </ContextMenu.Root>
   );
-}
+});
 
 function ListItem({ tab }: { tab: ViewTab }) {
   const view = useView(tab);
