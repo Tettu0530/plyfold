@@ -460,8 +460,9 @@ fn access_label(access: plyfold_store::Access) -> String {
     }
 }
 
-/// What a workflow's session may do without the person: reading inside its folders always; editing inside them from
-/// `Edit`; commands and other tools only with `Commands`. `prompts` is the folder Plyfold writes its long prompts to
+/// What a workflow's session may do without the person: reading inside its folders always; editing from
+/// `WorkspaceWrite`, only in the first of them (its own worktree; the repository after it is the person's); commands and
+/// other tools only with `FullAccess`. `prompts` is the folder Plyfold writes its long prompts to
 /// when its own folder is the person's (see prompt_file): read at every level, never edited
 fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], prompts: &Path) -> bool {
     use plyfold_store::Access;
@@ -474,7 +475,9 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
             let readable: Vec<PathBuf> = roots.iter().cloned().chain([prompts.to_path_buf()]).collect();
             paths.is_empty() || inside(&paths, &readable)
         }),
-        Some("edit" | "delete" | "move") => access != Access::ReadOnly && roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), roots)),
+        Some("edit" | "delete" | "move") => {
+            access != Access::ReadOnly && roots.first().is_some_and(|own| inside(&edit_locations(v, own), std::slice::from_ref(own)))
+        }
         _ => access == Access::FullAccess,
     }
 }
@@ -768,6 +771,27 @@ mod policy_tests {
         assert!(!workflow_allows(Access::WorkspaceWrite, &serde_json::json!({ "toolCall": { "kind": "edit" } }), &roots, &prompts), "no path, no edit");
         assert!(chat_auto_allows(&edit(&inner), &roots));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_workflow_session_edits_only_in_its_own_worktree() {
+        use plyfold_store::Access;
+        let base = std::env::temp_dir().join(format!("plyfold-own-worktree-{}", std::process::id()));
+        let (worktree, repo) = (base.join("worktree"), base.join("repo"));
+        for dir in [&worktree, &repo] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let roots = [worktree.clone(), repo.clone()];
+        let call = |kind: &str, path: PathBuf| json!({ "toolCall": { "kind": kind, "rawInput": { "file_path": path.display().to_string() } } });
+        for access in [Access::WorkspaceWrite, Access::FullAccess] {
+            for kind in ["edit", "delete", "move"] {
+                assert!(workflow_allows(access, &call(kind, worktree.join("a.rs")), &roots, &base.join("none")), "{access:?} {kind}");
+                assert!(!workflow_allows(access, &call(kind, repo.join("a.rs")), &roots, &base.join("none")), "{access:?} {kind}");
+            }
+        }
+        // Reading the repository stays allowed
+        assert!(workflow_allows(Access::ReadOnly, &call("read", repo.join("a.rs")), &roots, &base.join("none")));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
