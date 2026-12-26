@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-26
+
 ### Fixed
 
 - Opening a very long session no longer uses up memory until the window goes black, which could happen at every launch while that session's tab was open. Its log is now read in parts, without the data of images the conversation does not show.
@@ -1090,6 +1092,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.30.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.2
 [0.30.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.1
 [0.30.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.0
 [0.29.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.29.1
