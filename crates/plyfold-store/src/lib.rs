@@ -1703,6 +1703,39 @@ mod tests {
     }
 
     #[test]
+    fn coalesce_chunks_preserves_escapes_and_rejects_nonstandard_frames() {
+        let mk = |id: i64, payload: &str| EventRecord { id, session_id: "s1".into(), ts: id, kind: EventKind::FrameIn, payload: payload.into() };
+        let events = vec![
+            // Escaped strings (tests Cow::Owned path) and omitted jsonrpc + null sessionId
+            mk(
+                1,
+                r#"{"method":"session/update","params":{"sessionId":null,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a\"b\n"}}}}"#,
+            ),
+            mk(2, r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"c\\d"}}}}"#),
+            // Explicit jsonrpc: null must NOT be merged
+            mk(
+                3,
+                r#"{"jsonrpc":null,"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}}}"#,
+            ),
+            mk(
+                4,
+                r#"{"jsonrpc":null,"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"y"}}}}"#,
+            ),
+            // Extra top-level key must NOT be merged
+            mk(
+                5,
+                r#"{"jsonrpc":"2.0","extra":1,"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"z"}}}}"#,
+            ),
+        ];
+        let out = coalesce_chunks(events);
+        assert_eq!(out.len(), 4);
+        let merged: serde_json::Value = serde_json::from_str(&out[0].payload).unwrap();
+        assert_eq!(merged["params"]["update"]["content"]["text"], "a\"b\nc\\d");
+        assert!(merged.get("jsonrpc").is_none());
+        assert!(merged["params"].get("sessionId").is_none());
+    }
+
+    #[test]
     fn history_keeps_only_the_last_command_list() {
         let ev = |id: i64, payload: &str| EventRecord { id, session_id: "s".into(), ts: id, kind: EventKind::FrameIn, payload: payload.into() };
         let list = |names: &str| {

@@ -11,6 +11,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Streaming into a long conversation no longer regroups every earlier turn or clones the item list per event in a flush, and turn segments share one store subscription instead of four per turn.
 - View tabs, the status bar (usage limits, inbox and notifications) and pane tabs skip per-chunk allocations and full-session scans while agents stream.
 - Closed sessions that had a side panel open in another view are now eligible for transcript eviction instead of staying loaded in memory indefinitely.
+- Reading a long session's log now releases the SQLite reader lock before coalescing text chunks, parses chunks without building intermediate JSON trees, and indexes unfinished workflows for faster startup checks.
 
 ## [0.30.2] - 2026-12-26
 
