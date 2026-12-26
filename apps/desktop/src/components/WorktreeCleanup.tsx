@@ -93,8 +93,6 @@ export function WorktreeCleanup() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-xs leading-relaxed text-muted-foreground">{t("settings.worktreesNote")}</p>
-
       {rows.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">

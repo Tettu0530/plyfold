@@ -12,6 +12,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Settings are shorter to read: a description is there only where the name does not tell what a setting does or risks.
 - Turning Remote on is all the setup a computer needs: Plyfold runs `tailscale serve` itself, again at every start, gets the certificate ready and shows the QR code with a pairing code. It leaves anything else you serve alone, and turning Remote off takes its own part back. Remote is marked as beta.
 - A long conversation stays quick while an answer comes in: only the part that changed is worked out again, not every earlier turn.
 - With several agents working, the view tabs, pane tabs, sidebar and status bar no longer do work for every piece of text that arrives.
