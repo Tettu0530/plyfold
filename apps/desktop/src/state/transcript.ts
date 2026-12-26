@@ -1603,8 +1603,14 @@ function applySubagentConfigPatch(info: SubagentInfo, update: AcpUpdate) {
   }
 }
 
-/** Rebuild both the parent conversation and any child subagent transcripts from stored ACP traffic in a single pass. */
-export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: Transcript; subagents: HistorySubagent[] } {
+interface HistoryReader {
+  add(events: EventRecord[]): void;
+  finish(): { transcript: Transcript; subagents: HistorySubagent[] };
+}
+
+/** Rebuild both the parent conversation and any child subagent transcripts from stored ACP traffic, given in order and
+ * in as many parts as it comes in. */
+export function historyReader(): HistoryReader {
   let t = emptyTranscript();
   const historyTools = new Map<string, number>();
   const subagentsMap = new Map<string, { info: SubagentInfo; transcript: Transcript; tools: Map<string, number> }>();
@@ -1629,10 +1635,10 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
   // First streamed text and the characters since, as the engine's turn clock counts them (message and thought chunks)
   let firstTextAt = 0;
   let chars = 0;
-  for (const e of events) {
+  const read = (e: EventRecord) => {
     if (e.kind === "note" && (e.payload === REPLAY_BEGIN || e.payload === REPLAY_END)) {
       replaying = e.payload === REPLAY_BEGIN;
-      continue;
+      return;
     }
     // The agent stopped (or the app quit, and marked it closed on the next start) in the middle of a turn: that turn
     // will never get its answer, so close it as interrupted rather than leave it looking like it is still generating
@@ -1653,7 +1659,7 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
           }
         }
       }
-      continue;
+      return;
     }
     if (e.kind === "turn_changes") {
       try {
@@ -1662,7 +1668,7 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
       } catch {
         // An unreadable note shows nothing
       }
-      continue;
+      return;
     }
     if (e.kind.startsWith("note")) {
       // Skip boilerplate like the startup note, and the "reopened with session/load" note older logs have (it said nothing a person needs)
@@ -1670,16 +1676,16 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
       if (!e.payload.startsWith("起動:") && !reopened) {
         appendItem(t.items, noticeItem(e.payload, e.kind === "note" ? "info" : (e.kind.slice(5) as NoticeLevel)), true);
       }
-      continue;
+      return;
     }
     const inbound = e.kind === "frame_in" || e.kind === "fork_in";
     const outbound = e.kind === "frame_out" || e.kind === "fork_out";
-    if (!inbound && !outbound) continue;
+    if (!inbound && !outbound) return;
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(e.payload);
     } catch {
-      continue;
+      return;
     }
     const key = requestKey(msg.id);
     if (outbound && (msg.method === "session/new" || msg.method === "session/fork") && key !== null) {
@@ -1695,13 +1701,13 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
       const sid = str((msg.params as { sessionId?: unknown } | undefined)?.sessionId);
       if (sid) parentAcpSid = sid;
       loadId = msg.id ?? null;
-      continue;
+      return;
     }
     if (loadId !== null && inbound && msg.id === loadId && (msg.result !== undefined || msg.error !== undefined)) {
       loadId = null;
-      continue;
+      return;
     }
-    if (replaying || loadId !== null) continue;
+    if (replaying || loadId !== null) return;
     const params = msg.params as { sessionId?: unknown; prompt?: unknown } | undefined;
     if (outbound && msg.method === "initialize") {
       steering.clear();
@@ -1904,9 +1910,18 @@ export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: T
         chars = 0;
       }
     }
-  }
-  const subagents: HistorySubagent[] = Array.from(subagentsMap.values()).map(({ info, transcript }) => ({ info, transcript }));
-  return { transcript: t, subagents };
+  };
+  return {
+    add: (events) => events.forEach(read),
+    finish: () => ({ transcript: t, subagents: Array.from(subagentsMap.values()).map(({ info, transcript }) => ({ info, transcript })) }),
+  };
+}
+
+/** The same, from a whole log at once */
+export function fromHistoryWithSubagents(events: EventRecord[]): { transcript: Transcript; subagents: HistorySubagent[] } {
+  const reader = historyReader();
+  reader.add(events);
+  return reader.finish();
 }
 
 /** Rebuild the conversation from stored ACP traffic (readable even when the agent is not running) */

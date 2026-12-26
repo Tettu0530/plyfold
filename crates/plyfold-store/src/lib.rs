@@ -22,7 +22,7 @@ mod workflow;
 
 use batcher::{EventBatcher, PendingEvent, insert_event};
 pub use comparison::{CandidateChecks, CheckRecord, ComparisonFilter, ComparisonHistory, ComparisonOutcome, ComparisonRecord, ComparisonRun};
-pub use history::History;
+pub use history::{History, HistoryCursor, HistoryPage};
 pub use tool_activity::{ToolActivity, ToolTally};
 pub(crate) use usage::usage_kind;
 pub use usage::{ResultCursor, UsageEvent};
@@ -1028,12 +1028,12 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let (a, b) = (new(&store, "a"), new(&store, "b"));
         store.set_status(&b.id, SessionStatus::Suspended).unwrap();
-        let before = store.history(&b.id).unwrap().events.len();
+        let before = read_history(&store, &b.id, usize::MAX).0.len();
         store.set_statuses(&[(a.id.as_str(), true), (b.id.as_str(), false)], SessionStatus::Closed).unwrap();
         assert_eq!(store.get_session(&a.id).unwrap().status, SessionStatus::Closed);
         assert_eq!(store.get_session(&b.id).unwrap().status, SessionStatus::Closed);
-        assert_eq!(store.history(&a.id).unwrap().events.last().map(|e| e.payload.as_str()), Some("closed"));
-        assert_eq!(store.history(&b.id).unwrap().events.len(), before, "no event for the suspended session");
+        assert_eq!(read_history(&store, &a.id, usize::MAX).0.last().map(|e| e.payload.as_str()), Some("closed"));
+        assert_eq!(read_history(&store, &b.id, usize::MAX).0.len(), before, "no event for the suspended session");
     }
 
     #[test]
@@ -1566,9 +1566,53 @@ mod tests {
             };
         }
         let all = store.events(&s.id, None, 10_000).unwrap();
-        let history = store.history(&s.id).unwrap();
-        assert_eq!(history.upto, all.last().unwrap().id);
-        assert_eq!(history.events, coalesce_history_events(all));
+        for budget in [usize::MAX, 20_000, 1] {
+            let (events, upto, pages) = read_history(&store, &s.id, budget);
+            assert_eq!(upto, all.last().unwrap().id);
+            assert_eq!(pages > 1, budget != usize::MAX);
+            // Only what spans two pages is left to merge
+            assert_eq!(coalesce_chunks(drop_superseded_command_lists(events)), coalesce_history_events(all.clone()));
+        }
+    }
+
+    #[test]
+    fn history_leaves_out_the_data_of_images() {
+        let store = Store::open_in_memory().unwrap();
+        let s = new(&store, "images");
+        let data = "A".repeat(3_000_000);
+        let tool = format!(
+            r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"a","update":{{"sessionUpdate":"tool_call_update","toolCallId":"t","content":[{{"type":"content","content":{{"type":"image","mimeType":"image/png","data":"{data}"}}}},{{"type":"content","content":{{"type":"text","text":"seen"}}}}]}}}}}}"#
+        );
+        let prompt = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{{"sessionId":"a","prompt":[{{"type":"text","text":"look"}},{{"type":"image","mimeType":"image/png","data":"{data}"}}]}}}}"#
+        );
+        // Text that only talks about data stays as it is
+        let text = format!(r#"{{"method":"session/update","params":{{"update":{{"rawOutput":{{"data":"{}"}}}}}}}}"#, "b".repeat(9000));
+        for _ in 0..20 {
+            store.append_event(&s.id, EventKind::FrameIn, &tool).unwrap();
+        }
+        store.append_event(&s.id, EventKind::FrameOut, &prompt).unwrap();
+        store.append_event(&s.id, EventKind::FrameIn, &text).unwrap();
+        let (events, _, pages) = read_history(&store, &s.id, 1_000_000);
+        assert_eq!((events.len(), pages), (22, 1));
+        assert!(events.iter().map(|e| e.payload.len()).sum::<usize>() < 20_000);
+        assert!(events[0].payload.contains("seen") && events[0].payload.contains("image/png"));
+        assert!(events[20].payload.contains("look"));
+        assert_eq!(events[21].payload, text);
+    }
+
+    /// The whole log through `history_page`: the events, the latest id and how many pages it took
+    fn read_history(store: &Store, id: &str, budget: usize) -> (Vec<EventRecord>, i64, usize) {
+        let (mut events, mut from, mut pages) = (Vec::new(), None, 0);
+        loop {
+            let page = store.history_page(id, from, budget).unwrap();
+            events.extend(page.events);
+            pages += 1;
+            from = page.next;
+            if from.is_none() {
+                return (events, page.upto, pages);
+            }
+        }
     }
 
     #[test]

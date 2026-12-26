@@ -28,6 +28,7 @@ import type {
   DirCandidate,
   EngineEvent,
   EventRecord,
+  HistoryCursor,
   ContentSearch,
   FileHit,
   FormAnswer,
@@ -92,7 +93,9 @@ export const api = {
   saveAgent: (id: string, launch: AgentLaunch) => invoke<void>("save_agent", { id, launch }),
   listSessions: () => invoke<SessionRecord[]>("list_sessions"),
   /** The log as the transcript is built from it, and the latest event it covers */
-  sessionHistory: (id: string) => invoke<{ events: EventRecord[]; upto: number }>("session_history", { id }),
+  /** The next part of a session's log: from the start, or from the `next` of the part before (null at the end) */
+  sessionHistory: (id: string, from: HistoryCursor | null) =>
+    invoke<{ events: EventRecord[]; upto: number; next: HistoryCursor | null }>("session_history", { id, from }),
   /** The transcript saved for a session (its pages), when the log has not grown since */
   transcriptPages: (id: string, format: number) => invoke<unknown[] | null>("transcript_pages", { id, format }),
   saveTranscriptPages: (id: string, format: number, upto: number, pages: string[]) => invoke<boolean>("save_transcript_pages", { id, format, upto, pages }),

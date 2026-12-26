@@ -517,6 +517,12 @@ export interface EventRecord {
   payload: string;
 }
 
+/** Where the next part of a session's log starts */
+export interface HistoryCursor {
+  after: number;
+  replaying: boolean;
+}
+
 export interface FileStat {
   path: string;
   added: number;

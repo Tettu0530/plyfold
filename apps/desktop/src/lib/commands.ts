@@ -16,8 +16,8 @@ export function parseCommands(list: unknown): SlashCommand[] {
   return out;
 }
 
-/** The last command list the agent sent in a session's log (for sessions that aren't running) */
-export function commandsFromHistory(events: EventRecord[]): SlashCommand[] {
+/** The last command list the agent sent in this part of a session's log (null when it sent none) */
+export function commandsFromHistory(events: EventRecord[]): SlashCommand[] | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if ((e.kind !== "frame_in" && e.kind !== "fork_in") || !e.payload.includes("available_commands_update")) continue;
@@ -28,5 +28,5 @@ export function commandsFromHistory(events: EventRecord[]): SlashCommand[] {
       // A broken line in the log: keep looking further back
     }
   }
-  return [];
+  return null;
 }
