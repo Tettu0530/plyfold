@@ -36,6 +36,10 @@ const WORKFLOW_WAIT: Duration = Duration::from_secs(660);
 pub struct Mailbox {
     executable: PathBuf,
     port: u16,
+    /// The first part of every token, and the file it is kept in. Other users of the computer can read a command line,
+    /// where each session's own part goes, but not this file
+    key: String,
+    key_file: PathBuf,
     clients: Mutex<HashMap<String, String>>,
     waiting: Mutex<Vec<Waiting>>,
     /// (who owes an answer, to whom): a request makes the next message back its reply, delivered as information, so
@@ -100,6 +104,27 @@ pub(crate) fn token() -> io::Result<String> {
     let mut bytes = [0; 24];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// Write a file only this person can read, replacing what was there
+fn write_private(path: &std::path::Path, text: &str) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&tmp)?.write_all(text.as_bytes())?;
+    std::fs::rename(tmp, path)
+}
+
+/// Make a folder only this person can look into, for what sessions are given and print. On a file system without
+/// permissions it is a folder like any other
+pub(crate) fn private_dir(dir: &std::path::Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    Ok(())
 }
 
 fn address(port: u16) -> SocketAddrV4 {
@@ -174,9 +199,11 @@ impl Mailbox {
         if !matches!(policy, Policy::Coding | Policy::Chat) {
             return None;
         }
-        let secret = token().ok()?;
+        let own = token().ok()?;
+        let secret = format!("{}{own}", self.key);
         self.clients.lock().unwrap().insert(id.into(), secret.clone());
-        let server = McpServerStdio::new(SERVER, &self.executable).args(vec!["--session-mailbox".into(), self.port.to_string(), id.into(), secret.clone()]);
+        let key_file = self.key_file.display().to_string();
+        let server = McpServerStdio::new(SERVER, &self.executable).args(vec!["--session-mailbox".into(), self.port.to_string(), id.into(), own, key_file]);
         Some((server, secret))
     }
 
@@ -193,8 +220,18 @@ impl Engine {
     pub async fn enable_session_mailbox(&self, executable: PathBuf) -> io::Result<()> {
         let listener = TcpListener::bind(address(0)).await?;
         let port = listener.local_addr()?.port();
-        *self.inner.mailbox.write().unwrap() =
-            Some(Mailbox { executable, port, clients: Mutex::default(), waiting: Mutex::default(), owed: Mutex::default(), order: Mutex::default() });
+        let (key, key_file) = (token()?, self.inner.data_dir.join("mailbox.key"));
+        write_private(&key_file, &key)?;
+        *self.inner.mailbox.write().unwrap() = Some(Mailbox {
+            executable,
+            port,
+            key,
+            key_file,
+            clients: Mutex::default(),
+            waiting: Mutex::default(),
+            owed: Mutex::default(),
+            order: Mutex::default(),
+        });
         let engine = std::sync::Arc::downgrade(&self.inner);
         let connections = std::sync::Arc::new(Semaphore::new(16));
         tokio::spawn(async move {
@@ -718,8 +755,10 @@ fn state_tools() -> Vec<Value> {
     ]
 }
 
-/// The desktop executable uses this mode as the agent's stdio MCP child process.
-pub fn run_stdio(port: u16, session: String, token: String) -> io::Result<()> {
+/// The desktop executable uses this mode as the agent's stdio MCP child process. `token` is the session's own part of
+/// its token; the rest is in `key_file` (see Mailbox::key)
+pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -> io::Result<()> {
+    let token = std::fs::read_to_string(key_file)? + &token;
     let mut stdout = io::stdout().lock();
     for line in io::stdin().lock().lines() {
         let Ok(request) = serde_json::from_str::<Value>(&line?) else { continue };
@@ -906,12 +945,15 @@ mod tests {
         let mailbox = Mailbox {
             executable: "plyfold".into(),
             port: 1,
+            key: "key".into(),
+            key_file: "mailbox.key".into(),
             clients: Mutex::default(),
             waiting: Mutex::default(),
             owed: Mutex::default(),
             order: Mutex::default(),
         };
-        let (_, old) = mailbox.server("s", Policy::Coding).unwrap();
+        let (server, old) = mailbox.server("s", Policy::Coding).unwrap();
+        assert!(!server.args.contains(&old), "the command line does not hold the whole token");
         // Reopened before the old agent's release ran
         let (_, new) = mailbox.server("s", Policy::Coding).unwrap();
         mailbox.forget("s", Some(&old));
@@ -934,6 +976,8 @@ mod order_tests {
         let mailbox = Mailbox {
             executable: "plyfold".into(),
             port: 1,
+            key: "key".into(),
+            key_file: "mailbox.key".into(),
             clients: Mutex::default(),
             waiting: Mutex::default(),
             owed: Mutex::default(),

@@ -446,7 +446,7 @@ fn folder_in_use(e: &WorktreeError) -> bool {
 /// Check that the worktree is still the repository's own: its `.git` is a plain file pointing at an entry under the
 /// repository's .git/worktrees, and that entry points back at it. An agent may write anywhere inside its worktree,
 /// including over `.git`, to point git at a directory (with a config and hooks) of its own; Plyfold then refuses to run
-/// git there rather than run what that directory says
+/// git there rather than run what that directory says. The same goes for a submodule's `.git` (see submodule_programs)
 pub fn verify(wt: &Worktree) -> Result<(), WorktreeError> {
     let tampered = |why: &str| {
         WorktreeError::Op(plyfold_i18n::tr!(
@@ -486,7 +486,42 @@ pub fn verify(wt: &Worktree) -> Result<(), WorktreeError> {
     if back != std::fs::canonicalize(&dotgit)? {
         return Err(tampered("the entry is another worktree's"));
     }
+    if let Some(submodule) = submodule_programs(&wt.path, &std::fs::canonicalize(&common_dir)?) {
+        return Err(tampered(&format!("submodule {submodule}")));
+    }
     Ok(())
+}
+
+/// The first submodule under `dir` that would run programs named inside the worktree. Status, diff and add look into a
+/// submodule with the settings of its own `.git`: one kept in the repository's git directory (`common`), where git puts
+/// it, is the person's; any other may be the agent's, and must not name filters or hooks
+fn submodule_programs(dir: &Path, common: &Path) -> Option<String> {
+    let files = git(dir, &["ls-files", "--stage", "-z"]).ok()?;
+    files.split('\0').filter_map(|entry| entry.strip_prefix("160000 ")?.split_once('\t')).find_map(|(_, rel)| {
+        let sub = dir.join(rel);
+        let dotgit = sub.join(".git");
+        std::fs::symlink_metadata(&dotgit).ok()?;
+        let git_dir = match std::fs::read_to_string(&dotgit) {
+            Ok(text) => sub.join(text.trim().strip_prefix("gitdir:").map(str::trim)?),
+            Err(_) => dotgit,
+        };
+        let own = !std::fs::canonicalize(&git_dir).is_ok_and(|d| d.starts_with(common));
+        if own && names_programs(&sub) {
+            return Some(rel.to_string());
+        }
+        submodule_programs(&sub, common).map(|inner| format!("{rel}/{inner}"))
+    })
+}
+
+/// Whether the settings of the repository in `dir` (not the person's own) name a filter or a hook, or it has the hook
+/// git runs when it only refreshed the index
+fn names_programs(dir: &Path) -> bool {
+    let settings = git(dir, &["--git-dir=.git", "config", "--list", "--show-scope", "--name-only"]).unwrap_or_default();
+    let named = settings
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .any(|(scope, key)| matches!(scope, "local" | "worktree") && (key.starts_with("filter.") || key.starts_with("hook.")));
+    named || git(dir, &["--git-dir=.git", "rev-parse", "--git-path", "hooks/post-index-change"]).is_ok_and(|hook| dir.join(hook.trim_end()).exists())
 }
 
 /// Whether git still lists `path` as a worktree of `repo` (it does after the folder is deleted, until it is pruned)
@@ -1319,6 +1354,57 @@ mod tests {
         assert!(is_registered(&repo, &wt.path));
         git(&repo, &["worktree", "prune"]).unwrap();
         assert!(!is_registered(&repo, &wt.path));
+    }
+
+    /// Git reads a submodule with the settings of the submodule's own .git, which an agent can make in its worktree
+    #[test]
+    #[cfg(unix)]
+    fn a_submodule_made_in_the_worktree_runs_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let base = tmp("submodule-guard");
+        let (repo, module) = (base.join("repo"), base.join("module"));
+        for dir in [&repo, &module] {
+            std::fs::create_dir_all(dir).unwrap();
+            init_repo(dir);
+        }
+        let run = |dir: &Path, args: &[&str]| git(dir, args).unwrap();
+        let head = run(&module, &["rev-parse", "HEAD"]);
+        run(&repo, &["update-index", "--add", "--cacheinfo", &format!("160000,{},sub", head.trim())]);
+        run(&repo, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "submodule"]);
+        let wt = Worktrees::new(base.join("wts")).create(&repo, "s1", None).unwrap();
+        verify(&wt).unwrap();
+
+        // A plain clone in its place is fine
+        let sub = wt.path.join("sub");
+        let _ = std::fs::remove_dir(&sub);
+        run(&base, &["clone", "-q", &module.display().to_string(), &sub.display().to_string()]);
+        verify(&wt).unwrap();
+
+        let marker = base.join("ran.txt");
+        let script = base.join("program.sh");
+        std::fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat\n", marker.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let hook = sub.join(".git/hooks/post-index-change");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::copy(&script, &hook).unwrap();
+        assert!(verify(&wt).is_err(), "a hook");
+        std::fs::remove_file(&hook).unwrap();
+        verify(&wt).unwrap();
+
+        run(&sub, &["config", "filter.f.clean", &format!("'{}'", script.display())]);
+        std::fs::write(sub.join(".git/info/attributes"), "* filter=f\n").unwrap();
+        let _ = std::fs::remove_file(&marker);
+        let tracked = run(&sub, &["ls-files"]);
+        let file = std::fs::File::options().append(true).open(sub.join(tracked.lines().next().unwrap())).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000)).unwrap();
+        assert!(diff(&wt).is_err() && ops::status(&wt).is_err() && ops::commit(&wt, "x").is_err());
+        assert!(!marker.exists(), "the submodule's filter ran");
+
+        // Kept in the repository's git directory, as `git submodule` does, its settings are the person's
+        std::fs::create_dir_all(repo.join(".git/modules")).unwrap();
+        std::fs::rename(sub.join(".git"), repo.join(".git/modules/sub")).unwrap();
+        std::fs::write(sub.join(".git"), format!("gitdir: {}\n", repo.join(".git/modules/sub").display())).unwrap();
+        verify(&wt).unwrap();
     }
 
     #[test]

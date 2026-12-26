@@ -88,6 +88,13 @@ fn is_status(e: &EngineEvent, want: Status) -> bool {
     matches!(e, EngineEvent::Status { status, .. } if *status == want)
 }
 
+/// What a session's mailbox server is started with, its token put together as that server does
+fn mailbox_args(server: &serde_json::Value) -> Option<Vec<String>> {
+    let mut args: Vec<String> = serde_json::from_value(server["args"].clone()).ok()?;
+    args[3] = std::fs::read_to_string(&args[4]).ok()? + &args[3];
+    Some(args)
+}
+
 #[tokio::test]
 async fn sessions_write_back_and_forth_without_a_grant() {
     use serde_json::{Value, json};
@@ -114,7 +121,7 @@ async fn sessions_write_back_and_forth_without_a_grant() {
             .find_map(|value| {
                 let servers = value["params"]["mcpServers"].as_array()?;
                 let server = servers.iter().find(|server| server["name"] == "plyfold-mailbox")?;
-                serde_json::from_value(server["args"].clone()).ok()
+                mailbox_args(server)
             })
             .unwrap()
     };
@@ -148,10 +155,18 @@ async fn sessions_write_back_and_forth_without_a_grant() {
         "{task}"
     );
     assert!(eng.prepare_profile_task(&source.id, &named("gone"), "x").is_err() && eng.prepare_profile_task(&source.id, &[], "x").is_err());
-    // A wrong token is refused
+    // A wrong token is refused, and so is the part of it that is on the command line
     let mut forged = source_args.clone();
-    forged[3] = "forged".into();
-    assert!(send(&forged, &target.id, "forged").await.get("error").is_some());
+    let key = std::fs::read_to_string(&source_args[4]).unwrap();
+    for token in ["forged", source_args[3].strip_prefix(&key).unwrap()] {
+        forged[3] = token.into();
+        assert!(send(&forged, &target.id, "forged").await.get("error").is_some());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(&source_args[4]).unwrap().permissions().mode() & 0o777, 0o600);
+    }
     assert_eq!(send(&source_args, &target.id, "Review this patch").await["session_id"], target.id);
     let request = received(&mut events, &target.id).await;
     assert!(request.contains(&source.id) && request.contains("Author") && request.contains("Review this patch"));
@@ -192,7 +207,7 @@ async fn an_agent_can_message_any_session_it_finds_at_once() {
         .find_map(|value| {
             let servers = value["params"]["mcpServers"].as_array()?;
             let server = servers.iter().find(|server| server["name"] == "plyfold-mailbox")?;
-            serde_json::from_value(server["args"].clone()).ok()
+            mailbox_args(server)
         })
         .unwrap();
     let op = |op: &'static str, request: Value| {
@@ -256,7 +271,7 @@ async fn a_message_for_a_busy_session_waits_and_can_be_sent_now_or_dropped() {
         .find_map(|value| {
             let servers = value["params"]["mcpServers"].as_array()?;
             let server = servers.iter().find(|server| server["name"] == "plyfold-mailbox")?;
-            serde_json::from_value(server["args"].clone()).ok()
+            mailbox_args(server)
         })
         .unwrap();
     let send = |text: &'static str| {
@@ -340,7 +355,7 @@ async fn a_message_goes_into_a_turn_that_takes_input_like_a_follow_up() {
         .find_map(|value| {
             let servers = value["params"]["mcpServers"].as_array()?;
             let server = servers.iter().find(|server| server["name"] == "plyfold-mailbox")?;
-            serde_json::from_value(server["args"].clone()).ok()
+            mailbox_args(server)
         })
         .unwrap();
 
@@ -2398,6 +2413,35 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     let wt =
         eng.start_session(StartSession { profile: "mock".into(), title: "wt".into(), repo: base.clone(), worktree: true, ..Default::default() }).await.unwrap();
     assert!(matches!(eng.change_folder(&wt.id, &other.to_string_lossy()).await, Err(plyfold_core::CoreError::FolderFixed)));
+}
+
+/// The folder is read by git before and after every turn: not with settings an agent wrote into its worktree
+#[tokio::test]
+#[cfg(unix)]
+async fn a_turn_does_not_run_git_in_a_worktree_whose_git_was_replaced() {
+    let base = tmp("turn-replaced-git");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "turn".into(), repo: base.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
+    let dir = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
+    let ran = base.join("ran.txt");
+    std::fs::remove_file(dir.join(".git")).unwrap();
+    git_repo(&dir);
+    let filter = format!("echo ran >> '{}'; cat", ran.display());
+    assert!(std::process::Command::new("git").args(["config", "filter.f.clean", &filter]).current_dir(&dir).status().unwrap().success());
+    std::fs::write(dir.join(".gitattributes"), "* filter=f\n").unwrap();
+    std::fs::write(dir.join("new.txt"), "x\n").unwrap();
+    assert!(eng.verify_folder(&dir).is_err() && eng.verify_folder(&dir.join("src")).is_err());
+    assert!(eng.verify_folder(&base).is_ok(), "the repository itself is the person's");
+
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, error: None, .. } if session_id == &s.id)).await;
+    assert!(!ran.exists(), "a filter from the replaced .git ran");
+    eng.close_session(&s.id).await.unwrap();
 }
 
 #[tokio::test]

@@ -285,26 +285,49 @@ fn locations(v: &Value) -> Vec<PathBuf> {
     v["toolCall"]["locations"].as_array().map(|a| a.iter().filter_map(|l| l["path"].as_str()).map(PathBuf::from).collect()).unwrap_or_default()
 }
 
-/// A path with `.` and `..` resolved, through links where it exists
+/// A path with `.`, `..` and every link on the way resolved as the system will when the file is opened: also where the
+/// end does not exist yet, and through a link whose target does not
 fn resolved(p: &Path) -> PathBuf {
     if let Ok(c) = std::fs::canonicalize(p) {
         return c;
     }
+    let mut links = 0;
     let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            std::path::Component::ParentDir => {
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    push_components(&mut rest, p);
+    while let Some(part) = rest.pop() {
+        match Path::new(&part).components().next() {
+            Some(std::path::Component::ParentDir) => {
                 out.pop();
             }
-            std::path::Component::CurDir => {}
-            other => out.push(other),
+            Some(std::path::Component::Normal(_)) => {
+                let next = out.join(&part);
+                if let Ok(c) = std::fs::canonicalize(&next) {
+                    out = c;
+                } else if let Ok(target) = std::fs::read_link(&next) {
+                    links += 1;
+                    // Links in a circle lead nowhere: an empty path is inside nothing
+                    if links > 40 {
+                        return PathBuf::new();
+                    }
+                    push_components(&mut rest, &target);
+                } else {
+                    out = next;
+                }
+            }
+            Some(std::path::Component::CurDir) | None => {}
+            // A prefix or the root starts over, as in an absolute link's target
+            Some(_) => out.push(&part),
         }
     }
-    // An existing parent may itself be a link
-    match (out.parent().and_then(|d| std::fs::canonicalize(d).ok()), out.file_name()) {
-        (Some(d), Some(f)) => d.join(f),
-        _ => out,
-    }
+    out
+}
+
+/// Put a path's components on the stack of those still to walk, the first on top
+fn push_components(rest: &mut Vec<std::ffi::OsString>, p: &Path) {
+    let from = rest.len();
+    rest.extend(p.components().map(|c| c.as_os_str().to_os_string()));
+    rest[from..].reverse();
 }
 
 /// Whether there are paths and each is inside one of the roots
@@ -437,8 +460,9 @@ fn access_label(access: plyfold_store::Access) -> String {
     }
 }
 
-/// What a workflow's session may do without the person: reading inside its folders always; editing inside them from
-/// `Edit`; commands and other tools only with `Commands`. `prompts` is the folder Plyfold writes its long prompts to
+/// What a workflow's session may do without the person: reading inside its folders always; editing from
+/// `WorkspaceWrite`, only in the first of them (its own worktree; the repository after it is the person's); commands and
+/// other tools only with `FullAccess`. `prompts` is the folder Plyfold writes its long prompts to
 /// when its own folder is the person's (see prompt_file): read at every level, never edited
 fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], prompts: &Path) -> bool {
     use plyfold_store::Access;
@@ -451,7 +475,9 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
             let readable: Vec<PathBuf> = roots.iter().cloned().chain([prompts.to_path_buf()]).collect();
             paths.is_empty() || inside(&paths, &readable)
         }),
-        Some("edit" | "delete" | "move") => access != Access::ReadOnly && roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), roots)),
+        Some("edit" | "delete" | "move") => {
+            access != Access::ReadOnly && roots.first().is_some_and(|own| inside(&edit_locations(v, own), std::slice::from_ref(own)))
+        }
         _ => access == Access::FullAccess,
     }
 }
@@ -745,6 +771,58 @@ mod policy_tests {
         assert!(!workflow_allows(Access::WorkspaceWrite, &serde_json::json!({ "toolCall": { "kind": "edit" } }), &roots, &prompts), "no path, no edit");
         assert!(chat_auto_allows(&edit(&inner), &roots));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_workflow_session_edits_only_in_its_own_worktree() {
+        use plyfold_store::Access;
+        let base = std::env::temp_dir().join(format!("plyfold-own-worktree-{}", std::process::id()));
+        let (worktree, repo) = (base.join("worktree"), base.join("repo"));
+        for dir in [&worktree, &repo] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let roots = [worktree.clone(), repo.clone()];
+        let call = |kind: &str, path: PathBuf| json!({ "toolCall": { "kind": kind, "rawInput": { "file_path": path.display().to_string() } } });
+        for access in [Access::WorkspaceWrite, Access::FullAccess] {
+            for kind in ["edit", "delete", "move"] {
+                assert!(workflow_allows(access, &call(kind, worktree.join("a.rs")), &roots, &base.join("none")), "{access:?} {kind}");
+                assert!(!workflow_allows(access, &call(kind, repo.join("a.rs")), &roots, &base.join("none")), "{access:?} {kind}");
+            }
+        }
+        // Reading the repository stays allowed
+        assert!(workflow_allows(Access::ReadOnly, &call("read", repo.join("a.rs")), &roots, &base.join("none")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_in_the_workspace_does_not_widen_it() {
+        use plyfold_store::Access;
+        let base = std::env::temp_dir().join(format!("plyfold-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("work"), base.join("outside"));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(outside.join("deep")).unwrap();
+        let link = |target: &Path, name: &str| std::os::unix::fs::symlink(target, root.join(name)).unwrap();
+        link(&outside.join("deep"), "link");
+        link(&outside.join("new.txt"), "dangling");
+        link(Path::new("../outside/new.txt"), "relative");
+        link(Path::new("loop"), "loop");
+        link(Path::new("src"), "within");
+        let roots = [root.clone()];
+        let allowed = |path: &str| {
+            let edit = json!({ "toolCall": { "kind": "edit", "rawInput": { "file_path": root.join(path).display().to_string() } } });
+            workflow_allows(Access::WorkspaceWrite, &edit, &roots, &root.join("no-prompts"))
+        };
+        for path in
+            ["link/new.txt", "link/a/b/new.txt", "link/../new.txt", "link/../a/new.txt", "dangling", "relative", "loop", "loop/a", "src/../../outside/a/b"]
+        {
+            assert!(!allowed(path), "{path}");
+        }
+        for path in ["src/new.rs", "a/b/new.rs", "a/../src/new.rs", "within/new.rs", "within/a/new.rs", "within/../new.rs"] {
+            assert!(allowed(path), "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

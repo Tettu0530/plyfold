@@ -115,7 +115,7 @@ pub fn prompt_blocks(text: &str, attachments: &[Attachment], images: bool, save_
 }
 
 fn save_image(dir: &Path, name: Option<&str>, mime: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
+    crate::mailbox::private_dir(dir)?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     // Keep only safe characters in the name (pasted images often share names like image.png, so prefix a timestamp)
     let base: String = name
@@ -223,6 +223,8 @@ mod tests {
         let ContentBlock::ResourceLink(l) = &blocks[0] else { panic!("link expected") };
         assert!(l.uri.starts_with("file://"));
         let path = std::fs::read_dir(&d).unwrap().next().unwrap().unwrap().path();
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&d.metadata().unwrap().permissions()) & 0o777, 0o700);
         assert_eq!(std::fs::read(path).unwrap(), b"png");
     }
 

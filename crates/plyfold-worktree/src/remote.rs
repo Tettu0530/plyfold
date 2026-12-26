@@ -624,13 +624,18 @@ pub fn gh_status(dir: &Path) -> GhStatus {
     }
 }
 
+/// The gh arguments that read a branch's pull request. The name comes last, after --, so it is never read as an option
+fn pr_view(branch: &str) -> [&str; 6] {
+    ["pr", "view", "--json", "number,url,title,state,isDraft,reviewDecision,statusCheckRollup", "--", branch]
+}
+
 /// The pull request for the current branch (via gh). None when there is none, or gh isn't available
 pub fn pull_request(dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
     if !has_gh() || git(dir, &["remote", "get-url", "origin"]).is_err() {
         return Ok(None);
     }
     let Ok(branch) = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]) else { return Ok(None) };
-    let out = match run_network("gh", dir, &["pr", "view", branch.trim(), "--json", "number,url,title,state,isDraft,reviewDecision,statusCheckRollup"]) {
+    let out = match run_network("gh", dir, &pr_view(branch.trim())) {
         Ok(o) => o,
         // "no pull requests found" (and not logged in) both mean there is nothing to show
         Err(_) => return Ok(None),
@@ -677,6 +682,12 @@ pub fn parse_pr(json: &str) -> Option<PullRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_branch_name_is_never_an_option_of_gh() {
+        assert_eq!(pr_view("--web")[4..], ["--", "--web"]);
+    }
+
     #[cfg(unix)]
     use std::process::Command;
 

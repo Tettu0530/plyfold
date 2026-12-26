@@ -22,4 +22,23 @@ describe("images in answers", () => {
     expect(imageSource("x.png", undefined)).toBeNull();
     expect(imageSource(undefined, "/w")).toBeNull();
   });
+
+  it("does not look on another computer's share, except where the session works", () => {
+    for (const src of [
+      "\\\\host\\share\\x.png",
+      "//host/share/x.png",
+      "/\\host/share/x.png",
+      "file:////host/share/x.png",
+      "%5C%5Chost%5Cshare%5Cx.png",
+      "~///host/share/x.png",
+    ]) {
+      expect(imageSource(src, "C:\\work"), src).toBeNull();
+      expect(imageSource(src, undefined), src).toBeNull();
+    }
+    const base = "\\\\wsl$\\Ubuntu\\work";
+    expect(imageSource("shots/x.png", base)).toEqual({ kind: "file", path: `${base}\\shots/x.png` });
+    expect(imageSource(`${base}\\x.png`, base)).toEqual({ kind: "file", path: `${base}\\x.png` });
+    expect(imageSource("//wsl$/Ubuntu/work/x.png", base)).toEqual({ kind: "file", path: "//wsl$/Ubuntu/work/x.png" });
+    expect(imageSource("\\\\wsl$\\Ubuntu\\work\\..\\x.png", base)).toBeNull();
+  });
 });

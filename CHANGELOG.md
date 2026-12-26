@@ -4,6 +4,18 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Security
+
+- What an agent may do without being asked is judged by where a path really leads: a link inside the workspace never makes a place outside it count as inside, also when the file or its folder does not exist yet.
+- A delegated or workflow session with its own worktree edits files only there, as its access level says. The repository beside it can be read, not changed.
+- What a session's agent uses to reach Plyfold's own tools (messages, delegating, workflows) no longer shows whole on a command line, which other users of the same computer can read.
+- Git reads a session's worktree (before and after each turn, on a rewind, and for the file view's marks and changes) only while its `.git` is still the repository's. The check now also covers submodules: one whose own settings would run a program is refused.
+- Plyfold Remote shows everything a permission request would do next to its command, such as the file it writes or the folder it runs in.
+- An image or a file link in an answer never makes Windows look on another computer's share, unless the session works there itself.
+- Without an editor installed, "Open file" shows a script or program as text or in its folder. It is never run.
+- A plugin's approval also covers where the links in its folder lead: changing one asks again. A plugin with links inside its folder asks once more after this update.
+- Attached images, the output of setup scripts and long prompts are kept in folders other users of the computer cannot look into (macOS, Linux).
+
 ## [0.30.2] - 2026-12-26
 
 ### Fixed
