@@ -28,7 +28,6 @@ import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { RepoSettings } from "./RepoSettings";
 import { WorktreeCleanup } from "./WorktreeCleanup";
-import { LinkedComputers } from "./LinkedComputers";
 import { RemoteSettings } from "./RemoteSettings";
 import { SharedMcp } from "./SharedMcp";
 import { ThemePicker } from "./ThemePicker";
@@ -419,9 +418,6 @@ export function SettingsView() {
 
               <Section id="connections" title={t("settings.sectionConnections")}>
                 <RemoteSettings enabled={settings.remote ?? false} onChange={(remote) => change({ remote })} />
-                <Part title={t("remote.computers")}>
-                  <LinkedComputers />
-                </Part>
                 <Part title={t("settings.sectionMcp")}>
                   <SharedMcp />
                 </Part>

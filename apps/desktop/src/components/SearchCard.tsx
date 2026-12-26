@@ -1,4 +1,3 @@
-import { linkedPc } from "@/lib/ipc";
 import {
   AppWindow,
   Columns2,
@@ -254,19 +253,9 @@ function SearchCardContent() {
         icon: <Equal className="size-3.5" />,
         run: () => useStore.getState().evenLayout(),
       },
-      ...(linkedPc
-        ? []
-        : [
-            {
-              key: "settings",
-              label: t("search.settings"),
-              keys: keysOf(bindings.settings),
-              icon: <Settings className="size-3.5" />,
-              run: () => openSettings(),
-            },
-            { key: "profiles", label: t("search.profiles"), icon: <KeyRound className="size-3.5" />, run: () => openProfiles() },
-            { key: "plugins", label: t("settings.sectionPlugins"), icon: <Puzzle className="size-3.5" />, run: () => openPlugins() },
-          ]),
+      { key: "settings", label: t("search.settings"), keys: keysOf(bindings.settings), icon: <Settings className="size-3.5" />, run: () => openSettings() },
+      { key: "profiles", label: t("search.profiles"), icon: <KeyRound className="size-3.5" />, run: () => openProfiles() },
+      { key: "plugins", label: t("settings.sectionPlugins"), icon: <Puzzle className="size-3.5" />, run: () => openPlugins() },
     ].filter((c) => match(c.label));
     return [
       { title: t("search.recent"), items: recent },

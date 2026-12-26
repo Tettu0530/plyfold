@@ -10,7 +10,6 @@ import { detachTabs, paneOf, placeTab, replaceTab, setTabs, tabsAt, type PaneTab
 import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
 import { setDropZoom } from "@/lib/drop";
-import { linkedPc } from "@/lib/ipc";
 import { notify } from "@/lib/notify";
 import { dropComposerDrafts, hasComposerDraft, saveComposerDraft } from "./composerDrafts";
 import { forkPoint, rewindPoint } from "./rewind";
@@ -2322,7 +2321,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     openProfiles: () => {
-      if (linkedPc || get().profilesView) return;
+      if (get().profilesView) return;
       set({ profilesView: { closing: false }, settingsView: null, pluginsView: false });
     },
 
@@ -2333,13 +2332,11 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     openSettings: (section, repo) => {
-      if (linkedPc || (get().settingsView && !section)) return;
+      if (get().settingsView && !section) return;
       set({ settingsView: { closing: false, section, repo }, profilesView: null, pluginsView: false });
     },
 
-    openPlugins: () => {
-      if (!linkedPc) set({ pluginsView: true, profilesView: null, settingsView: null });
-    },
+    openPlugins: () => set({ pluginsView: true, profilesView: null, settingsView: null }),
     closePlugins: () => set({ pluginsView: false }),
 
     closeSettings: () => {
@@ -3406,8 +3403,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
 
     pumpTasks: async () => {
-      // The computer that holds the tasks starts them; two windows doing so would start each twice
-      if (pumping || linkedPc) return;
+      if (pumping) return;
       pumping = true;
       try {
         for (;;) {

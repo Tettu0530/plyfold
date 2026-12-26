@@ -58,19 +58,6 @@ Waiting requests from all of them are in one list, notifications come from each,
 
 The phone connects to each computer directly, and none passes on what another one says. The page itself comes from the first computer, and the phone keeps a copy: when that computer is asleep, the others still work.
 
-## From another computer
-
-A second computer can work in this one's Plyfold, in a window of its own. Both need Plyfold, in the same version, and Tailscale.
-
-1. On the computer to work on, open Settings → Connections, turn Remote on and choose **Get a code**.
-2. On the other, open Settings → Connections → **Other computers** and enter the address and the code.
-3. Back on the first, choose **Allow full control** for it in the list of devices.
-4. On the other, choose **Open**.
-
-The window looks like any Plyfold window, but its sessions, files, terminals and git are those of the other computer. **Full control is as good as sitting there**: allow it only for your own computers. Keys and profiles, plugins, settings, pairing and updates have no way in, and neither do the browser pane and opening files in an editor, which would appear on the other computer's screen.
-
-If the connection drops, the window reconnects by itself and loads what it missed. Terminals opened from it end with the connection. Each computer is linked on its own; none passes another on.
-
 ## Notifications
 
 Turn them on under Settings on the phone. The kinds follow the notification settings on the computer. None come while you are using the computer or looking at the page.
@@ -87,7 +74,7 @@ Your computer sends them straight to the push service of the phone's browser mak
 ## How it is protected
 
 - The server listens on `127.0.0.1` only. It answers requests for the computer's own tailnet name and refuses those from other sites.
-- Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. A linked computer keeps its token in the operating system's credential store. The computer stores only its hash, in `remote.json`.
+- Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. The computer stores only its hash, in `remote.json`.
 - A computer answers the page of another one only within the same tailnet, and only for a phone that paired with it from that page. Each computer has its own cookie, and the page has no token to give away.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 

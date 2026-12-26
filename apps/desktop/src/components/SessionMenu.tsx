@@ -1,4 +1,3 @@
-import { linkedPc } from "@/lib/ipc";
 import { isStopped } from "@/lib/types";
 import {
   AppWindow,
@@ -248,7 +247,7 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                   {t("sessionMenu.rerunSetup")}
                 </ContextMenu.Item>
               )}
-              {record.worktree_path && !record.chat && !linkedPc && (
+              {record.worktree_path && !record.chat && (
                 <ContextMenu.Item data-key="c" className={MENU_ITEM} onSelect={() => useStore.getState().openSettings("repos")}>
                   <BrushCleaning className="size-3.5 text-muted-foreground" aria-hidden />
                   {t("sessionMenu.cleanUpWorktrees")}

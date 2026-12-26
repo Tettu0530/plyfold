@@ -1,4 +1,3 @@
-import { linkedPc } from "@/lib/ipc";
 import { DropdownMenu } from "radix-ui";
 import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Pencil, Pin, Play, Settings2, X } from "lucide-react";
 import { Spinner } from "./icons";
@@ -622,7 +621,7 @@ function GroupHeader({
         >
           <Pencil className="size-3" aria-hidden />
         </button>
-        {path && !linkedPc && (
+        {path && (
           <button
             type="button"
             aria-label={t("sidebar.groupSettings", { name: label })}

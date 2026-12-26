@@ -6,7 +6,6 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
-- Work in another computer's Plyfold from this one, in a window of its own: its sessions, files, terminals and git, over your own network and without a server in between. Pair the two in Settings → Connections and allow full control on the other one.
 - One phone, several computers: add more under Settings on the phone, without another icon on the Home Screen. Waiting requests are in one list and notifications come from each. The phone connects to every computer directly, so the others work while one is asleep.
 - `/clear` resets the context of any agent: it starts over in the same session, with the same folder, branch, model and mode. The conversation so far stays, one click away above the point of the reset, and a long session opens faster because only what follows is read.
 - `/handoff`, also in the context menu of the input, has the agent write a note first. You can edit the note, and it goes to the agent with your next message after the reset.

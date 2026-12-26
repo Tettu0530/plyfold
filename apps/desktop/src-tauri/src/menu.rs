@@ -1,7 +1,7 @@
 //! Keep the default macOS menus and route tab shortcuts through the app from any webview.
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID};
-use tauri::{AppHandle, Emitter, Manager, Wry};
+use tauri::{AppHandle, Emitter, Wry};
 
 const CLOSE_TAB: &str = "close-tab";
 const GO_TO_TAB: &str = "go-to-tab";
@@ -91,15 +91,10 @@ pub fn refresh_titles(app: &AppHandle<Wry>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The window in front: the main one, or a linked computer's
-fn front(app: &AppHandle<Wry>) -> String {
-    app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false)).map_or_else(|| "main".into(), |w| w.label().to_string())
-}
-
 pub fn handle_tab_shortcut(app: &AppHandle<Wry>, event: MenuEvent) {
     let id = event.id().as_ref();
     if let Some(number) = id.strip_prefix(SELECT_VIEW).and_then(|n| n.parse::<u8>().ok()) {
-        let _ = app.emit_to(front(app).as_str(), "view-shortcut", number);
+        let _ = app.emit_to("main", "view-shortcut", number);
         return;
     }
     let index = if id == CLOSE_TAB {
@@ -109,5 +104,5 @@ pub fn handle_tab_shortcut(app: &AppHandle<Wry>, event: MenuEvent) {
     } else {
         return;
     };
-    let _ = app.emit_to(front(app).as_str(), "pane-tab-shortcut", index);
+    let _ = app.emit_to("main", "pane-tab-shortcut", index);
 }

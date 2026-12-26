@@ -6,7 +6,6 @@ import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
-import { linkedPc } from "@/lib/ipc";
 import { keysOf } from "@/lib/keymap";
 import { cn } from "@/lib/utils";
 import { useBindings } from "@/state/keys";
@@ -50,7 +49,6 @@ export function Rail() {
   const profilesOpen = useStore((s) => !!s.profilesView);
   const settingsOpen = useStore((s) => !!s.settingsView);
   const pluginsOpen = useStore((s) => s.pluginsView);
-  // Set-up belongs to the computer itself: a linked one's window leaves it out
   const { setSearchOpen, openInPane, openProfiles, closeProfiles, openSettings, closeSettings, openPlugins, closePlugins } = useStore.getState();
   return (
     <nav aria-label={t("sidebar.rail")} className="flex w-11 shrink-0 flex-col items-center gap-1 border-r bg-sidebar py-1.5">
@@ -74,34 +72,28 @@ export function Rail() {
           <History className="size-4" aria-hidden />
         </RailButton>
       </Tip>
-      {!linkedPc && (
-        <Tip label={t("settings.sectionPlugins")}>
-          <RailButton label={t("settings.sectionPlugins")} on={pluginsOpen} aria-pressed={pluginsOpen} onClick={pluginsOpen ? closePlugins : openPlugins}>
-            <Puzzle className="size-4" aria-hidden />
-          </RailButton>
-        </Tip>
-      )}
+      <Tip label={t("settings.sectionPlugins")}>
+        <RailButton label={t("settings.sectionPlugins")} on={pluginsOpen} aria-pressed={pluginsOpen} onClick={pluginsOpen ? closePlugins : openPlugins}>
+          <Puzzle className="size-4" aria-hidden />
+        </RailButton>
+      </Tip>
       <span className="grow" />
       <TrashButton />
-      {!linkedPc && (
-        <Tip label={t("sidebar.profiles")}>
-          <RailButton label={t("sidebar.profiles")} on={profilesOpen} aria-pressed={profilesOpen} onClick={profilesOpen ? closeProfiles : openProfiles}>
-            <KeyRound className="size-4" aria-hidden />
-          </RailButton>
-        </Tip>
-      )}
-      {!linkedPc && (
-        <Tip label={t("sidebar.settings")} keys={keysOf(bindings.settings)}>
-          <RailButton
-            label={t("sidebar.settings")}
-            on={settingsOpen}
-            aria-pressed={settingsOpen}
-            onClick={() => (settingsOpen ? closeSettings() : openSettings())}
-          >
-            <Settings className="size-4" aria-hidden />
-          </RailButton>
-        </Tip>
-      )}
+      <Tip label={t("sidebar.profiles")}>
+        <RailButton label={t("sidebar.profiles")} on={profilesOpen} aria-pressed={profilesOpen} onClick={profilesOpen ? closeProfiles : openProfiles}>
+          <KeyRound className="size-4" aria-hidden />
+        </RailButton>
+      </Tip>
+      <Tip label={t("sidebar.settings")} keys={keysOf(bindings.settings)}>
+        <RailButton
+          label={t("sidebar.settings")}
+          on={settingsOpen}
+          aria-pressed={settingsOpen}
+          onClick={() => (settingsOpen ? closeSettings() : openSettings())}
+        >
+          <Settings className="size-4" aria-hidden />
+        </RailButton>
+      </Tip>
     </nav>
   );
 }

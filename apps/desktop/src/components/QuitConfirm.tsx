@@ -1,6 +1,7 @@
 // Asked before Plyfold quits while sessions are still working: quitting stops their agents mid-turn
 import { useEffect, useState } from "react";
-import { invoke, listen } from "@/lib/ipc";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Power } from "lucide-react";
 
 import { Button } from "@/components/ui/button";

@@ -1190,15 +1190,7 @@ export interface CombineOutcome {
 
 /** Settings → Connections */
 /** What a paired device may do */
-/** `full`: another computer working here through its own Plyfold */
-export type RemoteAccess = "view" | "operate" | "full";
-
-/** Another computer whose Plyfold can be opened from here */
-export interface LinkedComputer {
-  id: string;
-  name: string;
-  address: string;
-}
+export type RemoteAccess = "view" | "operate";
 
 export interface RemoteStatus {
   listening: boolean;

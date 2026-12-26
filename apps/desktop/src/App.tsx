@@ -1,6 +1,5 @@
 import { PanelLeft } from "lucide-react";
-import { linkedPc, listen } from "@/lib/ipc";
-import { LinkState } from "./components/LinkState";
+import { listen } from "@tauri-apps/api/event";
 import { canFork } from "@/lib/agents";
 import { useDocumentVisible } from "@/lib/visibility";
 import { lazy, Suspense, useEffect } from "react";
@@ -255,15 +254,13 @@ export default function App() {
             {/* The app's mark and name stay beside the sidebar button (clicks pass through to the drag region) */}
             <span className="pointer-events-none flex items-center gap-1.5 font-medium whitespace-nowrap">
               <PlyfoldMark className="size-4 shrink-0" />
-              <span>{linkedPc ? linkedPc.name : "Plyfold"}</span>
+              <span>Plyfold</span>
             </span>
-            {linkedPc && <LinkState />}
           </div>
           <ViewTabs />
           <div data-tauri-drag-region className="flex items-center gap-2 justify-self-end pr-2">
             <TerminalButton />
-            {/* A page served over there is not reachable at this computer's localhost */}
-            {!linkedPc && <BrowserButton />}
+            <BrowserButton />
           </div>
         </header>
 
