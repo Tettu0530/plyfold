@@ -22,7 +22,7 @@ import { captureView, serializeSaved, SESSION_LAYOUTS_KEY, shownTabs, tabOwner, 
 import { besideInViews, serializeViews, VIEW_TABS_KEY, viewWith, withoutTabs } from "./viewTabs";
 import { forgetGitStatus } from "./gitStatus";
 import { setSetupProgress } from "./setups";
-import type { Queued, SessionView, State, EffortPreferences, SideChat } from "./store/types";
+import type { Queued, SessionView, State, EffortPreferences } from "./store/types";
 import { connectStore } from "./store/access";
 import { BUSY, isListed, newView, RUNNING, withoutKeys } from "./store/sessions";
 import { applyStreamEvents, syncRecords, syncPending, mergeWorkflow, indexWorkflows, reduceEvent, updateLiveTurn } from "./store/reduce";
@@ -55,6 +55,7 @@ import { LAYOUT_KEY, readLayout, readViewTabs, restoreLayout } from "./store/sav
 import { changeView, shapeOf, viewActions } from "./store/views";
 import { paneActions } from "./store/panes";
 import { pageActions } from "./store/pages";
+import { openingSideChats, sideChatActions } from "./store/sideChats";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -147,7 +148,6 @@ function applyLang(setting: AppSettings["language"] | undefined) {
   if (inTauri) void api.setUiLang(lang).catch(() => {});
 }
 let queueSeq = 0;
-const openingSideChats = new Map<string, Promise<SessionRecord>>();
 
 /** Engine event listener (only one per window, even if the store is reloaded during development) */
 const engineListener = ((globalThis as { __plyfoldEngineListener?: { current: Promise<() => void> | null } }).__plyfoldEngineListener ??= { current: null });
@@ -727,8 +727,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       if (!inTauri) return;
       set({ profiles: await api.listProfiles() });
     },
-
-    sideChats: {},
+    ...sideChatActions(set, get),
     composerInsert: null,
     runShell: async (id, command) => {
       const change = (f: (t: Transcript) => Transcript) =>
@@ -785,55 +784,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       get().submitPrompt(id, text);
     },
     insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
-
-    openSideChat: async (mainId) => {
-      if (get().sidePanels[mainId]?.tab !== "sideChat") {
-        set((s) => ({ sidePanels: { ...s.sidePanels, [mainId]: { tab: "sideChat" } } }));
-      }
-      if (get().sideChats[mainId]) return;
-      const existing = Object.values(get().sessions).find((v) => v.record.side_of === mainId && !v.record.review);
-      const opening: SideChat = { id: null, openedAt: existing?.record.created_at ?? Date.now(), error: null };
-      set((s) => ({ sideChats: { ...s.sideChats, [mainId]: opening } }));
-      try {
-        let rec = existing?.record;
-        let pending = openingSideChats.get(mainId);
-        if (!rec || pending) {
-          if (!pending) {
-            pending = api.openSideChat(mainId);
-            openingSideChats.set(mainId, pending);
-            void pending
-              .finally(() => {
-                if (openingSideChats.get(mainId) === pending) openingSideChats.delete(mainId);
-              })
-              .catch(() => {});
-          }
-          rec = await pending;
-        }
-        const sideRecord = rec;
-        set((s) => {
-          const cur = s.sessions[sideRecord.id] ?? { ...newView(sideRecord), historyLoaded: true };
-          const sessions = { ...s.sessions, [sideRecord.id]: { ...cur, record: sideRecord } };
-          return { sessions };
-        });
-        await loadSession(sideRecord.id);
-        set((s) =>
-          s.sideChats[mainId] === opening
-            ? { sideChats: { ...s.sideChats, [mainId]: { id: sideRecord.id, openedAt: sideRecord.created_at, error: null } } }
-            : s,
-        );
-      } catch (e) {
-        set((s) => (s.sideChats[mainId] === opening ? { sideChats: { ...s.sideChats, [mainId]: { ...opening, error: String(e) } } } : s));
-      }
-    },
-
-    sideQuotes: {},
-    setSideQuote: (sideId, text) =>
-      set((s) => {
-        const rest = { ...s.sideQuotes };
-        if (text) rest[sideId] = text;
-        else delete rest[sideId];
-        return { sideQuotes: rest };
-      }),
     refreshProfileOptions: (profile) => {
       if (!inTauri || freshOptions.has(profile)) return;
       freshOptions.add(profile);
@@ -847,59 +797,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         // its agent every time the new session screen shows it
         () => {},
       );
-    },
-    askSideChat: async (mainId, answer) => {
-      await get().openSideChat(mainId);
-      const sideId = get().sideChats[mainId]?.id;
-      if (!sideId) return;
-      get().setSideQuote(sideId, answer.trim());
-      get().insertIntoComposer(sideId, "");
-    },
-
-    closeSideChat: async (mainId) => {
-      set((s) => {
-        const hadChat = !!s.sideChats[mainId];
-        const hadPanel = s.sidePanels[mainId]?.tab === "sideChat";
-        if (!hadChat && !hadPanel) return s;
-        const patch: Partial<State> = {};
-        if (hadChat) {
-          const sideChats = { ...s.sideChats };
-          delete sideChats[mainId];
-          patch.sideChats = sideChats;
-        }
-        if (hadPanel) {
-          const sidePanels = { ...s.sidePanels };
-          delete sidePanels[mainId];
-          patch.sidePanels = sidePanels;
-        }
-        return patch;
-      });
-    },
-
-    refreshSideChat: async (mainId) => {
-      const side = get().sideChats[mainId];
-      if (!side) return;
-      if (side.id) {
-        try {
-          await api.closeSideChat(side.id);
-        } catch (e) {
-          set((s) => (s.sideChats[mainId] === side ? { sideChats: { ...s.sideChats, [mainId]: { ...side, error: String(e) } } } : s));
-          return;
-        }
-        set((s) => {
-          const sessions = { ...s.sessions };
-          const queues = { ...s.queues };
-          const approvalModes = { ...s.approvalModes };
-          delete sessions[side.id!];
-          delete queues[side.id!];
-          delete approvalModes[side.id!];
-          return { sessions, queues, approvalModes };
-        });
-      }
-      if (get().sideChats[mainId] === side) {
-        await get().closeSideChat(mainId);
-        await get().openSideChat(mainId);
-      }
     },
 
     gitFolders: {},
