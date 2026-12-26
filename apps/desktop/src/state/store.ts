@@ -26,7 +26,7 @@ import { BUSY, isListed, newView, RUNNING, withoutKeys } from "./store/sessions"
 import { applyStreamEvents, syncRecords, syncPending, mergeWorkflow, indexWorkflows, reduceEvent, updateLiveTurn } from "./store/reduce";
 import { loadedSessionOrder, scheduleEviction } from "./store/eviction";
 import { openTabs, visibleSessions } from "./store/tabs";
-import { freshOptions, loadSession, maybeUpdateInfoCache, reloadTranscript } from "./store/history";
+import { freshOptions, loadSession, maybeUpdateInfoCache } from "./store/history";
 import { deferredSteering, scheduleSteering, scheduleStreamEvent, steeringRequests, STREAM_FLUSH_MS, takePendingStreamEvents } from "./store/stream";
 import { applyStartingChoices, EFFORT_KEY, loadEffort, rememberEffort, reopenWithChoices } from "./store/starting";
 import { LAYOUT_KEY, readLayout, readViewTabs, restoreLayout } from "./store/savedLayout";
@@ -37,6 +37,7 @@ import { openingSideChats, sideChatActions } from "./store/sideChats";
 import { queueActions } from "./store/queue";
 import { draftActions } from "./store/drafts";
 import { forkActions } from "./store/forks";
+import { contextResetActions } from "./store/contextReset";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -870,36 +871,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     restartSession: async (id) => {
       await api.restartSession(id);
     },
-
-    handoffs: {},
-
-    writeHandoff: async (id) => {
-      if (id in get().handoffs) return;
-      set((s) => ({ handoffs: { ...s.handoffs, [id]: null } }));
-      try {
-        const note = await api.writeHandoff(id);
-        set((s) => (id in s.handoffs ? { handoffs: { ...s.handoffs, [id]: note } } : s));
-      } catch (e) {
-        // Cancelled by the person: nothing to tell
-        if (!(id in get().handoffs)) return;
-        get().dropHandoff(id);
-        throw e;
-      }
-    },
-
-    dropHandoff: (id) => set((s) => ({ handoffs: withoutKeys(s.handoffs, new Set([id])) })),
-
-    resetContext: async (id, handoff) => {
-      try {
-        await api.resetContext(id, handoff?.trim() || null);
-        get().dropHandoff(id);
-      } finally {
-        // Also when the agent did not come back: the reset itself may have been made
-        await reloadTranscript(id, false);
-      }
-    },
-
-    showEarlier: (id) => reloadTranscript(id, true),
+    ...contextResetActions(set, get),
 
     queueTask: async (draftId, prompt) => {
       const d = get().drafts[draftId];
