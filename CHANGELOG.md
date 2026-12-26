@@ -14,6 +14,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - An image or a file link in an answer never makes Windows look on another computer's share, unless the session works there itself.
 - Without an editor installed, "Open file" shows a script or program as text or in its folder. It is never run.
 - A plugin's approval also covers where the links in its folder lead: changing one asks again. A plugin with links inside its folder asks once more after this update.
+- Attached images, the output of setup scripts and long prompts are kept in folders other users of the computer cannot look into (macOS, Linux).
 
 ## [0.30.2] - 2026-12-26
 

@@ -118,6 +118,15 @@ fn write_private(path: &std::path::Path, text: &str) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
+/// Make a folder only this person can look into, for what sessions are given and print. On a file system without
+/// permissions it is a folder like any other
+pub(crate) fn private_dir(dir: &std::path::Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    Ok(())
+}
+
 fn address(port: u16) -> SocketAddrV4 {
     SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)
 }

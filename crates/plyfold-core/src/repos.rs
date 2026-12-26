@@ -221,7 +221,7 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub(crate) fn run_setup(script: &str, worktree: &Path, repo: &Path, port: Option<u16>, log: &Path) -> std::io::Result<SetupRun> {
     let mut cmd = shell(script);
     if let Some(d) = log.parent() {
-        std::fs::create_dir_all(d)?;
+        crate::mailbox::private_dir(d)?;
     }
     let out = std::fs::File::create(log)?;
     cmd.current_dir(worktree)
@@ -350,5 +350,8 @@ mod tests {
         let bad = run_setup("echo broken >&2; exit 3", &wt, &repo, None, &log).unwrap();
         assert!(!bad.ok && !bad.timed_out);
         assert!(bad.tail.contains("broken"));
+        // What a script prints may hold secrets
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(log.parent().unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o700);
     }
 }
