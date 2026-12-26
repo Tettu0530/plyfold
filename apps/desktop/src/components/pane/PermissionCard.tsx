@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { PendingPermission } from "@/state/transcript";
 import { Keys } from "../Keys";
-import { ASK_FRAME, AskText } from "./askParts";
+import { ASK_FRAME, askDetails, AskText } from "./askParts";
 import { useT } from "@/i18n";
 
 /** Whether "reject" ends the turn differs by agent (docs/probe-findings.md) */
@@ -31,7 +31,8 @@ export function PermissionCard({
   const always = permission.options.find((o) => o.kind === "allow_always");
   const reject = permission.options.find((o) => o.kind.startsWith("reject"));
   const input = permission.toolCall.rawInput as Record<string, unknown> | undefined;
-  const rawCommand = input?.command ?? input?.cmd ?? input?.CommandLine;
+  const commandKey = ["command", "cmd", "CommandLine"].find((k) => input?.[k] != null) ?? null;
+  const rawCommand = commandKey ? input?.[commandKey] : undefined;
   const argv = Array.isArray(rawCommand) && rawCommand.every((arg) => typeof arg === "string") ? rawCommand : null;
   const command = typeof rawCommand === "string" ? rawCommand : argv ? JSON.stringify(argv) : "";
   const normalize = (text: string) => text.trim().replace(/\s+/g, " ");
@@ -59,7 +60,7 @@ export function PermissionCard({
               <span className="truncate">{t("subagent.fromSubagent", { title: subagent.title })}</span>
             </button>
           )}
-          <AskText Icon={Shield} title={title} command={command} />
+          <AskText Icon={Shield} title={title} command={command} details={askDetails(input, commandKey, title)} />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {(once || always) && (
