@@ -95,7 +95,7 @@ export const subagent = {
   wfCapRead: "ファイルの読み取りと検索",
   wfCapEdit: "worktree 内の編集",
   wfCapRun: "コマンドの実行",
-  wfCapOutside: "worktree の外",
+  wfCapOutside: "worktree の外の編集",
   wfCapAllowed: "許可",
   wfCapDeclined: "拒否",
   wfMaxSessions: "最大 {count} 件",

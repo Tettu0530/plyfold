@@ -97,7 +97,7 @@ export const subagent: Record<keyof typeof source, string> = {
   wfCapRead: "Ler e pesquisar arquivos",
   wfCapEdit: "Editar dentro do worktree",
   wfCapRun: "Executar comandos",
-  wfCapOutside: "Fora do worktree",
+  wfCapOutside: "Editar arquivos fora do worktree",
   wfCapAllowed: "Permitido",
   wfCapDeclined: "Recusado",
   wfMaxSessions: "No máximo {count}",

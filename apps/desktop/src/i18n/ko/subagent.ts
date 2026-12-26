@@ -97,7 +97,7 @@ export const subagent: Record<keyof typeof source, string> = {
   wfCapRead: "파일 읽기와 검색",
   wfCapEdit: "worktree 안에서 편집",
   wfCapRun: "명령 실행",
-  wfCapOutside: "worktree 밖",
+  wfCapOutside: "worktree 밖의 파일 편집",
   wfCapAllowed: "허용",
   wfCapDeclined: "거부",
   wfMaxSessions: "최대 {count}개",

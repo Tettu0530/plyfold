@@ -220,14 +220,15 @@ A workflow runs under limits the agent proposes in `run_workflow` and the person
 
 | Argument | What it limits | Default |
 | --- | --- | --- |
-| `access` | The sandbox its sessions run in, without asking: `read_only` (read and search files), `workspace_write` (also edit inside their own worktree) or `full_access` (also run commands). Nothing outside the worktree is allowed at any level. The approval card shows what each level allows and lets the person pick another. The old names `read`, `edit` and `commands` are still accepted | `full_access` |
+| `access` | The sandbox its sessions run in, without asking: `read_only` (read and search files), `workspace_write` (also edit inside their own worktree) or `full_access` (also run commands). Only `full_access` reads files outside the worktree and the repository, and no level lets the edit tools change anything outside the worktree. The approval card shows what each level allows and lets the person pick another. The old names `read`, `edit` and `commands` are still accepted | `full_access` |
 | `profiles` | The only profiles `plyfold.agent` may use | any |
 | `max_sessions` | Sessions it may start in all | 50 |
 | `budget_tokens` | Tokens its sessions may use in all, counted from their usage after each turn; past it nothing more starts and the workflow fails with the reason | none |
 
 A workflow's sessions never ask the person for permission. Plyfold answers each request by the access level and
-declines the rest, which the agent sees as a refusal. Reading outside the session's worktree and the repository is
-declined at every level, and so is editing outside the worktree. Where the agent has a mode that asks before acting
+declines the rest, which the agent sees as a refusal. Reading outside the session's worktree and the repository
+needs `full_access`, whose commands can read there anyway. Editing outside the worktree with the edit tools is declined at
+every level. Where the agent has a mode that asks before acting
 (Claude Code's `default`, Codex's `read-only`, Antigravity's `default`), Plyfold switches the session to it, so every
 action comes to Plyfold to answer, and keeps it there: while the workflow runs, the session's mode cannot be changed
 (a mode that never asks, such as `yolo`, would skip Plyfold's answers). Sessions started with `delegate` work the same
