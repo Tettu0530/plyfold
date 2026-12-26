@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { FileView } from "./FilesPane";
+import { FileView } from "./FileView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

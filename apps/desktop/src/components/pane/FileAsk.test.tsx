@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "@/i18n";
 import { addFileRemark, fileRemarksOf, removeFileRemark, removeFileRemarks, setFileRemarkNote } from "@/state/fileRemarks";
 import { remarksPrompt } from "./FileAsk";
-import { FileView } from "./FilesPane";
+import { FileView } from "./FileView";
 
 // Tests run in node: a small in-memory stand-in for the browser's storage
 const stored = new Map<string, string>();
