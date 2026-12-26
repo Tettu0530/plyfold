@@ -49,6 +49,18 @@ No device can use a terminal, edit files directly, change settings, profiles or 
 
 A permission or workflow too long to show in full can only be refused from a phone. Allow it on the computer, where all of it can be read. When the phone and the computer both answer, the first answer counts.
 
+## One phone, several computers
+
+The page on your phone can hold all your computers. You add it to the Home Screen once, from the first one.
+
+1. On the computer to add, set Remote up as above (steps 1 and 2) and choose **Get a code**.
+2. On the phone, open Settings → **Add a computer**. Pick it from the list, which has the computers in your tailnet that are on, or enter its address. Then enter the code.
+3. Approve the phone on that computer. What the phone may do is set on each computer.
+
+Waiting requests from all of them are in one list, notifications come from each, and the Sessions tab switches between them. All must be in the same tailnet and have Plyfold 0.31 or later.
+
+The phone connects to each computer directly, and none passes on what another one says. The page itself comes from the first computer, and the phone keeps a copy: when that computer is asleep, the others still work.
+
 ## From another computer
 
 A second computer can work in this one's Plyfold, in a window of its own. Both need Plyfold, in the same version, and Tailscale.
@@ -79,6 +91,7 @@ Your computer sends them straight to the push service of the phone's browser mak
 
 - The server listens on `127.0.0.1` only. It answers requests for the computer's own tailnet name and refuses those from other sites.
 - Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. A linked computer keeps its token in the operating system's credential store. The computer stores only its hash, in `remote.json`.
+- A computer answers the page of another one only within the same tailnet, and only for a phone that paired with it from that page. Each computer has its own cookie, and the page has no token to give away.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 
 Lost your phone? Choose **Unpair** for it in Settings → Connections, and remove it from your tailnet.

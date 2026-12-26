@@ -252,7 +252,7 @@ impl Remote {
     }
 
     async fn learn_host(self: Arc<Self>) {
-        let _ = self.name.set(crate::link::own_name().await);
+        let _ = self.name.set(format!("{}{}", crate::link::own_name().await, if *PORT == 47831 { " (Test)" } else { "" }));
         let network = tailscale().await;
         self.know(&network);
     }
