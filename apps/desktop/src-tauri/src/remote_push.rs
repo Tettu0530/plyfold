@@ -134,11 +134,8 @@ pub(crate) enum Sent {
     Refused(String),
 }
 
-static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
-    // Already done when the updater came first
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder().timeout(Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build().ok()
-});
+static CLIENT: LazyLock<Option<reqwest::Client>> =
+    LazyLock::new(|| reqwest::Client::builder().timeout(Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build().ok());
 
 /// `topic`: a newer notification of the same topic replaces one the phone has not received yet
 pub(crate) async fn send(sender: &Sender, to: &Subscription, topic: &str, urgent: bool, text: &str) -> Sent {
