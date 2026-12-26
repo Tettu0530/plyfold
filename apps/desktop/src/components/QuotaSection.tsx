@@ -6,6 +6,7 @@ import { api, inTauri } from "@/lib/api";
 import type { QuotaReport, QuotaWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { FIVE_HOUR_MINUTES, planName } from "@/state/quotaSummary";
+import { Spinner } from "./agentLogo";
 
 /** "2 hours 15 minutes" from now, in the units that matter at that distance */
 export function remaining(t: ReturnType<typeof useT>, at: number, now: number): string {
@@ -138,13 +139,13 @@ export function QuotaSection({ profile }: { profile: string }) {
         <QuotaUpdatedAt at={updatedAt} />
         <button
           type="button"
-          aria-label={t("quota.refresh")}
-          title={t("quota.refresh")}
+          aria-label={t(loading ? "quota.loading" : "quota.refresh")}
+          title={t(loading ? "quota.loading" : "quota.refresh")}
           disabled={loading}
           onClick={load}
-          className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+          className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none"
         >
-          <RotateCw className="size-3.5" aria-hidden />
+          {loading ? <Spinner className="size-3.5" aria-hidden /> : <RotateCw className="size-3.5" aria-hidden />}
         </button>
       </div>
       <QuotaWindows report={report} />

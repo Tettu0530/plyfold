@@ -74,7 +74,7 @@ export function RepoSettings({ open, onOpen, onError }: { open: string | null; o
           <h3 className="text-sm font-medium">{current.settings.name || base(current.path)}</h3>
           <span className="font-mono text-xs break-all text-muted-foreground select-text">{current.path}</span>
         </div>
-        <RepoForm key={current.path} settings={current.settings} onSave={save} />
+        <RepoForm key={current.path} folder={base(current.path)} settings={current.settings} onSave={save} />
       </div>
     );
   }
@@ -114,7 +114,7 @@ export function RepoSettings({ open, onOpen, onError }: { open: string | null; o
   );
 }
 
-function RepoForm({ settings, onSave }: { settings: Settings; onSave: (s: Settings) => void }) {
+function RepoForm({ folder, settings, onSave }: { folder: string; settings: Settings; onSave: (s: Settings) => void }) {
   const t = useT();
   const [name, setName] = useState(settings.name ?? "");
   const [setup, setSetup] = useState(settings.setup);
@@ -129,10 +129,11 @@ function RepoForm({ settings, onSave }: { settings: Settings; onSave: (s: Settin
       .filter(Boolean);
   return (
     <div className="flex flex-col gap-5">
-      <Field id="repo-name" label={t("settings.repoName")} detail={t("settings.repoNameDetail")}>
+      <Field id="repo-name" label={t("settings.repoName")}>
         <Input
           id="repo-name"
           value={name}
+          placeholder={folder}
           maxLength={80}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => name.trim() !== (settings.name ?? "") && onSave({ ...settings, name: name.trim() })}
@@ -177,7 +178,7 @@ function RepoForm({ settings, onSave }: { settings: Settings; onSave: (s: Settin
           className="min-h-16 font-mono text-xs"
         />
       </Field>
-      <Field id="repo-review" label={t("settings.repoReview")} detail={t("settings.repoReviewDetail")}>
+      <Field id="repo-review" label={t("settings.repoReview")}>
         <Textarea
           id="repo-review"
           value={review}
@@ -187,7 +188,7 @@ function RepoForm({ settings, onSave }: { settings: Settings; onSave: (s: Settin
           className="min-h-20 text-xs"
         />
       </Field>
-      <Field id="repo-reviewer" label={t("settings.repoReviewer")} detail={t("settings.repoReviewerDetail")}>
+      <Field id="repo-reviewer" label={t("settings.repoReviewer")}>
         <Select value={settings.reviewer || NO_REVIEWER} onValueChange={(v) => onSave({ ...settings, reviewer: v === NO_REVIEWER ? "" : v })}>
           <SelectTrigger id="repo-reviewer" className="w-full max-w-64">
             <SelectValue />
@@ -203,10 +204,7 @@ function RepoForm({ settings, onSave }: { settings: Settings; onSave: (s: Settin
         </Select>
       </Field>
       <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <span className="font-medium">{t("settings.repoAllow")}</span>
-          <span className="text-xs leading-relaxed text-muted-foreground">{t("settings.repoAllowDetail")}</span>
-        </div>
+        <span className="font-medium">{t("settings.repoAllow")}</span>
         {KINDS.map((k) => (
           <label key={k.value} htmlFor={`repo-allow-${k.value}`} className="flex items-center justify-between gap-6">
             <span>{t(k.label)}</span>
@@ -222,14 +220,14 @@ function RepoForm({ settings, onSave }: { settings: Settings; onSave: (s: Settin
   );
 }
 
-function Field({ id, label, detail, children }: { id: string; label: string; detail: string; children: React.ReactNode }) {
+function Field({ id, label, detail, children }: { id: string; label: string; detail?: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-1">
         <label htmlFor={id} className="font-medium">
           {label}
         </label>
-        <span className="text-xs leading-relaxed text-muted-foreground">{detail}</span>
+        {detail && <span className="text-xs leading-relaxed text-muted-foreground">{detail}</span>}
       </div>
       {children}
     </div>

@@ -8,7 +8,7 @@ import type { QuotaReport, QuotaWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DEFAULT_QUOTA_SUMMARY_WINDOW, isUsageBased, planName, quotaSummary, sortQuotaProfiles, splitWindows } from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
-import { agentName, profileTitle, ProviderLogo } from "./icons";
+import { agentName, profileTitle, ProviderLogo, Spinner } from "./icons";
 import { elapsedShare, fetchQuota, QuotaUpdatedAt, remaining, supportsQuota, windowDuration } from "./QuotaSection";
 
 /** Opening the list reads a profile again only when what is shown is older than this */
@@ -192,13 +192,13 @@ export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
           <QuotaUpdatedAt at={updatedAt} />
           <button
             type="button"
-            aria-label={t("quota.refresh")}
-            title={t("quota.refresh")}
+            aria-label={t(loading ? "quota.loading" : "quota.refresh")}
+            title={t(loading ? "quota.loading" : "quota.refresh")}
             disabled={loading}
             onClick={() => load(profiles.map((p) => p.name))}
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none"
           >
-            <RotateCw className="size-3.5" aria-hidden />
+            {loading ? <Spinner className="size-3.5" aria-hidden /> : <RotateCw className="size-3.5" aria-hidden />}
           </button>
         </div>
         <UsageList profiles={profiles} reports={reports} />

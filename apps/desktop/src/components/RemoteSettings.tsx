@@ -72,9 +72,11 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
             </label>
             <span className="rounded-sm border px-1.5 text-xs text-muted-foreground">{t("remote.beta")}</span>
           </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.enableHint")}</p>
-          <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.viewOnly")}</p>
-          {!enabled && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.certificateNote")}</p>}
+          {!enabled && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("remote.enableHint")} {t("remote.certificateNote")}
+            </p>
+          )}
         </div>
         <Switch id="remote-on" checked={enabled} onCheckedChange={onChange} />
       </div>
