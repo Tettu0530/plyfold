@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 
-import { applyUpdate, beginTurn, emptyTranscript, endTurn, recordFormRequested, recordFormResolved } from "@/state/transcript";
+import { quoteBlock } from "@/lib/quote";
+import { applyUpdate, beginTurn, emptyTranscript, endTurn, recordFormRequested, recordFormResolved, type TranscriptItem } from "@/state/transcript";
 import { Transcript } from "./Transcript";
 
 it("groups only consecutive tool calls, keeping each group where it happened, and shows actions only on the final answer", () => {
@@ -73,4 +74,20 @@ it("shows a message to another session with its mention where it was written, or
   const leading = renderToStaticMarkup(<Transcript items={[item("Ship it")]} info={null} streaming={false} />);
   expect(leading.match(/data-session-mention/g)).toHaveLength(1);
   expect(leading.indexOf("data-session-mention")).toBeLessThan(leading.indexOf("Ship it"));
+});
+
+it("folds a message from another session, and marks a slash command and a quoted answer in the person's own", () => {
+  const received: TranscriptItem = { kind: "session_received", sender: { id: "s2", title: "Other" }, reply: false, text: "Please look", at: null };
+  const html = renderToStaticMarkup(
+    <Transcript
+      items={[received, { kind: "user", text: "/review now" }, { kind: "user", text: `${quoteBlock("An answer")}Why?` }]}
+      info={null}
+      streaming={false}
+      commands={[{ name: "review", description: "", hint: null }]}
+    />,
+  );
+  expect(html).toContain('data-session-event="request"');
+  expect(html).toContain('<span class="text-command">/review</span> now');
+  expect(html).toMatch(/line-clamp-3">An answer<\/span>/);
+  expect(html).toContain("Why?");
 });

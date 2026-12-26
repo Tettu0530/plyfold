@@ -11,7 +11,6 @@ import type { MdCodec, MdNode } from "@/lib/mdBlocks";
 
 /** GitHub's alert kinds, written `> [!NOTE]` on the first line of a quote */
 export const CALLOUT_KINDS = ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"] as const;
-export type CalloutKind = (typeof CALLOUT_KINDS)[number];
 
 const ALERT = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\n|$)/i;
 

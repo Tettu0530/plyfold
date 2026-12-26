@@ -1,0 +1,255 @@
+// The person's own messages, and messages to and from other sessions
+
+import type { SlashCommand } from "@/lib/types";
+import { recipientMentions, recipientProfile, sessionAddress, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
+import { splitQuote } from "@/lib/quote";
+import { useState } from "react";
+import { contentLang, useT } from "@/i18n";
+import { ChevronRight, Mail, Quote, Reply } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { isListedRecord, useStore } from "@/state/store";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { TranscriptItem } from "@/state/transcript";
+import { commandAt } from "./Slash";
+import { ProfileMention } from "./ProfileMention";
+import { PromptBubble } from "./transcriptParts";
+import { Marked } from "./Marked";
+import { SESSION_MENTION } from "./chip";
+import { agentName, StatusIcon, statusLabelKey } from "../icons";
+import { fullTime, hhmm } from "./TranscriptTime";
+import { isWorkflowSender } from "./workflowParts";
+import { WorkflowDone } from "./WorkflowCard";
+
+/** A sent message, with a slash command at its start in blue */
+function CommandText({ text, commands }: { text: string; commands: SlashCommand[] }) {
+  const command = commandAt(text, commands);
+  if (!command) return <>{text}</>;
+  const head = command.name.length + 1;
+  return (
+    <>
+      <span className="text-command">{text.slice(0, head)}</span>
+      {text.slice(head)}
+    </>
+  );
+}
+
+/** A message to another session or to profiles, with each mention of them in the text marked (a slash command still leads) */
+function MentionText({
+  text,
+  recipient,
+  profiles,
+  commands,
+}: {
+  text: string;
+  recipient?: SessionPeer;
+  profiles?: SessionRecipient[];
+  commands: SlashCommand[];
+}) {
+  const tokens = recipientMentions(text, recipient ? [{ id: recipient.id, address: sessionAddress(recipient) }] : (profiles ?? []))?.tokens ?? [];
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const token of tokens) {
+    const before = text.slice(at, token.start);
+    parts.push(at === 0 ? <CommandText key={`t${at}`} text={before} commands={commands} /> : before);
+    parts.push(
+      recipient ? (
+        <SessionMention key={`m${token.start}`} peer={recipient} />
+      ) : (
+        <ProfileMention key={`m${token.start}`} name={recipientProfile(token) ?? ""} text={text.slice(token.start, token.end)} />
+      ),
+    );
+    at = token.end;
+  }
+  parts.push(at === 0 ? <CommandText key="rest" text={text} commands={commands} /> : text.slice(at));
+  return <>{parts}</>;
+}
+
+export function UserPrompt({
+  text,
+  recipient,
+  profiles,
+  commands,
+  query,
+  active,
+  expanded,
+  setExpanded,
+}: {
+  text: string;
+  recipient?: SessionPeer;
+  profiles?: SessionRecipient[];
+  commands: SlashCommand[];
+  query: string;
+  active: number | null;
+  expanded: boolean;
+  setExpanded: (expanded: boolean) => void;
+}) {
+  const revealingMatch = active !== null;
+  // A side-chat question carries the answer it is about: shown as a card (not while finding, so matches line up with the text)
+  const split = query ? null : splitQuote(text);
+  const [quoteOpen, setQuoteOpen] = useState(false);
+  const mentioned = !!recipient && !!recipientMentions(text, [{ id: recipient.id, address: sessionAddress(recipient) }]);
+
+  return (
+    <PromptBubble lang={contentLang(text)} expanded={expanded} setExpanded={setExpanded} revealing={revealingMatch}>
+      {/* The leading address is not part of what was sent: show it, unless the text already names the session */}
+      {recipient && !mentioned && (
+        <>
+          <SessionMention peer={recipient} />{" "}
+        </>
+      )}
+      {split && (
+        <button
+          type="button"
+          aria-expanded={quoteOpen}
+          onClick={() => setQuoteOpen(!quoteOpen)}
+          className="mb-1.5 flex w-full items-start gap-2 rounded-md border-l-2 bg-background/60 px-2 py-1 text-left text-xs text-muted-foreground"
+        >
+          <Quote className="mt-0.5 size-3 shrink-0" aria-hidden />
+          <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{split.quote}</span>
+        </button>
+      )}
+      {query ? (
+        <Marked text={text} query={query} active={active} />
+      ) : mentioned || profiles ? (
+        <MentionText text={split ? split.rest : text} recipient={recipient} profiles={profiles} commands={commands} />
+      ) : (
+        <CommandText text={split ? split.rest : text} commands={commands} />
+      )}
+    </PromptBubble>
+  );
+}
+
+/** `compact` keeps it on one line, cut short, for a header row that has other things beside it */
+function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?: boolean }) {
+  const tr = useT();
+  const record = useStore((s) => {
+    const r = s.records[peer.id];
+    return r && isListedRecord(r) ? r : null;
+  });
+  const text = `@${sessionAddress(peer)}`;
+  const className = cn(SESSION_MENTION, compact ? "block max-w-[40%] shrink-0 truncate whitespace-nowrap" : "min-w-0 wrap-anywhere");
+  if (record === null) {
+    return (
+      <span data-session-mention className={className}>
+        {text}
+      </span>
+    );
+  }
+  const label = tr("transcript.openMentionedSession", { title: record.title });
+  const folder = (record.worktree_path ?? record.repo_path)?.split(/[\\/]/).filter(Boolean).pop();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-session-mention
+          aria-label={label}
+          className={cn(
+            className,
+            !compact && "inline",
+            "cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
+          )}
+          onClick={() => void useStore.getState().switchToSession(peer.id).catch(console.error)}
+        >
+          {text}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="flex max-w-80 flex-col gap-0.5">
+        <span className="font-medium wrap-anywhere">{record.title}</span>
+        <span className="flex items-center gap-1.5">
+          <StatusIcon status={record.status} chat={record.chat} className="size-3" />
+          {tr(statusLabelKey(record.status, record.chat))}
+        </span>
+        <span className="opacity-80">
+          {agentName(record.agent)} · {record.profile}
+        </span>
+        {(record.branch || folder) && <span className="font-mono opacity-80 wrap-anywhere">{record.branch ?? folder}</span>}
+        <span className="opacity-80">{tr("transcript.mentionUpdated", { time: fullTime(record.updated_at) })}</span>
+        <span className="opacity-60">{label}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** A message to or from another session, folded like a tool call: who and when on the header, the text on opening */
+function SessionMessage({
+  icon: Icon,
+  label,
+  peer,
+  at,
+  text,
+  kind,
+  query,
+  active,
+}: {
+  icon: typeof Mail;
+  label: string;
+  peer: SessionPeer;
+  at: number | null;
+  text: string;
+  kind: string;
+  query: string;
+  active: number | null;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  // The match being looked at may be in the text, which is folded until then
+  const open = expanded || active !== null;
+  const preview = text.replace(/\s+/g, " ").trim();
+  // The same frame as a run of tool calls
+  return (
+    <div data-session-event={kind} className="w-full min-w-0 overflow-hidden rounded-[10px] border bg-card text-xs">
+      <div className="flex min-w-0 items-center gap-x-2 px-2.5 py-2 hover:bg-accent/50">
+        <button
+          type="button"
+          aria-expanded={open}
+          disabled={!text}
+          onClick={() => setExpanded(!open)}
+          className="flex min-w-0 grow items-center gap-x-2 text-left text-muted-foreground"
+        >
+          <ChevronRight className={cn("size-3.5 shrink-0", open && "rotate-90", !text && "invisible")} aria-hidden />
+          <Icon className="size-3.5 shrink-0" aria-hidden />
+          <span className="shrink-0">{label}</span>
+          {!open && preview && <span className="min-w-0 truncate">{preview}</span>}
+        </button>
+        <SessionMention peer={peer} compact />
+        {at != null && (
+          <time dateTime={new Date(at).toISOString()} title={fullTime(at)} className="shrink-0 font-mono text-muted-foreground tabular">
+            {hhmm(at)}
+          </time>
+        )}
+      </div>
+      {open && text && (
+        <p lang={contentLang(text)} className="m-0 border-t px-3 py-2 wrap-anywhere whitespace-pre-wrap select-text">
+          {query ? <Marked text={text} query={query} active={active} /> : text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function SessionReceived({
+  item,
+  query,
+  active,
+  sessionId,
+}: {
+  item: Extract<TranscriptItem, { kind: "session_received" }>;
+  query: string;
+  active: number | null;
+  sessionId?: string;
+}) {
+  const tr = useT();
+  if (item.reply && isWorkflowSender(item.sender) && !query) return <WorkflowDone sessionId={sessionId} peer={item.sender} text={item.text} at={item.at} />;
+  return (
+    <SessionMessage
+      icon={item.reply ? Reply : Mail}
+      label={tr(item.reply ? "transcript.sessionReplyReceived" : "transcript.sessionMessageReceived")}
+      peer={item.sender}
+      at={item.at}
+      text={item.text}
+      kind={item.reply ? "reply" : "request"}
+      query={query}
+      active={active}
+    />
+  );
+}
