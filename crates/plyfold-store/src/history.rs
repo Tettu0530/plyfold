@@ -1,5 +1,7 @@
 //! The session log as the window rebuilds its transcript from it, and the transcript it saves
 
+use std::borrow::Cow;
+
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +20,13 @@ pub struct History {
 pub struct HistoryCursor {
     pub after: i64,
     pub replaying: bool,
+}
+
+/// One part of a saved transcript, and the page index where the next part starts (None at the end)
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TranscriptPageChunk {
+    pub pages: Vec<String>,
+    pub next: Option<i64>,
 }
 
 /// One part of a session's log, the id of the latest event read for it, and where the next part starts (None at the
@@ -41,32 +50,35 @@ impl Store {
         let mut kept: Vec<Option<EventRecord>> = Vec::new();
         let mut last_list: Option<usize> = None;
         let (mut upto, mut size, mut read, mut more) = (after, 0, 0, false);
-        let conn = self.read_conn();
-        let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id")?;
-        // Row by row, so a page of large events is never in memory whole
-        for ev in stmt.query_map(params![session_id, after], crate::row_to_event)? {
-            let mut ev = ev?;
-            upto = ev.id;
-            read += 1;
-            if let Some(mark) = replay_mark(ev.kind, &ev.payload) {
-                replaying = mark;
-            }
-            if !(replaying && is_resent_update(&ev)) {
-                if is_command_list(&ev) {
-                    if let Some(i) = last_list {
-                        kept[i] = None;
-                    }
-                    last_list = Some(kept.len());
+        {
+            let conn = self.read_conn();
+            let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id")?;
+            // Row by row, so a page of large events is never in memory whole
+            for ev in stmt.query_map(params![session_id, after], crate::row_to_event)? {
+                let mut ev = ev?;
+                upto = ev.id;
+                read += 1;
+                if let Some(mark) = replay_mark(ev.kind, &ev.payload) {
+                    replaying = mark;
                 }
-                drop_media(&mut ev);
-                size += ev.payload.len();
-                kept.push(Some(ev));
-            }
-            if size >= budget || read >= EVENTS {
-                more = true;
-                break;
+                if !(replaying && is_resent_update(&ev)) {
+                    if is_command_list(&ev) {
+                        if let Some(i) = last_list {
+                            kept[i] = None;
+                        }
+                        last_list = Some(kept.len());
+                    }
+                    drop_media(&mut ev);
+                    size += ev.payload.len();
+                    kept.push(Some(ev));
+                }
+                if size >= budget || read >= EVENTS {
+                    more = true;
+                    break;
+                }
             }
         }
+        // Reader lock is released before coalescing chunks so concurrent store reads are not blocked.
         let next = more.then_some(HistoryCursor { after: upto, replaying });
         Ok(HistoryPage { events: coalesce_chunks(kept.into_iter().flatten().collect()), upto, next })
     }
@@ -120,14 +132,53 @@ impl Store {
     /// A saved transcript, when it was saved in this `format` and the log has not grown since. The pages in order:
     /// the first holds everything but the items, the rest hold the items
     pub fn transcript_pages(&self, session_id: &str, format: &str) -> Result<Option<Vec<String>>, StoreError> {
+        Ok(self.transcript_pages_chunk(session_id, format, 0, usize::MAX)?.map(|chunk| chunk.pages))
+    }
+
+    /// The next part of a saved transcript starting at page `from_page`, up to about `budget` bytes (always at least
+    /// one page). Checks page metadata before reading any `body` blobs so stale or wrong-format saves return cheaply
+    pub fn transcript_pages_chunk(&self, session_id: &str, format: &str, from_page: i64, budget: usize) -> Result<Option<TranscriptPageChunk>, StoreError> {
+        if from_page < 0 {
+            return Ok(None);
+        }
         let last = self.last_event_id(session_id)?;
         let conn = self.read_conn();
-        let mut stmt = conn.prepare_cached("SELECT page, format, upto, body FROM transcript_pages WHERE session_id = ?1 ORDER BY page")?;
-        let rows = stmt
-            .query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let complete = !rows.is_empty() && rows.iter().enumerate().all(|(i, (page, f, upto, _))| *page == i as i64 && f == format && *upto == last);
-        Ok(complete.then(|| rows.into_iter().map(|(.., body)| body).collect()))
+        let mut meta_stmt = conn.prepare_cached("SELECT page, format, upto FROM transcript_pages WHERE session_id = ?1 ORDER BY page")?;
+        let mut expected_page = 0i64;
+        let mut valid = true;
+        let mut meta_rows = meta_stmt.query([session_id])?;
+        while let Some(row) = meta_rows.next()? {
+            let page: i64 = row.get(0)?;
+            let fmt = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let upto: i64 = row.get(2)?;
+            if page != expected_page || fmt != format || upto != last {
+                valid = false;
+                break;
+            }
+            expected_page += 1;
+        }
+        drop(meta_rows);
+        if !valid || expected_page == 0 || from_page >= expected_page {
+            return Ok(None);
+        }
+
+        let mut body_stmt = conn.prepare_cached("SELECT page, body FROM transcript_pages WHERE session_id = ?1 AND page >= ?2 ORDER BY page")?;
+        let mut pages = Vec::new();
+        let mut size = 0usize;
+        let mut last_page = from_page;
+        let mut rows = body_stmt.query(params![session_id, from_page])?;
+        while let Some(row) = rows.next()? {
+            let page: i64 = row.get(0)?;
+            let body: String = row.get(1)?;
+            size += body.len();
+            pages.push(body);
+            last_page = page;
+            if size >= budget {
+                break;
+            }
+        }
+        let next = (last_page + 1 < expected_page).then_some(last_page + 1);
+        Ok(Some(TranscriptPageChunk { pages, next }))
     }
 
     /// Save a transcript built from the log up to event `upto`, replacing any earlier one. Refused (Ok(false)) when
@@ -186,60 +237,76 @@ fn is_prompt(ev: &EventRecord) -> bool {
         && serde_json::from_str::<serde_json::Value>(&ev.payload).is_ok_and(|v| v["method"] == "session/prompt")
 }
 
-struct ParsedTextChunk {
-    jsonrpc: Option<String>,
-    acp_session_id: Option<String>,
+struct ParsedTextChunk<'a> {
+    jsonrpc: Option<Cow<'a, str>>,
+    acp_session_id: Option<Cow<'a, str>>,
     update_kind: &'static str,
-    text: String,
+    text: Cow<'a, str>,
 }
 
-fn parse_coalesceable_chunk(ev: &EventRecord) -> Option<ParsedTextChunk> {
+/// Reject explicit `"jsonrpc": null` while allowing the field to be omitted, matching the prior Value check
+fn deserialize_non_null_cow<'de, D>(de: D) -> Result<Option<Cow<'de, str>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Cow::<str>::deserialize(de).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawChunkFrame<'a> {
+    #[serde(default, borrow, deserialize_with = "deserialize_non_null_cow")]
+    jsonrpc: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    method: Cow<'a, str>,
+    #[serde(borrow)]
+    params: RawChunkParams<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawChunkParams<'a> {
+    #[serde(default, borrow, rename = "sessionId")]
+    session_id: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    update: RawChunkUpdate<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawChunkUpdate<'a> {
+    #[serde(borrow, rename = "sessionUpdate")]
+    session_update: Cow<'a, str>,
+    #[serde(borrow)]
+    content: RawChunkContent<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawChunkContent<'a> {
+    #[serde(borrow, rename = "type")]
+    kind: Cow<'a, str>,
+    #[serde(borrow)]
+    text: Cow<'a, str>,
+}
+
+fn parse_coalesceable_chunk(ev: &EventRecord) -> Option<ParsedTextChunk<'_>> {
     if !matches!(ev.kind, EventKind::FrameIn | EventKind::ForkIn) {
         return None;
     }
     if !ev.payload.contains("\"agent_message_chunk\"") && !ev.payload.contains("\"agent_thought_chunk\"") {
         return None;
     }
-    let val: serde_json::Value = serde_json::from_str(&ev.payload).ok()?;
-    let obj = val.as_object()?;
-    if obj.contains_key("id") || obj.get("method").and_then(|v| v.as_str()) != Some("session/update") {
+    let frame: RawChunkFrame<'_> = serde_json::from_str(&ev.payload).ok()?;
+    if frame.method != "session/update" || frame.params.update.content.kind != "text" {
         return None;
     }
-    // Only touch standard JSON-RPC notifications without unexpected top-level keys.
-    for key in obj.keys() {
-        if key != "jsonrpc" && key != "method" && key != "params" {
-            return None;
-        }
-    }
-    let jsonrpc = match obj.get("jsonrpc") {
-        None => None,
-        Some(v) => Some(v.as_str()?.to_owned()),
-    };
-    let params = obj.get("params")?.as_object()?;
-    for key in params.keys() {
-        if key != "sessionId" && key != "update" {
-            return None;
-        }
-    }
-    let acp_session_id = match params.get("sessionId") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(v) => Some(v.as_str()?.to_owned()),
-    };
-    let update = params.get("update")?.as_object()?;
-    if update.len() != 2 {
-        return None;
-    }
-    let update_kind = match update.get("sessionUpdate")?.as_str()? {
+    let update_kind = match frame.params.update.session_update.as_ref() {
         "agent_message_chunk" => "agent_message_chunk",
         "agent_thought_chunk" => "agent_thought_chunk",
         _ => return None,
     };
-    let content = update.get("content")?.as_object()?;
-    if content.len() != 2 || content.get("type").and_then(|v| v.as_str()) != Some("text") {
-        return None;
-    }
-    let text = content.get("text")?.as_str()?.to_owned();
-    Some(ParsedTextChunk { jsonrpc, acp_session_id, update_kind, text })
+    Some(ParsedTextChunk { jsonrpc: frame.jsonrpc, acp_session_id: frame.params.session_id, update_kind, text: frame.params.update.content.text })
 }
 
 struct PendingChunkRun {
@@ -251,29 +318,49 @@ struct PendingChunkRun {
     count: usize,
 }
 
+#[derive(Serialize)]
+struct MergedChunkFrame<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jsonrpc: Option<&'a str>,
+    method: &'static str,
+    params: MergedChunkParams<'a>,
+}
+
+#[derive(Serialize)]
+struct MergedChunkParams<'a> {
+    #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
+    update: MergedChunkUpdate<'a>,
+}
+
+#[derive(Serialize)]
+struct MergedChunkUpdate<'a> {
+    #[serde(rename = "sessionUpdate")]
+    session_update: &'static str,
+    content: MergedChunkContent<'a>,
+}
+
+#[derive(Serialize)]
+struct MergedChunkContent<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: &'a str,
+}
+
 impl PendingChunkRun {
     fn into_event(mut self) -> EventRecord {
         if self.count <= 1 {
             return self.record;
         }
-        let mut params = serde_json::Map::with_capacity(2);
-        if let Some(sid) = self.acp_session_id {
-            params.insert("sessionId".into(), serde_json::Value::String(sid));
-        }
-        params.insert(
-            "update".into(),
-            serde_json::json!({
-                "sessionUpdate": self.update_kind,
-                "content": { "type": "text", "text": self.text }
-            }),
-        );
-        let mut root = serde_json::Map::with_capacity(3);
-        if let Some(v) = self.jsonrpc {
-            root.insert("jsonrpc".into(), serde_json::Value::String(v));
-        }
-        root.insert("method".into(), serde_json::Value::String("session/update".into()));
-        root.insert("params".into(), serde_json::Value::Object(params));
-        if let Ok(serialized) = serde_json::to_string(&serde_json::Value::Object(root)) {
+        let frame = MergedChunkFrame {
+            jsonrpc: self.jsonrpc.as_deref(),
+            method: "session/update",
+            params: MergedChunkParams {
+                session_id: self.acp_session_id.as_deref(),
+                update: MergedChunkUpdate { session_update: self.update_kind, content: MergedChunkContent { kind: "text", text: &self.text } },
+            },
+        };
+        if let Ok(serialized) = serde_json::to_string(&frame) {
             self.record.payload = serialized;
         }
         self.record
@@ -309,9 +396,9 @@ pub(crate) fn coalesce_chunks(events: Vec<EventRecord>) -> Vec<EventRecord> {
             if let Some(run) = pending.as_mut()
                 && run.record.kind == ev.kind
                 && run.record.session_id == ev.session_id
-                && run.acp_session_id == chunk.acp_session_id
+                && run.acp_session_id.as_deref() == chunk.acp_session_id.as_deref()
                 && run.update_kind == chunk.update_kind
-                && run.jsonrpc == chunk.jsonrpc
+                && run.jsonrpc.as_deref() == chunk.jsonrpc.as_deref()
             {
                 run.text.push_str(&chunk.text);
                 run.count += 1;
@@ -320,14 +407,11 @@ pub(crate) fn coalesce_chunks(events: Vec<EventRecord>) -> Vec<EventRecord> {
             if let Some(prev) = pending.take() {
                 out.push(prev.into_event());
             }
-            pending = Some(PendingChunkRun {
-                record: ev,
-                jsonrpc: chunk.jsonrpc,
-                acp_session_id: chunk.acp_session_id,
-                update_kind: chunk.update_kind,
-                text: chunk.text,
-                count: 1,
-            });
+            let jsonrpc = chunk.jsonrpc.map(Cow::into_owned);
+            let acp_session_id = chunk.acp_session_id.map(Cow::into_owned);
+            let update_kind = chunk.update_kind;
+            let text = chunk.text.into_owned();
+            pending = Some(PendingChunkRun { record: ev, jsonrpc, acp_session_id, update_kind, text, count: 1 });
         } else {
             if let Some(prev) = pending.take() {
                 out.push(prev.into_event());

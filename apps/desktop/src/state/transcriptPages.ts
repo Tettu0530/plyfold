@@ -11,6 +11,8 @@ export const TRANSCRIPT_FORMAT = 3;
 
 /** Items per page, ended at the next prompt so a page holds whole turns (later, pages load as the view scrolls) */
 const PAGE_ITEMS = 200;
+/** Hard cap for a single giant turn with no user prompts, so one page never exceeds the chunked IPC budget */
+const MAX_PAGE_ITEMS = 1000;
 
 export interface Restored {
   transcript: Transcript;
@@ -24,15 +26,22 @@ interface Meta {
   commands: SlashCommand[];
 }
 
-/** The pages to save: everything but the items first, then the items in whole turns. JSON text, written now, so
- * later changes to these objects do not reach what is saved */
+function isMeta(value: unknown): value is Meta {
+  if (!value || typeof value !== "object") return false;
+  const meta = value as Partial<Meta>;
+  return !!meta.transcript && typeof meta.transcript === "object" && Array.isArray(meta.subagents) && Array.isArray(meta.commands);
+}
+
+/** The pages to save: everything but the items first, then the items in whole turns (capped for giant single turns).
+ * JSON text, written now, so later changes to these objects do not reach what is saved */
 export function toPages(r: Restored): string[] {
   const { items, ...rest } = r.transcript;
   const meta: Meta = { transcript: rest, subagents: r.subagents, commands: r.commands };
   const pages = [JSON.stringify(meta)];
   let start = 0;
   for (let i = PAGE_ITEMS; i < items.length; i++) {
-    if (items[i].kind === "user" && i - start >= PAGE_ITEMS) {
+    const span = i - start;
+    if ((items[i].kind === "user" && span >= PAGE_ITEMS) || span >= MAX_PAGE_ITEMS) {
       pages.push(JSON.stringify(items.slice(start, i)));
       start = i;
     }
@@ -41,12 +50,41 @@ export function toPages(r: Restored): string[] {
   return pages;
 }
 
+export interface PageReader {
+  /** Append one IPC chunk of saved pages; returns false when the chunk is malformed */
+  add(pages: unknown): boolean;
+  finish(): Restored | null;
+}
+
+/** Incrementally assemble a saved transcript from chunked page reads without holding every raw chunk at once */
+export function pageReader(): PageReader {
+  let meta: Meta | null = null;
+  const items: TranscriptItem[] = [];
+  return {
+    add(pages: unknown): boolean {
+      if (!Array.isArray(pages) || pages.length === 0) return false;
+      let start = 0;
+      if (meta === null) {
+        if (!isMeta(pages[0])) return false;
+        meta = pages[0];
+        start = 1;
+      }
+      for (let i = start; i < pages.length; i++) {
+        const chunk = pages[i];
+        if (!Array.isArray(chunk)) return false;
+        for (let j = 0; j < chunk.length; j++) items.push(chunk[j] as TranscriptItem);
+      }
+      return true;
+    },
+    finish(): Restored | null {
+      if (!meta) return null;
+      return { transcript: { ...meta.transcript, items }, subagents: meta.subagents, commands: meta.commands };
+    },
+  };
+}
+
 /** The transcript from saved pages, or null when they are not what toPages wrote */
 export function fromPages(pages: unknown): Restored | null {
-  if (!Array.isArray(pages) || pages.length === 0) return null;
-  const [meta, ...chunks] = pages as [Meta, ...unknown[]];
-  if (!meta || typeof meta !== "object" || !meta.transcript || !Array.isArray(meta.subagents) || !Array.isArray(meta.commands)) return null;
-  if (!chunks.every(Array.isArray)) return null;
-  const items = (chunks as TranscriptItem[][]).flat();
-  return { transcript: { ...meta.transcript, items }, subagents: meta.subagents, commands: meta.commands };
+  const reader = pageReader();
+  return reader.add(pages) ? reader.finish() : null;
 }

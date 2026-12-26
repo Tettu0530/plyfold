@@ -13,6 +13,7 @@ import {
   diffSessionOf,
   turnDiffPaneOf,
   defaultProfile,
+  applyStreamEvents,
   evictInactiveTranscripts,
   keepUnchanged,
   loadSession,
@@ -1578,6 +1579,45 @@ describe("session side panels", () => {
     }
   });
 
+  it("evicts off-screen sessions even when their side panel preference is still recorded", () => {
+    const original = useStore.getState();
+    const makeLoaded = (id: string): SessionView => ({
+      ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],
+      historyLoaded: true,
+      transcript: { items: [{ kind: "agent", text: `hello ${id}` }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
+    });
+    const sessions: Record<string, SessionView> = {};
+    const sidePanels: Record<string, { tab: "files" }> = {};
+    for (let i = 0; i < 8; i++) {
+      const id = `sp${i}`;
+      sessions[id] = makeLoaded(id);
+      sidePanels[id] = { tab: "files" };
+    }
+    useStore.setState({
+      layout: preset(1),
+      panes: ["sp0"],
+      paneTabs: {},
+      focusedPane: 0,
+      paneCount: 1,
+      sessions,
+      sideChats: {},
+      sidePanels,
+      queues: {},
+      find: null,
+    });
+    try {
+      evictInactiveTranscripts(2);
+      const st = useStore.getState();
+      // Open tab plus at most 2 inactive sessions stay loaded; the rest are evicted while preserving sidePanels
+      expect(st.sessions.sp0.historyLoaded).toBe(true);
+      const loadedCount = Object.values(st.sessions).filter((s) => s.historyLoaded).length;
+      expect(loadedCount).toBe(3);
+      expect(st.sidePanels.sp7).toEqual({ tab: "files" });
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
   it("drops the finished workflow records of evicted sessions and keeps those still running", () => {
     const original = useStore.getState();
     const makeLoaded = (id: string): SessionView => ({
@@ -1801,17 +1841,24 @@ describe("saved transcripts", () => {
 
   it("opens a session from its saved pages without reading the log", async () => {
     const original = useStore.getState();
-    const pages = [
-      { transcript: { backgroundTasks: [], inTurn: false, toolsVersion: 0 }, subagents: [], commands: [] },
-      [{ kind: "agent", text: "saved answer" }],
-    ];
-    const pagesSpy = vi.spyOn(api, "transcriptPages").mockResolvedValue(pages);
+    const meta = { transcript: { backgroundTasks: [], inTurn: false, toolsVersion: 0 }, subagents: [], commands: [] };
+    const pagesSpy = vi
+      .spyOn(api, "transcriptPages")
+      .mockResolvedValueOnce({ pages: [meta, [{ kind: "agent", text: "part one" }]], next: 2 })
+      .mockResolvedValueOnce({ pages: [[{ kind: "agent", text: "part two" }]], next: null });
     const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0, next: null });
     const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     useStore.setState({ sessions: { saved: closedView(false) } });
     try {
       await loadSession("saved");
-      expect(useStore.getState().sessions.saved.transcript.items).toEqual([{ kind: "agent", text: "saved answer" }]);
+      expect(pagesSpy.mock.calls).toEqual([
+        ["saved", expect.any(Number), 0],
+        ["saved", expect.any(Number), 2],
+      ]);
+      expect(useStore.getState().sessions.saved.transcript.items).toEqual([
+        { kind: "agent", text: "part one" },
+        { kind: "agent", text: "part two" },
+      ]);
       expect(historySpy).not.toHaveBeenCalled();
     } finally {
       pagesSpy.mockRestore();
@@ -1964,6 +2011,69 @@ describe("per-session views", () => {
       expect(store().sessionLayouts).toEqual({});
     } finally {
       info.mockRestore();
+      useStore.setState(original);
+    }
+  });
+});
+
+describe("applyStreamEvents batching", () => {
+  it("batches multiple updates for the same session without mutating the prior snapshot", () => {
+    const base = reduceEvent({}, { type: "session_created", session: { ...record, id: "s1", status: "working" } });
+    const snapshotItems = base.s1.transcript.items;
+    const events = [
+      { type: "update" as const, session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hello " } } },
+      { type: "update" as const, session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "world" } } },
+      {
+        type: "update" as const,
+        session_id: "s1",
+        update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Read", kind: "read", status: "in_progress" },
+      },
+      { type: "update" as const, session_id: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" } },
+    ];
+    const applied = applyStreamEvents(base, {}, {}, [], events);
+    expect(snapshotItems).toEqual([]);
+    expect(applied.sessions.s1.transcript.items).not.toBe(snapshotItems);
+    expect(applied.sessions.s1.transcript.items).toMatchObject([
+      { kind: "agent", text: "Hello world" },
+      { kind: "tool", id: "t1", status: "completed" },
+    ]);
+  });
+
+  it("keeps pending decoupled from transcript chunks and syncs it on permission/form changes", () => {
+    const original = useStore.getState();
+    try {
+      const s1 = reduceEvent({}, { type: "session_created", session: { ...record, id: "s1", status: "working" } }).s1;
+      useStore.setState({ sessions: { s1 } });
+      expect(useStore.getState().pending).toEqual({});
+
+      // Adding a form populates s.pending
+      const withForm = reduceEvent(useStore.getState().sessions, {
+        type: "form_requested",
+        session_id: "s1",
+        form_id: "f1",
+        message: "Choose",
+        schema: { properties: {} },
+      });
+      useStore.setState({ sessions: withForm });
+      const pendingBeforeStream = useStore.getState().pending;
+      expect(pendingBeforeStream.s1?.forms).toHaveLength(1);
+
+      // Streaming updates keep the exact same s.pending reference
+      const applied = applyStreamEvents(
+        useStore.getState().sessions,
+        {},
+        {},
+        [],
+        [{ type: "update", session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "streaming" } } }],
+      );
+      useStore.setState((s) => ({ sessions: applied.sessions, records: s.records, pending: s.pending }));
+      expect(useStore.getState().pending).toBe(pendingBeforeStream);
+
+      // Resolving the form removes s1 from s.pending
+      const resolved = reduceEvent(useStore.getState().sessions, { type: "form_resolved", session_id: "s1", form_id: "f1" });
+      useStore.setState({ sessions: resolved });
+      expect(useStore.getState().pending).toEqual({});
+    } finally {
       useStore.setState(original);
     }
   });

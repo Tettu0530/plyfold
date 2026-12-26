@@ -264,7 +264,8 @@ pub(crate) fn child_update(inner: &Inner, id: &str, live: &Live, session_id: &st
         if let Some(subagent) = meta_changed {
             inner.emit(EngineEvent::SubagentUpdated { session_id: id.to_string(), subagent });
         }
-        let update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
+        let mut update = raw.get_mut("update").map(Value::take).unwrap_or(Value::Null);
+        crate::pump::strip_update_media(&mut update);
         inner.emit(EngineEvent::SubagentUpdate { session_id: id.to_string(), subagent_id: canonical_id, update });
     }
 }

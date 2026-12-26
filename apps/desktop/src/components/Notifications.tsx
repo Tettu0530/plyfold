@@ -36,14 +36,8 @@ const URGENT: Partial<Record<SessionStatus, { reasonKey: MessageKey; color: stri
 export function Notifications({ bar = false }: { bar?: boolean }) {
   const t = useT();
   const records = useStore((s) => s.records);
-  // Primitive key so Notifications only re-renders when the set of question-waiting sessions changes, not on streaming updates
-  const askingKey = useStore((s) => {
-    let key = "";
-    for (const id in s.sessions) {
-      if (isAsking(s.sessions[id])) key += `${id}\0`;
-    }
-    return key;
-  });
+  // Decoupled from streaming updates: only changes when a session's permissions or forms change
+  const pending = useStore((s) => s.pending);
   const unread = useStore((s) => s.unread);
   const backgroundNotices = useStore((s) => s.backgroundNotices);
   const readAttention = useStore((s) => s.readAttention);
@@ -64,10 +58,10 @@ export function Notifications({ bar = false }: { bar?: boolean }) {
   }, []);
 
   const items: Item[] = [];
-  const allSessions = askingKey || backgroundNotices.length ? useStore.getState().sessions : null;
+  const allSessions = backgroundNotices.length ? useStore.getState().sessions : null;
   for (const record of Object.values(records)) {
     if (!isListedRecord(record)) continue;
-    const asking = !!allSessions && isAsking(allSessions[record.id]);
+    const asking = isAsking(pending[record.id]);
     const u = URGENT[record.status];
     // Read ones leave the list: they come back only if the session leaves this status and returns to it
     if (u && readAttention[record.id]?.status !== record.status) {

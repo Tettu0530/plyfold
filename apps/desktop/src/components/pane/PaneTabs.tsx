@@ -49,7 +49,7 @@ export const panelDomId = (id: string) => `panel-${encodeURIComponent(id)}`;
 
 function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; selected: boolean; hasOtherTabs: boolean }) {
   const t = useT();
-  const record = useStore((s) => s.sessions[id]?.record);
+  const record = useStore((s) => s.records[id]);
   // Only the subagent's info and whether it asks for permission: its transcript changes on every streamed chunk
   const subagentInfo = useStore((s) => (isSubagent(id) ? s.subagents[id]?.info : undefined));
   const subagentAsks = useStore((s) => (isSubagent(id) ? (s.subagents[id]?.permissions.length ?? 0) > 0 : false));
@@ -64,9 +64,9 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   const terminalScope = useStore((s) => {
     if (!isTerminal(id)) return undefined;
     const session = terminalSessionOf(id);
-    return session === HOME_TERMINAL ? "~" : s.sessions[session]?.record.title;
+    return session === HOME_TERMINAL ? "~" : s.records[session]?.title;
   });
-  const asking = useStore((s) => isAsking(s.sessions[id]));
+  const asking = useStore((s) => isAsking(s.pending[id]));
   const resting = useStore((s) => isResting(s.sessions[id]));
   // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, id));
@@ -77,11 +77,12 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
       return sub && (sub.permissions.length > 0 || sub.info.state === "requires_action") ? "permission" : null;
     }
     const kind = (session: string): "permission" | "question" | null => {
-      const v = s.sessions[session];
-      if (!v) return null;
-      if (v.permissions.length > 0) return "permission";
-      if (v.forms.length > 0) return "question";
-      if (v.record.status === "awaiting_permission" || awaitsWorkflow(s, session)) return "permission";
+      const r = s.records[session];
+      if (!r) return null;
+      const pend = s.pending[session];
+      if (pend?.permissions.length) return "permission";
+      if (pend?.forms.length) return "question";
+      if (r.status === "awaiting_permission" || awaitsWorkflow(s, session)) return "permission";
       return null;
     };
     const main = kind(id);

@@ -4,6 +4,14 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- A long conversation stays quick while an answer comes in: only the part that changed is worked out again, not every earlier turn.
+- With several agents working, the view tabs, pane tabs, sidebar and status bar no longer do work for every piece of text that arrives.
+- Images and audio in a tool's result, which the conversation does not show, are no longer sent to the window while an agent works. The session's log still keeps them.
+- Opening a long session you have opened before reads its saved conversation in parts, and a save from an older version is skipped without reading it.
+- Conversations of sessions you closed are released from memory even when their side panel had been open.
+
 ### Security
 
 - A repository's rule that allows edits no longer covers its `.git` folder, where hooks and settings can run programs: an edit there is always asked about. A delegated or workflow session with "Workspace write" cannot edit it.

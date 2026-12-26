@@ -4,7 +4,6 @@
 // commands). Only what the person set aside without answering (a failed check, the open state) lives here
 import { useMemo } from "react";
 import { create } from "zustand";
-import { useShallow } from "zustand/react/shallow";
 
 import type { AgentForm, FormChoice, PermissionChoice, SessionRecord, VerifyResult, WorkflowQuestion, WorkflowRecord } from "@/lib/types";
 import { useVerifications, type Verification } from "./compareChecks";
@@ -282,21 +281,9 @@ export function dismissCheck(group: string, sessionId: string, results: VerifyRe
   useInboxUi.setState((s) => ({ dismissedChecks: { ...s.dismissedChecks, [checkKey(group, sessionId)]: results } }));
 }
 
-const NO_PENDING: InboxSource["pending"] = {};
-
-/** Sessions with something waiting, as a flat list of references so a streamed chunk does not count as a change */
-function pendingRefs(s: State): unknown[] {
-  const out: unknown[] = [];
-  for (const id in s.sessions) {
-    const v = s.sessions[id];
-    if (v.permissions.length || v.forms.length) out.push(id, v.permissions, v.forms);
-  }
-  return out;
-}
-
 /** Everything waiting on the person, kept current from the store and the check runs */
 export function useInboxItems(): InboxItem[] {
-  const refs = useStore(useShallow(pendingRefs));
+  const pending = useStore((s) => s.pending);
   const records = useStore((s) => s.records);
   const workflows = useStore((s) => s.workflows);
   const readAttention = useStore((s) => s.readAttention);
@@ -304,13 +291,8 @@ export function useInboxItems(): InboxItem[] {
   const dismissedChecks = useInboxUi((s) => s.dismissedChecks);
   const dismissedTasks = useInboxUi((s) => s.dismissedTasks);
   const failedWorkflows = useStore((s) => s.failedWorkflows);
-  return useMemo(() => {
-    let pending = NO_PENDING;
-    if (refs.length) {
-      pending = {};
-      for (let i = 0; i < refs.length; i += 3)
-        pending[refs[i] as string] = { permissions: refs[i + 1] as PendingPermission[], forms: refs[i + 2] as AgentForm[] };
-    }
-    return collectInbox({ records, pending, workflows, readAttention, verifications, dismissedChecks, dismissedTasks, failedWorkflows });
-  }, [refs, records, workflows, readAttention, verifications, dismissedChecks, dismissedTasks, failedWorkflows]);
+  return useMemo(
+    () => collectInbox({ records, pending, workflows, readAttention, verifications, dismissedChecks, dismissedTasks, failedWorkflows }),
+    [pending, records, workflows, readAttention, verifications, dismissedChecks, dismissedTasks, failedWorkflows],
+  );
 }

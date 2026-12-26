@@ -107,6 +107,7 @@ CREATE INDEX IF NOT EXISTS sessions_by_delegate_of ON sessions(delegate_of) WHER
 CREATE INDEX IF NOT EXISTS deleted_usage_by_deleted_at ON deleted_usage(deleted_at);
 CREATE INDEX IF NOT EXISTS comparisons_by_recorded ON comparisons(recorded_at DESC, run_group);
 CREATE INDEX IF NOT EXISTS comparisons_by_repo ON comparisons(repo_path, recorded_at DESC, run_group);
+CREATE INDEX IF NOT EXISTS workflows_unfinished ON workflows(created_at, id) WHERE status IN ('pending', 'running');
 ";
 
 /// Create what is missing and bring an older database up to date. Safe to run on every open

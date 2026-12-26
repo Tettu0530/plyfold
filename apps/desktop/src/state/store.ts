@@ -15,7 +15,7 @@ import { dropComposerDrafts, hasComposerDraft, saveComposerDraft } from "./compo
 import { forkPoint, rewindPoint } from "./rewind";
 import { loadInfoCache, sameSnapshot, saveInfoCache, snapshot, type InfoCache } from "./infoCache";
 import { commandsFromHistory } from "@/lib/commands";
-import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
+import { pageReader, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcriptPages";
 import { applyTheme } from "@/lib/theme";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
@@ -467,7 +467,7 @@ function takePendingStreamEvents(): StreamEvent[] {
   return events;
 }
 
-function applyStreamEvents(
+export function applyStreamEvents(
   baseSessions: Record<string, SessionView>,
   baseSubagents: Record<string, SubagentView>,
   baseSubagentsByParent: Record<string, string[]>,
@@ -483,6 +483,18 @@ function applyStreamEvents(
   let sessions = baseSessions;
   let subagents = baseSubagents;
   let subagentsByParent = baseSubagentsByParent;
+  // Clone each session/subagent's `items` array at most once per flush so multi-event batches do not re-copy long arrays.
+  const ownedSessionItems = new Set<string>();
+  const ownedSubagentItems = new Set<string>();
+  const putSession = (id: string, view: SessionView) => {
+    if (sessions === baseSessions) sessions = { ...baseSessions };
+    sessions[id] = view;
+  };
+  const putSubagent = (paneId: string, view: SubagentView, source: Record<string, SubagentView>) => {
+    if (source !== subagents) subagents = source;
+    if (subagents === baseSubagents) subagents = { ...baseSubagents };
+    subagents[paneId] = view;
+  };
   const notices: BackgroundNotice[] = [];
   const toolSessions = new Set<string>();
   for (const e of events) {
@@ -490,6 +502,8 @@ function applyStreamEvents(
       const canonicalId = canonicalSubagentId(e.subagent_id);
       const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, canonicalId);
       const parentAcpSid = sessions[e.session_id]?.record.acp_session_id;
+      const prevItems = ensured.entry.transcript.items;
+      const inPlace = ownedSubagentItems.has(ensured.paneId);
       let transcript = ensured.entry.transcript;
       let deliveredReply: string | null = null;
       if (e.update.sessionUpdate === "session_message" || e.update.sessionUpdate === "session_message_chunk") {
@@ -499,13 +513,13 @@ function applyStreamEvents(
         const isChunk = e.update.sessionUpdate === "session_message_chunk";
         if (msgText && rawSender && canonicalSubagentId(rawSender) === canonicalId && (!rawRecipient || rawRecipient === parentAcpSid)) {
           const msgId = stringField(e.update.messageId) || `handback-${transcript.items.length}`;
-          transcript = applySubagentHandbackMessage(transcript, msgId, msgText, isChunk, Date.now());
+          transcript = applySubagentHandbackMessage(transcript, msgId, msgText, isChunk, Date.now(), inPlace);
           deliveredReply = msgText;
         } else if (msgText && rawRecipient && canonicalSubagentId(rawRecipient) === canonicalId) {
-          transcript = applySubagentPromptMessage(transcript, msgText, isChunk, Date.now());
+          transcript = applySubagentPromptMessage(transcript, msgText, isChunk, Date.now(), inPlace);
         }
       } else {
-        transcript = applyUpdate(transcript, e.update);
+        transcript = applyUpdate(transcript, e.update, Date.now(), inPlace);
         if (e.update.sessionUpdate === "tool_call" || e.update.sessionUpdate === "tool_call_update") {
           const toolId = stringField(e.update.toolCallId);
           if (toolId) {
@@ -519,32 +533,51 @@ function applyStreamEvents(
           }
         }
       }
+      if (transcript.items !== prevItems) ownedSubagentItems.add(ensured.paneId);
       subagentsByParent = ensured.subagentsByParent;
       if (transcript !== ensured.entry.transcript || ensured.subagents !== subagents || (deliveredReply !== null && !ensured.entry.info.handed_back)) {
         const info = deliveredReply !== null && !ensured.entry.info.handed_back ? { ...ensured.entry.info, handed_back: true } : ensured.entry.info;
-        subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, info, transcript } };
+        putSubagent(ensured.paneId, { ...ensured.entry, info, transcript }, ensured.subagents);
       }
       if (deliveredReply !== null) {
         const parentView = sessions[e.session_id];
         if (parentView) {
-          const parentTranscript = syncParentSubagentCard(parentView.transcript, canonicalId, { handedBack: true, reply: deliveredReply || null });
+          const parentPrevItems = parentView.transcript.items;
+          const parentTranscript = syncParentSubagentCard(
+            parentView.transcript,
+            canonicalId,
+            { handedBack: true, reply: deliveredReply || null },
+            ownedSessionItems.has(e.session_id),
+          );
           if (parentTranscript !== parentView.transcript) {
-            sessions = { ...sessions, [e.session_id]: { ...parentView, transcript: parentTranscript } };
+            if (parentTranscript.items !== parentPrevItems) ownedSessionItems.add(e.session_id);
+            putSession(e.session_id, { ...parentView, transcript: parentTranscript });
           }
         }
       }
       continue;
     }
     const before = sessions[e.session_id];
-    sessions = reduceEvent(sessions, e);
+    if (before) {
+      const prevItems = before.transcript.items;
+      const transcript = applyUpdate(before.transcript, e.update, Date.now(), ownedSessionItems.has(e.session_id));
+      const kind = String(e.update.sessionUpdate);
+      const quiet = kind === "usage_update" ? true : MAIN_OUTPUT.has(kind) ? false : !!before.quiet;
+      if (transcript !== before.transcript || quiet !== !!before.quiet) {
+        if (transcript.items !== prevItems) ownedSessionItems.add(e.session_id);
+        putSession(e.session_id, quiet !== !!before.quiet ? { ...before, transcript, quiet } : { ...before, transcript });
+      }
+    }
     if (e.update.sessionUpdate === "subagent_spawned") {
       const rawChildId = stringField(e.update.subagentSessionId);
       if (rawChildId) {
         const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawChildId);
-        const transcript = applySubagentSpawnedToChild(ensured.entry.transcript, e.update, Date.now());
+        const prevItems = ensured.entry.transcript.items;
+        const transcript = applySubagentSpawnedToChild(ensured.entry.transcript, e.update, Date.now(), ownedSubagentItems.has(ensured.paneId));
+        if (transcript.items !== prevItems) ownedSubagentItems.add(ensured.paneId);
         subagentsByParent = ensured.subagentsByParent;
         if (transcript !== ensured.entry.transcript || ensured.subagents !== subagents) {
-          subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, transcript } };
+          putSubagent(ensured.paneId, { ...ensured.entry, transcript }, ensured.subagents);
         }
       }
     } else if (e.update.sessionUpdate === "session_message" || e.update.sessionUpdate === "session_message_chunk") {
@@ -561,18 +594,22 @@ function applyStreamEvents(
       ) {
         const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawSender);
         const msgId = stringField(e.update.messageId) || `handback-${ensured.entry.transcript.items.length}`;
-        const transcript = applySubagentHandbackMessage(ensured.entry.transcript, msgId, msgText, isChunk, Date.now());
+        const prevItems = ensured.entry.transcript.items;
+        const transcript = applySubagentHandbackMessage(ensured.entry.transcript, msgId, msgText, isChunk, Date.now(), ownedSubagentItems.has(ensured.paneId));
+        if (transcript.items !== prevItems) ownedSubagentItems.add(ensured.paneId);
         subagentsByParent = ensured.subagentsByParent;
         const info = ensured.entry.info.handed_back ? ensured.entry.info : { ...ensured.entry.info, handed_back: true };
         if (transcript !== ensured.entry.transcript || info !== ensured.entry.info || ensured.subagents !== subagents) {
-          subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, info, transcript } };
+          putSubagent(ensured.paneId, { ...ensured.entry, info, transcript }, ensured.subagents);
         }
       } else if (rawRecipient && rawRecipient !== parentAcpSid && msgText) {
         const ensured = ensureSubagentEntry(subagents, subagentsByParent, e.session_id, rawRecipient);
-        const transcript = applySubagentPromptMessage(ensured.entry.transcript, msgText, isChunk, Date.now());
+        const prevItems = ensured.entry.transcript.items;
+        const transcript = applySubagentPromptMessage(ensured.entry.transcript, msgText, isChunk, Date.now(), ownedSubagentItems.has(ensured.paneId));
+        if (transcript.items !== prevItems) ownedSubagentItems.add(ensured.paneId);
         subagentsByParent = ensured.subagentsByParent;
         if (transcript !== ensured.entry.transcript || ensured.subagents !== subagents) {
-          subagents = { ...ensured.subagents, [ensured.paneId]: { ...ensured.entry, transcript } };
+          putSubagent(ensured.paneId, { ...ensured.entry, transcript }, ensured.subagents);
         }
       }
     }
@@ -601,6 +638,7 @@ function flushStreamEvents() {
     if (applied.sessions !== s.sessions) {
       patch.sessions = applied.sessions;
       patch.records = s.records;
+      patch.pending = s.pending;
     }
     if (applied.subagents !== s.subagents) patch.subagents = applied.subagents;
     if (applied.subagentsByParent !== s.subagentsByParent) patch.subagentsByParent = applied.subagentsByParent;
@@ -789,6 +827,8 @@ export interface State extends PaneTabs {
   liveTurns: Record<string, LiveTurn>;
   /** Session metadata decoupled from high-frequency transcript updates (only changes when a session record is added, removed, or edited). */
   records: Record<string, SessionRecord>;
+  /** Pending permissions and forms by session, decoupled from high-frequency transcript updates. */
+  pending: Record<string, { permissions: PendingPermission[]; forms: AgentForm[] }>;
   /** Child subagents keyed by pane id (`subagent:<parentId>:<subagentId>`). */
   subagents: Record<string, SubagentView>;
   /** Ordered child subagent pane ids per parent session id. */
@@ -1402,6 +1442,31 @@ function syncRecords(
   return records;
 }
 
+function syncPending(prevSessions: Record<string, SessionView>, nextSessions: Record<string, SessionView>, prevPending: State["pending"]): State["pending"] {
+  if (nextSessions === prevSessions) return prevPending;
+  let count = 0;
+  let same = true;
+  for (const id in nextSessions) {
+    const v = nextSessions[id];
+    if (v.permissions.length || v.forms.length) {
+      count++;
+      const prev = prevPending[id];
+      if (!prev || prev.permissions !== v.permissions || prev.forms !== v.forms) same = false;
+    } else if (prevPending[id]) {
+      same = false;
+    }
+  }
+  if (same && count === Object.keys(prevPending).length) return prevPending;
+  const pending: State["pending"] = {};
+  for (const id in nextSessions) {
+    const v = nextSessions[id];
+    if (!v.permissions.length && !v.forms.length) continue;
+    const prev = prevPending[id];
+    pending[id] = prev && prev.permissions === v.permissions && prev.forms === v.forms ? prev : { permissions: v.permissions, forms: v.forms };
+  }
+  return pending;
+}
+
 /**
  * A clock read with a session's info can be older than live_turn events that arrived while it was being read: keep
  * the newer one (a later turn, or more time in the same turn). The info event at the end of a turn clears it
@@ -1460,18 +1525,21 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
   const set: typeof rawSet = (partial, replace) => {
     const patch = (state: State) => {
       const resolved = typeof partial === "function" ? partial(state) : partial;
-      // Stream patches carry the existing records because chunks only affect the session view.
-      if (!resolved || resolved === state || !resolved.sessions || resolved.records) return resolved;
-      const records = syncRecords(state.sessions, resolved.sessions, state.records);
-      if (records === state.records) return resolved;
+      // Stream patches carry the existing records/pending because chunks only affect the transcript.
+      if (!resolved || resolved === state || !resolved.sessions || (resolved.records && resolved.pending)) return resolved;
+      const records = resolved.records ?? syncRecords(state.sessions, resolved.sessions, state.records);
+      const pending = resolved.pending ?? syncPending(state.sessions, resolved.sessions, state.pending);
+      if (records === state.records && pending === state.pending) return resolved;
       const currentTurns = resolved.liveTurns ?? state.liveTurns;
       let liveTurns = currentTurns;
-      for (const id in currentTurns) {
-        if (resolved.sessions[id]?.info) continue;
-        if (liveTurns === currentTurns) liveTurns = { ...currentTurns };
-        delete liveTurns[id];
+      if (records !== state.records) {
+        for (const id in currentTurns) {
+          if (resolved.sessions[id]?.info) continue;
+          if (liveTurns === currentTurns) liveTurns = { ...currentTurns };
+          delete liveTurns[id];
+        }
       }
-      return { ...resolved, records, liveTurns };
+      return { ...resolved, records, pending, liveTurns };
     };
     return replace ? rawSet(patch as (s: State) => State, true) : rawSet(patch);
   };
@@ -1479,6 +1547,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
   return {
     sessions: {},
     records: {},
+    pending: {},
     liveTurns: {},
     subagents: {},
     subagentsByParent: {},
@@ -1797,7 +1866,10 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
           if (backgroundNotices !== s.backgroundNotices) patch.backgroundNotices = backgroundNotices;
           if (e.type === "live_turn") {
             if (sessions[e.session_id]?.info) patch.liveTurns = updateLiveTurn(s.liveTurns, e.session_id, e.live);
-            if (patch.sessions) patch.records = s.records;
+            if (patch.sessions) {
+              patch.records = s.records;
+              patch.pending = s.pending;
+            }
             return Object.keys(patch).length ? patch : s;
           }
           if (e.type === "info") {
@@ -3228,6 +3300,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const done = shownTabs(closed).filter((id) => isDraft(id) && !st.drafts[id]?.busy && !hasComposerDraft(id));
         return { viewTabs, sessionLayouts: trimSaved({ ...st.sessionLayouts, ...kept }), ...withoutTabResources(st, done) };
       });
+      evictInactiveTranscripts();
     },
     closeOtherViews: (viewId) => {
       get().showView(viewId);
@@ -3565,7 +3638,8 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
       keep.add(mainId);
       if (side.id) keep.add(side.id);
     }
-    for (const sessionId of Object.keys(st.sidePanels)) keep.add(sessionId);
+    // Mounted side panels belong to sessions in openTabs(st), already in `keep`. Off-screen views keep their panel
+    // tab choice in `sidePanels` so returning restores it, but must not pin their transcripts in memory forever.
     if (st.find) keep.add(st.find.sessionId);
 
     const candidates: string[] = [];
@@ -3641,7 +3715,18 @@ const sessionLoads = new Map<string, Promise<void>>();
  */
 export async function restoreTranscript(id: string): Promise<Restored> {
   try {
-    const saved = fromPages(await api.transcriptPages(id, TRANSCRIPT_FORMAT));
+    const reader = pageReader();
+    let from: number | null = 0;
+    let ok = true;
+    while (from !== null) {
+      const chunk = await api.transcriptPages(id, TRANSCRIPT_FORMAT, from);
+      if (!chunk || !reader.add(chunk.pages)) {
+        ok = false;
+        break;
+      }
+      from = chunk.next;
+    }
+    const saved = ok ? reader.finish() : null;
     if (saved) return saved;
   } catch {
     // An unreadable save is built again from the log

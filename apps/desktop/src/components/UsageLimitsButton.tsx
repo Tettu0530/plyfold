@@ -1,6 +1,5 @@
 import { ChevronRight, Gauge, KeyRound, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
@@ -22,7 +21,7 @@ interface QuotaProfile {
 }
 
 function profileOfTab(s: ReturnType<typeof useStore.getState>, id: string): string | undefined {
-  return s.sessions[id]?.record.profile || s.drafts[id]?.profile || undefined;
+  return s.records[id]?.profile || s.drafts[id]?.profile || undefined;
 }
 
 /** Every profile whose CLI can report subscription limits, by agent then name */
@@ -41,17 +40,36 @@ function useQuotaProfiles(): QuotaProfile[] {
 
 /** The profiles in use by open tabs */
 function useOpenProfiles(): string[] {
-  // Names only, so the selection compares by value and does not renew itself on every store change
-  return useStore(
-    useShallow((s) => {
+  // Memoized on non-streaming slices so streaming chunks do zero work or allocations
+  const selector = useMemo(() => {
+    type Store = ReturnType<typeof useStore.getState>;
+    let prevLayout: Store["layout"] | undefined;
+    let prevPanes: Store["panes"] | undefined;
+    let prevPaneTabs: Store["paneTabs"] | undefined;
+    let prevRecords: Store["records"] | undefined;
+    let prevDrafts: Store["drafts"] | undefined;
+    let prevResult: string[] = [];
+    return (s: Store): string[] => {
+      if (s.layout === prevLayout && s.panes === prevPanes && s.paneTabs === prevPaneTabs && s.records === prevRecords && s.drafts === prevDrafts) {
+        return prevResult;
+      }
+      prevLayout = s.layout;
+      prevPanes = s.panes;
+      prevPaneTabs = s.paneTabs;
+      prevRecords = s.records;
+      prevDrafts = s.drafts;
       const seen = new Set<string>();
       for (const id of openTabs(s)) {
         const profile = profileOfTab(s, id);
         if (profile) seen.add(profile);
       }
-      return [...seen].sort();
-    }),
-  );
+      const next = [...seen].sort();
+      if (next.length === prevResult.length && next.every((v, i) => v === prevResult[i])) return prevResult;
+      prevResult = next;
+      return next;
+    };
+  }, []);
+  return useStore(selector);
 }
 
 /** Reports by profile. Nothing is read on its own: each read starts a CLI that uses the person's sign-in */

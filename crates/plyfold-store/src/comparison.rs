@@ -67,25 +67,28 @@ impl Store {
     }
 
     pub fn candidate_checks(&self, id: &str) -> Result<Option<CandidateChecks>, StoreError> {
-        let row: Option<(String, String)> = self
-            .conn
-            .lock()
-            .unwrap()
-            .query_row("SELECT revision, results FROM candidate_checks WHERE session_id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        let conn = self.read_conn();
+        let row: Option<(String, String)> = conn
+            .prepare_cached("SELECT revision, results FROM candidate_checks WHERE session_id = ?1")?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         let Some((revision, results)) = row else { return Ok(None) };
         Ok(Some(CandidateChecks { revision, results: serde_json::from_str(&results)? }))
     }
 
     pub fn save_candidate_review_revision(&self, id: &str, revision: &str) -> Result<(), StoreError> {
-        self.conn.lock().unwrap().execute("INSERT INTO candidate_review_revisions (session_id, revision) VALUES (?1, ?2)", params![id, revision])?;
+        self.conn
+            .lock()
+            .unwrap()
+            .prepare_cached("INSERT INTO candidate_review_revisions (session_id, revision) VALUES (?1, ?2)")?
+            .execute(params![id, revision])?;
         Ok(())
     }
 
     pub fn candidate_review_revisions(&self, id: &str) -> Result<std::collections::HashMap<String, String>, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt =
-            conn.prepare("SELECT r.session_id, r.revision FROM candidate_review_revisions r JOIN sessions s ON s.id = r.session_id WHERE s.side_of = ?1")?;
+        let conn = self.read_conn();
+        let mut stmt = conn
+            .prepare_cached("SELECT r.session_id, r.revision FROM candidate_review_revisions r JOIN sessions s ON s.id = r.session_id WHERE s.side_of = ?1")?;
         Ok(stmt.query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
     }
 }
