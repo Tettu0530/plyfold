@@ -23,7 +23,7 @@ import { scheduleEviction } from "./store/eviction";
 import { openTabs, visibleSessions } from "./store/tabs";
 import { freshOptions, loadSession, maybeUpdateInfoCache } from "./store/history";
 import { deferredSteering, scheduleSteering, scheduleStreamEvent, takePendingStreamEvents } from "./store/stream";
-import { applyStartingChoices, loadEffort } from "./store/starting";
+import { loadEffort } from "./store/starting";
 import { LAYOUT_KEY, readLayout, readViewTabs, restoreLayout } from "./store/savedLayout";
 import { changeView, shapeOf, viewActions } from "./store/views";
 import { paneActions } from "./store/panes";
@@ -37,6 +37,7 @@ import { turnActions } from "./store/turns";
 import { removalActions } from "./store/removal";
 import { taskActions } from "./store/tasks";
 import { applyLang, applyScale, settingsActions } from "./store/settings";
+import { manageActions } from "./store/manage";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -475,25 +476,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       for (const id of visibleSessions(get())) if (id && get().sessions[id]) void loadSession(id).catch(console.error);
     },
     ...forkActions(set, get),
-
-    changeFolder: async (id, path) => {
-      try {
-        await api.changeFolder(id, path);
-        await get().reloadSessions();
-        return null;
-      } catch (e) {
-        return String(e);
-      }
-    },
-
-    reloadSessions: async () => {
-      const records = await api.listSessions();
-      set((st) => {
-        const sessions = { ...st.sessions };
-        for (const r of records) sessions[r.id] = sessions[r.id] ? { ...sessions[r.id], record: r } : newView(r);
-        return { sessions };
-      });
-    },
+    ...manageActions(set, get),
 
     refreshProfiles: async () => {
       if (!inTauri) return;
@@ -556,13 +539,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       }),
     closeFind: () => set({ find: null }),
 
-    startSession: async ({ prompt, ...args }) => {
-      const rec = await api.startSession(args);
-      await applyStartingChoices(rec);
-      await get().openInPane(rec.id);
-      if (prompt?.trim()) await get().sendPrompt(rec.id, prompt);
-    },
-
     loadWorkflows: async (sessionId) => {
       const list = await api.workflows(sessionId).catch(() => []);
       if (!list.length) return;
@@ -571,25 +547,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         for (const w of list) workflows[w.id] = mergeWorkflow(workflows[w.id], w);
         return { workflows, workflowsBySession: indexWorkflows(s.workflowsBySession, list) };
       });
-    },
-
-    renameSession: async (id, title) => {
-      const t = title.trim();
-      if (!t) return;
-      await api.renameSession(id, t);
-      set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: { ...s.sessions[id].record, title: t } } } } : s));
-    },
-
-    stopSession: async (id) => {
-      await api.closeSession(id);
-    },
-
-    suspendSession: async (id) => {
-      await api.suspendSession(id);
-    },
-
-    restartSession: async (id) => {
-      await api.restartSession(id);
     },
     ...contextResetActions(set, get),
 
@@ -608,15 +565,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       });
     },
     ...removalActions(set, get),
-
-    arrangeSessions: async (updates) => {
-      const records = await Promise.all(updates.map((u) => api.arrangeSession(u.id, u.pinned, u.rank)));
-      set((s) => {
-        const sessions = { ...s.sessions };
-        for (const rec of records) if (sessions[rec.id]) sessions[rec.id] = { ...sessions[rec.id], record: rec };
-        return { sessions };
-      });
-    },
   };
 });
 
