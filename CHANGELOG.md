@@ -8,6 +8,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - What an agent may do without being asked is judged by where a path really leads: a link inside the workspace never makes a place outside it count as inside, also when the file or its folder does not exist yet.
 - A delegated or workflow session with its own worktree edits files only there, as its access level says. The repository beside it can be read, not changed.
+- What a session's agent uses to reach Plyfold's own tools (messages, delegating, workflows) no longer shows whole on a command line, which other users of the same computer can read.
 
 ## [0.30.2] - 2026-12-26
 
