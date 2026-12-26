@@ -3,7 +3,7 @@
 import { t as translate } from "@/i18n";
 import { lineDiff } from "@/lib/lineDiff";
 import { previewsOfPrompt, type AttachmentPreview } from "@/lib/attachments";
-import { mailboxPrompt, profilePrompt, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
+import { mailboxPrompt, profilePrompt } from "@/lib/sessionAddress";
 import { isRewindContext } from "./rewind";
 import type {
   AcpUpdate,
@@ -14,22 +14,58 @@ import type {
   FormOutcome,
   FormValue,
   NoticeLevel,
-  PermissionChoice,
   SubagentInfo,
   SubagentState,
   TurnStats,
 } from "@/lib/types";
+import {
+  type BackgroundTask,
+  type BackgroundTaskResult,
+  type DiffPreview,
+  emptyTranscript,
+  type HistorySubagent,
+  INTERRUPTED,
+  isBackgroundTaskOutcome,
+  type QuestionCallItem,
+  type QuestionEntry,
+  type QuestionStatus,
+  type ShellRun,
+  type SubagentCallItem,
+  type SubagentEventItem,
+  type SubagentHandbackItem,
+  type SubagentHandbackStatus,
+  type ToolCall,
+  type Transcript,
+  type TranscriptItem,
+  type TurnChanges,
+} from "./transcript/types";
+import { appendItem, appendText, replaceItem, sessionMessageText, str, text } from "./transcript/items";
 
-export interface DiffPreview {
-  path: string;
-  oldText: string | null;
-  newText: string;
-  /**
-   * The texts were too large to keep (see DIFF_KEEP): only the counts of lines added and removed are left. oldText is
-   * then null and newText empty
-   */
-  omitted?: { added: number; removed: number; created: boolean };
-}
+export {
+  type DiffPreview,
+  type QuestionStatus,
+  type QuestionEntry,
+  type QuestionCallItem,
+  type SubagentCallItem,
+  type SubagentHandbackStatus,
+  type SubagentHandbackItem,
+  type SubagentAwaitedTask,
+  type SubagentEventItem,
+  type HistorySubagent,
+  type TranscriptItem,
+  type ShellRun,
+  type ToolCall,
+  type PendingPermission,
+  type BackgroundTaskOutcome,
+  type BackgroundTaskResult,
+  type BackgroundTask,
+  isBackgroundTaskOutcome,
+  type Transcript,
+  emptyTranscript,
+  type TurnChanges,
+  INTERRUPTED,
+} from "./transcript/types";
+export { sessionMessageText, waitingOnSubagents, lastConversationItemIndex } from "./transcript/items";
 
 /** The most of a file's old and new text an edit keeps in the transcript; a bigger edit keeps only its counts */
 const DIFF_KEEP = 200_000;
@@ -39,265 +75,6 @@ export function keptDiff(path: string, oldText: string | null, newText: string):
   if ((oldText?.length ?? 0) + newText.length <= DIFF_KEEP) return { path, oldText, newText };
   const { added, removed } = lineDiff(oldText, newText, 0);
   return { path, oldText: null, newText: "", omitted: { added, removed, created: oldText === null } };
-}
-
-export type QuestionStatus = "pending" | "answered" | "declined" | "cancelled" | "withdrawn";
-
-export interface QuestionEntry {
-  key: string;
-  label: string;
-  description?: string;
-  options?: string[];
-  answer?: string;
-  booleanAnswer?: boolean;
-}
-
-export interface QuestionCallItem {
-  kind: "question";
-  id: string;
-  toolCallId?: string | null;
-  question: string;
-  entries: QuestionEntry[];
-  schema?: AgentForm["schema"];
-  status: QuestionStatus;
-  rawResult?: string;
-}
-
-export interface SubagentCallItem {
-  kind: "subagent";
-  subagentId: string;
-  title: string | null;
-  description: string | null;
-  state: SubagentState;
-  stopReason: string | null;
-  canCancel: boolean;
-  prompt: string | null;
-  reply: string | null;
-  handedBack?: boolean;
-  startedAt: number | null;
-  endedAt: number | null;
-}
-
-export type SubagentHandbackStatus = "sending" | "delivered" | "failed";
-
-/** Report delivered from a child subagent back to its caller (SubagentHandback tool call or RFD handback message). */
-export interface SubagentHandbackItem {
-  kind: "subagent_handback";
-  id: string;
-  message: string;
-  status: SubagentHandbackStatus;
-  startedAt: number | null;
-  endedAt: number | null;
-}
-
-export interface SubagentAwaitedTask {
-  id: string;
-  label: string;
-  taskType: string;
-}
-
-/** Subagent lifecycle transitions: yielding to wait for background events, or resuming when an event arrives. */
-export interface SubagentEventItem {
-  kind: "subagent_event";
-  event: "waiting" | "resumed";
-  tasks?: SubagentAwaitedTask[];
-  summary?: string | null;
-  at: number | null;
-}
-
-export interface HistorySubagent {
-  info: SubagentInfo;
-  transcript: Transcript;
-}
-
-export type TranscriptItem =
-  /** `at` is when it was sent (ms) */
-  | {
-      kind: "user";
-      text: string;
-      attachments?: AttachmentPreview[];
-      at?: number;
-      recipient?: SessionPeer;
-      /** Profiles the message hands work to, named in its text */ profiles?: SessionRecipient[];
-    }
-  | { kind: "session_received"; sender: SessionPeer; reply: boolean; text: string; at: number | null }
-  | { kind: "agent"; text: string }
-  | { kind: "thought"; text: string }
-  | ToolCall
-  | QuestionCallItem
-  | SubagentCallItem
-  | SubagentHandbackItem
-  | SubagentEventItem
-  | { kind: "plan"; entries: { content: string; status: string }[] }
-  | { kind: "stats"; stats: TurnStats | null; stopReason: string | null; error: string | null; endedAt: number | null; changes?: TurnChanges }
-  | { kind: "notice"; text: string; level?: NoticeLevel }
-  /** The agent started over with an empty context here. `note`: the handoff its next prompt carried */
-  | { kind: "reset"; note: string | null }
-  | BackgroundTaskResult
-  | ShellRun;
-
-/** A `!command` run from the composer: local to the app, never sent to the agent unless the user sends it on */
-export interface ShellRun {
-  kind: "shell";
-  /** Backend run id, to stop it */
-  run: number;
-  command: string;
-  output: string;
-  status: "running" | "done";
-  code: number | null;
-  truncated: boolean;
-}
-
-/** A tool call. Agents report these differently, so keep only what we display */
-export interface ToolCall {
-  kind: "tool";
-  id: string;
-  title: string;
-  toolKind: string;
-  status: string;
-  diffs: DiffPreview[];
-  /** Command that was run (execute) */
-  command: string | null;
-  /** Files touched */
-  path: string | null;
-  /** Description supplied by the agent (Claude's description) */
-  note: string | null;
-  /** Terminal output received incrementally (Codex's terminal_output_delta) */
-  stream: string;
-  /** Result text (rawOutput, or the text in content) */
-  result: string;
-  exitCode: number | null;
-  /** Tool name (Claude's Bash, TaskOutput, etc.; null if unknown) */
-  toolName: string | null;
-  /** Run in the background (run_in_background on Claude's Bash) */
-  background: boolean;
-  /** Background ID referenced in the input (shell_id, bash_id, task_id) */
-  refs: string[];
-  /** When it first arrived and when it finished (became completed / failed), in ms */
-  startedAt: number | null;
-  endedAt: number | null;
-  /** A message to another session (plyfold-mailbox send_message): the recipient it named (null: the grant's) and the text */
-  mail?: { to: string | null; text: string };
-}
-
-export interface PendingPermission {
-  permissionId: string;
-  title: string;
-  toolCall: Record<string, unknown>;
-  options: PermissionChoice[];
-  subagentId?: string | null;
-  /** When it arrived (ms) */
-  at?: number;
-}
-
-export type BackgroundTaskOutcome = "completed" | "failed" | "stopped";
-type BackgroundTaskState = BackgroundTaskOutcome | "running" | "paused";
-
-export interface BackgroundTaskResult {
-  kind: "background_result";
-  taskId: string;
-  taskType: string;
-  state: BackgroundTaskOutcome;
-  description: string;
-  summary: string;
-}
-
-export interface BackgroundTask {
-  id: string;
-  type: string;
-  toolCallId: string | null;
-  name: string;
-  description: string;
-  summary: string;
-  state: BackgroundTaskState;
-}
-
-export function isBackgroundTaskOutcome(state: unknown): state is BackgroundTaskOutcome {
-  return state === "completed" || state === "failed" || state === "stopped";
-}
-
-export interface Transcript {
-  items: TranscriptItem[];
-  backgroundTasks: BackgroundTask[];
-  /** Whether a turn is in progress (to skip echoes of prompts the UI sent) */
-  inTurn: boolean;
-  /** Incremented only when tool calls, plans, or background tasks change (unchanged on text/thought chunks) */
-  toolsVersion: number;
-  /**
-   * The async task standing for a turn the agent started on its own (claude-agent-acp's autonomous turns, woken by a
-   * background task or an event). The turn is on until that task ends
-   */
-  autonomousTurn?: string;
-}
-
-export const emptyTranscript = (): Transcript => ({ items: [], backgroundTasks: [], inTurn: false, toolsVersion: 0 });
-
-// While replaying a log, the item array belongs to this reconstruction alone. Live updates still copy it
-// so the UI can detect changes by reference and keep earlier snapshots intact.
-function appendItem(items: TranscriptItem[], item: TranscriptItem, replay = false): TranscriptItem[] {
-  if (!replay) return [...items, item];
-  items.push(item);
-  return items;
-}
-
-function replaceItem(items: TranscriptItem[], index: number, item: TranscriptItem, replay: boolean): TranscriptItem[] {
-  const next = replay ? items : items.slice();
-  next[index] = item;
-  return next;
-}
-
-function text(update: AcpUpdate): string {
-  const c = update.content as { type?: string; text?: string } | undefined;
-  return c && c.type === "text" && typeof c.text === "string" ? c.text : "";
-}
-
-/** Extract text from a session_message / session_message_chunk (content can be a single block or an array of blocks). */
-export function sessionMessageText(update: AcpUpdate): string {
-  const c = update.content;
-  if (Array.isArray(c)) {
-    return c
-      .map((b) => {
-        if (!b || typeof b !== "object") return "";
-        const blk = b as { type?: unknown; text?: unknown };
-        return (blk.type === undefined || blk.type === "text") && typeof blk.text === "string" ? blk.text : "";
-      })
-      .join("");
-  }
-  return text(update);
-}
-
-/** Merge consecutive text chunks of the same kind */
-function appendText(items: TranscriptItem[], kind: "user" | "agent" | "thought", t: string, replay: boolean): TranscriptItem[] {
-  if (!t) return items;
-  const index = lastConversationItemIndex(items);
-  const last = items[index];
-  if (last?.kind === kind) return replaceItem(items, index, { kind, text: last.text + t }, replay);
-  return appendItem(items, { kind, text: t }, replay);
-}
-
-/**
- * The main agent of this turn is only waiting for its subagents: one of them is still active, the main agent runs no
- * tool of its own, and it has not written anything since. The turn is still open, but nothing is happening in it.
- * `quiet`: the main agent's message has ended and it has sent nothing since, so text it wrote after starting a subagent
- * no longer counts as work (it often says what it is waiting for, then stops)
- */
-export function waitingOnSubagents(items: TranscriptItem[], quiet = false): boolean {
-  let active = false;
-  for (let i = items.length - 1; i >= 0 && items[i].kind !== "user" && items[i].kind !== "session_received"; i--) {
-    const it = items[i];
-    if (it.kind === "tool" && (it.status === "pending" || it.status === "in_progress")) return false;
-    // Text after the last subagent card: the main agent is at work again
-    if (!active && !quiet && (it.kind === "agent" || it.kind === "thought")) return false;
-    if (it.kind === "subagent" && (it.state === "running" || it.state === "waiting" || it.state === "requires_action")) active = true;
-  }
-  return active;
-}
-
-/** Background results can arrive between chunks of a single answer. Keep that answer together. */
-export function lastConversationItemIndex(items: TranscriptItem[]): number {
-  let index = items.length - 1;
-  while (items[index]?.kind === "background_result") index -= 1;
-  return index;
 }
 
 function diffsOf(update: AcpUpdate): DiffPreview[] {
@@ -310,8 +87,6 @@ function diffsOf(update: AcpUpdate): DiffPreview[] {
     )
     .map((c) => keptDiff(c.path, c.oldText ?? null, c.newText));
 }
-
-const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 
 function updateBackgroundTask(tasks: BackgroundTask[], update: AcpUpdate): BackgroundTask[] {
   const id = str(update.asyncTaskId);
@@ -1371,15 +1146,6 @@ export function beginTurn(t: Transcript, prompt: string, attachments: Attachment
   return addUserPrompt({ ...t, inTurn: true }, prompt, attachments, at);
 }
 
-/** What a turn changed in the session's folder: the folder's git trees before and after it, and counts */
-export interface TurnChanges {
-  before: string;
-  after: string;
-  files: number;
-  added: number;
-  removed: number;
-}
-
 function parseTurnChanges(v: unknown): TurnChanges | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
@@ -1456,9 +1222,6 @@ export function updateShell(t: Transcript, run: number, change: (s: ShellRun) =>
   items[at] = change(items[at] as ShellRun);
   return { ...t, items };
 }
-
-/** Stop reason for a turn cut off by the agent stopping (the app quit or crashed, or the agent exited) */
-export const INTERRUPTED = "interrupted";
 
 /** Rebuild the conversation from the saved ACP traffic (readable even when the agent is stopped) */
 /** Event-log notes written by the engine around a session/load history resend (plyfold-core REPLAY_BEGIN / REPLAY_END) */
