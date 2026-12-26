@@ -97,4 +97,16 @@ export const remote = {
   image: "画像",
   openImage: "画像を開く",
   chooseSession: "セッションを選んでください",
+  computers: "ほかのパソコン",
+  computersHint:
+    "別のパソコンの Plyfold を、専用のウィンドウで操作します。相手のパソコンで「設定 → 連携」を開き、リモートをオンにしてコードを発行してください。",
+  openWindow: "開く",
+  address: "アドレス",
+  code: "コード",
+  approveThere: "登録しました。相手のパソコンの「設定 → 連携」で承認すると、開けるようになります。",
+  fullControl: "すべての操作",
+  approveFull: "すべての操作を許可",
+  fullHint:
+    "すべての操作を許可したパソコンは、ターミナル、ファイルの編集、マージと push を含めて、このパソコンを前にしているのと同じことができます。変更できないのは、キーとプロファイル、プラグイン、設定です。自分のパソコンだけに許可してください。",
+  linkLost: "再接続しています",
 } satisfies Record<string, string>;

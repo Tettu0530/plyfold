@@ -1,5 +1,5 @@
 // Settings → Connections: turn it on, how to reach this computer from a phone, pairing, and the paired devices
-import { RefreshCw, Smartphone } from "lucide-react";
+import { Monitor, RefreshCw, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -118,20 +118,29 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
             {devices.length === 0 && <p className="text-xs text-muted-foreground">{t("remote.noDevices")}</p>}
             {devices.map((d) => (
               <div key={d.id} className="flex items-center gap-4">
-                <span className="grow">{d.name}</span>
+                {d.computer ? (
+                  <Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                ) : (
+                  <Smartphone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                )}
+                <span className="min-w-0 grow truncate">{d.name}</span>
                 {d.approved ? (
                   <>
                     <span className="text-xs text-muted-foreground tabular-nums">{t("remote.lastSeen", { time: age(d.last_seen) })}</span>
-                    <label className="flex items-center gap-2 text-xs">
-                      {t("remote.operate")}
-                      <Switch checked={d.access === "operate"} onCheckedChange={(on) => set(d.id, on ? "operate" : "view")} />
-                    </label>
+                    {d.computer ? (
+                      <span className="text-xs">{t("remote.fullControl")}</span>
+                    ) : (
+                      <label className="flex items-center gap-2 text-xs">
+                        {t("remote.operate")}
+                        <Switch checked={d.access === "operate"} onCheckedChange={(on) => set(d.id, on ? "operate" : "view")} />
+                      </label>
+                    )}
                   </>
                 ) : (
                   <>
                     <span className="text-xs text-permission">{t("remote.awaitingApproval")}</span>
-                    <Button variant="outline" size="sm" onClick={() => set(d.id, "view")}>
-                      {t("remote.approve")}
+                    <Button variant="outline" size="sm" onClick={() => set(d.id, d.computer ? "full" : "view")}>
+                      {t(d.computer ? "remote.approveFull" : "remote.approve")}
                     </Button>
                   </>
                 )}
@@ -140,7 +149,8 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
                 </Button>
               </div>
             ))}
-            {devices.length > 0 && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.operateHint")}</p>}
+            {devices.some((d) => !d.computer) && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.operateHint")}</p>}
+            {devices.some((d) => d.computer) && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.fullHint")}</p>}
           </div>
         </>
       )}

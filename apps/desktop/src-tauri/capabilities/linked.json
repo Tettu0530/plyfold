@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "linked",
+  "description": "Windows of linked computers",
+  "windows": ["pc-*"],
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:webview:allow-set-webview-zoom"]
+}

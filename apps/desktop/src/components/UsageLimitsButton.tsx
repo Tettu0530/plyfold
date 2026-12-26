@@ -1,3 +1,4 @@
+import { linkedPc } from "@/lib/ipc";
 import { ChevronRight, Gauge, KeyRound, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -202,17 +203,19 @@ export function UsageLimitsButton({ bar = false }: { bar?: boolean }) {
           </button>
         </div>
         <UsageList profiles={profiles} reports={reports} />
-        <button
-          type="button"
-          onClick={() => {
-            setOpen(false);
-            useStore.getState().openProfiles();
-          }}
-          className="flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-left hover:bg-accent"
-        >
-          <KeyRound className="size-3.5 text-muted-foreground" aria-hidden />
-          {t("quota.manage")}
-        </button>
+        {!linkedPc && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              useStore.getState().openProfiles();
+            }}
+            className="flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-left hover:bg-accent"
+          >
+            <KeyRound className="size-3.5 text-muted-foreground" aria-hidden />
+            {t("quota.manage")}
+          </button>
+        )}
       </PopoverContent>
     </Popover>
   );

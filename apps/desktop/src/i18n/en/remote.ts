@@ -98,4 +98,16 @@ export const remote = {
   image: "Image",
   openImage: "Open image",
   chooseSession: "Choose a session",
+  computers: "Other computers",
+  computersHint:
+    "Work in the Plyfold of another computer, in a window of its own. On that computer, open Settings → Connections, turn on Remote and get a code.",
+  openWindow: "Open",
+  address: "Address",
+  code: "Code",
+  approveThere: "Paired. Approve it in Settings → Connections on the other computer, then open it here.",
+  fullControl: "Full control",
+  approveFull: "Allow full control",
+  fullHint:
+    "A computer with full control can do what you can do sitting here, including using terminals, editing files, merging and pushing. Only keys and profiles, plugins and settings stay out of its reach. Allow only your own computers.",
+  linkLost: "Reconnecting",
 } satisfies Record<string, string>;

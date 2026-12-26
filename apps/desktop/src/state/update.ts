@@ -1,6 +1,7 @@
 // Updates from inside the app (tauri-plugin-updater). The installed app checks the release feed a little after it
 // starts and every six hours; a development build never checks. The download is verified against the release's
 // signature before offering to install it and restart
+import { linkedPc } from "@/lib/ipc";
 import { create } from "zustand";
 
 import { inTauri } from "@/lib/api";
@@ -175,7 +176,7 @@ export async function restartForUpdate() {
 
 /** Background checks for the installed app (called once at startup) */
 export function startUpdateChecks() {
-  if (!inTauri || import.meta.env.DEV) return;
+  if (!inTauri || linkedPc || import.meta.env.DEV) return;
   setTimeout(() => void checkForUpdate(true), 10_000);
   setInterval(() => void checkForUpdate(true), 6 * 60 * 60 * 1000);
 }

@@ -49,6 +49,19 @@ No device can use a terminal, edit files directly, change settings, profiles or 
 
 A permission or workflow too long to show in full can only be refused from a phone. Allow it on the computer, where all of it can be read. When the phone and the computer both answer, the first answer counts.
 
+## From another computer
+
+A second computer can work in this one's Plyfold, in a window of its own. Both need Plyfold, in the same version, and Tailscale.
+
+1. On the computer to work on, open Settings → Connections, turn Remote on and choose **Get a code**.
+2. On the other, open Settings → Connections → **Other computers** and enter the address and the code.
+3. Back on the first, choose **Allow full control** for it in the list of devices.
+4. On the other, choose **Open**.
+
+The window looks like any Plyfold window, but its sessions, files, terminals and git are those of the other computer. **Full control is as good as sitting there**: allow it only for your own computers. Keys and profiles, plugins, settings, pairing and updates have no way in, and neither do the browser pane and opening files in an editor, which would appear on the other computer's screen.
+
+If the connection drops, the window reconnects by itself and loads what it missed. Terminals opened from it end with the connection. Each computer is linked on its own; none passes another on.
+
 ## Notifications
 
 Turn them on under Settings on the phone. The kinds follow the notification settings on the computer. None come while you are using the computer or looking at the page.
@@ -65,7 +78,7 @@ Your computer sends them straight to the push service of the phone's browser mak
 ## How it is protected
 
 - The server listens on `127.0.0.1` only. It answers requests for the computer's own tailnet name and refuses those from other sites.
-- Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. The computer stores only its hash, in `remote.json`.
+- Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. A linked computer keeps its token in the operating system's credential store. The computer stores only its hash, in `remote.json`.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 
 Lost your phone? Choose **Unpair** for it in Settings → Connections, and remove it from your tailnet.

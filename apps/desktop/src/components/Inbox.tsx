@@ -1,6 +1,6 @@
 // Status bar (or title bar): "Needs you", everything across sessions waiting on the person. Simple choices are answered in place;
 // anything else opens the session at the request. The count also goes to the Dock badge (macOS)
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/ipc";
 import { CircleX, Columns2, Inbox as InboxIcon, MessageCircleQuestionMark, Network, Shield } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 

@@ -1,8 +1,9 @@
 // System notifications, posted only while the app is in the background. Those that come within a moment of each other
 // go out as one, so a workflow finishing many sessions does not flood Notification Center. A click opens the session
 // (macOS); see src-tauri/src/notifications.rs
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+
+import { invoke, listen } from "./ipc";
 
 import { t } from "@/i18n";
 import { inTauri } from "./api";

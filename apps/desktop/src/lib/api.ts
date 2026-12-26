@@ -1,11 +1,12 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke, invokeHere, linkedPc, listen, startLink } from "./ipc";
 import type { AttachmentWire } from "./attachments";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 
 import type {
   RewindTurn,
   AppInfo,
   AppSettings,
+  LinkedComputer,
   RemoteAccess,
   RemoteStatus,
   ApprovalMode,
@@ -272,11 +273,21 @@ export const api = {
   commitSession: (id: string, message: string, paths?: string[]) => invoke<string>("commit_session", { id, message, paths }),
   mergeSession: (id: string, comparison?: ComparisonRecord) =>
     invoke<{ target: string; cleaned: boolean; history_error: string | null; cleanup_error: string | null }>("merge_session", { id, comparison }),
-  getSettings: () => invoke<SettingsView>("get_settings"),
+  /** In a linked computer's window, how things look and which keys do what are this computer's */
+  getSettings: async () => {
+    const view = await invoke<SettingsView>("get_settings");
+    if (!linkedPc) return view;
+    const { theme, language, ui_scale, keybindings, send_key, sidebar_density } = (await invokeHere<SettingsView>("get_settings")).settings;
+    return { ...view, settings: { ...view.settings, theme, language, ui_scale, keybindings, send_key, sidebar_density } };
+  },
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   /** Color the window again after a plugin with its theme changed */
   refreshWindowTheme: () => invoke<void>("refresh_window_theme"),
   remoteStatus: () => invoke<RemoteStatus>("remote_status"),
+  linkList: () => invoke<LinkedComputer[]>("link_list"),
+  linkAdd: (address: string, code: string) => invoke<LinkedComputer>("link_add", { address, code }),
+  linkOpen: (id: string) => invoke<void>("link_open", { id }),
+  linkRemove: (id: string) => invoke<void>("link_remove", { id }),
   remotePair: () => invoke<{ code: string; expires_at: number }>("remote_pair"),
   /** Also lets in a device that waits for approval */
   remoteSetAccess: (id: string, access: RemoteAccess) => invoke<void>("remote_set_access", { id, access }),
@@ -345,7 +356,9 @@ export function onArtifactEvent(handler: (e: ArtifactEvent) => void): Promise<Un
 }
 
 export function onEngineEvent(handler: (e: EngineEvent) => void): Promise<UnlistenFn> {
-  return listen<EngineEvent>("engine", (msg) => handler(msg.payload));
+  const heard = listen<EngineEvent>("engine", (msg) => handler(msg.payload));
+  // A linked computer's events start once there is someone to hear them
+  return linkedPc ? heard.then(async (off) => (await startLink(), off)) : heard;
 }
 
 /** invoke isn't available outside Tauri (when developing in a browser) */

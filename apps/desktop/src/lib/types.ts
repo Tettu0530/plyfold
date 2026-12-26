@@ -1190,7 +1190,15 @@ export interface CombineOutcome {
 
 /** Settings → Connections */
 /** What a paired device may do */
-export type RemoteAccess = "view" | "operate";
+/** `full`: another computer working here through its own Plyfold */
+export type RemoteAccess = "view" | "operate" | "full";
+
+/** Another computer whose Plyfold can be opened from here */
+export interface LinkedComputer {
+  id: string;
+  name: string;
+  address: string;
+}
 
 export interface RemoteStatus {
   listening: boolean;
@@ -1202,5 +1210,5 @@ export interface RemoteStatus {
   address: string | null;
   /** The address as a QR code (SVG) */
   qr: string | null;
-  devices: { id: string; name: string; created_at: number; last_seen: number; approved: boolean; access: RemoteAccess }[];
+  devices: { id: string; name: string; created_at: number; last_seen: number; approved: boolean; access: RemoteAccess; computer: boolean }[];
 }

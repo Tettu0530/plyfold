@@ -1,7 +1,7 @@
 // Installing a `.plyfold-plugin`: the file is unpacked and checked in Rust, shown in a dialog, and installed only when
 // the person confirms. Packages arrive from the Plugins screen (a file, or the registry), from a drop on the window or
 // from the OS (a double-click)
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "@/lib/ipc";
 import { create } from "zustand";
 
 import { api, inTauri } from "@/lib/api";

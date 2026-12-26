@@ -98,4 +98,16 @@ export const remote = {
   image: "Image",
   openImage: "Ouvrir l'image",
   chooseSession: "Choisissez une session",
+  computers: "Autres ordinateurs",
+  computersHint:
+    "Travaillez dans le Plyfold d’un autre ordinateur, dans sa propre fenêtre. Sur cet ordinateur, ouvrez Réglages → Connexions, activez Remote et obtenez un code.",
+  openWindow: "Ouvrir",
+  address: "Adresse",
+  code: "Code",
+  approveThere: "Associé. Approuvez-le dans Réglages → Connexions sur l’autre ordinateur, puis ouvrez-le ici.",
+  fullControl: "Contrôle total",
+  approveFull: "Autoriser le contrôle total",
+  fullHint:
+    "Un ordinateur avec contrôle total peut faire tout ce que vous faites ici, y compris utiliser des terminaux, modifier des fichiers, fusionner et pousser. Seuls les clés et profils, les plugins et les réglages lui échappent. N’autorisez que vos propres ordinateurs.",
+  linkLost: "Reconnexion",
 } satisfies Record<string, string>;
