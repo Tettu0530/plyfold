@@ -23,10 +23,7 @@ export const remote = {
   notListening: "No se pudo iniciar Remoto: {error}",
   tailscaleMissing: "No se encontró Tailscale. Instálalo en este ordenador y en el teléfono, e inicia sesión con la misma cuenta.",
   tailscaleStopped: "Tailscale no está conectado. Ábrelo e inicia sesión.",
-  serveHint: "Ejecuta este comando en una terminal para poder conectarte desde tus dispositivos de Tailscale.",
   addressHint: "Activa Tailscale en el teléfono y escanea el código QR.",
-  certificateNote:
-    "La primera conexión tarda alrededor de un minuto mientras se emite un certificado. El nombre de este ordenador en Tailscale queda entonces en registros públicos de certificados.",
   newCode: "Obtener código",
   codeHint: "Introdúcelo en el teléfono. Sirve una sola vez, durante 10 minutos. Después, aprueba el teléfono en la lista de abajo.",
   devices: "Dispositivos vinculados",
@@ -121,4 +118,12 @@ export const remote = {
   stateView: "Solo ver",
   stateOffline: "Sin conexión",
   stateUnpaired: "Sin vincular",
+  beta: "Beta",
+  certificateNote: "Al activarlo, el nombre de este ordenador en Tailscale queda en registros públicos de certificados.",
+  preparing: "Preparando la conexión por Tailscale",
+  warming: "Preparando el certificado. Puede tardar un minuto",
+  getTailscale: "Obtener Tailscale",
+  consentHint: "Permite en Tailscale las conexiones desde tus dispositivos. Solo hace falta una vez y después continúa automáticamente.",
+  consent: "Permitir en Tailscale",
+  refused: "Tailscale rechazó la configuración. Plyfold lo sigue intentando.",
 } satisfies Record<string, string>;

@@ -1,4 +1,4 @@
-# Plyfold Remote
+# Plyfold Remote (beta)
 
 Follow and operate your Plyfold sessions from your phone. Plyfold on your computer serves a small web app, and your phone opens it over your own private network. There is no account and no server run by Plyfold's makers: agents, code, keys and history stay on your computer.
 
@@ -12,21 +12,18 @@ Remote is off until you turn it on.
 
 ## Set up
 
-1. On the computer, open Settings → Connections and turn it on.
-2. Run the command shown there in a terminal:
+1. On the computer, open Settings → Connections and turn Remote on. Plyfold has Tailscale pass your own devices on to it (`tailscale serve`), and shows a QR code. From then on it does so by itself whenever Plyfold starts.
 
-   ```sh
-   tailscale serve --bg 47820
-   ```
+   The first time, Tailscale may ask you to allow this for your tailnet: choose **Allow in Tailscale**, and the rest continues. On Linux, Tailscale may first want `sudo tailscale set --operator=$USER`.
+2. On the phone, turn on Tailscale and scan the QR code.
+3. Add the page to the Home Screen from the browser's share button, and open Plyfold from the new icon. Do this before pairing: on iPhone, the icon does not share its sign-in with the browser.
+4. Enter the 6 digits shown beside the QR code. For more devices, choose **Get a code**. A code works once, for 10 minutes, and ends after five wrong tries.
+5. Approve the phone in the list of devices. It can now view.
+6. To send and answer from the phone, turn on **Allow operating** for it.
 
-   This makes Plyfold reachable from the devices in your tailnet, and only from them. Do not use `tailscale funnel`, which would open it to the internet.
-3. On the phone, turn on Tailscale and scan the QR code. The first connection takes about a minute while a certificate is issued.
-4. Add the page to the Home Screen from the browser's share button, and open Plyfold from the new icon. Do this before pairing: on iPhone, the icon does not share its sign-in with the browser.
-5. On the computer, choose **Get a code** and enter the 6 digits on the phone. A code works once, for 10 minutes, and ends after five wrong tries.
-6. Approve the phone in the list of devices. It can now view.
-7. To send and answer from the phone, turn on **Allow operating** for it.
+To stop sharing, turn Remote off in Settings. That also takes back what Plyfold set up in Tailscale.
 
-To stop sharing, turn Remote off in Settings. `tailscale serve --https=443 off` removes the address as well.
+Plyfold uses port 443 of your computer's Tailscale name, or 8443 or 10443 when you already serve something else there. It leaves everything else you serve alone, and never uses an address opened to the internet with `tailscale funnel`.
 
 ## What a phone can do
 
@@ -53,7 +50,7 @@ A permission or workflow too long to show in full can only be refused from a pho
 
 The page on your phone can hold all your computers. You add it to the Home Screen once, from the first one.
 
-1. On the computer to add, set Remote up as above (steps 1 and 2) and choose **Get a code**.
+1. On the computer to add, turn Remote on in Settings → Connections and choose **Get a code**.
 2. On the phone, open Settings → **Add a computer**. Pick it from the list, which has the computers in your tailnet that are on, or enter its address. Then enter the code.
 3. Approve the phone on that computer. What the phone may do is set on each computer.
 
@@ -101,8 +98,9 @@ Lost your phone? Choose **Unpair** for it in Settings → Connections, and remov
 | Problem | What to do |
 |---|---|
 | Settings says Tailscale was not found | Install it in its usual place and choose **Check again** |
+| "Tailscale refused the setup" | The message below it says why. Plyfold tries again every half minute |
 | The phone cannot open the address | Check that Tailscale is on, on both devices, and that Plyfold is running and the computer awake |
 | "Cannot reach the computer. Reconnecting" | The page reconnects by itself and picks up what it missed |
 | No notifications on iPhone | Open Plyfold from the Home Screen icon and turn them on there. Check that iOS allows them for Plyfold |
 
-A development build uses port 47821, so it can run beside the installed app.
+A development build listens on port 47821 and is served on 8443, so it can run beside the installed app.

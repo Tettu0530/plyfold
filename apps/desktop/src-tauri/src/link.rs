@@ -103,7 +103,11 @@ fn address(typed: &str) -> Option<String> {
         return port.parse::<u16>().ok().map(|p| format!("http://127.0.0.1:{p}"));
     }
     let host = typed.strip_prefix("https://").unwrap_or(typed).to_ascii_lowercase();
-    let plain = host.contains('.') && !host.starts_with('.') && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+    let (name, port) = host.split_once(':').unwrap_or((&host, "443"));
+    let plain = port.parse::<u16>().is_ok()
+        && name.contains('.')
+        && !name.starts_with('.')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
     plain.then(|| format!("https://{host}"))
 }
 
@@ -218,7 +222,7 @@ pub(crate) async fn link_add(window: Webview, state: State<'_, AppState>, addres
     let token = reply
         .headers()
         .get(header::SET_COOKIE)
-        .and_then(|v| v.to_str().ok()?.split(';').next()?.strip_prefix(COOKIE)?.strip_prefix('=').map(str::to_string))
+        .and_then(|v| v.to_str().ok()?.split(';').next()?.split_once('=').filter(|(name, _)| name.starts_with(COOKIE)).map(|(_, token)| token.to_string()))
         .filter(|t| reply.status().is_success() && !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit()));
     let Some(token) = token else {
         return Err(plyfold_i18n::tr!(
@@ -528,6 +532,7 @@ mod tests {
     #[test]
     fn an_address_is_https_and_nothing_but_a_host() {
         assert_eq!(address(" https://pc.tail1.ts.net/ ").as_deref(), Some("https://pc.tail1.ts.net"));
+        assert_eq!(address("pc.tail1.ts.net:8443/").as_deref(), Some("https://pc.tail1.ts.net:8443"));
         assert_eq!(address("PC.tail1.ts.net").as_deref(), Some("https://pc.tail1.ts.net"));
         for bad in ["", "pc", "http://pc.tail1.ts.net", "https://a@b.ts.net", "https://pc.ts.net/x", "https://pc.ts.net?x", "file:///etc", ".ts.net"] {
             assert_eq!(address(bad), None, "{bad}");

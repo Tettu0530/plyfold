@@ -1203,12 +1203,16 @@ export interface LinkedComputer {
 export interface RemoteStatus {
   listening: boolean;
   error: string | null;
-  port: number;
   tailscale: "missing" | "stopped" | "ready";
-  /** Whether `tailscale serve` points at Plyfold */
-  serving: boolean;
+  /** Where Tailscale passes the person's devices on to Plyfold. Null while it does not */
   address: string | null;
   /** The address as a QR code (SVG) */
   qr: string | null;
+  /** The address's certificate is being made */
+  warming: boolean;
+  /** Where the person allows serving in their network, once */
+  consent: string | null;
+  /** What Tailscale said when it refused */
+  refused: string | null;
   devices: { id: string; name: string; created_at: number; last_seen: number; approved: boolean; access: RemoteAccess; computer: boolean }[];
 }

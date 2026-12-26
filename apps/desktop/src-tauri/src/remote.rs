@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -32,10 +33,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
-use tokio::sync::{OnceCell, broadcast, mpsc, watch};
+use tokio::sync::{Notify, OnceCell, broadcast, mpsc, watch};
 
 use crate::remote_push::{self, Sender, Subscription};
-use crate::{AppState, CmdResult, err, platform};
+use crate::remote_serve::{self, Network, Reach};
+use crate::{AppState, CmdResult, err};
 
 /// Fixed, because `tailscale serve` is pointed at it once. A development build runs beside the installed app
 static PORT: LazyLock<u16> = LazyLock::new(|| {
@@ -79,6 +81,9 @@ const ON_SCREEN: Duration = Duration::from_secs(15);
 /// News that asks for nothing is dropped if the person stays at the computer or on the page this long
 const NEWS_LIFE: Duration = Duration::from_secs(120);
 const NOTIFY_CHECK: Duration = Duration::from_secs(5);
+/// How often to see that Tailscale still passes devices on, and to try again when it does not
+const SERVED_CHECK: Duration = Duration::from_secs(60);
+const REACH_CHECK: Duration = Duration::from_secs(30);
 /// Changes are gathered this long before they are sent
 const GATHER: Duration = Duration::from_millis(200);
 /// How the phone's page and this server talk. A page kept from one computer may meet a newer or older one: raise it when
@@ -150,6 +155,11 @@ pub(crate) struct Remote {
     push_key: Mutex<Option<Arc<Sender>>>,
     /// What this computer is called, for a phone with several
     name: OnceLock<String>,
+    /// How far having Tailscale pass devices on has come
+    reach: watch::Sender<Reach>,
+    /// The first request to the address is on its way, which gets the certificate
+    warming: AtomicBool,
+    look_again: Notify,
 }
 
 /// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once.
@@ -207,6 +217,9 @@ impl Remote {
             on_screen: Mutex::default(),
             push_key: Mutex::default(),
             name: OnceLock::new(),
+            reach: watch::Sender::new(Reach::Trying),
+            warming: AtomicBool::new(false),
+            look_again: Notify::new(),
         });
         tauri::async_runtime::spawn(remote.clone().run());
         tauri::async_runtime::spawn(remote.clone().announce());
@@ -231,14 +244,18 @@ impl Remote {
             match tokio::net::TcpListener::bind(address).await {
                 Ok(listener) => {
                     *self.listening.lock().unwrap() = Ok(true);
-                    tauri::async_runtime::spawn(self.clone().learn_host());
+                    let _ = self.name.set(self.own_name().await);
                     let mut stop = self.wanted.subscribe();
                     let stopped = async move {
                         let _ = stop.wait_for(|on| !*on).await;
                     };
                     let served = async { axum::serve(listener, router(self.clone())).await };
                     // Dropping the server closes the listener; open connections end when the epoch changes
-                    tokio::select! { _ = served => {}, () = stopped => {} }
+                    tokio::select! {
+                        _ = served => {}
+                        () = stopped => remote_serve::withdraw(*PORT).await,
+                        () = self.keep_reachable() => {}
+                    }
                     *self.listening.lock().unwrap() = Ok(false);
                     self.epoch.send_modify(|e| *e += 1);
                 }
@@ -251,15 +268,45 @@ impl Remote {
         }
     }
 
-    async fn learn_host(self: Arc<Self>) {
-        let _ = self.name.set(format!("{}{}", crate::link::own_name().await, if *PORT == 47831 { " (Test)" } else { "" }));
-        let network = tailscale().await;
-        self.know(&network);
+    async fn own_name(&self) -> String {
+        let name = crate::link::own_name().await;
+        if *PORT == 47831 { format!("{name} (Test)") } else { name }
+    }
+
+    /// Have Tailscale pass this person's devices on to this server, now and whenever it is found not to
+    async fn keep_reachable(&self) {
+        let mut answered = None;
+        loop {
+            let network = remote_serve::look(*PORT).await;
+            self.know(&network);
+            let wait = match &network {
+                Network::Ready { address: Some(address), .. } => {
+                    self.reach.send_replace(Reach::Ready);
+                    if answered.as_ref() != Some(address) {
+                        // The certificate is made for the first one who asks, and takes a while: not the phone
+                        self.warming.store(true, Ordering::Relaxed);
+                        remote_serve::warm(address).await;
+                        self.warming.store(false, Ordering::Relaxed);
+                        answered = Some(address.clone());
+                    }
+                    SERVED_CHECK
+                }
+                Network::Ready { address: None, .. } => {
+                    let reach = remote_serve::serve(&network, *PORT).await;
+                    let served = reach == Reach::Ready;
+                    self.reach.send_replace(reach);
+                    if served { Duration::ZERO } else { REACH_CHECK }
+                }
+                Network::Missing | Network::Stopped => REACH_CHECK,
+            };
+            // Sooner when someone looks at the settings: they may just have allowed it
+            let _ = tokio::time::timeout(wait, self.look_again.notified()).await;
+        }
     }
 
     fn know(&self, network: &Network) {
-        if let Network::Ready { name, .. } = network {
-            *self.hosts.write().unwrap() = HashSet::from([name.clone()]);
+        if let Network::Ready { address, .. } = network {
+            *self.hosts.write().unwrap() = address.iter().cloned().collect();
         }
     }
 
@@ -374,12 +421,11 @@ impl Remote {
     }
 
     fn allowed_host(&self, host: &str) -> bool {
-        host == format!("127.0.0.1:{}", *PORT) || host == format!("localhost:{}", *PORT) || self.hosts.read().unwrap().contains(without_port(host))
+        host == format!("127.0.0.1:{}", *PORT) || host == format!("localhost:{}", *PORT) || self.hosts.read().unwrap().contains(host)
     }
 
     fn csp(&self) -> String {
-        let port = if cfg!(debug_assertions) { ":*" } else { "" };
-        csp(&self.hosts.read().unwrap().iter().filter_map(|h| tailnet(h)).map(|t| format!(" https://*.{t}{port}")).collect::<String>())
+        csp(&self.hosts.read().unwrap().iter().filter_map(|h| tailnet(h)).map(|t| format!(" https://*.{t}:*")).collect::<String>())
     }
 }
 
@@ -407,8 +453,8 @@ fn take_code(pairing: &mut Option<Pairing>, code: &str, now: Instant) -> bool {
     right
 }
 
-/// Two development builds share one name, and so one set of cookies: the second has a cookie of its own
-static OWN_COOKIE: LazyLock<String> = LazyLock::new(|| if *PORT == 47831 { format!("{COOKIE}_{}", *PORT) } else { COOKIE.into() });
+/// Development builds share the installed app's host name, and so its set of cookies: each has one of its own
+static OWN_COOKIE: LazyLock<String> = LazyLock::new(|| if cfg!(debug_assertions) { format!("{COOKIE}_{}", *PORT) } else { COOKIE.into() });
 
 fn cookie(headers: &HeaderMap) -> Option<&str> {
     let named = |name: &str| {
@@ -419,17 +465,13 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
     named(&OWN_COOKIE).or_else(|| named(COOKIE))
 }
 
-/// Tailscale serves on the usual port. Only in development are there two on one name, on ports of their own
-fn without_port(host: &str) -> &str {
-    if cfg!(debug_assertions) { host.split(':').next().unwrap_or(host) } else { host }
-}
-
 /// The person's own network, from a computer's name in it: `pc.example.ts.net` is in `example.ts.net`
 fn tailnet(host: &str) -> Option<&str> {
-    let (name, net) = without_port(host).split_once('.')?;
+    let (host, port) = host.split_once(':').unwrap_or((host, "443"));
+    let (name, net) = host.split_once('.')?;
     let own = net.strip_suffix(".ts.net")?;
     let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    (plain(name) && plain(own)).then_some(net)
+    (plain(name) && plain(own) && port.parse::<u16>().is_ok()).then_some(net)
 }
 
 /// The page of another of this person's computers, when a request comes from one. A phone keeps one page and talks to
@@ -627,7 +669,7 @@ async fn computers(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> R
     if remote.device(&headers).is_none_or(|d| !d.approved) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let status = tailscale_json(&["status", "--json"]).await.unwrap_or_default();
+    let status = remote_serve::json(&["status", "--json"]).await.unwrap_or_default();
     Json(peers(&status)).into_response()
 }
 
@@ -1844,41 +1886,6 @@ fn trim(v: &mut Value, limit: usize) {
     }
 }
 
-/// How this computer can be reached from the person's other devices
-enum Network {
-    Missing,
-    Stopped,
-    Ready { name: String, serving: bool },
-}
-
-async fn tailscale_json(args: &[&str]) -> Option<Value> {
-    let places: &[&str] = if cfg!(target_os = "macos") {
-        &["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"]
-    } else if cfg!(windows) {
-        &["C:\\Program Files\\Tailscale\\tailscale.exe"]
-    } else {
-        &["/usr/bin/tailscale", "/usr/local/bin/tailscale"]
-    };
-    let program = places.iter().find(|p| Path::new(p).is_file())?;
-    let mut command = tokio::process::Command::from(platform::command(program));
-    // The macOS app's binary is the app itself unless told to act as the command line tool
-    command.args(args).env("TAILSCALE_BE_CLI", "1").stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(5), command.output()).await.ok()?.ok()?;
-    Some(serde_json::from_slice(&output.stdout).unwrap_or(Value::Null))
-}
-
-async fn tailscale() -> Network {
-    let Some(status) = tailscale_json(&["status", "--json"]).await else { return Network::Missing };
-    let name = status["Self"]["DNSName"].as_str().unwrap_or_default().trim_end_matches('.').to_string();
-    if status["BackendState"] != "Running" || name.is_empty() {
-        return Network::Stopped;
-    }
-    let serve = tailscale_json(&["serve", "status", "--json"]).await.unwrap_or_default();
-    let target = &serve["Web"][format!("{name}:443")]["Handlers"]["/"]["Proxy"];
-    let serving = target.as_str().is_some_and(|t| t == format!("http://127.0.0.1:{}", *PORT) || t == format!("http://localhost:{}", *PORT));
-    Network::Ready { name, serving }
-}
-
 #[derive(Serialize)]
 pub(crate) struct RemoteDevice {
     id: String,
@@ -1895,15 +1902,18 @@ pub(crate) struct RemoteStatus {
     listening: bool,
     /// Why the server could not start
     error: Option<String>,
-    port: u16,
     /// "missing" / "stopped" / "ready"
     tailscale: &'static str,
-    /// Whether `tailscale serve` points at this server
-    serving: bool,
-    /// What to open on the phone
+    /// What to open on the phone, once Tailscale passes it on to this server
     address: Option<String>,
     /// The address as a QR code (SVG)
     qr: Option<String>,
+    /// Its certificate is being made
+    warming: bool,
+    /// Where the person allows it for their network, which Tailscale asks for once
+    consent: Option<String>,
+    /// What Tailscale said when it refused
+    refused: Option<String>,
     devices: Vec<RemoteDevice>,
 }
 
@@ -1911,18 +1921,20 @@ pub(crate) struct RemoteStatus {
 #[tauri::command]
 pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<RemoteStatus> {
     let remote = state.remote.clone();
-    let network = tailscale().await;
-    remote.know(&network);
-    let (tailscale, serving, address) = match network {
-        Network::Missing => ("missing", false, None),
-        Network::Stopped => ("stopped", false, None),
-        Network::Ready { name, serving } => ("ready", serving, Some(format!("https://{name}/"))),
+    let network = remote_serve::look(*PORT).await;
+    let (tailscale, address) = match &network {
+        Network::Missing => ("missing", None),
+        Network::Stopped => ("stopped", None),
+        Network::Ready { address, .. } => ("ready", address.as_ref().map(|a| format!("https://{a}/"))),
     };
-    // A second development build is reached directly, without Tailscale
-    let (tailscale, serving, address) = if cfg!(debug_assertions) && std::env::var_os("PLYFOLD_REMOTE_PORT").is_some() {
-        ("ready", true, Some(format!("http://127.0.0.1:{}/", *PORT)))
-    } else {
-        (tailscale, serving, address)
+    if address.is_none() && tailscale == "ready" {
+        remote.look_again.notify_one();
+    }
+    let (consent, refused) = match remote.reach.borrow().clone() {
+        _ if address.is_some() => (None, None),
+        Reach::Consent(url) => (Some(url), None),
+        Reach::Refused(why) => (None, Some(why)),
+        Reach::Trying | Reach::Ready => (None, None),
     };
     let qr = address.as_ref().and_then(|a| {
         let code = qrcode::QrCode::new(a).ok()?;
@@ -1947,7 +1959,8 @@ pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<Remot
             computer: d.computer,
         })
         .collect();
-    Ok(RemoteStatus { listening, error, port: *PORT, tailscale, serving, address, qr, devices })
+    let warming = remote.warming.load(Ordering::Relaxed);
+    Ok(RemoteStatus { listening, error, tailscale, address, qr, warming, consent, refused, devices })
 }
 
 #[derive(Serialize)]

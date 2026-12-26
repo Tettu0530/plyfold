@@ -17,6 +17,7 @@ mod quit;
 mod registry;
 mod remote;
 mod remote_push;
+mod remote_serve;
 mod shell;
 mod shell_path;
 mod single_flight;
