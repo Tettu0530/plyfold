@@ -27,13 +27,13 @@ import { ActionRow, AskSideButton, CopyButton, EditBox, ForkButton, QuoteButton,
 import { QuestionCall } from "./QuestionCall";
 import { SubagentCall, SubagentEventCard, SubagentHandbackCall, WindowToolText } from "./ToolCall";
 import { BackgroundTaskCall, ToolCalls, ToolText } from "./ToolCalls";
-import { isListed, type State, useStore } from "@/state/store";
+import { isListedRecord, type State, useStore } from "@/state/store";
 import { useHeldSelector } from "@/lib/visibility";
 import { commandAt } from "./Slash";
 import { SESSION_MENTION } from "./chip";
 import { ProfileMention } from "./ProfileMention";
 import { dayOf, fullTime, hhmm, SentAt, TimeDivider } from "./TranscriptTime";
-import { groupTools } from "@/state/toolGroups";
+import { updateSegments, type SegmentsCache, type TranscriptBlock } from "@/state/toolGroups";
 import { Notice, PlanCard, PromptBubble, ThoughtFold, ToBottomButton, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
 import { isWorkflowSender } from "./workflowParts";
 
@@ -176,8 +176,8 @@ function UserPrompt({
 function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?: boolean }) {
   const tr = useT();
   const record = useStore((s) => {
-    const view = s.sessions[peer.id];
-    return view && isListed(view) ? view.record : null;
+    const r = s.records[peer.id];
+    return r && isListedRecord(r) ? r : null;
   });
   const text = `@${sessionAddress(peer)}`;
   const className = cn(SESSION_MENTION, compact ? "block max-w-[40%] shrink-0 truncate whitespace-nowrap" : "min-w-0 wrap-anywhere");
@@ -317,7 +317,7 @@ function SessionReceived({
  * summary sits where those calls happened in the conversation.
  */
 const NO_COMMANDS: SlashCommand[] = [];
-type Block = ReturnType<typeof groupTools>[number];
+type Block = TranscriptBlock;
 
 /** Whether two blocks show the same thing (tool groups are rebuilt on each call, so compare their tool refs) */
 function sameBlock(a: Block, b: Block): boolean {
@@ -525,6 +525,10 @@ interface SegmentProps {
   commands: SlashCommand[];
   base?: string;
   sessionId?: string;
+  canAsk: boolean;
+  canRewindFiles: boolean;
+  ownProfile?: string;
+  canCompareForks: boolean;
   onResend?: (text: string, attachments: Attached[]) => void;
   onQuote?: { label: string; run: (text: string) => void };
   onSendBack?: { label: string; run: (text: string) => void };
@@ -560,27 +564,15 @@ const Segment = memo(
     commands,
     base,
     sessionId,
+    canAsk,
+    canRewindFiles,
+    ownProfile,
+    canCompareForks,
     onResend,
     onQuote,
     onSendBack,
   }: SegmentProps) {
     const tr = useT();
-    // Only a main session has a side chat to ask in (not a side chat, a review, or a subagent)
-    const canAsk = useStore((s) => {
-      const record = sessionId ? s.sessions[sessionId]?.record : undefined;
-      return !!record && !record.side_of && !record.review;
-    });
-    // A main session can be rewound to a message; its files too only in a worktree of its own
-    const canRewindFiles = useStore((s) => {
-      const record = sessionId ? s.sessions[sessionId]?.record : undefined;
-      return !!record && !!record.worktree_path && !record.chat;
-    });
-    // A fork runs on any profile; several only beside a workspace (a conversation has no worktree to compare)
-    const ownProfile = useStore((s) => (sessionId ? s.sessions[sessionId]?.record.profile : undefined));
-    const canCompareForks = useStore((s) => {
-      const record = sessionId ? s.sessions[sessionId]?.record : undefined;
-      return !!record && !record.chat && !!record.repo_path;
-    });
     const lazy = useContext(LazyContext);
     const ref = useRef<HTMLDivElement>(null);
     const key = blocks[0].itemIndex;
@@ -1069,32 +1061,50 @@ export function Transcript({
     frame = requestAnimationFrame(step);
   };
 
-  const blocks = useMemo(() => groupTools(items), [items]);
-  // Segments are cut at each user message; what stays the same keeps its identity, so Segment can skip it
-  const segments = useMemo(() => {
-    const out: Block[][] = [];
-    for (const block of blocks) {
-      if (block.kind === "user" || block.kind === "session_received" || out.length === 0) out.push([block]);
-      else out[out.length - 1].push(block);
-    }
-    return out;
-  }, [blocks]);
-  // Where the day changes: each turn's start is its message's send time, or else its end less the time taken
+  // Read once for the session instead of subscribing 4 times per Segment across hundreds of turns
+  const sessionRecord = useStore((s) => (sessionId ? s.records[sessionId] : undefined));
+  const canAsk = !!sessionRecord && !sessionRecord.side_of && !sessionRecord.review;
+  const canRewindFiles = !!sessionRecord && !!sessionRecord.worktree_path && !sessionRecord.chat;
+  const ownProfile = sessionRecord?.profile;
+  const canCompareForks = !!sessionRecord && !sessionRecord.chat && !!sessionRecord.repo_path;
+  // Segments are cut at each user message; unchanged prefix turns keep their array identity so Segment memo skips them
+  const segmentsCacheRef = useRef<SegmentsCache | null>(null);
+  const segmented = useMemo(() => {
+    const next = updateSegments(segmentsCacheRef.current, items);
+    segmentsCacheRef.current = next;
+    return next;
+  }, [items]);
+  const segments = segmented.segments;
+  // Where the day changes: each turn's start is its message's send time, or else its end less the time taken.
+  // Reuse prefix dividers when prefix segments were reused verbatim.
+  const dividersCacheRef = useRef<{ dividers: (number | null)[]; runningDays: (number | null)[] }>({ dividers: [], runningDays: [] });
   const dividers = useMemo(() => {
-    let previousDay: number | null = null;
-    return segments.map((segment) => {
+    const prev = dividersCacheRef.current;
+    const reuse = Math.min(segmented.reusedCount, prev.dividers.length, segments.length);
+    const out = reuse > 0 ? prev.dividers.slice(0, reuse) : [];
+    const runningDays = reuse > 0 ? prev.runningDays.slice(0, reuse) : [];
+    let previousDay: number | null = reuse > 0 ? runningDays[reuse - 1] : null;
+    for (let i = reuse; i < segments.length; i++) {
+      const segment = segments[i].blocks;
       const first = segment[0];
       const stats = segment.find((b): b is Extract<Block, { kind: "stats" }> => b.kind === "stats");
       const start =
         (first.kind === "user" || first.kind === "session_received" ? first.at : null) ??
         (stats?.endedAt != null ? stats.endedAt - (stats.stats?.elapsed_ms ?? 0) : null);
-      if (start == null) return null;
+      if (start == null) {
+        out.push(null);
+        runningDays.push(previousDay);
+        continue;
+      }
       const day = dayOf(start);
       const show = day !== previousDay;
       previousDay = day;
-      return show ? start : null;
-    });
-  }, [segments]);
+      out.push(show ? start : null);
+      runningDays.push(previousDay);
+    }
+    dividersCacheRef.current = { dividers: out, runningDays };
+    return out;
+  }, [segmented, segments]);
   const work = startup ? (startup === "reopening" ? "status.reopening" : "status.starting") : streaming ? workingLabel(items, quiet) : null;
   // The callbacks come from the parent as new closures on every render; the segments see steady ones
   const handlers = useRef({ onResend, onQuote, onSendBack });
@@ -1187,20 +1197,16 @@ export function Transcript({
         <ToolText.Provider value={WindowToolText}>
           <TurnChangesContext.Provider value={openTurnChanges}>
             <LazyContext.Provider value={lazy}>
-              {segments.map((segment, s) => {
+              {segments.map((slice, s) => {
                 const isLast = s === segments.length - 1;
-                const first = segment[0].itemIndex;
-                const last = segment[segment.length - 1];
-                const lastIndex =
-                  last.kind === "tools"
-                    ? Math.max(last.tools[last.tools.length - 1].itemIndex, last.tasks[last.tasks.length - 1]?.itemIndex ?? 0)
-                    : last.itemIndex;
+                const first = slice.startIndex;
+                const lastIndex = slice.endIndex;
                 const inside = (index: number | null | undefined) => (index != null && index >= first && index <= lastIndex ? index : null);
                 return (
                   <Segment
                     key={first}
                     dividerAt={dividers[s]}
-                    blocks={segment}
+                    blocks={slice.blocks}
                     isLast={isLast}
                     eager={s >= segments.length - 3}
                     pinned={inside(editing) != null || inside(current?.itemIndex) != null}
@@ -1218,6 +1224,10 @@ export function Transcript({
                     commands={commands}
                     base={base}
                     sessionId={sessionId}
+                    canAsk={canAsk}
+                    canRewindFiles={canRewindFiles}
+                    ownProfile={ownProfile}
+                    canCompareForks={canCompareForks}
                     onResend={resend}
                     onQuote={quote}
                     onSendBack={sendBack}

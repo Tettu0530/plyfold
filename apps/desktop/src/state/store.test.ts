@@ -13,6 +13,7 @@ import {
   diffSessionOf,
   turnDiffPaneOf,
   defaultProfile,
+  applyStreamEvents,
   evictInactiveTranscripts,
   keepUnchanged,
   loadSession,
@@ -1973,5 +1974,29 @@ describe("per-session views", () => {
       info.mockRestore();
       useStore.setState(original);
     }
+  });
+});
+
+describe("applyStreamEvents batching", () => {
+  it("batches multiple updates for the same session without mutating the prior snapshot", () => {
+    const base = reduceEvent({}, { type: "session_created", session: { ...record, id: "s1", status: "working" } });
+    const snapshotItems = base.s1.transcript.items;
+    const events = [
+      { type: "update" as const, session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hello " } } },
+      { type: "update" as const, session_id: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "world" } } },
+      {
+        type: "update" as const,
+        session_id: "s1",
+        update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Read", kind: "read", status: "in_progress" },
+      },
+      { type: "update" as const, session_id: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" } },
+    ];
+    const applied = applyStreamEvents(base, {}, {}, [], events);
+    expect(snapshotItems).toEqual([]);
+    expect(applied.sessions.s1.transcript.items).not.toBe(snapshotItems);
+    expect(applied.sessions.s1.transcript.items).toMatchObject([
+      { kind: "agent", text: "Hello world" },
+      { kind: "tool", id: "t1", status: "completed" },
+    ]);
   });
 });

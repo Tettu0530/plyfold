@@ -1155,31 +1155,35 @@ export function interruptSubagentCalls(t: Transcript, endedAt: number | null, re
   return changed ? { ...t, items, toolsVersion: t.toolsVersion + 1 } : t;
 }
 
-/** now is the event time (ms). When rebuilding from the log, pass the logged time */
-export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null = Date.now()): Transcript {
-  return reduceUpdate(t, update, now);
+/**
+ * now is the event time (ms). When rebuilding from the log, pass the logged time.
+ * `mutateItems`: when true, `t.items` is already a fresh array owned by the current batch and may be updated in place.
+ */
+export function applyUpdate(t: Transcript, update: AcpUpdate, now: number | null = Date.now(), mutateItems = false): Transcript {
+  return reduceUpdate(t, update, now, undefined, mutateItems);
 }
 
-function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, historyTools?: Map<string, number>): Transcript {
+function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, historyTools?: Map<string, number>, mutateItems = false): Transcript {
   const replay = historyTools !== undefined;
+  const inPlace = replay || mutateItems;
   const kind = update.sessionUpdate;
   switch (kind) {
     case "plyfold_mailbox_turn":
       return typeof update.text === "string" ? beginTurn(t, update.text, Array.isArray(update.prompt) ? previewsOfPrompt(update.prompt) : [], now) : t;
     case "plyfold_prompt_injected":
-      return addPromptBlocks(t, update.prompt, now, replay);
+      return addPromptBlocks(t, update.prompt, now, inPlace);
     case "plyfold_turn_changes": {
       const changes = parseTurnChanges(update);
-      return changes ? attachTurnChanges(t, changes, replay) : t;
+      return changes ? attachTurnChanges(t, changes, inPlace) : t;
     }
     case "user_message_chunk":
       // Skip your own messages echoed back during a turn; they were added when sent
       if (t.inTurn) return t;
-      return { ...t, items: appendText(t.items, "user", text(update), replay) };
+      return { ...t, items: appendText(t.items, "user", text(update), inPlace) };
     case "agent_message_chunk":
-      return { ...t, items: appendText(t.items, "agent", text(update), replay) };
+      return { ...t, items: appendText(t.items, "agent", text(update), inPlace) };
     case "agent_thought_chunk":
-      return { ...t, items: appendText(t.items, "thought", text(update), replay) };
+      return { ...t, items: appendText(t.items, "thought", text(update), inPlace) };
     case "subagent_update": {
       const rawId = str(update.sessionId);
       if (!rawId) return t;
@@ -1188,10 +1192,10 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       if (at < 0) {
         const item = mergeSubagentCall(null, update, now);
         historyTools?.set(subagentToolKey(subagentId), t.items.length);
-        return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
+        return { ...t, items: appendItem(t.items, item, inPlace), toolsVersion: t.toolsVersion + 1 };
       }
       const prev = t.items[at] as SubagentCallItem;
-      return { ...t, items: replaceItem(t.items, at, mergeSubagentCall(prev, update, now), replay), toolsVersion: t.toolsVersion + 1 };
+      return { ...t, items: replaceItem(t.items, at, mergeSubagentCall(prev, update, now), inPlace), toolsVersion: t.toolsVersion + 1 };
     }
     case "subagent_spawned": {
       const rawId = str(update.subagentSessionId);
@@ -1201,10 +1205,10 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       if (at < 0) {
         const item = mergeSubagentSpawned(null, update, now);
         historyTools?.set(subagentToolKey(subagentId), t.items.length);
-        return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
+        return { ...t, items: appendItem(t.items, item, inPlace), toolsVersion: t.toolsVersion + 1 };
       }
       const prev = t.items[at] as SubagentCallItem;
-      return { ...t, items: replaceItem(t.items, at, mergeSubagentSpawned(prev, update, now), replay), toolsVersion: t.toolsVersion + 1 };
+      return { ...t, items: replaceItem(t.items, at, mergeSubagentSpawned(prev, update, now), inPlace), toolsVersion: t.toolsVersion + 1 };
     }
     case "subagent_state_update": {
       const rawId = str(update.subagentSessionId);
@@ -1216,9 +1220,9 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       if (!next) return t;
       if (at < 0) {
         historyTools?.set(subagentToolKey(subagentId), t.items.length);
-        return { ...t, items: appendItem(t.items, next, replay), toolsVersion: t.toolsVersion + 1 };
+        return { ...t, items: appendItem(t.items, next, inPlace), toolsVersion: t.toolsVersion + 1 };
       }
-      return { ...t, items: replaceItem(t.items, at, next, replay), toolsVersion: t.toolsVersion + 1 };
+      return { ...t, items: replaceItem(t.items, at, next, inPlace), toolsVersion: t.toolsVersion + 1 };
     }
     case "session_message":
     case "session_message_chunk": {
@@ -1232,7 +1236,7 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
         if (at >= 0) {
           const prev = t.items[at] as SubagentCallItem;
           const prompt = isChunk && prev.prompt ? prev.prompt + content : content;
-          return { ...t, items: replaceItem(t.items, at, { ...prev, prompt }, replay), toolsVersion: t.toolsVersion + 1 };
+          return { ...t, items: replaceItem(t.items, at, { ...prev, prompt }, inPlace), toolsVersion: t.toolsVersion + 1 };
         }
       }
       const rawSender = str(update.senderSessionId);
@@ -1242,7 +1246,7 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
         if (at >= 0) {
           const prev = t.items[at] as SubagentCallItem;
           const reply = isChunk && prev.reply ? prev.reply + content : content;
-          return { ...t, items: replaceItem(t.items, at, { ...prev, reply, handedBack: true }, replay), toolsVersion: t.toolsVersion + 1 };
+          return { ...t, items: replaceItem(t.items, at, { ...prev, reply, handedBack: true }, inPlace), toolsVersion: t.toolsVersion + 1 };
         }
       }
       return t;
@@ -1268,7 +1272,7 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
       return {
         ...t,
         backgroundTasks,
-        items: task ? recordBackgroundResult(t.items, task, replay) : t.items,
+        items: task ? recordBackgroundResult(t.items, task, inPlace) : t.items,
         toolsVersion: t.toolsVersion + 1,
       };
     }
@@ -1297,14 +1301,14 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
             ? mergeSubagentHandback(null, null, update, now)
             : mergeTool(null, update, now);
         historyTools?.set(id, t.items.length);
-        return { ...t, items: appendItem(t.items, item, replay), toolsVersion: t.toolsVersion + 1 };
+        return { ...t, items: appendItem(t.items, item, inPlace), toolsVersion: t.toolsVersion + 1 };
       }
       const existing = t.items[at];
       if (existing.kind === "question") {
-        return { ...t, items: replaceItem(t.items, at, mergeQuestionTool(existing, null, update), replay), toolsVersion: t.toolsVersion + 1 };
+        return { ...t, items: replaceItem(t.items, at, mergeQuestionTool(existing, null, update), inPlace), toolsVersion: t.toolsVersion + 1 };
       }
       if (existing.kind === "subagent_handback") {
-        return { ...t, items: replaceItem(t.items, at, mergeSubagentHandback(existing, null, update, now), replay), toolsVersion: t.toolsVersion + 1 };
+        return { ...t, items: replaceItem(t.items, at, mergeSubagentHandback(existing, null, update, now), inPlace), toolsVersion: t.toolsVersion + 1 };
       }
       const prevTool = existing as ToolCall;
       const updated = isQuestionToolUpdate(update, prevTool)
@@ -1312,7 +1316,7 @@ function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | null, hist
         : isSubagentHandbackTool(update, prevTool)
           ? mergeSubagentHandback(null, prevTool, update, now)
           : mergeTool(prevTool, update, now);
-      return { ...t, items: replaceItem(t.items, at, updated, replay), toolsVersion: t.toolsVersion + 1 };
+      return { ...t, items: replaceItem(t.items, at, updated, inPlace), toolsVersion: t.toolsVersion + 1 };
     }
     case "plan": {
       const entries = (Array.isArray(update.entries) ? update.entries : []).map((e) => ({

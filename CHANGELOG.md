@@ -8,6 +8,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Live tool results that include images, audio or binary blobs no longer send that media data to the window, while keeping the full frame in the session log.
 - Saved transcripts of long sessions are now sent and parsed in ~4 MB parts instead of all at once, and stale saves are skipped without reading their page bodies.
+- Streaming into a long conversation no longer regroups every earlier turn or clones the item list per event in a flush, and turn segments share one store subscription instead of four per turn.
 
 ## [0.30.2] - 2026-12-26
 
