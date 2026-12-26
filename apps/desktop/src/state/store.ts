@@ -1,6 +1,6 @@
 // UI state. Engine events are received here and turned into a per-session view model
 
-import { type AppSettings, isStopped, type PendingMail, type QueuedTask, type SessionRecord, type ShellEvent } from "@/lib/types";
+import { type AppSettings, isStopped, type PendingMail, type QueuedTask, type SessionRecord } from "@/lib/types";
 import { useEffect } from "react";
 import { create } from "zustand";
 
@@ -13,7 +13,7 @@ import { notify } from "@/lib/notify";
 import { dropComposerDrafts } from "./composerDrafts";
 import { loadInfoCache } from "./infoCache";
 import { applyTheme } from "@/lib/theme";
-import { addNotice, addShell, beginTurn, emptyTranscript, endTurn, promptItem, type Transcript, updateShell } from "./transcript";
+import { beginTurn, emptyTranscript } from "./transcript";
 import { diffPaneOf, filesPaneOf, gitPaneOf, isTerminal, subagentTargetOf, terminalSessionOf } from "./paneIds";
 import { reduceSubagentEvent } from "./subagentViews";
 import { captureView, serializeSaved, SESSION_LAYOUTS_KEY, shownTabs, tabOwner, filterView, viewOwnerOf } from "./sessionLayouts";
@@ -22,13 +22,13 @@ import { forgetGitStatus } from "./gitStatus";
 import { setSetupProgress } from "./setups";
 import type { SessionView, State, EffortPreferences } from "./store/types";
 import { connectStore } from "./store/access";
-import { BUSY, isListed, newView, RUNNING, withoutKeys } from "./store/sessions";
+import { BUSY, isListed, newView, withoutKeys } from "./store/sessions";
 import { applyStreamEvents, syncRecords, syncPending, mergeWorkflow, indexWorkflows, reduceEvent, updateLiveTurn } from "./store/reduce";
 import { loadedSessionOrder, scheduleEviction } from "./store/eviction";
 import { openTabs, visibleSessions } from "./store/tabs";
 import { freshOptions, loadSession, maybeUpdateInfoCache } from "./store/history";
-import { deferredSteering, scheduleSteering, scheduleStreamEvent, steeringRequests, STREAM_FLUSH_MS, takePendingStreamEvents } from "./store/stream";
-import { applyStartingChoices, EFFORT_KEY, loadEffort, rememberEffort, reopenWithChoices } from "./store/starting";
+import { deferredSteering, scheduleSteering, scheduleStreamEvent, steeringRequests, takePendingStreamEvents } from "./store/stream";
+import { applyStartingChoices, EFFORT_KEY, loadEffort } from "./store/starting";
 import { LAYOUT_KEY, readLayout, readViewTabs, restoreLayout } from "./store/savedLayout";
 import { changeView, shapeOf, viewActions } from "./store/views";
 import { paneActions } from "./store/panes";
@@ -38,6 +38,7 @@ import { queueActions } from "./store/queue";
 import { draftActions } from "./store/drafts";
 import { forkActions } from "./store/forks";
 import { contextResetActions } from "./store/contextReset";
+import { turnActions } from "./store/turns";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -222,7 +223,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     tasks: [],
     resumes: {},
     mail: {},
-    approvalModes: {},
+    ...turnActions(set, get),
     workflows: {},
     workflowsBySession: {},
     failedWorkflows: {},
@@ -589,60 +590,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
     ...sideChatActions(set, get),
     composerInsert: null,
-    runShell: async (id, command) => {
-      const change = (f: (t: Transcript) => Transcript) =>
-        set((s) => {
-          const v = s.sessions[id];
-          return v ? { sessions: { ...s.sessions, [id]: { ...v, transcript: f(v.transcript) } } } : s;
-        });
-      // Events can arrive before the run id does
-      const early: ShellEvent[] = [];
-      let run: number | null = null;
-      let bufferedOutput = "";
-      let flushTimer: ReturnType<typeof setTimeout> | null = null;
-      const flushOutput = (r: number, done?: Extract<ShellEvent, { kind: "exit" }>) => {
-        if (flushTimer !== null) {
-          clearTimeout(flushTimer);
-          flushTimer = null;
-        }
-        const chunk = bufferedOutput;
-        bufferedOutput = "";
-        if (!chunk && !done) return;
-        change((t) =>
-          updateShell(t, r, (item) => ({
-            ...item,
-            ...(chunk ? { output: item.output + chunk } : {}),
-            ...(done ? { status: "done" as const, code: done.code, truncated: done.truncated } : {}),
-          })),
-        );
-      };
-      const apply = (r: number, e: ShellEvent) => {
-        if (e.kind === "output") {
-          bufferedOutput += e.data;
-          if (flushTimer === null) flushTimer = setTimeout(() => flushOutput(r), STREAM_FLUSH_MS);
-        } else {
-          flushOutput(r, e);
-        }
-      };
-      try {
-        run = await api.startShell(id, command, (e) => (run === null ? early.push(e) : apply(run, e)));
-      } catch (error) {
-        change((t) => addNotice(t, String(error)));
-        return;
-      }
-      const started = run;
-      change((t) => addShell(t, started, command));
-      for (const e of early) apply(started, e);
-    },
-    stopShell: (run) => void api.stopShell(run),
-    sendShellOn: (id, run) => {
-      const v = get().sessions[id];
-      const item = v?.transcript.items.find((it) => it.kind === "shell" && it.run === run);
-      if (!v || !item || item.kind !== "shell") return;
-      const code = item.code === null ? "" : ` (exit ${item.code})`;
-      const text = `I ran a command in the session folder${code}:\n\n~~~~\n$ ${item.command}\n${item.output.trimEnd()}\n~~~~`;
-      get().submitPrompt(id, text);
-    },
     insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
     refreshProfileOptions: (profile) => {
       if (!inTauri || freshOptions.has(profile)) return;
@@ -705,133 +652,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       if (prompt?.trim()) await get().sendPrompt(rec.id, prompt);
     },
 
-    sendPrompt: async (id, text, attachments = []) => {
-      const status = get().sessions[id]?.record.status;
-      // A stopped session shows the prompt and "Reopening" until it is running again
-      const reopening = isStopped(status);
-      const previews = attachments.map((a) => a.preview);
-      const at = Date.now();
-      const showPrompt = () =>
-        set((s) => {
-          const v = s.sessions[id];
-          return v
-            ? {
-                sessions: {
-                  ...s.sessions,
-                  [id]: { ...v, startingPrompt: undefined, transcript: beginTurn(v.transcript, text, previews, at), lastError: null },
-                },
-              }
-            : s;
-        });
-      if (reopening) {
-        set((s) => {
-          const v = s.sessions[id];
-          return v
-            ? {
-                sessions: {
-                  ...s.sessions,
-                  [id]: { ...v, startingPrompt: promptItem(text, previews, at), transcript: { ...v.transcript, inTurn: true }, lastError: null },
-                },
-              }
-            : s;
-        });
-      } else showPrompt();
-      try {
-        // Reopen a stopped session and restore its selected effort before sending.
-        if (reopening) {
-          await reopenWithChoices(id);
-          showPrompt();
-        }
-        await api.prompt(
-          id,
-          text,
-          attachments.map((a) => a.wire),
-        );
-        return null;
-      } catch (err) {
-        const message = String(err);
-        set((s) => {
-          const v = s.sessions[id];
-          if (!v) return s;
-          return {
-            sessions: {
-              ...s.sessions,
-              [id]: {
-                ...v,
-                startingPrompt: undefined,
-                transcript: endTurn(v.startingPrompt ? beginTurn(v.transcript, text, previews, at) : v.transcript, null, null, message),
-                lastError: message,
-              },
-            },
-          };
-        });
-        return message;
-      }
-    },
-
-    cancel: async (id) => {
-      const alreadyDeferred = deferredSteering.has(id);
-      deferredSteering.add(id);
-      try {
-        await api.cancel(id);
-      } catch (error) {
-        if (!alreadyDeferred) deferredSteering.delete(id);
-        throw error;
-      }
-    },
-
-    cancelSubagent: async (parentId, subagentId) => {
-      await api.cancelSubagent(parentId, subagentId);
-    },
-
-    respondPermission: async (id, permissionId, optionId) => {
-      if (!get().sessions[id]?.permissions.some((permission) => permission.permissionId === permissionId)) return;
-      await api.respondPermission(id, permissionId, optionId);
-    },
-
-    setCategory: async (id, category, value) => {
-      const v = get().sessions[id];
-      // If not running, remember it and apply right after the next start (and persist model/effort to SQLite)
-      if (v && !RUNNING.includes(v.record.status)) {
-        set((s) => {
-          const cur = s.sessions[id];
-          if (!cur) return s;
-          const record = category === "model" ? { ...cur.record, model: value } : category === "thought_level" ? { ...cur.record, effort: value } : cur.record;
-          return {
-            sessions: {
-              ...s.sessions,
-              [id]: { ...cur, record, pending: { ...cur.pending, [category]: value } },
-            },
-          };
-        });
-        if (category === "thought_level") rememberEffort(v.record, value, true);
-        if (category === "model" || category === "thought_level") {
-          await api.setByCategory(id, category, value).catch(() => {});
-        }
-        return;
-      }
-      try {
-        await api.setByCategory(id, category, value);
-      } catch (e) {
-        // A model id typed in by hand may be one the agent does not run: say so in the transcript
-        if (category !== "model") throw e;
-        const error = String(e).replace(/^Error: /, "");
-        set((s) => {
-          const view = s.sessions[id];
-          return view
-            ? {
-                sessions: {
-                  ...s.sessions,
-                  [id]: { ...view, transcript: addNotice(view.transcript, t("store.modelSwitchFailed", { model: value, error }), "warning") },
-                },
-              }
-            : s;
-        });
-        return;
-      }
-      if (category === "thought_level" && v) rememberEffort(v.record, value, true);
-    },
-
     loadWorkflows: async (sessionId) => {
       const list = await api.workflows(sessionId).catch(() => []);
       if (!list.length) return;
@@ -841,17 +661,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         return { workflows, workflowsBySession: indexWorkflows(s.workflowsBySession, list) };
       });
     },
-    setApprovalMode: async (id, mode) => {
-      set((s) => ({ approvalModes: { ...s.approvalModes, [id]: mode } }));
-      try {
-        await api.setApprovalMode(id, mode);
-      } catch {
-        const current = await api.getApprovalMode(id).catch(() => "ask" as const);
-        set((s) => ({ approvalModes: { ...s.approvalModes, [id]: current } }));
-      }
-    },
-
-    reopen: reopenWithChoices,
 
     renameSession: async (id, title) => {
       const t = title.trim();
