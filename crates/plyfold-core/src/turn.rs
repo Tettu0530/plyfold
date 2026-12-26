@@ -10,7 +10,7 @@ use std::time::Duration;
 use plyfold_store::{EventKind, REPLAY_BEGIN, REPLAY_END, SessionStatus};
 use serde_json::Value;
 
-use crate::git::session_in_workspace;
+use crate::git::{session_in_workspace, verify_folder};
 use crate::info::TurnClock;
 use crate::live::{Live, emit_info};
 use crate::permissions::{answer_permissions, take_permissions};
@@ -259,7 +259,7 @@ impl Engine {
         tokio::spawn(async move {
             // The folder before the turn, to show what the turn changed
             let turn_dir = turn_dir(&inner, &id);
-            let before = turn_tree(turn_dir.clone()).await;
+            let before = turn_tree(&inner, turn_dir.clone()).await;
             let cancelled = {
                 let mut stage = live.prompt_stage.lock().unwrap();
                 let cancelled = *stage == 2;
@@ -293,7 +293,7 @@ impl Engine {
             }
             live.permissions.lock().unwrap().clear();
             elicitation::cancel_forms(&inner, &id, &live).await;
-            let after = if before.is_some() { turn_tree(turn_dir.clone()).await } else { None };
+            let after = if before.is_some() { turn_tree(&inner, turn_dir.clone()).await } else { None };
             let limit_text = match &r {
                 Ok(_) => live.turn_text.lock().unwrap().clone(),
                 Err(e) => e.to_string(),
@@ -539,10 +539,14 @@ pub(crate) fn turn_dir(inner: &Inner, id: &str) -> Option<PathBuf> {
     rec.worktree_path.or(rec.repo_path).map(PathBuf::from)
 }
 
-/// The folder as a git tree, or None when it is not in a repository or takes too long to read
-async fn turn_tree(dir: Option<PathBuf>) -> Option<String> {
-    let dir = dir?;
-    let task = tokio::task::spawn_blocking(move || plyfold_worktree::turns::tree(&dir).ok());
+/// The folder as a git tree, or None when it is not in a repository, is a worktree whose `.git` was changed or takes
+/// too long to read
+async fn turn_tree(inner: &Arc<Inner>, dir: Option<PathBuf>) -> Option<String> {
+    let (inner, dir) = (inner.clone(), dir?);
+    let task = tokio::task::spawn_blocking(move || {
+        verify_folder(&inner, &dir).ok()?;
+        plyfold_worktree::turns::tree(&dir).ok()
+    });
     tokio::time::timeout(TURN_TREE_TIMEOUT, task).await.ok()?.ok()?
 }
 

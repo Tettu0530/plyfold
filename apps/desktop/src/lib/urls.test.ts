@@ -86,6 +86,10 @@ describe("urls", () => {
     expect(parseFileLink("file:///Users/me/app.ts#L15-L15")).toEqual({ path: "/Users/me/app.ts", line: 15 });
     expect(parseFileLink("file:///C:/Users/me/notes.md#L3")).toEqual({ path: "C:/Users/me/notes.md", line: 3 });
     expect(parseFileLink("file://remote.example/share/a.txt")).toBeNull();
+    expect(parseFileLink("file:////remote.example/share/a.txt")).toBeNull();
+    expect(parseFileLink("file:///%5C%5Cremote.example/share/a.txt")).toBeNull();
+    expect(resolveRelativeFileLink("C:/work", "%2F%2Fremote.example/share/a.txt")).toBeNull();
+    expect(resolveRelativeFileLink("C:/work", "/%5Cremote.example/share/a.txt")).toBeNull();
     expect(parseFileLink("https://example.com/a.md")).toBeNull();
     expect(parseFileLink(undefined)).toBeNull();
   });

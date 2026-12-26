@@ -1154,11 +1154,12 @@ pub fn command_template(plugin: &PluginInfo, command: &str) -> Result<String, St
     read_inside(dir, rel, MAX_PROMPT)
 }
 
-/// SHA-256 over every file's relative path and content, in path order
+/// SHA-256 over every file's relative path and content, in path order, then where every link leads
 fn folder_hash(dir: &Path) -> Result<String, String> {
-    let mut files = Vec::new();
-    collect(dir, dir, &mut files)?;
+    let (mut files, mut links) = (Vec::new(), Vec::new());
+    collect(dir, dir, &mut files, &mut links)?;
     files.sort();
+    links.sort();
     let mut hasher = Sha256::new();
     let mut total = 0u64;
     for rel in &files {
@@ -1172,26 +1173,36 @@ fn folder_hash(dir: &Path) -> Result<String, String> {
         hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(&bytes);
     }
+    for (rel, target) in &links {
+        for part in [rel, target] {
+            hasher.update(part.as_bytes());
+            hasher.update([0]);
+        }
+        // No file has this length, so a link never counts the same as a file
+        hasher.update(u64::MAX.to_le_bytes());
+    }
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), String> {
+fn collect(root: &Path, dir: &Path, out: &mut Vec<String>, links: &mut Vec<(String, String)>) -> Result<(), String> {
+    let named = |rel: &Path| rel.to_string_lossy().replace('\\', "/");
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let path = entry.path();
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         if kind.is_symlink() {
             // Counted by its target only when it stays inside; a link out is refused
             let target = path.canonicalize().map_err(|e| e.to_string())?;
-            if !target.starts_with(root.canonicalize().map_err(|e| e.to_string())?) {
+            let Ok(target) = target.strip_prefix(root.canonicalize().map_err(|e| e.to_string())?) else {
                 return Err(format!("{} links outside the plugin folder", path.display()));
-            }
+            };
+            links.push((named(path.strip_prefix(root).map_err(|e| e.to_string())?), named(target)));
             continue;
         }
         if kind.is_dir() {
-            collect(root, &path, out)?;
+            collect(root, &path, out, links)?;
         } else if kind.is_file() {
             let rel = path.strip_prefix(root).map_err(|e| e.to_string())?;
-            out.push(rel.to_string_lossy().replace('\\', "/"));
+            out.push(named(rel));
             if out.len() > MAX_FILES {
                 return Err("the plugin folder holds more than 200 files".into());
             }
@@ -1538,6 +1549,23 @@ mod tests {
             "schema": 1, "id": id, "name": "Release notes",
             "commands": [{ "name": "release-notes", "description": "Draft notes", "hint": "[tag]", "prompt": "prompts/notes.md" }]
         })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn where_a_link_leads_is_part_of_what_was_approved() {
+        let root = tmp("links");
+        let dir = plugin(&root, "notes", notes("notes"), &[("prompts/a.md", "a"), ("prompts/b.md", "b")]);
+        let plain = folder_hash(&dir).unwrap();
+        let link = dir.join("prompts/notes.md");
+        std::os::unix::fs::symlink("a.md", &link).unwrap();
+        let approved = folder_hash(&dir).unwrap();
+        assert_ne!(approved, plain);
+        assert_eq!(approved, folder_hash(&dir).unwrap());
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("b.md", &link).unwrap();
+        assert_ne!(approved, folder_hash(&dir).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

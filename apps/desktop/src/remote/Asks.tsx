@@ -60,7 +60,11 @@ function Permission({ agent, asked, operate, onFailure }: AskProps & { agent: st
   };
   return (
     <div className={ASK_FRAME}>
-      <AskText Icon={asked.kind === "question" ? CircleQuestionMark : Shield} title={asked.title} command={asked.command ?? asked.detail} />
+      <AskText
+        Icon={asked.kind === "question" ? CircleQuestionMark : Shield}
+        title={asked.title}
+        command={[asked.command, asked.detail].filter(Boolean).join("\n\n")}
+      />
       {asked.kind === "permission" && operate && (
         <>
           {!asked.answers.some((a) => a.kind === "allow_once") && (

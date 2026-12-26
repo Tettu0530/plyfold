@@ -172,6 +172,7 @@ impl Engine {
             }
             DiffView::Turn { before, after } => {
                 let dir = turn_dir(&self.inner, id).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+                self.verify_folder(&dir)?;
                 Ok(plyfold_worktree::turns::changes(&dir, &before, &after, true, options)?)
             }
         }
@@ -698,6 +699,23 @@ pub(crate) fn worktree_of(rec: &SessionRecord) -> Option<Worktree> {
         base: rec.base_ref.clone()?,
         base_branch: rec.base_branch.clone(),
     })
+}
+
+impl Engine {
+    /// Refuse a folder in a session's worktree whose `.git` is no longer the repository's (see plyfold_worktree::verify),
+    /// before git reads the files there. Any other folder passes
+    pub fn verify_folder(&self, dir: &Path) -> Result<(), CoreError> {
+        verify_folder(&self.inner, dir)
+    }
+}
+
+pub(crate) fn verify_folder(inner: &Inner, dir: &Path) -> Result<(), CoreError> {
+    let sessions = inner.store.list_sessions()?;
+    let owner = sessions.iter().find(|r| r.worktree_path.as_deref().is_some_and(|path| dir.starts_with(path)));
+    if let Some(wt) = owner.and_then(worktree_of) {
+        plyfold_worktree::verify(&wt)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn session_in_workspace(rec: &SessionRecord, root: &Path) -> bool {

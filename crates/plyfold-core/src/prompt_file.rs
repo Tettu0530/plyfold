@@ -109,7 +109,10 @@ pub(crate) fn write_text(place: &Place, text: &str) -> io::Result<PathBuf> {
 /// Write `prompt` to the next free `<n>.md` of the place's folder; the file's absolute path
 fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
     let dir = place.dir();
-    std::fs::create_dir_all(&dir)?;
+    match place {
+        Place::Worktree(_) => std::fs::create_dir_all(&dir)?,
+        Place::Folder(_) | Place::State(_) => crate::mailbox::private_dir(&dir)?,
+    }
     if let Place::Worktree(root) = place {
         // Before the file exists, so no diff ever lists it
         plyfold_worktree::exclude(root, EXCLUDE_PATTERN).map_err(io::Error::other)?;
@@ -300,6 +303,8 @@ mod tests {
         // The empty folder's files go with the workflow's record
         deliverable(&Place::Folder(empty.clone()), &long_prompt()).unwrap();
         assert!(empty.join(".plyfold/prompts/1.md").exists());
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&empty.join(".plyfold/prompts").metadata().unwrap().permissions()) & 0o777, 0o700);
         forget_workflow(&state, "w1");
         assert!(!empty.join(".plyfold/prompts").exists());
         let _ = std::fs::remove_dir_all(&state);

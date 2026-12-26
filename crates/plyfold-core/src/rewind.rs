@@ -131,8 +131,13 @@ impl Engine {
         let wanted = match restored {
             Some(tree) => tree.to_string(),
             None => {
-                let dir = PathBuf::from(&source_dir);
-                tokio::task::spawn_blocking(move || plyfold_worktree::turns::tree(&dir)).await.map_err(std::io::Error::other)??
+                let (engine, dir) = (self.clone(), PathBuf::from(&source_dir));
+                tokio::task::spawn_blocking(move || {
+                    engine.verify_folder(&dir)?;
+                    Ok::<_, CoreError>(plyfold_worktree::turns::tree(&dir)?)
+                })
+                .await
+                .map_err(std::io::Error::other)??
             }
         };
         let rec = self.new_branch_record(&target, &title, kind, id, &context)?;
