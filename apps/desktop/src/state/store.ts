@@ -10,15 +10,14 @@ import { resolveLang, setLang, t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent } from "@/lib/api";
 import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
-import { dropComposerDrafts, saveComposerDraft } from "./composerDrafts";
-import { forkPoint, rewindPoint } from "./rewind";
+import { dropComposerDrafts } from "./composerDrafts";
 import { loadInfoCache } from "./infoCache";
 import { applyTheme } from "@/lib/theme";
 import { addNotice, addShell, beginTurn, emptyTranscript, endTurn, promptItem, type Transcript, updateShell } from "./transcript";
-import { COMPARE_MAX, diffPaneOf, filesPaneOf, gitPaneOf, isTerminal, subagentTargetOf, terminalSessionOf } from "./paneIds";
+import { diffPaneOf, filesPaneOf, gitPaneOf, isTerminal, subagentTargetOf, terminalSessionOf } from "./paneIds";
 import { reduceSubagentEvent } from "./subagentViews";
 import { captureView, serializeSaved, SESSION_LAYOUTS_KEY, shownTabs, tabOwner, filterView, viewOwnerOf } from "./sessionLayouts";
-import { serializeViews, VIEW_TABS_KEY, viewWith, withoutTabs } from "./viewTabs";
+import { serializeViews, VIEW_TABS_KEY, withoutTabs } from "./viewTabs";
 import { forgetGitStatus } from "./gitStatus";
 import { setSetupProgress } from "./setups";
 import type { SessionView, State, EffortPreferences } from "./store/types";
@@ -26,10 +25,10 @@ import { connectStore } from "./store/access";
 import { BUSY, isListed, newView, RUNNING, withoutKeys } from "./store/sessions";
 import { applyStreamEvents, syncRecords, syncPending, mergeWorkflow, indexWorkflows, reduceEvent, updateLiveTurn } from "./store/reduce";
 import { loadedSessionOrder, scheduleEviction } from "./store/eviction";
-import { openTabs, swapTab, visibleSessions } from "./store/tabs";
+import { openTabs, visibleSessions } from "./store/tabs";
 import { freshOptions, loadSession, maybeUpdateInfoCache, reloadTranscript } from "./store/history";
 import { deferredSteering, scheduleSteering, scheduleStreamEvent, steeringRequests, STREAM_FLUSH_MS, takePendingStreamEvents } from "./store/stream";
-import { applyStartingChoices, draftModelChoice, EFFORT_KEY, loadEffort, rememberEffort, reopenWithChoices, sendStartingPrompt } from "./store/starting";
+import { applyStartingChoices, EFFORT_KEY, loadEffort, rememberEffort, reopenWithChoices } from "./store/starting";
 import { LAYOUT_KEY, readLayout, readViewTabs, restoreLayout } from "./store/savedLayout";
 import { changeView, shapeOf, viewActions } from "./store/views";
 import { paneActions } from "./store/panes";
@@ -37,6 +36,7 @@ import { pageActions } from "./store/pages";
 import { openingSideChats, sideChatActions } from "./store/sideChats";
 import { queueActions } from "./store/queue";
 import { draftActions } from "./store/drafts";
+import { forkActions } from "./store/forks";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -517,38 +517,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       // Only the selected tab of each pane; the others load when first selected (SessionPane, SubagentPane)
       for (const id of visibleSessions(get())) if (id && get().sessions[id]) void loadSession(id).catch(console.error);
     },
-
-    rerunSession: async (id, profile, model) => {
-      if (!get().sessions[id]?.historyLoaded) await loadSession(id);
-      const src = get().sessions[id];
-      const first = src?.transcript.items.find((it) => it.kind === "user");
-      const repo = src?.record.repo_path;
-      if (!src || !repo || !src.record.worktree_path || first?.kind !== "user") throw new Error(t("store.rerunUnavailable"));
-      try {
-        // The session and its rerun share a run group, which is what a comparison pane lists
-        const group = src.record.run_group ?? crypto.randomUUID();
-        const srcRecord = src.record.run_group ? src.record : await api.setRunGroup(id, group);
-        const started = await api.startSession({
-          profile,
-          repo,
-          title: src.record.title,
-          worktree: true,
-          branch: { base: src.record.base_branch, hint: first.text },
-        });
-        const rec = await api.setRunGroup(started.id, group);
-        const modelError = await applyStartingChoices(rec, model ? { model } : {});
-        set((s) => {
-          const sessions = { ...s.sessions };
-          sessions[id] = { ...sessions[id], record: srcRecord };
-          sessions[rec.id] = sessions[rec.id] ? { ...sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true };
-          return { sessions };
-        });
-        get().openCompare(group, id);
-        await sendStartingPrompt(rec.id, first.text, [], modelError);
-      } catch (e) {
-        throw new Error(t("store.rerunFailed", { error: String(e) }), { cause: e });
-      }
-    },
+    ...forkActions(set, get),
 
     openProfiles: () => {
       if (get().profilesView) return;
@@ -733,99 +702,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       await applyStartingChoices(rec);
       await get().openInPane(rec.id);
       if (prompt?.trim()) await get().sendPrompt(rec.id, prompt);
-    },
-
-    handOver: async (id, profile) => {
-      const rec = await api.handOver(id, profile);
-      // The new session takes the old one's pane
-      const slot = paneOf(get(), id);
-      if (slot !== undefined || viewWith(get().viewTabs, id)) set((s) => ({ ...swapTab(s, id, rec.id) }));
-      else await get().openInPane(rec.id, undefined, `session:${id}`);
-    },
-
-    forkSession: async (id, newWorktree) => {
-      const rec = await api.forkSession(id, newWorktree);
-      // SessionCreated marks history as loaded, but the copied conversation is only in the log
-      set((s) => {
-        const cur = s.sessions[rec.id] ?? newView(rec);
-        return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
-      });
-      await get().openInPane(rec.id, undefined, `session:${id}`);
-    },
-
-    rewindSession: async (id, itemIndex, files, attachments = []) => {
-      const view = get().sessions[id];
-      const point = view ? rewindPoint(view.transcript.items, itemIndex) : null;
-      if (!view || !point) return;
-      let rec: SessionRecord;
-      try {
-        rec = await api.rewindSession(id, point.turns, point.tree, files);
-      } catch (e) {
-        set((s) => {
-          const v = s.sessions[id];
-          return v
-            ? { sessions: { ...s.sessions, [id]: { ...v, transcript: addNotice(v.transcript, t("store.rewindFailed", { error: String(e) }), "error") } } }
-            : {};
-        });
-        return;
-      }
-      // The message goes back in the new session's input, to be edited and sent again
-      saveComposerDraft(rec.id, { text: point.text, attachments });
-      set((s) => {
-        const cur = s.sessions[rec.id] ?? newView(rec);
-        return { sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
-      });
-      await get().openInPane(rec.id, undefined, `session:${id}`);
-    },
-
-    forkAtReply: async (id, itemIndex, profiles, prompt) => {
-      const view = get().sessions[id];
-      const point = view ? forkPoint(view.transcript.items, itemIndex) : null;
-      if (!view || !point) return;
-      const picks = [...new Set(profiles.length ? profiles : [view.record.profile])].slice(0, COMPARE_MAX);
-      const comparing = picks.length > 1;
-      // Runs side by side need something to run
-      if (comparing && !prompt.trim()) return;
-      const noteOnSource = (text: string) =>
-        set((s) => {
-          const v = s.sessions[id];
-          return v ? { sessions: { ...s.sessions, [id]: { ...v, transcript: addNotice(v.transcript, text, "error") } } } : {};
-        });
-      // One after another: each adds a worktree to the same repository
-      const started: SessionRecord[] = [];
-      let failure: unknown = null;
-      const group = comparing ? crypto.randomUUID() : null;
-      for (const profile of picks) {
-        try {
-          const forked = await api.forkSessionAt(id, point.turns, point.tree, profile === view.record.profile ? null : profile);
-          started.push(group ? await api.setRunGroup(forked.id, group) : forked);
-        } catch (e) {
-          failure ??= e;
-        }
-      }
-      if (started.length === 0) {
-        noteOnSource(t("store.forkFailed", { error: String(failure) }));
-        return;
-      }
-      if (failure) noteOnSource(t("store.compareStartFailed", { error: String(failure) }));
-      set((s) => {
-        const sessions = { ...s.sessions };
-        for (const rec of started) sessions[rec.id] = { ...(sessions[rec.id] ?? { ...newView(rec), historyLoaded: true }), record: rec };
-        return { sessions };
-      });
-      if (group) get().openCompare(group, id);
-      else await get().openInPane(started[0].id, undefined, `session:${id}`);
-      const { infoCache, settings } = get();
-      await Promise.all(
-        started.map(async (rec) => {
-          // Another profile starts on its own model and the mode from Settings; the same one keeps the session's
-          const own = rec.profile === view.record.profile;
-          const choiceError = own
-            ? null
-            : await applyStartingChoices(rec, draftModelChoice(infoCache[rec.profile], {}), settings.default_mode, infoCache[rec.profile]);
-          await sendStartingPrompt(rec.id, prompt, [], choiceError);
-        }),
-      );
     },
 
     sendPrompt: async (id, text, attachments = []) => {
