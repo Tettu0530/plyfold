@@ -1,20 +1,32 @@
 // Where the phone's page is. It lives in the address, so the phone's back gesture works and a notification can open a
-// session (public/remote/sw.js opens "#<session>")
+// session (public/remote/sw.js opens "#<session>", or "#@<computer>/<session>" for a computer the page is not from)
 import { useSyncExternalStore } from "react";
 
-export type Route = { page: "home" } | { page: "new" } | { page: "session" | "changes"; session: string };
+export type Route =
+  | { page: "home" }
+  /** Pair with one more computer */
+  | { page: "add" }
+  /** `computer`: one to pair with again */
+  | { page: "pair"; computer: string }
+  | { page: "new"; computer: string }
+  | { page: "session" | "changes"; computer: string; session: string };
 
 export function parseRoute(hash: string): Route {
-  const [first, second] = hash.replace(/^#/, "").split("/");
+  const parts = hash.replace(/^#/, "").split("/");
+  const computer = parts[0].startsWith("@") ? decodeURIComponent(parts.shift()!.slice(1)) : "";
+  const [first, second] = parts;
   if (!first) return { page: "home" };
-  if (first === "new") return { page: "new" };
-  return { page: second === "changes" ? "changes" : "session", session: decodeURIComponent(first) };
+  if (first === "add") return { page: "add" };
+  if (first === "new" || first === "pair") return { page: first, computer };
+  return { page: second === "changes" ? "changes" : "session", computer, session: decodeURIComponent(first) };
 }
 
 export function routeHash(route: Route): string {
   if (route.page === "home") return "#";
-  if (route.page === "new") return "#new";
-  return `#${encodeURIComponent(route.session)}${route.page === "changes" ? "/changes" : ""}`;
+  if (route.page === "add") return "#add";
+  const at = route.computer ? `#@${encodeURIComponent(route.computer)}/` : "#";
+  if (route.page === "new" || route.page === "pair") return at + route.page;
+  return `${at}${encodeURIComponent(route.session)}${route.page === "changes" ? "/changes" : ""}`;
 }
 
 const listeners = new Set<() => void>();

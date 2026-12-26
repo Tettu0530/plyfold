@@ -162,7 +162,7 @@ pub(crate) fn link_list(state: State<'_, AppState>) -> Vec<LinkInfo> {
 }
 
 /// What this computer is called, for the other one's list of devices
-async fn own_name() -> String {
+pub(crate) async fn own_name() -> String {
     let output = tokio::process::Command::from(crate::platform::command("hostname")).stdin(std::process::Stdio::null()).output().await;
     let name = output.map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_end_matches(".local").to_string()).unwrap_or_default();
     if name.is_empty() { "Computer".into() } else { name }

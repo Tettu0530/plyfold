@@ -10,7 +10,17 @@ beforeAll(async () => {
 });
 
 it("reads the address it writes", () => {
-  for (const route of [{ page: "home" }, { page: "new" }, { page: "session", session: "a/b c" }, { page: "changes", session: "s1" }] as const)
+  const box = "box.example.ts.net:8443";
+  for (const route of [
+    { page: "home" },
+    { page: "add" },
+    { page: "new", computer: "" },
+    { page: "new", computer: box },
+    { page: "pair", computer: "" },
+    { page: "session", computer: "", session: "a/b c" },
+    { page: "session", computer: box, session: "s1" },
+    { page: "changes", computer: box, session: "s1" },
+  ] as const)
     expect(nav.parseRoute(nav.routeHash(route))).toEqual(route);
 });
 

@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
@@ -81,7 +81,16 @@ const NEWS_LIFE: Duration = Duration::from_secs(120);
 const NOTIFY_CHECK: Duration = Duration::from_secs(5);
 /// Changes are gathered this long before they are sent
 const GATHER: Duration = Duration::from_millis(200);
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// How the phone's page and this server talk. A page kept from one computer may meet a newer or older one: raise it when
+/// a page would misread what the other sends
+const PROTOCOL: u32 = 1;
+
+/// What the page may do. `others`: this person's other computers, which it also talks to
+fn csp(others: &str) -> String {
+    format!(
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:{others}; font-src 'self' data:; connect-src 'self'{others}; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Device {
@@ -98,6 +107,9 @@ struct Device {
     /// Another computer's Plyfold rather than a phone's page. Only one of these can get full control
     #[serde(default)]
     computer: bool,
+    /// The page it paired from, when that was another computer's: a phone keeps one page for all of them
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<String>,
     /// Where its notifications go, if it wants them
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push: Option<Subscription>,
@@ -136,6 +148,8 @@ pub(crate) struct Remote {
     /// When each device last said its page is on screen
     on_screen: Mutex<HashMap<String, Instant>>,
     push_key: Mutex<Option<Arc<Sender>>>,
+    /// What this computer is called, for a phone with several
+    name: OnceLock<String>,
 }
 
 /// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once.
@@ -192,6 +206,7 @@ impl Remote {
             sent: Mutex::default(),
             on_screen: Mutex::default(),
             push_key: Mutex::default(),
+            name: OnceLock::new(),
         });
         tauri::async_runtime::spawn(remote.clone().run());
         tauri::async_runtime::spawn(remote.clone().announce());
@@ -237,6 +252,7 @@ impl Remote {
     }
 
     async fn learn_host(self: Arc<Self>) {
+        let _ = self.name.set(crate::link::own_name().await);
         let network = tailscale().await;
         self.know(&network);
     }
@@ -331,7 +347,7 @@ impl Remote {
         take_code(&mut self.pairing.lock().unwrap(), code, Instant::now())
     }
 
-    fn add_device(&self, name: String, computer: bool) -> Result<String, String> {
+    fn add_device(&self, name: String, computer: bool, page: Option<String>) -> Result<String, String> {
         let token = random_hex(32).map_err(err)?;
         let at = now_ms();
         let device = Device {
@@ -343,6 +359,7 @@ impl Remote {
             approved: false,
             access: Access::View,
             computer,
+            page,
             push: None,
         };
         let mut devices = self.devices.lock().unwrap();
@@ -357,7 +374,12 @@ impl Remote {
     }
 
     fn allowed_host(&self, host: &str) -> bool {
-        host == format!("127.0.0.1:{}", *PORT) || host == format!("localhost:{}", *PORT) || self.hosts.read().unwrap().contains(host)
+        host == format!("127.0.0.1:{}", *PORT) || host == format!("localhost:{}", *PORT) || self.hosts.read().unwrap().contains(without_port(host))
+    }
+
+    fn csp(&self) -> String {
+        let port = if cfg!(debug_assertions) { ":*" } else { "" };
+        csp(&self.hosts.read().unwrap().iter().filter_map(|h| tailnet(h)).map(|t| format!(" https://*.{t}{port}")).collect::<String>())
     }
 }
 
@@ -385,19 +407,52 @@ fn take_code(pairing: &mut Option<Pairing>, code: &str, now: Instant) -> bool {
     right
 }
 
+/// Two development builds share one name, and so one set of cookies: the second has a cookie of its own
+static OWN_COOKIE: LazyLock<String> = LazyLock::new(|| if *PORT == 47831 { format!("{COOKIE}_{}", *PORT) } else { COOKIE.into() });
+
 fn cookie(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+    let named = |name: &str| {
+        let mut pairs = headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';'));
+        pairs.find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
+    };
+    // A linked computer's Plyfold always uses the plain name
+    named(&OWN_COOKIE).or_else(|| named(COOKIE))
+}
+
+/// Tailscale serves on the usual port. Only in development are there two on one name, on ports of their own
+fn without_port(host: &str) -> &str {
+    if cfg!(debug_assertions) { host.split(':').next().unwrap_or(host) } else { host }
+}
+
+/// The person's own network, from a computer's name in it: `pc.example.ts.net` is in `example.ts.net`
+fn tailnet(host: &str) -> Option<&str> {
+    let (name, net) = without_port(host).split_once('.')?;
+    let own = net.strip_suffix(".ts.net")?;
+    let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    (plain(name) && plain(own)).then_some(net)
+}
+
+/// The page of another of this person's computers, when a request comes from one. A phone keeps one page and talks to
+/// each computer directly. Being in the network is not enough: `guard` also asks that the phone paired from that page
+fn other_page(headers: &HeaderMap, allowed: impl Fn(&str) -> bool) -> Option<String> {
+    let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
+    let host = text(header::HOST).filter(|h| allowed(h))?;
+    let origin = text(header::ORIGIN)?;
+    let from = origin.strip_prefix("https://")?;
+    (from != host && tailnet(from)? == tailnet(host)?).then(|| origin.to_string())
+}
+
+/// Whether another site's page makes the browser ask for this without saying so (an image, a script)
+fn unnamed_page(headers: &HeaderMap) -> bool {
+    !headers.contains_key(header::ORIGIN) && headers.get("sec-fetch-site").is_some_and(|v| v == "same-site" || v == "cross-site")
 }
 
 fn router(remote: Arc<Remote>) -> axum::Router {
     axum::Router::new()
         .route("/api/me", get(me))
         .route("/api/pair", post(pair))
+        .route("/api/leave", post(leave))
+        .route("/api/computers", get(computers))
         .route("/api/events", get(events))
         .route("/api/prompt", post(prompt).layer(DefaultBodyLimit::max(MAX_MESSAGE)))
         .route("/api/new", get(choices))
@@ -431,16 +486,40 @@ fn same_site(headers: &HeaderMap, method: &Method, allowed: impl Fn(&str) -> boo
 }
 
 async fn guard(Shared(remote): Shared<Arc<Remote>>, request: Request, next: Next) -> Response {
-    let ok = same_site(request.headers(), request.method(), |h| remote.allowed_host(h));
+    let path = request.uri().path();
+    let api = path.starts_with("/api/");
+    let own = same_site(request.headers(), request.method(), |h| remote.allowed_host(h)) && !(api && unnamed_page(request.headers()));
+    // Never for a linked computer's calls: those come from an app, not from a page
+    let other = other_page(request.headers(), |h| remote.allowed_host(h)).filter(|_| api && !path.starts_with("/api/link"));
     // A message with photos is large: it is read only from a device that may send one
-    let large = matches!(request.uri().path(), "/api/prompt" | "/api/start");
-    let mut response = match remote.operates(request.headers()) {
-        _ if !ok => StatusCode::FORBIDDEN.into_response(),
-        Err(status) if large => status.into_response(),
-        _ => next.run(request).await,
+    let large = matches!(path, "/api/prompt" | "/api/start");
+    let mut response = if !own && other.is_none() {
+        StatusCode::FORBIDDEN.into_response()
+    } else if other.is_some() && *request.method() == Method::OPTIONS {
+        // The browser asks first, without the cookie, whether that page may call at all
+        let headers = [
+            (header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST"),
+            (header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type"),
+            (header::ACCESS_CONTROL_MAX_AGE, "600"),
+        ];
+        (headers, StatusCode::NO_CONTENT).into_response()
+    } else if other.is_some() && path != "/api/pair" && remote.device(request.headers()).is_none_or(|d| d.page != other) {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        match remote.operates(request.headers()) {
+            Err(status) if large => status.into_response(),
+            _ => next.run(request).await,
+        }
     };
     let headers = response.headers_mut();
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    if let Some(origin) = other.and_then(|o| HeaderValue::from_str(&o).ok()) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
+    }
+    headers.append(header::VARY, HeaderValue::from_static("origin"));
+    if let Ok(csp) = HeaderValue::from_str(&remote.csp()) {
+        headers.insert(header::CONTENT_SECURITY_POLICY, csp);
+    }
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     headers.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
@@ -523,13 +602,49 @@ async fn pair(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body
     }
     let computer = headers.get(COMPUTER).and_then(|v| v.to_str().ok()).map(computer_name);
     let name = computer.clone().unwrap_or_else(|| device_name(&headers).into());
-    match remote.add_device(name, computer.is_some()) {
+    let page = other_page(&headers, |h| remote.allowed_host(h));
+    // The same phone pairing again takes its own place in the list
+    if let Some(before) = remote.device(&headers) {
+        let _ = remote.forget(&before.id);
+    }
+    match remote.add_device(name, computer.is_some(), page) {
         Ok(token) => {
-            let cookie = format!("{COOKIE}={token}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict");
+            let cookie = format!("{}={token}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict", *OWN_COOKIE);
             ([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+/// The phone no longer wants this computer
+async fn leave(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> StatusCode {
+    let Some(device) = remote.device(&headers) else { return StatusCode::NO_CONTENT };
+    remote.forget(&device.id).map_or(StatusCode::INTERNAL_SERVER_ERROR, |()| StatusCode::NO_CONTENT)
+}
+
+/// The person's other computers that are on now, for a phone to add one without typing its address
+async fn computers(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Response {
+    if remote.device(&headers).is_none_or(|d| !d.approved) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let status = tailscale_json(&["status", "--json"]).await.unwrap_or_default();
+    Json(peers(&status)).into_response()
+}
+
+fn peers(status: &Value) -> Vec<Value> {
+    let own = status["Self"]["DNSName"].as_str().map(|n| n.trim_end_matches('.')).and_then(tailnet);
+    let mut found: Vec<Value> = status["Peer"]
+        .as_object()
+        .into_iter()
+        .flat_map(|peers| peers.values())
+        .filter(|p| p["Online"] == true && matches!(p["OS"].as_str(), Some("macOS" | "windows" | "linux")))
+        .filter_map(|p| {
+            let host = p["DNSName"].as_str()?.trim_end_matches('.');
+            (own.is_some() && tailnet(host) == own).then(|| json!({ "host": host, "name": p["HostName"].as_str().unwrap_or(host) }))
+        })
+        .collect();
+    found.sort_by_key(|p| p["name"].as_str().unwrap_or_default().to_lowercase());
+    found
 }
 
 #[derive(Deserialize)]
@@ -1268,6 +1383,17 @@ impl Remote {
         }
     }
 
+    /// Take a device off the list, and end what it has open
+    fn forget(&self, id: &str) -> std::io::Result<()> {
+        let mut devices = self.devices.lock().unwrap();
+        let next: Vec<Device> = devices.iter().filter(|d| d.id != id).cloned().collect();
+        self.save(&next)?;
+        *devices = next;
+        drop(devices);
+        self.epoch.send_modify(|e| *e += 1);
+        Ok(())
+    }
+
     fn change(&self, id: &str, change: impl FnOnce(&mut Device)) -> std::io::Result<()> {
         let mut devices = self.devices.lock().unwrap();
         let mut next = devices.clone();
@@ -1632,7 +1758,9 @@ fn state_data(remote: &Remote, access: Access) -> Option<Value> {
         "sort": settings.sidebar_sort, "chat_name": settings.chat_group_name,
         "order": settings.sidebar_group_order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
     });
-    Some(json!({ "access": access, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }))
+    Some(
+        json!({ "protocol": PROTOCOL, "computer": remote.name.get(), "access": access, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }),
+    )
 }
 
 /// The workflows the open session asked for, oldest first
@@ -1841,15 +1969,7 @@ pub(crate) fn remote_pair(state: State<'_, AppState>) -> CmdResult<PairingCode> 
 /// Remove a device; a connection it has open ends at once
 #[tauri::command]
 pub(crate) fn remote_unpair(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let remote = &state.remote;
-    {
-        let mut devices = remote.devices.lock().unwrap();
-        let next: Vec<Device> = devices.iter().filter(|d| d.id != id).cloned().collect();
-        remote.save(&next).map_err(err)?;
-        *devices = next;
-    }
-    remote.epoch.send_modify(|e| *e += 1);
-    Ok(())
+    state.remote.forget(&id).map_err(err)
 }
 
 /// Let a device in, or change what it may do. A connection it has open follows at once
@@ -1902,6 +2022,58 @@ mod tests {
         assert!(!check("pc.example.ts.net", Some("https://evil.example"), Method::GET));
         assert!(!check("pc.example.ts.net", Some("http://pc.example.ts.net"), Method::POST));
         assert!(!check("evil.example", None, Method::GET));
+    }
+
+    #[test]
+    fn knows_the_page_of_another_computer_in_the_same_network() {
+        let check = |host: &str, origin: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, host.parse().unwrap());
+            h.insert(header::ORIGIN, origin.parse().unwrap());
+            other_page(&h, |h| h == "pc.example.ts.net" || h == "localhost:47820")
+        };
+        assert_eq!(check("pc.example.ts.net", "https://mac.example.ts.net").as_deref(), Some("https://mac.example.ts.net"));
+        for (host, origin) in [
+            ("pc.example.ts.net", "https://pc.example.ts.net"),
+            ("pc.example.ts.net", "http://mac.example.ts.net"),
+            ("pc.example.ts.net", "https://mac.other.ts.net"),
+            ("pc.example.ts.net", "https://example.ts.net"),
+            ("pc.example.ts.net", "https://a.mac.example.ts.net"),
+            ("pc.example.ts.net", "https://mac.example.ts.net.evil.example"),
+            ("pc.example.ts.net", "null"),
+            ("localhost:47820", "https://mac.example.ts.net"),
+            ("evil.example", "https://mac.example.ts.net"),
+        ] {
+            assert_eq!(check(host, origin), None, "{host} {origin}");
+        }
+        assert_eq!(csp(" https://*.example.ts.net").matches("https://*.example.ts.net").count(), 2);
+    }
+
+    #[test]
+    fn a_request_another_page_hides_is_seen() {
+        let mut h = HeaderMap::new();
+        assert!(!unnamed_page(&h));
+        h.insert("sec-fetch-site", "same-origin".parse().unwrap());
+        assert!(!unnamed_page(&h));
+        h.insert("sec-fetch-site", "same-site".parse().unwrap());
+        assert!(unnamed_page(&h));
+        h.insert(header::ORIGIN, "https://mac.example.ts.net".parse().unwrap());
+        assert!(!unnamed_page(&h));
+    }
+
+    #[test]
+    fn offers_the_computers_that_are_on() {
+        let status = json!({
+            "Self": { "DNSName": "pc.example.ts.net." },
+            "Peer": {
+                "1": { "DNSName": "mac.example.ts.net.", "HostName": "Mac", "OS": "macOS", "Online": true },
+                "2": { "DNSName": "phone.example.ts.net.", "HostName": "Phone", "OS": "iOS", "Online": true },
+                "3": { "DNSName": "off.example.ts.net.", "HostName": "Off", "OS": "linux", "Online": false },
+                "4": { "DNSName": "theirs.other.ts.net.", "HostName": "Theirs", "OS": "windows", "Online": true },
+            }
+        });
+        assert_eq!(peers(&status), [json!({ "host": "mac.example.ts.net", "name": "Mac" })]);
+        assert!(peers(&Value::Null).is_empty());
     }
 
     #[test]
