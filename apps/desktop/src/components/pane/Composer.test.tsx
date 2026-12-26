@@ -8,7 +8,9 @@ import { t } from "@/i18n";
 import type { PendingMail, SessionDetails } from "@/lib/types";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useStore, type Queued } from "@/state/store";
-import { CommandLayer, Composer, hasChoices } from "./Composer";
+import { CommandLayer } from "./CommandLayer";
+import { Composer } from "./Composer";
+import { hasChoices } from "./SessionOptions";
 
 const info: SessionDetails = {
   config: [
