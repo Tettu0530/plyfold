@@ -17,6 +17,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Opening a long session you have opened before reads its saved conversation in parts, and a save from an older version is skipped without reading it.
 - Conversations of sessions you closed are released from memory even when their side panel had been open.
 
+### Fixed
+
+- A delegated or workflow session with full access can read files outside its worktree and the repository. Its commands always could, but the agent's read and search tools were declined. Editing outside the worktree is still declined.
+
 ### Security
 
 - A repository's rule that allows edits no longer covers its `.git` folder, where hooks and settings can run programs: an edit there is always asked about. A delegated or workflow session with "Workspace write" cannot edit it.
