@@ -29,7 +29,7 @@ describe("slash commands from ACP", () => {
       frame(3, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "new" }] }),
       { id: 4, session_id: "s", ts: 4, kind: "frame_in" as const, payload: "{broken available_commands_update" },
     ];
-    expect(commandsFromHistory(events).map((c) => c.name)).toEqual(["new"]);
-    expect(commandsFromHistory([])).toEqual([]);
+    expect(commandsFromHistory(events)?.map((c) => c.name)).toEqual(["new"]);
+    expect(commandsFromHistory([])).toBeNull();
   });
 });

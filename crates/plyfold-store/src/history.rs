@@ -1,7 +1,7 @@
 //! The session log as the window rebuilds its transcript from it, and the transcript it saves
 
 use rusqlite::params;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{EventKind, EventRecord, Store, StoreError, replay_mark};
 
@@ -13,36 +13,62 @@ pub struct History {
     pub upto: i64,
 }
 
+/// Where the next page of a log starts: after which event, and whether that is inside history an agent resent
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct HistoryCursor {
+    pub after: i64,
+    pub replaying: bool,
+}
+
+/// One part of a session's log, the id of the latest event read for it, and where the next part starts (None at the
+/// end of the log)
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryPage {
+    pub events: Vec<EventRecord>,
+    pub upto: i64,
+    pub next: Option<HistoryCursor>,
+}
+
 impl Store {
-    /// The session's log as the window rebuilds its transcript from it, read page by page so the updates it does
-    /// not need (history resent on reopen, superseded command lists) are let go of as they are read
-    pub fn history(&self, session_id: &str) -> Result<History, StoreError> {
-        let mut kept: Vec<Option<EventRecord>> = Vec::new();
-        let mut replaying = false;
-        let mut last_list: Option<usize> = None;
-        let mut after = None;
-        let mut upto = 0;
+    /// The next part of the session's log as the window rebuilds its transcript from it: what follows `from` (the
+    /// start when None), until about `budget` bytes are kept. A long session's log runs to hundreds of MB, too much
+    /// for the window to hold at once. What the transcript has no use for is left out: history resent on reopen,
+    /// command lists replaced by a later one of the same page, and the data of images and sounds
+    pub fn history_page(&self, session_id: &str, from: Option<HistoryCursor>, budget: usize) -> Result<HistoryPage, StoreError> {
+        const EVENTS: usize = 5000;
         self.flush();
-        loop {
-            let page = self.events_flushed(session_id, after, 2000)?;
-            let Some(last) = page.last() else { break };
-            after = Some(last.id);
-            upto = last.id;
-            for ev in page {
-                if let Some(mark) = replay_mark(ev.kind, &ev.payload) {
-                    replaying = mark;
-                } else if replaying && is_resent_update(&ev) {
-                    continue;
-                } else if is_command_list(&ev) {
+        let HistoryCursor { after, mut replaying } = from.unwrap_or_default();
+        let mut kept: Vec<Option<EventRecord>> = Vec::new();
+        let mut last_list: Option<usize> = None;
+        let (mut upto, mut size, mut read, mut more) = (after, 0, 0, false);
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id")?;
+        // Row by row, so a page of large events is never in memory whole
+        for ev in stmt.query_map(params![session_id, after], crate::row_to_event)? {
+            let mut ev = ev?;
+            upto = ev.id;
+            read += 1;
+            if let Some(mark) = replay_mark(ev.kind, &ev.payload) {
+                replaying = mark;
+            }
+            if !(replaying && is_resent_update(&ev)) {
+                if is_command_list(&ev) {
                     if let Some(i) = last_list {
                         kept[i] = None;
                     }
                     last_list = Some(kept.len());
                 }
+                drop_media(&mut ev);
+                size += ev.payload.len();
                 kept.push(Some(ev));
             }
+            if size >= budget || read >= EVENTS {
+                more = true;
+                break;
+            }
         }
-        Ok(History { events: coalesce_chunks(kept.into_iter().flatten().collect()), upto })
+        let next = more.then_some(HistoryCursor { after: upto, replaying });
+        Ok(HistoryPage { events: coalesce_chunks(kept.into_iter().flatten().collect()), upto, next })
     }
 
     /// The end of the session's log, for a reader that should not get all of it (a phone): events are read back from
@@ -121,6 +147,35 @@ impl Store {
         }
         tx.commit()?;
         Ok(true)
+    }
+}
+
+/// Empty the data of the images and sounds in an event. The transcript never holds it (a prompt's image is read by
+/// its event when shown), and it is most of a long log
+fn drop_media(ev: &mut EventRecord) {
+    const SMALL: usize = 4096;
+    fn clear(v: &mut serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(a) => a.iter_mut().fold(false, |cut, v| clear(v) | cut),
+            serde_json::Value::Object(o) => {
+                let media = o.contains_key("mimeType") || o.contains_key("media_type");
+                o.iter_mut().fold(false, |cut, (key, v)| match v {
+                    serde_json::Value::String(s) if (media && key == "data") || key == "blob" => {
+                        s.clear();
+                        true
+                    }
+                    v => clear(v) | cut,
+                })
+            }
+            _ => false,
+        }
+    }
+    if ev.payload.len() <= SMALL || !(ev.payload.contains("\"data\"") || ev.payload.contains("\"blob\"")) {
+        return;
+    }
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&ev.payload) else { return };
+    if clear(&mut v) {
+        ev.payload = v.to_string();
     }
 }
 

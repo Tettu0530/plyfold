@@ -19,7 +19,7 @@ import { fromPages, toPages, TRANSCRIPT_FORMAT, type Restored } from "./transcri
 import { applyTheme } from "@/lib/theme";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import { artifactIdOfUrl, artifactLibraryUrl } from "@/lib/urls";
-import type { KeptBranch, SlashCommand, UltraRequest } from "@/lib/types";
+import type { HistoryCursor, KeptBranch, SlashCommand, UltraRequest } from "@/lib/types";
 import type {
   AgentForm,
   AppSettings,
@@ -51,7 +51,7 @@ import {
   canonicalSubagentId,
   emptyTranscript,
   endTurn,
-  fromHistoryWithSubagents,
+  historyReader,
   interruptSubagentCalls,
   isBackgroundTaskOutcome,
   promptItem,
@@ -3646,8 +3646,19 @@ export async function restoreTranscript(id: string): Promise<Restored> {
   } catch {
     // An unreadable save is built again from the log
   }
-  const { events, upto } = await api.sessionHistory(id);
-  const restored = { ...fromHistoryWithSubagents(events), commands: commandsFromHistory(events) };
+  // Part by part, each let go of once read: a long session's log is more than the window can hold
+  const reader = historyReader();
+  let commands: SlashCommand[] = [];
+  let upto: number;
+  let from: HistoryCursor | null = null;
+  do {
+    const part: Awaited<ReturnType<typeof api.sessionHistory>> = await api.sessionHistory(id, from);
+    reader.add(part.events);
+    commands = commandsFromHistory(part.events) ?? commands;
+    upto = part.upto;
+    from = part.next;
+  } while (from);
+  const restored = { ...reader.finish(), commands };
   const status = useStore.getState().sessions[id]?.record.status;
   if (upto > 0 && isStopped(status)) {
     void api.saveTranscriptPages(id, TRANSCRIPT_FORMAT, upto, toPages(restored)).catch(() => {});

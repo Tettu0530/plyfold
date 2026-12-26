@@ -1470,7 +1470,7 @@ describe("session side panels", () => {
     const original = useStore.getState();
     const sideRec = { ...record, id: "side-1", side_of: "s1", status: "idle" as const };
     const openSpy = vi.spyOn(api, "openSideChat").mockResolvedValue(sideRec);
-    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0 });
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0, next: null });
     const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     useStore.setState({
       layout: preset(1),
@@ -1777,7 +1777,7 @@ describe("saved transcripts", () => {
     const original = useStore.getState();
     let release: (pages: null) => void = () => {};
     const pagesSpy = vi.spyOn(api, "transcriptPages").mockReturnValue(new Promise((resolve) => (release = resolve)));
-    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0 });
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0, next: null });
     const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     const modeSpy = vi.spyOn(api, "getApprovalMode").mockResolvedValue("auto");
     const view = closedView(false);
@@ -1806,7 +1806,7 @@ describe("saved transcripts", () => {
       [{ kind: "agent", text: "saved answer" }],
     ];
     const pagesSpy = vi.spyOn(api, "transcriptPages").mockResolvedValue(pages);
-    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0 });
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 0, next: null });
     const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     useStore.setState({ sessions: { saved: closedView(false) } });
     try {
@@ -1824,15 +1824,57 @@ describe("saved transcripts", () => {
   it("builds a closed session from its log and saves the result", async () => {
     const original = useStore.getState();
     const pagesSpy = vi.spyOn(api, "transcriptPages").mockResolvedValue(null);
-    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 42 });
+    const historySpy = vi.spyOn(api, "sessionHistory").mockResolvedValue({ events: [], upto: 42, next: null });
     const saveSpy = vi.spyOn(api, "saveTranscriptPages").mockResolvedValue(true);
     const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
     useStore.setState({ sessions: { saved: closedView(false) } });
     try {
       await loadSession("saved");
-      expect(historySpy).toHaveBeenCalledWith("saved");
+      expect(historySpy).toHaveBeenCalledWith("saved", null);
       expect(saveSpy).toHaveBeenCalledWith("saved", expect.any(Number), 42, expect.any(Array));
       expect(useStore.getState().sessions.saved.historyLoaded).toBe(true);
+    } finally {
+      pagesSpy.mockRestore();
+      historySpy.mockRestore();
+      saveSpy.mockRestore();
+      infoSpy.mockRestore();
+      useStore.setState(original);
+    }
+  });
+
+  it("reads a long log part by part until its end", async () => {
+    const original = useStore.getState();
+    const say = (id: number, update: object) => ({
+      id,
+      session_id: "saved",
+      ts: id,
+      kind: "frame_in" as const,
+      payload: JSON.stringify({ method: "session/update", params: { sessionId: "a", update } }),
+    });
+    const chunk = (id: number, text: string) => say(id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+    const next = { after: 2, replaying: false };
+    const pagesSpy = vi.spyOn(api, "transcriptPages").mockResolvedValue(null);
+    const historySpy = vi
+      .spyOn(api, "sessionHistory")
+      .mockResolvedValueOnce({
+        events: [say(1, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "review" }] }), chunk(2, "one ")],
+        upto: 2,
+        next,
+      })
+      .mockResolvedValueOnce({ events: [chunk(3, "two")], upto: 3, next: null });
+    const saveSpy = vi.spyOn(api, "saveTranscriptPages").mockResolvedValue(true);
+    const infoSpy = vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
+    useStore.setState({ sessions: { saved: closedView(false) } });
+    try {
+      await loadSession("saved");
+      expect(historySpy.mock.calls).toEqual([
+        ["saved", null],
+        ["saved", next],
+      ]);
+      const view = useStore.getState().sessions.saved;
+      expect(view.transcript.items).toMatchObject([{ kind: "agent", text: "one two" }]);
+      expect(view.commands?.map((c) => c.name)).toEqual(["review"]);
+      expect(saveSpy).toHaveBeenCalledWith("saved", expect.any(Number), 3, expect.any(Array));
     } finally {
       pagesSpy.mockRestore();
       historySpy.mockRestore();

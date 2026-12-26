@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening a very long session no longer uses up memory until the window goes black, which could happen at every launch while that session's tab was open. Its log is now read in parts, without the data of images the conversation does not show.
+
 ## [0.30.1] - 2026-12-25
 
 ### Changed

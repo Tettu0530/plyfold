@@ -23,10 +23,18 @@ pub(crate) async fn usage_summary(state: State<'_, AppState>, days: Option<u32>,
     .await
 }
 
+/// How much of a session's log goes to the window at a time
+const HISTORY_PAGE: usize = 4_000_000;
+
+/// The next part of a session's log, from the start or from where the last part ended
 #[tauri::command]
-pub(crate) async fn session_history(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_store::History> {
+pub(crate) async fn session_history(
+    state: State<'_, AppState>,
+    id: String,
+    from: Option<plyfold_store::HistoryCursor>,
+) -> CmdResult<plyfold_store::HistoryPage> {
     let engine = state.engine.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.store().history(&id).map_err(err)).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || engine.store().history_page(&id, from, HISTORY_PAGE).map_err(err)).await.map_err(err)?
 }
 
 /// An image the user sent in a prompt, as a data: URL: block `index` of the prompt in log event `event`. A restored
