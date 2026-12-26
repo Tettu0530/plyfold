@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { usedNoTokens } from "./Transcript";
+import { usedNoTokens } from "./TranscriptSegment";
 
 const usage = (input: number, output: number, cached = 0) => ({ input, output, cached_read: cached, cached_write: 0, thought: 0, total: input + output });
 const stats = (u: ReturnType<typeof usage> | null) => ({ usage: u, elapsed_ms: 600, ttft_ms: null, tokens_per_sec: null, estimated: false });
