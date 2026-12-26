@@ -1,13 +1,12 @@
 // UI state. Engine events are received here and turned into a per-session view model
 
-import { type AppSettings, isStopped, type PendingMail, type SessionRecord } from "@/lib/types";
+import { isStopped, type PendingMail, type SessionRecord } from "@/lib/types";
 import { useEffect } from "react";
 import { create } from "zustand";
 
 import { leaves } from "./layout";
-import { resolveLang, setLang, t } from "@/i18n";
+import { t } from "@/i18n";
 import { api, inTauri, onArtifactEvent, onEngineEvent } from "@/lib/api";
-import { setDropZoom } from "@/lib/drop";
 import { notify } from "@/lib/notify";
 import { loadInfoCache } from "./infoCache";
 import { applyTheme } from "@/lib/theme";
@@ -37,6 +36,7 @@ import { contextResetActions } from "./store/contextReset";
 import { turnActions } from "./store/turns";
 import { removalActions } from "./store/removal";
 import { taskActions } from "./store/tasks";
+import { applyLang, applyScale, settingsActions } from "./store/settings";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -99,24 +99,6 @@ function readComparisonSessions<T>(key: string): Record<string, T> {
   } catch {
     return {};
   }
-}
-
-/** Size of the whole UI (webview zoom; CSS zoom in the browser preview) */
-function applyScale(percent: number | undefined) {
-  const f = (percent ?? 100) / 100;
-  setDropZoom(f);
-  if (inTauri) {
-    void import("@tauri-apps/api/webview").then((w) => w.getCurrentWebview().setZoom(f)).catch(() => {});
-  } else {
-    document.documentElement.style.zoom = f === 1 ? "" : String(f);
-  }
-}
-
-/** Set the UI language and tell the engine to use it too (for error and notice text) */
-function applyLang(setting: AppSettings["language"] | undefined) {
-  const lang = resolveLang(setting);
-  void setLang(lang).catch(console.error);
-  if (inTauri) void api.setUiLang(lang).catch(() => {});
 }
 
 /** Engine event listener (only one per window, even if the store is reloaded during development) */
@@ -241,9 +223,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     dismissKeptBranches: () => set({ keptBranches: [] }),
     comparisonHistoryVersion: 0,
     refreshComparisonHistory: () => set((s) => ({ comparisonHistoryVersion: s.comparisonHistoryVersion + 1 })),
-    profilesView: null,
-    settingsView: null,
-    pluginsView: false,
+    ...settingsActions(set, get),
     infoCache: loadInfoCache(),
     effort: loadEffort(),
     unread: {},
@@ -274,29 +254,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         }
         return { unread, backgroundNotices, readAttention };
       }),
-    settings: {
-      editor: "auto",
-      cleanup_after_merge: false,
-      stall_seconds: 120,
-      worktree_default: true,
-      send_key: "enter",
-      steer_while_working: true,
-      language: "auto",
-      sidebar_density: "comfortable",
-      notify_turn_end: true,
-      notify_permission: true,
-      notify_workflow: true,
-      notify_delegate: true,
-      notify_limit: true,
-      notify_stalled: true,
-      keybindings: {},
-      ui_scale: 100,
-      thoughts_expanded: false,
-      default_profile: "",
-      default_mode: "",
-      markdown_mode: "preview",
-      remote: false,
-    },
     ready: false,
 
     init: async () => {
@@ -518,50 +475,6 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       for (const id of visibleSessions(get())) if (id && get().sessions[id]) void loadSession(id).catch(console.error);
     },
     ...forkActions(set, get),
-
-    openProfiles: () => {
-      if (get().profilesView) return;
-      set({ profilesView: { closing: false }, settingsView: null, pluginsView: false });
-    },
-
-    closeProfiles: () => {
-      const v = get().profilesView;
-      if (!v || v.closing) return;
-      set({ profilesView: null });
-    },
-
-    openSettings: (section, repo) => {
-      if (get().settingsView && !section) return;
-      set({ settingsView: { closing: false, section, repo }, profilesView: null, pluginsView: false });
-    },
-
-    openPlugins: () => set({ pluginsView: true, profilesView: null, settingsView: null }),
-    closePlugins: () => set({ pluginsView: false }),
-
-    closeSettings: () => {
-      const v = get().settingsView;
-      if (!v || v.closing) return;
-      set({ settingsView: null });
-    },
-
-    saveSettings: async (patch) => {
-      const prev = get().settings;
-      const next = { ...prev, ...patch };
-      set({ settings: next });
-      if (patch.language) applyLang(next.language);
-      if (patch.ui_scale) applyScale(next.ui_scale);
-      if (patch.theme) applyTheme(next.theme);
-      try {
-        await api.saveSettings(next);
-        if (patch.steer_while_working) for (const id of Object.keys(get().queues)) scheduleSteering(id);
-      } catch (e) {
-        set({ settings: prev });
-        if (patch.language) applyLang(prev.language);
-        if (patch.ui_scale) applyScale(prev.ui_scale);
-        if (patch.theme) applyTheme(prev.theme);
-        throw e;
-      }
-    },
 
     changeFolder: async (id, path) => {
       try {
