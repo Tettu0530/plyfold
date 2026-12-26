@@ -2415,6 +2415,35 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
     assert!(matches!(eng.change_folder(&wt.id, &other.to_string_lossy()).await, Err(plyfold_core::CoreError::FolderFixed)));
 }
 
+/// The folder is read by git before and after every turn: not with settings an agent wrote into its worktree
+#[tokio::test]
+#[cfg(unix)]
+async fn a_turn_does_not_run_git_in_a_worktree_whose_git_was_replaced() {
+    let base = tmp("turn-replaced-git");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "turn".into(), repo: base.clone(), worktree: true, ..Default::default() })
+        .await
+        .unwrap();
+    let dir = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
+    let ran = base.join("ran.txt");
+    std::fs::remove_file(dir.join(".git")).unwrap();
+    git_repo(&dir);
+    let filter = format!("echo ran >> '{}'; cat", ran.display());
+    assert!(std::process::Command::new("git").args(["config", "filter.f.clean", &filter]).current_dir(&dir).status().unwrap().success());
+    std::fs::write(dir.join(".gitattributes"), "* filter=f\n").unwrap();
+    std::fs::write(dir.join("new.txt"), "x\n").unwrap();
+    assert!(eng.verify_folder(&dir).is_err() && eng.verify_folder(&dir.join("src")).is_err());
+    assert!(eng.verify_folder(&base).is_ok(), "the repository itself is the person's");
+
+    eng.prompt(&s.id, "hello").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, error: None, .. } if session_id == &s.id)).await;
+    assert!(!ran.exists(), "a filter from the replaced .git ran");
+    eng.close_session(&s.id).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_turn_notes_what_it_changed_and_its_diff_can_be_read() {
     let base = tmp("turn-changes");
