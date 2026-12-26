@@ -4,6 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Security
+
+- A repository's rule that allows edits no longer covers its `.git` folder, where hooks and settings can run programs: an edit there is always asked about. A delegated or workflow session with "Workspace write" cannot edit it.
+- A permission request shows what goes with its command, such as the file it writes or the folder it runs in, and the full path of an edited file when the title does not.
+
 ## [0.30.3] - 2026-12-26
 
 ### Security
