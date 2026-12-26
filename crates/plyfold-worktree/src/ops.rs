@@ -386,8 +386,10 @@ pub fn open_in_editor(wt: &Worktree, prefer: &str) -> Result<String, WorktreeErr
 }
 
 /// Opens a folder or a file in an editor, as open_in_editor does. Without an editor, a file opens in the system's
-/// default app for it (Preview for an image, for example)
+/// default app for it (Preview for an image, for example). One that would run instead is shown as text or in its folder
 pub fn open_path_in_editor(path: &std::path::Path, prefer: &str) -> Result<String, WorktreeError> {
+    let runs = runs_when_opened(path);
+    let file = path;
     let path = path.display().to_string();
     let editors = [("zed", "Zed"), ("cursor", "Cursor"), ("code", "VS Code")];
     if let Some((cmd, name)) = editors.iter().find(|(c, _)| *c == prefer) {
@@ -415,19 +417,83 @@ pub fn open_path_in_editor(path: &std::path::Path, prefer: &str) -> Result<Strin
     // No editor: show the folder in Finder / File Explorer
     #[cfg(target_os = "macos")]
     {
-        crate::command("open").arg(&path).spawn()?;
+        let how: &[&str] = match runs {
+            true if file.is_dir() => &["-R"],
+            true => &["-t"],
+            false => &[],
+        };
+        crate::command("open").args(how).arg(&path).spawn()?;
         Ok("Finder".into())
     }
     #[cfg(windows)]
     {
-        crate::command("explorer").arg(&path).spawn()?;
+        crate::command(if runs && file.is_file() { "notepad" } else { "explorer" }).arg(&path).spawn()?;
         Ok("File Explorer".into())
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        crate::command("xdg-open").arg(&path).spawn()?;
+        let shown = file.parent().filter(|_| runs && file.is_file()).unwrap_or(file);
+        crate::command("xdg-open").arg(shown).spawn()?;
         Ok("Files".into())
     }
+}
+
+/// Whether the system's way of opening `path` may run it (or what it names) rather than show it
+fn runs_when_opened(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    const RUN: &[&str] = &["action", "app", "command", "fileloc", "inetloc", "jar", "mpkg", "pkg", "prefpane", "py", "pyw", "terminal", "tool", "workflow"];
+    #[cfg(windows)]
+    const RUN: &[&str] = &[
+        "appref-ms",
+        "application",
+        "bat",
+        "chm",
+        "cmd",
+        "com",
+        "cpl",
+        "exe",
+        "gadget",
+        "hta",
+        "jar",
+        "js",
+        "jse",
+        "lnk",
+        "msc",
+        "msi",
+        "msix",
+        "msp",
+        "pif",
+        "pl",
+        "ps1",
+        "py",
+        "pyw",
+        "pyz",
+        "rb",
+        "reg",
+        "scf",
+        "scr",
+        "url",
+        "vbe",
+        "vbs",
+        "ws",
+        "wsf",
+        "wsh",
+    ];
+    #[cfg(not(any(target_os = "macos", windows)))]
+    const RUN: &[&str] = &["appimage", "desktop", "exe", "jar", "msi", "run"];
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if RUN.contains(&ext.as_str()) {
+        return true;
+    }
+    // Terminal runs an executable file that no other app claims
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        const SHOWN: &[&str] = &["gif", "heic", "jpeg", "jpg", "mov", "mp3", "mp4", "pdf", "png", "svg", "wav", "webp"];
+        !SHOWN.contains(&ext.as_str()) && path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Resets to the base commit (drops commits, uncommitted changes and untracked files; ignored files are kept)
@@ -441,6 +507,32 @@ pub fn discard(wt: &Worktree) -> Result<(), WorktreeError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_that_would_run_is_not_opened_as_a_document() {
+        let dir = std::env::temp_dir().join(format!("plyfold-runs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        for name in ["readme.md", "shot.png", "notes", "build.JAR"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        assert!(super::runs_when_opened(&dir.join("build.JAR")));
+        for name in ["src", "readme.md", "shot.png", "notes"] {
+            assert!(!super::runs_when_opened(&dir.join(name)), "{name}");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(super::runs_when_opened(&dir.join("setup.command")));
+            for name in ["notes", "shot.png"] {
+                std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            assert!(super::runs_when_opened(&dir.join("notes")) && !super::runs_when_opened(&dir.join("shot.png")));
+        }
+        #[cfg(windows)]
+        assert!(super::runs_when_opened(&dir.join("build.js")) && super::runs_when_opened(&dir.join("run.bat")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn commits_only_the_picked_files() {
         let dir = std::env::temp_dir().join(format!("plyfold-pick-{}", std::process::id()));

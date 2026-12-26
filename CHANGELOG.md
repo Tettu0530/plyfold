@@ -12,6 +12,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Git reads a session's worktree (before and after each turn, on a rewind, and for the file view's marks and changes) only while its `.git` is still the repository's. The check now also covers submodules: one whose own settings would run a program is refused.
 - Plyfold Remote shows everything a permission request would do next to its command, such as the file it writes or the folder it runs in.
 - An image or a file link in an answer never makes Windows look on another computer's share, unless the session works there itself.
+- Without an editor installed, "Open file" shows a script or program as text or in its folder. It is never run.
 
 ## [0.30.2] - 2026-12-26
 
