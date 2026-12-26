@@ -336,6 +336,13 @@ fn inside(paths: &[PathBuf], roots: &[PathBuf]) -> bool {
     !paths.is_empty() && paths.iter().all(|p| p.is_absolute() && roots.iter().any(|r| resolved(p).starts_with(r)))
 }
 
+/// Whether a path is a repository's `.git` or in it, as written or where it leads. Hooks and settings there run programs
+/// the next time git runs, so a rule for editing files does not cover them
+fn in_git_dir(paths: &[PathBuf]) -> bool {
+    let named = |p: &Path| p.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git"));
+    paths.iter().any(|p| named(p) || named(&resolved(p)))
+}
+
 fn self_artifact_dir(inner: &Inner, id: &str) -> PathBuf {
     artifact_workspace(&inner.data_dir, id)
 }
@@ -461,8 +468,8 @@ fn access_label(access: plyfold_store::Access) -> String {
 }
 
 /// What a workflow's session may do without the person: reading inside its folders always; editing from
-/// `WorkspaceWrite`, only in the first of them (its own worktree; the repository after it is the person's); commands and
-/// other tools only with `FullAccess`. `prompts` is the folder Plyfold writes its long prompts to
+/// `WorkspaceWrite`, only in the first of them (its own worktree; the repository after it is the person's) and not in its
+/// `.git`; commands and other tools only with `FullAccess`. `prompts` is the folder Plyfold writes its long prompts to
 /// when its own folder is the person's (see prompt_file): read at every level, never edited
 fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], prompts: &Path) -> bool {
     use plyfold_store::Access;
@@ -476,7 +483,11 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
             paths.is_empty() || inside(&paths, &readable)
         }),
         Some("edit" | "delete" | "move") => {
-            access != Access::ReadOnly && roots.first().is_some_and(|own| inside(&edit_locations(v, own), std::slice::from_ref(own)))
+            access != Access::ReadOnly
+                && roots.first().is_some_and(|own| {
+                    let paths = edit_locations(v, own);
+                    inside(&paths, std::slice::from_ref(own)) && (access == Access::FullAccess || !in_git_dir(&paths))
+                })
         }
         _ => access == Access::FullAccess,
     }
@@ -657,7 +668,10 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
                 let roots: Vec<PathBuf> = [rec.worktree_path.as_deref(), Some(repo)].into_iter().flatten().map(PathBuf::from).collect();
                 let within = || match kind {
                     Some("read" | "search") => read_locations(&v, &roots[0]).is_some_and(|paths| inside(&paths, &roots)),
-                    _ => inside(&edit_locations(&v, &roots[0]), &roots),
+                    _ => {
+                        let paths = edit_locations(&v, &roots[0]);
+                        inside(&paths, &roots) && !in_git_dir(&paths)
+                    }
                 };
                 let rule = inner.repos.get(repo);
                 let ok = rule.allows(kind)
@@ -823,6 +837,33 @@ mod policy_tests {
             assert!(allowed(path), "{path}");
         }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_git_folder_is_not_covered_by_leave_to_edit() {
+        use plyfold_store::Access;
+        let root = std::env::temp_dir().join(format!("plyfold-git-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        let roots = [root.clone()];
+        let allowed = |access: Access, path: &str| {
+            let edit = json!({ "toolCall": { "kind": "edit", "rawInput": { "file_path": root.join(path).display().to_string() } } });
+            workflow_allows(access, &edit, &roots, &root.join("no-prompts"))
+        };
+        for path in [".git", ".git/hooks/pre-commit", ".git/config", ".GIT/config", "src/../.git/config", "vendor/lib/.git/config"] {
+            assert!(!allowed(Access::WorkspaceWrite, path), "{path}");
+            assert!(in_git_dir(&[root.join(path)]), "{path}");
+        }
+        for path in [".gitignore", ".github/workflows/ci.yml", "src/git.rs"] {
+            assert!(allowed(Access::WorkspaceWrite, path), "{path}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join(".git"), root.join("meta")).unwrap();
+            assert!(!allowed(Access::WorkspaceWrite, "meta/hooks/pre-commit"));
+        }
+        assert!(allowed(Access::FullAccess, ".git/config"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

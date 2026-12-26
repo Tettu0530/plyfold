@@ -19,6 +19,13 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Security
 
+- A repository's rule that allows edits no longer covers its `.git` folder, where hooks and settings can run programs: an edit there is always asked about. A delegated or workflow session with "Workspace write" cannot edit it.
+- A permission request shows what goes with its command, such as the file it writes or the folder it runs in, and the full path of an edited file when the title does not.
+
+## [0.30.3] - 2026-12-26
+
+### Security
+
 - What an agent may do without being asked is judged by where a path really leads: a link inside the workspace never makes a place outside it count as inside, also when the file or its folder does not exist yet.
 - A delegated or workflow session with its own worktree edits files only there, as its access level says. The repository beside it can be read, not changed.
 - What a session's agent uses to reach Plyfold's own tools (messages, delegating, workflows) no longer shows whole on a command line, which other users of the same computer can read.
@@ -1117,6 +1124,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.30.3]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.3
 [0.30.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.2
 [0.30.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.1
 [0.30.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.0
