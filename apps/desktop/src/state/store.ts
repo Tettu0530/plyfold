@@ -99,10 +99,22 @@ import { setSetupProgress } from "./setups";
 import type { Queued, SessionView, State, EffortPreferences, ArtifactPage, SessionSidePanel, FilePage, SideChat } from "./store/types";
 import { connectStore } from "./store/access";
 import { isListed, newView, BUSY, RUNNING } from "./store/sessions";
-import { type StreamEvent, applyStreamEvents, syncRecords, syncPending, mergeWorkflow, indexWorkflows, reduceEvent, updateLiveTurn } from "./store/reduce";
+import { applyStreamEvents, syncRecords, syncPending, mergeWorkflow, indexWorkflows, reduceEvent, updateLiveTurn } from "./store/reduce";
 import { evictInactiveTranscripts, loadedSessionOrder, scheduleEviction } from "./store/eviction";
 import { focusAfterClose, markTabRead, openTabs, swapTab, visibleSessions, withoutTabResources } from "./store/tabs";
 import { freshOptions, loadSession, maybeUpdateInfoCache, reloadTranscript } from "./store/history";
+import {
+  atToolBoundary,
+  deferredSteering,
+  deliverSteer,
+  hasForegroundTools,
+  needsOwnTurn,
+  scheduleSteering,
+  scheduleStreamEvent,
+  steeringRequests,
+  STREAM_FLUSH_MS,
+  takePendingStreamEvents,
+} from "./store/stream";
 
 // Re-exported so components get these from the same import as the store they read them with
 export * from "./paneIds";
@@ -141,6 +153,7 @@ export { applyStreamEvents, keepUnchanged, reduceEvent, fresherLiveTurn, mergeWo
 export { openTabs, leavesShowing, visibleSessions } from "./store/tabs";
 export { evictInactiveTranscripts } from "./store/eviction";
 export { restoreTranscript, loadSession } from "./store/history";
+export { scheduleStreamEvent } from "./store/stream";
 
 /** Whether this folder is in a git repository: true until it is known not to be (so a repository's Git view never waits) */
 export function useIsGitFolder(path: string | null | undefined): boolean {
@@ -192,152 +205,7 @@ function applyLang(setting: AppSettings["language"] | undefined) {
   if (inTauri) void api.setUiLang(lang).catch(() => {});
 }
 let queueSeq = 0;
-const steeringRequests = new Map<string, { sendAfterTurn: boolean }>();
-const deferredSteering = new Set<string>();
 const openingSideChats = new Map<string, Promise<SessionRecord>>();
-
-function needsOwnTurn(item: Queued) {
-  return item.now || item.ownTurn || /^\/[^\s/]+(?=\s|$)/.test(item.text);
-}
-
-function hasForegroundTools(transcript: Transcript) {
-  for (let index = transcript.items.length - 1; index >= 0; index--) {
-    const item = transcript.items[index];
-    if (item.kind === "stats") break;
-    if (item.kind === "tool" && !item.background && (item.status === "pending" || item.status === "in_progress")) return true;
-  }
-  return false;
-}
-
-/**
- * The agent has just got a tool result back and is about to carry on. A follow-up goes in here, as in Claude Code, and
- * not while text is being written (it would cut that text off); without a tool call it waits for the turn to end.
- */
-function atToolBoundary(transcript: Transcript) {
-  for (let index = transcript.items.length - 1; index >= 0; index--) {
-    const item = transcript.items[index];
-    // Things the app adds beside the conversation do not move the boundary
-    if (item.kind === "notice" || item.kind === "plan" || item.kind === "shell" || item.kind === "background_result") continue;
-    return item.kind === "tool" && !item.background && (item.status === "completed" || item.status === "failed");
-  }
-  return false;
-}
-
-function scheduleSteering(id: string) {
-  queueMicrotask(() => {
-    if (!useStore.getState().queues[id]?.length) return;
-    flushStreamEvents();
-    useStore.getState().sendQueued(id, true);
-  });
-}
-
-async function deliverSteer(id: string, batch: Queued[], text: string, attachments: Attached[]) {
-  const request = { sendAfterTurn: false };
-  steeringRequests.set(id, request);
-  let delivered = false;
-  let deliveryUncertain = false;
-  try {
-    delivered = await api.steerPrompt(
-      id,
-      text,
-      attachments.map((attachment) => attachment.wire),
-    );
-    if (!delivered && useStore.getState().sessions[id]?.transcript.inTurn) deferredSteering.add(id);
-  } catch {
-    deliveryUncertain = true;
-  } finally {
-    steeringRequests.delete(id);
-  }
-  if (!delivered) {
-    useStore.setState((s) => {
-      const view = s.sessions[id];
-      if (!view) return s;
-      const retry = deliveryUncertain ? batch.map((item) => ({ ...item, deliveryUncertain: true })) : batch;
-      const [first, ...rest] = s.queues[id] ?? [];
-      const queue = first?.now ? [first, ...retry, ...rest] : [...retry, ...(s.queues[id] ?? [])];
-      return {
-        queues: { ...s.queues, [id]: queue },
-        ...(deliveryUncertain
-          ? { sessions: { ...s.sessions, [id]: { ...view, transcript: addNotice(view.transcript, t("composer.steerUnconfirmed"), "warning") } } }
-          : {}),
-      };
-    });
-  }
-  if (request.sendAfterTurn) useStore.getState().sendQueued(id);
-  else if (delivered) scheduleSteering(id);
-}
-
-const STREAM_FLUSH_MS = 40;
-let pendingStreamEvents: StreamEvent[] = [];
-let streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
-
-function takePendingStreamEvents(): StreamEvent[] {
-  if (streamFlushTimer !== null) clearTimeout(streamFlushTimer);
-  streamFlushTimer = null;
-  const events = pendingStreamEvents;
-  pendingStreamEvents = [];
-  return events;
-}
-
-function flushStreamEvents() {
-  const events = takePendingStreamEvents();
-  if (!events.length) return;
-  let toolSessions = new Set<string>();
-  let taskFinished = false;
-  useStore.setState((s) => {
-    const applied = applyStreamEvents(s.sessions, s.subagents, s.subagentsByParent, s.backgroundNotices, events);
-    toolSessions = applied.toolSessions;
-    const patch: Partial<State> = {};
-    if (applied.sessions !== s.sessions) {
-      patch.sessions = applied.sessions;
-      patch.records = s.records;
-      patch.pending = s.pending;
-    }
-    if (applied.subagents !== s.subagents) patch.subagents = applied.subagents;
-    if (applied.subagentsByParent !== s.subagentsByParent) patch.subagentsByParent = applied.subagentsByParent;
-    if (applied.backgroundNotices !== s.backgroundNotices) {
-      patch.backgroundNotices = applied.backgroundNotices;
-      taskFinished = true;
-    }
-    return Object.keys(patch).length ? patch : s;
-  });
-  for (const id of toolSessions) scheduleSteering(id);
-  // A background task that finished may have been all that kept a session busy
-  if (taskFinished) scheduleEviction();
-}
-
-function streamTargetSubagent(e: StreamEvent): string | null {
-  return e.type === "subagent_update" ? e.subagent_id : null;
-}
-
-/** Queue a streamed update for the next flush (exported for tests; the engine listener is the caller) */
-export function scheduleStreamEvent(e: StreamEvent) {
-  const update = e.update;
-  const nextText = (update.content as { text?: string } | undefined)?.text;
-  const subId = streamTargetSubagent(e);
-  // Coalesce consecutive chunks of the same session/subagent & stream kind even when multiple streams interleave.
-  if (typeof nextText === "string") {
-    for (let i = pendingStreamEvents.length - 1; i >= 0; i--) {
-      const prev = pendingStreamEvents[i];
-      if (prev.session_id !== e.session_id || streamTargetSubagent(prev) !== subId) continue;
-      if (prev.update.sessionUpdate === update.sessionUpdate) {
-        const prevText = (prev.update.content as { text?: string } | undefined)?.text;
-        if (typeof prevText === "string") {
-          pendingStreamEvents[i] = {
-            ...prev,
-            update: { ...prev.update, content: { type: (update.content as { type?: string }).type, text: prevText + nextText } },
-          };
-          if (streamFlushTimer === null) streamFlushTimer = setTimeout(flushStreamEvents, STREAM_FLUSH_MS);
-          return;
-        }
-      }
-      // A different update kind occurred for this stream after earlier chunks: do not reorder across it.
-      break;
-    }
-  }
-  pendingStreamEvents.push(e);
-  if (streamFlushTimer === null) streamFlushTimer = setTimeout(flushStreamEvents, STREAM_FLUSH_MS);
-}
 
 /** Engine event listener (only one per window, even if the store is reloaded during development) */
 const engineListener = ((globalThis as { __plyfoldEngineListener?: { current: Promise<() => void> | null } }).__plyfoldEngineListener ??= { current: null });
