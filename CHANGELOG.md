@@ -6,12 +6,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
-- Live tool results that include images, audio or binary blobs no longer send that media data to the window, while keeping the full frame in the session log.
-- Saved transcripts of long sessions are now sent and parsed in ~4 MB parts instead of all at once, and stale saves are skipped without reading their page bodies.
-- Streaming into a long conversation no longer regroups every earlier turn or clones the item list per event in a flush, and turn segments share one store subscription instead of four per turn.
-- View tabs, the status bar (usage limits, inbox and notifications) and pane tabs skip per-chunk allocations and full-session scans while agents stream.
-- Closed sessions that had a side panel open in another view are now eligible for transcript eviction instead of staying loaded in memory indefinitely.
-- Reading a long session's log now releases the SQLite reader lock before coalescing text chunks, parses chunks without building intermediate JSON trees, and indexes unfinished workflows for faster startup checks.
+- A long conversation stays quick while an answer comes in: only the part that changed is worked out again, not every earlier turn.
+- With several agents working, the view tabs, pane tabs, sidebar and status bar no longer do work for every piece of text that arrives.
+- Images and audio in a tool's result, which the conversation does not show, are no longer sent to the window while an agent works. The session's log still keeps them.
+- Opening a long session you have opened before reads its saved conversation in parts, and a save from an older version is skipped without reading it.
+- Conversations of sessions you closed are released from memory even when their side panel had been open.
 
 ## [0.30.2] - 2026-12-26
 
