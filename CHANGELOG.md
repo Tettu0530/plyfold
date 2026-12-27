@@ -8,7 +8,9 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Computer to computer (beta): link two of your computers in Settings → Connections, and each shows the other's sessions in its sidebar. They open in the same panes as your own, with files, Git and terminals, and you can start new ones there. One approval links both ways, over your own network, and linked computers can do everything on each other. Both need the same version of Plyfold. See [docs/remote.md](docs/remote.md).
 - Adding a computer goes step by step: choose it from those in your tailnet, enter the code it shows, and approve it there.
-- Name a linked computer with `@`, such as `@mac-studio`, and your agent hands it work there. The list shows which profile will do it, and another can be named as in `@mac-studio-Codex`. The answer comes back to your session. Work goes to another computer only when you name it, once for each mention.
+- Name a linked computer with `@`, such as `@mac-studio`, and your agent hands it work there. The profile called as your session's own does it there, else one with the same agent. Another can be named as in `@mac-studio-Codex`. The answer comes back to your session. Work goes to another computer only when you name it, once for each mention.
+- A phone or computer that waits for approval is in the notifications, and can be approved or refused there. So is the answer to a computer you added.
+- Give a paired phone or a linked computer a name of your own, in Settings or from the computer's menu in the sidebar.
 
 ### Fixed
 

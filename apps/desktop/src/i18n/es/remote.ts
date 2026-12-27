@@ -143,4 +143,9 @@ export const remote = {
   pcDoneHint: "Abre las sesiones del otro equipo desde la barra lateral. Elige @{address} en un mensaje para encargarle trabajo.",
   pcFinish: "Listo",
   pcAsks: "{name} pide vincularse con este equipo.",
+  deviceName: "Nombre del dispositivo",
+  rename: "Cambiar el nombre de {name}",
+  phoneAsks: "{name} espera la aprobación.",
+  phoneApprove: "Una vez aprobado, puede leer todas las conversaciones. Permite operar en Ajustes.",
+  answerInPlyfold: "Apruébalo o recházalo desde las notificaciones de Plyfold",
 } satisfies Record<string, string>;

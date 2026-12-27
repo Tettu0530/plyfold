@@ -43,7 +43,7 @@ export const composer: Record<keyof typeof source, string> = {
   mentionProfilesOn: "Perfis em {computer}",
   mentionProfile: "Perfil {name}",
   mentionComputers: "Computadores",
-  mentionComputer: "Computador {name} ({profile})",
+  mentionComputer: "Computador {name}",
   profileRecipientUnavailable: "Somente uma sessão de programação pode passar trabalho a um perfil.",
   mentionSessions: "Sessões",
   mentionSession: "Sessão {title}, {profile}",

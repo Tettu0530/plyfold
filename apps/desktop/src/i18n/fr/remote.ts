@@ -144,4 +144,9 @@ export const remote = {
   pcDoneHint: "Ouvrez les sessions de l'autre ordinateur depuis la barre latérale. Choisissez @{address} dans un message pour lui confier du travail.",
   pcFinish: "Terminé",
   pcAsks: "{name} demande à être associé à cet ordinateur.",
+  deviceName: "Nom de l'appareil",
+  rename: "Renommer {name}",
+  phoneAsks: "{name} attend l'approbation.",
+  phoneApprove: "Une fois approuvé, il peut lire toutes les conversations. Autorisez les actions dans Paramètres.",
+  answerInPlyfold: "Approuvez ou refusez depuis les notifications de Plyfold",
 } satisfies Record<string, string>;

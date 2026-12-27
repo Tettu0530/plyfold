@@ -1,4 +1,4 @@
-import { DropdownMenu } from "radix-ui";
+import { ContextMenu, DropdownMenu } from "radix-ui";
 import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Monitor, Pencil, Pin, Play, Settings2, X, Plus } from "lucide-react";
 import { Spinner, profileOf } from "./icons";
 import { memo, useMemo, useRef, useState } from "react";
@@ -6,7 +6,7 @@ import { memo, useMemo, useRef, useState } from "react";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { computerOf, plainOf } from "@/lib/computerMark";
-import { useLinks } from "@/state/store/links";
+import { renameDevice, useLinks } from "@/state/store/links";
 import { cn } from "@/lib/utils";
 import { shownTabs } from "@/state/sessionLayouts";
 import {
@@ -25,7 +25,8 @@ import {
 import { agentName, ProviderLogo } from "./icons";
 import type { KeptBranch, SessionRecord } from "@/lib/types";
 import { SESSION_ROW, SessionLines } from "./SessionLines";
-import { MENU_ITEM, SessionMenu } from "./SessionMenu";
+import { RenameField } from "./RenameField";
+import { MENU_ITEM, pickByKey, SessionMenu } from "./SessionMenu";
 import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
@@ -196,6 +197,8 @@ function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: s
   const t = useT();
   const connected = useLinks((l) => !pc || l.connected[pc]);
   const state = useLinks((l) => (pc ? l.states[pc] : undefined));
+  const device = useLinks((l) => l.computers.find((c) => c.id === pc)?.device);
+  const [renaming, setRenaming] = useState(false);
   const why = connected
     ? null
     : state === "waiting"
@@ -203,7 +206,13 @@ function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: s
       : typeof state === "object"
         ? t(state.version.update_here ? "remote.pcUpdateHere" : "remote.pcUpdateThere", { version: state.version.theirs || "—" })
         : t("remote.pcNotConnected");
-  return (
+  if (renaming && device)
+    return (
+      <div className="mt-2 pr-1 pl-1">
+        <RenameField name={label} label={t("remote.deviceName")} onSave={(name) => renameDevice(device, name)} onClose={() => setRenaming(false)} />
+      </div>
+    );
+  const header = (
     <div className="mt-2 flex items-center gap-0.5">
       <button
         type="button"
@@ -231,6 +240,25 @@ function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: s
         </button>
       )}
     </div>
+  );
+  if (!device) return header;
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{header}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        {/* The field takes the focus, not the header it replaces */}
+        <ContextMenu.Content
+          onKeyDown={pickByKey}
+          className="z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
+          onCloseAutoFocus={(e) => e.preventDefault()}
+        >
+          <ContextMenu.Item className={MENU_ITEM} onSelect={() => setRenaming(true)}>
+            <Pencil className="size-3.5" aria-hidden />
+            {t("sessionMenu.rename")}
+          </ContextMenu.Item>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   );
 }
 

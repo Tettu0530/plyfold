@@ -41,7 +41,7 @@ export const composer = {
   mentionProfilesOn: "{computer} のプロファイル",
   mentionProfile: "プロファイル {name}",
   mentionComputers: "パソコン",
-  mentionComputer: "パソコン {name}（{profile}）",
+  mentionComputer: "パソコン {name}",
   profileRecipientUnavailable: "プロファイルに作業を任せられるのは、コーディングセッションだけです。",
   mentionSessions: "セッション",
   mentionSession: "セッション {title}（{profile}）",

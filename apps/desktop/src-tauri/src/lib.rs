@@ -232,6 +232,8 @@ pub fn run() {
             remote::remote_status,
             remote::remote_pair,
             remote::remote_unpair,
+            remote::remote_waiting,
+            remote::remote_rename,
             remote::remote_set_access,
             quit::quit_now,
             commands::sessions::notify,

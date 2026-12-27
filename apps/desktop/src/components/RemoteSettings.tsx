@@ -1,5 +1,5 @@
 // Settings → Connections: turn it on, how to reach this computer from a phone, pairing, and the paired devices
-import { Check, ExternalLink, Monitor, RefreshCw, Smartphone } from "lucide-react";
+import { Check, ExternalLink, Monitor, Pencil, RefreshCw, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -7,10 +7,11 @@ import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { age } from "@/lib/format";
-import { reloadLinks, useLinks } from "@/state/store/links";
+import { linkDropped, reloadLinks, renameDevice, useLinks } from "@/state/store/links";
 import type { RemoteAccess, RemoteStatus } from "@/lib/types";
 import { Spinner } from "./agentLogo";
 import { LinkWizard } from "./LinkWizard";
+import { RenameField } from "./RenameField";
 import { CopyButton } from "./pane/MessageActions";
 
 const REFRESH_MS = 3000;
@@ -53,6 +54,10 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
   // A computer that used the code: the answer to it takes the code's place
   const asking = devices.find((d) => d.computer && !d.approved);
   const listed = devices.filter((d) => d !== asking);
+  const computers = useLinks((l) => l.computers);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // A computer goes by the name it has in the sidebar
+  const nameOf = (d: { id: string; name: string }) => computers.find((c) => c.device === d.id)?.name ?? d.name;
   const fail = (e: unknown) => setError(String(e));
   const getCode = () => void api.remotePair().then((c) => setCode({ ...c, devices: devices.length }), fail);
   // The first phone needs a code in any case. Later ones ask for it
@@ -68,7 +73,10 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
   }, [first]);
   const set = (id: string, access: RemoteAccess) => void api.remoteSetAccess(id, access).then(load).catch(fail);
 
-  const remove = (id: string) => void api.remoteUnpair(id).then(reloadLinks).then(load).catch(fail);
+  const remove = (id: string) => {
+    linkDropped(id);
+    void api.remoteUnpair(id).then(reloadLinks).then(load).catch(fail);
+  };
 
   return (
     <>
@@ -145,7 +153,27 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
             {listed.length === 0 && <p className="text-xs text-muted-foreground">{t("remote.noDevices")}</p>}
             {listed.map((d) => (
               <div key={d.id} className="flex items-center gap-4">
-                <span className="grow">{d.name}</span>
+                {renaming === d.id ? (
+                  <RenameField
+                    name={nameOf(d)}
+                    label={t("remote.deviceName")}
+                    onSave={(name) => renameDevice(d.id, name).then(load)}
+                    onClose={() => setRenaming(null)}
+                  />
+                ) : (
+                  <span className="flex min-w-0 grow items-center gap-1">
+                    <span className="min-w-0 truncate">{nameOf(d)}</span>
+                    <button
+                      type="button"
+                      aria-label={t("remote.rename", { name: nameOf(d) })}
+                      title={t("sessionMenu.rename")}
+                      onClick={() => setRenaming(d.id)}
+                      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <Pencil className="size-3.5" aria-hidden />
+                    </button>
+                  </span>
+                )}
                 {d.approved && d.computer ? (
                   <ComputerState device={d.id} />
                 ) : d.approved ? (

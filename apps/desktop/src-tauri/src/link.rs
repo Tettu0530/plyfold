@@ -729,6 +729,31 @@ impl Links {
         Ok(())
     }
 
+    /// Two computers of the same name could not be told apart after an @
+    pub(crate) fn rename(&self, device: &str, name: &str) -> CmdResult<()> {
+        let key = |n: &str| n.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let taken = {
+            let links = self.links.lock().unwrap();
+            if !links.iter().any(|l| l.device == device) {
+                return Ok(());
+            }
+            links.iter().any(|l| l.device != device && key(&l.name) == key(name))
+        };
+        if taken {
+            return Err(plyfold_i18n::tr!(
+                "この名前は、別のパソコンに付けられています",
+                "Another computer already has this name",
+                "另一台电脑已使用此名称",
+                "Otro equipo ya tiene este nombre",
+                "Outro computador já tem este nome",
+                "Un autre ordinateur porte déjà ce nom",
+                "다른 컴퓨터가 이미 이 이름을 사용합니다",
+                "Это имя уже есть у другого компьютера"
+            ));
+        }
+        self.change(|all| all.iter_mut().filter(|l| l.device == device).for_each(|l| l.name = name.to_string()))
+    }
+
     pub(crate) fn of_device(&self, device: &str) -> Option<String> {
         self.links.lock().unwrap().iter().find(|l| l.device == device).map(|l| l.id.clone())
     }
@@ -737,6 +762,26 @@ impl Links {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_computers_never_have_the_same_name() {
+        let dir = std::env::temp_dir().join(format!("plyfold-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = |id: &str, name: &str| Link { id: id.into(), name: name.into(), address: String::new(), device: format!("d-{id}"), pending: false };
+        let links = Links {
+            path: dir.join("links.json"),
+            secrets: Arc::new(plyfold_profile::MemoryStore::default()),
+            links: Mutex::new(vec![link("a", "mac-studio"), link("b", "win")]),
+            feeds: Mutex::default(),
+            client: None,
+        };
+        assert!(links.rename("d-b", "Mac Studio").is_err());
+        links.rename("d-b", "Office PC").unwrap();
+        links.rename("d-a", "Mac Studio").unwrap();
+        let names: Vec<String> = links.links.lock().unwrap().iter().map(|l| l.name.clone()).collect();
+        assert_eq!(names, ["Mac Studio", "Office PC"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn the_older_one_is_told_to_update() {

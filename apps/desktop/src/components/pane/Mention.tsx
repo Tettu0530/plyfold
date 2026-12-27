@@ -136,8 +136,8 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
       const taken = recipients?.some((r) => r.id === profileRecipientId(profile.name) || r.address === address);
       if (!taken && !hits.some((h) => h.kind !== "file" && h.address === address)) hits.push({ kind: "computer", computer: name, profile, address });
     }
-    // One of their profiles once something is typed: all of them would bury the rest
-    if (needle) for (const pc of new Set(named.flatMap((p) => p.computer ?? []))) add(pc);
+    // One of their profiles once the computer is written out: "@mac-studio-"
+    for (const { id, name } of computers) if (id !== here && needle.startsWith(`${computerAddress(name).toLowerCase()}-`)) add(name);
     const ordered = [...(sessions ?? [])].sort((a, b) => b.updated_at - a.updated_at);
     for (const session of ordered) {
       if (recipients?.some((r) => r.id === session.id)) continue;
@@ -323,7 +323,7 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
                       : h.kind === "profile"
                         ? t("composer.mentionProfile", { name: [computer, profileTitle(h.profile)].filter(Boolean).join(" ") })
                         : h.kind === "computer"
-                          ? t("composer.mentionComputer", { name: h.computer, profile: profileTitle(h.profile) })
+                          ? t("composer.mentionComputer", { name: h.computer })
                           : undefined
                   }
                   aria-selected={i === m.active}
@@ -348,8 +348,6 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
                     <>
                       <Monitor className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="min-w-0 truncate text-xs font-medium">{h.computer}</span>
-                      <ProviderLogo agent={h.profile.agent} className="size-3.5 shrink-0" />
-                      <span className="min-w-0 truncate text-xs text-muted-foreground">{profileTitle(h.profile)}</span>
                     </>
                   ) : h.kind === "profile" ? (
                     <>

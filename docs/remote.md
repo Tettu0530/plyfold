@@ -65,17 +65,19 @@ Link two computers, and each shows the other's sessions in its sidebar, under th
 1. On both, turn on Remote in Settings → Connections. Both need the same version of Plyfold, 0.32 or later.
 2. On one, choose **Add computer** and pick the other from the list of computers in your tailnet. If it is not there, enter the address the other one shows.
 3. On the other, choose **Get a code**, and enter its 6 digits on the first.
-4. Approve the request on the computer that showed the code. That links both ways, and removing it on either one unlinks both. If the other one is off, remove it there too.
+4. Approve the request on the computer that showed the code, in Settings or in its notifications. That links both ways, and removing it on either one unlinks both. If the other one is off, remove it there too.
 
 **Linked computers can do everything on each other**, terminals included. Link only computers that are yours alone. Profiles, keys, plugins, settings, pairing and updates stay with each computer: the other one cannot change them.
+
+To call the other computer something else, right-click its name in the sidebar, or use the pencil in Settings. The name is only for this computer, and `@` uses it too.
 
 To start a session on the other computer, use the **+** beside its name, or choose the computer above the input of a new session.
 
 ### Hand work to the other computer
 
-Type `@` in a coding session on your computer and pick the other computer, for example `@mac-studio run the benchmarks`. The list shows which profile will do the work there: the one with the same name as your session's, else one with the same agent. To choose another, type on and pick it, as in `@mac-studio-Codex`. Your agent hands the work over, it runs in a session of its own there, and the answer comes back to your session.
+Type `@` in a coding session on your computer and pick the other computer, for example `@mac-studio run the benchmarks`. The profile with the same name as your session's does the work there, else one with the same agent. To choose another, type `-` after the computer's name and pick it, as in `@mac-studio-Codex`. Your agent hands the work over, it runs in a session of its own there, and the answer comes back to your session.
 
-- Work goes to another computer only when you name it. Each mention allows one piece of work, for that computer and the profile shown. An agent cannot choose another computer by itself.
+- Work goes to another computer only when you name it. Each mention allows one piece of work, for that computer and one profile there. An agent cannot choose another computer by itself.
 - The work runs without asking anyone, within the access your agent gives it, as other delegated sessions do.
 - It runs in that computer's own copy of the repository: the one with the same `origin`, or with the same folder name when one of the two has none. Start a session in it there once, so Plyfold knows it.
 - It starts from the current commit there. Uncommitted changes and commits you have not pushed are not in it, and Plyfold pushes and fetches nothing for you. The result names the commit it started from. Its branch stays on that computer.

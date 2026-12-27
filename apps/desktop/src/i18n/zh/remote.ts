@@ -143,4 +143,9 @@ export const remote = {
   pcDoneHint: "可以从侧边栏打开另一台电脑的会话。在输入框中选择 @{address}，即可把工作交给它。",
   pcFinish: "完成",
   pcAsks: "{name} 请求与这台电脑关联。",
+  deviceName: "设备名称",
+  rename: "重命名 {name}",
+  phoneAsks: "{name} 正在等待批准。",
+  phoneApprove: "批准后，它可以阅读所有会话。可在设置中允许操作。",
+  answerInPlyfold: "可在 Plyfold 的通知中批准或拒绝",
 } satisfies Record<string, string>;

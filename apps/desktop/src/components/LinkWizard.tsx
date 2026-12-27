@@ -10,7 +10,7 @@ import { PLAIN_TEXT } from "@/lib/fields";
 import { computerAddress } from "@/lib/sessionAddress";
 import type { FoundComputer, LinkedComputer } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { reloadLinks, useLinks } from "@/state/store/links";
+import { linkAsked, linkOutcomeSeen, reloadLinks, useLinks } from "@/state/store/links";
 import { Spinner } from "./agentLogo";
 
 const LOOK_AGAIN_MS = 5000;
@@ -32,6 +32,12 @@ export function LinkWizard({ onClose }: { onClose: () => void }) {
     setLink(null);
     setTarget(null);
   }, [link, linked, t]);
+
+  // Seen here: it needs no notification
+  const seen = link && (connected || !linked) ? link.id : null;
+  useEffect(() => {
+    if (seen) linkOutcomeSeen(seen);
+  }, [seen]);
 
   const step = link ? 3 : target ? 2 : 1;
   const name = link?.name ?? target?.name ?? "";
@@ -189,6 +195,7 @@ function Code({ target, onBack, onLinked }: { target: Target; onBack: () => void
     setError(null);
     try {
       const link = await api.linkAdd(target.address, code);
+      linkAsked(link);
       await reloadLinks();
       onLinked(link);
     } catch (e) {

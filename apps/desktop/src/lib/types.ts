@@ -1211,6 +1211,14 @@ export interface FoundComputer {
 }
 export type LinkState = "ready" | "waiting" | "unreachable" | { version: { theirs: string; update_here: boolean } };
 
+/** A phone or computer that entered the code and waits for approval here */
+export interface WaitingDevice {
+  id: string;
+  name: string;
+  computer: boolean;
+  created_at: number;
+}
+
 export interface RemoteStatus {
   listening: boolean;
   error: string | null;

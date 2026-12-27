@@ -143,4 +143,9 @@ export const remote = {
   pcDoneHint: "Open the other computer's sessions from the sidebar. Pick @{address} in a message to hand work to it.",
   pcFinish: "Done",
   pcAsks: "{name} asks to be linked with this computer.",
+  deviceName: "Device name",
+  rename: "Rename {name}",
+  phoneAsks: "{name} waits to be approved.",
+  phoneApprove: "Once approved, it can read every conversation. Allow operating in Settings.",
+  answerInPlyfold: "Approve or refuse it from the notifications in Plyfold",
 } satisfies Record<string, string>;

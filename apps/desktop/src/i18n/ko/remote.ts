@@ -143,4 +143,9 @@ export const remote = {
   pcDoneHint: "사이드바에서 다른 컴퓨터의 세션을 열 수 있습니다. 입력란에서 @{address}을(를) 선택하면 작업을 맡길 수 있습니다.",
   pcFinish: "완료",
   pcAsks: "{name}에서 이 컴퓨터와의 연결을 요청합니다.",
+  deviceName: "기기 이름",
+  rename: "{name} 이름 바꾸기",
+  phoneAsks: "{name}이(가) 승인을 기다리고 있습니다.",
+  phoneApprove: "승인하면 모든 대화를 읽을 수 있습니다. 조작 허용은 설정에서 바꿀 수 있습니다.",
+  answerInPlyfold: "Plyfold 알림에서 승인하거나 거부하세요",
 } satisfies Record<string, string>;

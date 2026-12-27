@@ -6,9 +6,11 @@ import { useMemo } from "react";
 import { create } from "zustand";
 
 import { api } from "@/lib/api";
+import { t } from "@/i18n";
+import { notify } from "@/lib/notify";
 import { computerOf } from "@/lib/computerMark";
 import { useStore } from "../store";
-import type { LinkedComputer, LinkState, ProfileSummary, ProfileUsage, SessionRecord } from "@/lib/types";
+import type { LinkedComputer, LinkState, ProfileSummary, ProfileUsage, SessionRecord, WaitingDevice } from "@/lib/types";
 import { storeApi } from "./access";
 import { loadSession } from "./history";
 import { forgetSessions } from "./removal";
@@ -19,6 +21,14 @@ import { emptyTranscript } from "../transcript";
 
 const REMEMBERED_KEY = "plyfold.linkedSessions";
 
+/** The other computer approved this one, or refused it */
+export interface LinkOutcome {
+  id: string;
+  name: string;
+  linked: boolean;
+  at: number;
+}
+
 interface Links {
   computers: LinkedComputer[];
   connected: Record<string, boolean>;
@@ -27,9 +37,13 @@ interface Links {
   /** Their profiles, named with the computer's mark */
   profiles: Record<string, ProfileSummary[]>;
   usage: Record<string, ProfileUsage[]>;
+  /** Devices that wait for approval on this computer */
+  waiting: WaitingDevice[];
+  /** What became of the computers added here, until it is seen */
+  outcomes: LinkOutcome[];
 }
 
-export const useLinks = create<Links>(() => ({ computers: [], connected: {}, states: {}, profiles: {}, usage: {} }));
+export const useLinks = create<Links>(() => ({ computers: [], connected: {}, states: {}, profiles: {}, usage: {}, waiting: [], outcomes: [] }));
 
 const NONE: ProfileSummary[] = [];
 
@@ -127,6 +141,44 @@ async function refresh(pc: string) {
   }
 }
 
+/** Computers added here that nobody there has answered yet */
+const asked = new Map<string, string>();
+
+export const linkAsked = (c: LinkedComputer) => void asked.set(c.id, c.name);
+/** Given up here: no answer is expected any more */
+export function linkDropped(device: string) {
+  const c = useLinks.getState().computers.find((c) => c.device === device);
+  if (c) asked.delete(c.id);
+}
+export const linkOutcomeSeen = (id: string) => useLinks.setState((l) => ({ outcomes: l.outcomes.filter((o) => o.id !== id) }));
+
+function answered(id: string, linked: boolean) {
+  const name = asked.get(id);
+  if (name === undefined) return;
+  asked.delete(id);
+  useLinks.setState((l) => ({ outcomes: [...l.outcomes, { id, name, linked, at: Date.now() }] }));
+  notify({ title: t(linked ? "remote.pcDone" : "remote.pcRefusedThere", { name }), body: t("remote.enable"), quiet: linked });
+}
+
+/** Read who waits for approval here, and tell of those that are new */
+async function readWaiting() {
+  const waiting = await api.remoteWaiting();
+  const before = new Set(useLinks.getState().waiting.map((d) => d.id));
+  useLinks.setState({ waiting });
+  for (const d of waiting)
+    if (!before.has(d.id)) notify({ title: t(d.computer ? "remote.pcAsks" : "remote.phoneAsks", { name: d.name }), body: t("remote.answerInPlyfold") });
+}
+
+export async function answerDevice(d: WaitingDevice, approve: boolean) {
+  await (approve ? api.remoteSetAccess(d.id, d.computer ? "full" : "view") : api.remoteUnpair(d.id));
+  await reloadLinks();
+}
+
+export async function renameDevice(id: string, name: string) {
+  await api.remoteRename(id, name);
+  await reloadLinks();
+}
+
 async function lost(pc: string) {
   useLinks.setState((l) => ({ connected: { ...l.connected, [pc]: false } }));
   const state = await api.linkState(pc).catch(() => null);
@@ -138,6 +190,7 @@ export async function reloadLinks() {
   const computers = await api.linkList();
   useLinks.setState({ computers });
   const known = new Set(computers.map((c) => c.id));
+  for (const id of [...asked.keys()]) if (!known.has(id)) answered(id, false);
   forgetSessions(
     Object.keys(storeApi.getState().sessions).filter((id) => {
       const pc = computerOf(id);
@@ -153,8 +206,13 @@ export async function followLinks() {
   if (following) return;
   following = true;
   await Promise.all([
-    listen<{ pc: string; connected: boolean }>("link", ({ payload }) => void (payload.connected ? refresh(payload.pc).catch(console.error) : lost(payload.pc))),
+    listen<{ pc: string; connected: boolean }>("link", ({ payload }) => {
+      if (payload.connected) answered(payload.pc, true);
+      void (payload.connected ? refresh(payload.pc).catch(console.error) : lost(payload.pc));
+    }),
     listen("links", () => void reloadLinks().catch(console.error)),
+    listen("devices", () => void readWaiting().catch(console.error)),
   ]);
+  void readWaiting().catch(console.error);
   await api.linkFollow();
 }

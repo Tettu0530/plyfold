@@ -35,6 +35,7 @@ import type {
   ContentSearch,
   FileHit,
   FoundComputer,
+  WaitingDevice,
   FormAnswer,
   GitCheckout,
   GitHistory,
@@ -302,6 +303,8 @@ export const api = {
   remotePair: () => invoke<{ code: string; expires_at: number }>("remote_pair"),
   /** Also lets in a device that waits for approval */
   remoteSetAccess: (id: string, access: RemoteAccess) => invoke<void>("remote_set_access", { id, access }),
+  remoteWaiting: () => invoke<WaitingDevice[]>("remote_waiting"),
+  remoteRename: (id: string, name: string) => invoke<void>("remote_rename", { id, name }),
   remoteUnpair: (id: string) => invoke<void>("remote_unpair", { id }),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
   /** Push the branch and open a PR. Plugins' pr_create hooks win over the given title and body */

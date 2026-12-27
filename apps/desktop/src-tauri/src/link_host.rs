@@ -528,6 +528,8 @@ mod tests {
             "remote_status",
             "remote_set_access",
             "remote_unpair",
+            "remote_waiting",
+            "remote_rename",
             "link_add",
             "link_found",
             "link_invoke",

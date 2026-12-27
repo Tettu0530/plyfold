@@ -143,4 +143,9 @@ export const remote = {
   pcDoneHint: "もう一方のセッションは、サイドバーから開けます。入力欄で @{address} を選ぶと、作業を任せられます。",
   pcFinish: "完了",
   pcAsks: "{name} が、このパソコンとの連携を求めています。",
+  deviceName: "端末の名前",
+  rename: "{name} の名前を変える",
+  phoneAsks: "{name} が登録の承認を待っています。",
+  phoneApprove: "承認すると、すべての会話を読めるようになります。操作の許可は設定で変えられます。",
+  answerInPlyfold: "Plyfold の通知から承認または拒否できます",
 } satisfies Record<string, string>;

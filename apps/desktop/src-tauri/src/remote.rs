@@ -685,6 +685,7 @@ async fn pair(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body
                 return StatusCode::BAD_REQUEST.into_response();
             }
             let cookie = format!("{}={token}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict", *OWN_COOKIE);
+            remote.devices_changed();
             ([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -1466,7 +1467,13 @@ impl Remote {
         *devices = next;
         drop(devices);
         self.epoch.send_modify(|e| *e += 1);
+        self.devices_changed();
         Ok(())
+    }
+
+    /// Tell the page that another device waits for approval, or one no longer does
+    fn devices_changed(&self) {
+        let _ = tauri::Emitter::emit_to(&self.app, "main", "devices", ());
     }
 
     fn change(&self, id: &str, change: impl FnOnce(&mut Device)) -> std::io::Result<()> {
@@ -2027,6 +2034,44 @@ pub(crate) async fn remote_unpair(state: State<'_, AppState>, id: String) -> Cmd
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct WaitingDevice {
+    id: String,
+    name: String,
+    computer: bool,
+    created_at: i64,
+}
+
+/// The devices that wait for someone here to approve them
+#[tauri::command]
+pub(crate) fn remote_waiting(state: State<'_, AppState>) -> Vec<WaitingDevice> {
+    let devices = state.remote.devices.lock().unwrap();
+    let waiting = devices.iter().filter(|d| !d.approved);
+    waiting.map(|d| WaitingDevice { id: d.id.clone(), name: d.name.clone(), computer: d.computer, created_at: d.created_at }).collect()
+}
+
+const MAX_NAME: usize = 40;
+
+/// Call a device something else on this computer. It is not told
+#[tauri::command]
+pub(crate) fn remote_rename(state: State<'_, AppState>, id: String, name: String) -> CmdResult<()> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+        return Err(plyfold_i18n::tr!(
+            "名前は 1〜40 文字で入力してください",
+            "Enter a name of 1 to 40 characters",
+            "请输入 1 到 40 个字符的名称",
+            "Introduce un nombre de 1 a 40 caracteres",
+            "Digite um nome de 1 a 40 caracteres",
+            "Saisissez un nom de 1 à 40 caractères",
+            "이름을 1~40자로 입력하세요",
+            "Введите имя длиной от 1 до 40 символов"
+        ));
+    }
+    state.links.rename(&id, &name)?;
+    state.remote.change(&id, |d| d.name = name).map_err(err)
+}
+
 /// Let a device in, or change what it may do. A connection it has open follows at once
 #[tauri::command]
 pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: Access) -> CmdResult<()> {
@@ -2038,6 +2083,7 @@ pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: 
     }
     remote.change(&id, |d| (d.approved, d.access) = (true, access)).map_err(err)?;
     remote.epoch.send_modify(|e| *e += 1);
+    remote.devices_changed();
     if computer {
         link::approved(&remote.app, &id)?;
     }
