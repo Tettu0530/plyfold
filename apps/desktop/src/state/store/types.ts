@@ -492,7 +492,8 @@ export interface State extends PaneTabs {
   /** Pin, unpin and place sessions in the sidebar (each entry says whether it is pinned and its rank; null leaves it unplaced) */
   arrangeSessions: (updates: { id: string; pinned: boolean; rank: number | null }[]) => Promise<void>;
   /** Resolves to the branches kept because they hold unmerged commits */
-  emptyTrash: (removeWorktree: boolean) => Promise<KeptBranch[]>;
+  /** `computers`: whose trash; null is this one */
+  emptyTrash: (removeWorktree: boolean, computers?: readonly (string | null)[]) => Promise<KeptBranch[]>;
 }
 
 export type EffortPreferences = { profiles: Record<string, string>; sessions: Record<string, string> };

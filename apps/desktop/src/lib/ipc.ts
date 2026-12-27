@@ -121,6 +121,10 @@ const RESULTS: Record<string, (m: Marker, r: unknown) => unknown> = {
   workflow_activity: (m, r) => Object.fromEntries(Object.entries(r as object).map(([id, v]) => [m.one(id), v])),
   scheduled_resumes: firstOfPair,
   worktree_sizes: firstOfPair,
+  empty_trash: (m, r) => {
+    const out = r as { deleted: string[] };
+    return { ...out, deleted: out.deleted.map(m.one) };
+  },
   waiting_mail: (m, r) => (r as [string, PendingMail][]).map(([id, v]) => [m.one(id), m.mail(v)]),
   unmerged_commits: idAndPath,
   list_repos: idAndPath,
@@ -186,6 +190,15 @@ export async function invoke<T>(cmd: string, args: Args = {}): Promise<T> {
   if (!pc) return call<T>(cmd, args);
   if (HERE_ONLY.has(cmd)) throw new Error(t("attach.fileElsewhere"));
   return invokeOn<T>(pc, cmd, plain);
+}
+
+/** Ask each computer about its own ones of `ids`. One that does not answer is left out, unless none does */
+export async function invokeEach<T>(cmd: string, ids: string[]): Promise<T[]> {
+  const computers = [...new Set(ids.map(computerOf))];
+  const answers = await Promise.allSettled(computers.map((pc) => ids.filter((id) => computerOf(id) === pc)).map((own) => invoke<T[]>(cmd, { ids: own })));
+  const failed = answers.find((a) => a.status === "rejected");
+  if (failed && answers.every((a) => a.status === "rejected")) throw failed.reason;
+  return answers.flatMap((a) => (a.status === "fulfilled" ? a.value : []));
 }
 
 export const onLinkedEvent = (handler: (e: EngineEvent) => void) =>

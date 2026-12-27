@@ -1,5 +1,5 @@
 import { computerOf } from "./computerMark";
-import { Channel, invoke, invokeOn, onLinkedEvent } from "./ipc";
+import { Channel, invoke, invokeEach, invokeOn, onLinkedEvent } from "./ipc";
 import type { AttachmentWire } from "./attachments";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -164,13 +164,14 @@ export const api = {
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<KeptBranch | null>("delete_session", { id, removeWorktree }),
-  unmergedCommits: (ids: string[]) => invoke<UnmergedBranch[]>("unmerged_commits", { ids }),
-  worktreeSizes: (ids: string[]) => invoke<[string, number | null][]>("worktree_sizes", { ids }),
+  unmergedCommits: (ids: string[]) => invokeEach<UnmergedBranch>("unmerged_commits", ids),
+  worktreeSizes: (ids: string[]) => invokeEach<[string, number | null]>("worktree_sizes", ids),
   trashSession: (id: string) => invoke<SessionRecord>("trash_session", { id }),
   restoreSession: (id: string) => invoke<SessionRecord>("restore_session", { id }),
   arrangeSession: (id: string, pinned: boolean, sortRank: number | null) => invoke<SessionRecord>("arrange_session", { id, pinned, sortRank }),
   setRunGroup: (id: string, group: string | null) => invoke<SessionRecord>("set_run_group", { id, group }),
-  emptyTrash: (removeWorktree: boolean) => invoke<EmptiedTrash>("empty_trash", { removeWorktree }),
+  emptyTrash: (pc: string | null, removeWorktree: boolean) =>
+    pc ? invokeOn<EmptiedTrash>(pc, "empty_trash", { removeWorktree }) : invoke<EmptiedTrash>("empty_trash", { removeWorktree }),
   setUiLang: (lang: string) => invoke<void>("set_ui_lang", { lang }),
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),

@@ -3,8 +3,10 @@ import { RotateCcw, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
+import { computerOf } from "@/lib/computerMark";
 import type { KeptBranch, SessionRecord } from "@/lib/types";
 import { useStore } from "@/state/store";
+import { useLinks } from "@/state/store/links";
 import { ProviderLogo } from "./icons";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { useUnmerged } from "./useUnmerged";
@@ -18,6 +20,13 @@ export function TrashList({ items, onKept }: { items: SessionRecord[]; onKept: (
   const t = useT();
   const [confirm, setConfirm] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const computers = useLinks((l) => l.computers);
+  const connected = useLinks((l) => l.connected);
+  // The trash of a computer that does not answer stays as it is
+  const reachable = items.filter((r) => {
+    const pc = computerOf(r.id);
+    return !pc || connected[pc];
+  });
   const { restoreSession, removeSession } = useStore.getState();
   const run = (p: Promise<KeptBranch | null | void>) => {
     setError(null);
@@ -67,6 +76,9 @@ export function TrashList({ items, onKept }: { items: SessionRecord[]; onKept: (
               <span className="min-w-0 grow truncate text-muted-foreground" title={r.title}>
                 {r.title}
               </span>
+              {computerOf(r.id) && (
+                <span className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">{computers.find((c) => c.id === computerOf(r.id))?.name}</span>
+              )}
               <button
                 type="button"
                 aria-label={t("sidebar.restore", { title: r.title })}
@@ -90,14 +102,16 @@ export function TrashList({ items, onKept }: { items: SessionRecord[]; onKept: (
           </div>
         ))}
       </div>
-      <EmptyTrashButton count={items.length} withWorktrees={items.filter((r) => !!r.worktree_path).map((r) => r.id)} onKept={onKept} />
+      {reachable.length > 0 && <EmptyTrashButton items={reachable} onKept={onKept} />}
       <p className="px-2 pt-0.5 text-xs leading-relaxed text-muted-foreground">{t("sidebar.trashNote")}</p>
       {error && <p className="px-2 text-xs whitespace-pre-wrap text-error">{error}</p>}
     </div>
   );
 }
 
-function EmptyTrashButton({ count, withWorktrees, onKept }: { count: number; withWorktrees: string[]; onKept: (kept: KeptBranch[]) => void }) {
+function EmptyTrashButton({ items, onKept }: { items: SessionRecord[]; onKept: (kept: KeptBranch[]) => void }) {
+  const count = items.length;
+  const withWorktrees = items.filter((r) => !!r.worktree_path).map((r) => r.id);
   const t = useT();
   const description = useId();
   const [open, setOpen] = useState(false);
@@ -115,7 +129,7 @@ function EmptyTrashButton({ count, withWorktrees, onKept }: { count: number; wit
     setBusy(true);
     setError(null);
     try {
-      onKept(await useStore.getState().emptyTrash(removeWorktrees));
+      onKept(await useStore.getState().emptyTrash(removeWorktrees, [...new Set(items.map((r) => computerOf(r.id)))]));
       changeOpen(false);
     } catch (e) {
       setError(String(e));

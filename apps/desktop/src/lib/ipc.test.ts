@@ -10,14 +10,14 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
   invoke: (cmd: string, args: Record<string, unknown>) => {
     calls.made.push([cmd, args]);
-    return Promise.resolve(calls.answer(cmd));
+    return new Promise((resolve) => resolve(calls.answer(cmd)));
   },
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 import type { EngineEvent, SessionRecord } from "./types";
 import { besides, computerOf, markFor, plainOf } from "./computerMark";
-import { Channel, invoke, invokeOn, markEvent, route } from "./ipc";
+import { Channel, invoke, invokeEach, invokeOn, markEvent, route } from "./ipc";
 
 const A = "00112233445566aa";
 const B = "ffeeddccbbaa9988";
@@ -126,5 +126,25 @@ describe("what a linked computer is told and tells", () => {
     calls.made = [];
     await expect(invoke("prompt", { id, text: "x", attachments: [file("/here/notes.txt")] })).rejects.toThrow("notes.txt");
     expect(calls.made).toEqual([]);
+  });
+
+  it("asks each computer about its own sessions, and does without one that does not answer", async () => {
+    const ids = ["s1", markFor(A, "s1"), markFor(B, "s2")];
+    calls.answer = (cmd) => (cmd === "link_invoke" ? [["s1", 5]] : [["s1", 3]]);
+    expect(await invokeEach("worktree_sizes", ids.slice(0, 2))).toEqual([
+      ["s1", 3],
+      [markFor(A, "s1"), 5],
+    ]);
+    calls.answer = (cmd) => {
+      if (cmd === "link_invoke") throw new Error("asleep");
+      return [["s1", 3]];
+    };
+    expect(await invokeEach("worktree_sizes", ids)).toEqual([["s1", 3]]);
+    await expect(invokeEach("worktree_sizes", ids.slice(1))).rejects.toThrow("asleep");
+  });
+
+  it("marks what a linked computer's trash let go", async () => {
+    calls.answer = () => ({ deleted: ["s1"], kept: [] });
+    expect(await invokeOn(A, "empty_trash", { removeWorktree: false })).toEqual({ deleted: [markFor(A, "s1")], kept: [] });
   });
 });
