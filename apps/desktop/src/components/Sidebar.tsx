@@ -201,7 +201,7 @@ function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: s
     : state === "waiting"
       ? t("remote.pcWaitingThere")
       : typeof state === "object"
-        ? t("remote.pcOtherVersion", { version: state.version || "—" })
+        ? t(state.version.update_here ? "remote.pcUpdateHere" : "remote.pcUpdateThere", { version: state.version.theirs || "—" })
         : t("remote.pcNotConnected");
   return (
     <div className="mt-2 flex items-center gap-0.5">

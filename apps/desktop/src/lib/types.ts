@@ -1203,7 +1203,7 @@ export interface LinkedComputer {
   /** It asked to be linked, and waits for approval here */
   pending: boolean;
 }
-export type LinkState = "ready" | "waiting" | "unreachable" | { version: string };
+export type LinkState = "ready" | "waiting" | "unreachable" | { version: { theirs: string; update_here: boolean } };
 
 export interface RemoteStatus {
   listening: boolean;

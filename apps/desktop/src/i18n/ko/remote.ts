@@ -124,6 +124,7 @@ export const remote = {
   pcWaitingThere: "다른 컴퓨터의 승인 대기 중",
   pcConnected: "연결됨",
   pcNotConnected: "연결 안 됨",
-  pcOtherVersion: "Plyfold 버전이 다릅니다(상대: {version})",
+  pcUpdateHere: "이 컴퓨터의 Plyfold를 업데이트하세요(상대: {version})",
+  pcUpdateThere: "상대 컴퓨터의 Plyfold를 업데이트하세요(상대: {version})",
   pcApproveComputer: "승인하면 이 컴퓨터와 상대 컴퓨터가 서로 모든 작업을 할 수 있습니다.",
 } satisfies Record<string, string>;

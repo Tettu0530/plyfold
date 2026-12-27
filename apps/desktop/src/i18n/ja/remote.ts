@@ -124,6 +124,7 @@ export const remote = {
   pcWaitingThere: "相手のパソコンでの承認待ち",
   pcConnected: "接続済み",
   pcNotConnected: "接続なし",
-  pcOtherVersion: "Plyfold のバージョンが違います（相手: {version}）",
+  pcUpdateHere: "このパソコンの Plyfold を更新してください（相手: {version}）",
+  pcUpdateThere: "相手の Plyfold を更新してください（相手: {version}）",
   pcApproveComputer: "承認すると、このパソコンと相手のパソコンが互いにすべて操作できるようになります。",
 } satisfies Record<string, string>;

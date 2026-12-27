@@ -1,6 +1,6 @@
 # Plyfold Remote (beta)
 
-Follow and operate your Plyfold sessions from your phone. Plyfold on your computer serves a small web app, and your phone opens it over your own private network. There is no account and no server run by Plyfold's makers: agents, code, keys and history stay on your computer.
+Follow and operate your Plyfold sessions from your phone, or from Plyfold on another of your computers. Plyfold on your computer serves a small web app, and your phone opens it over your own private network. Two computers talk to each other over the same network ([Computer to computer](#computer-to-computer)). There is no account and no server run by Plyfold's makers: agents, code, keys and history stay on your computer.
 
 Remote is off until you turn it on.
 
@@ -42,7 +42,7 @@ Plyfold uses port 443 of your computer's Tailscale name, or 8443 or 10443 when y
 
 **Operating is as good as running commands on your computer**, because the agent does what it is told. Allow it only for your own devices.
 
-No device can use a terminal, edit files directly, change settings, profiles or keys, install plugins, merge or push from the Git pane, or delete sessions. Those have no route in the server. An agent that is told to push can still do so, within the permissions it is given.
+No phone can use a terminal, edit files directly, change settings, profiles or keys, install plugins, merge or push from the Git pane, or delete sessions. Those have no route in the server. An agent that is told to push can still do so, within the permissions it is given.
 
 A permission or workflow too long to show in full can only be refused from a phone. Allow it on the computer, where all of it can be read. When the phone and the computer both answer, the first answer counts.
 
@@ -57,6 +57,34 @@ The page on your phone can hold all your computers. You add it to the Home Scree
 Waiting requests from all of them are in one list, notifications come from each, and the Sessions tab switches between them. All must be in the same tailnet and have Plyfold 0.31 or later.
 
 The phone connects to each computer directly, and none passes on what another one says. The page itself comes from the first computer, and the phone keeps a copy: when that computer is asleep, the others still work.
+
+## Computer to computer
+
+Link two computers, and each shows the other's sessions in its sidebar, under the computer's name. They open in the same panes as your own, with the conversation, files, Git and terminals.
+
+1. On both, turn on Remote in Settings → Connections. Both need the same version of Plyfold, 0.32 or later.
+2. On one, choose **Get a code**. On the other, choose **Add a computer** and enter the address and the code.
+3. Approve it on the computer that showed the code. That links both ways, and removing it on either one unlinks both. If the other one is off, remove it there too.
+
+**Linked computers can do everything on each other**, terminals included. Link only computers that are yours alone. Profiles, keys, plugins, settings, pairing and updates stay with each computer: the other one cannot change them.
+
+To start a session on the other computer, use the **+** beside its name, or choose the computer above the input of a new session.
+
+### Hand work to the other computer
+
+Type `@` in a coding session on your computer and pick a profile listed under the other one, for example `@mac-studio-Codex run the benchmarks`. Your agent hands the work over, it runs in a session of its own there, and the answer comes back to your session.
+
+- Work goes to another computer only when you name it. Each mention allows one piece of work, for that computer and that profile. An agent cannot choose another computer by itself.
+- The work runs without asking anyone, within the access your agent gives it, as other delegated sessions do.
+- It runs in that computer's own copy of the repository: the one with the same `origin`, or with the same folder name when one of the two has none. Start a session in it there once, so Plyfold knows it.
+- It starts from the current commit there. Uncommitted changes and commits you have not pushed are not in it, and Plyfold pushes and fetches nothing for you. The result names the commit it started from. Its branch stays on that computer.
+
+### While they are connected
+
+- Plyfold must be running on the other computer with its main window open, and the computer must be awake.
+- Agents there keep working when the connection goes. The conversation is complete again once it is back. Terminals and `!commands` you started from here end with the connection.
+- If you quit Plyfold here while handed-over work runs, its answer does not come back by itself. Open the session under the other computer to read it.
+- After an update of one, the two stop working together until the other has the same version.
 
 ## Notifications
 
@@ -74,7 +102,7 @@ Your computer sends them straight to the push service of the phone's browser mak
 ## How it is protected
 
 - The server listens on `127.0.0.1` only. It answers requests for the computer's own tailnet name and refuses those from other sites.
-- Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. The computer stores only its hash, in `remote.json`.
+- Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. The computer stores only its hash, in `remote.json`. For a linked computer, the token that gets this one in there is kept in the credential store of the operating system.
 - A computer answers the page of another one only within the same tailnet, and only for a phone that paired with it from that page. Each computer has its own cookie, and the page has no token to give away.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 
@@ -88,6 +116,8 @@ Lost your phone? Choose **Unpair** for it in Settings → Connections, and remov
 | "Tailscale refused the setup" | The message below it says why. Plyfold tries again every half minute |
 | The phone cannot open the address | Check that Tailscale is on, on both devices, and that Plyfold is running and the computer awake |
 | "Cannot reach the computer. Reconnecting" | The page reconnects by itself and picks up what it missed |
+| "Update Plyfold on that computer" | The two run different versions. Update the one it names |
+| Another computer does not know the repository | Start a session in that repository there once |
 | No notifications on iPhone | Open Plyfold from the Home Screen icon and turn them on there. Check that iOS allows them for Plyfold |
 
 A development build listens on port 47821 and is served on 8443, so it can run beside the installed app.

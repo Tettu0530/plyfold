@@ -26,6 +26,8 @@ use crate::remote::{COMPUTER, COOKIE, Remote, random_hex, write_private};
 use crate::{AppState, CmdResult, err};
 
 const MAX_LINKS: usize = 16;
+/// Says which version asks, and which refused: the two work together only as the same one (link_host.rs)
+pub(crate) const VERSION: &str = "x-plyfold-version";
 /// The other side sends at least an empty line every 15 s
 const SILENCE: Duration = Duration::from_secs(40);
 const RETRY: Duration = Duration::from_secs(3);
@@ -82,7 +84,7 @@ impl Links {
 
     fn plain(&self, address: &str, method: reqwest::Method, path: &str) -> CmdResult<reqwest::RequestBuilder> {
         let client = self.client.as_ref().ok_or("Could not set up the connection")?;
-        Ok(client.request(method, format!("{address}{path}")).header(header::ORIGIN, address))
+        Ok(client.request(method, format!("{address}{path}")).header(header::ORIGIN, address).header(VERSION, env!("CARGO_PKG_VERSION")))
     }
 
     fn change(&self, edit: impl FnOnce(&mut Vec<Link>)) -> CmdResult<()> {
@@ -126,8 +128,11 @@ pub(crate) enum LinkState {
     Ready,
     /// Paired, but nobody there has approved it (or it was removed)
     Waiting,
-    /// The two are not the same version
-    Version(String),
+    /// The two are not the same version: theirs, and whether this one is the older
+    Version {
+        theirs: String,
+        update_here: bool,
+    },
     Unreachable,
 }
 
@@ -137,15 +142,21 @@ struct Hello {
     full: bool,
 }
 
+/// Whether version `a` came before `b` ("0.9.1" before "0.10.0")
+fn older(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split(['.', '-', '+']).take(3).map(|n| n.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(a) < parts(b)
+}
+
 async fn hello(request: reqwest::RequestBuilder) -> LinkState {
     let Ok(reply) = request.timeout(Duration::from_secs(90)).send().await else { return LinkState::Unreachable };
     // A version from before linking answers "not found"
     if reply.status() == reqwest::StatusCode::NOT_FOUND {
-        return LinkState::Version(String::new());
+        return LinkState::Version { theirs: String::new(), update_here: false };
     }
     let body = reply.bytes().await.unwrap_or_default();
     match serde_json::from_slice::<Hello>(&body) {
-        Ok(h) if h.version != env!("CARGO_PKG_VERSION") => LinkState::Version(h.version),
+        Ok(h) if h.version != env!("CARGO_PKG_VERSION") => LinkState::Version { update_here: older(env!("CARGO_PKG_VERSION"), &h.version), theirs: h.version },
         Ok(h) if h.full => LinkState::Ready,
         Ok(_) => LinkState::Waiting,
         Err(_) => LinkState::Unreachable,
@@ -212,7 +223,7 @@ pub(crate) async fn link_add(app: AppHandle, state: State<'_, AppState>, address
         }
     }
     match hello(links.plain(&address, reqwest::Method::GET, "/api/link/hello")?).await {
-        LinkState::Version(theirs) => return Err(version_error(&theirs)),
+        LinkState::Version { theirs, .. } => return Err(version_error(&theirs)),
         LinkState::Unreachable => return Err(unreachable_error()),
         LinkState::Ready | LinkState::Waiting => {}
     }
@@ -335,12 +346,13 @@ pub(crate) async fn link_invoke(state: State<'_, AppState>, pc: String, cmd: Str
     let reply = call(&state.links, &link, "/api/link/invoke", &cmd, &args).await?;
     let json = reply.headers().get(header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
     let status = reply.status();
+    let theirs = version_of(&reply);
     let body = reply.bytes().await.map_err(|_| unreachable_error())?;
     match status.as_u16() {
         200 if json => Ok(Response::new(String::from_utf8_lossy(&body).into_owned())),
         200 => Ok(Response::new(body.to_vec())),
         422 => Err(serde_json::from_slice(&body).unwrap_or_else(|_| "Failed".into())),
-        code => Err(refused(code).into()),
+        code => Err(refused(code, &theirs).into()),
     }
 }
 
@@ -375,12 +387,15 @@ async fn errand<T: serde::de::DeserializeOwned>(app: &AppHandle, pc: &str, call:
         }
     })?;
     let status = reply.status().as_u16();
+    let theirs = version_of(&reply);
     let body = reply.bytes().await.map_err(|_| ElsewhereError::Unreachable(unreachable_error()))?;
     match status {
         200 => serde_json::from_slice(&body).map_err(|e| ElsewhereError::Refused(e.to_string())),
         422 => Err(ElsewhereError::Refused(serde_json::from_slice(&body).unwrap_or_else(|_| "Failed".into()))),
         502..=504 => Err(ElsewhereError::Unreachable(unreachable_error())),
-        code => Err(ElsewhereError::Refused(refused(code))),
+        // One was updated while the work went on: the answer waits until the other is too
+        426 if matches!(call, ErrandCall::Ended { .. }) => Err(ElsewhereError::Unreachable(version_error(&theirs))),
+        code => Err(ElsewhereError::Refused(refused(code, &theirs))),
     }
 }
 
@@ -416,8 +431,13 @@ pub(crate) async fn grant(app: &AppHandle, from: &str, pc: &str, profile: &str) 
     state.engine.grant_errand(from, place).map_err(err)
 }
 
-fn refused(status: u16) -> String {
+fn version_of(reply: &reqwest::Response) -> String {
+    reply.headers().get(VERSION).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
+}
+
+fn refused(status: u16, theirs: &str) -> String {
     match status {
+        426 => version_error(theirs),
         401 | 403 => plyfold_i18n::tr!(
             "相手のパソコンで、このパソコンの承認が取り消されています",
             "This computer is no longer approved on the other one",
@@ -481,13 +501,13 @@ pub(crate) async fn link_stream(
     let link = state.links.get(&pc)?;
     let reply = call(&state.links, &link, "/api/link/stream", &cmd, &args).await?;
     if !reply.status().is_success() {
-        return Err(refused(reply.status().as_u16()).into());
+        return Err(refused(reply.status().as_u16(), &version_of(&reply)).into());
     }
     let (tx, rx) = oneshot::channel();
-    let bytes = cmd == "start_terminal";
     tauri::async_runtime::spawn(async move {
         let mut lines = Lines { reply, rest: Vec::new() };
         let mut tx = Some(tx);
+        let mut ended = false;
         // Looked at now and then, so an unlinked computer's terminals end
         while let Some(line) = loop {
             match tokio::time::timeout(Duration::from_secs(5), lines.next(None)).await {
@@ -497,6 +517,8 @@ pub(crate) async fn link_stream(
             }
         } {
             let Ok(mut value) = serde_json::from_slice::<Value>(&line) else { continue };
+            // An empty piece ends a terminal, "exit" a command. Leaving then closes the stream there too
+            ended |= value["b"] == "" || value["c"]["kind"] == "exit";
             let sent = if let Some(b) = value["b"].as_str() {
                 output.send(Response::new(base64::engine::general_purpose::STANDARD.decode(b).unwrap_or_default()))
             } else if value.get("c").is_some() {
@@ -506,15 +528,35 @@ pub(crate) async fn link_stream(
                 if let Some(tx) = tx.take() {
                     let _ = tx.send(result);
                 }
+                if ended {
+                    return;
+                }
                 continue;
             };
             if sent.is_err() {
                 return;
             }
+            if ended && tx.is_none() {
+                return;
+            }
         }
-        // The connection went: nothing more comes from that terminal
-        if bytes {
+        // The connection went, and with it what ran on it
+        let lost = plyfold_i18n::tr!(
+            "相手のパソコンとの接続が切れたため、終了しました",
+            "Ended because the connection to the other computer was lost",
+            "与另一台电脑的连接已断开，已结束",
+            "Terminó porque se perdió la conexión con el otro equipo",
+            "Encerrado porque a conexão com o outro computador foi perdida",
+            "Terminé, car la connexion à l'autre ordinateur a été perdue",
+            "다른 컴퓨터와의 연결이 끊겨 종료되었습니다",
+            "Завершено: соединение с другим компьютером потеряно"
+        );
+        if cmd == "start_terminal" {
+            let _ = output.send(Response::new(format!("\r\n{lost}\r\n").into_bytes()));
             let _ = output.send(Response::new(Vec::new()));
+        } else if cmd == "start_shell" {
+            let _ = output.send(Response::new(json!({ "kind": "output", "data": format!("\n{lost}\n") }).to_string()));
+            let _ = output.send(Response::new(json!({ "kind": "exit", "code": null, "truncated": false }).to_string()));
         }
     });
     rx.await.unwrap_or_else(|_| Err(unreachable_error().into()))
@@ -642,6 +684,12 @@ impl Links {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_older_one_is_told_to_update() {
+        assert!(older("0.9.1", "0.10.0") && older("0.32.0", "0.32.1"));
+        assert!(!older("0.32.0", "0.32.0") && !older("1.0.0", "0.99.9"));
+    }
 
     #[test]
     fn an_address_is_https_and_nothing_but_a_host() {

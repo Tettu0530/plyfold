@@ -4,6 +4,15 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Computer to computer (beta): link two of your computers in Settings → Connections, and each shows the other's sessions in its sidebar. They open in the same panes as your own, with files, Git and terminals, and you can start new ones there. One approval links both ways, over your own network, and linked computers can do everything on each other. Both need the same version of Plyfold. See [docs/remote.md](docs/remote.md).
+- Name a profile of a linked computer with `@`, and your agent hands it work there. The answer comes back to your session. Work goes to another computer only when you name it, once for each mention.
+
+### Fixed
+
+- A message sent from one place shows at once wherever else the session is open.
+
 ## [0.31.0] - 2026-12-26
 
 ### Added

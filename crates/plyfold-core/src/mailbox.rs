@@ -302,7 +302,7 @@ impl Engine {
             }
         }
         let elsewhere = if profiles.iter().any(|p| p.computer.is_some()) {
-            " A profile with a computer is on another of the user's computers: pass that value as computer, exactly, for that one call. The work runs there in that computer's own copy of this repository, from its current commit, and its branch stays there."
+            " A profile with a computer is on another of the user's computers: pass that value as computer, exactly, for that one call. The work runs there in that computer's own copy of this repository, from its current commit (started_from in the result), and its branch stays there. It has neither uncommitted changes nor commits that were not pushed: when the work needs one, tell the user it must be pushed first, and name the commit in the prompt."
         } else {
             ""
         };

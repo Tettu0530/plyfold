@@ -73,6 +73,9 @@ pub struct DelegateResult {
     /// The child's final answer (the text after its last tool call), cut to MAX_ANSWER
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// The commit its branch started from, when it works on another computer: that one's copy may be behind this one's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,6 +104,7 @@ impl DelegateResult {
             profile: rec.profile,
             status: DelegateStatus::Running,
             answer: None,
+            started_from: None,
             branch: rec.branch,
             changes: None,
             error: None,
@@ -257,6 +261,7 @@ impl Engine {
             profile: rec.as_ref().map(|r| r.profile.clone()).unwrap_or_default(),
             status,
             answer: answer.map(|a| cut_for_context(a, child, MAX_ANSWER)),
+            started_from: None,
             branch: rec.and_then(|r| r.branch),
             changes: changes.filter(|c| c.files > 0),
             error,

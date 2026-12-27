@@ -2013,6 +2013,7 @@ async fn work_goes_to_another_computer_only_by_the_persons_mention_and_once() {
     let mut rx = eng.subscribe();
     let started = eng.delegate(&parent.id, ask(&handle)).await.unwrap();
     assert_eq!((started.status, started.computer.as_deref()), (DelegateStatus::Running, Some("mini")));
+    assert_eq!(started.started_from, plyfold_worktree::head(&there_repo));
     assert!(eng.delegate(&parent.id, ask(&handle)).await.is_err(), "once");
     // It is a session of the other one, with the profile the person named whatever the agent asked for
     let id = started.session.strip_prefix("pc-aa!").unwrap();
@@ -2024,7 +2025,12 @@ async fn work_goes_to_another_computer_only_by_the_persons_mention_and_once() {
         .await
         .expect("the answer was not handed back");
     let prompts: String = eng.store().events(&parent.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
-    assert!(prompts.contains("Plyfold reply from session") && prompts.contains("echo: say hello") && prompts.contains("it cannot be messaged"));
+    assert!(
+        prompts.contains("Plyfold reply from session")
+            && prompts.contains("echo: say hello")
+            && prompts.contains("it cannot be messaged")
+            && prompts.contains("started_from")
+    );
     assert_eq!(eng.readable_result(&parent.id, &started.session).unwrap(), "echo: say hello");
     assert!(eng.readable_result(&bystander.id, &started.session).is_err());
     for (e, id) in [(&eng, &parent.id), (&eng, &bystander.id), (&other, &known.id), (&other, &id.to_string())] {

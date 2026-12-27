@@ -124,6 +124,7 @@ export const remote = {
   pcWaitingThere: "En attente d'approbation sur l'autre ordinateur",
   pcConnected: "Connecté",
   pcNotConnected: "Non connecté",
-  pcOtherVersion: "Utilise une autre version de Plyfold ({version})",
+  pcUpdateHere: "Mettez à jour Plyfold sur cet ordinateur (l'autre a la version {version})",
+  pcUpdateThere: "Mettez à jour Plyfold sur l'autre ordinateur (version {version})",
   pcApproveComputer: "Si vous approuvez, cet ordinateur et l'autre pourront tout faire l'un sur l'autre.",
 } satisfies Record<string, string>;

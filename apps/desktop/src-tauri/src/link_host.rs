@@ -24,6 +24,7 @@ use tauri::webview::InvokeRequest;
 use tauri::{AppHandle, Manager};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
+use crate::link::VERSION;
 use crate::remote::Remote;
 use crate::{AppState, commands, shell, terminal};
 
@@ -187,12 +188,22 @@ struct Call {
 
 pub(crate) fn routes() -> axum::Router<Arc<Remote>> {
     axum::Router::new()
-        .route("/api/link/hello", get(hello))
         .route("/api/link/invoke", post(invoke))
         .route("/api/link/stream", post(stream))
         .route("/api/link/events", get(events))
-        .route("/api/link/leave", post(leave))
         .route("/api/link/errand", post(errand))
+        .route_layer(axum::middleware::from_fn(same_version))
+        // Any version may ask which this one is, and unlink
+        .route("/api/link/hello", get(hello))
+        .route("/api/link/leave", post(leave))
+}
+
+/// Asked at every call: either side may be updated after the two were linked
+async fn same_version(request: Request, next: axum::middleware::Next) -> Response {
+    if request.headers().get(VERSION).is_some_and(|v| v == env!("CARGO_PKG_VERSION")) {
+        return next.run(request).await;
+    }
+    (StatusCode::UPGRADE_REQUIRED, [(VERSION, env!("CARGO_PKG_VERSION"))]).into_response()
 }
 
 /// Both sides must be the same version: the page of one talks to the app of the other

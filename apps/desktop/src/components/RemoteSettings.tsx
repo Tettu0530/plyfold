@@ -172,7 +172,7 @@ function ComputerState({ device }: { device: string }) {
         : state === "waiting"
           ? t("remote.pcWaitingThere")
           : typeof state === "object"
-            ? t("remote.pcOtherVersion", { version: state.version || "—" })
+            ? t(state.version.update_here ? "remote.pcUpdateHere" : "remote.pcUpdateThere", { version: state.version.theirs || "—" })
             : t("remote.pcNotConnected")}
     </span>
   );

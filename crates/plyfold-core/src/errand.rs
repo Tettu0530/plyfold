@@ -158,7 +158,7 @@ impl Engine {
         };
         let session = started.session.clone();
         let here = way.known_as(&place.computer, &session);
-        let (engine, parent, title) = (self.clone(), parent.to_string(), started.title.clone());
+        let (engine, parent, title, started_from) = (self.clone(), parent.to_string(), started.title.clone(), started.started_from.clone());
         tokio::spawn({
             let (here, place) = (here.clone(), place.clone());
             async move {
@@ -167,7 +167,7 @@ impl Engine {
                     result.result.answer = Some(cut_for_context(&answer, &here, crate::delegate::MAX_ANSWER));
                     engine.keep_answer(&here, &parent, answer);
                 }
-                let result = DelegateResult { session: here.clone(), computer: Some(place.computer_name), ..result.result };
+                let result = DelegateResult { session: here.clone(), computer: Some(place.computer_name), started_from, ..result.result };
                 let Ok(to) = engine.store().get_session(&parent) else { return };
                 let from = Sender { id: here, title: result.title.clone(), agent: place.agent, here: false };
                 engine.deliver_delegate_result(from, to, serde_json::to_string_pretty(&result).unwrap_or_default()).await;
@@ -248,7 +248,9 @@ impl Engine {
             }
         });
         let rec = self.store().get_session(&child.id)?;
-        Ok(DelegateResult::running(rec, notes))
+        // Its worktree has just been made and nothing is committed in it yet
+        let started_from = rec.worktree_path.as_deref().and_then(|p| plyfold_worktree::head(Path::new(p)));
+        Ok(DelegateResult { started_from, ..DelegateResult::running(rec, notes) })
     }
 
     fn errand_end(&self, id: &str, end: TurnEnd) -> ErrandEnd {
@@ -297,6 +299,7 @@ async fn wait_for_end(way: &dyn Elsewhere, place: &Place, session: &str, title: 
             profile: place.profile.clone(),
             status: DelegateStatus::Failed,
             answer: None,
+            started_from: None,
             branch: None,
             changes: None,
             error: Some(error),
