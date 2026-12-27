@@ -83,6 +83,7 @@ import type {
   KeptBranch,
   UnmergedBranch,
   EmptiedTrash,
+  UntrustedRepo,
 } from "./types";
 
 // Thin wrappers around the Tauri commands (src-tauri/src/lib.rs). Argument names follow the Rust side's camelCase conversion
@@ -181,6 +182,9 @@ export const api = {
   writeTextFile: (sessionId: string, path: string, text: string, expectedHash: string) =>
     invoke<WriteOutcome>("write_text_file", { sessionId, path, text, expectedHash }),
   folderIsGit: (path: string) => invoke<boolean>("folder_is_git", { path }),
+  /** What the repository around this folder would have git run, when it is not trusted yet (null: it can be used) */
+  untrustedRepo: (path: string) => invoke<UntrustedRepo | null>("untrusted_repo", { path }),
+  trustRepo: (path: string) => invoke<void>("trust_repo", { path }),
   initGit: (path: string) => invoke<void>("init_git", { path }),
   listRepos: () => invoke<RepoEntry[]>("list_repos"),
   sharedMcp: () => invoke<McpServerForm[]>("shared_mcp"),

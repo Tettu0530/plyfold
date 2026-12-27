@@ -143,6 +143,7 @@ fn source_patch(source: &Worktree, tree: &str, paths: &[String]) -> Result<Strin
                 "--no-renames",
                 "--no-ext-diff",
                 "--no-textconv",
+                "--submodule=short",
                 "--no-color",
                 &source.base,
                 tree,
@@ -277,6 +278,7 @@ pub fn apply_picks(base: &Worktree, source: &Worktree, expected: &str, picks: &[
         input.write_all(text.as_bytes())?;
     }
     input.flush()?;
+    verify(result)?;
     git(&result.path, &["read-tree", "--reset", "-u", &base_tree])?;
     output(
         git_command().current_dir(&result.path).args(["apply", "--3way", "--index", "--recount", "--whitespace=nowarn", "--"]).arg(input.path()),

@@ -70,4 +70,11 @@ export const draft = {
   modeUltra: "Ultra ワークフロー",
   ultraDetail: "選んだプロファイルがオーケストレーターになります。開始すると承認の確認が出ます。",
   computer: "実行するパソコン",
+  trustTitle: "このリポジトリを信頼しますか？",
+  trustBody: "このリポジトリの Git の設定は、{computer}でプログラムを実行します。",
+  trustUnreadable: "このリポジトリの Git の設定を読み取れません。{computer}でプログラムを実行する可能性があります。",
+  trustHere: "このパソコン",
+  trustFound: "見つかったプログラム",
+  trustHook: "フック",
+  trust: "リポジトリを信頼",
 } satisfies Record<string, string>;

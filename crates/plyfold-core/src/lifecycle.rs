@@ -396,7 +396,7 @@ impl Engine {
         let mut out = Vec::new();
         for id in ids {
             let rec = self.inner.store.get_session(id)?;
-            if let Some(branch) = worktree_of(&rec).and_then(|wt| plyfold_worktree::unmerged_commits(&wt)) {
+            if let Some(branch) = worktree_of(&rec).filter(|wt| self.check_repo(&wt.repo).is_ok()).and_then(|wt| plyfold_worktree::unmerged_commits(&wt)) {
                 out.push(UnmergedBranch { id: id.clone(), branch });
             }
         }
@@ -418,7 +418,12 @@ impl Engine {
             if others.is_empty() {
                 // git worktree remove, branch deletion and the folder walk: off the async workers
                 let engine = self.clone();
-                kept = tokio::task::spawn_blocking(move || engine.inner.worktrees.remove(&wt, true)).await.map_err(std::io::Error::other)??;
+                kept = tokio::task::spawn_blocking(move || {
+                    engine.check_repo(&wt.repo)?;
+                    Ok::<_, CoreError>(engine.inner.worktrees.remove(&wt, true)?)
+                })
+                .await
+                .map_err(std::io::Error::other)??;
             } else {
                 let note = plyfold_i18n::tr!(
                     "同じ worktree のセッションを消しました。このセッションが使っているので、worktree とブランチは保持しています",
@@ -439,7 +444,8 @@ impl Engine {
         if let Some(dir) = rec.repo_path.as_deref().or(rec.worktree_path.as_deref()).filter(|_| !rec.chat) {
             let dir = PathBuf::from(dir);
             let id = id.to_string();
-            let _ = tokio::task::spawn_blocking(move || plyfold_worktree::turns::forget(&dir, &id)).await;
+            let engine = self.clone();
+            let _ = tokio::task::spawn_blocking(move || engine.check_repo(&dir).map(|()| plyfold_worktree::turns::forget(&dir, &id))).await;
         }
         // A conversation's folder is Plyfold's own; it goes with the session
         if rec.chat {

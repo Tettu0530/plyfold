@@ -137,6 +137,8 @@ const ALLOWED: &[&str] = &[
     "session_diff",
     "session_diff_stats",
     "start_branches",
+    "trust_repo",
+    "untrusted_repo",
     "worktree_status",
     // Files and folders
     "answer_setup",
@@ -211,9 +213,9 @@ async fn hello(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Respo
     Json(json!({ "version": env!("CARGO_PKG_VERSION"), "full": remote.controls(&headers).is_ok() })).into_response()
 }
 
-/// The other computer unlinked this one
+/// The other computer unlinked this one, or refused while this one was still linking with it
 async fn leave(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> StatusCode {
-    let Ok(device) = remote.controls(&headers) else { return StatusCode::NO_CONTENT };
+    let Some(device) = remote.devices.leaves(&headers) else { return StatusCode::NO_CONTENT };
     crate::link::left(remote.app(), &remote, &device).map_or(StatusCode::INTERNAL_SERVER_ERROR, |()| StatusCode::NO_CONTENT)
 }
 
@@ -541,6 +543,8 @@ mod tests {
         ] {
             assert!(!ALLOWED.contains(&cmd), "{cmd}");
         }
+        // The person at the other computer works here as at this one, and may trust a repository
+        assert!(ALLOWED.contains(&"untrusted_repo") && ALLOWED.contains(&"trust_repo"));
         // These take a channel: through `invoke` it would write into this app's window
         for cmd in ["start_session", "start_chat", "adopt_cli_session", "start_shell", "start_terminal"] {
             assert!(!ALLOWED.contains(&cmd), "{cmd}");

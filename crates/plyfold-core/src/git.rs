@@ -41,11 +41,15 @@ impl Engine {
         Ok(plyfold_worktree::diff_stats(&self.diff_worktree(id)?)?)
     }
 
+    /// A conversation, a side chat and a session in a workflow's empty folder
+    fn without_repo(&self, rec: &SessionRecord) -> bool {
+        rec.chat || rec.side_of.is_some() || rec.repo_path.as_deref().is_some_and(|dir| self.inner.is_own_folder(Path::new(dir)))
+    }
+
     fn diff_worktree(&self, id: &str) -> Result<Worktree, CoreError> {
         let rec = self.reconcile_workspace(id)?;
-        // A conversation and a side chat have no repository: their folder is not one, and git would walk up from it to
-        // whatever repository contains it
-        if rec.chat || rec.side_of.is_some() {
+        // Their folder is not a repository, and git would walk up from it to whatever repository contains it
+        if self.without_repo(&rec) {
             return Err(CoreError::NoWorkspace(id.into()));
         }
         Ok(match worktree_of(&rec) {
@@ -63,6 +67,11 @@ impl Engine {
     /// then continues in the original repository, as after a cleanup, and the UI is told
     pub(crate) fn reconcile_workspace(&self, id: &str) -> Result<SessionRecord, CoreError> {
         let rec = self.inner.store.get_session(id)?;
+        if !rec.chat
+            && let Some(repo) = rec.repo_path.as_deref().map(Path::new).filter(|repo| !self.inner.is_own_folder(repo))
+        {
+            self.check_repo(repo)?;
+        }
         let Some(wt) = rec.worktree_path.as_deref() else { return Ok(rec) };
         if Path::new(wt).exists() {
             return Ok(rec);
@@ -107,14 +116,16 @@ impl Engine {
         if matches!(rec.status, SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled | SessionStatus::Starting) {
             return Err(CoreError::Busy(id.into()));
         }
-        worktree_of(&rec).ok_or_else(|| CoreError::NoWorkspace(id.into()))
+        let wt = worktree_of(&rec).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        self.check_repo(&wt.repo)?;
+        Ok(wt)
     }
 
     /// The session's working directory, verifying a managed worktree before running Git in it.
     pub(crate) fn git_workspace(&self, id: &str) -> Result<(SessionRecord, PathBuf), CoreError> {
         let rec = self.reconcile_workspace(id)?;
         // As with diff: a conversation's folder is not a repository, and git would find the one around it
-        if rec.chat || rec.side_of.is_some() {
+        if self.without_repo(&rec) {
             return Err(CoreError::NoWorkspace(id.into()));
         }
         if let Some(wt) = worktree_of(&rec) {
@@ -226,6 +237,7 @@ impl Engine {
     pub fn git_original_info(&self, id: &str) -> Result<plyfold_worktree::remote::GitInfo, CoreError> {
         let rec = self.inner.store.get_session(id)?;
         let dir = rec.repo_path.as_deref().filter(|_| !rec.chat && rec.side_of.is_none()).map(Path::new).ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        self.check_repo(dir)?;
         let base = plyfold_worktree::remote::remote_default(dir);
         Ok(plyfold_worktree::remote::info(dir, base.as_deref())?)
     }
@@ -556,6 +568,7 @@ impl Engine {
             );
             return Ok(false);
         }
+        self.check_repo(&wt.repo)?;
         let kept = self.inner.worktrees.remove(&wt, true)?;
         self.inner.store.set_workspace(id, rec.repo_path.as_deref(), None, None, None)?;
         if let Some(kept) = kept {
@@ -703,7 +716,7 @@ pub(crate) fn worktree_of(rec: &SessionRecord) -> Option<Worktree> {
 
 impl Engine {
     /// Refuse a folder in a session's worktree whose `.git` is no longer the repository's (see plyfold_worktree::verify),
-    /// before git reads the files there. Any other folder passes
+    /// and one in a repository that is not trusted, before git reads the files there. Any other folder passes
     pub fn verify_folder(&self, dir: &Path) -> Result<(), CoreError> {
         verify_folder(&self.inner, dir)
     }
@@ -715,7 +728,7 @@ pub(crate) fn verify_folder(inner: &Inner, dir: &Path) -> Result<(), CoreError> 
     if let Some(wt) = owner.and_then(worktree_of) {
         plyfold_worktree::verify(&wt)?;
     }
-    Ok(())
+    inner.check_repo(dir)
 }
 
 pub(crate) fn session_in_workspace(rec: &SessionRecord, root: &Path) -> bool {

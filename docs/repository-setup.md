@@ -70,6 +70,19 @@ session's right-click menu in the sidebar.
 
 A file that cannot be read is reported in the session, and its setup commands do not run.
 
+## Trusting a repository
+
+A repository's own Git settings and hooks can run programs on your computer. A clone brings none, but a folder that
+came with its `.git` may. When you choose such a folder, Plyfold lists what it found and asks whether you trust the
+repository. Until you do, Plyfold runs no git in it apart from reading its settings and listing its files. Your own Git
+settings are not asked about.
+
+Repositories inside it count too, whether they are submodules or not, and so does another repository that its settings
+make git work in. A settings file it includes is listed when that file is missing or can change with a pull.
+
+You are asked once per repository. One in which you started a session while it brought no programs is trusted too, so
+hooks you set up later work without a question. Phones, agents and workflows cannot trust a repository.
+
 ## `.worktreeinclude`
 
 ```gitignore

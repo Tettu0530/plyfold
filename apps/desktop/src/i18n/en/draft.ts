@@ -72,4 +72,11 @@ export const draft: Record<keyof typeof source, string> = {
   modeUltra: "Ultra Workflow",
   ultraDetail: "The chosen profile runs the orchestrator. Starting asks for approval first.",
   computer: "Computer to run on",
+  trustTitle: "Trust this repository?",
+  trustBody: "This repository's Git settings run programs on {computer}.",
+  trustUnreadable: "This repository's Git settings could not be read. They may run programs on {computer}.",
+  trustHere: "this computer",
+  trustFound: "Programs found",
+  trustHook: "Hook",
+  trust: "Trust repository",
 };

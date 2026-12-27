@@ -118,6 +118,16 @@ struct Device {
     /// Where its notifications go, if it wants them
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push: Option<Subscription>,
+    /// This computer is linking with it right now, and has not yet got what gets it in there (link.rs). Until then its
+    /// token opens nothing, and nobody is asked to approve it. Not saved: the next start clears what is left
+    #[serde(skip)]
+    linking: bool,
+}
+
+/// The paired devices, kept in remote.json
+pub(crate) struct Devices {
+    path: PathBuf,
+    list: Mutex<Vec<Device>>,
 }
 
 /// What a device may do. Operating is as good as running commands here: the agent does what it is told
@@ -140,8 +150,7 @@ struct Pairing {
 pub(crate) struct Remote {
     engine: Engine,
     app: AppHandle,
-    path: PathBuf,
-    devices: Mutex<Vec<Device>>,
+    pub(crate) devices: Devices,
     pairing: Mutex<Option<Pairing>>,
     /// Names this computer may be reached by besides localhost (its tailnet name)
     hosts: RwLock<HashSet<String>>,
@@ -201,13 +210,10 @@ fn hash(token: &str) -> String {
 
 impl Remote {
     pub(crate) fn new(engine: Engine, app: AppHandle, data_dir: &Path) -> Arc<Self> {
-        let path = data_dir.join("remote.json");
-        let devices = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let remote = Arc::new(Self {
             engine,
             app,
-            path,
-            devices: Mutex::new(devices),
+            devices: Devices::open(data_dir),
             pairing: Mutex::new(None),
             hosts: RwLock::default(),
             wanted: watch::Sender::new(false),
@@ -312,37 +318,20 @@ impl Remote {
         }
     }
 
-    fn save(&self, devices: &[Device]) -> std::io::Result<()> {
-        write_private(&self.path, &serde_json::to_vec_pretty(devices)?)
-    }
-
-    /// The device a request comes from, by the token in its cookie
     fn device(&self, headers: &HeaderMap) -> Option<Device> {
-        let wanted = hash(cookie(headers)?);
-        self.devices.lock().unwrap().iter().find(|d| d.token_hash == wanted).cloned()
+        self.devices.behind(headers)
     }
 
-    /// What a device may do now. None: it was removed, or nobody has let it in
     fn access(&self, id: &str) -> Option<Access> {
-        self.devices.lock().unwrap().iter().find(|d| d.id == id && d.approved).map(|d| d.access)
+        self.devices.access(id)
     }
 
-    /// The device behind a request that changes something, if it may do so at all
     fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
-        let device = self.device(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-        if !device.approved || device.access == Access::View {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        Ok(device.id)
+        self.devices.operates(headers)
     }
 
-    /// The linked computer behind a request, if it was given full control
     pub(crate) fn controls(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
-        let device = self.device(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-        if !device.approved || !device.computer || device.access != Access::Full {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        Ok(device.id)
+        self.devices.controls(headers)
     }
 
     /// Whether it still has it
@@ -385,49 +374,11 @@ impl Remote {
     }
 
     pub(crate) fn seen(&self, id: &str) {
-        let mut devices = self.devices.lock().unwrap();
-        if let Some(d) = devices.iter_mut().find(|d| d.id == id) {
-            d.last_seen = now_ms();
-            let _ = self.save(&devices);
-        }
+        let _ = self.devices.change(id, |d| d.last_seen = now_ms());
     }
 
     fn take_code(&self, code: &str) -> bool {
         take_code(&mut self.pairing.lock().unwrap(), code, Instant::now())
-    }
-
-    /// The device's id and the token it shows from now on
-    fn add_device(&self, name: String, page: Option<String>, computer: bool, full: bool) -> Result<(String, String), String> {
-        let token = random_hex(32).map_err(err)?;
-        let at = now_ms();
-        let device = Device {
-            id: random_hex(8).map_err(err)?,
-            name,
-            token_hash: hash(&token),
-            created_at: at,
-            last_seen: at,
-            approved: full,
-            access: if full { Access::Full } else { Access::View },
-            page,
-            computer,
-            push: None,
-        };
-        let id = device.id.clone();
-        let mut devices = self.devices.lock().unwrap();
-        if devices.len() >= MAX_DEVICES {
-            return Err("Too many devices".into());
-        }
-        let mut next = devices.clone();
-        next.push(device);
-        self.save(&next).map_err(err)?;
-        *devices = next;
-        Ok((id, token))
-    }
-
-    /// Let another computer in that someone here is linking with, and what it shows to get in, as a cookie
-    pub(crate) fn add_computer(&self, name: String, full: bool) -> Result<(String, String), String> {
-        let (id, token) = self.add_device(name, None, true, full)?;
-        Ok((id, format!("{}={token}", *OWN_COOKIE)))
     }
 
     /// Where this person's other devices reach this computer, when they can
@@ -450,6 +401,158 @@ impl Remote {
 
     fn csp(&self) -> String {
         csp(&self.hosts.read().unwrap().iter().filter_map(|h| tailnet(h)).map(|t| format!(" https://*.{t}:*")).collect::<String>())
+    }
+}
+
+impl Devices {
+    pub(crate) fn open(data_dir: &Path) -> Self {
+        let path = data_dir.join("remote.json");
+        let list = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Self { path, list: Mutex::new(list) }
+    }
+
+    fn save(&self, devices: &[Device]) -> std::io::Result<()> {
+        write_private(&self.path, &serde_json::to_vec_pretty(devices)?)
+    }
+
+    /// The device a request comes from, by the token in its cookie. Every route asks here first, so one this computer is
+    /// still linking with is nobody to all of them
+    fn behind(&self, headers: &HeaderMap) -> Option<Device> {
+        self.by_token(headers).filter(|d| !d.linking)
+    }
+
+    fn by_token(&self, headers: &HeaderMap) -> Option<Device> {
+        let wanted = hash(cookie(headers)?);
+        self.list.lock().unwrap().iter().find(|d| d.token_hash == wanted).cloned()
+    }
+
+    /// What a device may do now. None: it was removed, or nobody has let it in
+    fn access(&self, id: &str) -> Option<Access> {
+        self.list.lock().unwrap().iter().find(|d| d.id == id && d.approved).map(|d| d.access)
+    }
+
+    /// The device behind a request that changes something, if it may do so at all
+    fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+        let device = self.behind(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        if !device.approved || device.access == Access::View {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(device.id)
+    }
+
+    /// The linked computer behind a request, if it was given full control
+    pub(crate) fn controls(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+        let device = self.behind(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        if !device.approved || !device.computer || device.access != Access::Full {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(device.id)
+    }
+
+    /// The computer that asks to be unlinked. Also one that refuses while this computer is still linking with it: all it
+    /// can do is give up its own place
+    pub(crate) fn leaves(&self, headers: &HeaderMap) -> Option<String> {
+        self.controls(headers).ok().or_else(|| self.by_token(headers).filter(|d| d.linking).map(|d| d.id))
+    }
+
+    /// The device's id and the token it shows from now on. It may do nothing yet
+    fn add(&self, name: String, page: Option<String>, computer: bool, linking: bool) -> Result<(String, String), String> {
+        let token = random_hex(32).map_err(err)?;
+        let at = now_ms();
+        let device = Device {
+            id: random_hex(8).map_err(err)?,
+            name,
+            token_hash: hash(&token),
+            created_at: at,
+            last_seen: at,
+            approved: false,
+            access: Access::View,
+            page,
+            computer,
+            push: None,
+            linking,
+        };
+        let id = device.id.clone();
+        let mut devices = self.list.lock().unwrap();
+        if devices.len() >= MAX_DEVICES {
+            return Err("Too many devices".into());
+        }
+        let mut next = devices.clone();
+        next.push(device);
+        self.save(&next).map_err(err)?;
+        *devices = next;
+        Ok((id, token))
+    }
+
+    /// Make a place for a computer that someone here is linking with. What it will show to get in, as a cookie, opens
+    /// nothing until `let_in`
+    pub(crate) fn add_linking(&self, name: String) -> Result<(String, String), String> {
+        let (id, token) = self.add(name, None, true, true)?;
+        Ok((id, format!("{}={token}", *OWN_COOKIE)))
+    }
+
+    /// The link with this computer is made and saved: it may work here from now on. False if it left meanwhile
+    pub(crate) fn let_in(&self, id: &str) -> std::io::Result<bool> {
+        let mut there = false;
+        self.change(id, |d| {
+            there = true;
+            (d.approved, d.access, d.linking) = (true, Access::Full, false);
+        })?;
+        Ok(there)
+    }
+
+    pub(crate) fn forget(&self, id: &str) -> std::io::Result<()> {
+        let mut devices = self.list.lock().unwrap();
+        let next: Vec<Device> = devices.iter().filter(|d| d.id != id).cloned().collect();
+        self.save(&next)?;
+        *devices = next;
+        Ok(())
+    }
+
+    fn change(&self, id: &str, change: impl FnOnce(&mut Device)) -> std::io::Result<()> {
+        let mut devices = self.list.lock().unwrap();
+        let mut next = devices.clone();
+        let Some(device) = next.iter_mut().find(|d| d.id == id) else { return Ok(()) };
+        change(device);
+        self.save(&next)?;
+        *devices = next;
+        Ok(())
+    }
+
+    /// The devices the person here is shown and asked about
+    fn shown(&self) -> Vec<Device> {
+        self.list.lock().unwrap().iter().filter(|d| !d.linking).cloned().collect()
+    }
+
+    /// The ids of all computers on the list, and whether each was let in
+    pub(crate) fn computers(&self) -> Vec<(String, bool)> {
+        self.list.lock().unwrap().iter().filter(|d| d.computer).map(|d| (d.id.clone(), d.approved)).collect()
+    }
+
+    /// Take these off the list, even if that cannot be saved now: the next start then does it again
+    pub(crate) fn clear(&self, ids: &[String]) {
+        let mut devices = self.list.lock().unwrap();
+        devices.retain(|d| !ids.contains(&d.id));
+        if let Err(error) = self.save(&devices) {
+            eprintln!("could not save the list of devices: {error}");
+        }
+    }
+}
+
+#[cfg(test)]
+impl Devices {
+    /// Whether all that the routes ask about a request says no
+    pub(crate) fn nobody(&self, headers: &HeaderMap) -> bool {
+        let known = self.by_token(headers).is_some_and(|d| self.access(&d.id).is_some());
+        self.behind(headers).is_none() && self.operates(headers).is_err() && self.controls(headers).is_err() && !known
+    }
+
+    pub(crate) fn nobody_waits(&self) -> bool {
+        self.shown().iter().all(|d| d.approved)
+    }
+
+    pub(crate) fn all_ids(&self) -> Vec<String> {
+        self.list.lock().unwrap().iter().map(|d| d.id.clone()).collect()
     }
 }
 
@@ -676,7 +779,7 @@ async fn pair(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body
     if computer.is_some() != body.back.is_some() {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    match remote.add_device(name, page, computer.is_some(), false) {
+    match remote.devices.add(name, page, computer.is_some(), false) {
         Ok((id, token)) => {
             if let Some(back) = &body.back
                 && link::offered(&remote.app, &id, back).is_err()
@@ -777,18 +880,21 @@ fn refusal(error: &CoreError) -> (StatusCode, &'static str) {
         CoreError::UnknownPermission(_) | CoreError::FormClosed => (StatusCode::CONFLICT, "answered"),
         CoreError::Busy(_) => (StatusCode::CONFLICT, "busy"),
         CoreError::NotRunning(_) => (StatusCode::CONFLICT, "stopped"),
+        CoreError::UntrustedRepo(_) => (StatusCode::CONFLICT, "untrusted"),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "failed"),
     }
+}
+
+fn refused(error: &CoreError) -> Response {
+    let (status, reason) = refusal(error);
+    (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
 }
 
 /// Do something in the engine to its end, even if the phone goes away meanwhile, and answer with how it went
 async fn act(work: impl Future<Output = Result<(), CoreError>> + Send + 'static) -> Response {
     match tauri::async_runtime::spawn(work).await {
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Err(error)) => {
-            let (status, reason) = refusal(&error);
-            (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
-        }
+        Ok(Err(error)) => refused(&error),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
@@ -869,10 +975,17 @@ async fn files(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(qu
     }
     let engine = remote.engine.clone();
     let found = tauri::async_runtime::spawn_blocking(move || match root_of(&engine, &query.session) {
-        Some(root) if root.is_dir() => crate::files::INDEX.search(&root, &query.q, 30).into_iter().filter(|h| !h.directory).map(|h| h.path).collect(),
-        _ => Vec::new(),
+        Some(root) if root.is_dir() => {
+            engine.check_repo(&root)?;
+            Ok(crate::files::INDEX.search(&root, &query.q, 30).into_iter().filter(|h| !h.directory).map(|h| h.path).collect())
+        }
+        _ => Ok(Vec::new()),
     });
-    Json(found.await.unwrap_or_default()).into_response()
+    match found.await {
+        Ok(Ok(found)) => Json::<Vec<String>>(found).into_response(),
+        Ok(Err(error)) => refused(&error),
+        Err(_) => Json(Vec::<String>::new()).into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1030,10 +1143,7 @@ async fn start(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bod
     });
     match done.await {
         Ok(Ok(made)) => ([(header::CONTENT_TYPE, "application/json")], made).into_response(),
-        Ok(Err(error)) => {
-            let (status, reason) = refusal(&error);
-            (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
-        }
+        Ok(Err(error)) => refused(&error),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
@@ -1367,7 +1477,7 @@ impl Remote {
         if let Some(k) = &*key {
             return Ok(k.clone());
         }
-        let loaded = Arc::new(Sender::load(&self.path.with_file_name("remote-push.key"))?);
+        let loaded = Arc::new(Sender::load(&self.devices.path.with_file_name("remote-push.key"))?);
         *key = Some(loaded.clone());
         Ok(loaded)
     }
@@ -1407,7 +1517,7 @@ impl Remote {
                 continue;
             }
             let Some(title) = self.engine.store().get_session(&news.session).ok().filter(visible).map(|s| s.title) else { continue };
-            let devices: Vec<String> = self.devices.lock().unwrap().iter().filter(|d| d.approved && d.push.is_some()).map(|d| d.id.clone()).collect();
+            let devices: Vec<String> = self.devices.list.lock().unwrap().iter().filter(|d| d.approved && d.push.is_some()).map(|d| d.id.clone()).collect();
             for device in devices {
                 tauri::async_runtime::spawn(self.clone().tell(device, title.clone(), news.clone()));
             }
@@ -1439,11 +1549,11 @@ impl Remote {
         let Ok(sender) = self.sender() else { return };
         for wait in [5, 30, 120, 0] {
             // Read each time: notifications may have been turned off, or the device removed
-            let Some(to) = self.devices.lock().unwrap().iter().find(|d| d.id == device && d.approved).and_then(|d| d.push.clone()) else { return };
+            let Some(to) = self.devices.list.lock().unwrap().iter().find(|d| d.id == device && d.approved).and_then(|d| d.push.clone()) else { return };
             match remote_push::send(&sender, &to, topic, urgent, text).await {
                 remote_push::Sent::Yes => return,
                 remote_push::Sent::Gone => {
-                    let _ = self.change(device, |d| {
+                    let _ = self.devices.change(device, |d| {
                         if d.push.as_ref() == Some(&to) {
                             d.push = None;
                         }
@@ -1461,11 +1571,7 @@ impl Remote {
 
     /// Take a device off the list, and end what it has open
     pub(crate) fn forget(&self, id: &str) -> std::io::Result<()> {
-        let mut devices = self.devices.lock().unwrap();
-        let next: Vec<Device> = devices.iter().filter(|d| d.id != id).cloned().collect();
-        self.save(&next)?;
-        *devices = next;
-        drop(devices);
+        self.devices.forget(id)?;
         self.epoch.send_modify(|e| *e += 1);
         self.devices_changed();
         Ok(())
@@ -1474,16 +1580,6 @@ impl Remote {
     /// Tell the page that another device waits for approval, or one no longer does
     fn devices_changed(&self) {
         let _ = tauri::Emitter::emit_to(&self.app, "main", "devices", ());
-    }
-
-    fn change(&self, id: &str, change: impl FnOnce(&mut Device)) -> std::io::Result<()> {
-        let mut devices = self.devices.lock().unwrap();
-        let mut next = devices.clone();
-        let Some(device) = next.iter_mut().find(|d| d.id == id) else { return Ok(()) };
-        change(device);
-        self.save(&next)?;
-        *devices = next;
-        Ok(())
     }
 }
 
@@ -1511,7 +1607,7 @@ async fn set_push(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(
         return StatusCode::BAD_REQUEST;
     }
     let hello = body.hello && body.subscription.is_some();
-    if remote.change(&device.id, |d| d.push = body.subscription).is_err() {
+    if remote.devices.change(&device.id, |d| d.push = body.subscription).is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR;
     }
     if hello {
@@ -1609,10 +1705,7 @@ async fn changes(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(
     let engine = remote.engine.clone();
     match tauri::async_runtime::spawn_blocking(move || engine.diff(&query.session)).await {
         Ok(Ok(diff)) => Json(json!({ "files": diff.files, "patch": small_patches(&diff.patch) })).into_response(),
-        Ok(Err(error)) => {
-            let (status, reason) = refusal(&error);
-            (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
-        }
+        Ok(Err(error)) => refused(&error),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
@@ -1992,12 +2085,11 @@ pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<Remot
     };
     let devices = remote
         .devices
-        .lock()
-        .unwrap()
-        .iter()
+        .shown()
+        .into_iter()
         .map(|d| RemoteDevice {
-            id: d.id.clone(),
-            name: d.name.clone(),
+            id: d.id,
+            name: d.name,
             created_at: d.created_at,
             last_seen: d.last_seen,
             approved: d.approved,
@@ -2045,9 +2137,8 @@ pub(crate) struct WaitingDevice {
 /// The devices that wait for someone here to approve them
 #[tauri::command]
 pub(crate) fn remote_waiting(state: State<'_, AppState>) -> Vec<WaitingDevice> {
-    let devices = state.remote.devices.lock().unwrap();
-    let waiting = devices.iter().filter(|d| !d.approved);
-    waiting.map(|d| WaitingDevice { id: d.id.clone(), name: d.name.clone(), computer: d.computer, created_at: d.created_at }).collect()
+    let waiting = state.remote.devices.shown().into_iter().filter(|d| !d.approved);
+    waiting.map(|d| WaitingDevice { id: d.id, name: d.name, computer: d.computer, created_at: d.created_at }).collect()
 }
 
 const MAX_NAME: usize = 40;
@@ -2069,19 +2160,19 @@ pub(crate) fn remote_rename(state: State<'_, AppState>, id: String, name: String
         ));
     }
     state.links.rename(&id, &name)?;
-    state.remote.change(&id, |d| d.name = name).map_err(err)
+    state.remote.devices.change(&id, |d| d.name = name).map_err(err)
 }
 
 /// Let a device in, or change what it may do. A connection it has open follows at once
 #[tauri::command]
 pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: Access) -> CmdResult<()> {
     let remote = &state.remote;
-    let computer = remote.devices.lock().unwrap().iter().any(|d| d.id == id && d.computer);
-    // A phone's page is never let that far, and a computer has no use for less
-    if computer != (access == Access::Full) {
+    let (computer, linking) = remote.devices.list.lock().unwrap().iter().find(|d| d.id == id).map_or((false, false), |d| (d.computer, d.linking));
+    // A phone's page is never let that far, and a computer has no use for less. One being linked with gets in by that alone
+    if linking || computer != (access == Access::Full) {
         return Err("This device cannot be given that access".into());
     }
-    remote.change(&id, |d| (d.approved, d.access) = (true, access)).map_err(err)?;
+    remote.devices.change(&id, |d| (d.approved, d.access) = (true, access)).map_err(err)?;
     remote.epoch.send_modify(|e| *e += 1);
     remote.devices_changed();
     if computer {
@@ -2108,6 +2199,11 @@ mod tests {
         for other in ["/index.html", "/assets/../index.html", "/assets/%2e%2e/x", "/theme.js", "//etc/passwd", "/remote.html/.."] {
             assert_eq!(page_file(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_phone_is_told_to_trust_a_repository_on_the_computer() {
+        assert_eq!(refusal(&CoreError::UntrustedRepo("/code/app".into())), (StatusCode::CONFLICT, "untrusted"));
     }
 
     #[test]

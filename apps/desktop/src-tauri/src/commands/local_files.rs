@@ -238,54 +238,44 @@ pub(crate) fn open_file_in_editor(state: State<'_, AppState>, path: String) -> C
 
 /// Files for @-mentions in the composer (files.rs). `root` is the session's worktree or repository
 #[tauri::command]
-pub(crate) async fn search_files(root: Option<String>, query: String, exact: bool) -> Vec<files::FileHit> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub(crate) async fn search_files(state: State<'_, AppState>, root: Option<String>, query: String, exact: bool) -> CmdResult<Vec<files::FileHit>> {
+    blocking(&state, move |e| {
         let root = root.as_deref().map(expand_home).map(PathBuf::from);
         let path = PathBuf::from(expand_home(&query));
         let complete = exact || query.contains('/') || cfg!(windows) && query.contains('\\');
         if !query.is_empty() {
             let hits = files::path_candidates(root.as_deref(), &path, &query, complete, 50);
             if exact || !hits.is_empty() {
-                return hits;
+                return Ok(hits);
             }
         }
         match root {
-            Some(root) if root.is_dir() => files::INDEX.search(&root, &query, 50),
-            _ => Vec::new(),
+            Some(root) if root.is_dir() => {
+                e.check_repo(&root)?;
+                Ok(files::INDEX.search(&root, &query, 50))
+            }
+            _ => Ok(Vec::new()),
         }
     })
     .await
-    .unwrap_or_default()
 }
 
 /// One folder's entries for the file explorer (`rel` relative to `root`, "" for the top)
 #[tauri::command]
-pub(crate) async fn list_dir(root: String, rel: String) -> CmdResult<Vec<plyfold_worktree::explore::DirEntry>> {
-    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::explore::list_dir(std::path::Path::new(&root), &rel).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+pub(crate) async fn list_dir(state: State<'_, AppState>, root: String, rel: String) -> CmdResult<Vec<plyfold_worktree::explore::DirEntry>> {
+    blocking(&state, move |e| e.list_dir(std::path::Path::new(&root), &rel)).await
 }
 
 /// What git thinks of each changed or new file in `root`, for the file explorer's marks
 #[tauri::command]
 pub(crate) async fn file_states(state: State<'_, AppState>, root: String) -> CmdResult<Vec<plyfold_worktree::explore::FileState>> {
-    blocking(&state, move |e| {
-        let root = std::path::Path::new(&root);
-        // A worktree whose .git was changed shows no marks
-        Ok(e.verify_folder(root).map(|()| plyfold_worktree::explore::file_states(root)).unwrap_or_default())
-    })
-    .await
+    blocking(&state, move |e| e.file_states(std::path::Path::new(&root))).await
 }
 
 /// One file's change against the last commit, as a unified patch
 #[tauri::command]
 pub(crate) async fn file_patch(state: State<'_, AppState>, root: String, rel: String) -> CmdResult<String> {
-    blocking(&state, move |e| {
-        let root = std::path::Path::new(&root);
-        e.verify_folder(root)?;
-        Ok(plyfold_worktree::explore::file_patch(root, &rel)?)
-    })
-    .await
+    blocking(&state, move |e| e.file_patch(std::path::Path::new(&root), &rel)).await
 }
 
 /// Completion for the repository picker (dirs.rs)

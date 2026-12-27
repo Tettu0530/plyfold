@@ -97,6 +97,11 @@ CREATE TABLE IF NOT EXISTS workflows (
     ultra TEXT
 );
 CREATE INDEX IF NOT EXISTS workflows_by_session ON workflows(session_id, created_at);
+CREATE TABLE IF NOT EXISTS trusted_repos (
+    path TEXT PRIMARY KEY,
+    trusted_at INTEGER NOT NULL,
+    unresolved INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 const EXTRA_INDEXES: &str = "
@@ -188,6 +193,15 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                  WHERE usage_kind IN ('prompt', 'fork_prompt') AND instr(payload, '\"method\":\"session/prompt\"') = 0;
                  PRAGMA user_version = 2;",
         )?;
+    }
+    // Version 3: repositories are trusted before git runs in them. The ones sessions already worked in are
+    if version < 3 {
+        conn.execute(
+            "INSERT OR IGNORE INTO trusted_repos (path, trusted_at, unresolved)
+                 SELECT DISTINCT repo_path, ?1, 1 FROM sessions WHERE chat = 0 AND repo_path IS NOT NULL",
+            params![crate::now_ms()],
+        )?;
+        conn.pragma_update(None, "user_version", 3)?;
     }
     let comparison_cols = cols_of("comparisons")?;
     if !comparison_cols.contains("taken_reason") {

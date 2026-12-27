@@ -23,6 +23,8 @@ impl Engine {
     /// Conversations this CLI already has in `repo`, excluding ones Plyfold already recorded.
     /// The agent process used for the list is stopped before this returns.
     pub async fn list_cli_sessions(&self, profile: &str, repo: &Path) -> Result<Vec<CliSession>, CoreError> {
+        // The agent reads the repository with git as soon as it starts
+        self.check_repo_async(repo).await?;
         let dir = plyfold_worktree::repo_root(repo).unwrap_or_else(|_| repo.to_path_buf());
         let inner = &self.inner;
         let cfg = inner.config.read().unwrap().clone();
@@ -104,6 +106,7 @@ impl Engine {
         if inner.store.list_sessions()?.iter().any(|s| s.acp_session_id.as_deref() == Some(acp_session_id)) {
             return Err(CoreError::AlreadyInPlyfold);
         }
+        self.admit_repo_async(repo).await?;
         let agent = inner.agent_of(profile);
         let title = if title.trim().is_empty() {
             plyfold_i18n::tr!("（無題）", "(untitled)", "（无标题）", "(sin título)", "(sem título)", "(sans titre)", "(제목 없음)", "(Беззапятнанный)")

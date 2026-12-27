@@ -1,14 +1,19 @@
 // Starting, listing, renaming, arranging and stopping sessions
 
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { computerOf, markFor } from "@/lib/computerMark";
 import type { GetState, SetState, State } from "./types";
 import { newView } from "./sessions";
 import { applyStartingChoices } from "./starting";
+import { askTrust } from "../repoTrust";
 
 export const manageActions = (set: SetState, get: GetState) =>
   ({
     changeFolder: async (id, path) => {
       try {
+        const pc = computerOf(id);
+        if (!(await askTrust(pc ? markFor(pc, path) : path))) return t("store.folderNotTrusted");
         await api.changeFolder(id, path);
         await get().reloadSessions();
         return null;

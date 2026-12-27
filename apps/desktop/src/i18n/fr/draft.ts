@@ -74,4 +74,11 @@ export const draft: Record<keyof typeof source, string> = {
   modeUltra: "Workflow Ultra",
   ultraDetail: "Le profil choisi exécute l'orchestrateur. Le démarrage demande d'abord l'autorisation.",
   computer: "Ordinateur d’exécution",
+  trustTitle: "Faire confiance à ce dépôt ?",
+  trustBody: "Les réglages Git de ce dépôt exécutent des programmes sur {computer}.",
+  trustUnreadable: "Impossible de lire les réglages Git de ce dépôt. Ils peuvent exécuter des programmes sur {computer}.",
+  trustHere: "cet ordinateur",
+  trustFound: "Programmes trouvés",
+  trustHook: "Hook",
+  trust: "Faire confiance au dépôt",
 };

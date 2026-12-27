@@ -17,6 +17,7 @@ mod history;
 mod schema;
 mod sessions;
 mod tool_activity;
+mod trust;
 mod usage;
 mod usage_archive;
 mod workflow;

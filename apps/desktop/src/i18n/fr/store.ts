@@ -25,4 +25,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunFailed: "Impossible de relancer l'exécution : {error}",
   rewindFailed: "Impossible de rembobiner : {error}",
   forkFailed: "Impossible de bifurquer : {error}",
+  folderNotTrusted: "Le dossier n'a pas été changé, car son dépôt n'est pas approuvé",
 };

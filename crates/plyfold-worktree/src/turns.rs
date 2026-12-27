@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use crate::{Diff, DiffOptions, WorktreeError, combine, diff_from, git};
+use crate::{Diff, DiffOptions, Worktree, WorktreeError, combine, diff_from, git, verify};
 
 const REF_PREFIX: &str = "refs/plyfold/turns/";
 
@@ -53,11 +53,13 @@ pub fn forget(dir: &Path, session: &str) {
     }
 }
 
-/// Make the folder's files match a tree kept for a turn (rewinding to it). Untracked files that are not in the tree
+/// Make the worktree's files match a tree kept for a turn (rewinding to it). Untracked files that are not in the tree
 /// are removed and ignored ones are left alone; the branch and its commits stay, so the difference shows as
-/// uncommitted changes. Meant for a fresh worktree: anything uncommitted in `dir` is lost
-pub fn restore(dir: &Path, tree: &str) -> Result<(), WorktreeError> {
+/// uncommitted changes. Meant for a fresh worktree: anything uncommitted in it is lost
+pub fn restore(wt: &Worktree, tree: &str) -> Result<(), WorktreeError> {
     let tree = object_id(tree)?;
+    verify(wt)?;
+    let dir = &wt.path;
     if git(dir, &["cat-file", "-t", tree])?.trim() != "tree" {
         return Err(WorktreeError::Op(format!("not a tree: {tree}")));
     }

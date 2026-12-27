@@ -34,10 +34,12 @@ impl Engine {
     }
 
     pub async fn start_session_with_created(&self, req: StartSession, created: impl FnOnce(&SessionRecord) + Send) -> Result<SessionRecord, CoreError> {
+        self.admit_repo_async(&req.repo).await?;
         self.start_session_from(req, None, created).await
     }
 
-    /// A session whose worktree starts from `base` (a commit) instead of a start branch (see [`StartSession::base`])
+    /// A session whose worktree starts from `base` (a commit) instead of a start branch (see [`StartSession::base`]).
+    /// Agents start sessions here: unlike `start_session`, it trusts no repository
     pub(crate) async fn start_session_from(
         &self,
         req: StartSession,
@@ -45,6 +47,7 @@ impl Engine {
         created: impl FnOnce(&SessionRecord) + Send,
     ) -> Result<SessionRecord, CoreError> {
         let inner = &self.inner;
+        self.check_repo_async(&req.repo).await?;
         let agent = inner.agent_of(&req.profile);
         let name_from = req.branch_hint.clone().unwrap_or_else(|| req.title.clone());
         let start_branch = req.base.clone();
@@ -380,6 +383,7 @@ impl Engine {
         if rec.repo_path.as_deref() == Some(dir.as_str()) {
             return Ok(rec);
         }
+        self.admit_repo_async(Path::new(&dir)).await?;
         let live = inner.live.lock().unwrap().get(id).cloned();
         if let Some(live) = &live {
             if !live.client.supports_load_session() {

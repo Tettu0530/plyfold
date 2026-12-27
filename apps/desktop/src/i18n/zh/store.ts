@@ -25,4 +25,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunFailed: "无法重新开始运行：{error}",
   rewindFailed: "无法回退：{error}",
   forkFailed: "无法分叉：{error}",
+  folderNotTrusted: "仓库未受信任，因此未更改文件夹",
 };

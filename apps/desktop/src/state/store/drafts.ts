@@ -18,6 +18,7 @@ import { applyStartingChoices, draftModelChoice, handoffPrompts, sendStartingPro
 import { isDraft } from "../paneIds";
 import { shownTabs } from "../sessionLayouts";
 import { loadSession } from "./history";
+import { askTrust, mayUse } from "../repoTrust";
 
 const LAST_REPO_KEY = "plyfold.lastRepo";
 
@@ -83,6 +84,10 @@ export const draftActions = (set: SetState, get: GetState) =>
           : undefined;
       get().updateDraft(id, { busy: true, error: null, startingPrompt });
       try {
+        if (!mayUse(d.repo) && !(await askTrust(d.repo))) {
+          get().updateDraft(id, { busy: false, startingPrompt: undefined });
+          return;
+        }
         try {
           localStorage.setItem(keyOn(LAST_REPO_KEY, computerOf(d.repo)), d.repo);
         } catch {
@@ -248,6 +253,10 @@ export const draftActions = (set: SetState, get: GetState) =>
         });
       };
       try {
+        if (!d.chat && !mayUse(d.repo) && !(await askTrust(d.repo))) {
+          get().updateDraft(id, { busy: false, startingPrompt: undefined });
+          return null;
+        }
         // A folder that is not a git repository has no worktree to start in
         if (!d.chat && (d.worktree || d.compare) && !(await get().checkGitFolder(d.repo))) {
           get().updateDraft(id, { worktree: false, compare: null, busy: false, error: t("draft.notGit"), startingPrompt: undefined });
@@ -333,6 +342,10 @@ export const draftActions = (set: SetState, get: GetState) =>
         });
       };
       try {
+        if (!mayUse(d.repo) && !(await askTrust(d.repo))) {
+          get().updateDraft(draftId, { busy: false });
+          return;
+        }
         const rec = await api.adoptCliSession(d.profile, d.repo, acpSessionId, title, d.worktree, showSession);
         // The conversation is the history the agent resent, copied into the log after SessionCreated
         set((s) => {

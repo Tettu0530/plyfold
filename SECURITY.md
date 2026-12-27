@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-Plyfold has no releases yet. Security fixes go to the `main` branch only. If you build from source, update to the latest `main` to get them.
+Security fixes go into the latest [release](https://github.com/Tettu0530/plyfold/releases). Older releases are not supported and get no fixes of their own. The installed app updates itself. If you build from source, update to the latest `main`.
 
 | Version | Supported |
 |---|---|
-| `main` | Yes |
-| Anything older | No |
+| Latest release | Yes |
+| Older releases | No |
 
 ## Reporting a vulnerability
 
@@ -19,7 +19,7 @@ Include as much of the following as you can:
 
 - What the issue is and what an attacker could do with it
 - Steps to reproduce, or a proof of concept
-- The commit you built, your macOS version, and the agent and adapter version involved
+- The Plyfold version (or the commit, if you built it yourself), your operating system and its version, and the agent and adapter version involved
 - Whether it depends on a particular kind of profile (existing login, official API, custom provider)
 
 Do not include real API keys or tokens. Use placeholder values.
@@ -32,7 +32,7 @@ Plyfold launches coding-agent CLIs on your machine and passes them your credenti
 
 ### API keys
 
-- Keys are stored in the macOS Keychain (the Credential Manager on Windows) under the service `plyfold`, never in `config.toml`, `settings.json` or the database.
+- Keys are stored in the macOS Keychain (the Credential Manager on Windows, the Secret Service on Linux) under the service `plyfold`, never in `config.toml`, `settings.json` or the database.
 - Keys reach an agent only as environment variables when it is launched, never as command-line arguments.
 - A profile that sets its own keys or config directory removes the agent's key variables (for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`) from the inherited environment, so keys from your shell are not passed to it.
 - The UI shows only the last four characters of a key.
@@ -41,7 +41,7 @@ A key that ends up in a file, a log, the UI, a command line or another profile's
 
 ### Event log
 
-Every ACP message is written to the event log in `~/Library/Application Support/plyfold/plyfold.db`. Before it is written, the key values Plyfold passed to the agent are replaced with `***`. Values shorter than eight characters are not masked.
+Every ACP message is written to the event log in `plyfold.db`, in the [folder where Plyfold keeps its data](README.md#where-settings-and-data-live). Before it is written, the key values Plyfold passed to the agent are replaced with `***`. Values shorter than eight characters are not masked.
 
 The redaction covers only the keys Plyfold itself manages. Secrets the agent reads from your files or your environment, or that you type into a prompt, are stored as they appear in the ACP traffic. A key managed by Plyfold that is stored unmasked is in scope; secrets from other sources are not.
 
@@ -70,6 +70,6 @@ In scope:
 
 Out of scope:
 
-- Vulnerabilities in the agent CLIs or ACP adapters themselves (Claude Code, Codex, OpenCode, Gemini CLI). Report those to their maintainers.
+- Vulnerabilities in the agent CLIs or ACP adapters themselves (Claude Code, Codex, OpenCode, Antigravity). Report those to their maintainers.
 - What an agent does with permissions you granted it
-- Issues that require an attacker who already has access to your user account or your Keychain
+- Issues that require an attacker who already has access to your user account or its credential store

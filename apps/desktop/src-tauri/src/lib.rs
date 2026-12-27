@@ -200,8 +200,10 @@ pub fn run() {
                 window_theme::apply(&window, &settings.theme, engine.plugin_theme(&settings.theme));
             }
             let remote = remote::Remote::new(engine.clone(), app.handle().clone(), &data_dir);
-            remote.set_enabled(settings.remote);
             let links = link::Links::new(&data_dir, secrets.clone());
+            // Before the server starts, so nothing left behind is let in
+            links.clear_unfinished(&remote.devices);
+            remote.set_enabled(settings.remote);
             engine.set_elsewhere(Arc::new(link::Way(app.handle().clone())));
             app.manage(AppState {
                 engine,
@@ -300,6 +302,8 @@ pub fn run() {
             commands::git::folder_is_git,
             commands::git::init_git,
             commands::git::start_branches,
+            commands::git::untrusted_repo,
+            commands::git::trust_repo,
             commands::repos::list_tasks,
             commands::sessions::scheduled_resumes,
             commands::sessions::resume_now,

@@ -117,7 +117,7 @@ pub fn commit_paths(dir: &std::path::Path, message: &str, paths: Option<&[String
             }
             // A rename is listed under its new name: picking it takes the old name's deletion along
             let mut picked: Vec<String> = paths.to_vec();
-            if let Ok(staged) = git(dir, &["diff", "--cached", "-M", "--name-status", "-z"]) {
+            if let Ok(staged) = git(dir, &["diff", "--no-ext-diff", "--no-textconv", "--cached", "-M", "--name-status", "-z"]) {
                 let mut fields = staged.split_terminator('\0');
                 while let Some(status) = fields.next() {
                     if status.starts_with('R') || status.starts_with('C') {
@@ -148,7 +148,7 @@ pub fn commit_paths(dir: &std::path::Path, message: &str, paths: Option<&[String
             }
         }
     }
-    if git(dir, &["diff", "--cached", "--quiet"]).is_ok() {
+    if git(dir, &["diff", "--no-ext-diff", "--no-textconv", "--cached", "--quiet"]).is_ok() {
         return Err(fail(plyfold_i18n::tr!(
             "コミットする変更がありません",
             "No changes to commit",

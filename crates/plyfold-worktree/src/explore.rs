@@ -122,14 +122,14 @@ pub fn file_patch(root: &Path, rel: &str) -> Result<String, WorktreeError> {
         let head = git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
         // Before the first commit there is nothing to compare with but the index
         let args: Vec<&str> = if head {
-            vec!["diff", "--no-color", "--no-ext-diff", "HEAD", "--", &rel]
+            vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "HEAD", "--", &rel]
         } else {
-            vec!["diff", "--no-color", "--no-ext-diff", "--cached", "--", &rel]
+            vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--cached", "--", &rel]
         };
         return git(root, &args);
     }
     // `git diff --no-index` exits 1 when the files differ, which is the whole point here
-    let out = git_command().current_dir(root).args(["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", &rel]).output()?;
+    let out = git_command().current_dir(root).args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", &rel]).output()?;
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 

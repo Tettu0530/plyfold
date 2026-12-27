@@ -22,7 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 
 use crate::link_host::ErrandCall;
-use crate::remote::{COMPUTER, COOKIE, Remote, random_hex, write_private};
+use crate::remote::{COMPUTER, COOKIE, Devices, Remote, random_hex, write_private};
 use crate::{AppState, CmdResult, err};
 
 const MAX_LINKS: usize = 16;
@@ -49,6 +49,8 @@ pub(crate) struct Links {
     path: PathBuf,
     secrets: Arc<dyn SecretStore>,
     links: Mutex<Vec<Link>>,
+    /// False when links.json is there but could not be read: which devices are linked is then not known
+    readable: bool,
     /// The engine feed of each linked computer, by the link's id
     feeds: Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>,
     client: Option<reqwest::Client>,
@@ -57,7 +59,10 @@ pub(crate) struct Links {
 impl Links {
     pub(crate) fn new(data_dir: &Path, secrets: Arc<dyn SecretStore>) -> Self {
         let path = data_dir.join("links.json");
-        let links = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let links: Option<Vec<Link>> = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).ok(),
+            Err(error) => (error.kind() == std::io::ErrorKind::NotFound).then(Vec::new),
+        };
         // No limit on the whole request: a turn's prompt or a git fetch takes as long as it takes. Never a proxy: it
         // would see the token's connection
         let client = reqwest::Client::builder()
@@ -67,7 +72,7 @@ impl Links {
             .no_proxy()
             .build()
             .ok();
-        Self { path, secrets, links: Mutex::new(links), feeds: Mutex::default(), client }
+        Self { path, secrets, readable: links.is_some(), links: Mutex::new(links.unwrap_or_default()), feeds: Mutex::default(), client }
     }
 
     fn get(&self, id: &str) -> CmdResult<Link> {
@@ -291,20 +296,9 @@ pub(crate) async fn link_add(app: AppHandle, state: State<'_, AppState>, address
         ));
     };
     let name = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(own_name().await);
-    let (device, back) = state.remote.add_computer(name_of(&address), true)?;
-    match pair(links, &address, code.trim(), &name, &own, &back).await {
-        Ok(cookie) => {
-            let link = Link { id: random_hex(8).map_err(err)?, name: name_of(&address), address, device, pending: false };
-            links.secrets.set(&account(&link.id), &cookie).map_err(err)?;
-            links.change(|all| all.push(link.clone()))?;
-            follow(&app, &link);
-            Ok(link.into())
-        }
-        Err(error) => {
-            let _ = state.remote.forget(&device);
-            Err(error)
-        }
-    }
+    let link = links.join(&state.remote.devices, address.clone(), async |back| pair(links, &address, code.trim(), &name, &own, back).await).await?;
+    follow(&app, &link);
+    Ok(link.into())
 }
 
 /// Hand in the code, and with it the way back: this computer's address and what the other one shows to get in. Returns
@@ -716,6 +710,55 @@ pub(crate) struct Back {
 }
 
 impl Links {
+    /// Link with the computer at `address`. `pair` gives it the cookie it will show here and returns the one it gives out.
+    /// Its cookie works only once the link is saved, and whatever fails before that leaves nothing behind
+    async fn join(&self, devices: &Devices, address: String, pair: impl AsyncFnOnce(&str) -> CmdResult<String>) -> CmdResult<Link> {
+        let name = name_of(&address);
+        let (device, back) = devices.add_linking(name.clone())?;
+        let made = async {
+            let cookie = pair(&back).await?;
+            let link = Link { id: random_hex(8).map_err(err)?, name, address, device: device.clone(), pending: false };
+            let saved = self.secrets.set(&account(&link.id), &cookie).map_err(err).and_then(|()| self.change(|all| all.push(link.clone())));
+            if saved.is_err() {
+                let _ = self.secrets.delete(&account(&link.id));
+            }
+            saved?;
+            // Refused there in the meantime
+            if !devices.let_in(&device).map_err(err)? {
+                return Err(refused(403, ""));
+            }
+            Ok(link)
+        }
+        .await;
+        if made.is_err() {
+            if self.of_device(&device).is_some() {
+                let _ = self.drop_device(&device);
+            }
+            let _ = devices.forget(&device);
+        }
+        made
+    }
+
+    /// Forget the computers that an app which ended in the middle of linking left in the list of devices: those no link
+    /// belongs to, and those a link made here was saved for but that were not let in. A computer that asked to be linked
+    /// has a pending link (`offered`) and keeps its place, approved or not
+    pub(crate) fn clear_unfinished(&self, devices: &Devices) {
+        if !self.readable {
+            return;
+        }
+        let links = self.links.lock().unwrap().clone();
+        let of = |device: &str| links.iter().find(|l| l.device == device);
+        let left = devices.computers().into_iter().filter(|(id, approved)| of(id).is_none_or(|l| !l.pending && !approved));
+        let left: Vec<String> = left.map(|(id, _)| id).collect();
+        if left.is_empty() {
+            return;
+        }
+        for id in left.iter().filter(|id| of(id).is_some()) {
+            let _ = self.drop_device(id);
+        }
+        devices.clear(&left);
+    }
+
     /// Forget the link that belongs to a device, its token, and end its feed
     fn drop_device(&self, device: &str) -> CmdResult<()> {
         let gone: Vec<String> = self.links.lock().unwrap().iter().filter(|l| l.device == device).map(|l| l.id.clone()).collect();
@@ -761,7 +804,216 @@ impl Links {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::HeaderMap;
+    use plyfold_profile::ProfileError;
+
     use super::*;
+
+    /// A credential store that can be looked into, and told to refuse
+    #[derive(Default)]
+    struct Kept {
+        all: Mutex<HashMap<String, String>>,
+        refuses: bool,
+    }
+
+    impl SecretStore for Kept {
+        fn get(&self, account: &str) -> Result<String, ProfileError> {
+            self.all.lock().unwrap().get(account).cloned().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound).into())
+        }
+        fn set(&self, account: &str, value: &str) -> Result<(), ProfileError> {
+            if self.refuses {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
+            }
+            self.all.lock().unwrap().insert(account.into(), value.into());
+            Ok(())
+        }
+        fn delete(&self, account: &str) -> Result<(), ProfileError> {
+            self.all.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    /// A data folder of its own, removed at the end
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("plyfold-link-{}", random_hex(8).unwrap()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn write(&self, file: &str, value: &Value) {
+            std::fs::write(self.0.join(file), value.to_string()).unwrap();
+        }
+
+        /// Both lists as an app that starts here reads them
+        fn open(&self, secrets: &Arc<Kept>) -> (Links, Devices) {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            (Links::new(&self.0, secrets.clone()), Devices::open(&self.0))
+        }
+
+        fn ids(&self) -> Vec<String> {
+            Devices::open(&self.0).all_ids()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn with(cookie: &str) -> HeaderMap {
+        HeaderMap::from_iter([(header::COOKIE, cookie.parse().unwrap())])
+    }
+
+    const THERE: &str = "https://mac.tail1.ts.net";
+
+    fn theirs() -> String {
+        format!("{COOKIE}={}", "a1".repeat(32))
+    }
+
+    #[tokio::test]
+    async fn a_linked_computer_gets_in_only_once_the_link_is_made() {
+        let (folder, secrets) = (Folder::new(), Arc::new(Kept::default()));
+        let (links, devices) = folder.open(&secrets);
+        let mut shown = String::new();
+        let link = links.join(&devices, THERE.into(), async |back| {
+            shown = back.to_string();
+            assert!(devices.nobody(&with(back)), "it opens nothing while the other computer has not answered");
+            assert!(devices.nobody_waits(), "nobody here is asked about it");
+            Ok(theirs())
+        });
+        let link = link.await.unwrap();
+        // The same cookie the other computer was refused with a moment ago
+        assert_eq!(devices.controls(&with(&shown)), Ok(link.device.clone()));
+        assert_eq!(secrets.get(&account(&link.id)).unwrap(), theirs());
+        // And after a restart
+        let (links, devices) = folder.open(&secrets);
+        links.clear_unfinished(&devices);
+        assert_eq!(devices.controls(&with(&shown)), Ok(link.device.clone()));
+        assert!(!links.get(&link.id).unwrap().pending);
+    }
+
+    #[tokio::test]
+    async fn a_link_that_fails_leaves_nothing_behind() {
+        let (folder, secrets) = (Folder::new(), Arc::new(Kept::default()));
+        let (links, devices) = folder.open(&secrets);
+        let nothing = |shown: &str| {
+            assert!(!shown.is_empty() && devices.nobody(&with(shown)));
+            assert!(devices.all_ids().is_empty() && folder.ids().is_empty());
+            assert!(links.links.lock().unwrap().is_empty() && secrets.all.lock().unwrap().is_empty());
+        };
+
+        let mut shown = String::new();
+        let refused = links.join(&devices, THERE.into(), async |back| {
+            shown = back.to_string();
+            Err("The code is wrong".into())
+        });
+        assert_eq!(refused.await.err().as_deref(), Some("The code is wrong"));
+        nothing(&shown);
+
+        let late = links.join(&devices, THERE.into(), async |back| {
+            shown = back.to_string();
+            let answer = tokio::time::timeout(Duration::from_millis(20), std::future::pending::<String>()).await;
+            assert!(devices.nobody(&with(back)));
+            answer.map_err(|_| "No answer".into())
+        });
+        assert_eq!(late.await.err().as_deref(), Some("No answer"));
+        nothing(&shown);
+
+        // Someone there refuses before this computer has let it in
+        let left = links.join(&devices, THERE.into(), async |back| {
+            shown = back.to_string();
+            devices.forget(&devices.leaves(&with(back)).unwrap()).unwrap();
+            Ok(theirs())
+        });
+        assert!(left.await.is_err());
+        nothing(&shown);
+    }
+
+    #[tokio::test]
+    async fn a_link_that_cannot_be_saved_is_undone() {
+        // The credential store refuses
+        let (folder, secrets) = (Folder::new(), Arc::new(Kept { refuses: true, ..Kept::default() }));
+        let (links, devices) = folder.open(&secrets);
+        assert!(links.join(&devices, THERE.into(), async |_| Ok(theirs())).await.is_err());
+        assert!(folder.ids().is_empty() && links.links.lock().unwrap().is_empty());
+
+        // links.json cannot be written: a folder is in its place
+        let (folder, secrets) = (Folder::new(), Arc::new(Kept::default()));
+        std::fs::create_dir_all(folder.0.join("links.json/x")).unwrap();
+        let (links, devices) = folder.open(&secrets);
+        assert!(links.join(&devices, THERE.into(), async |_| Ok(theirs())).await.is_err());
+        assert!(folder.ids().is_empty() && links.links.lock().unwrap().is_empty() && secrets.all.lock().unwrap().is_empty());
+    }
+
+    fn device(id: &str, computer: bool, approved: bool) -> Value {
+        let access = if computer && approved { "full" } else { "view" };
+        json!({ "id": id, "name": id, "token_hash": id, "created_at": 1, "last_seen": 1, "approved": approved, "access": access, "computer": computer })
+    }
+
+    fn saved_link(id: &str, device: &str, pending: bool) -> Value {
+        json!({ "id": id, "name": id, "address": THERE, "device": device, "pending": pending })
+    }
+
+    #[test]
+    fn what_an_unfinished_link_left_is_cleared_and_nothing_else() {
+        let (folder, secrets) = (Folder::new(), Arc::new(Kept::default()));
+        folder.write(
+            "remote.json",
+            &json!([
+                device("phone", false, true),
+                device("new-phone", false, false),
+                device("added-here", true, true),
+                device("asked-us", true, true),
+                device("asking", true, false),
+                device("approving", true, true),
+                device("left-by-0.32.0", true, true),
+                device("left", true, false),
+                device("not-let-in", true, false),
+            ]),
+        );
+        folder.write(
+            "links.json",
+            &json!([
+                saved_link("1", "added-here", false),
+                saved_link("2", "asked-us", false),
+                saved_link("3", "asking", true),
+                // Approved, and the app ended before the link was too
+                saved_link("4", "approving", true),
+                saved_link("5", "not-let-in", false),
+            ]),
+        );
+        for id in 1..=5 {
+            secrets.set(&account(&id.to_string()), &theirs()).unwrap();
+        }
+        let (links, devices) = folder.open(&secrets);
+        links.clear_unfinished(&devices);
+        let kept = ["phone", "new-phone", "added-here", "asked-us", "asking", "approving"];
+        assert_eq!(devices.all_ids(), kept);
+        assert_eq!(folder.ids(), kept);
+        let ids: Vec<String> = Links::new(&folder.0, secrets.clone()).links.lock().unwrap().iter().map(|l| l.id.clone()).collect();
+        assert_eq!(ids, ["1", "2", "3", "4"]);
+        assert!(secrets.get(&account("4")).is_ok() && secrets.get(&account("5")).is_err());
+    }
+
+    #[test]
+    fn the_first_link_ever_is_cleared_too_but_not_on_a_guess() {
+        let (folder, secrets) = (Folder::new(), Arc::new(Kept::default()));
+        folder.write("remote.json", &json!([device("phone", false, true), device("pc", true, true)]));
+        // A list that cannot be read says nothing about which computers are linked
+        std::fs::write(folder.0.join("links.json"), "[{").unwrap();
+        let (links, devices) = folder.open(&secrets);
+        links.clear_unfinished(&devices);
+        assert_eq!(folder.ids(), ["phone", "pc"]);
+        // No list at all: none was ever saved
+        std::fs::remove_file(folder.0.join("links.json")).unwrap();
+        let (links, devices) = folder.open(&secrets);
+        links.clear_unfinished(&devices);
+        assert_eq!(folder.ids(), ["phone"]);
+    }
 
     #[test]
     fn two_computers_never_have_the_same_name() {
@@ -772,6 +1024,7 @@ mod tests {
             path: dir.join("links.json"),
             secrets: Arc::new(plyfold_profile::MemoryStore::default()),
             links: Mutex::new(vec![link("a", "mac-studio"), link("b", "win")]),
+            readable: true,
             feeds: Mutex::default(),
             client: None,
         };

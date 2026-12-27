@@ -40,6 +40,7 @@ export const remote = {
   allowOnComputer: "Allow this on the computer.",
   answered: "Already answered, on the computer or another device.",
   busy: "The agent is working and cannot take this now. Send it again when it finishes.",
+  untrusted: "This repository's Git settings run programs on the computer. Choose its folder in Plyfold there and trust it first.",
   stopped: "The agent has already stopped.",
   denied: "This device is not allowed to operate.",
   unreachable: "The computer did not reply. Check the connection and try again. The same message is never sent twice.",

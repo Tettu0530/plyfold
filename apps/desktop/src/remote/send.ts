@@ -3,11 +3,11 @@ import type { FormAnswer, WorkflowAccess } from "@/lib/types";
 
 export interface Failure {
   /** answered: someone was first. unreachable: no reply came, so it may or may not have been done */
-  reason: "answered" | "busy" | "stopped" | "denied" | "unreachable" | "failed";
+  reason: "answered" | "busy" | "stopped" | "untrusted" | "denied" | "unreachable" | "failed";
   message: string;
 }
 
-const REASONS = ["answered", "busy", "stopped", "failed"] as const;
+const REASONS = ["answered", "busy", "stopped", "untrusted", "failed"] as const;
 
 /** Where a computer answers. Empty: the one this page is from */
 export const urlOf = (computer: string, path: string) => (computer ? `https://${computer}${path}` : path);

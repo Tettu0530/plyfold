@@ -231,6 +231,22 @@ pub enum CoreError {
         )
     )]
     NoFolder(String),
+    /// The repository names programs for git to run, and the person has not trusted it (see trust)
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
+            "{} の Git の設定は、このパソコンでプログラムを実行します。使うには、このパソコンの Plyfold で新しいセッションのフォルダに選び、信頼してください",
+            "The Git settings of {} run programs on this computer. To use it, choose it as the folder of a new session in Plyfold on this computer and trust it",
+            "{} 的 Git 设置会在这台电脑上运行程序。要使用它，请在这台电脑的 Plyfold 中将其选为新会话的文件夹并信任它",
+            "La configuración de Git de {} ejecuta programas en este equipo. Para usarlo, elígelo como carpeta de una sesión nueva en Plyfold en este equipo y confía en él",
+            "As configurações do Git de {} executam programas neste computador. Para usá-lo, escolha-o como pasta de uma nova sessão no Plyfold neste computador e confie nele",
+            "Les réglages Git de {} exécutent des programmes sur cet ordinateur. Pour l'utiliser, choisissez-le comme dossier d'une nouvelle session dans Plyfold sur cet ordinateur et faites-lui confiance",
+            "{}의 Git 설정은 이 컴퓨터에서 프로그램을 실행합니다. 사용하려면 이 컴퓨터의 Plyfold에서 새 세션의 폴더로 선택하고 신뢰하세요",
+            "Настройки Git в {} запускают программы на этом компьютере. Чтобы использовать этот репозиторий, выберите его как папку нового сеанса в Plyfold на этом компьютере и подтвердите доверие",
+            .0
+        )
+    )]
+    UntrustedRepo(String),
     #[error(
         "{}",
         plyfold_i18n::tr!(

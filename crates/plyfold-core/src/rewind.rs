@@ -124,6 +124,7 @@ impl Engine {
         }
 
         let repo = src.repo_path.clone().ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        self.check_repo_async(Path::new(&repo)).await?;
         // A rewind of a session working in a folder directly works there too, once no agent does. A fork always gets a
         // worktree of its own, so it can run beside the source and other forks
         let source_dir = match (src.worktree_path.clone(), kind) {
@@ -158,14 +159,13 @@ impl Engine {
         let rec = self.new_branch_record(&target, &title, kind, id, &context)?;
         let base = plyfold_worktree::head(Path::new(&source_dir)).or(src.base_ref.clone());
         // Like a fork into a new worktree, made in place (a worktree add is quick)
-        let made =
-            inner.worktrees.create(Path::new(&repo), &rec.id, base.as_deref()).and_then(|wt| match plyfold_worktree::turns::restore(&wt.path, &wanted) {
-                Ok(()) => Ok(wt),
-                Err(e) => {
-                    let _ = inner.worktrees.remove(&wt, true);
-                    Err(e)
-                }
-            });
+        let made = inner.worktrees.create(Path::new(&repo), &rec.id, base.as_deref()).and_then(|wt| match plyfold_worktree::turns::restore(&wt, &wanted) {
+            Ok(()) => Ok(wt),
+            Err(e) => {
+                let _ = inner.worktrees.remove(&wt, true);
+                Err(e)
+            }
+        });
         let wt = match made {
             Ok(wt) => wt,
             Err(e) => {

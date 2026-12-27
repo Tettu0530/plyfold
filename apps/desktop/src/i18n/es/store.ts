@@ -25,4 +25,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunFailed: "No se pudo iniciar la ejecución de nuevo: {error}",
   rewindFailed: "No se pudo rebobinar: {error}",
   forkFailed: "No se pudo bifurcar: {error}",
+  folderNotTrusted: "No se cambió la carpeta porque su repositorio no es de confianza",
 };

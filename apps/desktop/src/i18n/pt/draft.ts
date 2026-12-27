@@ -73,4 +73,11 @@ export const draft: Record<keyof typeof source, string> = {
   modeUltra: "Fluxo de trabalho Ultra",
   ultraDetail: "O perfil escolhido executa o orquestrador. Ao iniciar, a aprovação é pedida antes.",
   computer: "Computador onde executar",
+  trustTitle: "Confiar neste repositório?",
+  trustBody: "As configurações do Git deste repositório executam programas em {computer}.",
+  trustUnreadable: "Não foi possível ler as configurações do Git deste repositório. Elas podem executar programas em {computer}.",
+  trustHere: "este computador",
+  trustFound: "Programas encontrados",
+  trustHook: "Hook",
+  trust: "Confiar no repositório",
 };

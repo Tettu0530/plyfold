@@ -66,7 +66,7 @@ impl Engine {
         let mut evidence = Vec::with_capacity(members.len());
         for (index, member) in members.iter().enumerate() {
             // Read the original worktree only. A missing worktree must never substitute the repository's current diff.
-            let snapshot = worktree_of(member).and_then(|wt| plyfold_worktree::candidate_review_diff(&wt).ok());
+            let snapshot = worktree_of(member).filter(|wt| self.check_repo(&wt.repo).is_ok()).and_then(|wt| plyfold_worktree::candidate_review_diff(&wt).ok());
             let diff = snapshot.as_ref().map(|(_, diff)| diff);
             let (coverage, patch) = match &diff {
                 Some(diff) if diff.patch.len() > share => (DiffCoverage::Partial, Some(diff.patch.split_at(diff.patch.floor_char_boundary(share)).0)),

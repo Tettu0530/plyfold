@@ -72,4 +72,11 @@ export const draft: Record<keyof typeof source, string> = {
   modeUltra: "Ultra 워크플로",
   ultraDetail: "선택한 프로필이 오케스트레이터가 됩니다. 시작하면 먼저 승인을 요청합니다.",
   computer: "실행할 컴퓨터",
+  trustTitle: "이 저장소를 신뢰할까요?",
+  trustBody: "이 저장소의 Git 설정은 {computer}에서 프로그램을 실행합니다.",
+  trustUnreadable: "이 저장소의 Git 설정을 읽을 수 없습니다. {computer}에서 프로그램을 실행할 수 있습니다.",
+  trustHere: "이 컴퓨터",
+  trustFound: "찾은 프로그램",
+  trustHook: "훅",
+  trust: "저장소 신뢰",
 };
