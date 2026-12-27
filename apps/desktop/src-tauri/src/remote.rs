@@ -706,7 +706,7 @@ async fn computers(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> R
     Json(peers(&status)).into_response()
 }
 
-fn peers(status: &Value) -> Vec<Value> {
+pub(crate) fn peers(status: &Value) -> Vec<Value> {
     let own = status["Self"]["DNSName"].as_str().map(|n| n.trim_end_matches('.')).and_then(tailnet);
     let mut found: Vec<Value> = status["Peer"]
         .as_object()

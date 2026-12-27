@@ -42,6 +42,8 @@ export const composer: Record<keyof typeof source, string> = {
   mentionProfiles: "配置文件",
   mentionProfilesOn: "{computer} 上的配置文件",
   mentionProfile: "配置文件 {name}",
+  mentionComputers: "电脑",
+  mentionComputer: "电脑 {name}（{profile}）",
   profileRecipientUnavailable: "只有编码会话才能把工作交给配置文件。",
   mentionSessions: "会话",
   mentionSession: "会话 {title}（{profile}）",

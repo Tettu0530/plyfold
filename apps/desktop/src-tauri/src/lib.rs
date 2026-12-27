@@ -223,6 +223,7 @@ pub fn run() {
             quit::quit_answered,
             link::link_list,
             link::link_add,
+            link::link_found,
             link::link_state,
             link::link_remove,
             link::link_invoke,

@@ -1203,6 +1203,12 @@ export interface LinkedComputer {
   /** It asked to be linked, and waits for approval here */
   pending: boolean;
 }
+/** One that is on in the person's network and not linked: "waiting" (or "ready") when it can be */
+export interface FoundComputer {
+  address: string;
+  name: string;
+  state: LinkState;
+}
 export type LinkState = "ready" | "waiting" | "unreachable" | { version: { theirs: string; update_here: boolean } };
 
 export interface RemoteStatus {

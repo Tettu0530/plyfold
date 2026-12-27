@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { resolveFileHits } from "./Mention";
-import { addressRange, profileAddresses, profileInstruction, profilePrompt, recipientMentions, recipientsRange, writtenMessage } from "@/lib/sessionAddress";
+import {
+  profileThere,
+  addressRange,
+  profileAddresses,
+  profileInstruction,
+  profilePrompt,
+  recipientMentions,
+  recipientsRange,
+  writtenMessage,
+} from "@/lib/sessionAddress";
 import { activeMention, hasMention, insertMention, mentionAt, placeRecipient, removeMention } from "@/lib/mention";
 
 describe("mentions", () => {
@@ -178,5 +187,26 @@ describe("mentions", () => {
     expect(resolveFileHits(prev, "/repo", 12, "comp")).toEqual({ hits: [], fresh: false });
     expect(resolveFileHits(prev, "/other", 4, "co")).toEqual({ hits: [], fresh: false });
     expect(resolveFileHits(null, "/repo", 4, "co")).toEqual({ hits: [], fresh: false });
+  });
+});
+
+describe("naming only a computer", () => {
+  const there = [
+    { name: "pc-00112233445566aa!work", agent: "claude" },
+    { name: "pc-00112233445566aa!codex", agent: "codex" },
+    { name: "pc-00112233445566aa!codex-2", agent: "codex" },
+  ];
+  it("takes the profile called the same, then the same agent, then the first", () => {
+    expect(profileThere(there, { name: "codex-2", agent: "codex" })).toBe(there[2]);
+    expect(profileThere(there, { name: "mine", agent: "codex" })).toBe(there[1]);
+    expect(profileThere(there, { name: "gemini", agent: "gemini" })).toBe(there[0]);
+    expect(profileThere(there, undefined)).toBe(there[0]);
+  });
+  it("keeps the computer apart from its profiles in the text", () => {
+    const recipients = [
+      { id: "profile:pc-00112233445566aa!codex", address: "mac-studio" },
+      { id: "profile:pc-00112233445566aa!work", address: "mac-studio-Work" },
+    ];
+    expect(recipientMentions("@mac-studio と @mac-studio-Work に", recipients)?.tokens.map((t) => t.address)).toEqual(["mac-studio", "mac-studio-Work"]);
   });
 });

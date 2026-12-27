@@ -212,6 +212,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     sessions: startKind === "conversation" || startKind === "coding" ? sessionChoices : undefined,
     // Handing work to a profile takes a repository, as the delegate tool does
     profiles: startKind === "coding" ? toAsk : undefined,
+    own: draft?.profile ?? undefined,
     recipients,
     onPick: (h) => att.addMention(h.abs, h.path),
     onPickRecipient: (picked) => setRecipients((cur) => (cur.some((r) => r.id === picked.id) ? cur : [...cur, picked])),

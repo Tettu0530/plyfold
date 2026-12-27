@@ -51,7 +51,7 @@ A permission or workflow too long to show in full can only be refused from a pho
 The page on your phone can hold all your computers. You add it to the Home Screen once, from the first one.
 
 1. On the computer to add, turn Remote on in Settings → Connections and choose **Get a code**.
-2. On the phone, open Settings → **Add a computer**. Pick it from the list, which has the computers in your tailnet that are on, or enter its address. Then enter the code.
+2. On the phone, open Settings → **Add computer**. Pick it from the list, which has the computers in your tailnet that are on, or enter its address. Then enter the code.
 3. Approve the phone on that computer. What the phone may do is set on each computer.
 
 Waiting requests from all of them are in one list, notifications come from each, and the Sessions tab switches between them. All must be in the same tailnet and have Plyfold 0.31 or later.
@@ -63,8 +63,9 @@ The phone connects to each computer directly, and none passes on what another on
 Link two computers, and each shows the other's sessions in its sidebar, under the computer's name. They open in the same panes as your own, with the conversation, files, Git and terminals.
 
 1. On both, turn on Remote in Settings → Connections. Both need the same version of Plyfold, 0.32 or later.
-2. On one, choose **Get a code**. On the other, choose **Add a computer** and enter the address and the code.
-3. Approve it on the computer that showed the code. That links both ways, and removing it on either one unlinks both. If the other one is off, remove it there too.
+2. On one, choose **Add computer** and pick the other from the list of computers in your tailnet. If it is not there, enter the address the other one shows.
+3. On the other, choose **Get a code**, and enter its 6 digits on the first.
+4. Approve the request on the computer that showed the code. That links both ways, and removing it on either one unlinks both. If the other one is off, remove it there too.
 
 **Linked computers can do everything on each other**, terminals included. Link only computers that are yours alone. Profiles, keys, plugins, settings, pairing and updates stay with each computer: the other one cannot change them.
 
@@ -72,9 +73,9 @@ To start a session on the other computer, use the **+** beside its name, or choo
 
 ### Hand work to the other computer
 
-Type `@` in a coding session on your computer and pick a profile listed under the other one, for example `@mac-studio-Codex run the benchmarks`. Your agent hands the work over, it runs in a session of its own there, and the answer comes back to your session.
+Type `@` in a coding session on your computer and pick the other computer, for example `@mac-studio run the benchmarks`. The list shows which profile will do the work there: the one with the same name as your session's, else one with the same agent. To choose another, type on and pick it, as in `@mac-studio-Codex`. Your agent hands the work over, it runs in a session of its own there, and the answer comes back to your session.
 
-- Work goes to another computer only when you name it. Each mention allows one piece of work, for that computer and that profile. An agent cannot choose another computer by itself.
+- Work goes to another computer only when you name it. Each mention allows one piece of work, for that computer and the profile shown. An agent cannot choose another computer by itself.
 - The work runs without asking anyone, within the access your agent gives it, as other delegated sessions do.
 - It runs in that computer's own copy of the repository: the one with the same `origin`, or with the same folder name when one of the two has none. Start a session in it there once, so Plyfold knows it.
 - It starts from the current commit there. Uncommitted changes and commits you have not pushed are not in it, and Plyfold pushes and fetches nothing for you. The result names the commit it started from. Its branch stays on that computer.

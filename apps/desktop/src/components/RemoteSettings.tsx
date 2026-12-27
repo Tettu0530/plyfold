@@ -1,16 +1,16 @@
 // Settings → Connections: turn it on, how to reach this computer from a phone, pairing, and the paired devices
-import { ExternalLink, Monitor, RefreshCw, Smartphone } from "lucide-react";
+import { Check, ExternalLink, Monitor, RefreshCw, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
-import { PLAIN_TEXT } from "@/lib/fields";
 import { age } from "@/lib/format";
 import { reloadLinks, useLinks } from "@/state/store/links";
 import type { RemoteAccess, RemoteStatus } from "@/lib/types";
 import { Spinner } from "./agentLogo";
+import { LinkWizard } from "./LinkWizard";
 import { CopyButton } from "./pane/MessageActions";
 
 const REFRESH_MS = 3000;
@@ -19,6 +19,7 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
   const t = useT();
   const [status, setStatus] = useState<RemoteStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [code, setCode] = useState<{ code: string; expires_at: number; devices: number } | null>(null);
   const load = useCallback(
     () =>
@@ -49,6 +50,9 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
   // The code has been used once another device is there
   const devices = status?.devices ?? [];
   const showCode = code && devices.length <= code.devices && code.expires_at > Date.now();
+  // A computer that used the code: the answer to it takes the code's place
+  const asking = devices.find((d) => d.computer && !d.approved);
+  const listed = devices.filter((d) => d !== asking);
   const fail = (e: unknown) => setError(String(e));
   const getCode = () => void api.remotePair().then((c) => setCode({ ...c, devices: devices.length }), fail);
   // The first phone needs a code in any case. Later ones ask for it
@@ -63,6 +67,8 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
     );
   }, [first]);
   const set = (id: string, access: RemoteAccess) => void api.remoteSetAccess(id, access).then(load).catch(fail);
+
+  const remove = (id: string) => void api.remoteUnpair(id).then(reloadLinks).then(load).catch(fail);
 
   return (
     <>
@@ -106,7 +112,21 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
                     {t("remote.warming")}
                   </p>
                 )}
-                {showCode ? (
+                {asking ? (
+                  <div className="flex flex-col gap-2">
+                    <p className="font-medium">{t("remote.pcAsks", { name: asking.name })}</p>
+                    <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.pcApproveComputer")}</p>
+                    <div className="flex gap-2">
+                      <Button size="sm" onClick={() => set(asking.id, "full")}>
+                        <Check aria-hidden />
+                        {t("remote.approve")}
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => remove(asking.id)}>
+                        {t("remote.refuse")}
+                      </Button>
+                    </div>
+                  </div>
+                ) : showCode ? (
                   <div className="flex flex-col gap-1">
                     <output className="font-mono text-base tracking-widest select-text">{code.code}</output>
                     <p className="text-xs text-muted-foreground">{t("remote.codeHint")}</p>
@@ -122,8 +142,8 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
           )}
           <div className="flex flex-col gap-2">
             <h3 className="font-medium">{t("remote.devices")}</h3>
-            {devices.length === 0 && <p className="text-xs text-muted-foreground">{t("remote.noDevices")}</p>}
-            {devices.map((d) => (
+            {listed.length === 0 && <p className="text-xs text-muted-foreground">{t("remote.noDevices")}</p>}
+            {listed.map((d) => (
               <div key={d.id} className="flex items-center gap-4">
                 <span className="grow">{d.name}</span>
                 {d.approved && d.computer ? (
@@ -144,15 +164,27 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
                     </Button>
                   </>
                 )}
-                <Button variant="outline" size="sm" onClick={() => void api.remoteUnpair(d.id).then(reloadLinks).then(load).catch(fail)}>
+                <Button variant="outline" size="sm" onClick={() => remove(d.id)}>
                   {t(d.approved ? "remote.remove" : "remote.refuse")}
                 </Button>
               </div>
             ))}
             {devices.some((d) => !d.computer) && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.operateHint")}</p>}
-            {devices.some((d) => d.computer && !d.approved) && <p className="text-xs leading-relaxed">{t("remote.pcApproveComputer")}</p>}
           </div>
-          {status.address && <AddComputer onAdded={() => void load()} />}
+          {status.address && (
+            <Button variant="outline" size="sm" className="self-start" onClick={() => setAdding(true)}>
+              <Monitor aria-hidden />
+              {t("remote.pcAddComputer")}
+            </Button>
+          )}
+          {adding && (
+            <LinkWizard
+              onClose={() => {
+                setAdding(false);
+                void load();
+              }}
+            />
+          )}
         </>
       )}
     </>
@@ -175,62 +207,6 @@ function ComputerState({ device }: { device: string }) {
             ? t(state.version.update_here ? "remote.pcUpdateHere" : "remote.pcUpdateThere", { version: state.version.theirs || "—" })
             : t("remote.pcNotConnected")}
     </span>
-  );
-}
-
-/** Link another computer: its address and the code it shows */
-function AddComputer({ onAdded }: { onAdded: () => void }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [address, setAddress] = useState("");
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (!open)
-    return (
-      <Button variant="outline" size="sm" className="self-start" onClick={() => setOpen(true)}>
-        <Monitor aria-hidden />
-        {t("remote.pcAddComputer")}
-      </Button>
-    );
-  const add = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api.linkAdd(address, code);
-      await reloadLinks();
-      setOpen(false);
-      setAddress("");
-      setCode("");
-      onAdded();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const field = "h-8 rounded-md border border-input bg-transparent px-2 font-mono text-xs outline-none focus:border-ring";
-  return (
-    <form onSubmit={(e) => void add(e)} className="flex flex-col gap-3">
-      <h3 className="font-medium">{t("remote.pcAddComputer")}</h3>
-      <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.pcAddComputerHint")}</p>
-      <div className="flex items-end gap-2">
-        <label className="flex min-w-0 grow flex-col gap-1 text-xs">
-          {t("remote.pcAddress")}
-          <input {...PLAIN_TEXT} autoFocus required value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://" className={field} />
-        </label>
-        <label className="flex w-28 flex-col gap-1 text-xs">
-          {t("remote.pcCode")}
-          <input {...PLAIN_TEXT} required value={code} onChange={(e) => setCode(e.target.value)} className={field} />
-        </label>
-        <Button type="submit" variant="outline" size="sm" className="h-8" disabled={busy}>
-          {busy && <Spinner className="size-3.5" aria-hidden />}
-          {t("remote.pcConnect")}
-        </Button>
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </form>
   );
 }
 

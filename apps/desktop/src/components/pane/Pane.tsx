@@ -365,6 +365,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             onSend={onSend}
             sessionRecipients={recipients}
             profileRecipients={canRunWorkflow ? toAsk : undefined}
+            ownProfile={view.record.profile}
             onSendTo={onSendTo}
             onStop={onStop}
             queue={queue ?? EMPTY_QUEUE}

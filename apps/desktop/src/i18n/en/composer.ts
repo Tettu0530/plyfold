@@ -42,6 +42,8 @@ export const composer: Record<keyof typeof source, string> = {
   mentionProfiles: "Profiles",
   mentionProfilesOn: "Profiles on {computer}",
   mentionProfile: "Profile {name}",
+  mentionComputers: "Computers",
+  mentionComputer: "Computer {name} ({profile})",
   profileRecipientUnavailable: "Only a coding session can hand work to a profile.",
   mentionSessions: "Sessions",
   mentionSession: "Session {title}, {profile}",

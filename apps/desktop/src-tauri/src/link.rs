@@ -78,6 +78,10 @@ impl Links {
         if link.pending {
             return Err("This computer is not approved".into());
         }
+        self.signed(link, method, path)
+    }
+
+    fn signed(&self, link: &Link, method: reqwest::Method, path: &str) -> CmdResult<reqwest::RequestBuilder> {
         let cookie = self.secrets.get(&account(&link.id)).map_err(err)?;
         Ok(self.plain(&link.address, method, path)?.header(header::COOKIE, cookie))
     }
@@ -181,6 +185,53 @@ impl From<Link> for LinkInfo {
 #[tauri::command]
 pub(crate) fn link_list(state: State<'_, AppState>) -> Vec<LinkInfo> {
     state.links.links.lock().unwrap().iter().cloned().map(LinkInfo::from).collect()
+}
+
+#[derive(Serialize)]
+pub(crate) struct Found {
+    address: String,
+    name: String,
+    /// "waiting" when it can be linked: nobody has approved this computer there yet
+    state: LinkState,
+}
+
+/// The person's other computers that are on in their network and not linked yet, and whether Plyfold answers there
+#[tauri::command]
+pub(crate) async fn link_found(state: State<'_, AppState>) -> CmdResult<Vec<Found>> {
+    let status = crate::remote_serve::json(&["status", "--json"]).await.unwrap_or_default();
+    let known: Vec<String> = state.links.links.lock().unwrap().iter().map(|l| l.address.clone()).collect();
+    let hosts = crate::remote::peers(&status).into_iter().filter_map(|p| Some(p["host"].as_str()?.to_string()));
+    let mut asked = tokio::task::JoinSet::new();
+    for (i, host) in hosts.take(MAX_LINKS).enumerate() {
+        // The ports Remote is served on (remote_serve.rs)
+        let addresses = [format!("https://{host}"), format!("https://{host}:8443"), format!("https://{host}:10443")];
+        if addresses.iter().any(|a| known.contains(a)) {
+            continue;
+        }
+        let requests: Vec<_> =
+            addresses.into_iter().filter_map(|a| state.links.plain(&a, reqwest::Method::GET, "/api/link/hello").ok().map(|r| (a, r))).collect();
+        asked.spawn(async move {
+            let mut found = Found { address: format!("https://{host}"), name: name_of(&format!("https://{host}")), state: LinkState::Unreachable };
+            for (address, request) in requests {
+                match tokio::time::timeout(FIND_WAIT, hello(request)).await.unwrap_or(LinkState::Unreachable) {
+                    LinkState::Unreachable => {}
+                    // Any other web server answers so too
+                    LinkState::Version { theirs, .. } if theirs.is_empty() => {}
+                    state => {
+                        (found.address, found.state) = (address, state);
+                        break;
+                    }
+                }
+            }
+            (i, found)
+        });
+    }
+    let mut found = Vec::new();
+    while let Some(one) = asked.join_next().await {
+        found.extend(one.ok());
+    }
+    found.sort_by_key(|(i, _)| *i);
+    Ok(found.into_iter().map(|(_, f)| f).collect())
 }
 
 /// What this computer is called, for the other one's list of devices
@@ -332,7 +383,8 @@ pub(crate) async fn link_state(state: State<'_, AppState>, id: String) -> CmdRes
 #[tauri::command]
 pub(crate) async fn link_remove(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     let link = state.links.get(&id)?;
-    if let Ok(request) = state.links.request(&link, reqwest::Method::POST, "/api/link/leave") {
+    // Also when it is refused here before it was ever approved: the person there is waiting for an answer
+    if let Ok(request) = state.links.signed(&link, reqwest::Method::POST, "/api/link/leave") {
         let _ = request.timeout(Duration::from_secs(10)).send().await;
     }
     state.links.drop_device(&link.device)?;
@@ -369,6 +421,7 @@ async fn call(links: &Links, link: &Link, path: &str, cmd: &str, args: &Value) -
 /// Work sent to a linked computer by naming one of its profiles (plyfold_core::errand)
 pub(crate) struct Way(pub(crate) AppHandle);
 
+const FIND_WAIT: Duration = Duration::from_secs(5);
 const ERRAND_WAIT: Duration = Duration::from_secs(120);
 
 /// Ask a linked computer about work sent there

@@ -1,4 +1,4 @@
-import { markFor } from "@/lib/computerMark";
+import { markFor, plainOf } from "@/lib/computerMark";
 import type { ProfileSummary, SessionRecord } from "@/lib/types";
 
 export type SessionPeer = Pick<SessionRecord, "id" | "title">;
@@ -41,6 +41,17 @@ export function profileAddresses<P extends Pick<ProfileSummary, "name">>(
     profile,
     address: wanted.some((w, j) => j !== i && w === wanted[i]) ? addressOf(name(profile)) || name(profile) : wanted[i],
   }));
+}
+
+/** The `@address` of a computer */
+export const computerAddress = (name: string) => addressOf(name) || name;
+
+/** Who works when only a computer is named: the profile there called as `own`, else one with the same agent, else the first */
+export function profileThere<P extends Pick<ProfileSummary, "name" | "agent">>(
+  there: readonly P[],
+  own: Pick<ProfileSummary, "name" | "agent"> | undefined,
+): P {
+  return (own && (there.find((p) => plainOf(p.name) === plainOf(own.name)) ?? there.find((p) => p.agent === own.agent))) || there[0];
 }
 
 /** What the agent is told when profiles are named: the message with the profiles that lead it still in place */

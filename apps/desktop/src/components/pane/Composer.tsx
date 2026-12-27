@@ -42,6 +42,7 @@ export const Composer = memo(function Composer({
   onSend,
   sessionRecipients,
   profileRecipients,
+  ownProfile,
   onSendTo,
   onSet,
   onStop,
@@ -73,6 +74,8 @@ export const Composer = memo(function Composer({
   sessionRecipients?: readonly SessionRecord[];
   /** Profiles that can be given work with @ */
   profileRecipients?: readonly ProfileSummary[];
+  /** The session's profile */
+  ownProfile?: string;
   /** Send a message addressed to sessions or profiles: as written, and what follows the addresses. The error, if any */
   onSendTo?: (recipients: SessionRecipient[], text: string, attachments: Attached[], body: string) => Promise<string | null>;
   onSet: (c: Category, v: string) => void;
@@ -149,6 +152,7 @@ export const Composer = memo(function Composer({
     textRef,
     sessions: sessionRecipients,
     profiles: profileRecipients,
+    own: ownProfile,
     recipients,
     onPick: (h) => att.addMention(h.abs, h.path),
     onPickRecipient: (picked) => setRecipients((cur) => (cur.some((r) => r.id === picked.id) ? cur : [...cur, picked])),
@@ -331,6 +335,7 @@ export const Composer = memo(function Composer({
         root={noAttachments ? null : root}
         sessions={sessionRecipients}
         profiles={profileRecipients}
+        ownProfile={ownProfile}
         onRemove={handleRemoveQueued}
         onSendNow={handleSendQueued}
       />

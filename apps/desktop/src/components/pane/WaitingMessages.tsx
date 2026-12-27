@@ -22,6 +22,7 @@ interface MentionSources {
   root: string | null;
   sessions?: readonly SessionRecord[];
   profiles?: readonly ProfileSummary[];
+  ownProfile?: string;
 }
 
 export const QueueList = memo(function QueueList({
@@ -253,6 +254,7 @@ function QueueEdit({
   root,
   sessions,
   profiles,
+  ownProfile,
   onSave,
   onCancel,
 }: MentionSources & {
@@ -280,6 +282,7 @@ function QueueEdit({
     textRef: ref,
     sessions,
     profiles,
+    own: ownProfile,
     recipients,
     onPick: (h) =>
       setAttached((cur) => (cur.some((a) => a.wire.kind === "file" && a.wire.path === h.abs) ? cur : [...cur, { ...fromPath(h.abs), mention: h.path }])),

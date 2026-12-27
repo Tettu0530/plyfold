@@ -529,6 +529,7 @@ mod tests {
             "remote_set_access",
             "remote_unpair",
             "link_add",
+            "link_found",
             "link_invoke",
             "quit_now",
             "browser_open",

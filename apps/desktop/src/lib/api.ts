@@ -34,6 +34,7 @@ import type {
   HistoryCursor,
   ContentSearch,
   FileHit,
+  FoundComputer,
   FormAnswer,
   GitCheckout,
   GitHistory,
@@ -287,6 +288,8 @@ export const api = {
   linkList: () => invoke<LinkedComputer[]>("link_list"),
   /** Start hearing from the linked computers: "link" says when one is there, or no longer */
   linkFollow: () => invoke<void>("link_follow"),
+  /** Computers in the person's network that can be linked */
+  linkFound: () => invoke<FoundComputer[]>("link_found"),
   linkAdd: (address: string, code: string) => invoke<LinkedComputer>("link_add", { address, code }),
   linkRemove: (id: string) => invoke<void>("link_remove", { id }),
   linkState: (id: string) => invoke<LinkState>("link_state", { id }),
