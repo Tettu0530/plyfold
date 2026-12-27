@@ -934,6 +934,11 @@ async fn a_prompt_from_outside_is_shown_and_what_waits_can_be_answered_once() {
     let shown = |e: &EngineEvent| matches!(e, EngineEvent::Update { update, .. } if update["text"] == "look" && update["prompt"].as_array().is_some_and(|b| b.len() == 2));
     wait_for(&mut rx, shown).await;
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+
+    // One typed in a window says which, so that window can leave it out and another computer's shows it
+    eng.prompt_from_window(&s.id, "typed", &[], "w1".into()).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["text"] == "typed" && update["sender"] == "w1")).await;
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     eng.close_session(&s.id).await.unwrap();
 }
 

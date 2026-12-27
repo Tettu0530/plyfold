@@ -238,7 +238,7 @@ export const api = {
   listProviders: () => invoke<Provider[]>("list_providers"),
   providerModels: (provider: string, key: string | null, profile: string | null) => invoke<ProviderModel[]>("provider_models", { provider, key, profile }),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
-  prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
+  prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments, sender: thisWindow }),
   prepareProfileTask: (from: string, profiles: { name: string; address: string }[], text: string) =>
     invoke<string>("prepare_profile_task", { from, profiles, text }),
   prepareSessionMessage: (from: string, to: string, text: string) => invoke<string>("prepare_session_message", { from, to, text }),
@@ -360,6 +360,10 @@ export type ArtifactEvent =
 export function onArtifactEvent(handler: (e: ArtifactEvent) => void): Promise<UnlistenFn> {
   return listen<ArtifactEvent>("artifact", (msg) => handler(msg.payload));
 }
+
+/** This window's name for itself, sent with its prompts: the engine tells every window about a prompt, and the one that
+ * sent it has shown it already */
+export const thisWindow = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join("");
 
 export function onEngineEvent(handler: (e: EngineEvent) => void): Promise<UnlistenFn> {
   const here = listen<EngineEvent>("engine", (msg) => handler(msg.payload));

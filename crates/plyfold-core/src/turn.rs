@@ -17,19 +17,33 @@ use crate::permissions::{answer_permissions, take_permissions};
 use crate::resume::hit_limit;
 use crate::{Attachment, CoreError, Engine, EngineEvent, Inner, attach, daily_limits, elicitation, plugins};
 
+/// Who has to be told about a prompt to show it as it is sent
+pub(crate) enum Announce {
+    /// Whoever sends it takes care of that, or it is read from the log
+    No,
+    Everyone,
+    /// Everyone but the window of this name, which has shown it already
+    Others(String),
+}
+
 impl Engine {
     /// Start a turn. Does not wait for it to finish (TurnEnded arrives when it does)
     pub async fn prompt(&self, id: &str, text: &str) -> Result<(), CoreError> {
-        self.prompt_with(id, text, &[]).await
+        self.prompt_announced(id, text, &[], Announce::No).await
     }
 
-    /// Start a turn with images or files attached
-    pub async fn prompt_with(&self, id: &str, text: &str, attachments: &[Attachment]) -> Result<(), CoreError> {
+    /// Start a turn from a window, which shows the prompt itself. `sender` is the window's name for itself: the session
+    /// may be open on another computer too, and that one shows what it did not send
+    pub async fn prompt_from_window(&self, id: &str, text: &str, attachments: &[Attachment], sender: String) -> Result<(), CoreError> {
+        self.prompt_announced(id, text, attachments, Announce::Others(sender)).await
+    }
+
+    async fn prompt_announced(&self, id: &str, text: &str, attachments: &[Attachment], announce: Announce) -> Result<(), CoreError> {
         let starting = self.reserve_turn_start(id)?;
         // A new prompt replaces one waiting for a limit to lift
         self.drop_resume(id);
         self.wake(id).await?;
-        self.start_checked_turn(id, text, attachments, Vec::new(), starting, false).await
+        self.start_checked_turn(id, text, attachments, Vec::new(), starting, announce).await
     }
 
     /// Send a prompt typed somewhere other than the window (a paired phone). It joins the turn that is running when the
@@ -43,7 +57,7 @@ impl Engine {
         if !self.is_running(id) {
             self.reopen_session(id).await?;
         }
-        self.start_checked_turn(id, text, attachments, Vec::new(), starting, true).await
+        self.start_checked_turn(id, text, attachments, Vec::new(), starting, Announce::Everyone).await
     }
 
     /// Add to the current turn, leaving the prompt with the caller if the agent could not take it.
@@ -148,7 +162,7 @@ impl Engine {
         attachments: &[Attachment],
         mut tried: Vec<String>,
         starting: StartingTurn,
-        mailbox: bool,
+        announce: Announce,
     ) -> Result<(), CoreError> {
         let live = self.inner.live(id)?;
         yield_autonomous_turn(&self.inner, id, &live);
@@ -173,7 +187,7 @@ impl Engine {
                 // prompt must not go to the new one
                 let expected = self.inner.live(id)?;
                 // Workspace checks can call SQLite and Git under the checkout lock.
-                return tokio::task::spawn_blocking(move || engine.start_turn(text, attachments, tried, starting, mailbox, &expected))
+                return tokio::task::spawn_blocking(move || engine.start_turn(text, attachments, tried, starting, announce, &expected))
                     .await
                     .map_err(std::io::Error::other)?;
             }
@@ -203,7 +217,7 @@ impl Engine {
         mut attachments: Vec<Attachment>,
         tried: Vec<String>,
         starting: StartingTurn,
-        mailbox: bool,
+        announce: Announce,
         expected: &Arc<Live>,
     ) -> Result<(), CoreError> {
         let inner = self.inner.clone();
@@ -243,10 +257,15 @@ impl Engine {
         *live.clock.lock().unwrap() = Some(clock);
         live.turn_text.lock().unwrap().clear();
         *live.prompt_stage.lock().unwrap() = 0;
-        if mailbox {
+        let sender = match announce {
+            Announce::No => None,
+            Announce::Everyone => Some(Value::Null),
+            Announce::Others(sender) => Some(sender.into()),
+        };
+        if let Some(sender) = sender {
             inner.emit(EngineEvent::Update {
                 session_id: id.into(),
-                update: serde_json::json!({ "sessionUpdate": "plyfold_mailbox_turn", "text": text, "prompt": &blocks }),
+                update: serde_json::json!({ "sessionUpdate": "plyfold_mailbox_turn", "text": text, "prompt": &blocks, "sender": sender }),
             });
         }
         inner.set_status(id, SessionStatus::Working);

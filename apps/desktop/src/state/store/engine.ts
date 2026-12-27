@@ -1,6 +1,6 @@
 // Startup, and taking in what the engine and the artifact bridge send
 
-import { api, inTauri, onArtifactEvent, onEngineEvent } from "@/lib/api";
+import { api, inTauri, onArtifactEvent, onEngineEvent, thisWindow } from "@/lib/api";
 import { isStopped, type PendingMail } from "@/lib/types";
 import { notify } from "@/lib/notify";
 import { t } from "@/i18n";
@@ -139,6 +139,8 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
           return;
         }
         if (e.type === "update" || e.type === "subagent_update") {
+          // A prompt sent from here is on screen since it was sent
+          if (e.update.sessionUpdate === "plyfold_mailbox_turn" && e.update.sender === thisWindow) return;
           scheduleStreamEvent(e);
           return;
         }

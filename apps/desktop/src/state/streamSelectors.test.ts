@@ -5,6 +5,7 @@ import type { EngineEvent, LiveTurn, SessionInfo, SessionRecord } from "@/lib/ty
 import { delegatedChildren, fresherLiveTurn, isAsking, isResting, listedRecords, useStore } from "./store";
 import { applyUpdate, beginTurn, emptyTranscript } from "./transcript";
 
+vi.mock("./store/links", async (importOriginal) => ({ ...(await importOriginal<typeof import("./store/links")>()), followLinks: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/api")>();
   return {

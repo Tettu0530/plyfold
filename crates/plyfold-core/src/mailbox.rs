@@ -521,7 +521,7 @@ impl Engine {
         if !self.is_running(id) {
             self.reopen_session(id).await?;
         }
-        self.start_checked_turn(id, body, &[], Vec::new(), starting, true).await
+        self.start_checked_turn(id, body, &[], Vec::new(), starting, crate::turn::Announce::Everyone).await
     }
 }
 

@@ -50,7 +50,7 @@ impl Engine {
         );
         let result = async {
             self.switch_to_fallback(&rec, &to).await?;
-            self.start_checked_turn(id, text, attachments, tried, starting, false).await
+            self.start_checked_turn(id, text, attachments, tried, starting, crate::turn::Announce::No).await
         }
         .await;
         match result {
@@ -248,7 +248,7 @@ impl Engine {
                 "사용 한도가 해제되었습니다. 한도에 도달해 중단한 지시를 이어서 진행하세요:\n{text}",
                 "Лимит использования снят. Продолжите выполнение прерванной инструкции:\n{text}"
             );
-            self.start_checked_turn(id, &again, &attachments, Vec::new(), starting, false).await
+            self.start_checked_turn(id, &again, &attachments, Vec::new(), starting, crate::turn::Announce::No).await
         }
         .await;
         if let Err(e) = result {

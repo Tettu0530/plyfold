@@ -361,8 +361,14 @@ pub(crate) async fn worktree_sizes(state: State<'_, AppState>, ids: Vec<String>)
 }
 
 #[tauri::command]
-pub(crate) async fn prompt(state: State<'_, AppState>, id: String, text: String, attachments: Option<Vec<plyfold_core::Attachment>>) -> CmdResult<()> {
-    state.engine.prompt_with(&id, &text, &attachments.unwrap_or_default()).await.map_err(err)
+pub(crate) async fn prompt(
+    state: State<'_, AppState>,
+    id: String,
+    text: String,
+    attachments: Option<Vec<plyfold_core::Attachment>>,
+    sender: String,
+) -> CmdResult<()> {
+    state.engine.prompt_from_window(&id, &text, &attachments.unwrap_or_default(), sender).await.map_err(err)
 }
 
 #[tauri::command]
