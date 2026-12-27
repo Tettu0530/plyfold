@@ -8,7 +8,7 @@ import { age, money, repoName, seconds, tokens } from "@/lib/format";
 import type { ComparisonHistoryPage, ComparisonOutcome, ComparisonRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
-import { agentName, Spinner } from "../icons";
+import { Spinner, profileOf } from "../icons";
 import { settled } from "@/lib/checks";
 import { CheckResults } from "./CompareChecks";
 
@@ -21,7 +21,7 @@ const OUTCOMES = {
 } as const;
 const BUTTON = "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs hover:bg-accent disabled:opacity-40";
 
-export const runName = (r?: { profile: string; agent: string }) => (r ? (r.profile === r.agent ? agentName(r.agent) : r.profile) : "");
+export const runName = (r?: { profile: string; agent: string }) => (r ? profileOf(r) : "");
 
 export function ComparisonHistory({ initialRepo, collapsible = false }: { initialRepo?: string | null; collapsible?: boolean }) {
   const t = useT();

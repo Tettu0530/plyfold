@@ -37,18 +37,18 @@ use tokio::sync::{Notify, OnceCell, broadcast, mpsc, watch};
 
 use crate::remote_push::{self, Sender, Subscription};
 use crate::remote_serve::{self, Network, Reach};
-use crate::{AppState, CmdResult, err, platform};
+use crate::{AppState, CmdResult, err, link, platform};
 
 /// Fixed, because `tailscale serve` is pointed at it once. A development build runs beside the installed app
 static PORT: LazyLock<u16> = LazyLock::new(|| {
     if cfg!(debug_assertions) {
-        // Two development builds at once, to try one phone with both
+        // Two development builds at once, to try one phone with both or link one to the other
         std::env::var("PLYFOLD_REMOTE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(47821)
     } else {
         47820
     }
 });
-const COOKIE: &str = "plyfold_remote";
+pub(crate) const COOKIE: &str = "plyfold_remote";
 const CODE_LIFE: Duration = Duration::from_secs(10 * 60);
 const CODE_TRIES: u8 = 5;
 const MAX_DEVICES: usize = 16;
@@ -112,6 +112,9 @@ struct Device {
     /// The page it paired from, when that was another computer's: a phone keeps one page for all of them
     #[serde(default, skip_serializing_if = "Option::is_none")]
     page: Option<String>,
+    /// Another computer's Plyfold rather than a phone's page. Only one of these can get full control
+    #[serde(default)]
+    computer: bool,
     /// Where its notifications go, if it wants them
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push: Option<Subscription>,
@@ -124,6 +127,8 @@ pub(crate) enum Access {
     #[default]
     View,
     Operate,
+    /// Work here as if sitting at this computer, terminals included (link_host.rs)
+    Full,
 }
 
 struct Pairing {
@@ -180,7 +185,7 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-fn random_hex(bytes: usize) -> Result<String, getrandom::Error> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String, getrandom::Error> {
     let mut buf = vec![0; bytes];
     getrandom::fill(&mut buf)?;
     Ok(hex(&buf))
@@ -325,10 +330,37 @@ impl Remote {
     /// The device behind a request that changes something, if it may do so at all
     fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
         let device = self.device(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-        if !device.approved || device.access != Access::Operate {
+        if !device.approved || device.access == Access::View {
             return Err(StatusCode::FORBIDDEN);
         }
         Ok(device.id)
+    }
+
+    /// The linked computer behind a request, if it was given full control
+    pub(crate) fn controls(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+        let device = self.device(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        if !device.approved || !device.computer || device.access != Access::Full {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(device.id)
+    }
+
+    /// Whether it still has it
+    pub(crate) fn in_control(&self, id: &str) -> bool {
+        self.access(id) == Some(Access::Full)
+    }
+
+    pub(crate) fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
+    pub(crate) fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// Changes when a device is removed or may do something else, and when the server stops
+    pub(crate) fn epoch(&self) -> watch::Receiver<u64> {
+        self.epoch.subscribe()
     }
 
     /// Whether the device behind a request may read this session
@@ -352,7 +384,7 @@ impl Remote {
         Ok(device)
     }
 
-    fn seen(&self, id: &str) {
+    pub(crate) fn seen(&self, id: &str) {
         let mut devices = self.devices.lock().unwrap();
         if let Some(d) = devices.iter_mut().find(|d| d.id == id) {
             d.last_seen = now_ms();
@@ -364,7 +396,8 @@ impl Remote {
         take_code(&mut self.pairing.lock().unwrap(), code, Instant::now())
     }
 
-    fn add_device(&self, name: String, page: Option<String>) -> Result<String, String> {
+    /// The device's id and the token it shows from now on
+    fn add_device(&self, name: String, page: Option<String>, computer: bool, full: bool) -> Result<(String, String), String> {
         let token = random_hex(32).map_err(err)?;
         let at = now_ms();
         let device = Device {
@@ -373,11 +406,13 @@ impl Remote {
             token_hash: hash(&token),
             created_at: at,
             last_seen: at,
-            approved: false,
-            access: Access::View,
+            approved: full,
+            access: if full { Access::Full } else { Access::View },
             page,
+            computer,
             push: None,
         };
+        let id = device.id.clone();
         let mut devices = self.devices.lock().unwrap();
         if devices.len() >= MAX_DEVICES {
             return Err("Too many devices".into());
@@ -386,7 +421,27 @@ impl Remote {
         next.push(device);
         self.save(&next).map_err(err)?;
         *devices = next;
-        Ok(token)
+        Ok((id, token))
+    }
+
+    /// Let another computer in that someone here is linking with, and what it shows to get in, as a cookie
+    pub(crate) fn add_computer(&self, name: String, full: bool) -> Result<(String, String), String> {
+        let (id, token) = self.add_device(name, None, true, full)?;
+        Ok((id, format!("{}={token}", *OWN_COOKIE)))
+    }
+
+    /// Where this person's other devices reach this computer, when they can
+    pub(crate) async fn own_address(&self) -> Option<String> {
+        if !matches!(*self.listening.lock().unwrap(), Ok(true)) {
+            return None;
+        }
+        if cfg!(debug_assertions) && std::env::var_os("PLYFOLD_REMOTE_PORT").is_some() {
+            return Some(format!("http://127.0.0.1:{}", *PORT));
+        }
+        match remote_serve::look(*PORT).await {
+            Network::Ready { address, .. } => address.map(|a| format!("https://{a}")),
+            _ => None,
+        }
     }
 
     fn allowed_host(&self, host: &str) -> bool {
@@ -477,6 +532,7 @@ fn router(remote: Arc<Remote>) -> axum::Router {
         .route("/api/workflow", post(workflow).layer(DefaultBodyLimit::max(MAX_BODY)))
         .route("/api/files", get(files))
         .route("/api/form", post(form).layer(DefaultBodyLimit::max(MAX_BODY)))
+        .merge(crate::link_host::routes())
         .fallback(page)
         .layer(DefaultBodyLimit::max(1024))
         .layer(middleware::from_fn_with_state(remote.clone(), guard))
@@ -584,6 +640,8 @@ async fn me(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Response
 #[derive(Deserialize)]
 struct PairBody {
     code: String,
+    /// Another computer also says how to get to it: linking goes both ways
+    back: Option<link::Back>,
 }
 
 /// What to call a phone in the list of devices
@@ -595,6 +653,15 @@ fn device_name(headers: &HeaderMap) -> &'static str {
     })
 }
 
+/// A linked computer says its own name, encoded because a header takes plain text only
+pub(crate) const COMPUTER: &str = "x-plyfold-computer";
+
+fn computer_name(header: &str) -> String {
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(header).unwrap_or_default();
+    let name: String = String::from_utf8_lossy(&bytes).chars().filter(|c| !c.is_control()).take(60).collect();
+    if name.trim().is_empty() { "Computer".into() } else { name.trim().into() }
+}
+
 async fn pair(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<PairBody>) -> Response {
     if !remote.take_code(body.code.trim()) {
         return StatusCode::FORBIDDEN.into_response();
@@ -604,9 +671,21 @@ async fn pair(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body
     if let Some(before) = remote.device(&headers) {
         let _ = remote.forget(&before.id);
     }
-    match remote.add_device(device_name(&headers).into(), page) {
-        Ok(token) => {
+    let computer = headers.get(COMPUTER).and_then(|v| v.to_str().ok()).map(computer_name);
+    let name = computer.clone().unwrap_or_else(|| device_name(&headers).into());
+    if computer.is_some() != body.back.is_some() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match remote.add_device(name, page, computer.is_some(), false) {
+        Ok((id, token)) => {
+            if let Some(back) = &body.back
+                && link::offered(&remote.app, &id, back).is_err()
+            {
+                let _ = remote.forget(&id);
+                return StatusCode::BAD_REQUEST.into_response();
+            }
             let cookie = format!("{}={token}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict", *OWN_COOKIE);
+            remote.devices_changed();
             ([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -628,7 +707,7 @@ async fn computers(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> R
     Json(peers(&status)).into_response()
 }
 
-fn peers(status: &Value) -> Vec<Value> {
+pub(crate) fn peers(status: &Value) -> Vec<Value> {
     let own = status["Self"]["DNSName"].as_str().map(|n| n.trim_end_matches('.')).and_then(tailnet);
     let mut found: Vec<Value> = status["Peer"]
         .as_object()
@@ -1381,14 +1460,20 @@ impl Remote {
     }
 
     /// Take a device off the list, and end what it has open
-    fn forget(&self, id: &str) -> std::io::Result<()> {
+    pub(crate) fn forget(&self, id: &str) -> std::io::Result<()> {
         let mut devices = self.devices.lock().unwrap();
         let next: Vec<Device> = devices.iter().filter(|d| d.id != id).cloned().collect();
         self.save(&next)?;
         *devices = next;
         drop(devices);
         self.epoch.send_modify(|e| *e += 1);
+        self.devices_changed();
         Ok(())
+    }
+
+    /// Tell the page that another device waits for approval, or one no longer does
+    fn devices_changed(&self) {
+        let _ = tauri::Emitter::emit_to(&self.app, "main", "devices", ());
     }
 
     fn change(&self, id: &str, change: impl FnOnce(&mut Device)) -> std::io::Result<()> {
@@ -1849,6 +1934,7 @@ pub(crate) struct RemoteDevice {
     last_seen: i64,
     approved: bool,
     access: Access,
+    computer: bool,
 }
 
 #[derive(Serialize)]
@@ -1890,6 +1976,12 @@ pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<Remot
         Reach::Refused(why) => (None, Some(why)),
         Reach::Trying | Reach::Ready => (None, None),
     };
+    // A second development build is reached directly, without Tailscale
+    let (tailscale, address) = if cfg!(debug_assertions) && std::env::var_os("PLYFOLD_REMOTE_PORT").is_some() {
+        ("ready", Some(format!("http://127.0.0.1:{}/", *PORT)))
+    } else {
+        (tailscale, address)
+    };
     let qr = address.as_ref().and_then(|a| {
         let code = qrcode::QrCode::new(a).ok()?;
         Some(code.render::<qrcode::render::svg::Color>().min_dimensions(160, 160).build())
@@ -1910,6 +2002,7 @@ pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<Remot
             last_seen: d.last_seen,
             approved: d.approved,
             access: d.access,
+            computer: d.computer,
         })
         .collect();
     let warming = remote.warming.load(Ordering::Relaxed);
@@ -1934,16 +2027,66 @@ pub(crate) fn remote_pair(state: State<'_, AppState>) -> CmdResult<PairingCode> 
 
 /// Remove a device; a connection it has open ends at once
 #[tauri::command]
-pub(crate) fn remote_unpair(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    state.remote.forget(&id).map_err(err)
+pub(crate) async fn remote_unpair(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    match state.links.of_device(&id) {
+        Some(linked) => link::link_remove(state, linked).await,
+        None => state.remote.forget(&id).map_err(err),
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct WaitingDevice {
+    id: String,
+    name: String,
+    computer: bool,
+    created_at: i64,
+}
+
+/// The devices that wait for someone here to approve them
+#[tauri::command]
+pub(crate) fn remote_waiting(state: State<'_, AppState>) -> Vec<WaitingDevice> {
+    let devices = state.remote.devices.lock().unwrap();
+    let waiting = devices.iter().filter(|d| !d.approved);
+    waiting.map(|d| WaitingDevice { id: d.id.clone(), name: d.name.clone(), computer: d.computer, created_at: d.created_at }).collect()
+}
+
+const MAX_NAME: usize = 40;
+
+/// Call a device something else on this computer. It is not told
+#[tauri::command]
+pub(crate) fn remote_rename(state: State<'_, AppState>, id: String, name: String) -> CmdResult<()> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+        return Err(plyfold_i18n::tr!(
+            "名前は 1〜40 文字で入力してください",
+            "Enter a name of 1 to 40 characters",
+            "请输入 1 到 40 个字符的名称",
+            "Introduce un nombre de 1 a 40 caracteres",
+            "Digite um nome de 1 a 40 caracteres",
+            "Saisissez un nom de 1 à 40 caractères",
+            "이름을 1~40자로 입력하세요",
+            "Введите имя длиной от 1 до 40 символов"
+        ));
+    }
+    state.links.rename(&id, &name)?;
+    state.remote.change(&id, |d| d.name = name).map_err(err)
 }
 
 /// Let a device in, or change what it may do. A connection it has open follows at once
 #[tauri::command]
 pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: Access) -> CmdResult<()> {
     let remote = &state.remote;
+    let computer = remote.devices.lock().unwrap().iter().any(|d| d.id == id && d.computer);
+    // A phone's page is never let that far, and a computer has no use for less
+    if computer != (access == Access::Full) {
+        return Err("This device cannot be given that access".into());
+    }
     remote.change(&id, |d| (d.approved, d.access) = (true, access)).map_err(err)?;
     remote.epoch.send_modify(|e| *e += 1);
+    remote.devices_changed();
+    if computer {
+        link::approved(&remote.app, &id)?;
+    }
     Ok(())
 }
 

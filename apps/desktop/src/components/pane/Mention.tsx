@@ -1,16 +1,18 @@
 // @-mentions in the composer search the workspace or resolve a path directly. Picking a result
 // inserts the mention and attaches the file as an ACP resource_link.
 //   ↑↓ to choose, ⏎ or ⇥ to pick, esc to close.
-import { FileText, Folder } from "lucide-react";
+import { FileText, Folder, Monitor } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
+import { computerOf, plainOf } from "@/lib/computerMark";
 import { isImeKey } from "@/lib/keys";
 import type { FileHit, ProfileSummary, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { profileAddresses, profileRecipientId, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
+import { useLinks } from "@/state/store/links";
+import { computerAddress, profileAddresses, profileRecipientId, profileThere, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
 import { agentName, ProviderLogo, profileTitle } from "../icons";
 import { activeMention, explicitPath, insertMention, mentionToken, placeRecipient, queryPath } from "@/lib/mention";
 
@@ -25,6 +27,8 @@ interface Options {
   sessions?: readonly SessionRecord[];
   /** Profiles that can be given work, each in a session of its own */
   profiles?: readonly ProfileSummary[];
+  /** The session's own profile: who works on another computer when only that computer is named */
+  own?: string;
   /** Recipients the message already has: not offered again */
   recipients?: readonly SessionRecipient[];
   onPickRecipient?: (recipient: SessionRecipient) => void;
@@ -33,7 +37,9 @@ interface Options {
 }
 
 type MentionHit =
-  | { kind: "profile"; profile: ProfileSummary; address: string }
+  | { kind: "profile"; profile: ProfileSummary; address: string; computer?: string }
+  /** A computer, and the profile there that does the work */
+  | { kind: "computer"; computer: string; profile: ProfileSummary; address: string }
   | { kind: "session"; session: SessionRecord; address: string }
   | { kind: "file"; file: FileHit };
 
@@ -65,7 +71,8 @@ export function resolveFileHits(result: FileSearchResult | null, root: string | 
   return { hits: [], fresh: false };
 }
 
-export function useMention({ root, text, setText, textRef, onPick, sessions, profiles, recipients, onPickRecipient, picked }: Options) {
+export function useMention({ root, text, setText, textRef, onPick, sessions, profiles, own, recipients, onPickRecipient, picked }: Options) {
+  const computers = useLinks((l) => l.computers);
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<FileSearchResult | null>(null);
   const [searchingKey, setSearchingKey] = useState<string | null>(null);
@@ -95,13 +102,42 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
   const hits: MentionHit[] = [];
   if (searchSessions) {
     const needle = query.toLowerCase();
-    const named = profileAddresses(profiles ?? [], profileTitle)
+    // Those of another computer are named with it: "@mac-mini-Codex"
+    const here = computerOf(own);
+    const on = (p: ProfileSummary) => (computerOf(p.name) === here ? undefined : computers.find((c) => c.id === computerOf(p.name))?.name);
+    const withComputer = (p: ProfileSummary, name: string) => [on(p), name].filter(Boolean).join("-");
+    const named = profileAddresses(
+      profiles ?? [],
+      (p) => withComputer(p, profileTitle(p)),
+      (p) => withComputer(p, plainOf(p.name)),
+    )
       .filter(({ profile }) => !recipients?.some((r) => r.id === profileRecipientId(profile.name)))
-      .map((p) => ({ ...p, words: [p.address, p.profile.label, p.profile.name, agentName(p.profile.agent)].map((w) => w.toLowerCase()) }))
+      .map((p) => ({
+        ...p,
+        computer: on(p.profile),
+        words: [p.address, p.profile.label, plainOf(p.profile.name), agentName(p.profile.agent)].map((w) => w.toLowerCase()),
+      }))
       .filter(({ words }) => words.some((w) => w.includes(needle)));
     // "@cod" means Codex before Claude Code
     const starts = (p: { words: string[] }) => p.words.some((w) => w.startsWith(needle));
-    for (const { profile, address } of [...named.filter(starts), ...named.filter((p) => !starts(p))]) hits.push({ kind: "profile", profile, address });
+    const add = (pc: string | undefined) => {
+      const there = named.filter((p) => p.computer === pc);
+      for (const { profile, address } of [...there.filter(starts), ...there.filter((p) => !starts(p))])
+        hits.push({ kind: "profile", profile, address, computer: pc });
+    };
+    // This computer's first, then the other computers
+    add(undefined);
+    const mine = profiles?.find((p) => p.name === own);
+    for (const { id, name } of computers) {
+      const there = id === here ? [] : (profiles ?? []).filter((p) => computerOf(p.name) === id);
+      if (there.length === 0 || !name.toLowerCase().includes(needle)) continue;
+      const profile = profileThere(there, mine);
+      const address = computerAddress(name);
+      const taken = recipients?.some((r) => r.id === profileRecipientId(profile.name) || r.address === address);
+      if (!taken && !hits.some((h) => h.kind !== "file" && h.address === address)) hits.push({ kind: "computer", computer: name, profile, address });
+    }
+    // One of their profiles once the computer is written out: "@mac-studio-"
+    for (const { id, name } of computers) if (id !== here && needle.startsWith(`${computerAddress(name).toLowerCase()}-`)) add(name);
     const ordered = [...(sessions ?? [])].sort((a, b) => b.updated_at - a.updated_at);
     for (const session of ordered) {
       if (recipients?.some((r) => r.id === session.id)) continue;
@@ -159,7 +195,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
           : insertMention(text, token.start, caret, path);
     setText(next.text);
     if (hit.kind === "session") onPickRecipient?.({ id: hit.session.id, address: hit.address });
-    else if (hit.kind === "profile") onPickRecipient?.({ id: profileRecipientId(hit.profile.name), address: hit.address });
+    else if (hit.kind === "profile" || hit.kind === "computer") onPickRecipient?.({ id: profileRecipientId(hit.profile.name), address: hit.address });
     else if (!directory) onPick(hit.file, !text.slice(0, token.start).trim());
     // Put the caret after the inserted path once React has applied the new text
     requestAnimationFrame(() => {
@@ -234,7 +270,12 @@ const separatorAt = (p: string) => Math.max(p.lastIndexOf("/"), p.lastIndexOf("\
 const dirOf = (p: string) => p.slice(0, Math.max(0, separatorAt(p)));
 const nameOf = (p: string) => p.slice(separatorAt(p) + 1);
 
-const HEADINGS = { profile: "composer.mentionProfiles", session: "composer.mentionSessions", file: "composer.mentionLabel" } as const;
+const HEADINGS = {
+  profile: "composer.mentionProfiles",
+  computer: "composer.mentionComputers",
+  session: "composer.mentionSessions",
+  file: "composer.mentionLabel",
+} as const;
 
 /** The list itself. Rendered next to the composer; anchored to the composer box */
 export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefObject<HTMLElement | null> }) {
@@ -260,15 +301,17 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
         <div ref={listRef} role="listbox" aria-label={t("composer.mentionSuggestions")} className="max-h-64 overflow-y-auto">
           {m.hits.map((h, i) => {
             const Icon = h.kind === "file" && h.file.directory ? Folder : FileText;
-            const heading = i === 0 || m.hits[i - 1].kind !== h.kind;
+            const before = m.hits[i - 1];
+            const computer = h.kind === "profile" ? h.computer : undefined;
+            const heading = before?.kind !== h.kind || (before.kind === "profile" && before.computer !== computer);
             return (
               <div
-                key={h.kind === "file" ? `file:${h.file.path}` : h.kind === "session" ? `session:${h.session.id}` : `profile:${h.profile.name}`}
+                key={h.kind === "file" ? `file:${h.file.path}` : h.kind === "session" ? `session:${h.session.id}` : `${h.kind}:${h.profile.name}`}
                 role="presentation"
               >
                 {heading && (
                   <div aria-hidden className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
-                    {t(HEADINGS[h.kind])}
+                    {computer ? t("composer.mentionProfilesOn", { computer }) : t(HEADINGS[h.kind])}
                   </div>
                 )}
                 <button
@@ -278,8 +321,10 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
                     h.kind === "session"
                       ? t("composer.mentionSession", { title: h.session.title, profile: h.session.profile })
                       : h.kind === "profile"
-                        ? t("composer.mentionProfile", { name: profileTitle(h.profile) })
-                        : undefined
+                        ? t("composer.mentionProfile", { name: [computer, profileTitle(h.profile)].filter(Boolean).join(" ") })
+                        : h.kind === "computer"
+                          ? t("composer.mentionComputer", { name: h.computer })
+                          : undefined
                   }
                   aria-selected={i === m.active}
                   data-row={i}
@@ -299,11 +344,16 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
                       <span className="shrink-0 truncate text-xs text-muted-foreground">{h.session.profile}</span>
                       {h.session.branch && <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{h.session.branch}</span>}
                     </>
+                  ) : h.kind === "computer" ? (
+                    <>
+                      <Monitor className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="min-w-0 truncate text-xs font-medium">{h.computer}</span>
+                    </>
                   ) : h.kind === "profile" ? (
                     <>
                       <ProviderLogo agent={h.profile.agent} className="size-3.5 shrink-0" />
                       <span className="min-w-0 truncate text-xs font-medium">{profileTitle(h.profile)}</span>
-                      {h.profile.name !== h.profile.agent && (
+                      {plainOf(h.profile.name) !== h.profile.agent && (
                         <span className="shrink-0 truncate text-xs text-muted-foreground">{agentName(h.profile.agent)}</span>
                       )}
                     </>

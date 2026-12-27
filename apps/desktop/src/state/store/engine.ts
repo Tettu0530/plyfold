@@ -1,6 +1,6 @@
 // Startup, and taking in what the engine and the artifact bridge send
 
-import { api, inTauri, onArtifactEvent, onEngineEvent } from "@/lib/api";
+import { api, inTauri, onArtifactEvent, onEngineEvent, thisWindow } from "@/lib/api";
 import { isStopped, type PendingMail } from "@/lib/types";
 import { notify } from "@/lib/notify";
 import { t } from "@/i18n";
@@ -20,6 +20,8 @@ import { readLayout, restoreLayout } from "./savedLayout";
 import { applyLang, applyScale } from "./settings";
 import { leaves } from "../layout";
 import { changeView } from "./views";
+import { computerOf } from "@/lib/computerMark";
+import { followLinks, rememberedSessions } from "./links";
 
 /** Engine event listener (only one per window, even if the store is reloaded during development) */
 const engineListener = ((globalThis as { __plyfoldEngineListener?: { current: Promise<() => void> | null } }).__plyfoldEngineListener ??= { current: null });
@@ -137,6 +139,8 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
           return;
         }
         if (e.type === "update" || e.type === "subagent_update") {
+          // A prompt sent from here is on screen since it was sent
+          if (e.update.sessionUpdate === "plyfold_mailbox_turn" && e.update.sender === thisWindow) return;
           scheduleStreamEvent(e);
           return;
         }
@@ -234,7 +238,7 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
       await Promise.all([next, nextArtifact]);
       const [profiles, records, sv] = await Promise.all([api.listProfiles(), api.listSessions(), api.getSettings()]);
       const sessions: Record<string, SessionView> = {};
-      for (const r of records) sessions[r.id] = newView(r);
+      for (const r of [...records, ...(await rememberedSessions())]) sessions[r.id] = newView(r);
       // Restore the previous layout and the sessions shown in panes
       const restored = restoreLayout(readLayout(), (id) => !!sessions[id] && isListed(sessions[id]));
       const layout = restored;
@@ -260,14 +264,14 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
       }
       void get().loadRepoNames();
       void api.scheduledResumes().then(
-        (list) => set({ resumes: Object.fromEntries(list) }),
+        (list) => set((s) => ({ resumes: { ...s.resumes, ...Object.fromEntries(list) } })),
         () => {},
       );
       void api.waitingMail().then(
         (list) => {
           const mail: Record<string, PendingMail[]> = {};
           for (const [session, item] of list) (mail[session] ??= []).push(item);
-          set({ mail });
+          set((s) => ({ mail: { ...s.mail, ...mail } }));
         },
         () => {},
       );
@@ -279,7 +283,8 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
         () => {},
       );
       // Only the selected tab of each pane; the others load when first selected (SessionPane, SubagentPane)
-      for (const id of visibleSessions(get())) if (id && get().sessions[id]) void loadSession(id).catch(console.error);
+      for (const id of visibleSessions(get())) if (id && get().sessions[id] && !computerOf(id)) void loadSession(id).catch(console.error);
+      void followLinks();
     },
   } satisfies Partial<State>;
 };

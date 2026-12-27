@@ -1190,7 +1190,34 @@ export interface CombineOutcome {
 
 /** Settings → Connections */
 /** What a paired device may do */
-export type RemoteAccess = "view" | "operate";
+/** `full`: another computer, which works here as if someone sat at this one */
+export type RemoteAccess = "view" | "operate" | "full";
+
+/** Another of the person's computers, whose sessions are shown beside this one's */
+export interface LinkedComputer {
+  id: string;
+  name: string;
+  address: string;
+  /** Its entry in this computer's list of devices */
+  device: string;
+  /** It asked to be linked, and waits for approval here */
+  pending: boolean;
+}
+/** One that is on in the person's network and not linked: "waiting" (or "ready") when it can be */
+export interface FoundComputer {
+  address: string;
+  name: string;
+  state: LinkState;
+}
+export type LinkState = "ready" | "waiting" | "unreachable" | { version: { theirs: string; update_here: boolean } };
+
+/** A phone or computer that entered the code and waits for approval here */
+export interface WaitingDevice {
+  id: string;
+  name: string;
+  computer: boolean;
+  created_at: number;
+}
 
 export interface RemoteStatus {
   listening: boolean;

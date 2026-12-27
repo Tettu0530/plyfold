@@ -5,6 +5,8 @@ mod commands;
 mod dirs;
 mod event_stream;
 mod files;
+mod link;
+mod link_host;
 #[cfg(target_os = "macos")]
 mod menu;
 mod notifications;
@@ -36,6 +38,7 @@ use tauri::Manager;
 const KEYCHAIN_SERVICE: &str = "plyfold";
 
 struct AppState {
+    links: link::Links,
     remote: Arc<remote::Remote>,
     engine: Engine,
     artifact: Option<open_artifact::Runtime>,
@@ -198,8 +201,11 @@ pub fn run() {
             }
             let remote = remote::Remote::new(engine.clone(), app.handle().clone(), &data_dir);
             remote.set_enabled(settings.remote);
+            let links = link::Links::new(&data_dir, secrets.clone());
+            engine.set_elsewhere(Arc::new(link::Way(app.handle().clone())));
             app.manage(AppState {
                 engine,
+                links,
                 remote,
                 artifact,
                 terminals: terminal::Terminals::default(),
@@ -215,9 +221,19 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit::quit_answered,
+            link::link_list,
+            link::link_add,
+            link::link_found,
+            link::link_state,
+            link::link_remove,
+            link::link_invoke,
+            link::link_stream,
+            link::link_follow,
             remote::remote_status,
             remote::remote_pair,
             remote::remote_unpair,
+            remote::remote_waiting,
+            remote::remote_rename,
             remote::remote_set_access,
             quit::quit_now,
             commands::sessions::notify,

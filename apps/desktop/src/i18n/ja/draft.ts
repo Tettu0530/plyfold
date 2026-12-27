@@ -69,4 +69,5 @@ export const draft = {
   startBranchTitle: "開始ブランチ: {branch}",
   modeUltra: "Ultra ワークフロー",
   ultraDetail: "選んだプロファイルがオーケストレーターになります。開始すると承認の確認が出ます。",
+  computer: "実行するパソコン",
 } satisfies Record<string, string>;

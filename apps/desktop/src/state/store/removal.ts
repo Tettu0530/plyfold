@@ -1,6 +1,7 @@
 // The trash, and taking deleted sessions out of everything the store keeps
 
 import { api } from "@/lib/api";
+import type { KeptBranch } from "@/lib/types";
 import type { EffortPreferences, GetState, SetState, State } from "./types";
 import { withoutKeys } from "./sessions";
 import { dropComposerDrafts } from "../composerDrafts";
@@ -80,7 +81,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
 }
 
 /** Drop deleted sessions from the store and from the module's own per-session state */
-function forgetSessions(ids: readonly string[]) {
+export function forgetSessions(ids: readonly string[]) {
   if (!ids.length) return;
   let removed: string[] = [];
   let effort: EffortPreferences | undefined;
@@ -149,10 +150,24 @@ export const removalActions = (set: SetState, get: GetState) =>
       set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id], record: rec } } } : s));
     },
 
-    emptyTrash: async (removeWorktree) => {
-      const { deleted, kept } = await api.emptyTrash(removeWorktree);
-      forgetSessions(deleted);
-      return kept;
+    emptyTrash: async (removeWorktree, computers = [null]) => {
+      const kept: KeptBranch[] = [];
+      const failed: unknown[] = [];
+      await Promise.all(
+        computers.map((pc) =>
+          api.emptyTrash(pc, removeWorktree).then(
+            (out) => {
+              forgetSessions(out.deleted);
+              kept.push(...out.kept);
+            },
+            (e) => failed.push(e),
+          ),
+        ),
+      );
+      if (!failed.length) return kept;
+      // What the others kept is told all the same
+      get().noteKeptBranches(kept);
+      throw failed[0];
     },
 
     removeSession: async (id, removeWorktree) => {

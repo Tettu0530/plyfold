@@ -1,4 +1,5 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { computerOf } from "./computerMark";
+import { Channel, invoke, invokeEach, invokeOn, onLinkedEvent } from "./ipc";
 import type { AttachmentWire } from "./attachments";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -6,6 +7,8 @@ import type {
   RewindTurn,
   AppInfo,
   AppSettings,
+  LinkedComputer,
+  LinkState,
   RemoteAccess,
   RemoteStatus,
   ApprovalMode,
@@ -31,6 +34,8 @@ import type {
   HistoryCursor,
   ContentSearch,
   FileHit,
+  FoundComputer,
+  WaitingDevice,
   FormAnswer,
   GitCheckout,
   GitHistory,
@@ -161,13 +166,14 @@ export const api = {
   renameSession: (id: string, title: string) => invoke<void>("rename_session", { id, title }),
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<KeptBranch | null>("delete_session", { id, removeWorktree }),
-  unmergedCommits: (ids: string[]) => invoke<UnmergedBranch[]>("unmerged_commits", { ids }),
-  worktreeSizes: (ids: string[]) => invoke<[string, number | null][]>("worktree_sizes", { ids }),
+  unmergedCommits: (ids: string[]) => invokeEach<UnmergedBranch>("unmerged_commits", ids),
+  worktreeSizes: (ids: string[]) => invokeEach<[string, number | null]>("worktree_sizes", ids),
   trashSession: (id: string) => invoke<SessionRecord>("trash_session", { id }),
   restoreSession: (id: string) => invoke<SessionRecord>("restore_session", { id }),
   arrangeSession: (id: string, pinned: boolean, sortRank: number | null) => invoke<SessionRecord>("arrange_session", { id, pinned, sortRank }),
   setRunGroup: (id: string, group: string | null) => invoke<SessionRecord>("set_run_group", { id, group }),
-  emptyTrash: (removeWorktree: boolean) => invoke<EmptiedTrash>("empty_trash", { removeWorktree }),
+  emptyTrash: (pc: string | null, removeWorktree: boolean) =>
+    pc ? invokeOn<EmptiedTrash>(pc, "empty_trash", { removeWorktree }) : invoke<EmptiedTrash>("empty_trash", { removeWorktree }),
   setUiLang: (lang: string) => invoke<void>("set_ui_lang", { lang }),
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
@@ -201,7 +207,10 @@ export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   readImage: (path: string) => invoke<string>("read_image", { path }),
   /** An image sent in a prompt, as a data: URL, by where it is in the log */
-  promptImage: (event: number, index: number) => invoke<string | null>("prompt_image", { event, index }),
+  promptImage: (event: number, index: number, session?: string) => {
+    const pc = computerOf(session);
+    return pc ? invokeOn<string | null>(pc, "prompt_image", { event, index }) : invoke<string | null>("prompt_image", { event, index });
+  },
   listDir: (root: string, rel: string) => invoke<DirEntry[]>("list_dir", { root, rel }),
   fileStates: (root: string) => invoke<FileState[]>("file_states", { root }),
   filePatch: (root: string, rel: string) => invoke<string>("file_patch", { root, rel }),
@@ -232,8 +241,8 @@ export const api = {
   listProviders: () => invoke<Provider[]>("list_providers"),
   providerModels: (provider: string, key: string | null, profile: string | null) => invoke<ProviderModel[]>("provider_models", { provider, key, profile }),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
-  prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments }),
-  prepareProfileTask: (from: string, profiles: { name: string; address: string }[], text: string) =>
+  prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments, sender: thisWindow }),
+  prepareProfileTask: (from: string, profiles: { name: string; address: string; computer?: string }[], text: string) =>
     invoke<string>("prepare_profile_task", { from, profiles, text }),
   prepareSessionMessage: (from: string, to: string, text: string) => invoke<string>("prepare_session_message", { from, to, text }),
   steerPrompt: (id: string, text: string, attachments: AttachmentWire[]) => invoke<boolean>("steer_prompt", { id, text, attachments }),
@@ -277,9 +286,25 @@ export const api = {
   /** Color the window again after a plugin with its theme changed */
   refreshWindowTheme: () => invoke<void>("refresh_window_theme"),
   remoteStatus: () => invoke<RemoteStatus>("remote_status"),
+  linkList: () => invoke<LinkedComputer[]>("link_list"),
+  /** Start hearing from the linked computers: "link" says when one is there, or no longer */
+  linkFollow: () => invoke<void>("link_follow"),
+  /** Computers in the person's network that can be linked */
+  linkFound: () => invoke<FoundComputer[]>("link_found"),
+  linkAdd: (address: string, code: string) => invoke<LinkedComputer>("link_add", { address, code }),
+  linkRemove: (id: string) => invoke<void>("link_remove", { id }),
+  linkState: (id: string) => invoke<LinkState>("link_state", { id }),
+  /** What a linked computer has going on, read when it connects */
+  sessionsOn: (pc: string) => invokeOn<SessionRecord[]>(pc, "list_sessions"),
+  resumesOn: (pc: string) => invokeOn<[string, number][]>(pc, "scheduled_resumes"),
+  mailOn: (pc: string) => invokeOn<[string, PendingMail][]>(pc, "waiting_mail"),
+  profilesOn: (pc: string) => invokeOn<ProfileSummary[]>(pc, "list_profiles"),
+  usageOn: (pc: string, days: number) => invokeOn<ProfileUsage[]>(pc, "usage_summary", { days }),
   remotePair: () => invoke<{ code: string; expires_at: number }>("remote_pair"),
   /** Also lets in a device that waits for approval */
   remoteSetAccess: (id: string, access: RemoteAccess) => invoke<void>("remote_set_access", { id, access }),
+  remoteWaiting: () => invoke<WaitingDevice[]>("remote_waiting"),
+  remoteRename: (id: string, name: string) => invoke<void>("remote_rename", { id, name }),
   remoteUnpair: (id: string) => invoke<void>("remote_unpair", { id }),
   revealPath: (which: "config" | "data") => invoke<void>("reveal_path", { which }),
   /** Push the branch and open a PR. Plugins' pr_create hooks win over the given title and body */
@@ -344,8 +369,13 @@ export function onArtifactEvent(handler: (e: ArtifactEvent) => void): Promise<Un
   return listen<ArtifactEvent>("artifact", (msg) => handler(msg.payload));
 }
 
+/** This window's name for itself, sent with its prompts: the engine tells every window about a prompt, and the one that
+ * sent it has shown it already */
+export const thisWindow = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join("");
+
 export function onEngineEvent(handler: (e: EngineEvent) => void): Promise<UnlistenFn> {
-  return listen<EngineEvent>("engine", (msg) => handler(msg.payload));
+  const here = listen<EngineEvent>("engine", (msg) => handler(msg.payload));
+  return Promise.all([here, onLinkedEvent(handler)]).then((offs) => () => offs.forEach((off) => off()));
 }
 
 /** invoke isn't available outside Tauri (when developing in a browser) */

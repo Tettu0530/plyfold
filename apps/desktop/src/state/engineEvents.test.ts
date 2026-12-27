@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vitest";
 
-import { api, onArtifactEvent, onEngineEvent, type ArtifactEvent } from "@/lib/api";
+import { api, onArtifactEvent, onEngineEvent, thisWindow, type ArtifactEvent } from "@/lib/api";
 import { notify } from "@/lib/notify";
 import type { EngineEvent, PendingMail, SessionRecord, WorkflowRecord } from "@/lib/types";
 import { useStore } from "./store";
 
+vi.mock("./store/links", async (importOriginal) => ({ ...(await importOriginal<typeof import("./store/links")>()), followLinks: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   inTauri: true,
@@ -82,6 +83,17 @@ it("takes engine events into the store: buffered text first, then the event, its
   expect(prompt).toHaveBeenCalledTimes(1);
   await Promise.resolve();
   expect(prompt).toHaveBeenLastCalledWith("a", "Next", []);
+
+  // The engine tells every window about a prompt: the one it was sent from has it already, another computer's shows it
+  const users = () => get().sessions.a.transcript.items.filter((i) => i.kind === "user").length;
+  const before = users();
+  const sent = (sender: string) => ({ sessionUpdate: "plyfold_mailbox_turn", text: "Next", prompt: [], sender });
+  emit({ type: "update", session_id: "a", update: sent(thisWindow) });
+  emit({ type: "status", session_id: "a", status: "working" });
+  expect(users()).toBe(before);
+  emit({ type: "update", session_id: "a", update: sent("another") });
+  emit({ type: "status", session_id: "a", status: "working" });
+  expect(users()).toBe(before + 1);
 
   emit({ type: "turn_ended", session_id: "b", stop_reason: null, error: "boom", limited: false } as EngineEvent);
   expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Title b", quiet: false }));

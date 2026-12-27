@@ -1,3 +1,4 @@
+import { useProfilesOf } from "@/state/store/links";
 import { CircleAlert, GitBranch, List, Play, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -20,7 +21,7 @@ type Candidate = ComparisonSummary["candidates"][number];
 
 export function CompareSummary({ group, members, blocked }: { group: string; members: SessionView[]; blocked: boolean }) {
   const t = useT();
-  const profiles = useStore((s) => s.profiles);
+  const profiles = useProfilesOf(members[0]?.record.id);
   const saved = useStore((s) => s.comparisonSummaries[group]);
   const view = useStore((s) => (saved ? s.sessions[saved.session_id] : undefined));
   const [choice, setChoice] = useState<string>();

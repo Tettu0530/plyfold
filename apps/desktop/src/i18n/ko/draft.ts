@@ -71,4 +71,5 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchTitle: "시작 브랜치: {branch}",
   modeUltra: "Ultra 워크플로",
   ultraDetail: "선택한 프로필이 오케스트레이터가 됩니다. 시작하면 먼저 승인을 요청합니다.",
+  computer: "실행할 컴퓨터",
 };

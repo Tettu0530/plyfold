@@ -54,8 +54,9 @@ In scope:
 - Reading or operating sessions without being paired and approved, or operating with a device that may only view
 - Another website calling the server through your browser
 - A device reaching what Remote does not offer, such as files outside a session, keys or settings
+- An agent handing work to a linked computer that the user did not name with `@`
 
-A device you allowed to operate can have an agent run commands. That is by design.
+A device you allowed to operate can have an agent run commands. A linked computer can also use terminals and files, as good as sitting at this one. Both are by design.
 
 ### Agents and worktrees
 

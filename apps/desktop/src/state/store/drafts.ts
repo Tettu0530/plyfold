@@ -4,9 +4,12 @@ import type { ProfileSummary, SessionRecord } from "@/lib/types";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
-import type { GetState, SetState, State } from "./types";
+import { computerOf, markFor, plainOf } from "@/lib/computerMark";
+import type { Draft, GetState, SetState, State } from "./types";
+import { storeApi } from "./access";
+import { profilesOn } from "./links";
 import { addNotice, promptItem, type TranscriptItem } from "../transcript";
-import { isListed, newView } from "./sessions";
+import { isListed, isListedRecord, newView } from "./sessions";
 import { dropComposerDrafts } from "../composerDrafts";
 import { openTabs, swapTab } from "./tabs";
 import { paneOf, placeTab, tabsAt } from "../paneTabs";
@@ -18,12 +21,25 @@ import { loadSession } from "./history";
 
 const LAST_REPO_KEY = "plyfold.lastRepo";
 
-function lastRepo(): string {
+/** What was used last is kept for each computer apart */
+const keyOn = (key: string, pc: string | null) => (pc ? `${key}:${pc}` : key);
+
+function readLast(key: string, pc: string | null): string | null {
   try {
-    return localStorage.getItem(LAST_REPO_KEY) ?? "~/projects";
+    return localStorage.getItem(keyOn(key, pc));
   } catch {
-    return "~/projects";
+    return null;
   }
+}
+
+/** The folder a new session on this computer (null) or a linked one starts with */
+function lastRepo(pc: string | null): string {
+  const last = readLast(LAST_REPO_KEY, pc);
+  if (last || !pc) return last ?? "~/projects";
+  const used = Object.values(storeApi.getState().records)
+    .filter((r) => r.repo_path && computerOf(r.id) === pc && isListedRecord(r))
+    .sort((a, b) => b.updated_at - a.updated_at)[0]?.repo_path;
+  return used ?? markFor(pc, "~/projects");
 }
 
 const LAST_PROFILE_KEY = "plyfold.lastProfile";
@@ -32,19 +48,20 @@ const LAST_PROFILE_KEY = "plyfold.lastProfile";
  * Profile a new session starts with: the one chosen in Settings, else the one used last, else the first profile with
  * its own name (falling back to any profile)
  */
-export function defaultProfile(profiles: ProfileSummary[], setting: string | undefined, last = readLastProfile()): string | null {
+export function defaultProfile(profiles: ProfileSummary[], setting: string | undefined, last = readLast(LAST_PROFILE_KEY, null)): string | null {
   const has = (n: string | null | undefined) => !!n && profiles.some((p) => p.name === n);
   if (has(setting)) return setting!;
   if (has(last)) return last;
-  return (profiles.find((p) => p.name !== p.agent) ?? profiles[0])?.name ?? null;
+  return (profiles.find((p) => plainOf(p.name) !== p.agent) ?? profiles[0])?.name ?? null;
 }
 
-function readLastProfile(): string | null {
-  try {
-    return localStorage.getItem(LAST_PROFILE_KEY);
-  } catch {
-    return null;
-  }
+/** Where and as whom a draft starts on a computer (null: this one) */
+function startOn(pc: string | null): Pick<Draft, "profile" | "repo"> {
+  const { profiles, settings } = storeApi.getState();
+  return {
+    profile: pc ? defaultProfile(profilesOn(pc), undefined, readLast(LAST_PROFILE_KEY, pc)) : defaultProfile(profiles, settings.default_profile),
+    repo: lastRepo(pc),
+  };
 }
 
 export const draftActions = (set: SetState, get: GetState) =>
@@ -67,7 +84,7 @@ export const draftActions = (set: SetState, get: GetState) =>
       get().updateDraft(id, { busy: true, error: null, startingPrompt });
       try {
         try {
-          localStorage.setItem(LAST_REPO_KEY, d.repo);
+          localStorage.setItem(keyOn(LAST_REPO_KEY, computerOf(d.repo)), d.repo);
         } catch {
           // Continue even if saving fails
         }
@@ -131,7 +148,7 @@ export const draftActions = (set: SetState, get: GetState) =>
       }
     },
 
-    newDraft: (initialPrompt, slot, fresh) => {
+    newDraft: (initialPrompt, slot, fresh, pc = null) => {
       const prompt = typeof initialPrompt === "string" ? initialPrompt : "";
       // An empty pane beside others was split off to be filled
       if (slot === undefined && !get().panes[get().focusedPane] && openTabs(get()).length > 0) slot = get().focusedPane;
@@ -154,8 +171,7 @@ export const draftActions = (set: SetState, get: GetState) =>
         drafts: {
           ...s.drafts,
           [id]: {
-            profile: defaultProfile(s.profiles, s.settings.default_profile),
-            repo: lastRepo(),
+            ...startOn(pc),
             worktree: s.settings.worktree_default,
             chat: false,
             choices: {},
@@ -167,6 +183,9 @@ export const draftActions = (set: SetState, get: GetState) =>
       void get().openInPane(id, slot, "new-session");
       if (prompt) get().insertIntoComposer(id, prompt);
     },
+
+    moveDraft: (id, pc) =>
+      get().updateDraft(id, { ...startOn(pc), base: null, choices: {}, compare: get().drafts[id]?.compare && [], compareChoices: {}, error: null }),
 
     updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
@@ -235,8 +254,8 @@ export const draftActions = (set: SetState, get: GetState) =>
           return null;
         }
         try {
-          if (!d.chat) localStorage.setItem(LAST_REPO_KEY, d.repo);
-          localStorage.setItem(LAST_PROFILE_KEY, d.profile);
+          if (!d.chat) localStorage.setItem(keyOn(LAST_REPO_KEY, computerOf(d.repo)), d.repo);
+          localStorage.setItem(keyOn(LAST_PROFILE_KEY, computerOf(d.profile)), d.profile);
         } catch {
           // Continue even if saving fails
         }

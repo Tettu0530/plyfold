@@ -73,4 +73,5 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchTitle: "Начальная ветка: {branch}",
   modeUltra: "Рабочий процесс Ultra",
   ultraDetail: "Выбранный профиль запускает оркестратор. Перед стартом запрашивается разрешение.",
+  computer: "Компьютер для запуска",
 };

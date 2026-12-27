@@ -148,7 +148,7 @@ async fn sessions_write_back_and_forth_without_a_grant() {
     let handoff = eng.prepare_session_message(&source.id, &target.id, "Please request a review").unwrap();
     assert!(handoff.contains(&format!("with session {:?}", target.id)) && !handoff.contains("grant"));
     // Work for profiles named with @: the agent delegates it; only to profiles that exist
-    let named = |name: &str| [plyfold_core::mailbox::MentionedProfile { name: name.into(), address: "Mock".into() }];
+    let named = |name: &str| [plyfold_core::mailbox::MentionedProfile { name: name.into(), address: "Mock".into(), computer: None }];
     let task = eng.prepare_profile_task(&source.id, &named("mock"), "@Mock write the tests").unwrap();
     assert!(
         task.contains(r#"[{"name":"mock","address":"Mock"}]. Use the delegate tool"#) && task.ends_with("User instruction:\n@Mock write the tests"),
@@ -933,6 +933,11 @@ async fn a_prompt_from_outside_is_shown_and_what_waits_can_be_answered_once() {
     eng.prompt_from_outside(&s.id, "look", &[photo]).await.unwrap();
     let shown = |e: &EngineEvent| matches!(e, EngineEvent::Update { update, .. } if update["text"] == "look" && update["prompt"].as_array().is_some_and(|b| b.len() == 2));
     wait_for(&mut rx, shown).await;
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
+
+    // One typed in a window says which, so that window can leave it out and another computer's shows it
+    eng.prompt_from_window(&s.id, "typed", &[], "w1".into()).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["text"] == "typed" && update["sender"] == "w1")).await;
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     eng.close_session(&s.id).await.unwrap();
 }
@@ -1945,6 +1950,92 @@ async fn delegate_hands_a_late_answer_back_as_a_message() {
     assert!(prompts.contains("Plyfold reply from session") && prompts.contains(&started.session));
     eng.close_session(&started.session).await.unwrap();
     eng.close_session(&parent.id).await.unwrap();
+}
+
+/// The way to another computer, which is another engine here
+struct Other(Engine);
+
+impl plyfold_core::errand::Elsewhere for Other {
+    fn start(&self, _: &str, errand: plyfold_core::errand::Errand) -> plyfold_core::errand::Reply<plyfold_core::delegate::DelegateResult> {
+        let eng = self.0.clone();
+        Box::pin(async move { eng.start_errand(errand).await.map_err(|e| plyfold_core::errand::ElsewhereError::Refused(e.to_string())) })
+    }
+    fn ended(&self, _: &str, session: &str) -> plyfold_core::errand::Reply<Option<plyfold_core::errand::ErrandEnd>> {
+        let answer = self.0.errand_ended(session).map_err(|e| plyfold_core::errand::ElsewhereError::Refused(e.to_string()));
+        Box::pin(async move { answer })
+    }
+    fn known_as(&self, computer: &str, session: &str) -> String {
+        format!("pc-{computer}!{session}")
+    }
+}
+
+#[tokio::test]
+async fn work_goes_to_another_computer_only_by_the_persons_mention_and_once() {
+    use plyfold_core::delegate::DelegateStatus;
+    use plyfold_core::mailbox::MentionedProfile;
+    let root = tmp("errand");
+    let (here_repo, there_repo) = (root.join("here/app"), root.join("there/copy"));
+    for (repo, url) in [(&here_repo, "https://me@github.com/me/app.git"), (&there_repo, "git@GitHub.com:me/app")] {
+        std::fs::create_dir_all(repo).unwrap();
+        git_repo(repo);
+        assert!(std::process::Command::new("git").args(["remote", "add", "origin", url]).current_dir(repo).status().unwrap().success());
+    }
+    let (eng, other) = (engine(&root.join("a"), 60_000), engine(&root.join("b"), 60_000));
+    eng.set_elsewhere(std::sync::Arc::new(Other(other.clone())));
+    let start =
+        |repo: &std::path::Path| StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.into(), worktree: false, ..Default::default() };
+    let parent = eng.start_session(start(&here_repo)).await.unwrap();
+    let bystander = eng.start_session(start(&here_repo)).await.unwrap();
+
+    // The same repository there, whatever its folder is called; a computer that has no session in it does not know it
+    let origin = plyfold_worktree::origin_key(&here_repo);
+    assert!(other.errand_place("mock", origin.as_deref(), "app").is_err());
+    let known = other.start_session(start(&there_repo)).await.unwrap();
+    let (agent, repo) = other.errand_place("mock", origin.as_deref(), "app").unwrap();
+    assert!(other.errand_place("nope", origin.as_deref(), "app").is_err() && other.errand_place("mock", Some("github.com/me/else"), "copy").is_err());
+
+    // A computer the agent makes up is refused
+    let ask = |computer: &str| {
+        let mut req = delegate_request("mock-keyed", "say hello", None);
+        req.computer = Some(computer.into());
+        req
+    };
+    assert!(eng.delegate(&parent.id, ask("mini")).await.is_err());
+
+    let place = plyfold_core::errand::Place { computer: "aa".into(), computer_name: "mini".into(), profile: "mock".into(), agent, repo };
+    let handle = eng.grant_errand(&parent.id, place).unwrap();
+    let named = |name: &str| [MentionedProfile { name: name.into(), address: "mini-Mock".into(), computer: Some(handle.clone()) }];
+    let prompt = eng.prepare_profile_task(&parent.id, &named("mock"), "@mini-Mock say hello").unwrap();
+    assert!(prompt.contains(&handle) && prompt.contains("pass that value as computer"), "{prompt}");
+    assert!(eng.prepare_profile_task(&parent.id, &named("mock-keyed"), "x").is_err());
+    assert!(eng.delegate(&bystander.id, ask(&handle)).await.is_err(), "another session's agent cannot use it");
+
+    let mut rx = eng.subscribe();
+    let started = eng.delegate(&parent.id, ask(&handle)).await.unwrap();
+    assert_eq!((started.status, started.computer.as_deref()), (DelegateStatus::Running, Some("mini")));
+    assert_eq!(started.started_from, plyfold_worktree::head(&there_repo));
+    assert!(eng.delegate(&parent.id, ask(&handle)).await.is_err(), "once");
+    // It is a session of the other one, with the profile the person named whatever the agent asked for
+    let id = started.session.strip_prefix("pc-aa!").unwrap();
+    let child = other.store().get_session(id).unwrap();
+    assert_eq!((child.profile.as_str(), child.delegate_of), ("mock", Some(format!("elsewhere:{}", parent.id))));
+    assert!(child.worktree_path.is_some() && other.errand_ended(&known.id).is_err());
+
+    tokio::time::timeout(Duration::from_secs(30), wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == parent.id)))
+        .await
+        .expect("the answer was not handed back");
+    let prompts: String = eng.store().events(&parent.id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect();
+    assert!(
+        prompts.contains("Plyfold reply from session")
+            && prompts.contains("echo: say hello")
+            && prompts.contains("it cannot be messaged")
+            && prompts.contains("started_from")
+    );
+    assert_eq!(eng.readable_result(&parent.id, &started.session).unwrap(), "echo: say hello");
+    assert!(eng.readable_result(&bystander.id, &started.session).is_err());
+    for (e, id) in [(&eng, &parent.id), (&eng, &bystander.id), (&other, &known.id), (&other, &id.to_string())] {
+        e.close_session(id).await.unwrap();
+    }
 }
 
 fn workflow_request(script: &str) -> plyfold_core::workflow::WorkflowRequest {

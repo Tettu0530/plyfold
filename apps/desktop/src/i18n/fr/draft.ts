@@ -73,4 +73,5 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchTitle: "Branche de départ : {branch}",
   modeUltra: "Workflow Ultra",
   ultraDetail: "Le profil choisi exécute l'orchestrateur. Le démarrage demande d'abord l'autorisation.",
+  computer: "Ordinateur d’exécution",
 };

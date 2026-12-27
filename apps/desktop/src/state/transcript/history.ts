@@ -280,12 +280,13 @@ export function historyReader(): HistoryReader {
       steering.set(msg.id, { prompt: params?.prompt, event: e.id });
     } else if (inbound && !msg.method && steering.has(msg.id)) {
       const sent = steering.get(msg.id);
-      if ((msg.result as { outcome?: string } | undefined)?.outcome === "injected" && sent) t = addPromptBlocks(t, sent.prompt, e.ts || null, true, sent.event);
+      if ((msg.result as { outcome?: string } | undefined)?.outcome === "injected" && sent)
+        t = addPromptBlocks(t, sent.prompt, e.ts || null, true, sent.event, e.session_id);
       steering.delete(msg.id);
     } else if (outbound && msg.method === "session/prompt") {
       const sid = str(params?.sessionId);
       if (sid) parentAcpSid = sid;
-      t = addPromptBlocks({ ...t, inTurn: true }, params?.prompt, e.ts || null, true, e.id);
+      t = addPromptBlocks({ ...t, inTurn: true }, params?.prompt, e.ts || null, true, e.id, e.session_id);
       startedAt = e.ts;
       firstTextAt = 0;
       chars = 0;

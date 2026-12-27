@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import type { AttachmentPreview, ImageRef } from "@/lib/attachments";
+import { computerOf } from "@/lib/computerMark";
 
 interface Preview {
   src: string;
@@ -129,24 +130,31 @@ export function useFileImage(path: string | null, refreshKey = 0): string | null
 /** The image's data URL: the one it already has, or read from its path. null while loading or for non-images */
 /** An image sent earlier, read from the log (cached with the dropped files, by the same rule) */
 export function loadPromptImage(ref: ImageRef): Promise<string | null> {
-  return cached(`log:${ref.event}:${ref.index}`, () => (inTauri ? api.promptImage(ref.event, ref.index).catch(() => null) : Promise.resolve(null)));
+  return cached(`log:${computerOf(ref.session) ?? ""}:${ref.event}:${ref.index}`, () =>
+    inTauri ? api.promptImage(ref.event, ref.index, ref.session).catch(() => null) : Promise.resolve(null),
+  );
 }
 
 export function useImageSrc(preview: AttachmentPreview): string | null {
   const [src, setSrc] = useState<string | null>(preview.src ?? null);
   const refEvent = preview.ref?.event;
   const refIndex = preview.ref?.index;
+  const refSession = preview.ref?.session;
   useEffect(() => {
     if (preview.src || preview.kind !== "image") return;
     const pending =
-      refEvent !== undefined && refIndex !== undefined ? loadPromptImage({ event: refEvent, index: refIndex }) : preview.path ? loadImage(preview.path) : null;
+      refEvent !== undefined && refIndex !== undefined
+        ? loadPromptImage({ event: refEvent, index: refIndex, session: refSession })
+        : preview.path
+          ? loadImage(preview.path)
+          : null;
     if (!pending) return;
     let alive = true;
     void pending.then((s) => alive && setSrc(s));
     return () => {
       alive = false;
     };
-  }, [preview.src, preview.kind, preview.path, refEvent, refIndex]);
+  }, [preview.src, preview.kind, preview.path, refEvent, refIndex, refSession]);
   return preview.src ?? src;
 }
 

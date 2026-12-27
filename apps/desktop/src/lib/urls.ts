@@ -1,5 +1,7 @@
 // Local web addresses printed by commands (dev servers and the like), for the preview pane
 
+import { besides } from "./computerMark";
+
 // Terminal colour codes (Vite and others colour their "Local:" line)
 // eslint-disable-next-line no-control-regex -- matching the escape character is the point
 const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
@@ -142,7 +144,7 @@ export function isSharePath(path: string): boolean {
 }
 
 /** Parse a local `file://` link (including optional `#L10` / `#L10-L20` line anchors) into a filesystem path. */
-export function parseFileLink(href: string | undefined): FileLinkTarget | null {
+export function parseFileLink(href: string | undefined, base?: string | null): FileLinkTarget | null {
   if (!href || !/^file:/i.test(href)) return null;
   let url: URL;
   try {
@@ -156,7 +158,8 @@ export function parseFileLink(href: string | undefined): FileLinkTarget | null {
   // file:///C:/x → /C:/x
   if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
   if (!path || hasControlChar(path) || isSharePath(path)) return null;
-  return { path, ...parseLineHash(url.hash) };
+  // Named in a session on another computer: a file over there
+  return { path: besides(base, path), ...parseLineHash(url.hash) };
 }
 
 /** Resolve a relative link (e.g. `./guide.md#L12`) from a Markdown file's parent directory. */
@@ -169,7 +172,7 @@ export function resolveRelativeFileLink(base: string, href: string | undefined):
   const queryAt = withoutHash.indexOf("?");
   const rawRel = decodePath(queryAt >= 0 ? withoutHash.slice(0, queryAt) : withoutHash);
   if (!rawRel || hasControlChar(rawRel) || (rawRel.startsWith("/") && isSharePath(rawRel))) return null;
-  if (rawRel.startsWith("/") || /^[A-Za-z]:[\\/]/.test(rawRel)) return { path: rawRel, ...parseLineHash(hash) };
+  if (rawRel.startsWith("/") || /^[A-Za-z]:[\\/]/.test(rawRel)) return { path: besides(base, rawRel), ...parseLineHash(hash) };
 
   const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
   const normalizedBase = base.replace(/[\\/]+$/, "");

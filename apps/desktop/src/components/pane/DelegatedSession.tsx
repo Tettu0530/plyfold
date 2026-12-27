@@ -1,3 +1,4 @@
+import { useProfilesOf } from "@/state/store/links";
 import { isStopped } from "@/lib/types";
 // A session another session's agent started with the delegate tool, shown in the starting session's side panel the way
 // a subagent is: its transcript, its state and a Stop control. Unlike a subagent it is a full Plyfold session, so it
@@ -10,7 +11,7 @@ import { CHILD_LIST, delegatedPaneId, isBusyStatus, loadSession, useStore } from
 import type { ToolCall } from "@/state/transcript";
 import { seconds } from "@/lib/format";
 import { delegatedSession } from "@/state/toolGroups";
-import { agentName, ProviderLogo, Spinner } from "../icons";
+import { ProviderLogo, Spinner, profileOf, profileTitle } from "../icons";
 import { ChildCard, ChildHeader, ChildRow, sessionAsChild } from "./ChildCard";
 import { useNow } from "./useNow";
 import { Composer } from "./Composer";
@@ -23,16 +24,13 @@ const EMPTY: never[] = [];
 /** "Codex 仕事用 · gpt-6.3-astra": which profile the session runs under, and its model when it reports one */
 function useProfileLine(sessionId: string): { agent: string; text: string } | null {
   const record = useStore((s) => s.records[sessionId]);
-  const profileLabel = useStore((s) => {
-    const r = s.records[sessionId];
-    return r ? s.profiles.find((p) => p.name === r.profile)?.label || null : null;
-  });
+  const summary = useProfilesOf(sessionId).find((p) => p.name === record?.profile);
   const model = useStore((s) => {
     const option = s.sessions[sessionId]?.info?.config.find((o) => o.category === "model");
     return option?.choices.find((c) => c.value === option.current)?.name ?? option?.current ?? null;
   });
   if (!record) return null;
-  const profile = record.profile === record.agent ? agentName(record.agent) : profileLabel || record.profile;
+  const profile = summary ? profileTitle(summary) : profileOf(record);
   return { agent: record.agent, text: [profile, model].filter(Boolean).join(" · ") };
 }
 

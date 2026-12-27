@@ -27,8 +27,11 @@ pub const MAX_PAGE: usize = 30_000;
 /// The longest answer kept whole (for a workflow's script and read_result)
 const MAX_FULL_ANSWER: usize = 1024 * 1024;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DelegateRequest {
+    /// The handle of another computer the person named (see errand)
+    #[serde(default)]
+    pub computer: Option<String>,
     /// A profile name, or an agent name for its default profile
     pub profile: String,
     pub prompt: String,
@@ -46,7 +49,7 @@ pub struct DelegateRequest {
     pub access: plyfold_store::Access,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DelegateStatus {
     /// The turn ended normally
@@ -58,31 +61,56 @@ pub enum DelegateStatus {
     Running,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DelegateResult {
     pub session: String,
+    /// The other computer it works on, which has its branch and its changes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
     pub title: String,
     pub profile: String,
     pub status: DelegateStatus,
     /// The child's final answer (the text after its last tool call), cut to MAX_ANSWER
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The commit its branch started from, when it works on another computer: that one's copy may be behind this one's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Changes>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Problems that did not stop the task (a model or effort the profile does not offer)
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Changes {
     pub files: usize,
     pub added: u64,
     pub removed: u64,
+}
+
+impl DelegateResult {
+    /// It has only just started
+    pub(crate) fn running(rec: plyfold_store::SessionRecord, notes: Vec<String>) -> Self {
+        Self {
+            session: rec.id,
+            computer: None,
+            title: rec.title,
+            profile: rec.profile,
+            status: DelegateStatus::Running,
+            answer: None,
+            started_from: None,
+            branch: rec.branch,
+            changes: None,
+            error: None,
+            notes,
+        }
+    }
 }
 
 /// A profile a delegating agent can choose
@@ -124,10 +152,9 @@ impl Engine {
             return Err(refused("A delegated session cannot delegate further."));
         }
         let repo = asking.repo_path.clone().ok_or_else(|| refused("Delegating needs a repository."))?;
-        // A long prompt is handed over as a file (see prompt_file); only one over the cap is refused
-        crate::prompt_file::check_prompt(&req.prompt).map_err(|e| refused(&e))?;
-        if !self.inner.profile_exists(&req.profile) {
-            return Err(refused(&format!("There is no profile named {}. Call list_profiles for the names.", req.profile)));
+        if let Some(handle) = req.computer.clone().filter(|h| !h.is_empty()) {
+            crate::prompt_file::check_prompt(&req.prompt).map_err(|e| refused(&e))?;
+            return self.delegate_elsewhere(parent, &handle, req).await;
         }
         let active = store
             .list_sessions()?
@@ -141,8 +168,41 @@ impl Engine {
             return Err(refused(&format!("{MAX_ACTIVE} delegated sessions are already working. Wait for one to finish.")));
         }
 
+        let (child, mut events, notes) = self.start_delegated(parent, &repo, &req).await?;
+        // Starting the agent counts against the wait: the caller's tool timeout runs from its call
+        let wait = req.wait_seconds.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT).saturating_sub(started.elapsed());
+        match tokio::time::timeout(wait, turn_end(self, &mut events, &child.id)).await {
+            Ok(end) => Ok(self.delegate_result(&child.id, end, notes)),
+            Err(_) => {
+                // Hand the answer over when it comes, as a message to the session that asked
+                let engine = self.clone();
+                let (child_id, parent_id) = (child.id.clone(), parent.to_string());
+                tokio::spawn(async move {
+                    let end = turn_end(&engine, &mut events, &child_id).await;
+                    let result = engine.delegate_result(&child_id, end, Vec::new());
+                    engine.hand_back(&child_id, &parent_id, &result).await;
+                });
+                Ok(DelegateResult::running(store.get_session(&child.id)?, notes))
+            }
+        }
+    }
+
+    /// Start `req` in `repo` and send it its prompt. `asker` becomes its `delegate_of`. The events are listened to from
+    /// before the prompt, so a quick turn cannot end unseen
+    pub(crate) async fn start_delegated(
+        &self,
+        asker: &str,
+        repo: &str,
+        req: &DelegateRequest,
+    ) -> Result<(plyfold_store::SessionRecord, tokio::sync::broadcast::Receiver<EngineEvent>, Vec<String>), CoreError> {
+        let store = self.store();
+        // A long prompt is handed over as a file (see prompt_file); only one over the cap is refused
+        crate::prompt_file::check_prompt(&req.prompt).map_err(|e| refused(&e))?;
+        if !self.inner.profile_exists(&req.profile) {
+            return Err(refused(&format!("There is no profile named {}. Call list_profiles for the names.", req.profile)));
+        }
         let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
-        let worktree = plyfold_worktree::head(std::path::Path::new(&repo)).is_some();
+        let worktree = plyfold_worktree::head(std::path::Path::new(repo)).is_some();
         // Without a worktree it would work in the repository itself: then it only reads
         let access = if worktree { req.access } else { plyfold_store::Access::ReadOnly };
         let access_map = &self.inner.workflow_access;
@@ -151,7 +211,7 @@ impl Engine {
                 StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree, ..Default::default() },
                 |rec| {
                     // Before the workspace event, so the window learns the parent with the rest of the record
-                    let _ = store.set_delegate_of(&rec.id, parent);
+                    let _ = store.set_delegate_of(&rec.id, asker);
                     // Before its agent can ask anything, so no request reaches the person
                     access_map.lock().unwrap().insert(rec.id.clone(), (access, None));
                 },
@@ -174,36 +234,9 @@ impl Engine {
         }
 
         let prompt = self.prompt_to_send(&child.id, &req.prompt).await?;
-        // Listen before sending, so a quick turn cannot end unseen
-        let mut events = self.subscribe();
+        let events = self.subscribe();
         self.prompt(&child.id, &prompt).await?;
-        // Starting the agent counts against the wait: the caller's tool timeout runs from its call
-        let wait = req.wait_seconds.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT).saturating_sub(started.elapsed());
-        match tokio::time::timeout(wait, turn_end(self, &mut events, &child.id)).await {
-            Ok(end) => Ok(self.delegate_result(&child.id, end, notes)),
-            Err(_) => {
-                // Hand the answer over when it comes, as a message to the session that asked
-                let engine = self.clone();
-                let (child_id, parent_id) = (child.id.clone(), parent.to_string());
-                tokio::spawn(async move {
-                    let end = turn_end(&engine, &mut events, &child_id).await;
-                    let result = engine.delegate_result(&child_id, end, Vec::new());
-                    engine.hand_back(&child_id, &parent_id, &result).await;
-                });
-                let rec = store.get_session(&child.id)?;
-                Ok(DelegateResult {
-                    session: rec.id,
-                    title: rec.title,
-                    profile: rec.profile,
-                    status: DelegateStatus::Running,
-                    answer: None,
-                    branch: rec.branch,
-                    changes: None,
-                    error: None,
-                    notes,
-                })
-            }
-        }
+        Ok((child, events, notes))
     }
 
     pub(crate) fn delegate_result(&self, child: &str, end: TurnEnd, notes: Vec<String>) -> DelegateResult {
@@ -223,10 +256,12 @@ impl Engine {
         };
         DelegateResult {
             session: child.to_string(),
+            computer: None,
             title: rec.as_ref().map(|r| r.title.clone()).unwrap_or_default(),
             profile: rec.as_ref().map(|r| r.profile.clone()).unwrap_or_default(),
             status,
             answer: answer.map(|a| cut_for_context(a, child, MAX_ANSWER)),
+            started_from: None,
             branch: rec.and_then(|r| r.branch),
             changes: changes.filter(|c| c.files > 0),
             error,
@@ -238,7 +273,7 @@ impl Engine {
     async fn hand_back(&self, child: &str, parent: &str, result: &DelegateResult) {
         let (Ok(from), Ok(to)) = (self.store().get_session(child), self.store().get_session(parent)) else { return };
         let text = serde_json::to_string_pretty(result).unwrap_or_default();
-        self.deliver_delegate_result(from, to, text).await;
+        self.deliver_delegate_result((&from).into(), to, text).await;
     }
 }
 

@@ -1,3 +1,4 @@
+import { useProfilesOf } from "@/state/store/links";
 import { ArrowUp, GitBranch, Play, Square } from "lucide-react";
 import { memo, useEffect, useId, useMemo, useState } from "react";
 
@@ -31,7 +32,7 @@ export const CompareReview = memo(function CompareReview({
 }) {
   const t = useT();
   const id = candidate.id;
-  const profiles = useStore((s) => s.profiles);
+  const profiles = useProfilesOf(id);
   const records = useStore((s) => s.records);
   const reviews = useMemo(
     () =>

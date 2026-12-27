@@ -28,6 +28,7 @@ pub mod compare_summary;
 mod daily_limits;
 pub mod delegate;
 mod elicitation;
+pub mod errand;
 mod error;
 mod events;
 mod fork;
@@ -142,6 +143,8 @@ struct Inner {
     approval_modes: Mutex<HashMap<String, ApprovalMode>>,
     /// Workflows allowed and still running
     workflows: workflow::Registry,
+    /// Work for other computers, and from them
+    errands: Mutex<errand::Errands>,
     /// Tool calls counted so far, by session (a workflow's activity)
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
     /// A delegated session's last answer, by session, with the log position it was read at (see delegate::full_answer)
@@ -327,6 +330,7 @@ impl Engine {
                 resume_seq: AtomicU64::new(0),
                 approval_modes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
+                errands: Mutex::default(),
                 tool_tallies: Mutex::new(HashMap::new()),
                 answers: Mutex::new(HashMap::new()),
                 workflow_access: Mutex::new(HashMap::new()),

@@ -1,5 +1,6 @@
 // Prompt attachments (images, files): the wire format (same as the engine's Attachment) and the preview shown in the UI
 
+import { besides, computerOf } from "@/lib/computerMark";
 import { baseName, isImagePath } from "./paths";
 
 /** Shape sent to the engine (Attachment in crates/plyfold-core/src/attach.rs) */
@@ -20,6 +21,8 @@ export interface AttachmentPreview {
 }
 
 export interface ImageRef {
+  /** The session whose log it is in: says which computer to ask */
+  session?: string;
   event: number;
   index: number;
 }
@@ -60,16 +63,16 @@ export function fromPath(path: string): Attached {
 
 /** Rebuild previews from sent session/prompt blocks (when rebuilding a conversation from the log) */
 /** Previews of a prompt's attachments. With the log `event` the prompt came from, images are referred to, not copied */
-export function previewsOfPrompt(blocks: unknown[], event?: number): AttachmentPreview[] {
+export function previewsOfPrompt(blocks: unknown[], event?: number, session?: string): AttachmentPreview[] {
   const out: AttachmentPreview[] = [];
   for (const [index, b] of blocks.entries()) {
     const o = b as { type?: string; data?: string; mimeType?: string; uri?: string; name?: string };
-    const path = o.uri?.startsWith("file://") ? decodeURIComponent(o.uri.slice("file://".length)) : undefined;
+    const path = o.uri?.startsWith("file://") ? besides(session, decodeURIComponent(o.uri.slice("file://".length))) : undefined;
     if (o?.type === "image" && typeof o.data === "string") {
       const name = path ? baseName(path) : "image";
       out.push(
         event !== undefined
-          ? { kind: "image", name, ref: { event, index } }
+          ? { kind: "image", name, ref: { event, index, ...(computerOf(session) && { session }) } }
           : { kind: "image", name, src: `data:${o.mimeType ?? "image/png"};base64,${o.data}` },
       );
     } else if (o?.type === "resource_link" && typeof o.name === "string") {

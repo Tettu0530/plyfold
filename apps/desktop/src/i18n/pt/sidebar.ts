@@ -50,4 +50,6 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitChecksPassed: "As verificações passaram",
   gitChanges: "{count, plural, one {# arquivo} other {# arquivos}} com alterações não commitadas",
   gitAhead: "{count, plural, one {# commit} other {# commits}} para enviar (push)",
+  thisComputer: "Este computador",
+  newSessionOn: "Nova sessão em {name}",
 };

@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { resolveFileHits } from "./Mention";
-import { addressRange, profileAddresses, profileInstruction, profilePrompt, recipientMentions, recipientsRange, writtenMessage } from "@/lib/sessionAddress";
+import {
+  profileThere,
+  addressRange,
+  profileAddresses,
+  profileInstruction,
+  profilePrompt,
+  recipientMentions,
+  recipientsRange,
+  writtenMessage,
+} from "@/lib/sessionAddress";
 import { activeMention, hasMention, insertMention, mentionAt, placeRecipient, removeMention } from "@/lib/mention";
 
 describe("mentions", () => {
@@ -56,6 +65,8 @@ describe("mentions", () => {
   it("reads a queued message back as it was written", () => {
     const task =
       'Plyfold profile handoff. The user selected these profiles: [{"address":"a]. b","name":"codex"}]. Use the delegate tool from plyfold-mailbox once.\n\nUser instruction:\n@Codex Fix it\n\nThanks';
+    const there = task.replace('"address"', '"computer":"00112233445566aa.x_y-z","address"');
+    expect(profilePrompt(there)?.profiles[0].id).toBe("profile:pc-00112233445566aa!codex");
     expect(profilePrompt(task)).toEqual({ profiles: [{ id: "profile:codex", address: "a]. b" }], text: "@Codex Fix it\n\nThanks" });
     const handoff = (text: string) =>
       `Plyfold session handoff. The user selected this recipient: {"id":"s2","title":"Docs","agent":"claude"}. Use the send_message tool from plyfold-mailbox.\n\nUser instruction:\n${text}`;
@@ -176,5 +187,26 @@ describe("mentions", () => {
     expect(resolveFileHits(prev, "/repo", 12, "comp")).toEqual({ hits: [], fresh: false });
     expect(resolveFileHits(prev, "/other", 4, "co")).toEqual({ hits: [], fresh: false });
     expect(resolveFileHits(null, "/repo", 4, "co")).toEqual({ hits: [], fresh: false });
+  });
+});
+
+describe("naming only a computer", () => {
+  const there = [
+    { name: "pc-00112233445566aa!work", agent: "claude" },
+    { name: "pc-00112233445566aa!codex", agent: "codex" },
+    { name: "pc-00112233445566aa!codex-2", agent: "codex" },
+  ];
+  it("takes the profile called the same, then the same agent, then the first", () => {
+    expect(profileThere(there, { name: "codex-2", agent: "codex" })).toBe(there[2]);
+    expect(profileThere(there, { name: "mine", agent: "codex" })).toBe(there[1]);
+    expect(profileThere(there, { name: "gemini", agent: "gemini" })).toBe(there[0]);
+    expect(profileThere(there, undefined)).toBe(there[0]);
+  });
+  it("keeps the computer apart from its profiles in the text", () => {
+    const recipients = [
+      { id: "profile:pc-00112233445566aa!codex", address: "mac-studio" },
+      { id: "profile:pc-00112233445566aa!work", address: "mac-studio-Work" },
+    ];
+    expect(recipientMentions("@mac-studio と @mac-studio-Work に", recipients)?.tokens.map((t) => t.address)).toEqual(["mac-studio", "mac-studio-Work"]);
   });
 });
