@@ -30,7 +30,7 @@ import { FadingText, markStreamingText, useNewLineFade, useStreamingFade, type F
 /** Open a link: local `file://` links open in a Plyfold file pane; web links open in the default browser */
 export function openLink(href: string | undefined, relativeBase?: string) {
   if (!href) return;
-  const file = parseFileLink(href) ?? (relativeBase ? resolveRelativeFileLink(relativeBase, href) : null);
+  const file = parseFileLink(href, relativeBase) ?? (relativeBase ? resolveRelativeFileLink(relativeBase, href) : null);
   if (file) {
     useStore.getState().openFile(file.path, file.line, file.endLine);
     return;

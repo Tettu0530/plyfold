@@ -1,12 +1,14 @@
 // Settings → Connections: turn it on, how to reach this computer from a phone, pairing, and the paired devices
-import { ExternalLink, RefreshCw, Smartphone } from "lucide-react";
+import { ExternalLink, Monitor, RefreshCw, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
+import { PLAIN_TEXT } from "@/lib/fields";
 import { age } from "@/lib/format";
+import { reloadLinks, useLinks } from "@/state/store/links";
 import type { RemoteAccess, RemoteStatus } from "@/lib/types";
 import { Spinner } from "./agentLogo";
 import { CopyButton } from "./pane/MessageActions";
@@ -124,7 +126,9 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
             {devices.map((d) => (
               <div key={d.id} className="flex items-center gap-4">
                 <span className="grow">{d.name}</span>
-                {d.approved ? (
+                {d.approved && d.computer ? (
+                  <ComputerState device={d.id} />
+                ) : d.approved ? (
                   <>
                     <span className="text-xs text-muted-foreground tabular-nums">{t("remote.lastSeen", { time: age(d.last_seen) })}</span>
                     <label className="flex items-center gap-2 text-xs">
@@ -135,21 +139,98 @@ export function RemoteSettings({ enabled, onChange }: { enabled: boolean; onChan
                 ) : (
                   <>
                     <span className="text-xs text-permission">{t("remote.awaitingApproval")}</span>
-                    <Button variant="outline" size="sm" onClick={() => set(d.id, "view")}>
+                    <Button variant="outline" size="sm" onClick={() => set(d.id, d.computer ? "full" : "view")}>
                       {t("remote.approve")}
                     </Button>
                   </>
                 )}
-                <Button variant="outline" size="sm" onClick={() => void api.remoteUnpair(d.id).then(load).catch(fail)}>
+                <Button variant="outline" size="sm" onClick={() => void api.remoteUnpair(d.id).then(reloadLinks).then(load).catch(fail)}>
                   {t(d.approved ? "remote.remove" : "remote.refuse")}
                 </Button>
               </div>
             ))}
-            {devices.length > 0 && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.operateHint")}</p>}
+            {devices.some((d) => !d.computer) && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.operateHint")}</p>}
+            {devices.some((d) => d.computer && !d.approved) && <p className="text-xs leading-relaxed">{t("remote.pcApproveComputer")}</p>}
           </div>
+          {status.address && <AddComputer onAdded={() => void load()} />}
         </>
       )}
     </>
+  );
+}
+
+/** Whether a linked computer answers, or what keeps it from working */
+function ComputerState({ device }: { device: string }) {
+  const t = useT();
+  const pc = useLinks((l) => l.computers.find((c) => c.device === device)?.id);
+  const connected = useLinks((l) => !!pc && l.connected[pc]);
+  const state = useLinks((l) => (pc ? l.states[pc] : undefined));
+  return (
+    <span className="text-xs text-muted-foreground">
+      {connected
+        ? t("remote.pcConnected")
+        : state === "waiting"
+          ? t("remote.pcWaitingThere")
+          : typeof state === "object"
+            ? t("remote.pcOtherVersion", { version: state.version || "—" })
+            : t("remote.pcNotConnected")}
+    </span>
+  );
+}
+
+/** Link another computer: its address and the code it shows */
+function AddComputer({ onAdded }: { onAdded: () => void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [address, setAddress] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!open)
+    return (
+      <Button variant="outline" size="sm" className="self-start" onClick={() => setOpen(true)}>
+        <Monitor aria-hidden />
+        {t("remote.pcAddComputer")}
+      </Button>
+    );
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.linkAdd(address, code);
+      await reloadLinks();
+      setOpen(false);
+      setAddress("");
+      setCode("");
+      onAdded();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const field = "h-8 rounded-md border border-input bg-transparent px-2 font-mono text-xs outline-none focus:border-ring";
+  return (
+    <form onSubmit={(e) => void add(e)} className="flex flex-col gap-3">
+      <h3 className="font-medium">{t("remote.pcAddComputer")}</h3>
+      <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.pcAddComputerHint")}</p>
+      <div className="flex items-end gap-2">
+        <label className="flex min-w-0 grow flex-col gap-1 text-xs">
+          {t("remote.pcAddress")}
+          <input {...PLAIN_TEXT} autoFocus required value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://" className={field} />
+        </label>
+        <label className="flex w-28 flex-col gap-1 text-xs">
+          {t("remote.pcCode")}
+          <input {...PLAIN_TEXT} required value={code} onChange={(e) => setCode(e.target.value)} className={field} />
+        </label>
+        <Button type="submit" variant="outline" size="sm" className="h-8" disabled={busy}>
+          {busy && <Spinner className="size-3.5" aria-hidden />}
+          {t("remote.pcConnect")}
+        </Button>
+      </div>
+      {error && <p className="text-xs text-error">{error}</p>}
+    </form>
   );
 }
 

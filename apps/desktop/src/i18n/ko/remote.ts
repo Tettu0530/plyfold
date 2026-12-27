@@ -115,4 +115,15 @@ export const remote = {
   consentHint: "Tailscale에서 내 기기의 연결을 허용하세요. 처음 한 번만 필요하며, 허용하면 자동으로 계속됩니다.",
   consent: "Tailscale에서 허용",
   refused: "Tailscale이 설정을 거부했습니다. 자동으로 다시 시도합니다.",
+  pcAddComputer: "컴퓨터 추가",
+  pcAddComputerHint:
+    "다른 컴퓨터의 Plyfold에서도 원격을 켜고, 그 화면에 표시되는 주소와 코드를 입력하세요. 상대가 승인하면 서로의 세션, 파일, 터미널을 조작할 수 있습니다.",
+  pcAddress: "주소",
+  pcCode: "코드",
+  pcConnect: "연결",
+  pcWaitingThere: "다른 컴퓨터의 승인 대기 중",
+  pcConnected: "연결됨",
+  pcNotConnected: "연결 안 됨",
+  pcOtherVersion: "Plyfold 버전이 다릅니다(상대: {version})",
+  pcApproveComputer: "승인하면 이 컴퓨터와 상대 컴퓨터가 서로 모든 작업을 할 수 있습니다.",
 } satisfies Record<string, string>;

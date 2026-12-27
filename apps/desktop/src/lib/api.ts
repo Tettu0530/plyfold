@@ -1,4 +1,5 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { computerOf } from "./computerMark";
+import { Channel, invoke, invokeOn, onLinkedEvent } from "./ipc";
 import type { AttachmentWire } from "./attachments";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -6,6 +7,8 @@ import type {
   RewindTurn,
   AppInfo,
   AppSettings,
+  LinkedComputer,
+  LinkState,
   RemoteAccess,
   RemoteStatus,
   ApprovalMode,
@@ -201,7 +204,10 @@ export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   readImage: (path: string) => invoke<string>("read_image", { path }),
   /** An image sent in a prompt, as a data: URL, by where it is in the log */
-  promptImage: (event: number, index: number) => invoke<string | null>("prompt_image", { event, index }),
+  promptImage: (event: number, index: number, session?: string) => {
+    const pc = computerOf(session);
+    return pc ? invokeOn<string | null>(pc, "prompt_image", { event, index }) : invoke<string | null>("prompt_image", { event, index });
+  },
   listDir: (root: string, rel: string) => invoke<DirEntry[]>("list_dir", { root, rel }),
   fileStates: (root: string) => invoke<FileState[]>("file_states", { root }),
   filePatch: (root: string, rel: string) => invoke<string>("file_patch", { root, rel }),
@@ -277,6 +283,17 @@ export const api = {
   /** Color the window again after a plugin with its theme changed */
   refreshWindowTheme: () => invoke<void>("refresh_window_theme"),
   remoteStatus: () => invoke<RemoteStatus>("remote_status"),
+  linkList: () => invoke<LinkedComputer[]>("link_list"),
+  /** Start hearing from the linked computers: "link" says when one is there, or no longer */
+  linkFollow: () => invoke<void>("link_follow"),
+  linkAdd: (address: string, code: string) => invoke<LinkedComputer>("link_add", { address, code }),
+  linkRemove: (id: string) => invoke<void>("link_remove", { id }),
+  linkState: (id: string) => invoke<LinkState>("link_state", { id }),
+  /** What a linked computer has going on, read when it connects */
+  sessionsOn: (pc: string) => invokeOn<SessionRecord[]>(pc, "list_sessions"),
+  resumesOn: (pc: string) => invokeOn<[string, number][]>(pc, "scheduled_resumes"),
+  mailOn: (pc: string) => invokeOn<[string, PendingMail][]>(pc, "waiting_mail"),
+  profilesOn: (pc: string) => invokeOn<ProfileSummary[]>(pc, "list_profiles"),
   remotePair: () => invoke<{ code: string; expires_at: number }>("remote_pair"),
   /** Also lets in a device that waits for approval */
   remoteSetAccess: (id: string, access: RemoteAccess) => invoke<void>("remote_set_access", { id, access }),
@@ -345,7 +362,8 @@ export function onArtifactEvent(handler: (e: ArtifactEvent) => void): Promise<Un
 }
 
 export function onEngineEvent(handler: (e: EngineEvent) => void): Promise<UnlistenFn> {
-  return listen<EngineEvent>("engine", (msg) => handler(msg.payload));
+  const here = listen<EngineEvent>("engine", (msg) => handler(msg.payload));
+  return Promise.all([here, onLinkedEvent(handler)]).then((offs) => () => offs.forEach((off) => off()));
 }
 
 /** invoke isn't available outside Tauri (when developing in a browser) */

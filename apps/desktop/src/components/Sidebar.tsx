@@ -1,10 +1,12 @@
 import { DropdownMenu } from "radix-ui";
-import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Pencil, Pin, Play, Settings2, X } from "lucide-react";
+import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Monitor, Pencil, Pin, Play, Settings2, X } from "lucide-react";
 import { Spinner } from "./icons";
 import { memo, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
+import { computerOf, plainOf } from "@/lib/computerMark";
+import { useLinks } from "@/state/store/links";
 import { cn } from "@/lib/utils";
 import { shownTabs } from "@/state/sessionLayouts";
 import {
@@ -62,13 +64,28 @@ export function Sidebar() {
   // Sessions in a view put away count as open: their rows stay
   const hidden = hideSuspended ? hiddenBySuspendFilter(listed, new Set([...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))])) : null;
   const hiddenKey = hidden ? [...hidden].join("\0") : "";
-  const { pinned, groups } = useMemo(() => {
+  const computers = useLinks((l) => l.computers);
+  const { pinned, groups, linked } = useMemo(() => {
     const shown = hiddenKey ? listed.filter((r) => !hiddenKey.split("\0").includes(r.id)) : listed;
     return {
       pinned: pinnedOf(shown),
-      groups: groupsOf(shown, sidebarSort, groupOrder),
+      groups: groupsOf(
+        shown.filter((r) => !computerOf(r.id)),
+        sidebarSort,
+        groupOrder,
+      ),
+      linked: computers
+        .filter((c) => !c.pending)
+        .map((c) => ({
+          computer: c,
+          groups: groupsOf(
+            shown.filter((r) => computerOf(r.id) === c.id),
+            sidebarSort,
+            groupOrder,
+          ),
+        })),
     };
-  }, [listed, hiddenKey, sidebarSort, groupOrder]);
+  }, [listed, hiddenKey, sidebarSort, groupOrder, computers]);
 
   const renderRow = (r: SessionRecord, showRepo?: boolean) => (
     <SessionRow
@@ -86,6 +103,29 @@ export function Sidebar() {
       switchToSession={switchToSession}
     />
   );
+  // A linked computer has conversations of its own
+  const renderGroup = ([repo, items]: [string, SessionRecord[]], pc?: string) => {
+    const key = pc && repo === CHAT_GROUP ? `${CHAT_GROUP}${pc}` : repo;
+    const isClosed = !!closed[key];
+    const label = repo === CHAT_GROUP ? chatGroupName || t("sidebar.conversations") : repoNames[repo] || repoName(repo || null);
+    return (
+      <div key={key} data-group-key={key} data-reorder-zone={zoneOfGroup(key)}>
+        <GroupHeader
+          label={label}
+          count={items.length}
+          closed={isClosed}
+          path={repo === CHAT_GROUP ? null : plainOf(repo)}
+          onToggle={() => setClosed((c) => ({ ...c, [key]: !c[key] }))}
+          onRename={(name) =>
+            repo === CHAT_GROUP ? useStore.getState().saveSettings({ chat_group_name: name.trim() }) : useStore.getState().renameRepoGroup(repo, name)
+          }
+          onPointerDown={(e) => startDrag(e, () => ({ kind: "group", key, title: label }))}
+        />
+        {!isClosed && items.map((r) => renderRow(r))}
+      </div>
+    );
+  };
+
   // Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed)
   const kept = useStore((s) => s.keptBranches);
   const { dismissKeptBranches } = useStore.getState();
@@ -120,27 +160,22 @@ export function Sidebar() {
           </div>
         )}
         <TaskQueue />
-        {groups.length === 0 && pinned.length === 0 && <p className="px-2 py-4 text-xs text-muted-foreground">{t("sidebar.empty")}</p>}
-        {groups.map(([repo, items]) => {
-          const isClosed = !!closed[repo];
-          const label = repo === CHAT_GROUP ? chatGroupName || t("sidebar.conversations") : repoNames[repo] || repoName(repo || null);
-          return (
-            <div key={repo} data-group-key={repo} data-reorder-zone={zoneOfGroup(repo)}>
-              <GroupHeader
-                label={label}
-                count={items.length}
-                closed={isClosed}
-                path={repo === CHAT_GROUP ? null : repo}
-                onToggle={() => setClosed((c) => ({ ...c, [repo]: !c[repo] }))}
-                onRename={(name) =>
-                  repo === CHAT_GROUP ? useStore.getState().saveSettings({ chat_group_name: name.trim() }) : useStore.getState().renameRepoGroup(repo, name)
-                }
-                onPointerDown={(e) => startDrag(e, () => ({ kind: "group", key: repo, title: label }))}
-              />
-              {!isClosed && items.map((r) => renderRow(r))}
-            </div>
-          );
-        })}
+        {linked.length > 0 && (
+          <ComputerHeader label={t("sidebar.thisComputer")} closed={!!closed[HERE]} onToggle={() => setClosed((c) => ({ ...c, [HERE]: !c[HERE] }))} />
+        )}
+        {groups.length === 0 && pinned.length === 0 && linked.length === 0 && <p className="px-2 py-4 text-xs text-muted-foreground">{t("sidebar.empty")}</p>}
+        {!(linked.length > 0 && closed[HERE]) && groups.map((group) => renderGroup(group))}
+        {linked.map(({ computer, groups: theirs }) => (
+          <div key={computer.id}>
+            <ComputerHeader
+              label={computer.name}
+              pc={computer.id}
+              closed={!!closed[computer.id]}
+              onToggle={() => setClosed((c) => ({ ...c, [computer.id]: !c[computer.id] }))}
+            />
+            {!closed[computer.id] && theirs.map((group) => renderGroup(group, computer.id))}
+          </div>
+        ))}
         {hidden && hidden.size > 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("sidebar.suspendedHidden", { count: hidden.size })}</p>}
       </div>
 
@@ -150,6 +185,39 @@ export function Sidebar() {
         {kept.length > 0 && <KeptBranches items={kept} onDismiss={dismissKeptBranches} />}
       </div>
     </nav>
+  );
+}
+
+/** Key of this computer's own part of the list, once others are linked */
+const HERE = "\0here";
+
+/** The top level of the list when other computers are linked */
+function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: string; closed: boolean; onToggle: () => void }) {
+  const t = useT();
+  const connected = useLinks((l) => !pc || l.connected[pc]);
+  const state = useLinks((l) => (pc ? l.states[pc] : undefined));
+  const why = connected
+    ? null
+    : state === "waiting"
+      ? t("remote.pcWaitingThere")
+      : typeof state === "object"
+        ? t("remote.pcOtherVersion", { version: state.version || "—" })
+        : t("remote.pcNotConnected");
+  return (
+    <button
+      type="button"
+      aria-expanded={!closed}
+      title={why ?? undefined}
+      onClick={onToggle}
+      className="mt-2 flex h-7 w-full items-center gap-1.5 rounded-md pr-2 pl-1 text-xs font-medium hover:bg-accent"
+    >
+      <span style={{ rotate: `${closed ? 0 : 90}deg` }} className="flex shrink-0 text-muted-foreground">
+        <ChevronRight className="size-3.5" aria-hidden />
+      </span>
+      <Monitor className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 shrink truncate text-left">{label}</span>
+      {why && <span className="ml-auto min-w-0 truncate font-normal text-muted-foreground">{why}</span>}
+    </button>
   );
 }
 

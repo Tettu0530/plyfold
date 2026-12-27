@@ -115,4 +115,15 @@ export const remote = {
   consentHint: "Allow connections from your own devices in Tailscale. This is needed only once, and setup then continues by itself.",
   consent: "Allow in Tailscale",
   refused: "Tailscale refused the setup. Plyfold keeps trying.",
+  pcAddComputer: "Add computer",
+  pcAddComputerHint:
+    "Turn on Remote in Plyfold there too, and enter the address and code this screen shows on it. Once approved there, each of the two can work on the other's sessions, files and terminals.",
+  pcAddress: "Address",
+  pcCode: "Code",
+  pcConnect: "Connect",
+  pcWaitingThere: "Waiting for approval on the other computer",
+  pcConnected: "Connected",
+  pcNotConnected: "Not connected",
+  pcOtherVersion: "Runs another version of Plyfold ({version})",
+  pcApproveComputer: "Approving lets this computer and the other one do everything on each other.",
 } satisfies Record<string, string>;

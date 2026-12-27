@@ -30,11 +30,11 @@ function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPre
 }
 
 /** `event`: the log event the prompt is in, when rebuilding from the log (its images are then referred to, not copied) */
-export function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean, event?: number): Transcript {
+export function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean, event?: number, session?: string): Transcript {
   const blocks = Array.isArray(prompt) ? (prompt as { type?: string; text?: string }[]) : [];
   // A rewound session's first prompt carries the conversation before it in a block of its own, not shown
   const text = blocks.map((b) => (b.type === undefined || b.type === "text" ? (isRewindContext(b.text ?? "") ? "" : (b.text ?? "")) : "")).join("");
-  return addUserPrompt(t, text, previewsOfPrompt(blocks, event), at, replay);
+  return addUserPrompt(t, text, previewsOfPrompt(blocks, event, session), at, replay);
 }
 
 export function beginTurn(t: Transcript, prompt: string, attachments: AttachmentPreview[] = [], at: number | null = Date.now()): Transcript {

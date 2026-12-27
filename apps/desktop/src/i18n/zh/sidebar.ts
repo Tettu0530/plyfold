@@ -49,4 +49,5 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitChecksPassed: "检查全部通过",
   gitChanges: "{count} 个文件有未提交的更改",
   gitAhead: "{count} 个提交尚未推送",
+  thisComputer: "这台电脑",
 };

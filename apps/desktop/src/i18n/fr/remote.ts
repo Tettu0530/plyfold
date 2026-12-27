@@ -115,4 +115,15 @@ export const remote = {
   consentHint: "Autorisez dans Tailscale les connexions depuis vos appareils. Une seule fois suffit, la suite est automatique.",
   consent: "Autoriser dans Tailscale",
   refused: "Tailscale a refusé la configuration. Plyfold continue d’essayer.",
+  pcAddComputer: "Ajouter un ordinateur",
+  pcAddComputerHint:
+    "Activez aussi Remote dans Plyfold sur l'autre ordinateur, puis saisissez l'adresse et le code que cet écran y affiche. Une fois l'accès approuvé, chacun peut travailler sur les sessions, les fichiers et les terminaux de l'autre.",
+  pcAddress: "Adresse",
+  pcCode: "Code",
+  pcConnect: "Connecter",
+  pcWaitingThere: "En attente d'approbation sur l'autre ordinateur",
+  pcConnected: "Connecté",
+  pcNotConnected: "Non connecté",
+  pcOtherVersion: "Utilise une autre version de Plyfold ({version})",
+  pcApproveComputer: "Si vous approuvez, cet ordinateur et l'autre pourront tout faire l'un sur l'autre.",
 } satisfies Record<string, string>;

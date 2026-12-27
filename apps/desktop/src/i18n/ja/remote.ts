@@ -115,4 +115,15 @@ export const remote = {
   consentHint: "Tailscale で、自分の端末からの接続を許可してください。必要なのは最初の 1 回だけです。許可すると、自動で続きます。",
   consent: "Tailscale で許可",
   refused: "Tailscale が接続の設定を拒否しました。自動で再試行しています。",
+  pcAddComputer: "パソコンを追加",
+  pcAddComputerHint:
+    "相手の Plyfold でもリモートをオンにし、この画面に出るアドレスとコードを入力します。相手が承認すると、どちらからももう一方のセッション、ファイル、ターミナルを操作できます。",
+  pcAddress: "アドレス",
+  pcCode: "コード",
+  pcConnect: "接続",
+  pcWaitingThere: "相手のパソコンでの承認待ち",
+  pcConnected: "接続中",
+  pcNotConnected: "接続なし",
+  pcOtherVersion: "Plyfold のバージョンが違います（相手: {version}）",
+  pcApproveComputer: "承認すると、このパソコンと相手のパソコンが互いにすべて操作できるようになります。",
 } satisfies Record<string, string>;

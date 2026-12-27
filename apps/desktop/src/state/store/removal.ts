@@ -80,7 +80,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
 }
 
 /** Drop deleted sessions from the store and from the module's own per-session state */
-function forgetSessions(ids: readonly string[]) {
+export function forgetSessions(ids: readonly string[]) {
   if (!ids.length) return;
   let removed: string[] = [];
   let effort: EffortPreferences | undefined;

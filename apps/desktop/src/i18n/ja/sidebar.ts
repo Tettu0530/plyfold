@@ -47,4 +47,5 @@ export const sidebar = {
   gitChecksPassed: "チェックはすべて成功しました",
   gitChanges: "未コミットの変更があるファイルが {count} 件あります",
   gitAhead: "push していないコミットが {count} 件あります",
+  thisComputer: "このパソコン",
 } satisfies Record<string, string>;
