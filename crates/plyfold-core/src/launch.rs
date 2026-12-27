@@ -79,6 +79,8 @@ impl Engine {
         let inner = self.inner.clone();
         inner.set_status(id, SessionStatus::Starting);
         let result: Result<(), CoreError> = async {
+            // Agents read the repository with git as soon as they start
+            self.check_repo_async(cwd).await?;
             let provisioner = inner.provisioner.read().unwrap().clone();
             if let Some(p) = provisioner {
                 let pending = p.pending(&inner.config.read().unwrap(), profile);

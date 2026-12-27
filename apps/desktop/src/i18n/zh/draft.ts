@@ -72,4 +72,11 @@ export const draft: Record<keyof typeof source, string> = {
   modeUltra: "Ultra 工作流",
   ultraDetail: "所选配置运行编排者。开始后会先请求审批。",
   computer: "运行的电脑",
+  trustTitle: "信任此仓库？",
+  trustBody: "此仓库的 Git 设置会在{computer}上运行程序。",
+  trustUnreadable: "无法读取此仓库的 Git 设置。它可能会在{computer}上运行程序。",
+  trustHere: "这台电脑",
+  trustFound: "找到的程序",
+  trustHook: "钩子",
+  trust: "信任仓库",
 };

@@ -1004,3 +1004,25 @@ fn usage_readers_get_prompts_without_their_content() {
         assert_eq!(events.iter().map(|e| e.payload.as_str()).collect::<Vec<_>>(), [PROMPT_STUB, result]);
     }
 }
+
+#[test]
+fn repositories_with_sessions_are_trusted_after_an_upgrade() {
+    let mut store = Store::open_in_memory().unwrap();
+    let (work, chat) = (new(&store, "work"), store.create_session(NewSession { title: "chat".into(), chat: true, ..Default::default() }).unwrap());
+    store.set_workspace(&work.id, Some("/code/app"), None, None, None).unwrap();
+    store.set_workspace(&chat.id, Some("/data/chats/1"), None, None, None).unwrap();
+    // A session of this version trusts nothing by its record alone
+    assert_eq!(store.unresolved_trusted_repos().unwrap(), Vec::<String>::new());
+
+    store.batcher.take();
+    let legacy = std::sync::Arc::try_unwrap(store.conn).unwrap().into_inner().unwrap();
+    legacy.execute_batch("DROP TABLE trusted_repos; PRAGMA user_version = 2;").unwrap();
+    store = Store::init(legacy).unwrap();
+    assert_eq!(store.unresolved_trusted_repos().unwrap(), ["/code/app"]);
+    assert!(!store.is_repo_trusted("/code/app").unwrap());
+
+    store.resolve_trusted_repo("/code/app", &["/code".into()]).unwrap();
+    assert_eq!(store.unresolved_trusted_repos().unwrap(), Vec::<String>::new());
+    assert!(store.is_repo_trusted("/code").unwrap());
+    assert!(!store.is_repo_trusted("/code/app").unwrap());
+}

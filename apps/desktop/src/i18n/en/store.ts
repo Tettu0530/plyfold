@@ -25,4 +25,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunFailed: "Could not start the run again: {error}",
   rewindFailed: "Could not rewind: {error}",
   forkFailed: "Could not fork: {error}",
+  folderNotTrusted: "The folder was not changed, because its repository is not trusted",
 };

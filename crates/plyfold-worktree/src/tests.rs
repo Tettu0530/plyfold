@@ -570,6 +570,151 @@ fn a_submodule_made_in_the_worktree_runs_nothing() {
     verify(&wt).unwrap();
 }
 
+/// A script that notes it ran, to stand for a program named in a repository's settings
+#[cfg(unix)]
+fn noting_script(dir: &Path, marker: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = dir.join("program.sh");
+    std::fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat \"$1\"\n", marker.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    format!("'{}'", script.display())
+}
+
+#[test]
+#[cfg(unix)]
+fn reading_changes_runs_no_diff_program_of_the_repository() {
+    let base = tmp("diff-programs");
+    let marker = base.join("ran.txt");
+    let program = noting_script(&base, &marker);
+    let identity = |dir: &Path| {
+        git(dir, &["config", "user.name", "t"]).unwrap();
+        git(dir, &["config", "user.email", "t@example.invalid"]).unwrap();
+    };
+    let textconv = |dir: &Path| {
+        git(dir, &["config", "diff.noted.textconv", &program]).unwrap();
+        std::fs::write(dir.join(".git/info/attributes"), "*.txt diff=noted\n").unwrap();
+    };
+
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_repo(&repo);
+    identity(&repo);
+    textconv(&repo);
+    std::fs::write(repo.join("a.txt"), "one\nchanged\n").unwrap();
+    std::fs::write(repo.join("new.txt"), "fresh\n").unwrap();
+    // The settings do take effect in a plain git diff
+    git(&repo, &["diff"]).unwrap();
+    assert!(marker.exists(), "the textconv is not set up");
+    std::fs::remove_file(&marker).unwrap();
+
+    assert!(explore::file_patch(&repo, "a.txt").unwrap().contains("+changed"));
+    assert!(explore::file_patch(&repo, "new.txt").unwrap().contains("+fresh"));
+    assert!(!marker.exists(), "a textconv ran for a file's patch");
+    ops::commit_paths(&repo, "with a textconv", Some(&["a.txt".into()])).unwrap();
+    assert!(!marker.exists(), "a textconv ran for a commit");
+    git(&repo, &["config", "diff.external", &program]).unwrap();
+    git(&repo, &["config", "diff.trustExitCode", "true"]).unwrap();
+    ops::commit_paths(&repo, "with an external diff", None).unwrap();
+    assert!(!marker.exists(), "an external diff ran for a commit");
+
+    // Before the first commit the patch comes from the index
+    let unborn = base.join("unborn");
+    std::fs::create_dir_all(&unborn).unwrap();
+    git(&unborn, &["init", "-q", "-b", "main"]).unwrap();
+    textconv(&unborn);
+    std::fs::write(unborn.join("first.txt"), "one\n").unwrap();
+    git(&unborn, &["add", "first.txt"]).unwrap();
+    assert!(explore::file_patch(&unborn, "first.txt").unwrap().contains("+one"));
+    assert!(!marker.exists(), "a textconv ran before the first commit");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_submodule_is_shown_as_its_commits_and_signatures_are_not_checked() {
+    let base = tmp("submodule-diff");
+    let marker = base.join("ran.txt");
+    let program = noting_script(&base, &marker);
+    let (repo, module) = (base.join("repo"), base.join("module"));
+    for dir in [&repo, &module] {
+        std::fs::create_dir_all(dir).unwrap();
+        init_repo(dir);
+    }
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    let sub = repo.join("sub");
+    git(&base, &["clone", "-q", &module.display().to_string(), &sub.display().to_string()]).unwrap();
+    git(&repo, &["add", "sub"]).unwrap();
+    git(&repo, &[&identity[..], &["commit", "-qm", "submodule"]].concat()).unwrap();
+    std::fs::write(sub.join("a.txt"), "changed\n").unwrap();
+    git(&sub, &[&identity[..], &["commit", "-qam", "moved on"]].concat()).unwrap();
+    git(&repo, &["config", "diff.submodule", "diff"]).unwrap();
+    git(&sub, &["config", "diff.external", &program]).unwrap();
+    let _ = git(&repo, &["diff"]);
+    assert!(marker.exists(), "the submodule's external diff is not set up");
+    std::fs::remove_file(&marker).unwrap();
+    assert!(working_diff(&repo).unwrap().patch.contains("+Subproject commit"));
+    assert!(explore::file_patch(&repo, "sub").unwrap().contains("+Subproject commit"));
+    assert!(!marker.exists(), "the submodule's external diff ran");
+
+    // A signed commit, with the signature shown by the repository's settings
+    let (tree, parent) = (git(&repo, &["rev-parse", "HEAD^{tree}"]).unwrap(), head(&repo).unwrap());
+    let person = "t <t@example.invalid> 1700000000 +0000";
+    let signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n eA==\n -----END PGP SIGNATURE-----";
+    let object = base.join("commit");
+    std::fs::write(&object, format!("tree {}\nparent {parent}\nauthor {person}\ncommitter {person}\n{signature}\n\nsigned\n", tree.trim())).unwrap();
+    let signed = git(&repo, &["hash-object", "-t", "commit", "-w", &object.display().to_string()]).unwrap();
+    git(&repo, &["update-ref", "refs/heads/main", signed.trim()]).unwrap();
+    git(&repo, &["config", "log.showSignature", "true"]).unwrap();
+    git(&repo, &["config", "gpg.program", program.trim_matches('\'')]).unwrap();
+    let _ = git(&repo, &["log", "-1"]);
+    assert!(marker.exists(), "the signature program is not set up");
+    std::fs::remove_file(&marker).unwrap();
+    assert_eq!(remote::recent_subjects(&repo, 1), ["signed"]);
+    assert_eq!(remote::info(&repo, None).unwrap().commits[0].subject, "signed");
+    assert!(!marker.exists(), "the signature program ran");
+}
+
+/// Point a worktree's `.git` at another git directory that has the repository's objects and a hook of its own
+fn replace_git(wt: &Worktree, base: &Path, marker: &Path) {
+    let other = base.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "main"]).unwrap();
+    let gitdir = other.join(".git");
+    std::fs::create_dir_all(gitdir.join("objects/info")).unwrap();
+    std::fs::write(gitdir.join("objects/info/alternates"), format!("{}\n", wt.repo.join(".git/objects").display())).unwrap();
+    let hook = gitdir.join("hooks/post-index-change");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display())).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(wt.path.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+}
+
+#[test]
+fn a_new_worktree_whose_git_was_replaced_is_not_written_to() {
+    let base = tmp("result-guard");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_repo(&repo);
+    let marker = base.join("ran.txt");
+    let manager = Worktrees::new(base.join("trees"));
+    let first = manager.create(&repo, "base", None).unwrap();
+    let source = manager.create(&repo, "source", None).unwrap();
+    std::fs::write(source.path.join("a.txt"), "source\ntwo\n").unwrap();
+    let selection = combine::selection(&source).unwrap();
+    let result = manager.create(&repo, "result", None).unwrap();
+    replace_git(&result, &base, &marker);
+
+    let combined = combine::apply(&first, &source, &selection.tree, &["a.txt".into()], &result).unwrap_err();
+    assert!(matches!(combined, WorktreeError::Op(_)), "{combined}");
+    let restored = turns::restore(&result, &selection.tree).unwrap_err();
+    assert!(matches!(restored, WorktreeError::Op(_)), "{restored}");
+    assert_eq!(std::fs::read_to_string(result.path.join("a.txt")).unwrap(), "one\ntwo\n");
+    assert!(!marker.exists(), "a hook of the other git directory ran");
+}
+
 #[test]
 fn whitespace_changes_can_be_ignored() {
     let base = tmp("ws");
@@ -707,7 +852,7 @@ fn a_worktree_is_restored_to_the_tree_kept_before_a_turn() {
     std::fs::create_dir_all(wt.path.join("build")).unwrap();
     std::fs::write(wt.path.join("build/out"), "o\n").unwrap();
     std::fs::write(wt.path.join("stray.txt"), "s\n").unwrap();
-    turns::restore(&wt.path, &before).unwrap();
+    turns::restore(&wt, &before).unwrap();
 
     assert_eq!(std::fs::read_to_string(wt.path.join("a.txt")).unwrap(), "before\n");
     assert_eq!(std::fs::read_to_string(wt.path.join("draft.txt")).unwrap(), "draft\n");
@@ -725,9 +870,9 @@ fn a_worktree_is_restored_to_the_tree_kept_before_a_turn() {
     assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "after\n");
     assert!(repo.join("loose.txt").exists());
 
-    assert!(turns::restore(&wt.path, "HEAD").is_err());
+    assert!(turns::restore(&wt, "HEAD").is_err());
     let commit = head(&repo).unwrap();
-    assert!(turns::restore(&wt.path, &commit).is_err());
+    assert!(turns::restore(&wt, &commit).is_err());
 }
 
 #[test]
@@ -735,4 +880,26 @@ fn not_a_repo() {
     let d = tmp("norepo");
     assert!(matches!(Worktrees::new(d.join("w")).create(&d, "s", None), Err(WorktreeError::NotARepo(_))));
     assert!(head(&d).is_none());
+}
+
+/// Its settings can say that its files are elsewhere, and so hide the submodules it has there
+#[test]
+fn a_submodule_made_in_the_worktree_that_works_elsewhere_is_refused() {
+    let base = tmp("submodule-elsewhere");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_repo(&repo);
+    let wt = Worktrees::new(base.join("wts")).create(&repo, "s1", None).unwrap();
+    let (sub, inner) = (wt.path.join("sub"), wt.path.join("inner"));
+    for dir in [&sub, &inner] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    init_repo(&sub);
+    let _ = std::fs::remove_dir_all(sub.join(".git/hooks"));
+    let head = git(&sub, &["rev-parse", "HEAD"]).unwrap();
+    git(&wt.path, &["update-index", "--add", "--cacheinfo", &format!("160000,{},sub", head.trim())]).unwrap();
+    git(&sub, &["config", "core.worktree", "../../sub"]).unwrap();
+    verify(&wt).unwrap();
+    git(&sub, &["config", "core.worktree", "../../inner"]).unwrap();
+    assert!(verify(&wt).is_err());
 }

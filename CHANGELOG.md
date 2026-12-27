@@ -4,6 +4,17 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Plyfold asks before it uses a repository whose own Git settings or hooks run programs on your computer, as one that came with its `.git` in an archive may. The dialog lists what was found, and until you trust the repository Plyfold runs none of it. You are asked once per repository, and not about those that already have sessions. Phones, agents and workflows cannot trust a repository. See [docs/repository-setup.md](docs/repository-setup.md#trusting-a-repository).
+
+### Security
+
+- A computer you add gets access to this one only after it accepted the code and the link is saved. One left over from a link that was never finished is removed when Plyfold starts.
+- Showing a file's changes no longer runs text conversion programs named in the repository's Git settings, as was already so for other diffs.
+- Combining candidates and going back to an earlier turn check the worktree before git runs in it.
+- SECURITY.md says which versions get fixes and what to include in a report.
+
 ## [0.32.0] - 2026-12-27
 
 ### Added

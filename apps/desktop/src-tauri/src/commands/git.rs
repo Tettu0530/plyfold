@@ -89,12 +89,23 @@ pub(crate) async fn rename_branch(state: State<'_, AppState>, id: String, name: 
 /// The branches a new session in this folder can start from, with the default one. With `fetch`, the remote is fetched
 /// first (briefly; offline it is skipped)
 #[tauri::command]
-pub(crate) async fn start_branches(path: String, fetch: bool) -> CmdResult<plyfold_worktree::start::StartBranches> {
+pub(crate) async fn start_branches(state: State<'_, AppState>, path: String, fetch: bool) -> CmdResult<plyfold_worktree::start::StartBranches> {
     let path = std::path::PathBuf::from(expand_home(&path));
-    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::start::start_branches(&path, fetch))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    blocking(&state, move |e| e.start_branches(&path, fetch)).await
+}
+
+/// What the repository around a folder would have git run, when the person has to trust it first (None: it can be used)
+#[tauri::command]
+pub(crate) async fn untrusted_repo(state: State<'_, AppState>, path: String) -> CmdResult<Option<plyfold_core::UntrustedRepo>> {
+    let path = std::path::PathBuf::from(expand_home(&path));
+    blocking(&state, move |e| e.untrusted_repo(&path)).await
+}
+
+/// The person trusts the repository around a folder. Only the window calls this, here or on a linked computer
+#[tauri::command]
+pub(crate) async fn trust_repo(state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    let path = std::path::PathBuf::from(expand_home(&path));
+    blocking(&state, move |e| e.trust_repo(&path)).await
 }
 
 #[tauri::command]
@@ -268,7 +279,7 @@ pub(crate) async fn folder_is_git(path: String) -> bool {
 
 /// Make a folder that is not yet a repository one (`git init` and an empty first commit)
 #[tauri::command]
-pub(crate) async fn init_git(path: String) -> CmdResult<()> {
+pub(crate) async fn init_git(state: State<'_, AppState>, path: String) -> CmdResult<()> {
     let path = std::path::PathBuf::from(expand_home(&path));
-    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::init(&path)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    blocking(&state, move |e| e.init_repo(&path)).await
 }

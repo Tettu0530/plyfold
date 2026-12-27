@@ -244,7 +244,10 @@ export function FileExplorer({
   useEffect(() => {
     let alive = true;
     const refresh = () => {
-      void api.fileStates(base).then((s) => alive && setStates(stateMap(s)));
+      void api.fileStates(base).then(
+        (s) => alive && setStates(stateMap(s)),
+        () => alive && setStates(stateMap([])),
+      );
       for (const rel of ["", ...openRef.current]) void loadFolder(rel);
     };
     refresh();

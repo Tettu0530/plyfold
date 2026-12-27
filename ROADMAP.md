@@ -1,6 +1,6 @@
 # Roadmap
 
-Plyfold is a local desktop app for running the same task with different coding agents, profiles, and models, then deciding which changes to adopt. Git worktrees, ACP sessions, verification commands, and independent reviews are already available. The next releases should connect those features so people can inspect what changed and recover the evidence behind a decision. See the [roadmap tracker](https://github.com/Tettu0530/plyfold/issues/117) for progress and the [changelog](CHANGELOG.md) for shipped work.
+Plyfold is a local desktop app for running the same task with different coding agents, profiles, and models, then deciding which changes to adopt. Git worktrees, ACP sessions, verification commands, and independent reviews are already available. The next releases should connect those features so people can inspect what changed and recover the evidence behind a decision. See the [open issues](https://github.com/Tettu0530/plyfold/issues) for what is planned and the [changelog](CHANGELOG.md) for shipped work.
 
 ## Phase 1 — Preserve comparison evidence (shipped in 0.17.0)
 
@@ -24,7 +24,6 @@ Reopening a comparison restores its evidence, and editing a candidate marks outd
 
 ## Performance and the path to 1.0
 
-- Measure diff latency and Git process counts with several candidates, then share duplicate requests and load patches on demand. [#113](https://github.com/Tettu0530/plyfold/issues/113)
 - Measure long-session reopen and search, then page transcripts and index cross-session search. [#114](https://github.com/Tettu0530/plyfold/issues/114)
 - Limit concurrent verification and add serial runs for timing comparisons. [#115](https://github.com/Tettu0530/plyfold/issues/115)
 - Stabilize data formats and migrations. Verify accessibility, updates and recovery on real macOS, Windows, and Linux systems. Review credential handling and track distribution signing separately from updater signatures. [#116](https://github.com/Tettu0530/plyfold/issues/116)

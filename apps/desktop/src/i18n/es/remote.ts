@@ -40,6 +40,7 @@ export const remote = {
   allowOnComputer: "Permite esto en el equipo.",
   answered: "Ya se respondió en el equipo o en otro dispositivo.",
   busy: "El agente está trabajando y no puede recibirlo ahora. Envíalo de nuevo cuando termine.",
+  untrusted: "La configuración de Git de este repositorio ejecuta programas en el equipo. Primero elige su carpeta en Plyfold en el equipo y confía en él.",
   stopped: "El agente ya se ha detenido.",
   denied: "Este dispositivo no tiene permiso para operar.",
   unreachable: "El ordenador no respondió. Comprueba la conexión e inténtalo de nuevo. El mismo mensaje nunca se envía dos veces.",

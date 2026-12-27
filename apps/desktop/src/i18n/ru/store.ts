@@ -25,4 +25,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunFailed: "Не удалось повторить запуск: {error}",
   rewindFailed: "Не удалось откатить: {error}",
   forkFailed: "Не удалось ответвить: {error}",
+  folderNotTrusted: "Папка не изменена: её репозиторий не отмечен как доверенный",
 };

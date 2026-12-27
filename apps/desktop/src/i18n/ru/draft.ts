@@ -74,4 +74,11 @@ export const draft: Record<keyof typeof source, string> = {
   modeUltra: "Рабочий процесс Ultra",
   ultraDetail: "Выбранный профиль запускает оркестратор. Перед стартом запрашивается разрешение.",
   computer: "Компьютер для запуска",
+  trustTitle: "Доверять этому репозиторию?",
+  trustBody: "Настройки Git этого репозитория запускают программы: {computer}.",
+  trustUnreadable: "Не удалось прочитать настройки Git этого репозитория. Они могут запускать программы: {computer}.",
+  trustHere: "этот компьютер",
+  trustFound: "Найденные программы",
+  trustHook: "Хук",
+  trust: "Доверять репозиторию",
 };

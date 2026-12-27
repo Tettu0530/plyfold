@@ -202,13 +202,15 @@ impl Engine {
             return Err(refused(&format!("There is no profile named {}. Call list_profiles for the names.", req.profile)));
         }
         let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
+        self.check_repo_async(std::path::Path::new(repo)).await?;
         let worktree = plyfold_worktree::head(std::path::Path::new(repo)).is_some();
         // Without a worktree it would work in the repository itself: then it only reads
         let access = if worktree { req.access } else { plyfold_store::Access::ReadOnly };
         let access_map = &self.inner.workflow_access;
         let child = self
-            .start_session_with_created(
+            .start_session_from(
                 StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree, ..Default::default() },
+                None,
                 |rec| {
                     // Before the workspace event, so the window learns the parent with the rest of the record
                     let _ = store.set_delegate_of(&rec.id, asker);

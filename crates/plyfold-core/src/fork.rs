@@ -26,6 +26,7 @@ impl Engine {
             }
         }
         let repo = src.repo_path.clone().ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
+        self.check_repo_async(Path::new(&repo)).await?;
         if !new_worktree {
             let dir = src.worktree_path.clone().unwrap_or_else(|| repo.clone());
             if workspace_in_use(inner, &dir) {

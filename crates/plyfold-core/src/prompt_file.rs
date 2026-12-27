@@ -10,10 +10,12 @@
 //! - any other folder (a workflow's shared, read-only folder, or the repository of a delegated session without a
 //!   worktree): never into the person's files, but under Plyfold's state directory, `prompts/<session>/<n>.md`. The
 //!   permission policy lets a workflow's or delegated session read that folder at every access level.
+
 use std::io;
 use std::path::{Path, PathBuf};
 
 use plyfold_store::SessionRecord;
+pub(crate) use plyfold_worktree::plain_canonical;
 
 /// The longest prompt sent to an agent as it is
 pub const MAX_INLINE_PROMPT: usize = 60_000;
@@ -183,16 +185,6 @@ pub(crate) fn forget(state_dir: &Path, session: &str) {
 pub(crate) fn forget_workflow(state_dir: &Path, workflow: &str) {
     let dir = PROMPTS_DIR.iter().fold(empty_folder(state_dir, workflow), |p, c| p.join(c));
     let _ = std::fs::remove_dir_all(dir);
-}
-
-/// Canonicalizes a path. On Windows this drops the verbatim prefix (`\\?\C:\...`): git cannot
-/// create worktrees under such paths, and agents see the path in the prompt.
-pub(crate) fn plain_canonical(p: &Path) -> Option<PathBuf> {
-    let dir = std::fs::canonicalize(p).ok()?;
-    match dir.to_str().and_then(|d| d.strip_prefix(r"\\?\")) {
-        Some(plain) if !plain.starts_with("UNC\\") => Some(PathBuf::from(plain)),
-        _ => Some(dir),
-    }
 }
 
 #[cfg(test)]

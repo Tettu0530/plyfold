@@ -15,6 +15,7 @@ pub mod ops;
 pub mod remote;
 pub mod search;
 pub mod start;
+pub mod trust;
 pub mod turns;
 
 #[cfg(test)]
@@ -40,8 +41,9 @@ pub(crate) fn command(program: &str) -> Command {
 
 /// git, with the settings that would let a repository run programs of its own during Plyfold's read-only calls
 /// turned off: the file system monitor (run by status, diff and ls-files) and the untracked cache. Diffs add
-/// --no-ext-diff and --no-textconv. Hooks still run for commit, merge and push, as they do for the git CLI; a worktree
-/// whose `.git` was replaced is refused before those run (see verify)
+/// --no-ext-diff and --no-textconv. Hooks still run for commit, merge and push, as they do for the git CLI, and so do
+/// filters, credential helpers and the like: a repository that brings such programs itself is not used until the person
+/// trusts it (see trust), and a worktree whose `.git` was replaced is refused before those run (see verify)
 pub fn git_command() -> Command {
     let mut c = command("git");
     c.args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]);
@@ -67,6 +69,16 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+/// Canonicalizes a path. On Windows this drops the verbatim prefix (`\\?\C:\...`): git cannot
+/// create worktrees under such paths, and agents see the path in the prompt.
+pub fn plain_canonical(p: &Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(p).ok()?;
+    match dir.to_str().and_then(|d| d.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC\\") => Some(PathBuf::from(plain)),
+        _ => Some(dir),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum WorktreeError {
     #[error("{}", plyfold_i18n::tr!("git {} に失敗しました: {}", "git {} failed: {}", "git {} 失败：{}", "git {} falló: {}", "git {} falhou: {}", "Échec de git {} : {}", "git {0} 실패: {1}", "git {0} не удалось: {1}", .args, .stderr))]
@@ -75,6 +87,8 @@ pub enum WorktreeError {
     Io(#[from] std::io::Error),
     #[error("{}", plyfold_i18n::tr!("{} は git リポジトリではありません", "{} is not a git repository", "{} 不是 git 仓库", "{} no es un repositorio git", "{} não é um repositório git", "{} n'est pas un dépôt git", "{0}은 Git 저장소가 아닙니다", "{0} не является репозиторием Git", .0.display()))]
     NotARepo(PathBuf),
+    #[error("{}", plyfold_i18n::tr!("{} の Git の設定を読み取れません", "Cannot read the Git settings of {}", "无法读取 {} 的 Git 设置", "No se puede leer la configuración de Git de {}", "Não é possível ler as configurações do Git de {}", "Impossible de lire les réglages Git de {}", "{}의 Git 설정을 읽을 수 없습니다", "Не удаётся прочитать настройки Git в {}", .0.display()))]
+    Unreadable(PathBuf),
     #[error("{0}")]
     Op(String),
     #[error(
@@ -161,7 +175,8 @@ pub fn init(dir: &Path) -> Result<(), WorktreeError> {
 }
 
 pub fn repo_root(dir: &Path) -> Result<PathBuf, WorktreeError> {
-    git(dir, &["rev-parse", "--show-toplevel"]).map(|s| PathBuf::from(s.trim())).map_err(|_| WorktreeError::NotARepo(dir.to_path_buf()))
+    // Only the line's end goes: a folder's name may end with a space
+    git(dir, &["rev-parse", "--show-toplevel"]).map(|s| PathBuf::from(s.trim_end_matches(['\r', '\n']))).map_err(|_| WorktreeError::NotARepo(dir.to_path_buf()))
 }
 
 /// The commit HEAD points at. None when the directory is not a repository, or has no commits yet.
@@ -264,22 +279,11 @@ fn submodule_programs(dir: &Path, common: &Path) -> Option<String> {
             Err(_) => dotgit,
         };
         let own = !std::fs::canonicalize(&git_dir).is_ok_and(|d| d.starts_with(common));
-        if own && names_programs(&sub) {
+        if own && trust::names_programs(&sub) {
             return Some(rel.to_string());
         }
         submodule_programs(&sub, common).map(|inner| format!("{rel}/{inner}"))
     })
-}
-
-/// Whether the settings of the repository in `dir` (not the person's own) name a filter or a hook, or it has the hook
-/// git runs when it only refreshed the index
-fn names_programs(dir: &Path) -> bool {
-    let settings = git(dir, &["--git-dir=.git", "config", "--list", "--show-scope", "--name-only"]).unwrap_or_default();
-    let named = settings
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .any(|(scope, key)| matches!(scope, "local" | "worktree") && (key.starts_with("filter.") || key.starts_with("hook.")));
-    named || git(dir, &["--git-dir=.git", "rev-parse", "--git-path", "hooks/post-index-change"]).is_ok_and(|hook| dir.join(hook.trim_end()).exists())
 }
 
 /// Whether git still lists `path` as a worktree of `repo` (it does after the folder is deleted, until it is pruned)

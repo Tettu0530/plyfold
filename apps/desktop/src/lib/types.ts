@@ -1084,6 +1084,17 @@ export interface DirEntry {
 
 export type GitFileState = "modified" | "added" | "untracked" | "deleted" | "renamed" | "conflict";
 
+/** One program a repository would have git run: a setting of its own, or a hook file */
+export type OwnProgram = { kind: "setting"; key: string; value: string } | { kind: "hook"; name: string };
+
+/** A repository the person has to trust before git runs in it (plyfold-core trust.rs) */
+export interface UntrustedRepo {
+  path: string;
+  programs: OwnProgram[];
+  /** Its settings could not be read */
+  unreadable: boolean;
+}
+
 /** What git thinks of one changed or new file, against the last commit */
 export interface FileState {
   /** Relative to the folder, with `/` */

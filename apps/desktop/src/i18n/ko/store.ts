@@ -25,4 +25,5 @@ export const store: Record<keyof typeof source, string> = {
   rerunFailed: "다시 실행하지 못했습니다: {error}",
   rewindFailed: "되감지 못했습니다: {error}",
   forkFailed: "분기하지 못했습니다: {error}",
+  folderNotTrusted: "저장소를 신뢰하지 않아 폴더를 바꾸지 않았습니다",
 };

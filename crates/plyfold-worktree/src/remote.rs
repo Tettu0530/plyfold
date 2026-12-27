@@ -104,7 +104,11 @@ pub fn conflict(dir: &Path) -> Option<Conflict> {
     } else {
         return None;
     };
-    let files = git(dir, &["diff", "--name-only", "--diff-filter=U", "-z"]).unwrap_or_default().split_terminator('\0').map(str::to_string).collect();
+    let files = git(dir, &["diff", "--no-ext-diff", "--no-textconv", "--name-only", "--diff-filter=U", "-z"])
+        .unwrap_or_default()
+        .split_terminator('\0')
+        .map(str::to_string)
+        .collect();
     Some(Conflict { operation: operation.into(), files })
 }
 
@@ -410,7 +414,7 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
         let log_h = s.spawn(|| {
             let range = base.map(|b| format!("{b}..HEAD"));
             let max = format!("--max-count={}", if base.is_some() { MAX_COMMITS } else { 10 });
-            let mut args = vec!["log", "--format=%h%x1f%s%x1f%an%x1f%ct", max.as_str()];
+            let mut args = vec!["log", "--no-show-signature", "--format=%h%x1f%s%x1f%an%x1f%ct", max.as_str()];
             if let Some(r) = range.as_deref() {
                 args.push(r);
             }
@@ -420,7 +424,7 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
         let unpushed_h = (ahead > 0).then(|| {
             let u = upstream.as_deref().unwrap();
             let max_unpushed = format!("--max-count={}", (MAX_COMMITS * 4).max(200));
-            s.spawn(move || git(dir, &["log", "--format=%h", &max_unpushed, &format!("{u}..HEAD")]).unwrap_or_default())
+            s.spawn(move || git(dir, &["log", "--no-show-signature", "--format=%h", &max_unpushed, &format!("{u}..HEAD")]).unwrap_or_default())
         });
         let remote_url_h = s.spawn(|| git(dir, &["remote", "get-url", "origin"]).ok().map(|s| redact(s.trim())).filter(|s| !s.is_empty()));
         let fetched_at_h = s.spawn(|| {
@@ -481,7 +485,12 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
 
 /// The subjects of the latest commits on HEAD, newest first (empty in a repository without commits)
 pub fn recent_subjects(dir: &Path, count: usize) -> Vec<String> {
-    git(dir, &["log", &format!("--max-count={count}"), "--format=%s"]).unwrap_or_default().lines().map(str::to_string).filter(|s| !s.is_empty()).collect()
+    git(dir, &["log", "--no-show-signature", &format!("--max-count={count}"), "--format=%s"])
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 fn need_origin(dir: &Path) -> Result<(), WorktreeError> {

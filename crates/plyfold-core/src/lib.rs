@@ -56,6 +56,7 @@ mod sessions;
 pub mod setup;
 mod subagents;
 pub mod themes;
+mod trust;
 mod turn;
 pub mod usage;
 pub mod workflow;
@@ -72,6 +73,7 @@ pub use lifecycle::SuspendBlock;
 pub use lifecycle::{EmptiedTrash, UnmergedBranch};
 pub use permissions::Waiting;
 pub use sessions::StartSession;
+pub use trust::UntrustedRepo;
 pub use usage::ProfileUsage;
 
 use live::Live;

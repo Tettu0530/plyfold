@@ -40,6 +40,7 @@ export const remote = {
   allowOnComputer: "请在电脑上允许此操作。",
   answered: "已在电脑或其他设备上回答。",
   busy: "代理正在工作，暂时无法发送。请在结束后重新发送。",
+  untrusted: "此仓库的 Git 设置会在电脑上运行程序。请先在电脑的 Plyfold 中选择该文件夹并信任它。",
   stopped: "代理已经停止。",
   denied: "此设备未获准操作。",
   unreachable: "电脑没有响应。请检查连接后重试。同一条消息不会重复发送。",

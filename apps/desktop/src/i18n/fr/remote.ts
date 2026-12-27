@@ -40,6 +40,8 @@ export const remote = {
   allowOnComputer: "Autorisez ceci sur l'ordinateur.",
   answered: "Déjà répondu, sur l'ordinateur ou un autre appareil.",
   busy: "L'agent travaille et ne peut pas recevoir ceci maintenant. Renvoyez-le quand il aura terminé.",
+  untrusted:
+    "Les réglages Git de ce dépôt exécutent des programmes sur l'ordinateur. Choisissez d'abord son dossier dans Plyfold sur l'ordinateur et faites-lui confiance.",
   stopped: "L'agent est déjà arrêté.",
   denied: "Cet appareil n'est pas autorisé à agir.",
   unreachable: "L'ordinateur n'a pas répondu. Vérifiez la connexion et réessayez. Un même message n'est jamais envoyé deux fois.",

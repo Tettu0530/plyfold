@@ -23,4 +23,5 @@ export const store = {
   rerunFailed: "再実行を開始できませんでした: {error}",
   rewindFailed: "巻き戻せませんでした: {error}",
   forkFailed: "分岐できませんでした: {error}",
+  folderNotTrusted: "リポジトリを信頼していないため、フォルダを移していません",
 } satisfies Record<string, string>;

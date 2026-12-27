@@ -116,6 +116,7 @@ impl Engine {
                 // git runs off the async workers
                 let (engine, repo_dir, from) = (self.clone(), repo.clone(), req.from.clone());
                 let found = tokio::task::spawn_blocking(move || {
+                    engine.check_repo(std::path::Path::new(&repo_dir)).map_err(|e| e.to_string())?;
                     if plyfold_worktree::head(std::path::Path::new(&repo_dir)).is_none() {
                         return Err("The repository has no commit yet, so sessions cannot get worktrees of their own.".to_string());
                     }
@@ -210,6 +211,7 @@ impl Engine {
             return Err(format!("Session \"{session}\" is still working; start from it once its turn has ended."));
         }
         let wt = crate::git::worktree_of(&rec).ok_or_else(|| format!("Session \"{session}\" has no worktree to start from."))?;
+        self.check_repo(&wt.repo).map_err(|e| e.to_string())?;
         plyfold_worktree::snapshot_commit(&wt).map_err(|e| e.to_string())
     }
 

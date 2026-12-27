@@ -256,7 +256,8 @@ pub(super) fn read_untracked_file(dir: &Path, rel: &str, patch_out: Option<&mut 
 
 pub(super) fn diff_from(dir: &Path, base: &str, head: Option<&str>, include_patch: bool, options: DiffOptions) -> Result<Diff, WorktreeError> {
     let mut out = Diff::default();
-    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv"];
+    // A submodule as its commits only: shown inline, its patch would be made with the settings of its own .git
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--submodule=short"];
     if options.ignore_whitespace {
         args.push("-w");
     }
