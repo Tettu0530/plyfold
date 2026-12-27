@@ -1,3 +1,5 @@
+import { computerOf } from "@/lib/computerMark";
+import { useProfilesOf } from "@/state/store/links";
 import { isStopped } from "@/lib/types";
 import { GitFork, History, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -209,10 +211,13 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const firstPermSubagentId = view?.permissions[0]?.subagentId ?? null;
   const firstPermSubagent = useStore((s) => (firstPermSubagentId ? s.subagents[subagentPaneOf(id, firstPermSubagentId)] : undefined));
   // Held while the tab is hidden, like the rest of a hidden session's view
-  const profiles = useStore((s) => s.profiles);
+  const profiles = useProfilesOf(id);
   const listed = useStore(useHeldSelector((s: State) => listedRecords(s.records)));
   const canSendToSession = !!view && isListedRecord(view.record);
-  const recipients = useMemo(() => (canSendToSession ? listed.filter((peer) => peer.id !== id) : []), [canSendToSession, id, listed]);
+  const recipients = useMemo(
+    () => (canSendToSession ? listed.filter((peer) => peer.id !== id && computerOf(peer.id) === computerOf(id)) : []),
+    [canSendToSession, id, listed],
+  );
   const paneRef = useRef<HTMLElement>(null);
   // The session view is replaced on every streamed chunk; the composer's props are derived from the parts that
   // stay the same between chunks, so the memoized Composer (and its slash and mention menus) skips those renders

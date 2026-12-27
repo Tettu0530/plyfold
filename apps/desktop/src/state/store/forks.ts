@@ -42,7 +42,7 @@ export const forkActions = (set: SetState, get: GetState) =>
           sessions[rec.id] = sessions[rec.id] ? { ...sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true };
           return { sessions };
         });
-        get().openCompare(group, id);
+        get().openCompare(rec.run_group ?? group, id);
         await sendStartingPrompt(rec.id, first.text, [], modelError);
       } catch (e) {
         throw new Error(t("store.rerunFailed", { error: String(e) }), { cause: e });
@@ -127,7 +127,7 @@ export const forkActions = (set: SetState, get: GetState) =>
         for (const rec of started) sessions[rec.id] = { ...(sessions[rec.id] ?? { ...newView(rec), historyLoaded: true }), record: rec };
         return { sessions };
       });
-      if (group) get().openCompare(group, id);
+      if (group) get().openCompare(started[0].run_group ?? group, id);
       else await get().openInPane(started[0].id, undefined, `session:${id}`);
       const { infoCache, settings } = get();
       await Promise.all(

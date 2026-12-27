@@ -10,4 +10,6 @@ export const attach = {
   closePreview: "閉じる",
   previousImage: "前の画像",
   nextImage: "次の画像",
+  otherComputer: "{name} は別のパソコンにあるため添付できません。送れるのは画像だけです。",
+  fileElsewhere: "別のパソコンにあるファイルのため、ここでは開けません",
 } satisfies Record<string, string>;

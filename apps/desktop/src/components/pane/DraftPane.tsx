@@ -1,4 +1,21 @@
-import { ArrowDown, ArrowUp, Check, Code2, Coins, FolderOpen, GitBranch, ListPlus, MessageSquare, Repeat2, Search, Sparkles, Workflow } from "lucide-react";
+import { computerOf, plainOf } from "@/lib/computerMark";
+import { loadUsageOn, useLinks, useProfilesOf } from "@/state/store/links";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Code2,
+  Coins,
+  FolderOpen,
+  GitBranch,
+  ListPlus,
+  MessageSquare,
+  Monitor,
+  Repeat2,
+  Search,
+  Sparkles,
+  Workflow,
+} from "lucide-react";
 import { PLAIN_TEXT } from "@/lib/fields";
 import { canList } from "@/lib/agents";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -89,7 +106,7 @@ const ProfileRow = memo(function ProfileRow({
       <span className="flex min-w-0 grow flex-col">
         <span className="truncate">{profileTitle(p)}</span>
         <span className="flex gap-2 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
-          {p.name !== p.agent && <span>{agentName(p.agent)}</span>}
+          {plainOf(p.name) !== p.agent && <span>{agentName(p.agent)}</span>}
           <span className="truncate">{t(authLabel(p))}</span>
         </span>
       </span>
@@ -132,7 +149,9 @@ const ProfileRow = memo(function ProfileRow({
 export function DraftPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const draft = useStore((s) => s.drafts[id]);
-  const profiles = useStore((s) => s.profiles);
+  // The computer the session will run on: the one its folder is on
+  const pc = computerOf(draft?.repo);
+  const profiles = useProfilesOf(draft?.repo);
   const { updateDraft, startDraft, startCompare, queueTask, focusPane } = useStore.getState();
   const waiting = useStore((s) => s.tasks.length);
   // Shown for a moment after a prompt went into the queue
@@ -179,7 +198,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   // An Ultra Workflow's limits; the goal is the text, the orchestrator the chosen profile
   const [ultraSettings, setUltraSettings] = useState<UltraForm>(() => defaultUltraForm(""));
   const [ultraChecked, setUltraChecked] = useState(false);
-  const sessionChoices = useStore((s) => listedRecords(s.records));
+  const listed = useStore((s) => listedRecords(s.records));
+  const sessionChoices = useMemo(() => listed.filter((r) => computerOf(r.id) === pc), [listed, pc]);
   // @-mentions search the repository the session will start in, and (for a conversation or coding session) the sessions
   // that can receive a message
   const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
@@ -227,11 +247,14 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const savedEffort = useStore((s) => (draft?.profile ? s.effort.profiles[draft.profile] : undefined));
   const infoCache = useStore((s) => s.infoCache);
   const savedEfforts = useStore((s) => s.effort.profiles);
-  const usage = useStore((s) => s.usage);
+  const usageHere = useStore((s) => s.usage);
+  const usageThere = useLinks((l) => (pc ? l.usage[pc] : undefined));
+  const usage = pc ? usageThere : usageHere;
   const settingMode = useStore((s) => s.settings.default_mode);
   useEffect(() => {
-    void useStore.getState().loadUsage();
-  }, []);
+    if (pc) void loadUsageOn(pc).catch(() => {});
+    else void useStore.getState().loadUsage();
+  }, [pc]);
   // "/" at the start lists the agent's slash commands (remembered from the profile's last session), and in a
   // repository, /ultra-workflow first
   const ultraDescription = t("composer.ultraDescription");
@@ -264,7 +287,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const byProfile = useMemo(() => new Map((usage ?? []).map((u) => [u.profile, u])), [usage]);
   // Recently used first (unused ones: default profile first, then by name)
   const ordered = useMemo(() => {
-    const sorted = [...profiles].sort((a, b) => Number(a.name === a.agent) - Number(b.name === b.agent) || a.name.localeCompare(b.name));
+    const sorted = [...profiles].sort((a, b) => Number(plainOf(a.name) === a.agent) - Number(plainOf(b.name) === b.agent) || a.name.localeCompare(b.name));
     return sorted.sort((a, b) => (byProfile.get(b.name)?.last_used ?? 0) - (byProfile.get(a.name)?.last_used ?? 0));
   }, [profiles, byProfile]);
   // Every word typed must be found in the profile's name, its agent or how it signs in
@@ -272,7 +295,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return ordered;
     return ordered.filter((p) => {
-      const hay = `${profileTitle(p)} ${p.name} ${agentName(p.agent)} ${t(authLabel(p))}`.toLowerCase();
+      const hay = `${profileTitle(p)} ${plainOf(p.name)} ${agentName(p.agent)} ${t(authLabel(p))}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
   }, [ordered, query, t]);
@@ -483,12 +506,13 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     ))}
                   </SelectContent>
                 </Select>
+                <ComputerPicker value={pc} onPick={(next) => useStore.getState().moveDraft(id, next)} />
                 {startKind !== "conversation" && (
                   <PopoverTrigger asChild>
                     <button
                       type="button"
                       aria-label={t("draft.repo")}
-                      title={base ? `${draft.repo}\n${t("draft.startBranchTitle", { branch: base })}` : draft.repo}
+                      title={base ? `${plainOf(draft.repo)}\n${t("draft.startBranchTitle", { branch: base })}` : plainOf(draft.repo)}
                       className="relative flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-accent data-[state=open]:bg-accent"
                     >
                       <FolderOpen className="size-3 text-muted-foreground" aria-hidden />
@@ -589,7 +613,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     {ownChoices && startKind !== "conversation" && draft.profile && !hasChoices(info) && (
                       <span className="min-w-0 truncate px-1.5 text-xs text-muted-foreground">{t("draft.choicesAfterStart")}</span>
                     )}
-                    {!draft.chat && !activePicks && !continueMode && !ultraMode && (
+                    {/* The queue is this computer's */}
+                    {!pc && !draft.chat && !activePicks && !continueMode && !ultraMode && (
                       <button
                         type="button"
                         aria-label={t("draft.queue")}
@@ -672,7 +697,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
         </PopoverAnchor>
         <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className={cn("z-[58] w-[min(32rem,var(--radix-popper-anchor-width))]")}>
           <div className="flex flex-col gap-1">
-            <RepoPicker value={draft.repo} onPick={(repo) => updateDraft(id, { repo, base: null })} />
+            <RepoPicker key={pc} value={draft.repo} onPick={(repo) => updateDraft(id, { repo, base: null })} />
             {!isGit && (
               <div className="flex flex-col gap-2 border-t border-border px-2 py-1">
                 <p className="text-xs text-muted-foreground">{t("draft.notGit")}</p>
@@ -724,6 +749,39 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
         </PopoverContent>
       </Popover>
     </section>
+  );
+}
+
+/** Which of the person's computers the session runs on. Nothing to choose until one is linked */
+function ComputerPicker({ value, onPick }: { value: string | null; onPick: (pc: string | null) => void }) {
+  const t = useT();
+  const computers = useLinks((l) => l.computers);
+  const connected = useLinks((l) => l.connected);
+  if (!value && !computers.some((c) => !c.pending)) return null;
+  return (
+    <Select value={value ?? "here"} onValueChange={(v) => onPick(v === "here" ? null : v)}>
+      <SelectTrigger aria-label={t("draft.computer")} className={cn(CHIP_TRIGGER, "relative w-fit border border-transparent", "data-[state=open]:bg-accent")}>
+        <SelectValue>
+          <span className="flex items-center gap-1.5">
+            <Monitor className="size-3.5 text-muted-foreground" aria-hidden />
+            <span className="max-w-40 truncate">{value ? computers.find((c) => c.id === value)?.name : t("sidebar.thisComputer")}</span>
+          </span>
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent position="popper" side="top" align="start" className="z-[58] min-w-52">
+        <SelectItem value="here" className="h-8 text-xs">
+          {t("sidebar.thisComputer")}
+        </SelectItem>
+        {computers
+          .filter((c) => !c.pending)
+          .map((c) => (
+            <SelectItem key={c.id} value={c.id} disabled={!connected[c.id]} className="h-8 text-xs">
+              {c.name}
+              {!connected[c.id] && <span className="text-muted-foreground">{t("remote.pcNotConnected")}</span>}
+            </SelectItem>
+          ))}
+      </SelectContent>
+    </Select>
   );
 }
 

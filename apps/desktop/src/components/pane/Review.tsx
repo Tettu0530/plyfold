@@ -1,6 +1,7 @@
 // Review: a second agent reads the session's diff after each turn (read-only) and lists what it finds.
 // Chosen per session from the header; the reviewer's answers open as a column at the pane's right edge, like the side chat
 
+import { useProfilesOf } from "@/state/store/links";
 import { ChevronDown, RefreshCw, ScanSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -23,7 +24,7 @@ export function ReviewBody({ mainId, embedded = false }: { mainId: string; embed
   const review = useMemo(() => Object.values(records).find((r) => r.review && !r.chat && r.side_of === mainId), [mainId, records]);
   const view = useStore((s) => (review ? s.sessions[review.id] : undefined));
   const queue = useStore((s) => (view ? s.queues[view.record.id] : undefined));
-  const profiles = useStore((s) => s.profiles);
+  const profiles = useProfilesOf(mainId);
   const profile = profiles.find((p) => p.name === reviewer);
   const { submitPrompt, cancel, setCategory, unqueue, sendQueuedNow, insertIntoComposer } = useStore.getState();
   const [error, setError] = useState<string | null>(null);

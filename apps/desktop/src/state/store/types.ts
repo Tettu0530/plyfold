@@ -289,7 +289,10 @@ export interface State extends PaneTabs {
   closeTab: (slot: number, id: string) => void;
   closeTabs: (slot: number, ids: readonly string[]) => void;
   /** Open a new session draft in a free pane, optionally prefilled with a prompt */
-  newDraft: (initialPrompt?: string, slot?: number, fresh?: boolean) => void;
+  /** `pc`: the linked computer it is for (null or absent: this one) */
+  newDraft: (initialPrompt?: string, slot?: number, fresh?: boolean, pc?: string | null) => void;
+  /** Start it on another computer, with the folder and profile used there last */
+  moveDraft: (id: string, pc: string | null) => void;
   /** Per-profile usage over the last 30 days (shown on the new session screen). null until fetched */
   usage: ProfileUsage[] | null;
   loadUsage: () => Promise<void>;

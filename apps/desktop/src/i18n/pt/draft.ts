@@ -72,4 +72,5 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchTitle: "Branch inicial: {branch}",
   modeUltra: "Fluxo de trabalho Ultra",
   ultraDetail: "O perfil escolhido executa o orquestrador. Ao iniciar, a aprovação é pedida antes.",
+  computer: "Computador onde executar",
 };

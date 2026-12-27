@@ -12,4 +12,6 @@ export const attach: Record<keyof typeof source, string> = {
   closePreview: "关闭",
   previousImage: "上一张",
   nextImage: "下一张",
+  otherComputer: "{name} 位于另一台电脑上，无法添加。只能发送图片。",
+  fileElsewhere: "此文件位于另一台电脑上，无法在此打开",
 };

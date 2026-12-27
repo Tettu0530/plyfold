@@ -1,3 +1,5 @@
+import { plainOf } from "@/lib/computerMark";
+import { useProfilesOf } from "@/state/store/links";
 import { isStopped } from "@/lib/types";
 import {
   AppWindow,
@@ -59,7 +61,7 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
   const content = useRef<HTMLDivElement>(null);
   const [suspending, setSuspending] = useState(false);
   const [restarting, setRestarting] = useState(false);
-  const profiles = useStore((s) => s.profiles);
+  const profiles = useProfilesOf(record.id);
   const [view, setView] = useState<"main" | "fork" | "hand" | "rerun" | "model" | "confirm">("main");
   // What is waiting for a yes in the confirm view, and the view a no goes back to
   const [confirm, setConfirm] = useState<{ kind: "hand" | "rerun"; profile: string; model?: string; back: "hand" | "rerun" | "model" } | null>(null);
@@ -372,7 +374,7 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
           ) : view === "model" && rerunProfile ? (
             <>
               <ContextMenu.Label className="max-w-64 px-2 pt-1 pb-1.5 text-xs leading-relaxed text-muted-foreground">
-                {t("sessionMenu.rerunModelTitle", { profile: rerunProfile })}
+                {t("sessionMenu.rerunModelTitle", { profile: plainOf(rerunProfile) })}
               </ContextMenu.Label>
               <ContextMenu.Item
                 className={MENU_ITEM}
@@ -411,7 +413,9 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
               <ContextMenu.Label className="max-w-64 px-2 pt-1 pb-1.5 text-xs leading-relaxed text-muted-foreground">
                 {t(confirm.kind === "hand" ? "sessionMenu.handOverConfirm" : "sessionMenu.rerunConfirm", {
                   title: record.title,
-                  target: confirm.model ? `${confirm.profile} · ${models.find((m) => m.value === confirm.model)?.name ?? confirm.model}` : confirm.profile,
+                  target: confirm.model
+                    ? `${plainOf(confirm.profile)} · ${models.find((m) => m.value === confirm.model)?.name ?? confirm.model}`
+                    : plainOf(confirm.profile),
                 })}
               </ContextMenu.Label>
               <ContextMenu.Item

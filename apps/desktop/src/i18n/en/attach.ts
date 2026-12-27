@@ -12,4 +12,6 @@ export const attach: Record<keyof typeof source, string> = {
   closePreview: "Close",
   previousImage: "Previous image",
   nextImage: "Next image",
+  otherComputer: "{name} is on another computer, so it can’t be attached. Only images can be sent across.",
+  fileElsewhere: "This file is on another computer, so it can’t be opened here",
 };

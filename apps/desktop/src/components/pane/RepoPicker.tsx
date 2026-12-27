@@ -1,6 +1,7 @@
 // Repository picker: recent repositories plus completion of folders continuing the input
 //   ↑↓ to select, Tab to descend into that folder (keeps completing), ⏎ to confirm.
 //   Right after descending nothing is selected: ⏎ confirms that folder itself, and ↑↓ start selecting inside it
+import { computerOf, markFor, plainOf } from "@/lib/computerMark";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Folder, FolderOpen, GitBranch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,12 +19,13 @@ import { isMac, isWindows } from "@/lib/platform";
 
 /** Recent repositories: session repositories, newest first (deduplicated; used by a session, so treated as git repositories) */
 function useRecent(current: string): DirCandidate[] {
+  const pc = computerOf(current);
   const records = useStore((s) => s.records);
   return useMemo(() => {
     const seen = new Set<string>();
     const out: DirCandidate[] = [];
     const list = Object.values(records)
-      .filter(isListedRecord)
+      .filter((r) => isListedRecord(r) && computerOf(r.id) === pc)
       .sort((a, b) => b.updated_at - a.updated_at);
     // The current value is already in the input, so don't list it
     seen.add(current);
@@ -34,19 +36,22 @@ function useRecent(current: string): DirCandidate[] {
       out.push({ path: p, name: baseName(p), git: true });
     }
     return out.slice(0, 6);
-  }, [records, current]);
+  }, [records, current, pc]);
 }
 
 export function RepoPicker({ value, onPick }: { value: string; onPick: (path: string) => void }) {
   const t = useT();
-  const [query, setQuery] = useState(value);
+  // What is typed and shown is the path as its own computer knows it
+  const pc = computerOf(value);
+  const onIt = (path: string) => (pc ? markFor(pc, path) : path);
+  const [query, setQuery] = useState(plainOf(value));
   const [dirs, setDirs] = useState<DirCandidate[]>([]);
   const [active, setActive] = useState(0);
   // Just descended with Tab: no row is selected until ↑↓ is pressed or the text changes
   const [descended, setDescended] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const recent = useRecent(value);
-  const touched = query !== value;
+  const touched = query !== plainOf(value);
 
   // When the input changes, wait a moment before fetching completions
   useEffect(() => {
@@ -57,7 +62,7 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
     let alive = true;
     const timer = setTimeout(() => {
       void api
-        .completeDirs(query)
+        .completeDirs(pc ? markFor(pc, query) : query)
         .then((d) => alive && setDirs(d))
         .catch(() => alive && setDirs([]));
     }, 150);
@@ -65,11 +70,11 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
       alive = false;
       clearTimeout(timer);
     };
-  }, [query, touched]);
+  }, [query, touched, pc]);
 
   // Right after opening, only recent ones. Once typing starts, list recent ones whose name contains the text, plus completions
   const q = baseName(query).toLowerCase();
-  const recentShown = touched ? recent.filter((r) => r.path !== query && r.name.toLowerCase().includes(q)).slice(0, 3) : recent;
+  const recentShown = touched ? recent.filter((r) => plainOf(r.path) !== query && r.name.toLowerCase().includes(q)).slice(0, 3) : recent;
   const rows = [
     ...recentShown.map((r) => ({ ...r, recent: true })),
     ...dirs.filter((d) => !recentShown.some((r) => r.path === d.path)).map((d) => ({ ...d, recent: false })),
@@ -93,14 +98,14 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
       // Descend into that folder
       e.preventDefault();
       setDescended(true);
-      setQuery(`${rows[cur].path}/`);
+      setQuery(`${plainOf(rows[cur].path)}/`);
     } else if (e.key === "Tab" && !e.shiftKey && descended) {
       // Nothing is selected, so there is nothing to descend into: stay in the input
       e.preventDefault();
     } else if (e.key === "Enter") {
       e.preventDefault();
       // If no candidate was selected while typing, confirm with the typed value
-      const pick = descended || (touched && dirs.length === 0 && recentShown.length === 0) ? query : (rows[cur]?.path ?? query);
+      const pick = descended || (touched && dirs.length === 0 && recentShown.length === 0) ? onIt(query) : (rows[cur]?.path ?? onIt(query));
       onPick(pick.replace(/\/+$/, "") || pick);
     }
   };
@@ -140,7 +145,7 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
           placeholder="~/projects/…"
           className="h-8 min-w-0 grow rounded-md border border-input bg-transparent px-2 font-mono text-xs outline-none focus:border-ring"
         />
-        {inTauri && (
+        {inTauri && !pc && (
           <button
             type="button"
             aria-label={browseLabel}
@@ -172,7 +177,7 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
                 >
                   <Icon className={cn("size-3.5 shrink-0", r.git ? "text-foreground" : "text-muted-foreground")} aria-hidden />
                   <span className="shrink-0">{r.name}</span>
-                  <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{r.path}</span>
+                  <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{plainOf(r.path)}</span>
                   {i === cur && (
                     <span className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
                       <Keys keys={["tab"]} />

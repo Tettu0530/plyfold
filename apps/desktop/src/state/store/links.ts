@@ -6,7 +6,8 @@ import { create } from "zustand";
 
 import { api } from "@/lib/api";
 import { computerOf } from "@/lib/computerMark";
-import type { LinkedComputer, LinkState, SessionRecord } from "@/lib/types";
+import { useStore } from "../store";
+import type { LinkedComputer, LinkState, ProfileSummary, ProfileUsage, SessionRecord } from "@/lib/types";
 import { storeApi } from "./access";
 import { loadSession } from "./history";
 import { forgetSessions } from "./removal";
@@ -22,9 +23,30 @@ interface Links {
   connected: Record<string, boolean>;
   /** Why a computer that does not answer does not */
   states: Record<string, LinkState>;
+  /** Their profiles, named with the computer's mark */
+  profiles: Record<string, ProfileSummary[]>;
+  usage: Record<string, ProfileUsage[]>;
 }
 
-export const useLinks = create<Links>(() => ({ computers: [], connected: {}, states: {} }));
+export const useLinks = create<Links>(() => ({ computers: [], connected: {}, states: {}, profiles: {}, usage: {} }));
+
+const NONE: ProfileSummary[] = [];
+
+/** The profiles on the computer that `of` (a session, a path, a profile) is on */
+export function useProfilesOf(of: string | null | undefined): ProfileSummary[] {
+  const pc = computerOf(of);
+  const here = useStore((s) => s.profiles);
+  const there = useLinks((l) => (pc ? (l.profiles[pc] ?? NONE) : NONE));
+  return pc ? there : here;
+}
+
+export const profilesOn = (pc: string | null): ProfileSummary[] => (pc ? (useLinks.getState().profiles[pc] ?? NONE) : storeApi.getState().profiles);
+
+/** How much a linked computer's profiles were used lately, for the new session screen */
+export async function loadUsageOn(pc: string) {
+  const usage = await api.usageOn(pc, 30);
+  useLinks.setState((l) => ({ usage: { ...l.usage, [pc]: usage } }));
+}
 
 const parse = (): SessionRecord[] => {
   try {
@@ -74,7 +96,7 @@ async function refresh(pc: string) {
   if (reading.has(pc)) return;
   reading.add(pc);
   try {
-    const [records, resumes, waiting] = await Promise.all([api.sessionsOn(pc), api.resumesOn(pc), api.mailOn(pc)]);
+    const [records, resumes, waiting, profiles] = await Promise.all([api.sessionsOn(pc), api.resumesOn(pc), api.mailOn(pc), api.profilesOn(pc)]);
     const { sessions, gone } = withSessionsOf(storeApi.getState(), pc, records);
     storeApi.setState((s) => {
       const mail = Object.fromEntries(Object.entries(s.mail).filter(([id]) => computerOf(id) !== pc));
@@ -83,7 +105,7 @@ async function refresh(pc: string) {
       return { sessions, mail, resumes: { ...kept, ...Object.fromEntries(resumes) } };
     });
     forgetSessions(gone);
-    useLinks.setState((l) => ({ connected: { ...l.connected, [pc]: true } }));
+    useLinks.setState((l) => ({ connected: { ...l.connected, [pc]: true }, profiles: { ...l.profiles, [pc]: profiles } }));
     remember();
     for (const id of visibleSessions(storeApi.getState()))
       if (id && computerOf(id) === pc && storeApi.getState().sessions[id]) void loadSession(id).catch(console.error);

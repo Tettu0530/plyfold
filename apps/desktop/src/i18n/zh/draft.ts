@@ -71,4 +71,5 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchTitle: "起始分支：{branch}",
   modeUltra: "Ultra 工作流",
   ultraDetail: "所选配置运行编排者。开始后会先请求审批。",
+  computer: "运行的电脑",
 };

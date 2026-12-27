@@ -65,7 +65,7 @@ describe("what comes back", () => {
       repo_path: markFor(A, "/code/app"),
       worktree_path: null,
       delegate_of: markFor(A, "s0"),
-      profile: "claude",
+      profile: markFor(A, "claude"),
     });
   });
 
@@ -94,4 +94,37 @@ it("reads and takes off a mark", () => {
   expect(plainOf(markFor(A, "/x"))).toBe("/x");
   expect(besides(markFor(A, "/code"), "/etc/hosts")).toBe(markFor(A, "/etc/hosts"));
   expect(besides("/code", "/etc/hosts")).toBe("/etc/hosts");
+});
+
+describe("what a linked computer is told and tells", () => {
+  it("keeps its profiles apart from this one's, and names them plainly to it", async () => {
+    calls.answer = () => [{ name: "claude", agent: "claude" }];
+    expect(await invokeOn(A, "list_profiles")).toEqual([{ name: markFor(A, "claude"), agent: "claude" }]);
+    const marked = markEvent(A, { type: "session_created", session: record } as EngineEvent) as { session: SessionRecord };
+    expect(marked.session.profile).toBe(markFor(A, "claude"));
+
+    // A conversation has no folder: its profile says where it runs
+    calls.made = [];
+    calls.answer = () => record;
+    const chat = await invoke<SessionRecord>("start_chat", { profile: markFor(A, "claude"), title: "t", created: new Channel() });
+    expect(calls.made[0]).toMatchObject(["link_stream", { pc: A, cmd: "start_chat", args: { profile: "claude", title: "t" } }]);
+    expect(chat.id).toBe(markFor(A, "s1"));
+  });
+
+  it("hands over attached files as that computer can read them, or not at all", async () => {
+    const id = markFor(A, "s1");
+    const file = (path: string) => ({ kind: "file", path });
+    await invoke("prompt", { id, text: "x", attachments: [file(markFor(A, "/code/app/a.ts"))] });
+    expect(calls.made).toEqual([["link_invoke", { pc: A, cmd: "prompt", args: { id: "s1", text: "x", attachments: [file("/code/app/a.ts")] } }]]);
+
+    calls.made = [];
+    calls.answer = (cmd) => (cmd === "read_image" ? "data:image/png;base64,AAAA" : null);
+    await invoke("prompt", { id, text: "x", attachments: [file("/here/shot.png")] });
+    expect(calls.made[0]).toEqual(["read_image", { path: "/here/shot.png" }]);
+    expect(calls.made[1][1]).toMatchObject({ args: { attachments: [{ kind: "image", data: "AAAA", mime: "image/png", name: "shot.png" }] } });
+
+    calls.made = [];
+    await expect(invoke("prompt", { id, text: "x", attachments: [file("/here/notes.txt")] })).rejects.toThrow("notes.txt");
+    expect(calls.made).toEqual([]);
+  });
 });

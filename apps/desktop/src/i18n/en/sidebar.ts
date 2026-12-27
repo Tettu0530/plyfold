@@ -51,4 +51,5 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitChanges: "{count, plural, one {# file} other {# files}} with uncommitted changes",
   gitAhead: "{count, plural, one {# commit} other {# commits}} to push",
   thisComputer: "This computer",
+  newSessionOn: "New session on {name}",
 };

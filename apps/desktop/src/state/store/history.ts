@@ -2,7 +2,6 @@
 
 import { type HistoryCursor, isStopped, type SessionInfo, type SlashCommand } from "@/lib/types";
 import { api } from "@/lib/api";
-import { computerOf } from "@/lib/computerMark";
 import { commandsFromHistory } from "@/lib/commands";
 import { type InfoCache, sameSnapshot, saveInfoCache, snapshot } from "../infoCache";
 import { pageReader, type Restored, toPages, TRANSCRIPT_FORMAT } from "../transcriptPages";
@@ -16,9 +15,8 @@ import { fresherLiveTurn, keepUnchanged, updateLiveTurn } from "./reduce";
 /** Profiles whose remembered options came from the agent during this run of the app */
 export const freshOptions = new Set<string>();
 
-export function maybeUpdateInfoCache(infoCache: InfoCache, profile: string, info: SessionInfo, session?: string): InfoCache | null {
-  // A linked computer's profile of the same name is another profile
-  if (info.config.length === 0 || computerOf(session)) return null;
+export function maybeUpdateInfoCache(infoCache: InfoCache, profile: string, info: SessionInfo): InfoCache | null {
+  if (info.config.length === 0) return null;
   freshOptions.add(profile);
   const snap = snapshot(info);
   if (sameSnapshot(infoCache[profile], snap)) return null;
@@ -170,7 +168,7 @@ async function readHistory(id: string, v: SessionView) {
       // New sessions with this profile can offer the same commands (when the profile's options are already remembered)
       const profile = st.sessions[id].record.profile;
       const known = st.infoCache[profile];
-      if (computerOf(id) || !commands.length || !known || known.commands?.length) return patch;
+      if (!commands.length || !known || known.commands?.length) return patch;
       const infoCache = { ...st.infoCache, [profile]: { ...known, commands } };
       saveInfoCache(infoCache);
       return { ...patch, infoCache };
@@ -188,7 +186,7 @@ async function readInfo(id: string, v: SessionView) {
         if (!cur) return st;
         const sessions = { ...st.sessions, [id]: { ...cur, info: keepUnchanged(cur.info, info) } };
         const liveTurns = updateLiveTurn(st.liveTurns, id, fresherLiveTurn(st.liveTurns[id], info.live ?? null));
-        const infoCache = maybeUpdateInfoCache(st.infoCache, cur.record.profile, info, id);
+        const infoCache = maybeUpdateInfoCache(st.infoCache, cur.record.profile, info);
         return { sessions, liveTurns, ...(infoCache ? { infoCache } : {}) };
       });
     }

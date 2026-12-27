@@ -11,4 +11,6 @@ export const attach: Record<keyof typeof source, string> = {
   closePreview: "닫기",
   previousImage: "이전 이미지",
   nextImage: "다음 이미지",
+  otherComputer: "{name}은(는) 다른 컴퓨터에 있어 첨부할 수 없습니다. 이미지만 보낼 수 있습니다.",
+  fileElsewhere: "다른 컴퓨터에 있는 파일이라 여기서 열 수 없습니다",
 };

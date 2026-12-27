@@ -1,3 +1,4 @@
+import { useProfilesOf } from "@/state/store/links";
 import { AppWindow, Bot, ChevronDown, ExternalLink, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -37,7 +38,7 @@ import {
 } from "@/state/store";
 import { MENU_ITEM, pickByKey } from "../SessionMenu";
 import { openTerminalHere } from "../TerminalButton";
-import { agentName, ProviderLogo, StatusIcon, statusLabelKey } from "../icons";
+import { agentName, ProviderLogo, StatusIcon, statusLabelKey, profileOf } from "../icons";
 import { startDrag } from "./dnd";
 import { useWidth } from "./columnLayout";
 import { MenuDivider, PaneMenu, SplitItems } from "./PaneMenu";
@@ -93,10 +94,8 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
     return main ?? sideKind;
   });
   const unread = useStore((s) => !!s.unread[id]);
-  const draftAgent = useStore((s) => {
-    const profile = s.drafts[id]?.profile;
-    return profile ? s.profiles.find((p) => p.name === profile)?.agent : undefined;
-  });
+  const draftProfile = useStore((s) => s.drafts[id]?.profile);
+  const draftAgent = useProfilesOf(draftProfile).find((p) => p.name === draftProfile)?.agent;
   const agent = record?.agent ?? draftAgent;
   const [editing, setEditing] = useState(false);
   const selectedTab = useRef<HTMLButtonElement>(null);
@@ -153,7 +152,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
     : null;
   const detail =
     record && profile
-      ? `${t("pane.profileTitle", { agent: profile, profile: record.profile === record.agent ? profile : record.profile })} · ${t(statusLabelKey(status ?? record.status, record.chat, asking, resting))}`
+      ? `${t("pane.profileTitle", { agent: profile, profile: profileOf(record) })} · ${t(statusLabelKey(status ?? record.status, record.chat, asking, resting))}`
       : isSubagent(id)
         ? subagentParent && subagentStateText
           ? t("subagent.tabDetail", { parent: subagentParent, state: subagentStateText })

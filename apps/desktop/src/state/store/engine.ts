@@ -179,7 +179,7 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
             const view = sessions[e.session_id];
             if (view) {
               patch.liveTurns = updateLiveTurn(s.liveTurns, e.session_id, e.info.live);
-              const infoCache = maybeUpdateInfoCache(s.infoCache, view.record.profile, e.info, e.session_id);
+              const infoCache = maybeUpdateInfoCache(s.infoCache, view.record.profile, e.info);
               if (infoCache) patch.infoCache = infoCache;
             }
           }

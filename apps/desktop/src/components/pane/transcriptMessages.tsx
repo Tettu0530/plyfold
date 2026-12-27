@@ -1,5 +1,6 @@
 // The person's own messages, and messages to and from other sessions
 
+import { plainOf } from "@/lib/computerMark";
 import type { SlashCommand } from "@/lib/types";
 import { recipientMentions, recipientProfile, sessionAddress, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
 import { splitQuote } from "@/lib/quote";
@@ -161,7 +162,7 @@ function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?
           {tr(statusLabelKey(record.status, record.chat))}
         </span>
         <span className="opacity-80">
-          {agentName(record.agent)} · {record.profile}
+          {agentName(record.agent)} · {plainOf(record.profile)}
         </span>
         {(record.branch || folder) && <span className="font-mono opacity-80 wrap-anywhere">{record.branch ?? folder}</span>}
         <span className="opacity-80">{tr("transcript.mentionUpdated", { time: fullTime(record.updated_at) })}</span>

@@ -50,4 +50,5 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitChanges: "커밋하지 않은 변경이 있는 파일 {count}개",
   gitAhead: "push하지 않은 커밋 {count}개",
   thisComputer: "이 컴퓨터",
+  newSessionOn: "{name}에서 새 세션",
 };

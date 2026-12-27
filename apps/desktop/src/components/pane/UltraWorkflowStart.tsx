@@ -1,6 +1,7 @@
 // Starting an Ultra Workflow from the window: the goal, the orchestrator's profile, and (one click away) the same
 // limits the approval card shows. Sending it asks for approval exactly as run_ultra_workflow does, so the card above
 // the composer follows
+import { useProfilesOf } from "@/state/store/links";
 import { useState } from "react";
 import { ChevronRight, Send, Workflow, X } from "lucide-react";
 
@@ -185,7 +186,7 @@ export function ultraErrorText(t: ReturnType<typeof useT>, errors: Partial<Recor
 /** The form above a session's composer, opened from its "/" menu */
 export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: string; goal: string; onClose: () => void }) {
   const t = useT();
-  const profiles = useStore((s) => s.profiles);
+  const profiles = useProfilesOf(sessionId);
   const own = useStore((s) => s.records[sessionId]?.profile ?? "");
   const [form, setForm] = useState(() => defaultUltraForm(own, goal));
   const [checked, setChecked] = useState(false);

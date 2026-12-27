@@ -50,4 +50,5 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitChanges: "{count} 个文件有未提交的更改",
   gitAhead: "{count} 个提交尚未推送",
   thisComputer: "这台电脑",
+  newSessionOn: "在 {name} 上新建会话",
 };

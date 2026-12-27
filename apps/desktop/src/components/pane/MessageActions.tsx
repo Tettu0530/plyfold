@@ -2,6 +2,7 @@
 //
 // ACP has no way to rewind the agent's history. Edit and send-again go out as new turns (earlier exchanges stay); a
 // rewind starts a new session that continues from before the message, and a fork one that continues after a reply
+import { useProfilesOf } from "@/state/store/links";
 import {
   ArrowLeftToLine,
   Check,
@@ -114,7 +115,7 @@ export function ForkButton({
   onFork: (profiles: string[], prompt: string) => void;
 }) {
   const t = useT();
-  const profiles = useStore((s) => s.profiles);
+  const profiles = useProfilesOf(profile);
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const [open, setOpen] = useState(false);
   const [picks, setPicks] = useState<string[]>([profile]);

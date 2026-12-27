@@ -1,5 +1,6 @@
 // The sessions started together from one prompt, side by side in numbers: how each did (state, time, tokens, cost,
 // diff), and a way to take the one you want into the repository and put the rest in the trash
+import { useProfilesOf } from "@/state/store/links";
 import { useHeldSelector, useVisible } from "@/lib/visibility";
 import { Check, ExternalLink, GitBranch, GitMerge, GitPullRequest, Scale, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -340,7 +341,7 @@ function VerdictBar({
   verdict: { id: string; pending: boolean; choice: string | null; answered: boolean } | null;
 }) {
   const t = useT();
-  const profiles = useStore((s) => s.profiles);
+  const profiles = useProfilesOf(members[0]?.record.id);
   const names = profiles.map((p) => p.name);
   // A reviewer apart from the runs judges more fairly: start from a profile none of them used
   const [choice, setChoice] = useState<string | null>(null);

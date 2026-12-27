@@ -294,6 +294,7 @@ export const api = {
   resumesOn: (pc: string) => invokeOn<[string, number][]>(pc, "scheduled_resumes"),
   mailOn: (pc: string) => invokeOn<[string, PendingMail][]>(pc, "waiting_mail"),
   profilesOn: (pc: string) => invokeOn<ProfileSummary[]>(pc, "list_profiles"),
+  usageOn: (pc: string, days: number) => invokeOn<ProfileUsage[]>(pc, "usage_summary", { days }),
   remotePair: () => invoke<{ code: string; expires_at: number }>("remote_pair"),
   /** Also lets in a device that waits for approval */
   remoteSetAccess: (id: string, access: RemoteAccess) => invoke<void>("remote_set_access", { id, access }),

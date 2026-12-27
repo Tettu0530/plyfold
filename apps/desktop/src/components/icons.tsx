@@ -1,3 +1,4 @@
+import { plainOf } from "@/lib/computerMark";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 
@@ -14,7 +15,14 @@ export function agentName(agent: string): string {
 
 /** A profile's name for pickers: a default profile is named by its agent ("Claude Code"), not "default" */
 export function profileTitle(p: { name: string; agent: string; label: string }): string {
-  return p.name === p.agent ? agentName(p.agent) : p.label || p.name;
+  const name = plainOf(p.name);
+  return name === p.agent ? agentName(p.agent) : p.label || name;
+}
+
+/** The name of the profile a session runs on */
+export function profileOf(r: { profile: string; agent: string }): string {
+  const name = plainOf(r.profile);
+  return name === r.agent ? agentName(r.agent) : name;
 }
 
 /** A profile as one picker row: its agent's logo and its name */

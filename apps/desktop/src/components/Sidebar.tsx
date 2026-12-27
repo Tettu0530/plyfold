@@ -1,6 +1,6 @@
 import { DropdownMenu } from "radix-ui";
-import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Monitor, Pencil, Pin, Play, Settings2, X } from "lucide-react";
-import { Spinner } from "./icons";
+import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Monitor, Pencil, Pin, Play, Settings2, X, Plus } from "lucide-react";
+import { Spinner, profileOf } from "./icons";
 import { memo, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
@@ -204,20 +204,33 @@ function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: s
         ? t("remote.pcOtherVersion", { version: state.version || "—" })
         : t("remote.pcNotConnected");
   return (
-    <button
-      type="button"
-      aria-expanded={!closed}
-      title={why ?? undefined}
-      onClick={onToggle}
-      className="mt-2 flex h-7 w-full items-center gap-1.5 rounded-md pr-2 pl-1 text-xs font-medium hover:bg-accent"
-    >
-      <span style={{ rotate: `${closed ? 0 : 90}deg` }} className="flex shrink-0 text-muted-foreground">
-        <ChevronRight className="size-3.5" aria-hidden />
-      </span>
-      <Monitor className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-      <span className="min-w-0 shrink truncate text-left">{label}</span>
-      {why && <span className="ml-auto min-w-0 truncate font-normal text-muted-foreground">{why}</span>}
-    </button>
+    <div className="mt-2 flex items-center gap-0.5">
+      <button
+        type="button"
+        aria-expanded={!closed}
+        title={why ?? undefined}
+        onClick={onToggle}
+        className="flex h-7 min-w-0 grow items-center gap-1.5 rounded-md pr-2 pl-1 text-xs font-medium hover:bg-accent"
+      >
+        <span style={{ rotate: `${closed ? 0 : 90}deg` }} className="flex shrink-0 text-muted-foreground">
+          <ChevronRight className="size-3.5" aria-hidden />
+        </span>
+        <Monitor className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="min-w-0 shrink truncate text-left">{label}</span>
+        {why && <span className="ml-auto min-w-0 truncate font-normal text-muted-foreground">{why}</span>}
+      </button>
+      {!why && (
+        <button
+          type="button"
+          aria-label={t("sidebar.newSessionOn", { name: label })}
+          title={t("sidebar.newSessionOn", { name: label })}
+          onClick={() => useStore.getState().newDraft(undefined, undefined, true, pc)}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <Plus className="size-3.5" aria-hidden />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -314,7 +327,7 @@ const SessionRow = memo(function SessionRow({
   // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, r.id));
   const status = allowing ? "awaiting_permission" : r.status;
-  const profile = r.profile === r.agent ? agentName(r.agent) : r.profile;
+  const profile = profileOf(r);
   return (
     <>
       <SessionMenu record={r} onRename={() => setRenaming(r.id)}>

@@ -48,4 +48,5 @@ export const sidebar = {
   gitChanges: "未コミットの変更があるファイルが {count} 件あります",
   gitAhead: "push していないコミットが {count} 件あります",
   thisComputer: "このパソコン",
+  newSessionOn: "{name} で新しいセッション",
 } satisfies Record<string, string>;

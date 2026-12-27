@@ -1,13 +1,13 @@
 // "@Codex" in a message, with the logo of the profile's agent
+import { useProfilesOf } from "@/state/store/links";
 import { recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
-import { useStore } from "@/state/store";
 import { ProviderLogo } from "../icons";
 import { ProfileToken } from "./ProfileToken";
 
 /** `typed`: over the input, where the width of the text must not change */
 export function ProfileMention({ name, text, typed = false }: { name: string; text: string; typed?: boolean }) {
   // None once the profile is removed: the "@" is shown as it is
-  const agent = useStore((s) => s.profiles.find((p) => p.name === name)?.agent);
+  const agent = useProfilesOf(name).find((p) => p.name === name)?.agent;
   return <ProfileToken logo={agent ? (size) => <ProviderLogo agent={agent} className={size} /> : undefined} text={text} typed={typed} />;
 }
 

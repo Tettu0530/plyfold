@@ -6,7 +6,10 @@
 import { Channel, invoke as call } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+import { t } from "@/i18n";
+import type { AttachmentWire } from "./attachments";
 import { computerOf, markFor, plainOf } from "./computerMark";
+import { baseName, isImagePath } from "./paths";
 import type { EngineEvent, PendingMail, SessionRecord, WorkflowRecord } from "./types";
 
 export { Channel };
@@ -53,7 +56,11 @@ const marker = (pc: string) => {
     rewound_from: one(r.rewound_from),
     forked_from: one(r.forked_from),
     run_group: one(r.run_group),
+    // Each computer has profiles of its own, whatever they are called
+    profile: one(r.profile),
+    reviewer: one(r.reviewer),
   });
+  const profile = <P extends { name: string }>(p: P): P => ({ ...p, name: one(p.name) });
   const workflow = (w: WorkflowRecord): WorkflowRecord => ({
     ...w,
     id: one(w.id),
@@ -62,7 +69,7 @@ const marker = (pc: string) => {
     agents: w.agents.map((a) => (a.session.startsWith("pending:") ? a : { ...a, session: one(a.session) })),
   });
   const mail = (m: PendingMail): PendingMail => ({ ...m, from: { ...m.from, id: one(m.from.id) } });
-  return { one, record, workflow, mail };
+  return { one, record, workflow, mail, profile };
 };
 type Marker = ReturnType<typeof marker>;
 
@@ -107,6 +114,8 @@ const RESULTS: Record<string, (m: Marker, r: unknown) => unknown> = {
   comparison_review: (m, r) => m.one(r as string | null),
   compare_verdict: (m, r) => m.one(r as string),
   list_sessions: (m, r) => (r as SessionRecord[]).map(m.record),
+  list_profiles: (m, r) => (r as { name: string }[]).map(m.profile),
+  usage_summary: (m, r) => (r as { profile: string }[]).map((u) => ({ ...u, profile: m.one(u.profile) })),
   workflows: (m, r) => (r as WorkflowRecord[]).map(m.workflow),
   request_ultra_workflow: (m, r) => m.workflow(r as WorkflowRecord),
   workflow_activity: (m, r) => Object.fromEntries(Object.entries(r as object).map(([id, v]) => [m.one(id), v])),
@@ -148,6 +157,23 @@ export async function invokeOn<T>(pc: string, cmd: string, args: Args = {}): Pro
   return here as T;
 }
 
+/** Attached files as the computer `pc` can read them. One that is elsewhere is sent along if it is an image */
+async function carried(attachments: AttachmentWire[], pc: string | null): Promise<AttachmentWire[]> {
+  return Promise.all(
+    attachments.map(async (a): Promise<AttachmentWire> => {
+      if (a.kind !== "file") return a;
+      const at = computerOf(a.path);
+      const path = plainOf(a.path);
+      if (at === pc) return { ...a, path };
+      const name = baseName(path);
+      if (!isImagePath(path)) throw new Error(t("attach.otherComputer", { name }));
+      const [, mime, data] = /^data:([^;]+);base64,(.*)$/s.exec(await invoke<string>("read_image", { path: a.path })) ?? [];
+      if (!data) throw new Error(t("attach.otherComputer", { name }));
+      return { kind: "image", data, mime, name };
+    }),
+  );
+}
+
 export async function invoke<T>(cmd: string, args: Args = {}): Promise<T> {
   for (const key of NUMBERED) {
     const there = typeof args[key] === "number" ? running.get(args[key] as number) : undefined;
@@ -156,8 +182,9 @@ export async function invoke<T>(cmd: string, args: Args = {}): Promise<T> {
     return invokeOn<T>(there.pc, cmd, { ...args, [key]: there.id });
   }
   const { pc, args: plain } = route(args);
+  if (Array.isArray(args.attachments)) args = { ...args, attachments: (plain.attachments = await carried(args.attachments as AttachmentWire[], pc)) };
   if (!pc) return call<T>(cmd, args);
-  if (HERE_ONLY.has(cmd)) throw new Error("This file is on another computer");
+  if (HERE_ONLY.has(cmd)) throw new Error(t("attach.fileElsewhere"));
   return invokeOn<T>(pc, cmd, plain);
 }
 
