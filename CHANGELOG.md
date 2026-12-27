@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-27
+
 ### Added
 
 - Computer to computer (beta): link two of your computers in Settings → Connections, and each shows the other's sessions in its sidebar. They open in the same panes as your own, with files, Git and terminals, and you can start new ones there. One approval links both ways, over your own network, and linked computers can do everything on each other. Both need the same version of Plyfold. See [docs/remote.md](docs/remote.md).
@@ -1146,6 +1148,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.32.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.0
 [0.31.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.31.0
 [0.30.3]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.3
 [0.30.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.2
