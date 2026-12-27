@@ -555,7 +555,7 @@ impl Engine {
         let mut from = to.clone();
         from.id = record.id.clone();
         from.title = format!("Workflow: {}", record.title);
-        self.deliver_delegate_result(from, to, text).await;
+        self.deliver_delegate_result((&from).into(), to, text).await;
     }
 
     /// The whole outcome of a workflow as the asking agent reads it
@@ -590,6 +590,9 @@ impl Engine {
                 return Err(refused());
             }
             return Ok(self.workflow_outcome(&record));
+        }
+        if let Some(answer) = self.errand_answer(asker, id) {
+            return Ok(answer);
         }
         let child = self.store().get_session(id).map_err(|_| refused())?;
         if child.delegate_of.as_deref() != Some(asker) {

@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 
 import { t } from "@/i18n";
 import type { AttachmentWire } from "./attachments";
-import { computerOf, markFor, plainOf } from "./computerMark";
+import { askerOf, computerOf, markFor, plainOf } from "./computerMark";
 import { baseName, isImagePath } from "./paths";
 import type { EngineEvent, PendingMail, SessionRecord, WorkflowRecord } from "./types";
 
@@ -52,7 +52,7 @@ const marker = (pc: string) => {
     repo_path: one(r.repo_path),
     worktree_path: one(r.worktree_path),
     side_of: one(r.side_of),
-    delegate_of: one(r.delegate_of),
+    delegate_of: r.delegate_of && askerOf(pc, r.delegate_of),
     rewound_from: one(r.rewound_from),
     forked_from: one(r.forked_from),
     run_group: one(r.run_group),

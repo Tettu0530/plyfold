@@ -240,7 +240,7 @@ export const api = {
   providerModels: (provider: string, key: string | null, profile: string | null) => invoke<ProviderModel[]>("provider_models", { provider, key, profile }),
   usageSummary: (period: { days: number } | { since: number }) => invoke<ProfileUsage[]>("usage_summary", period),
   prompt: (id: string, text: string, attachments: AttachmentWire[] = []) => invoke<void>("prompt", { id, text, attachments, sender: thisWindow }),
-  prepareProfileTask: (from: string, profiles: { name: string; address: string }[], text: string) =>
+  prepareProfileTask: (from: string, profiles: { name: string; address: string; computer?: string }[], text: string) =>
     invoke<string>("prepare_profile_task", { from, profiles, text }),
   prepareSessionMessage: (from: string, to: string, text: string) => invoke<string>("prepare_session_message", { from, to, text }),
   steerPrompt: (id: string, text: string, attachments: AttachmentWire[]) => invoke<boolean>("steer_prompt", { id, text, attachments }),

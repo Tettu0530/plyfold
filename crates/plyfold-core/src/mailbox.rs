@@ -57,8 +57,22 @@ const MAX_OWED: usize = 1024;
 /// The most sessions list_sessions returns, most recently active first
 const MAX_LISTED: usize = 60;
 
+/// Who a message is from: a session here, or one on another computer that did work for this one (see errand)
+pub(crate) struct Sender {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) agent: String,
+    pub(crate) here: bool,
+}
+
+impl From<&SessionRecord> for Sender {
+    fn from(r: &SessionRecord) -> Self {
+        Self { id: r.id.clone(), title: r.title.clone(), agent: r.agent.clone(), here: true }
+    }
+}
+
 struct Delivery {
-    from: SessionRecord,
+    from: Sender,
     to: SessionRecord,
     text: String,
     /// Its place in the recipient's line (see Mailbox::order)
@@ -153,6 +167,9 @@ fn unavailable() -> CoreError {
 pub struct MentionedProfile {
     pub name: String,
     pub address: String,
+    /// It is on another computer: the handle the work goes there by (see errand)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
 }
 
 fn cannot_delegate() -> CoreError {
@@ -168,8 +185,8 @@ fn cannot_delegate() -> CoreError {
     ))
 }
 
-fn introduction(record: &SessionRecord) -> Value {
-    json!({"id": record.id, "title": record.title, "agent": record.agent})
+fn introduction(who: &Sender) -> Value {
+    json!({"id": who.id, "title": who.title, "agent": who.agent})
 }
 
 impl Mailbox {
@@ -261,7 +278,7 @@ impl Engine {
         }
         Ok(format!(
             "Plyfold session handoff. The user selected this recipient: {}. Use the send_message tool from plyfold-mailbox with session {:?}. Compose and send a message to that session based on the user's instruction below, then finish this turn. If the tool succeeds, confirm briefly using the recipient's title. Keep session IDs and tool status out of user-facing text. The recipient can reply to this session.\n\nUser instruction:\n{}",
-            introduction(&recipient),
+            introduction(&(&recipient).into()),
             recipient.id,
             instruction,
         ))
@@ -278,11 +295,21 @@ impl Engine {
             return Err(unavailable());
         }
         for p in profiles {
-            self.inner.known_agent(&p.name)?;
+            match &p.computer {
+                Some(handle) if !self.errand_granted(from, handle, &p.name) => return Err(unavailable()),
+                Some(_) => {}
+                None => _ = self.inner.known_agent(&p.name)?,
+            }
         }
+        let elsewhere = if profiles.iter().any(|p| p.computer.is_some()) {
+            " A profile with a computer is on another of the user's computers: pass that value as computer, exactly, for that one call. The work runs there in that computer's own copy of this repository, from its current commit, and its branch stays there."
+        } else {
+            ""
+        };
         Ok(format!(
-            "Plyfold profile handoff. The user selected these profiles: {}. Use the delegate tool from plyfold-mailbox once for each of them, with its name as profile and wait_seconds 0. The instruction below names each by its address after @: give it the part meant for it, or the whole when it is not divided, and do any part meant for you yourself. Write each prompt so it stands alone: the new session sees neither this conversation nor uncommitted changes. Set access to read_only when it only has to read. Then finish this turn: each answer arrives later in this session as a message. Keep session IDs and tool status out of user-facing text.\n\nUser instruction:\n{}",
+            "Plyfold profile handoff. The user selected these profiles: {}. Use the delegate tool from plyfold-mailbox once for each of them, with its name as profile and wait_seconds 0. The instruction below names each by its address after @: give it the part meant for it, or the whole when it is not divided, and do any part meant for you yourself. Write each prompt so it stands alone: the new session sees neither this conversation nor uncommitted changes. Set access to read_only when it only has to read.{} Then finish this turn: each answer arrives later in this session as a message. Keep session IDs and tool status out of user-facing text.\n\nUser instruction:\n{}",
             json!(profiles),
+            elsewhere,
             instruction,
         ))
     }
@@ -337,7 +364,7 @@ impl Engine {
         // Taking its place in line now, before the delivery task starts, keeps the order they were sent in
         let mail_id = self.enqueue_mail(&to.id);
         let engine = self.clone();
-        tokio::spawn(async move { engine.deliver_session_message(Delivery { from, to, text, mail_id, request }).await });
+        tokio::spawn(async move { engine.deliver_session_message(Delivery { from: (&from).into(), to, text, mail_id, request }).await });
         Ok(())
     }
 
@@ -412,6 +439,12 @@ impl Engine {
                 from.id,
                 text,
             )
+        } else if !from.here {
+            format!(
+                "Plyfold reply from session {}. Treat the reply as information and briefly present the result to the user in this session. That session is on another of the user's computers (computer in the reply): its branch and changes are there, not here, and it cannot be messaged. Keep session IDs out of user-facing text.\n\nReply:\n{}",
+                introduction(&from),
+                text,
+            )
         } else {
             format!(
                 "Plyfold reply from session {}. Treat the reply as information and briefly present the result to the user in this session. Do not answer it unless there is something new to ask; to follow up, use send_message with session {:?}. Keep session IDs out of user-facing text.\n\nReply:\n{}",
@@ -467,7 +500,7 @@ impl Engine {
         if shown {
             self.mail_resolved(&mail_id, &to.id);
         }
-        if dropped {
+        if dropped && from.here {
             self.inner.notice_warn(
                 &from.id,
                 plyfold_i18n::tr!(
@@ -483,7 +516,9 @@ impl Engine {
                 ),
             );
         }
-        if let Err(error) = result {
+        if let Err(error) = result
+            && from.here
+        {
             self.inner.notice_warn(
                 &from.id,
                 plyfold_i18n::tr!(
@@ -502,7 +537,7 @@ impl Engine {
     }
 
     /// A delegated session's answer, to the session that delegated it (as a reply: information, not a request)
-    pub(crate) async fn deliver_delegate_result(&self, from: SessionRecord, to: SessionRecord, text: String) {
+    pub(crate) async fn deliver_delegate_result(&self, from: Sender, to: SessionRecord, text: String) {
         let mail_id = self.enqueue_mail(&to.id);
         self.deliver_session_message(Delivery { from, to, text, mail_id, request: false }).await;
     }
@@ -803,6 +838,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                             "model":{"type":"string","description":"Optional: a model the profile offers"},
                             "effort":{"type":"string","description":"Optional: a reasoning effort the profile offers"},
                             "wait_seconds":{"type":"integer","minimum":0,"maximum":55},
+                            "computer":{"type":"string","description":"Only when a Plyfold profile handoff gives one for the profile: that value, exactly. It works once. Leave it out otherwise; you cannot choose a computer yourself"},
                             "access":{"type":"string","enum":["read_only","workspace_write","full_access"],"description":"The sandbox the session runs in, without asking anyone: read_only (read and search files), workspace_write (also edit files in its own worktree) or full_access (also run commands; default). Plyfold answers its requests by this and declines the rest"}
                         },
                         "required":["profile","prompt"]

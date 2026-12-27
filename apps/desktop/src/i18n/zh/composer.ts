@@ -40,6 +40,7 @@ export const composer: Record<keyof typeof source, string> = {
   mentionLabel: "文件",
   mentionSuggestions: "提及建议",
   mentionProfiles: "配置文件",
+  mentionProfilesOn: "{computer} 上的配置文件",
   mentionProfile: "配置文件 {name}",
   profileRecipientUnavailable: "只有编码会话才能把工作交给配置文件。",
   mentionSessions: "会话",

@@ -143,6 +143,11 @@ describe("what a linked computer is told and tells", () => {
     await expect(invokeEach("worktree_sizes", ids.slice(1))).rejects.toThrow("asleep");
   });
 
+  it("puts a session this computer asked for under the one that asked", async () => {
+    const seen = markEvent(A, { type: "session_created", session: { ...record, delegate_of: "elsewhere:s7" } } as EngineEvent) as { session: SessionRecord };
+    expect(seen.session.delegate_of).toBe("s7");
+  });
+
   it("marks what a linked computer's trash let go", async () => {
     calls.answer = () => ({ deleted: ["s1"], kept: [] });
     expect(await invokeOn(A, "empty_trash", { removeWorktree: false })).toEqual({ deleted: [markFor(A, "s1")], kept: [] });

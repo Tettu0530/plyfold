@@ -38,6 +38,7 @@ export const composer = {
   mentionLabel: "ファイル",
   mentionSuggestions: "メンション候補",
   mentionProfiles: "プロファイル",
+  mentionProfilesOn: "{computer} のプロファイル",
   mentionProfile: "プロファイル {name}",
   profileRecipientUnavailable: "プロファイルに作業を任せられるのは、コーディングセッションだけです。",
   mentionSessions: "セッション",

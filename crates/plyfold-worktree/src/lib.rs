@@ -172,6 +172,29 @@ pub fn head(dir: &Path) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// Which repository `dir` is a copy of, by its origin: the same for every way to write its address (HTTPS, SSH, a login,
+/// ".git"), and with no login in it. None without an origin, or when that is a folder
+pub fn origin_key(dir: &Path) -> Option<String> {
+    address_key(git(dir, &["config", "--get", "remote.origin.url"]).ok()?.trim())
+}
+
+fn address_key(url: &str) -> Option<String> {
+    let (rest, scp) = match url.split_once("://") {
+        Some(("file", _)) => return None,
+        Some((_, rest)) => (rest, false),
+        None => (url, true),
+    };
+    let (host, path) = rest.split_once(if scp { ':' } else { '/' })?;
+    let host = host.rsplit('@').next()?.split(':').next()?;
+    // "C:\\repo" and "../repo:x" are folders
+    if host.len() < 2 || host.contains(['/', '\\']) {
+        return None;
+    }
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    (!path.is_empty()).then(|| format!("{}/{path}", host.to_ascii_lowercase()))
+}
+
 /// The branch checked out in the directory. None when HEAD is detached or it is not a repository
 pub fn current_branch(dir: &Path) -> Option<String> {
     git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -290,4 +313,17 @@ pub fn snapshot_commit(wt: &Worktree) -> Result<String, WorktreeError> {
     Ok(git(&wt.path, &["-c", "user.name=Plyfold", "-c", "user.email=plyfold@localhost", "commit-tree", &tree, "-p", "HEAD", "-m", "Plyfold snapshot"])?
         .trim()
         .to_string())
+}
+
+#[cfg(test)]
+mod origin_tests {
+    #[test]
+    fn one_repository_has_one_key_however_its_address_is_written() {
+        for url in ["https://github.com/Me/app.git", "https://me:token@GitHub.com/Me/app/", "git@github.com:Me/app.git", "ssh://git@github.com:22/Me/app"] {
+            assert_eq!(super::address_key(url).as_deref(), Some("github.com/Me/app"), "{url}");
+        }
+        for folder in ["file:///code/app", "/code/app", "../app", "C:\\code\\app", ""] {
+            assert_eq!(super::address_key(folder), None, "{folder}");
+        }
+    }
 }

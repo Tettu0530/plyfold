@@ -1,5 +1,5 @@
 import { computerOf, plainOf } from "@/lib/computerMark";
-import { loadUsageOn, useLinks, useProfilesOf } from "@/state/store/links";
+import { loadUsageOn, useLinks, useProfilesOf, useProfilesToAsk } from "@/state/store/links";
 import {
   ArrowDown,
   ArrowUp,
@@ -152,6 +152,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   // The computer the session will run on: the one its folder is on
   const pc = computerOf(draft?.repo);
   const profiles = useProfilesOf(draft?.repo);
+  const toAsk = useProfilesToAsk(draft?.repo);
   const { updateDraft, startDraft, startCompare, queueTask, focusPane } = useStore.getState();
   const waiting = useStore((s) => s.tasks.length);
   // Shown for a moment after a prompt went into the queue
@@ -210,7 +211,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     textRef,
     sessions: startKind === "conversation" || startKind === "coding" ? sessionChoices : undefined,
     // Handing work to a profile takes a repository, as the delegate tool does
-    profiles: startKind === "coding" ? profiles : undefined,
+    profiles: startKind === "coding" ? toAsk : undefined,
     recipients,
     onPick: (h) => att.addMention(h.abs, h.path),
     onPickRecipient: (picked) => setRecipients((cur) => (cur.some((r) => r.id === picked.id) ? cur : [...cur, picked])),

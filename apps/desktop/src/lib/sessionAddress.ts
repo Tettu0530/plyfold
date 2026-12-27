@@ -1,3 +1,4 @@
+import { markFor } from "@/lib/computerMark";
 import type { ProfileSummary, SessionRecord } from "@/lib/types";
 
 export type SessionPeer = Pick<SessionRecord, "id" | "title">;
@@ -30,11 +31,15 @@ export function sessionAddress(record: SessionPeer): string {
 }
 
 /** Each profile with its `@address`: its title, or its name (always unique) when another profile has the same title */
-export function profileAddresses<P extends Pick<ProfileSummary, "name">>(profiles: readonly P[], title: (p: P) => string): { profile: P; address: string }[] {
-  const wanted = profiles.map((p) => addressOf(title(p)) || p.name);
+export function profileAddresses<P extends Pick<ProfileSummary, "name">>(
+  profiles: readonly P[],
+  title: (p: P) => string,
+  name: (p: P) => string = (p) => p.name,
+): { profile: P; address: string }[] {
+  const wanted = profiles.map((p) => addressOf(title(p)) || name(p));
   return profiles.map((profile, i) => ({
     profile,
-    address: wanted.some((w, j) => j !== i && w === wanted[i]) ? addressOf(profile.name) || profile.name : wanted[i],
+    address: wanted.some((w, j) => j !== i && w === wanted[i]) ? addressOf(name(profile)) || name(profile) : wanted[i],
   }));
 }
 
@@ -45,6 +50,9 @@ export function profileInstruction(text: string, recipients: readonly SessionRec
   return [...lead.map((t) => `@${t.address}`), body].join(" ");
 }
 
+/** A handle for work on another computer starts with that computer (grant_errand in errand.rs) */
+const handleComputer = (handle: unknown, name: string) => (typeof handle === "string" ? markFor(handle.split(".")[0], name) : name);
+
 /** The profiles and the text of a prompt that hands work to them (prepare_profile_task in mailbox.rs) */
 export function profilePrompt(prompt: string): { profiles: SessionRecipient[]; text: string } | null {
   const match =
@@ -53,9 +61,9 @@ export function profilePrompt(prompt: string): { profiles: SessionRecipient[]; t
     );
   if (!match) return null;
   try {
-    const named = JSON.parse(match[1]) as { name?: unknown; address?: unknown }[];
+    const named = JSON.parse(match[1]) as { name?: unknown; address?: unknown; computer?: unknown }[];
     const profiles = named.flatMap((p) =>
-      typeof p.name === "string" && typeof p.address === "string" ? [{ id: profileRecipientId(p.name), address: p.address }] : [],
+      typeof p.name === "string" && typeof p.address === "string" ? [{ id: profileRecipientId(handleComputer(p.computer, p.name)), address: p.address }] : [],
     );
     return profiles.length ? { profiles, text: prompt.slice(match[0].length) } : null;
   } catch {

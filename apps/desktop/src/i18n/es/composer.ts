@@ -40,6 +40,7 @@ export const composer: Record<keyof typeof source, string> = {
   mentionLabel: "Archivos",
   mentionSuggestions: "Sugerencias de mención",
   mentionProfiles: "Perfiles",
+  mentionProfilesOn: "Perfiles en {computer}",
   mentionProfile: "Perfil {name}",
   profileRecipientUnavailable: "Solo una sesión de programación puede encargar trabajo a un perfil.",
   mentionSessions: "Sesiones",

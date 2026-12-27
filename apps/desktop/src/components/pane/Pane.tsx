@@ -1,5 +1,5 @@
 import { computerOf } from "@/lib/computerMark";
-import { useProfilesOf } from "@/state/store/links";
+import { useProfilesToAsk } from "@/state/store/links";
 import { isStopped } from "@/lib/types";
 import { GitFork, History, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -211,7 +211,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const firstPermSubagentId = view?.permissions[0]?.subagentId ?? null;
   const firstPermSubagent = useStore((s) => (firstPermSubagentId ? s.subagents[subagentPaneOf(id, firstPermSubagentId)] : undefined));
   // Held while the tab is hidden, like the rest of a hidden session's view
-  const profiles = useProfilesOf(id);
+  const toAsk = useProfilesToAsk(id);
   const listed = useStore(useHeldSelector((s: State) => listedRecords(s.records)));
   const canSendToSession = !!view && isListedRecord(view.record);
   const recipients = useMemo(
@@ -364,7 +364,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             }
             onSend={onSend}
             sessionRecipients={recipients}
-            profileRecipients={canRunWorkflow ? profiles : undefined}
+            profileRecipients={canRunWorkflow ? toAsk : undefined}
             onSendTo={onSendTo}
             onStop={onStop}
             queue={queue ?? EMPTY_QUEUE}

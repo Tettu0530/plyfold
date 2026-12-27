@@ -192,6 +192,7 @@ pub(crate) fn routes() -> axum::Router<Arc<Remote>> {
         .route("/api/link/stream", post(stream))
         .route("/api/link/events", get(events))
         .route("/api/link/leave", post(leave))
+        .route("/api/link/errand", post(errand))
 }
 
 /// Both sides must be the same version: the page of one talks to the app of the other
@@ -224,6 +225,54 @@ async fn invoke(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Respon
         Ok(InvokeResponseBody::Json(text)) => ([(header::CONTENT_TYPE, "application/json")], text).into_response(),
         Ok(InvokeResponseBody::Raw(bytes)) => ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
         Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, Json(error)).into_response(),
+    }
+}
+
+/// Work a person at the other computer sent here by naming a profile of this one (plyfold_core::errand)
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ErrandCall {
+    /// The agent and the repository here for it
+    Place {
+        profile: String,
+        origin: Option<String>,
+        folder: String,
+    },
+    Start(plyfold_core::errand::Errand),
+    /// How it ended, null while it works
+    Ended {
+        session: String,
+    },
+}
+
+async fn errand(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Response {
+    if let Err(status) = remote.controls(request.headers()) {
+        return status.into_response();
+    }
+    let Ok(bytes) = axum::body::to_bytes(request.into_body(), MAX_CALL).await else { return StatusCode::PAYLOAD_TOO_LARGE.into_response() };
+    let Ok(call) = serde_json::from_slice::<ErrandCall>(&bytes) else { return StatusCode::BAD_REQUEST.into_response() };
+    let engine = remote.engine().clone();
+    let to_json = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    let answer = match call {
+        // Asks git about each known repository
+        ErrandCall::Place { profile, origin, folder } => tauri::async_runtime::spawn_blocking(move || {
+            engine.errand_place(&profile, origin.as_deref(), &folder).map(|place| json!(place)).map_err(crate::err)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string())),
+        ErrandCall::Start(errand) => {
+            // On its own, so a connection that ends does not leave it half started
+            let started = tauri::async_runtime::spawn(async move { engine.start_errand(errand).await.map_err(crate::err) });
+            started.await.unwrap_or_else(|e| Err(e.to_string())).and_then(|r| to_json(serde_json::to_value(r)))
+        }
+        ErrandCall::Ended { session } => tauri::async_runtime::spawn_blocking(move || engine.errand_ended(&session).map_err(crate::err))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+            .and_then(|r| to_json(serde_json::to_value(r))),
+    };
+    match answer {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, Json(Value::from(error))).into_response(),
     }
 }
 
@@ -482,6 +531,17 @@ mod tests {
         for cmd in ["start_session", "start_chat", "adopt_cli_session", "start_shell", "start_terminal"] {
             assert!(!ALLOWED.contains(&cmd), "{cmd}");
         }
+    }
+
+    #[test]
+    fn work_for_this_computer_arrives_as_it_was_sent() {
+        let request: plyfold_core::delegate::DelegateRequest =
+            serde_json::from_value(json!({ "profile": "codex", "prompt": "x\ny", "access": "read_only", "wait_seconds": 0 })).unwrap();
+        let errand = plyfold_core::errand::Errand { asker: "s1".into(), repo: "/code/app".into(), request };
+        let sent = serde_json::to_string(&ErrandCall::Start(errand)).unwrap();
+        let Ok(ErrandCall::Start(got)) = serde_json::from_str(&sent) else { panic!("{sent}") };
+        assert_eq!((got.asker.as_str(), got.repo.as_str(), got.request.prompt.as_str()), ("s1", "/code/app", "x\ny"));
+        assert_eq!(got.request.access, plyfold_store::Access::ReadOnly);
     }
 
     #[test]

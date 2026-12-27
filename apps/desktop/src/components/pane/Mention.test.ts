@@ -56,6 +56,8 @@ describe("mentions", () => {
   it("reads a queued message back as it was written", () => {
     const task =
       'Plyfold profile handoff. The user selected these profiles: [{"address":"a]. b","name":"codex"}]. Use the delegate tool from plyfold-mailbox once.\n\nUser instruction:\n@Codex Fix it\n\nThanks';
+    const there = task.replace('"address"', '"computer":"00112233445566aa.x_y-z","address"');
+    expect(profilePrompt(there)?.profiles[0].id).toBe("profile:pc-00112233445566aa!codex");
     expect(profilePrompt(task)).toEqual({ profiles: [{ id: "profile:codex", address: "a]. b" }], text: "@Codex Fix it\n\nThanks" });
     const handoff = (text: string) =>
       `Plyfold session handoff. The user selected this recipient: {"id":"s2","title":"Docs","agent":"claude"}. Use the send_message tool from plyfold-mailbox.\n\nUser instruction:\n${text}`;

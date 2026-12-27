@@ -6,6 +6,7 @@ import { markFor } from "@/lib/computerMark";
 import type { ProfileSummary, SessionRecord } from "@/lib/types";
 import { useStore } from "./store";
 import { useLinks } from "./store/links";
+import { handoffPrompts } from "./store/starting";
 
 const PC = "00112233445566aa";
 const on = (value: string) => markFor(PC, value);
@@ -36,4 +37,25 @@ it("starts a session on a linked computer with that computer's folder and profil
   const [here, there] = Object.values(get().drafts);
   expect(here).toMatchObject({ profile: "claude", repo: "~/projects" });
   expect(there).toMatchObject({ profile: on("codex"), repo: on("/code/app") });
+});
+
+it("hands work to a linked computer's profile only from a session of this one", async () => {
+  const prepare = vi.spyOn(api, "prepareProfileTask").mockResolvedValue("prompt");
+  const recipients = [
+    { id: "profile:claude", address: "Claude" },
+    { id: `profile:${on("codex")}`, address: "mini-Codex" },
+  ];
+  await handoffPrompts("s1", recipients, "@Claude @mini-Codex look", "look");
+  expect(prepare).toHaveBeenLastCalledWith(
+    "s1",
+    [
+      { name: "claude", address: "Claude" },
+      { name: "codex", address: "mini-Codex", computer: PC },
+    ],
+    "@Claude @mini-Codex look",
+  );
+  // On its own computer the profile is named as it is there, and this one's have no way there
+  await handoffPrompts(on("s1"), [recipients[1]], "@mini-Codex look", "look");
+  expect(prepare).toHaveBeenLastCalledWith(on("s1"), [{ name: on("codex"), address: "mini-Codex" }], "@mini-Codex look");
+  await expect(handoffPrompts(on("s1"), [recipients[0]], "@Claude look", "look")).rejects.toBeTruthy();
 });

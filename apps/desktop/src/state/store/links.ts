@@ -2,6 +2,7 @@
 // them there). The list last seen is kept, so their rows and tabs are there before the computer answers, or while it sleeps
 
 import { listen } from "@tauri-apps/api/event";
+import { useMemo } from "react";
 import { create } from "zustand";
 
 import { api } from "@/lib/api";
@@ -38,6 +39,18 @@ export function useProfilesOf(of: string | null | undefined): ProfileSummary[] {
   const here = useStore((s) => s.profiles);
   const there = useLinks((l) => (pc ? (l.profiles[pc] ?? NONE) : NONE));
   return pc ? there : here;
+}
+
+/** The profiles a session at `of` can be asked to give work to: those on its own computer and, from this one, those on
+ * the linked computers that answer */
+export function useProfilesToAsk(of: string | null | undefined): ProfileSummary[] {
+  const own = useProfilesOf(of);
+  const { computers, connected, profiles } = useLinks();
+  const here = computerOf(of) === null;
+  return useMemo(
+    () => (here && computers.length ? [...own, ...computers.flatMap((c) => (connected[c.id] ? (profiles[c.id] ?? NONE) : NONE))] : own),
+    [own, here, computers, connected, profiles],
+  );
 }
 
 export const profilesOn = (pc: string | null): ProfileSummary[] => (pc ? (useLinks.getState().profiles[pc] ?? NONE) : storeApi.getState().profiles);

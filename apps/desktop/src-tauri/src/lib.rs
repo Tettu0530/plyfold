@@ -202,6 +202,7 @@ pub fn run() {
             let remote = remote::Remote::new(engine.clone(), app.handle().clone(), &data_dir);
             remote.set_enabled(settings.remote);
             let links = link::Links::new(&data_dir, secrets.clone());
+            engine.set_elsewhere(Arc::new(link::Way(app.handle().clone())));
             app.manage(AppState {
                 engine,
                 links,

@@ -382,12 +382,19 @@ pub(crate) fn prepare_session_message(state: State<'_, AppState>, from: String, 
 }
 
 #[tauri::command]
-pub(crate) fn prepare_profile_task(
+pub(crate) async fn prepare_profile_task(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     from: String,
-    profiles: Vec<plyfold_core::mailbox::MentionedProfile>,
+    mut profiles: Vec<plyfold_core::mailbox::MentionedProfile>,
     text: String,
 ) -> CmdResult<String> {
+    // The window names the linked computer; the agent gets a handle for this one piece of work
+    for p in &mut profiles {
+        if let Some(pc) = p.computer.take() {
+            p.computer = Some(crate::link::grant(&app, &from, &pc, &p.name).await?);
+        }
+    }
     state.engine.prepare_profile_task(&from, &profiles, &text).map_err(err)
 }
 

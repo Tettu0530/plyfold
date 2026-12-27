@@ -12,6 +12,8 @@ use std::time::Duration;
 
 use axum::http::header;
 use base64::Engine as _;
+use plyfold_core::delegate::DelegateResult;
+use plyfold_core::errand::{Elsewhere, ElsewhereError, Errand, ErrandEnd, Place, Reply};
 use plyfold_profile::SecretStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +21,7 @@ use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 
+use crate::link_host::ErrandCall;
 use crate::remote::{COMPUTER, COOKIE, Remote, random_hex, write_private};
 use crate::{AppState, CmdResult, err};
 
@@ -349,6 +352,68 @@ async fn call(links: &Links, link: &Link, path: &str, cmd: &str, args: &Value) -
         .send()
         .await
         .map_err(|_| unreachable_error())
+}
+
+/// Work sent to a linked computer by naming one of its profiles (plyfold_core::errand)
+pub(crate) struct Way(pub(crate) AppHandle);
+
+const ERRAND_WAIT: Duration = Duration::from_secs(120);
+
+/// Ask a linked computer about work sent there
+async fn errand<T: serde::de::DeserializeOwned>(app: &AppHandle, pc: &str, call: &ErrandCall) -> Result<T, ElsewhereError> {
+    let state = app.state::<AppState>();
+    let link = state.links.get(pc).map_err(ElsewhereError::Refused)?;
+    let request = state.links.request(&link, reqwest::Method::POST, "/api/link/errand").map_err(ElsewhereError::Refused)?;
+    let body = serde_json::to_string(call).map_err(|e| ElsewhereError::Refused(e.to_string()))?;
+    let reply = request.header(header::CONTENT_TYPE, "application/json").body(body).timeout(ERRAND_WAIT).send().await;
+    let reply = reply.map_err(|e| {
+        // It never got there: not the same as no answer, after which the work may have started
+        if e.is_connect() && matches!(call, ErrandCall::Start(_)) {
+            ElsewhereError::Refused(unreachable_error())
+        } else {
+            ElsewhereError::Unreachable(unreachable_error())
+        }
+    })?;
+    let status = reply.status().as_u16();
+    let body = reply.bytes().await.map_err(|_| ElsewhereError::Unreachable(unreachable_error()))?;
+    match status {
+        200 => serde_json::from_slice(&body).map_err(|e| ElsewhereError::Refused(e.to_string())),
+        422 => Err(ElsewhereError::Refused(serde_json::from_slice(&body).unwrap_or_else(|_| "Failed".into()))),
+        502..=504 => Err(ElsewhereError::Unreachable(unreachable_error())),
+        code => Err(ElsewhereError::Refused(refused(code))),
+    }
+}
+
+impl Elsewhere for Way {
+    fn start(&self, computer: &str, work: Errand) -> Reply<DelegateResult> {
+        let (app, pc) = (self.0.clone(), computer.to_string());
+        Box::pin(async move { errand(&app, &pc, &ErrandCall::Start(work)).await })
+    }
+
+    fn ended(&self, computer: &str, session: &str) -> Reply<Option<ErrandEnd>> {
+        let (app, pc, session) = (self.0.clone(), computer.to_string(), session.to_string());
+        Box::pin(async move { errand(&app, &pc, &ErrandCall::Ended { session }).await })
+    }
+
+    /// As the page marks it (lib/computerMark.ts)
+    fn known_as(&self, computer: &str, session: &str) -> String {
+        format!("pc-{computer}!{session}")
+    }
+}
+
+/// The person named a linked computer's profile in a message of session `from`: find where the work can be done there, and
+/// give the handle its agent hands it over with
+pub(crate) async fn grant(app: &AppHandle, from: &str, pc: &str, profile: &str) -> CmdResult<String> {
+    let state = app.state::<AppState>();
+    let link = state.links.get(pc)?;
+    let repo = state.engine.store().get_session(from).map_err(err)?.repo_path.ok_or("Not in a repository")?;
+    let folder = Path::new(&repo).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let origin = tauri::async_runtime::spawn_blocking(move || plyfold_worktree::origin_key(Path::new(&repo))).await.map_err(err)?;
+    let (agent, repo): (String, String) = errand(app, pc, &ErrandCall::Place { profile: profile.into(), origin, folder }).await.map_err(|e| match e {
+        ElsewhereError::Unreachable(text) | ElsewhereError::Refused(text) => format!("{}: {text}", link.name),
+    })?;
+    let place = Place { computer: link.id, computer_name: link.name, profile: profile.into(), agent, repo };
+    state.engine.grant_errand(from, place).map_err(err)
 }
 
 fn refused(status: u16) -> String {

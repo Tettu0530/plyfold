@@ -2,6 +2,7 @@
 
 import type { Category, SessionInfo, SessionRecord } from "@/lib/types";
 import { api } from "@/lib/api";
+import { computerOf, plainOf } from "@/lib/computerMark";
 import { t } from "@/i18n";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import type { Attached } from "@/lib/attachments";
@@ -85,7 +86,13 @@ export async function handoffPrompts(from: string, recipients: readonly SessionR
   const prompts = peers.map((r) => api.prepareSessionMessage(from, r.id, rest));
   const profiles = recipients.flatMap((r) => {
     const name = recipientProfile(r);
-    return name === null ? [] : [{ name, address: r.address }];
+    if (name === null) return [];
+    const pc = computerOf(name);
+    // One on the session's own computer is named as that computer knows it
+    if (pc === computerOf(from)) return [{ name, address: r.address }];
+    // Another computer's: only a session of this one can hand work there
+    if (computerOf(from) || !pc) throw t("composer.profileRecipientUnavailable");
+    return [{ name: plainOf(name), address: r.address, computer: pc }];
   });
   if (profiles.length) prompts.push(api.prepareProfileTask(from, profiles, profileInstruction(text, recipients, rest)));
   return Promise.all(prompts);
