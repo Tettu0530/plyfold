@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-27
+
 ### Added
 
 - Plyfold asks before it uses a repository whose own Git settings or hooks run programs on your computer, as one that came with its `.git` in an archive may. The dialog lists what was found, and until you trust the repository Plyfold runs none of it. You are asked once per repository, and not about those that already have sessions. Phones, agents and workflows cannot trust a repository. See [docs/repository-setup.md](docs/repository-setup.md#trusting-a-repository).
@@ -1159,6 +1161,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.32.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.1
 [0.32.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.0
 [0.31.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.31.0
 [0.30.3]: https://github.com/Tettu0530/plyfold/releases/tag/v0.30.3
