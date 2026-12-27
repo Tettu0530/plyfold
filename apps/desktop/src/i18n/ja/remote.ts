@@ -122,7 +122,7 @@ export const remote = {
   pcCode: "コード",
   pcConnect: "接続",
   pcWaitingThere: "相手のパソコンでの承認待ち",
-  pcConnected: "接続中",
+  pcConnected: "接続済み",
   pcNotConnected: "接続なし",
   pcOtherVersion: "Plyfold のバージョンが違います（相手: {version}）",
   pcApproveComputer: "承認すると、このパソコンと相手のパソコンが互いにすべて操作できるようになります。",
