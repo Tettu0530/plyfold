@@ -293,7 +293,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     <section data-drop-scope aria-label={t("draft.paneLabel", { n: index + 1 })} onMouseDown={() => focusPane(index)} className="flex min-w-0 flex-col">
       {/* Hung from a fixed height, not centred: the tabs and the message box stay where they are as the rows change */}
       <div className="min-h-0 grow [container-type:size]">
-        <div className="h-full overflow-y-auto px-3 pt-[16cqh] pb-6">
+        <div className="h-full overflow-y-auto px-3 pt-[24cqh] pb-6">
           <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
             <KindTabs value={startKind} isGit={isGit} onChange={changeKind} />
             {continueMode && draft.profile && (
