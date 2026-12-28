@@ -219,7 +219,7 @@ export interface PluginHook {
 }
 
 /** A `.plyfold-plugin` unpacked and checked, waiting to be installed */
-/** An official plugin in the registry (src-tauri/src/plugin_registry.rs Listed) */
+/** An official plugin in the registry (crates/plyfold-host/src/plugin_registry.rs Listed) */
 export interface RegistryPlugin {
   id: string;
   name: string;
@@ -638,7 +638,7 @@ export interface AppSettings {
 /** A Markdown file's view: rendered, the rich editor, or its text */
 export type MarkdownMode = "preview" | "edit" | "source";
 
-/** Settings → Info (src-tauri app_info) */
+/** Settings → Info (plyfold-host app_info) */
 export interface AppInfo {
   version: string;
   license: string;
@@ -927,7 +927,7 @@ export interface ProfileSummary {
   provider?: string | null;
 }
 
-/** An agent Plyfold can start, as the agents screen shows it (src-tauri/src/registry.rs AgentInfo) */
+/** An agent Plyfold can start, as the agents screen shows it (crates/plyfold-host/src/registry.rs AgentInfo) */
 export interface AgentInfo {
   id: string;
   name: string | null;
@@ -952,7 +952,7 @@ export interface AgentLaunch {
   env: Record<string, string>;
 }
 
-/** An agent in the ACP Registry (src-tauri/src/registry.rs) */
+/** An agent in the ACP Registry (crates/plyfold-host/src/registry.rs) */
 export interface RegistryAgent {
   id: string;
   name: string;
@@ -986,8 +986,8 @@ export interface ProfileUsage {
   last_used: number | null;
 }
 
-/** Completion candidates for the repository picker (apps/desktop/src-tauri/src/dirs.rs) */
-/** A file offered for an @-mention (apps/desktop/src-tauri/src/files.rs) */
+/** Completion candidates for the repository picker (crates/plyfold-host/src/dirs.rs) */
+/** A file offered for an @-mention (crates/plyfold-host/src/files.rs) */
 /** Per repository (the Repositories screen): what a new worktree gets, and the kinds allowed without asking */
 export interface RepoSettings {
   /** Name of its group in the sidebar ("" = the folder's name) */
@@ -1051,7 +1051,7 @@ export interface TextFile {
   hash?: string;
 }
 
-/** What a save did (src-tauri write_text_file) */
+/** What a save did (plyfold-host write_text_file) */
 export type WriteOutcome = { kind: "written"; hash: string } | { kind: "changed"; hash: string | null };
 
 /** One run of a recorded comparison: its numbers as they were when it was taken */

@@ -27,7 +27,9 @@ crates/
   plyfold-profile   Profile resolution, Keychain, built-in agent definitions
   plyfold-store     Sessions and the event log (SQLite)
   plyfold-worktree  Per-session worktrees, and diffs that include untracked files
-  plyfold-core      The engine. Ties the four crates above together and publishes state changes as EngineEvent (the UI talks only to this)
+  plyfold-core      The engine. Ties the four crates above together and publishes state changes as EngineEvent
+  plyfold-host      Everything around the engine that needs no window: the commands the UI calls, settings, Remote, linked computers, terminals.
+                    The desktop app puts a window in front of it
   plyfold-cli       Developer CLI (plyfold start / resume / sessions / log / diff / rm / keys)
   plyfold-probe     ACP verification and benchmarks (docs/probe-findings.md)
 ```

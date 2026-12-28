@@ -2,7 +2,7 @@
 //
 // A linked computer's sessions are shown beside this one's. Their ids and paths are marked with the computer they belong
 // to ("pc-<link>!<id>") as they come in, so everything between here and the screen treats them like any other. A call that
-// carries a marked value goes to that computer, with the marks taken off (src-tauri/src/link.rs).
+// carries a marked value goes to that computer, with the marks taken off (crates/plyfold-host/src/link.rs).
 import { Channel, invoke as tauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 

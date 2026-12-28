@@ -93,7 +93,7 @@ import type {
   UntrustedRepo,
 } from "./types";
 
-// Thin wrappers around the app's commands (dispatch.rs, and src-tauri/src/lib.rs for the desktop ones). Argument names follow the Rust side's camelCase conversion
+// Thin wrappers around the app's commands (crates/plyfold-host/src/dispatch.rs, and src-tauri/src/lib.rs for the desktop ones). Argument names follow the Rust side's camelCase conversion
 export const api = {
   listProfiles: () => invoke<ProfileSummary[]>("list_profiles"),
   saveDailyLimit: (name: string, limit: DailyLimit) => invoke<void>("save_daily_limit", { name, limit }),

@@ -173,13 +173,14 @@ cargo run -p plyfold-cli -- start claude --repo /path/to/repo
 ## Project layout
 
 ```
-apps/desktop/          Tauri 2 app: React + TypeScript UI (src/), Rust commands (src-tauri/)
+apps/desktop/          Tauri 2 app: React + TypeScript UI (src/), the window in Rust (src-tauri/)
 crates/
   plyfold-acp          ACP client (JSON-RPC over stdio) and plyfold-mock-agent
   plyfold-profile      Profiles, credential storage, built-in agent definitions
   plyfold-store        Sessions, comparisons and the event log (SQLite)
   plyfold-worktree     Per-session worktrees, diffs, commit / merge / PR / discard
   plyfold-core         The engine: ties the crates above together and emits events to the UI
+  plyfold-host         The app without its window: commands, settings, Remote, linked computers, terminals
   plyfold-i18n         Engine messages in every UI language
   plyfold-cli          Development CLI
   plyfold-probe        ACP checks and benchmarks across agents
