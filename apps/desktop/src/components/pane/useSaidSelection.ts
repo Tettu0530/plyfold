@@ -12,14 +12,25 @@ export function useSaidSelection(root: HTMLElement | null, on: boolean): SaidSel
   useEffect(() => {
     if (!root || !on) return setSelection(null);
     let timer: ReturnType<typeof setTimeout>;
+    let frame = 0;
     let pressed = false;
+    let active = false;
     const read = () => {
       const next = pressed ? null : selectedSaid(root);
+      active = next !== null;
       setSelection((cur) => (cur && next && cur.text === next.text && cur.x === next.x && cur.y === next.y ? cur : next));
     };
     const settle = () => {
       clearTimeout(timer);
       timer = setTimeout(read, SETTLED_MS);
+    };
+    const onScroll = () => {
+      // Scrolling only repositions an existing selection; skip layout reads when nothing is selected
+      if (!active || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        read();
+      });
     };
     const down = (e: PointerEvent) => {
       if (e.pointerType === "mouse") pressed = true;
@@ -33,14 +44,15 @@ export function useSaidSelection(root: HTMLElement | null, on: boolean): SaidSel
     root.addEventListener("pointerdown", down);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
-    root.addEventListener("scroll", read, { passive: true });
+    root.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       clearTimeout(timer);
+      cancelAnimationFrame(frame);
       document.removeEventListener("selectionchange", settle);
       root.removeEventListener("pointerdown", down);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
-      root.removeEventListener("scroll", read);
+      root.removeEventListener("scroll", onScroll);
     };
   }, [root, on]);
   return selection;
