@@ -71,7 +71,7 @@ Link two computers, and each shows the other's sessions in its sidebar, under th
 
 To call the other computer something else, right-click its name in the sidebar, or use the pencil in Settings. The name is only for this computer, and `@` uses it too.
 
-To start a session on the other computer, use the **+** beside its name, or choose the computer above the input of a new session.
+To start a session on the other computer, use the **+** beside its name, or choose it in the Computer row of a new session.
 
 ### Hand work to the other computer
 

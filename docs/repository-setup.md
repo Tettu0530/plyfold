@@ -109,7 +109,7 @@ is left alone. The copied files are listed in the session.
 
 ## Starting from a GitHub link
 
-In a new session, open the folder picker and choose the GitHub button beside the path. It lists the open issues, pull requests and branches of the repository the folder is a clone of; the arrow goes to your other repositories. Listing your repositories needs the GitHub CLI signed in (`gh auth login`); typing `owner/repository` or pasting a link does not.
+In a new session, open the Repository row and choose the GitHub button beside the path. It lists the open issues, pull requests and branches of the repository the folder is a clone of; the arrow goes to your other repositories. Listing your repositories needs the GitHub CLI signed in (`gh auth login`); typing `owner/repository` or pasting a link does not.
 
 | Link | The session starts from |
 |---|---|

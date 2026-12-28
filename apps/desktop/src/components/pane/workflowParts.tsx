@@ -158,7 +158,9 @@ export const WORKFLOW_SENDER = /^(?:Workflow|Superweave): /;
 export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && WORKFLOW_SENDER.test(peer.title);
 
 const ACCESS: WorkflowAccess[] = ["read_only", "workspace_write", "full_access"];
-const ACCESS_LABEL = {
+/** The most a level allows */
+export const ACCESS_ICON: Record<WorkflowAccess, LucideIcon> = { read_only: FileSearch, workspace_write: FilePen, full_access: SquareTerminal };
+export const ACCESS_LABEL = {
   read_only: "subagent.wfAccessReadOnly",
   workspace_write: "subagent.wfAccessWorkspaceWrite",
   full_access: "subagent.wfAccessFullAccess",

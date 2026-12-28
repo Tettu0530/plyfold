@@ -63,7 +63,10 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 
 ## New session
 
-- The first prompt, the profile (CLI × key), the repository, and whether to use a worktree
+- What to start is a row of tabs, then the message box, then one labelled row for each thing it needs: the profile
+  (CLI × key), the repository, the workspace. A row shows what is set; the choices open from it
+- Every kind of start uses the same rows. A comparison and an Ultra Workflow add their own; nothing else is on the screen
+- The tabs and the message box keep their place when the rows change
 - Config option choices are not known until the agent starts, so "the values last used with this profile" are shown as defaults
 
 ## Profiles

@@ -343,12 +343,14 @@ the goal. It names the tools above and asks the orchestrator to:
 
 **Starting.** The person can ask for one without an agent writing the call, in two places:
 
-- A new session's draft: the start mode **Ultra Workflow** (or `/ultra-workflow` in its "/" menu, which switches to
-  it). The chosen profile runs the orchestrator, and the text is the goal.
+- A new session's draft: the **Ultra Workflow** tab (or `/ultra-workflow` in its "/" menu, which switches to it). The
+  text is the goal.
 - A coding session's composer: `/ultra-workflow` in the "/" menu opens a form above the composer with the goal (what
   was typed after the command, if anything) and the orchestrator's profile (the session's own by default).
 
-Both have the limits one click away, with the engine's defaults: any profile for its tasks, `full_access` as the
+Both show the request as rows in the order it works: the orchestrator's profile, the tasks (the profiles they may use,
+their access, how many) and the commands its checks may run. Each row says what is set and opens on click. They start
+with the engine's defaults: any profile for its tasks, `full_access` as the
 ceiling, no commands, 50 sessions, 4 at once, no budget. The form checks what `run_ultra_workflow` would refuse (an
 empty goal or one over 20,000 bytes, an unknown profile, more than 10 commands or one over 500 bytes, numbers out of
 range) before sending. Sending records the request as `run_ultra_workflow` does, from that session (the draft starts

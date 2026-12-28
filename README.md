@@ -22,7 +22,7 @@ Plyfold does not implement its own agent loop. The agent CLI does the model call
 
 ### Compare candidates
 
-Turn on Compare on the new session screen and pick 2 to 4 profiles. Each gets the same prompt in a worktree of its own, and they open side by side.
+Choose Parallel compare on the new session screen and pick 2 to 4 profiles. Each gets the same prompt in a worktree of its own, and they open side by side.
 
 - See each candidate's time, tokens, cost and changes, and a summary of what the candidates share and where they differ
 - Run verification commands (tests, a type check, a build) in every worktree. Results are kept with the candidate's revision and marked stale when it changes
