@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::{AppState, CmdResult, blocking, err, tasks};
 
-/// A repository Plyfold knows, with its settings (Settings → Repositories)
+/// A repository Plyfold knows, with its settings (the Repositories screen)
 #[derive(serde::Serialize)]
 pub(crate) struct RepoEntry {
     path: String,

@@ -53,7 +53,6 @@ export const settings = {
   sidebarDensity: "サイドバーの密度",
   sidebarComfortable: "標準",
   sidebarCompact: "コンパクト",
-  sectionConnections: "連携",
   notifyDone: "終わったとき",
   notifyNeeds: "対応が必要なとき",
   sectionGeneral: "一般",

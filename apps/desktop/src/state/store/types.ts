@@ -346,10 +346,13 @@ export interface State extends PaneTabs {
   refreshComparisonHistory: () => void;
   /** Profiles screen (kept mounted during the close animation, like the diff screen) */
   profilesView: { closing: boolean } | null;
-  /** `section`: the settings section to show on opening (else the one shown last) */
-  settingsView: { closing: boolean; section?: string; repo?: string } | null;
-  /** Plugins screen. Profiles, Settings and Plugins cover the same area, so opening one closes the others */
+  settingsView: { closing: boolean } | null;
+  /** Plugins screen. It covers the same area as the other screens, so opening one closes the others */
   pluginsView: boolean;
+  /** Repositories screen, and the repository whose settings it shows (null: what goes for all of them) */
+  reposView: { repo: string | null } | null;
+  /** Plyfold Remote's screen */
+  remoteView: boolean;
   /** Per-profile config options from the last session (used by drafts) */
   infoCache: InfoCache;
   effort: EffortPreferences;
@@ -358,8 +361,7 @@ export interface State extends PaneTabs {
   backgroundNotices: BackgroundNotice[];
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
-  /** `repo`: the repository whose settings to show, in the "repos" section */
-  openSettings: (section?: string, repo?: string) => void;
+  openSettings: () => void;
   closeSettings: () => void;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -370,6 +372,13 @@ export interface State extends PaneTabs {
   closeProfiles: () => void;
   openPlugins: () => void;
   closePlugins: () => void;
+  /** `repo`: the path of the repository whose settings to show */
+  openRepos: (repo?: string) => void;
+  closeRepos: () => void;
+  openRemote: () => void;
+  closeRemote: () => void;
+  /** Back to the panes, whichever screen covers them */
+  closeScreens: () => void;
   refreshProfiles: () => Promise<void>;
   focusPane: (pane: number) => void;
   setSearchOpen: (open: boolean) => void;

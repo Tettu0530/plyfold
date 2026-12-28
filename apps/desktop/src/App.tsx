@@ -38,6 +38,8 @@ import { isMac, useFullscreen } from "./lib/platform";
 
 const ProfilesView = lazy(() => import("./components/ProfilesView").then((m) => ({ default: m.ProfilesView })));
 const SettingsView = lazy(() => import("./components/SettingsView").then((m) => ({ default: m.SettingsView })));
+const ReposView = lazy(() => import("./components/ReposView").then((m) => ({ default: m.ReposView })));
+const RemoteView = lazy(() => import("./components/RemoteView").then((m) => ({ default: m.RemoteView })));
 const PluginsView = lazy(() => import("./components/PluginsView").then((m) => ({ default: m.PluginsView })));
 const SearchCard = lazy(() => import("./components/SearchCard").then((m) => ({ default: m.SearchCard })));
 const QuickOpen = lazy(() => import("./components/QuickOpen").then((m) => ({ default: m.QuickOpen })));
@@ -207,6 +209,8 @@ export default function App() {
   const profilesOpen = useStore((s) => s.profilesView !== null);
   const settingsOpen = useStore((s) => s.settingsView !== null);
   const pluginsOpen = useStore((s) => s.pluginsView);
+  const reposOpen = useStore((s) => s.reposView !== null);
+  const remoteOpen = useStore((s) => s.remoteView);
   const searchOpen = useStore((s) => s.searchOpen);
   const quickOpen = useStore((s) => s.quickOpen !== null);
   const uiScale = useStore((s) => s.settings.ui_scale ?? 100);
@@ -279,11 +283,13 @@ export default function App() {
               <Sidebar />
             </div>
             <PaneGrid />
-            {/* Profiles, Settings and Plugins cover the area beside the rail, under the header */}
+            {/* The screens the rail opens cover the area beside the rail, under the header */}
             <Suspense fallback={null}>
               {profilesOpen && <ProfilesView />}
               {settingsOpen && <SettingsView />}
               {pluginsOpen && <PluginsView />}
+              {reposOpen && <ReposView />}
+              {remoteOpen && <RemoteView />}
             </Suspense>
           </div>
         </div>

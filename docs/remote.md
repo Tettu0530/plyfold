@@ -12,7 +12,7 @@ Remote is off until you turn it on.
 
 ## Set up
 
-1. On the computer, open Settings → Connections and turn Remote on. Plyfold has Tailscale pass your own devices on to it (`tailscale serve`), and shows a QR code. From then on it does so by itself whenever Plyfold starts.
+1. On the computer, open Plyfold Remote from the icons at the left edge and turn Remote on. Plyfold has Tailscale pass your own devices on to it (`tailscale serve`), and shows a QR code. From then on it does so by itself whenever Plyfold starts.
 
    The first time, Tailscale may ask you to allow this for your tailnet: choose **Allow in Tailscale**, and the rest continues. On Linux, Tailscale may first want `sudo tailscale set --operator=$USER`.
 2. On the phone, turn on Tailscale and scan the QR code.
@@ -50,7 +50,7 @@ A permission or workflow too long to show in full can only be refused from a pho
 
 The page on your phone can hold all your computers. You add it to the Home Screen once, from the first one.
 
-1. On the computer to add, turn Remote on in Settings → Connections and choose **Get a code**.
+1. On the computer to add, turn Remote on in Plyfold Remote and choose **Get a code**.
 2. On the phone, open Settings → **Add computer**. Pick it from the list, which has the computers in your tailnet that are on, or enter its address. Then enter the code.
 3. Approve the phone on that computer. What the phone may do is set on each computer.
 
@@ -62,7 +62,7 @@ The phone connects to each computer directly, and none passes on what another on
 
 Link two computers, and each shows the other's sessions in its sidebar, under the computer's name. They open in the same panes as your own, with the conversation, files, Git and terminals.
 
-1. On both, turn on Remote in Settings → Connections. Both need the same version of Plyfold, 0.32 or later.
+1. On both, turn on Remote in Plyfold Remote. Both need the same version of Plyfold, 0.32 or later.
 2. On one, choose **Add computer** and pick the other from the list of computers in your tailnet. If it is not there, enter the address the other one shows.
 3. On the other, choose **Get a code**, and enter its 6 digits on the first.
 4. Approve the request on the computer that showed the code, in Settings or in its notifications. That links both ways, and removing it on either one unlinks both. If the other one is off, remove it there too.
@@ -110,7 +110,7 @@ Your computer sends them straight to the push service of the phone's browser mak
 - A computer answers the page of another one only within the same tailnet, and only for a phone that paired with it from that page. Each computer has its own cookie, and the page has no token to give away.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 
-Lost your phone? Choose **Unpair** for it in Settings → Connections, and remove it from your tailnet.
+Lost your phone? Choose **Unpair** for it in Plyfold Remote, and remove it from your tailnet.
 
 ## Troubleshooting
 

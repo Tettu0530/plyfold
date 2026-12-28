@@ -2061,7 +2061,7 @@ pub(crate) struct RemoteStatus {
     devices: Vec<RemoteDevice>,
 }
 
-/// For Settings → Remote
+/// For the Plyfold Remote screen
 #[tauri::command]
 pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<RemoteStatus> {
     let remote = state.remote.clone();

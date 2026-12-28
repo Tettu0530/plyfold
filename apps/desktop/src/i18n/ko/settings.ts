@@ -53,7 +53,6 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarDensity: "사이드바 표시 밀도",
   sidebarComfortable: "여유 있게",
   sidebarCompact: "간결하게",
-  sectionConnections: "연결",
   notifyDone: "작업이 끝났을 때",
   notifyNeeds: "확인이 필요할 때",
   sectionGeneral: "일반",

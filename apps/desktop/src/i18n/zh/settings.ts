@@ -55,7 +55,6 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarDensity: "侧边栏密度",
   sidebarComfortable: "标准",
   sidebarCompact: "紧凑",
-  sectionConnections: "连接",
   notifyDone: "结束时",
   notifyNeeds: "需要你处理时",
   sectionGeneral: "通用",

@@ -119,10 +119,19 @@ describe("find", () => {
 });
 
 describe("app screens and settings", () => {
-  it("shows one of profiles, settings and plugins at a time", () => {
+  it("shows one screen over the panes at a time", () => {
     get().openProfiles();
-    get().openSettings("repos", "/r");
-    expect(get()).toMatchObject({ profilesView: null, settingsView: { closing: false, section: "repos", repo: "/r" }, pluginsView: false });
+    get().openSettings();
+    expect(get()).toMatchObject({ profilesView: null, settingsView: { closing: false }, pluginsView: false });
+    get().openRepos("/r");
+    expect(get()).toMatchObject({ settingsView: null, reposView: { repo: "/r" } });
+    get().openRepos();
+    expect(get().reposView).toEqual({ repo: null });
+    get().openRemote();
+    expect(get()).toMatchObject({ reposView: null, remoteView: true });
+    get().closeScreens();
+    expect(get().remoteView).toBe(false);
+    get().openSettings();
     get().openPlugins();
     expect(get()).toMatchObject({ settingsView: null, pluginsView: true });
     get().closePlugins();

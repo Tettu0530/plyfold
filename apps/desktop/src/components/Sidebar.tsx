@@ -793,7 +793,7 @@ function GroupHeader({
             type="button"
             aria-label={t("sidebar.groupSettings", { name: label })}
             title={t("sidebar.groupSettings", { name: label })}
-            onClick={() => useStore.getState().openSettings("repos", path)}
+            onClick={() => useStore.getState().openRepos(path)}
             className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
           >
             <Settings2 className="size-3" aria-hidden />

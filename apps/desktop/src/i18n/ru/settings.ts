@@ -53,7 +53,6 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarDensity: "Плотность боковой панели",
   sidebarComfortable: "Просторная",
   sidebarCompact: "Компактная",
-  sectionConnections: "Подключения",
   notifyDone: "Когда что-то завершено",
   notifyNeeds: "Когда нужно ваше участие",
   sectionGeneral: "Основные",

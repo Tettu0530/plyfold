@@ -1,6 +1,6 @@
 // The strip of icons at the window's left edge: the places the app always offers, whatever the sidebar shows. It stays
-// when the sidebar is closed, and beside Profiles, Settings and Plugins
-import { History, KeyRound, Puzzle, Search, Settings, Trash2 } from "lucide-react";
+// when the sidebar is closed, and beside the screens it opens
+import { FolderGit2, History, KeyRound, MonitorSmartphone, Puzzle, Search, Settings, Trash2 } from "lucide-react";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -49,7 +49,10 @@ export function Rail() {
   const profilesOpen = useStore((s) => !!s.profilesView);
   const settingsOpen = useStore((s) => !!s.settingsView);
   const pluginsOpen = useStore((s) => s.pluginsView);
-  const { setSearchOpen, openInPane, openProfiles, closeProfiles, openSettings, closeSettings, openPlugins, closePlugins } = useStore.getState();
+  const reposOpen = useStore((s) => !!s.reposView);
+  const remoteOpen = useStore((s) => s.remoteView);
+  const covered = profilesOpen || settingsOpen || pluginsOpen || reposOpen || remoteOpen;
+  const { setSearchOpen, openInPane, openProfiles, openSettings, openPlugins, openRepos, openRemote, closeScreens } = useStore.getState();
   return (
     <nav aria-label={t("sidebar.rail")} className="flex w-11 shrink-0 flex-col items-center gap-1 border-r bg-sidebar py-1.5">
       <Tip label={t("sidebar.search")} keys={keysOf(bindings.search)}>
@@ -60,27 +63,35 @@ export function Rail() {
       <Tip label={t("compare.history")}>
         <RailButton
           label={t("compare.history")}
-          on={historyOpen && !profilesOpen && !settingsOpen && !pluginsOpen}
+          on={historyOpen && !covered}
           onClick={() => {
             // It opens in a pane, which these screens cover
-            closeProfiles();
-            closeSettings();
-            closePlugins();
+            closeScreens();
             void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE);
           }}
         >
           <History className="size-4" aria-hidden />
         </RailButton>
       </Tip>
+      <Tip label={t("settings.sectionRepos")}>
+        <RailButton label={t("settings.sectionRepos")} on={reposOpen} aria-pressed={reposOpen} onClick={() => (reposOpen ? closeScreens() : openRepos())}>
+          <FolderGit2 className="size-4" aria-hidden />
+        </RailButton>
+      </Tip>
+      <Tip label={t("remote.title")}>
+        <RailButton label={t("remote.title")} on={remoteOpen} aria-pressed={remoteOpen} onClick={remoteOpen ? closeScreens : openRemote}>
+          <MonitorSmartphone className="size-4" aria-hidden />
+        </RailButton>
+      </Tip>
       <Tip label={t("settings.sectionPlugins")}>
-        <RailButton label={t("settings.sectionPlugins")} on={pluginsOpen} aria-pressed={pluginsOpen} onClick={pluginsOpen ? closePlugins : openPlugins}>
+        <RailButton label={t("settings.sectionPlugins")} on={pluginsOpen} aria-pressed={pluginsOpen} onClick={pluginsOpen ? closeScreens : openPlugins}>
           <Puzzle className="size-4" aria-hidden />
         </RailButton>
       </Tip>
       <span className="grow" />
       <TrashButton />
       <Tip label={t("sidebar.profiles")}>
-        <RailButton label={t("sidebar.profiles")} on={profilesOpen} aria-pressed={profilesOpen} onClick={profilesOpen ? closeProfiles : openProfiles}>
+        <RailButton label={t("sidebar.profiles")} on={profilesOpen} aria-pressed={profilesOpen} onClick={profilesOpen ? closeScreens : openProfiles}>
           <KeyRound className="size-4" aria-hidden />
         </RailButton>
       </Tip>
@@ -89,7 +100,7 @@ export function Rail() {
           label={t("sidebar.settings")}
           on={settingsOpen}
           aria-pressed={settingsOpen}
-          onClick={() => (settingsOpen ? closeSettings() : openSettings())}
+          onClick={() => (settingsOpen ? closeScreens() : openSettings())}
         >
           <Settings className="size-4" aria-hidden />
         </RailButton>

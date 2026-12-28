@@ -103,7 +103,7 @@ impl Engine {
         Ok(inner.store.get_session(&rec.id)?)
     }
 
-    /// A repository can name the profile that reviews its sessions from the start (Settings → Repositories)
+    /// A repository can name the profile that reviews its sessions from the start (the Repositories screen)
     async fn apply_default_reviewer(&self, id: &str) {
         let inner = &self.inner;
         let Ok(rec) = inner.store.get_session(id) else { return };
@@ -130,7 +130,7 @@ impl Engine {
         }
     }
 
-    /// A new worktree gets the repository's untracked files it needs (Settings → Repositories, and `.worktreeinclude`)
+    /// A new worktree gets the repository's untracked files it needs (the Repositories screen, and `.worktreeinclude`)
     /// and runs its setup script and the setup commands of `.plyfold.yaml`, before the agent starts. Problems are
     /// reported in the conversation; the session starts anyway
     async fn prepare_worktree(&self, id: &str, repo: &Path, worktree: &Path) {
@@ -175,7 +175,7 @@ impl Engine {
         self.run_repo_setup(id, repo, worktree).await;
     }
 
-    /// The setup script saved in Plyfold's settings for the repository (Settings → Repositories)
+    /// The setup script saved in Plyfold's settings for the repository (the Repositories screen)
     async fn run_settings_script(&self, id: &str, repo: &Path, worktree: &Path, script: &str) {
         let inner = &self.inner;
         if script.is_empty() {

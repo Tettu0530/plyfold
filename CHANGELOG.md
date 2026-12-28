@@ -7,12 +7,13 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Added
 
 - Start a session from GitHub. The GitHub button in a new session's folder picker lists your repositories and the open issues, pull requests and branches of the one you choose, starting with the repository you are in. Or paste a link to any of them in the picker. Plyfold clones the repository (or uses the clone that is already on this computer), and sets the session to start from it. An issue's text goes into the message box, for you to read before sending.
-- Clones go to `~/Plyfold/<owner>/<repository>`. Settings → Repositories changes the folder. When a lock file tells how dependencies are installed, Plyfold offers the command for each new worktree, and runs it only if you add it. See [docs/repository-setup.md](docs/repository-setup.md#starting-from-a-github-link).
+- Clones go to `~/Plyfold/<owner>/<repository>`. Repositories → All repositories changes the folder. When a lock file tells how dependencies are installed, Plyfold offers the command for each new worktree, and runs it only if you add it. See [docs/repository-setup.md](docs/repository-setup.md#starting-from-a-github-link).
 - Attach files and images to an Ultra Workflow, with its goal or when you carry it on: paste them, drop them or name them with `@`. Plyfold keeps a copy as they were at that moment, and the orchestrator passes them to the tasks that need them.
 - An access level above full access for workflows: Unrestricted. Sessions then also edit files outside their worktree without asking. Only you can choose it, after a warning; an agent that asks for it is refused, and a phone cannot raise a workflow to it.
 
 ### Changed
 
+- Repositories and Plyfold Remote are screens of their own, opened from the icons at the left edge or from search, and no longer sections of Settings. Repositories lists them beside the settings of the one you pick. What goes for all of them, the folder for clones and the worktrees to clean up, is under All repositories. The shared MCP servers stay in Settings, under MCP.
 - An Ultra Workflow has a row of its own in the sidebar, with its state and how many of its tasks are done, in place of the session that was started for it. Its menu renames, pins, stops and deletes it, and opens that session's conversation. One asked for in an ongoing session is listed below that session.
 - An Ultra Workflow you start yourself runs at once, with the limits you set on the start screen. One that an agent asks for still waits for you to allow it.
 - An Ultra Workflow can be carried on after it ends. Write a change or more work below its result, and the same orchestrator goes on with the plan and what was built. One that failed or was stopped resumes from where it was. The limits you allowed stay, and count anew.

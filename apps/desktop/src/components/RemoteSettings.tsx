@@ -1,4 +1,4 @@
-// Settings → Connections: turn it on, how to reach this computer from a phone, pairing, and the paired devices
+// What the Plyfold Remote screen holds: turn it on, how to reach this computer from a phone, pairing, and the paired devices
 import { Check, ExternalLink, Monitor, Pencil, RefreshCw, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 

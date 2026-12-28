@@ -55,7 +55,6 @@ export const settings: Record<keyof typeof source, string> = {
   sidebarDensity: "Sidebar density",
   sidebarComfortable: "Comfortable",
   sidebarCompact: "Compact",
-  sectionConnections: "Connections",
   notifyDone: "When something finishes",
   notifyNeeds: "When something needs you",
   sectionGeneral: "General",

@@ -155,7 +155,7 @@ Entries of another shape are skipped. A wrong top-level shape shows the usage as
 ## Step 4: a report
 
 A report reads a check's output into counts and failures, shown beside the check in Compare (schema 2). The checks
-themselves are set in Settings → Repositories.
+themselves are set in the Repositories screen.
 
 ```json
 "reports": [
@@ -459,7 +459,7 @@ No paths are passed: `repo` is the repository folder's name.
 | --- | --- | --- |
 | `plyfold.git.changedFiles()` | `git:read` | `[{ path, added, removed, untracked, binary }]`, the session's changes since its base |
 | `plyfold.git.diffStat()` | `git:read` | `{ files, added, removed }` |
-| `plyfold.checks.commands()` | `checks:run` | The repository's checks (Settings → Repositories) |
+| `plyfold.checks.commands()` | `checks:run` | The repository's checks (the Repositories screen) |
 | `plyfold.checks.run(command)` | `checks:run` | `{ command, status, exit_code, output, truncated, duration_ms }`; `status` is `passed`, `failed` or `timeout` |
 | `plyfold.session.prompt(text)` | `session:prompt` | Sends a message to the session |
 | `plyfold.notify(title, body)` | `notify` | Posts a system notification about the session |

@@ -1,4 +1,4 @@
-// Settings → Connections → Add a computer: choose it, enter the code it shows, wait for the approval there
+// Plyfold Remote → Add a computer: choose it, enter the code it shows, wait for the approval there
 import { ArrowLeft, Check, Monitor } from "lucide-react";
 import { useEffect, useState } from "react";
 

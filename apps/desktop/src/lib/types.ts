@@ -989,7 +989,7 @@ export interface ProfileUsage {
 
 /** Completion candidates for the repository picker (apps/desktop/src-tauri/src/dirs.rs) */
 /** A file offered for an @-mention (apps/desktop/src-tauri/src/files.rs) */
-/** Per repository (Settings → Repositories): what a new worktree gets, and the kinds allowed without asking */
+/** Per repository (the Repositories screen): what a new worktree gets, and the kinds allowed without asking */
 export interface RepoSettings {
   /** Name of its group in the sidebar ("" = the folder's name) */
   name: string;
@@ -1286,7 +1286,7 @@ export interface CombineOutcome {
   message: string | null;
 }
 
-/** Settings → Connections */
+/** The Plyfold Remote screen */
 /** What a paired device may do */
 /** `full`: another computer, which works here as if someone sat at this one */
 export type RemoteAccess = "view" | "operate" | "full";

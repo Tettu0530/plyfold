@@ -3,14 +3,16 @@ import {
   Columns2,
   Equal,
   FileText,
+  FolderGit2,
   GitCompare,
   KeyRound,
-  Puzzle,
   ListChecks,
   MessageSquare,
+  MonitorSmartphone,
   PanelBottom,
   PanelRight,
   Plus,
+  Puzzle,
   Search,
   Settings,
   Square,
@@ -84,7 +86,7 @@ function SearchCardContent() {
   const records = useStore((s) => s.records);
   const repoNames = useStore((s) => s.repoNames);
   const recentFiles = useStore((s) => s.recentFiles);
-  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles, openPlugins } = useStore.getState();
+  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles, openPlugins, openRepos, openRemote } = useStore.getState();
   const focusedId = useStore((s) => s.panes[s.focusedPane]);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -262,6 +264,8 @@ function SearchCardContent() {
       { key: "settings", label: t("search.settings"), keys: keysOf(bindings.settings), icon: <Settings className="size-3.5" />, run: () => openSettings() },
       { key: "profiles", label: t("search.profiles"), icon: <KeyRound className="size-3.5" />, run: () => openProfiles() },
       { key: "plugins", label: t("settings.sectionPlugins"), icon: <Puzzle className="size-3.5" />, run: () => openPlugins() },
+      { key: "repos", label: t("settings.sectionRepos"), icon: <FolderGit2 className="size-3.5" />, run: () => openRepos() },
+      { key: "remote", label: t("remote.title"), icon: <MonitorSmartphone className="size-3.5" />, run: () => openRemote() },
     ].filter((c) => match(c.label));
     return [
       { title: t("search.recent"), items: recent },
@@ -284,6 +288,8 @@ function SearchCardContent() {
     openSettings,
     openProfiles,
     openPlugins,
+    openRepos,
+    openRemote,
     t,
     bindings,
   ]);

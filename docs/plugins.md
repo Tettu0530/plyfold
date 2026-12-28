@@ -228,7 +228,7 @@ Each call needs a permission; a call the plugin has not declared throws, and nev
 | Permission | Calls |
 | --- | --- |
 | `git:read` | `plyfold.git.changedFiles()` → `[{ path, added, removed, untracked, binary }]`; `plyfold.git.diffStat()` → `{ files, added, removed }` (the session's changes since its base) |
-| `checks:run` | `plyfold.checks.commands()` → the repository's checks (Settings → Repositories); `plyfold.checks.run(command)` → `{ command, status, exit_code, output, truncated, duration_ms }` for one of them, run in the session's folder |
+| `checks:run` | `plyfold.checks.commands()` → the repository's checks (the Repositories screen); `plyfold.checks.run(command)` → `{ command, status, exit_code, output, truncated, duration_ms }` for one of them, run in the session's folder |
 | `session:prompt` | `plyfold.session.prompt(text)` sends a message to the session |
 | `notify` | `plyfold.notify(title, body)` posts a system notification about the session |
 

@@ -26,11 +26,12 @@ export function applyLang(setting: AppSettings["language"] | undefined) {
   if (inTauri) void api.setUiLang(lang).catch(() => {});
 }
 
+/** The screens over the panes, all closed. They cover the same area, so opening one closes the others */
+export const NO_SCREEN = { profilesView: null, settingsView: null, pluginsView: false, reposView: null, remoteView: false } satisfies Partial<State>;
+
 export const settingsActions = (set: SetState, get: GetState) =>
   ({
-    profilesView: null,
-    settingsView: null,
-    pluginsView: false,
+    ...NO_SCREEN,
     settings: {
       editor: "auto",
       cleanup_after_merge: false,
@@ -56,29 +57,29 @@ export const settingsActions = (set: SetState, get: GetState) =>
     },
 
     openProfiles: () => {
-      if (get().profilesView) return;
-      set({ profilesView: { closing: false }, settingsView: null, pluginsView: false });
+      if (!get().profilesView) set({ ...NO_SCREEN, profilesView: { closing: false } });
     },
-
     closeProfiles: () => {
-      const v = get().profilesView;
-      if (!v || v.closing) return;
-      set({ profilesView: null });
+      if (!get().profilesView?.closing) set({ profilesView: null });
     },
 
-    openSettings: (section, repo) => {
-      if (get().settingsView && !section) return;
-      set({ settingsView: { closing: false, section, repo }, profilesView: null, pluginsView: false });
+    openSettings: () => {
+      if (!get().settingsView) set({ ...NO_SCREEN, settingsView: { closing: false } });
+    },
+    closeSettings: () => {
+      if (!get().settingsView?.closing) set({ settingsView: null });
     },
 
-    openPlugins: () => set({ pluginsView: true, profilesView: null, settingsView: null }),
+    openPlugins: () => set({ ...NO_SCREEN, pluginsView: true }),
     closePlugins: () => set({ pluginsView: false }),
 
-    closeSettings: () => {
-      const v = get().settingsView;
-      if (!v || v.closing) return;
-      set({ settingsView: null });
-    },
+    openRepos: (repo) => set({ ...NO_SCREEN, reposView: { repo: repo ?? null } }),
+    closeRepos: () => set({ reposView: null }),
+
+    openRemote: () => set({ ...NO_SCREEN, remoteView: true }),
+    closeRemote: () => set({ remoteView: false }),
+
+    closeScreens: () => set(NO_SCREEN),
 
     saveSettings: async (patch) => {
       const prev = get().settings;
