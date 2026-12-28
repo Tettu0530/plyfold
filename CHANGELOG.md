@@ -48,13 +48,13 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Security
 
 - A session that starts from a pull request of a fork shows the setup commands and asks before it runs them on that pull request's files, each time and also when they are allowed for the repository. Such a pull request can come from anyone, and commands like `npm ci` run what its files say. See [docs/repository-setup.md](docs/repository-setup.md#allowing-the-setup-commands).
-- A workflow's session that goes on from the work of another one is set up only when one of the two may run commands. The setup commands run what the files say, and a session limited to editing could have changed them.
+- A workflow's session that goes on from the work of another one is set up only when one of the two may run commands.
 - Files copied into a new worktree, and long prompts written there, stay in it: a link in the branch that leads elsewhere is not followed, and the session says which file was not copied.
-- A workflow's or delegated session that may run no commands writes messages only to the session it works for, to others started for the same one that run none either, and to one that wrote to it or that you name with `@`. Before, it could have any open session run them.
-- A push sends the current branch under its own name, also when git would read more into it: a branch called `+main` no longer replaces `main` on the remote.
-- `origin/main` as a start branch always means the remote's branch. A local branch that someone or an agent gave the same name was taken before.
+- A workflow's or delegated session that may run no commands writes messages only to the session it works for, to others started for the same one that run none either, and to one that wrote to it or that you name with `@`.
+- A push sends the current branch under its own full name, whatever characters the name has.
+- `origin/main` as a start branch always means the remote's branch. A local branch of the same name does not take its place.
 - On a phone, a permission shows a change to a file also when the agent's request only names the file, and the description of a tool that is not a command.
-- A repository whose `.plyfold.yaml` or `.worktreeinclude` is a link to a device, or larger than 1 MB, no longer makes Plyfold hang when you choose it. The file is not read.
+- `.plyfold.yaml` and `.worktreeinclude` are read only when they are regular files of at most 1 MB.
 - Git in a session's worktree uses the Git directory that was checked, whatever the worktree's `.git` says afterwards.
 - A saved workflow whose limits cannot be read is treated as read-only.
 - Building the app checks the bundled Node.js and Open Artifact files by their contents every time, and reads Open Artifact's texts as data.
