@@ -463,6 +463,10 @@ impl Engine {
     pub async fn stop_workflow(&self, id: &str) -> Result<(), CoreError> {
         let running = self.inner.workflows.lock().unwrap().get(id).cloned();
         let Some(running) = running else {
+            // It may have ended just before: there is nothing left to stop
+            if self.store().get_workflow(id)?.status.finished() {
+                return Ok(());
+            }
             // Not running: a pending one is declined
             return self.deny_workflow(id).await;
         };

@@ -322,6 +322,9 @@ async fn what_an_agent_writes_in_its_worktree_runs_nothing_when_plyfold_uses_git
     let origin = place.root.join("origin.git");
     git(&place.root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
     git(&place.repo, &["remote", "add", "origin", &origin.display().to_string()]);
+    // Plyfold's own commit below needs an author, which not every computer has set
+    git(&place.repo, &["config", "user.name", "t"]);
+    git(&place.repo, &["config", "user.email", "t@example.invalid"]);
     git(&place.repo, &["push", "-q", "-u", "origin", "main"]);
     let session = e.start_session(start(&place.repo, true)).await.unwrap();
     let (id, wt) = (session.id.as_str(), PathBuf::from(session.worktree_path.as_ref().unwrap()));

@@ -3997,6 +3997,8 @@ async fn files_attached_to_an_ultra_workflow_reach_the_orchestrator_and_the_task
     assert_eq!(copy(&orch, "spec.md").unwrap(), "as it was");
     eng.stop_workflow(&w.id).await.unwrap();
     ultra_finished(&eng, &w.id).await;
+    // Pressed once more as it ended, Stop has nothing to do
+    eng.stop_workflow(&w.id).await.unwrap();
     eng.close_session(&parent.id).await.unwrap();
     let kept = root.join("state/ultra-files").join(&w.id);
     assert!(kept.is_dir());
