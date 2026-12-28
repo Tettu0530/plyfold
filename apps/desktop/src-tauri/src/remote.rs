@@ -1106,10 +1106,7 @@ fn raises_to_unrestricted(access: Option<plyfold_store::Access>, asked: plyfold_
 /// Whether a phone gets only a part of what the person is asked to allow
 fn too_long(w: &WorkflowRecord) -> bool {
     let long = |t: &str| t.chars().count() > MAX_DETAIL;
-    let pending = w.status == WorkflowStatus::Pending;
-    (pending && (long(&w.script) || (!w.inputs.is_null() && long(&w.inputs.to_string()))))
-        || w.ultra.as_ref().is_some_and(|u| long(&u.goal))
-        || long(&w.governance.commands.join("\n"))
+    long(&w.script) || long(&w.inputs.to_string()) || w.ultra.as_ref().is_some_and(|u| long(&u.goal)) || long(&w.governance.commands.join("\n"))
 }
 
 struct EmptyObject;
@@ -1222,7 +1219,8 @@ fn workflow_view(w: &WorkflowRecord) -> Value {
         question: &w.question,
         state: EmptyObject,
         ultra: &w.ultra,
-        cut: too_long(w),
+        // Only what waits to be allowed is asked in full
+        cut: pending && too_long(w),
     };
     let mut v = serde_json::to_value(view).unwrap_or_default();
     trim(&mut v, MAX_DETAIL);
@@ -2831,7 +2829,13 @@ mod tests {
         let expected_result = cut(&serde_json::to_string_pretty(w.result.as_ref().unwrap()).unwrap(), MAX_DETAIL);
         assert_eq!(v["result"].as_str().unwrap(), expected_result);
 
+        // Whether it may be allowed from a phone does not hang on the status that was read
+        let script = std::mem::replace(&mut w.script, "a".repeat(MAX_DETAIL + 1));
+        assert!(too_long(&w));
+        assert_eq!(workflow_view(&w)["cut"], json!(false));
         w.status = WorkflowStatus::Pending;
+        assert_eq!(workflow_view(&w)["cut"], json!(true));
+        w.script = script;
         let pending = workflow_view(&w);
         assert_eq!(pending["script"], json!("run()"));
         assert_eq!(pending["inputs"], json!({ "a": 1 }));
