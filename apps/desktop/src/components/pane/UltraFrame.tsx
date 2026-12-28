@@ -29,6 +29,7 @@ export function UltraFrame({
   status,
   side,
   onToggleSide,
+  footer,
   children,
   busy,
 }: {
@@ -41,6 +42,8 @@ export function UltraFrame({
   side: React.ReactNode;
   /** Absent where the side column cannot be closed */
   onToggleSide?: () => void;
+  /** Stays below the main column as it scrolls */
+  footer?: React.ReactNode;
   children: React.ReactNode;
   busy?: boolean;
 }) {
@@ -79,7 +82,12 @@ export function UltraFrame({
         )}
       </div>
       <div className="flex min-h-0 grow">
-        {!(narrow && open) && <div className="min-w-0 grow overflow-auto">{children}</div>}
+        {!(narrow && open) && (
+          <div className="flex min-w-0 grow flex-col">
+            <div className="min-h-0 grow overflow-auto">{children}</div>
+            {footer}
+          </div>
+        )}
         {open && (
           <div
             data-drop-scope
@@ -95,8 +103,8 @@ export function UltraFrame({
   );
 }
 
-/** The goal: whole while it is being allowed, else its first lines until pressed */
-export function Goal({ text, whole = false }: { text: string; whole?: boolean }) {
+/** What was asked for (the goal, or what the person added): whole while it is being allowed, else its first lines until pressed */
+export function Asked({ label, text, whole = false }: { label: string; text: string; whole?: boolean }) {
   const t = useT();
   const body = useRef<HTMLParagraphElement>(null);
   const width = useWidth(body);
@@ -109,13 +117,13 @@ export function Goal({ text, whole = false }: { text: string; whole?: boolean })
   }, [clamped, width, text]);
   return (
     <div className="flex max-w-3xl flex-col items-start gap-1 text-xs">
-      <span className="text-muted-foreground">{t("subagent.wfGoal")}</span>
+      <span className="text-muted-foreground">{label}</span>
       <p ref={body} className={cn("m-0 w-full text-sm whitespace-pre-wrap wrap-anywhere text-foreground", clamped && "line-clamp-2")}>
         {text}
       </p>
       {!whole && cut && (
         <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="rounded-md text-muted-foreground hover:text-foreground">
-          {t(open ? "subagent.ultraGoalLess" : "subagent.ultraGoalMore")}
+          {t(open ? "subagent.ultraShowLess" : "subagent.ultraShowAll")}
         </button>
       )}
     </div>
@@ -137,15 +145,20 @@ export function UltraFacts({ workflow }: { workflow: WorkflowRecord }) {
   const profiles = useStore((s) => s.profiles);
   const g = workflow.governance;
   const asked = workflow.status === "pending";
+  const ultra = workflow.ultra!;
+  // The limits count from the last time the person carried it on
+  const last = ultra.follow_ups?.at(-1);
   const starts = workflow.agents.flatMap((a) => (a.started_at === null ? [] : [a.started_at]));
-  const since = starts.length ? Math.min(...starts) : null;
+  const since = last?.at ?? (starts.length ? Math.min(...starts) : null);
+  const sessions = Math.max(0, workflow.agents.filter((a) => a.session !== ultra.orchestrator).length - (last?.sessions_before ?? 0));
+  const used = tokens(Math.max(0, workflow.tokens - (last?.tokens_before ?? 0)));
   const allowed = g.profiles.map((name) => profiles.find((p) => p.name === name)?.label || name);
   const budget = g.budget_tokens === null ? null : tokens(g.budget_tokens);
   const number = "font-mono tabular";
   return (
     <dl className="m-0 flex flex-col gap-2 text-xs">
       <Fact label={t("subagent.wfOrchestratorRow")}>
-        <ProfileChip profile={workflow.ultra!.orchestrator_profile} bare />
+        <ProfileChip profile={ultra.orchestrator_profile} bare />
       </Fact>
       {!asked && <Fact label={t("subagent.wfAccess")}>{t(ACCESS_LABEL[g.access])}</Fact>}
       {since !== null && (
@@ -154,7 +167,7 @@ export function UltraFacts({ workflow }: { workflow: WorkflowRecord }) {
         </Fact>
       )}
       <Fact label={t("subagent.ultraFactSessions")}>
-        <span className={number}>{asked ? g.max_sessions : `${workflow.agents.length} / ${g.max_sessions}`}</span>
+        <span className={number}>{asked ? g.max_sessions : `${sessions} / ${g.max_sessions}`}</span>
       </Fact>
       <Fact label={t("subagent.ultraFactAtOnce")}>
         <span className={number}>{workflow.concurrency}</span>
@@ -167,7 +180,7 @@ export function UltraFacts({ workflow }: { workflow: WorkflowRecord }) {
             <span className={number}>{budget}</span>
           )
         ) : (
-          <span className={number}>{budget === null ? tokens(workflow.tokens) : `${tokens(workflow.tokens)} / ${budget}`}</span>
+          <span className={number}>{budget === null ? used : `${used} / ${budget}`}</span>
         )}
       </Fact>
       <Fact label={t("subagent.wfProfiles")}>{allowed.length ? allowed.join(", ") : t("subagent.ultraAllProfiles")}</Fact>
@@ -200,7 +213,7 @@ export function RequestBody({ workflow, narrow, children }: { workflow: Workflow
   return (
     <div className="px-4 py-6">
       <div className="mx-auto flex w-full max-w-xl flex-col gap-5 text-xs" role="group" aria-label={t("subagent.wfRequested")}>
-        <Goal text={workflow.ultra!.goal} whole />
+        <Asked label={t("subagent.wfGoal")} text={workflow.ultra!.goal} whole />
         {narrow && <RequestFacts workflow={workflow} />}
         <CommandList workflow={workflow} wrap />
         {children}

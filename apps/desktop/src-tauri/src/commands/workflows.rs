@@ -48,6 +48,12 @@ pub(crate) async fn answer_workflow(state: State<'_, AppState>, id: String, answ
     blocking(&state, move |e| e.answer_workflow(&id, answer)).await
 }
 
+/// The person carries on an Ultra Workflow that ended, with something more to do or from where it stopped
+#[tauri::command]
+pub(crate) async fn continue_ultra_workflow(state: State<'_, AppState>, id: String, prompt: String) -> CmdResult<()> {
+    blocking(&state, move |e| e.continue_ultra_workflow(&id, &prompt)).await
+}
+
 #[tauri::command]
 pub(crate) async fn stop_workflow(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.engine.stop_workflow(&id).await.map_err(err)

@@ -10,11 +10,11 @@
 //! session limit, the concurrency and a wall-clock limit, and notes every tool call in the record. It also keeps the
 //! orchestrator going: it restarts it once after a failed turn, wakes it when a task ends while its turn is over, and
 //! asks it once to continue or finish when nothing is running.
-use plyfold_store::{UltraState, UltraTask, UltraTaskStatus, WorkflowAgent};
+use plyfold_store::{UltraFollowUp, UltraState, UltraTask, UltraTaskStatus, WorkflowAgent};
 use tokio::sync::watch;
 
 use super::calls::{Workspace, agent_call, reply_call};
-use super::sessions::{Spawn, session_limit, task_sessions};
+use super::sessions::{Spawn, session_limit, sessions_used, tokens_used};
 use super::*;
 use crate::Category;
 use crate::delegate::title_of;
@@ -29,6 +29,8 @@ const MAX_DETAIL: usize = 4_000;
 const MAX_NOTE: usize = 2_000;
 const MAX_SUMMARY: usize = 20_000;
 const MAX_BRANCHES: usize = 20;
+/// Times one Ultra Workflow may be carried on
+const MAX_FOLLOW_UPS: usize = 50;
 /// Times Plyfold restarts an orchestrator whose turn failed
 const RESTARTS: u32 = 1;
 /// How long the orchestrator's turn may go on after finish before Plyfold stops it
@@ -392,9 +394,102 @@ impl Engine {
         Ok(record)
     }
 
-    /// Run an allowed Ultra Workflow: start the orchestrator, keep it going until it finishes or something stops it,
-    /// then finish the workflow as a script's would
-    pub(super) async fn run_ultra(&self, running: Arc<Running>) {
+    /// The person carries on an Ultra Workflow that ended: with something more to do, or (after a failure or a stop)
+    /// from where it was. Its orchestrator goes on in the same conversation, under the limits it was allowed with, which
+    /// count anew
+    pub fn continue_ultra_workflow(&self, id: &str, prompt: &str) -> Result<(), CoreError> {
+        let mut record = self.store().get_workflow(id)?;
+        let ended = record.status;
+        if !matches!(ended, WorkflowStatus::Done | WorkflowStatus::Failed | WorkflowStatus::Stopped) || self.inner.workflows.lock().unwrap().contains_key(id) {
+            return Err(refused("Only a workflow that has ended can be continued."));
+        }
+        self.check_asking(&self.store().get_session(&record.session_id)?)?;
+        let used = sessions_used(&record) as u32 + record.ultra.as_ref().and_then(|u| u.follow_ups.last()).map_or(0, |f| f.sessions_before);
+        let Some(u) = record.ultra.as_mut() else { return Err(refused("Only an Ultra Workflow can be continued.")) };
+        // Set when the person allowed it: one that never was has no limits they agreed to
+        if u.deadline_at.is_none() {
+            return Err(refused("This workflow was never allowed, so it cannot be continued."));
+        }
+        let prompt = prompt.trim();
+        if prompt.len() > MAX_GOAL {
+            return Err(refused(&format!("The request is longer than {MAX_GOAL} bytes.")));
+        }
+        if prompt.is_empty() && ended == WorkflowStatus::Done {
+            return Err(refused("Say what to do next."));
+        }
+        if u.follow_ups.len() >= MAX_FOLLOW_UPS {
+            return Err(refused(&format!("A workflow can be continued {MAX_FOLLOW_UPS} times. Start a new one.")));
+        }
+        // The orchestrator it had, unless it is gone. The person may be talking to it
+        let orchestrator = u.orchestrator.as_ref().and_then(|o| self.store().get_session(o).ok()).filter(|o| o.trashed_at.is_none());
+        if orchestrator
+            .as_ref()
+            .is_some_and(|o| matches!(o.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled))
+        {
+            return Err(refused("The orchestrator is still answering in its own session. Continue once it is done."));
+        }
+        if !self.store().transition_workflow(id, ended, WorkflowStatus::Running)? {
+            return Err(refused("Only a workflow that has ended can be continued."));
+        }
+
+        let result = record.result.take().unwrap_or(Value::Null);
+        u.follow_ups.push(UltraFollowUp {
+            prompt: prompt.to_string(),
+            at: now_ms(),
+            before: ended.as_str().to_string(),
+            summary: result["summary"].as_str().map(str::to_string),
+            branches: result["branches"].as_array().map(|b| b.iter().filter_map(|b| b.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+            error: record.error.take(),
+            sessions_before: used,
+            tokens_before: record.tokens,
+        });
+        u.orchestrator = orchestrator.map(|o| o.id);
+        u.deadline_at = Some(now_ms() + TIME_LIMIT.as_millis() as i64);
+        u.restarts = 0;
+        // Runs that were cut off when it ended: to be looked at again, or started if they never got a session
+        for t in u.tasks.iter_mut().filter(|t| t.status == UltraTaskStatus::Running) {
+            if t.session.is_some() {
+                t.status = UltraTaskStatus::Ended;
+                t.outcome = Some("stopped".into());
+            } else {
+                t.status = UltraTaskStatus::Planned;
+            }
+        }
+        let resume = u.orchestrator.clone();
+        // Sessions the orchestrator may send follow-ups to, as task_start would have given them access
+        let ceiling = record.governance.access;
+        let mut access: Vec<(String, Access)> = resume.iter().map(|o| (o.clone(), ceiling)).collect();
+        for t in u.tasks.iter().filter(|t| t.status == UltraTaskStatus::Ended) {
+            let Some(session) = t.session.as_ref().and_then(|s| self.store().get_session(s).ok()) else { continue };
+            let own = session.worktree_path.is_some() && !matches!(t.workspace.as_deref(), Some("shared" | "none"));
+            access.push((session.id, if own { t.access.unwrap_or(ceiling).at_most(ceiling) } else { Access::ReadOnly }));
+        }
+        record.status = WorkflowStatus::Running;
+        let ended_at = record.finished_at.take();
+        record.question = None;
+        record.agents.retain(|a| !a.queued());
+        for a in record.agents.iter_mut().filter(|a| a.finished_at.is_none()) {
+            a.finished_at = ended_at;
+        }
+        push_audit(&mut record, "continued", None, prompt.to_string());
+
+        let running = Arc::new(Running::new(record.clone()));
+        self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
+        {
+            let mut map = self.inner.workflow_access.lock().unwrap();
+            for (session, access) in access {
+                map.insert(session, (access, Some(id.to_string())));
+            }
+        }
+        self.save_workflow(record);
+        let engine = self.clone();
+        tokio::spawn(async move { engine.run_ultra(running, resume).await });
+        Ok(())
+    }
+
+    /// Run an allowed Ultra Workflow: start the orchestrator (or go on with `resume`, the one it had), keep it going
+    /// until it finishes or something stops it, then finish the workflow as a script's would
+    pub(super) async fn run_ultra(&self, running: Arc<Running>, resume: Option<String>) {
         // Whatever stops it (the Stop button, the budget, the time limit) stops every session it started
         {
             let (engine, running) = (self.clone(), running.clone());
@@ -417,11 +512,49 @@ impl Engine {
                 }
             });
         }
-        let outcome = match self.start_orchestrator(&running).await {
-            Ok(id) => self.supervise(&running, &id).await,
-            Err(e) => Outcome::Failed(e),
+        let follow_up = self.follow_up_prompt(&running);
+        if follow_up.is_some() {
+            // The budget counts from here, whatever the person did in its sessions since
+            self.add_up_tokens(&running).await;
+            self.change_workflow(&running, |w| {
+                let tokens = w.tokens;
+                if let Some(f) = w.ultra.as_mut().and_then(|u| u.follow_ups.last_mut()) {
+                    f.tokens_before = tokens;
+                }
+            });
+        }
+        let resumed = match resume {
+            Some(id) => self.resume_orchestrator(&id).await.then_some(id),
+            None => None,
+        };
+        let outcome = match (resumed, follow_up) {
+            (Some(id), Some(prompt)) => self.supervise(&running, &id, prompt).await,
+            (_, follow_up) => match self.start_orchestrator(&running).await {
+                Ok(id) => {
+                    let first = self.first_prompt(&running);
+                    let prompt = match follow_up {
+                        Some(more) => format!("{first}\n\nAnother orchestrator worked on this goal before you.\n\n{more}"),
+                        None => first,
+                    };
+                    self.supervise(&running, &id, prompt).await
+                }
+                Err(e) => Outcome::Failed(e),
+            },
         };
         self.finish_workflow(&running, outcome).await;
+    }
+
+    /// The orchestrator an ended workflow had, ready for another turn. False when its conversation cannot be opened again
+    async fn resume_orchestrator(&self, id: &str) -> bool {
+        // An agent the person talked to since was started without the orchestrator's tools: start it again with them
+        if self.is_running(id) {
+            let _ = self.close_session(id).await;
+        }
+        if let Err(e) = self.reopen_session(id).await {
+            tracing::warn!("cannot reopen the orchestrator, so another takes over: {e}");
+            return false;
+        }
+        true
     }
 
     /// The orchestrator's session: in a worktree of its own, a child of the asking session, under the workflow's access
@@ -492,13 +625,13 @@ impl Engine {
         {
             return Some(("failed".into(), Some(format!("The orchestrator could not be reopened: {e}"))));
         }
+        self.enter_workflow_mode(id).await;
         let value = self.run_child_turn(running, id, prompt, Vec::new(), None).await.ok()?;
         Some((value["status"].as_str().unwrap_or("failed").to_string(), value["error"].as_str().map(str::to_string)))
     }
 
     /// Keep the orchestrator going until it finishes, fails twice, gives up, or the workflow is stopped
-    async fn supervise(&self, running: &Arc<Running>, orchestrator: &str) -> Outcome {
-        let mut prompt = self.first_prompt(running);
+    async fn supervise(&self, running: &Arc<Running>, orchestrator: &str, mut prompt: String) -> Outcome {
         let mut nudged = false;
         loop {
             if running.stop.stopped() {
@@ -583,6 +716,25 @@ impl Engine {
             w.concurrency,
             TIME_LIMIT.as_secs() / 3600,
         )
+    }
+
+    /// What the orchestrator is told when the person carried the workflow on; None the first time it runs
+    fn follow_up_prompt(&self, running: &Running) -> Option<String> {
+        let w = running.record.lock().unwrap();
+        let u = w.ultra.as_ref()?;
+        let f = u.follow_ups.last()?;
+        let g = &w.governance;
+        let error = f.error.as_ref().map(|e| format!(" ({})", clip(e, 500))).unwrap_or_default();
+        let asked = if f.prompt.is_empty() { "Go on from where it stopped, and meet the goal." } else { &f.prompt };
+        let branches = if f.branches.is_empty() { String::new() } else { format!("\nIts work ended on: {}.", f.branches.join(", ")) };
+        let budget = g.budget_tokens.map(|b| format!(", {b} tokens")).unwrap_or_default();
+        Some(format!(
+            "Plyfold: the person carries this Ultra Workflow on. It had ended as {}{error}.{branches}\n\nWhat they ask for now:\n{asked}\n\nThe plan and the state of each task:\n{}\n\nThe limits are as before and count anew: {} more sessions{budget}, {} hours from now. Keep the tasks of the plan, add what this needs with plan_set, and build on finished work with from_task. If a task's worktree is gone, its work may have been merged: look at the repository. When this is met, call finish again; its summary takes the place of the last one.",
+            f.before,
+            serde_json::to_string_pretty(&plan_view(u)).unwrap_or_default(),
+            session_limit(g),
+            TIME_LIMIT.as_secs() / 3600,
+        ))
     }
 
     /// The prompt that restarts the orchestrator after a failed turn: the error, the plan and each task's state
@@ -806,7 +958,7 @@ impl Engine {
                 "retries": req.retries,
             });
             let started: Vec<String> = w.agents.iter().map(|a| a.session.clone()).collect();
-            (request, access, w.governance.clone(), started, u.orchestrator_profile.clone(), w.tokens, task_sessions(&w))
+            (request, access, w.governance.clone(), started, u.orchestrator_profile.clone(), tokens_used(&w), sessions_used(&w))
         };
         // The same checks a script's call gets, before anything is marked
         let default = (governance.profiles.is_empty() || governance.profiles.contains(&orchestrator_profile)).then(|| orchestrator_profile.clone());
@@ -1072,17 +1224,21 @@ impl Engine {
                 .map(|u| u.tasks.iter().filter(|t| t.status == UltraTaskStatus::Running).filter_map(|t| t.session.clone()).collect())
                 .unwrap_or_default()
         };
-        let (engine, orchestrator) = (self.clone(), orchestrator.to_string());
+        let (engine, orchestrator, run) = (self.clone(), orchestrator.to_string(), running.clone());
         tokio::spawn(async move {
             for session in working {
                 let _ = engine.cancel(&session).await;
             }
             // The orchestrator was told to end its turn; one that goes on is stopped
             tokio::time::sleep(FINISH_GRACE).await;
-            if engine
-                .store()
-                .get_session(&orchestrator)
-                .is_ok_and(|r| matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission))
+            let id = run.record.lock().unwrap().id.clone();
+            // Unless this run is over by now: the person may have carried the workflow on since
+            let current = engine.inner.workflows.lock().unwrap().get(&id).is_some_and(|now| Arc::ptr_eq(now, &run));
+            if current
+                && engine
+                    .store()
+                    .get_session(&orchestrator)
+                    .is_ok_and(|r| matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission))
             {
                 let _ = engine.cancel(&orchestrator).await;
             }

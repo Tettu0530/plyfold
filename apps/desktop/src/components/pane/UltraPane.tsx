@@ -2,22 +2,25 @@
 // the goal, what came of it, and the plan as a map of its tasks in the order they can run. Beside it, and closable, are
 // the limits, usage and records, or the conversation of the task or orchestrator that is selected
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, GitBranch, RotateCcw, Square, Workflow } from "lucide-react";
+import { ArrowLeft, ArrowUp, GitBranch, Play, RotateCcw, Square, Workflow } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
-import type { UltraTask, WorkflowAccess, WorkflowRecord } from "@/lib/types";
+import type { UltraFollowUp, UltraTask, WorkflowAccess, WorkflowRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ultraTargetOf } from "@/state/paneIds";
+import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
+import { isSendKey } from "@/lib/keys";
 import { isBusyStatus, useStore } from "@/state/store";
 import { NODE_HEIGHT, NODE_WIDTH, ultraMap } from "@/state/ultraMap";
 import { Spinner, StatusIcon, statusLabelKey } from "../icons";
 import { Keys } from "../Keys";
+import { useAutoGrow } from "./autoGrow";
 import { useWidth } from "./columnLayout";
 import { DelegatedSessionView } from "./DelegatedSession";
 import { Markdown } from "./Markdown";
-import { Goal, RequestBody, RequestSide, UltraFacts, UltraFrame, useUltraLayout } from "./UltraFrame";
+import { Asked, RequestBody, RequestSide, UltraFacts, UltraFrame, useUltraLayout } from "./UltraFrame";
 import { AgentRow, useActivity } from "./WorkflowCard";
 import { AuditList, StateList } from "./WorkflowGovernance";
 import { ProfileChip, TaskDetails, taskHint, taskProfile } from "./WorkflowPlan";
@@ -299,6 +302,7 @@ function Overview({ workflow, onOpen, onBack }: { workflow: WorkflowRecord; onOp
   const activity = useActivity(workflow.id, workflow.status === "running", workflow.agents.length > 0);
   const { rest } = outcomeOf(workflow.result);
   const state = workflow.state ?? {};
+  const followUps = workflow.ultra!.follow_ups ?? [];
   return (
     <>
       <DetailHeader title={t("subagent.ultraOverview")} onBack={onBack} backLabel={t("subagent.ultraBack")} />
@@ -318,6 +322,7 @@ function Overview({ workflow, onOpen, onBack }: { workflow: WorkflowRecord; onOp
             )}
           </Fold>
         )}
+        {followUps.length > 0 && <Fold label={t("subagent.ultraEarlier")}>{() => <EarlierResults followUps={followUps} />}</Fold>}
         {rest != null && (
           <Fold label={t("subagent.ultraResultData")}>{() => <Code text={typeof rest === "string" ? rest : JSON.stringify(rest, null, 2)} />}</Fold>
         )}
@@ -325,6 +330,98 @@ function Overview({ workflow, onOpen, onBack }: { workflow: WorkflowRecord; onOp
         {workflow.audit.length > 0 && <Fold label={t("subagent.wfAudit")}>{() => <AuditList audit={workflow.audit} />}</Fold>}
       </div>
     </>
+  );
+}
+
+/** Once it ended: more to do, or (after a failure or a stop) just going on from where it was */
+function CarryOn({ paneId, workflow }: { paneId: string; workflow: WorkflowRecord }) {
+  const sendKey = useStore((s) => s.settings.send_key ?? "enter");
+  const t = useT();
+  const [text, setText] = useState(() => readComposerDraft(paneId)?.text ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const box = useAutoGrow(text, 160);
+  useEffect(() => saveComposerDraft(paneId, { text, recipients: [], attachments: [] }), [paneId, text]);
+  const resumes = workflow.status !== "done" && !text.trim();
+  const ready = !busy && (resumes || !!text.trim());
+  const send = () => {
+    if (!ready) return;
+    setBusy(true);
+    setError(null);
+    api
+      .continueUltraWorkflow(workflow.id, text)
+      // The box goes away as the workflow runs again; what was sent is not offered again when it is back
+      .then(() => {
+        saveComposerDraft(paneId, { text: "", recipients: [], attachments: [] });
+        setText("");
+      })
+      .catch((e: unknown) => setError(String(e)))
+      .finally(() => setBusy(false));
+  };
+  const label = t(resumes ? "subagent.ultraResume" : "subagent.ultraContinue");
+  return (
+    <div className="shrink-0 px-4 pt-2 pb-4">
+      {error && (
+        <p role="alert" className="m-0 mb-2 text-xs wrap-anywhere text-error">
+          {error}
+        </p>
+      )}
+      <div className="flex max-w-3xl items-end gap-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring">
+        <textarea
+          ref={box}
+          rows={1}
+          value={text}
+          aria-label={t("subagent.ultraFollowUp")}
+          placeholder={t(workflow.status === "done" ? "subagent.ultraContinuePlaceholder" : "subagent.ultraResumePlaceholder")}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (!isSendKey(e, sendKey)) return;
+            e.preventDefault();
+            send();
+          }}
+          className="max-h-40 min-w-0 grow resize-none bg-transparent px-1.5 py-1 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+        />
+        <Button size="sm" disabled={!ready} onClick={send} className="h-7 shrink-0 gap-1.5 px-2.5">
+          {busy ? (
+            <Spinner className="size-3.5" aria-hidden />
+          ) : resumes ? (
+            <Play className="size-3.5" aria-hidden />
+          ) : (
+            <ArrowUp className="size-3.5" aria-hidden />
+          )}
+          {label}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** What it had come to each time the person carried it on, latest first */
+function EarlierResults({ followUps }: { followUps: readonly UltraFollowUp[] }) {
+  const t = useT();
+  return (
+    <ol className="m-0 flex list-none flex-col gap-4 p-0">
+      {followUps
+        .map((f, i) => ({ f, asked: i > 0 ? followUps[i - 1].prompt || t("subagent.ultraWentOn") : t("subagent.wfGoal") }))
+        .reverse()
+        .map(({ f, asked }) => (
+          <li key={f.at} className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 grow truncate text-foreground" title={asked}>
+                {asked}
+              </span>
+              <StatusMark status={f.before} />
+            </div>
+            {f.error && <p className="m-0 wrap-anywhere whitespace-pre-wrap text-error">{f.error}</p>}
+            {f.summary && <Markdown text={f.summary} />}
+            {f.branches.map((b) => (
+              <span key={b} className="truncate font-mono text-muted-foreground">
+                {b}
+              </span>
+            ))}
+          </li>
+        ))}
+    </ol>
   );
 }
 
@@ -516,6 +613,8 @@ export function UltraPane({ index, id }: { index: number; id: string }) {
   // A task that left the plan falls back to the overview
   const gone = selected.startsWith("task:") && !workflow.ultra.tasks.some((x) => `task:${x.id}` === selected);
   const shown: Selection = gone ? "overview" : selected;
+  const last = workflow.ultra.follow_ups?.at(-1);
+  const ended = workflow.status === "done" || workflow.status === "failed" || workflow.status === "stopped";
   // Pressing what is selected puts the overview back
   const pick = (next: Selection) => {
     setSelected(open && next === shown ? "overview" : next);
@@ -529,6 +628,8 @@ export function UltraPane({ index, id }: { index: number; id: string }) {
       status={status}
       side={open && <Detail workflow={workflow} selected={shown} onSelect={setSelected} onBack={narrow ? () => setOver(false) : undefined} />}
       onToggleSide={() => setOpen(!open)}
+      // One that ended before it was allowed has no limits to go on under
+      footer={ended && workflow.ultra.deadline_at !== null && <CarryOn key={workflow.id} paneId={id} workflow={workflow} />}
     >
       <div className="flex flex-col gap-6 p-4">
         {error && (
@@ -547,7 +648,8 @@ export function UltraPane({ index, id }: { index: number; id: string }) {
           />
         )}
         <Outcome workflow={workflow} />
-        <Goal text={workflow.ultra.goal} />
+        <Asked label={t("subagent.wfGoal")} text={workflow.ultra.goal} />
+        {last && <Asked key={last.at} label={t("subagent.ultraFollowUp")} text={last.prompt || t("subagent.ultraWentOn")} />}
         <PlanMap workflow={workflow} selected={open ? shown : null} onSelect={pick} />
       </div>
     </UltraFrame>

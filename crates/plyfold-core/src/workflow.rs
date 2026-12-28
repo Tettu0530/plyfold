@@ -123,6 +123,23 @@ pub(crate) struct Running {
     ultra: ultra::UltraRun,
 }
 
+impl Running {
+    fn new(record: WorkflowRecord) -> Self {
+        Self {
+            stop: StopHandle::default(),
+            slots: Arc::new(Semaphore::new(record.concurrency as usize)),
+            state_sizes: Mutex::new(record.state.iter().map(|(k, v)| (k.clone(), entry_size(k, v))).collect()),
+            record: Mutex::new(record),
+            saved_at: Mutex::new(Instant::now()),
+            save_planned: AtomicBool::new(false),
+            stopped_because: Mutex::new(None),
+            answer: Mutex::new(None),
+            tokens: Arc::default(),
+            ultra: ultra::UltraRun::default(),
+        }
+    }
+}
+
 pub(crate) type Registry = Mutex<HashMap<String, Arc<Running>>>;
 
 fn refused(reason: &str) -> CoreError {
@@ -346,18 +363,7 @@ impl Engine {
         let commands = if g.commands.is_empty() { String::new() } else { format!(", commands {}", g.commands.join("; ")) };
         let text = format!("access {}, at most {} sessions{budget}{profiles}{commands}", g.access.as_str(), g.max_sessions);
         push_audit(&mut record, "allowed", None, text);
-        let running = Arc::new(Running {
-            stop: StopHandle::default(),
-            slots: Arc::new(Semaphore::new(record.concurrency as usize)),
-            record: Mutex::new(record.clone()),
-            saved_at: Mutex::new(Instant::now()),
-            save_planned: AtomicBool::new(false),
-            stopped_because: Mutex::new(None),
-            answer: Mutex::new(None),
-            state_sizes: Mutex::new(record.state.iter().map(|(k, v)| (k.clone(), entry_size(k, v))).collect()),
-            tokens: Arc::default(),
-            ultra: ultra::UltraRun::default(),
-        });
+        let running = Arc::new(Running::new(record.clone()));
         self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
         let (script, inputs) = (std::mem::take(&mut record.script), std::mem::take(&mut record.inputs));
         let record = WorkflowRecord { script: script.clone(), inputs: inputs.clone(), ..record };
@@ -366,7 +372,7 @@ impl Engine {
         let engine = self.clone();
         if running.record.lock().unwrap().ultra.is_some() {
             // An orchestrator session plans and runs the work instead of a script
-            tokio::spawn(async move { engine.run_ultra(running).await });
+            tokio::spawn(async move { engine.run_ultra(running, None).await });
             return Ok(());
         }
         tokio::spawn(async move {
@@ -478,6 +484,10 @@ impl Engine {
             change(&mut record);
             record.clone()
         };
+        // Something still ending from before the person carried it on: the record is the newer run's now
+        if self.inner.workflows.lock().unwrap().get(&record.id).is_some_and(|now| !std::ptr::eq(Arc::as_ptr(now), running)) {
+            return;
+        }
         *running.saved_at.lock().unwrap() = Instant::now();
         self.save_workflow(record);
     }
@@ -586,6 +596,9 @@ impl Engine {
         // An Ultra Workflow's result is the orchestrator's summary; the goal says what it was for
         if let Some(u) = &record.ultra {
             outcome["goal"] = json!(u.goal);
+            if !u.follow_ups.is_empty() {
+                outcome["then_asked"] = json!(u.follow_ups.iter().map(|f| f.prompt.as_str()).collect::<Vec<_>>());
+            }
         }
         serde_json::to_string_pretty(&outcome).unwrap_or_default()
     }

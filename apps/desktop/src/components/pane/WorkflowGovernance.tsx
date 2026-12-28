@@ -14,6 +14,7 @@ export function GovernanceLimits({ workflow, withAccess }: { workflow: WorkflowR
 
 const KIND_LABEL: Record<string, MessageKey> = {
   allowed: "subagent.wfAuditAllowed",
+  continued: "subagent.wfAuditContinued",
   started: "subagent.wfAuditStarted",
   ended: "subagent.wfAuditEnded",
   declined: "subagent.wfAuditDeclined",

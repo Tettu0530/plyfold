@@ -270,6 +270,8 @@ export const api = {
   workflowScript: (id: string) => invoke<string>("workflow_script", { id }),
   workflowActivity: (id: string) => invoke<Record<string, ToolActivity>>("workflow_activity", { id }),
   requestUltraWorkflow: (session: string, request: UltraRequest) => invoke<WorkflowRecord>("request_ultra_workflow", { session, request }),
+  /** Carry an ended Ultra Workflow on; an empty prompt goes on from where it failed or was stopped */
+  continueUltraWorkflow: (id: string, prompt: string) => invoke<void>("continue_ultra_workflow", { id, prompt }),
   approveWorkflow: (id: string, access?: WorkflowAccess) => invoke<void>("approve_workflow", { id, access: access ?? null }),
   denyWorkflow: (id: string) => invoke<void>("deny_workflow", { id }),
   answerWorkflow: (id: string, answer: string | string[]) => invoke<void>("answer_workflow", { id, answer }),

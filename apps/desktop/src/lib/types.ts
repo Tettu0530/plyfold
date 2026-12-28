@@ -441,6 +441,22 @@ export interface UltraState {
   restarts: number;
   wakes: number;
   nudges: number;
+  /** Times the person carried it on after it had ended, oldest first */
+  follow_ups?: UltraFollowUp[];
+}
+
+export interface UltraFollowUp {
+  /** Empty: to go on from where it stopped */
+  prompt: string;
+  at: number;
+  /** How it had ended, and with what */
+  before: "done" | "failed" | "stopped";
+  summary: string | null;
+  branches: string[];
+  error: string | null;
+  /** Sessions and tokens used by then: the limits count from here */
+  sessions_before: number;
+  tokens_before: number;
 }
 
 export type UltraTaskStatus = "planned" | "running" | "ended" | "done" | "skipped";

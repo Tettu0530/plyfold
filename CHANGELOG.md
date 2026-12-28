@@ -12,6 +12,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- An Ultra Workflow can be carried on after it ends. Write a change or more work below its result, and the same orchestrator goes on with the plan and what was built. One that failed or was stopped resumes from where it was. The limits you allowed stay, and count anew.
 - The new session screen is laid out anew. What to start is a row of tabs, the message box is in the middle, and below it are labelled rows for the profile, the repository and the workspace, each showing what is set and opening when you click it. A comparison, an Ultra Workflow and a session to continue use the same rows, and the sessions you can continue are listed right on the screen.
 - The hints in empty fields are rewritten: they say what to write, searches name what they search, and examples are marked as examples.
 - An Ultra Workflow opens in a tab of its own, built around its plan. The tasks stand in a map in the order they can run, with lines for what each waits on. Questions to you, the goal and the result are above the map. A side column, which you can close, has the limits and usage, or the conversation of the task or orchestrator you select.

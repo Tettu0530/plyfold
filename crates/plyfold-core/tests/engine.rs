@@ -3732,6 +3732,113 @@ async fn an_ultra_workflow_hands_the_summary_to_the_session_that_started_it() {
 }
 
 #[tokio::test]
+async fn an_ended_ultra_workflow_is_carried_on_by_the_same_orchestrator() {
+    use plyfold_store::{UltraTaskStatus, WorkflowStatus};
+    use serde_json::json;
+    let root = tmp("ultra-continue");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "max_sessions": 1 }), None).await;
+    assert!(eng.continue_ultra_workflow(&w.id, "More").is_err(), "it still runs");
+    eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "First" }] })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hi" })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_wait", json!({ "ids": ["a"] })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_done", json!({ "id": "a", "outcome": "done" })).await.unwrap();
+    eng.orchestrator_call(&orch, "finish", json!({ "summary": "First part", "branches": ["plyfold/one"] })).await.unwrap();
+    assert_eq!(ultra_finished(&eng, &w.id).await.status, WorkflowStatus::Done);
+    assert!(!eng.is_orchestrator(&orch));
+    // The record says it ended a moment before the run is put away
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(eng.continue_ultra_workflow(&w.id, " ").unwrap_err().to_string().contains("what to do next"));
+
+    eng.continue_ultra_workflow(&w.id, "hang on, add a second part").unwrap();
+    assert!(eng.continue_ultra_workflow(&w.id, "Twice").is_err(), "only once at a time");
+    let now = eng.store().get_workflow(&w.id).unwrap();
+    assert_eq!((now.status, now.finished_at, now.result.clone()), (WorkflowStatus::Running, None, None));
+    let u = now.ultra.unwrap();
+    assert_eq!(u.orchestrator.as_deref(), Some(orch.as_str()));
+    assert_eq!((u.follow_ups[0].summary.as_deref(), u.follow_ups[0].before.as_str()), (Some("First part"), "done"));
+    assert_eq!(u.follow_ups[0].branches, ["plyfold/one"]);
+    assert!(log_holds(&eng, &orch, &["add a second part", "count anew"]).await);
+
+    // Its tools are back, the plan is kept, and the one session it may start is counted anew
+    let plan = json!({ "tasks": [{ "id": "a", "title": "First" }, { "id": "b", "title": "Second", "depends_on": ["a"] }] });
+    let view = eng.orchestrator_call(&orch, "plan_set", plan).await.unwrap();
+    assert_eq!(view["ready"], json!(["b"]));
+    eng.orchestrator_call(&orch, "task_start", json!({ "id": "b", "prompt": "hi", "from_task": "a" })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_wait", json!({ "ids": ["b"] })).await.unwrap();
+    eng.orchestrator_call(&orch, "finish", json!({ "summary": "Second part" })).await.unwrap();
+    let done = ultra_finished(&eng, &w.id).await;
+    assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
+    assert_eq!(done.result.unwrap()["summary"], "Second part");
+    let u = done.ultra.unwrap();
+    assert_eq!(u.tasks.iter().map(|t| t.status).collect::<Vec<_>>(), [UltraTaskStatus::Done, UltraTaskStatus::Ended]);
+    assert_eq!(done.agents.iter().filter(|a| a.session == orch).count(), 1, "no second orchestrator");
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_stopped_ultra_workflow_goes_on_even_without_its_orchestrator() {
+    use plyfold_store::{UltraTaskStatus, WorkflowStatus};
+    use serde_json::json;
+    let root = tmp("ultra-resume");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    // One that was never allowed has no limits the person agreed to
+    let asked = eng.request_ultra_workflow(&parent.id, ultra_request("hang", json!({}))).await.unwrap();
+    eng.store().fail_unfinished_workflows("closed").unwrap();
+    assert!(eng.continue_ultra_workflow(&asked.id, "").unwrap_err().to_string().contains("never allowed"));
+
+    let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({}), None).await;
+    eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "First" }] })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hang" })).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while eng.store().get_workflow(&w.id).unwrap().ultra.unwrap().tasks[0].session.is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    eng.stop_workflow(&w.id).await.unwrap();
+    assert_eq!(ultra_finished(&eng, &w.id).await.status, WorkflowStatus::Stopped);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    eng.trash_session(&orch).await.unwrap();
+
+    eng.continue_ultra_workflow(&w.id, "").unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(id) = eng.store().get_workflow(&w.id).unwrap().ultra.unwrap().orchestrator
+                && eng.is_orchestrator(&id)
+                && eng.store().get_session(&id).unwrap().status == plyfold_store::SessionStatus::Working
+            {
+                break id;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("no orchestrator took over");
+    assert_ne!(next, orch);
+    assert_eq!(eng.store().get_workflow(&w.id).unwrap().ultra.unwrap().tasks[0].status, UltraTaskStatus::Ended);
+    assert!(log_holds(&eng, &next, &["Another orchestrator", "from where it stopped"]).await);
+    eng.stop_workflow(&w.id).await.unwrap();
+    ultra_finished(&eng, &w.id).await;
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn an_orchestrator_is_known_as_one_while_its_agent_starts_and_reopens() {
     use serde_json::{Value, json};
     let root = tmp("ultra-role");

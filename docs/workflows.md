@@ -390,6 +390,15 @@ The side column holds the rest (over the main one in a narrow pane). It can be c
 While it waits to be allowed, the main column has the goal, the commands and the access to choose, and the limits stay
 beside them. While its session starts, the same screen says so (`UltraStarting.tsx`; both use `UltraFrame.tsx`).
 
+**Carrying it on.** Below an ended Ultra Workflow (done, failed or stopped, but not one that was never allowed) is a box
+for a change or more work; after a failure or a stop it may be sent empty, to go on from where it was. Only the person
+can do this (`continue_ultra_workflow`). The record runs again: the plan, the shared state and the sessions stay, the
+result moves to the earlier results in the overview (`follow_ups` in the `ultra` column), and the orchestrator's session
+is reopened with the request, how it had ended and the plan. When that conversation is gone, a new orchestrator gets the
+instructions and the goal as well. Tasks that were running when it ended count as ended (or as planned when they had no
+session yet). Access, profiles and commands stay as they were allowed; the session limit, the budget and the four hours
+count anew. The new result goes to the asking session like the first.
+
 The sidebar groups the orchestrator and the task sessions under the session that asked, as for a script workflow.
 
 ## Where it lives in the code

@@ -108,6 +108,25 @@ pub struct UltraState {
     pub restarts: u32,
     pub wakes: u32,
     pub nudges: u32,
+    /// Times the person carried it on after it had ended, oldest first
+    pub follow_ups: Vec<UltraFollowUp>,
+}
+
+/// The person carried an Ultra Workflow on after it had ended: what they asked for, and what it had come to by then
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UltraFollowUp {
+    /// Empty: to go on from where it stopped
+    pub prompt: String,
+    pub at: i64,
+    /// How it had ended ("done", "failed" or "stopped"), and with what
+    pub before: String,
+    pub summary: Option<String>,
+    pub branches: Vec<String>,
+    pub error: Option<String>,
+    /// Sessions and tokens used by then: the limits count from here
+    pub sessions_before: u32,
+    pub tokens_before: u64,
 }
 
 /// Where a task of an Ultra Workflow's plan is
