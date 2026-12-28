@@ -9,6 +9,8 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { readStringDictionary } from "./string-dictionary.mjs";
+
 const JA_DICTIONARY = await readFile(join(import.meta.dirname, "artifact-ja.json"), "utf8");
 const UI_TOKENS = await readFile(join(import.meta.dirname, "../src/ui-tokens.css"), "utf8");
 export const PATCH_REV = `plyfold-chrome-${createHash("sha256")
@@ -75,43 +77,6 @@ async function singleAsset(dir, prefix, ext) {
     throw new Error(`Expected 1 ${prefix}*${ext} in ${dir}, found ${matches.length}`);
   }
   return join(dir, matches[0]);
-}
-
-function extractJsObjectLiteral(source, varName) {
-  const marker = `${varName}={`;
-  const start = source.indexOf(marker);
-  if (start === -1) throw new Error(`Could not locate ${varName} dictionary in Open Artifact bundle`);
-  let i = start + marker.length - 1;
-  let depth = 0;
-  let inStr = false;
-  let quote = "";
-  let esc = false;
-  for (; i < source.length; i++) {
-    const ch = source[i];
-    if (inStr) {
-      if (esc) {
-        esc = false;
-        continue;
-      }
-      if (ch === "\\") {
-        esc = true;
-        continue;
-      }
-      if (ch === quote) inStr = false;
-    } else {
-      if (ch === '"' || ch === "'") {
-        inStr = true;
-        quote = ch;
-      } else if (ch === "{") {
-        depth++;
-      } else if (ch === "}") {
-        depth--;
-        if (depth === 0) break;
-      }
-    }
-  }
-  const objSrc = source.slice(start + marker.length - 1, i + 1);
-  return new Function(`return (${objSrc})`)();
 }
 
 function validateJaDict(enDict, jaDict) {
@@ -371,7 +336,7 @@ export async function patchBundledArtifact(cliRoot) {
   // 4. Home and its runtime updater share a locale module. Keep their imports on the same patched URL.
   const homeLocalePath = await singleAsset(homeAssetsDir, "RuntimeUpdate-", ".js");
   let homeLocale = await readFile(homeLocalePath, "utf8");
-  validateJaDict(extractJsObjectLiteral(homeLocale, "Z1"), jaDict);
+  validateJaDict(readStringDictionary(homeLocale, "Z1"), jaDict);
   homeLocale = replaceExact(
     homeLocale,
     String.raw`function hT(n){return n&&/^zh\b/i.test(n)?"zh-CN":"en"}const gT=hT(typeof navigator>"u"?void 0:navigator.language);function J1(n,a){return a?n.replace(/\{(\w+)\}/g,(l,s)=>s in a?String(a[s]):l):n}function mT(n,a,l){return J1((n==="zh-CN"?W1[a]:void 0)??Z1[a],l)}`,
@@ -420,7 +385,7 @@ function __pfLocTypes(response){
   // 5. Patch shell JS: Japanese i18n + ?lang= sync + hide header visually when embedded in Plyfold + bridge
   const shellJsPath = await singleAsset(join(shellDir, "assets"), "index-", ".js");
   let shellJs = await readFile(shellJsPath, "utf8");
-  validateJaDict(extractJsObjectLiteral(shellJs, "pz"), jaDict);
+  validateJaDict(readStringDictionary(shellJs, "pz"), jaDict);
   shellJs = replaceExact(
     shellJs,
     String.raw`function xC(e){return e&&/^zh\b/i.test(e)?"zh-CN":"en"}const uo=xC(typeof navigator>"u"?void 0:navigator.language);function mz(e,n){return n?e.replace(/\{(\w+)\}/g,(s,a)=>a in n?String(n[a]):s):e}function uy(e,n,s){return mz((e==="zh-CN"?hz[n]:void 0)??pz[n],s)}`,
