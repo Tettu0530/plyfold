@@ -648,7 +648,6 @@ export interface AppInfo {
   os_name: string;
   os: string | null;
   arch: string;
-  agents: { id: string; command: string }[];
 }
 
 export interface SettingsView {

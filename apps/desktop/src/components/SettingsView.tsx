@@ -18,7 +18,7 @@ import { SharedMcp } from "./SharedMcp";
 import { ThemePicker } from "./ThemePicker";
 import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { bytes } from "@/lib/format";
-import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo, Spinner } from "./icons";
+import { ModeIcon, modeLabel, ProfileOption, Spinner } from "./icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SCALES } from "@/lib/scale";
 import { isPluginTheme, usePluginThemes } from "@/lib/theme";
@@ -467,7 +467,7 @@ function ProfilePicker({ value, onChange }: { value: string; onChange: (v: strin
   );
 }
 
-/** Settings → Info: what this app is, its version and license, where the source is, and how the agents are started */
+/** Settings → Info: what this app is, its version and license, and where the source is */
 function InfoSection() {
   const t = useT();
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -523,21 +523,6 @@ function InfoSection() {
           </button>
         </div>
       )}
-      <div className="flex flex-col gap-2">
-        <span className="font-medium">{t("settings.infoAgents")}</span>
-        {(info?.agents ?? []).map((a) => (
-          <div key={a.id} className="flex items-center gap-3">
-            <span className="flex w-28 shrink-0 items-center gap-1.5">
-              <ProviderLogo agent={a.id} className="size-3 text-muted-foreground" />
-              {agentName(a.id)}
-            </span>
-            <code className="min-w-0 truncate font-mono text-xs text-muted-foreground select-text" title={a.command}>
-              {a.command}
-            </code>
-          </div>
-        ))}
-        {!info && <span className="text-xs text-muted-foreground">—</span>}
-      </div>
     </>
   );
 }

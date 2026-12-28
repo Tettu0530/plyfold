@@ -145,13 +145,6 @@ pub(crate) fn get_settings(state: State<'_, AppState>) -> SettingsView {
 }
 
 #[derive(Serialize)]
-pub(crate) struct AgentLaunch {
-    id: String,
-    /// The command line that starts the agent's ACP server
-    command: String,
-}
-
-#[derive(Serialize)]
 pub(crate) struct AppInfo {
     version: String,
     license: String,
@@ -162,24 +155,12 @@ pub(crate) struct AppInfo {
     /// The OS version, when it can be read
     os: Option<String>,
     arch: String,
-    agents: Vec<AgentLaunch>,
 }
 
 /// For Settings → Info
 #[tauri::command]
-pub(crate) fn app_info(state: State<'_, AppState>) -> AppInfo {
+pub(crate) fn app_info() -> AppInfo {
     let (os_name, os) = platform::os_version();
-    let cfg = state.config.read().unwrap();
-    let agents = cfg
-        .agents
-        .iter()
-        // The mock agent is for tests only
-        .filter(|(id, _)| id.as_str() != "mock")
-        .map(|(id, a)| AgentLaunch {
-            id: id.clone(),
-            command: std::iter::once(a.command.as_str()).chain(a.args.iter().map(String::as_str)).collect::<Vec<_>>().join(" "),
-        })
-        .collect();
     AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         license: env!("CARGO_PKG_LICENSE").into(),
@@ -188,7 +169,6 @@ pub(crate) fn app_info(state: State<'_, AppState>) -> AppInfo {
         os_name: os_name.into(),
         os,
         arch: std::env::consts::ARCH.into(),
-        agents,
     }
 }
 

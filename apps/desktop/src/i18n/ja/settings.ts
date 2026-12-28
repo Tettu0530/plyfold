@@ -127,7 +127,6 @@ export const settings = {
   infoLicense: "ライセンス",
   infoSource: "ソースコード",
   infoIssues: "問題を報告",
-  infoAgents: "エージェント",
   kbOpenDiff: "Git と変更",
   kbSideChat: "サイドチャット",
   kbQuickOpen: "ファイルを開く",

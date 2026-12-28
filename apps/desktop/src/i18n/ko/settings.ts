@@ -127,7 +127,6 @@ export const settings: Record<keyof typeof source, string> = {
   infoLicense: "라이선스",
   infoSource: "소스 코드",
   infoIssues: "문제 신고",
-  infoAgents: "에이전트",
   kbOpenDiff: "Git 및 변경 사항",
   kbSideChat: "사이드 채팅",
   kbQuickOpen: "빠른 열기",

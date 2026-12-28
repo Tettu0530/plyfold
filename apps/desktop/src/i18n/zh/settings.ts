@@ -129,7 +129,6 @@ export const settings: Record<keyof typeof source, string> = {
   infoLicense: "许可证",
   infoSource: "源代码",
   infoIssues: "报告问题",
-  infoAgents: "智能体",
   kbOpenDiff: "Git 与更改",
   kbSideChat: "侧边对话",
   kbQuickOpen: "快速打开文件",
