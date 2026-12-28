@@ -206,3 +206,13 @@ fn data_dir(state_dir: &Path) -> PathBuf {
     }
     if cfg!(debug_assertions) { state_dir.join("dev") } else { state_dir.to_path_buf() }
 }
+
+/// A host of its own in an empty folder, for tests
+#[cfg(test)]
+pub(crate) async fn empty() -> (Arc<Host>, tempfile::TempDir) {
+    assert!(std::env::var_os("PLYFOLD_DATA_DIR").is_none(), "PLYFOLD_DATA_DIR would have the tests write to real sessions");
+    let dir = tempfile::tempdir().unwrap();
+    let options =
+        HostOptions { state_dir: dir.path().to_path_buf(), secrets: Arc::new(plyfold_profile::MemoryStore::default()), window: Arc::new(NoWindow), tauri: "" };
+    (Host::open(options).await.unwrap(), dir)
+}

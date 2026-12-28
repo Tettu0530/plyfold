@@ -485,4 +485,63 @@ mod tests {
         drop(rx);
         assert!(!sink(&tx).json(&json!(1)));
     }
+
+    /// A request as a linked computer sends it
+    fn request(cookie: &str, cmd: &str, args: &Value) -> Request {
+        Request::builder().header(header::COOKIE, cookie).body(json!({ "cmd": cmd, "args": args }).to_string().into()).unwrap()
+    }
+
+    async fn body(response: Response) -> Vec<u8> {
+        axum::body::to_bytes(response.into_body(), MAX_CALL).await.unwrap().to_vec()
+    }
+
+    #[test]
+    fn what_is_listed_exists() {
+        use crate::dispatch::{COMMANDS, STREAMS};
+        // "branches" has never been a command: listed or not, it is not found
+        let unknown: Vec<_> = ALLOWED.iter().filter(|cmd| !COMMANDS.contains(cmd)).collect();
+        assert_eq!(unknown, [&"branches"]);
+        // Every command that reports, but for the one that passes on to yet another computer
+        let mut streams: Vec<_> = STREAMS.iter().filter(|cmd| **cmd != "link_stream").copied().collect();
+        streams.sort_unstable();
+        assert_eq!(streams, ALLOWED_STREAMS);
+        for cmd in COMMANDS.iter().filter(|cmd| cmd.starts_with("remote_") || cmd.starts_with("link_")) {
+            assert!(!ALLOWED.contains(cmd), "{cmd}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_linked_computer_gets_no_further_than_the_list() {
+        use crate::dispatch::{COMMANDS, STREAMS};
+        let (host, dir) = crate::host::empty().await;
+        let remote = host.remote.clone();
+        let (id, cookie) = remote.devices.add_linking("Desk".into()).unwrap();
+        let call = async |cmd: &str, args: Value| invoke(Shared(remote.clone()), request(&cookie, cmd, &args)).await;
+
+        // Not while someone is still linking with it
+        assert_eq!(call("list_sessions", json!({})).await.status(), StatusCode::UNAUTHORIZED);
+        assert!(remote.devices.let_in(&id).unwrap());
+
+        let answer = call("list_sessions", json!({})).await;
+        assert_eq!((answer.status(), body(answer).await), (StatusCode::OK, b"[]".to_vec()));
+        let file = dir.path().join("a.bin");
+        std::fs::write(&file, [0u8, 255]).unwrap();
+        let answer = call("read_file_bytes", json!({ "path": file, "max": 9 })).await;
+        assert_eq!(answer.headers()[header::CONTENT_TYPE], "application/octet-stream");
+        assert_eq!(body(answer).await, [0, 255]);
+        let answer = call("read_file_bytes", json!({ "path": file })).await;
+        assert_eq!(answer.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(serde_json::from_slice::<String>(&body(answer).await).unwrap().contains("missing required key max"));
+
+        for cmd in COMMANDS.iter().chain(STREAMS).filter(|cmd| !ALLOWED.contains(cmd)) {
+            assert_eq!(call(cmd, json!({})).await.status(), StatusCode::NOT_FOUND, "{cmd}");
+        }
+        for cmd in ["link_stream", "save_settings", "list_sessions"] {
+            let answer = stream(Shared(remote.clone()), request(&cookie, cmd, &json!({}))).await;
+            assert_eq!(body(answer).await, b"{\"e\":\"Unknown command\"}\n", "{cmd}");
+        }
+
+        remote.devices.forget(&id).unwrap();
+        assert_eq!(call("list_sessions", json!({})).await.status(), StatusCode::UNAUTHORIZED);
+    }
 }

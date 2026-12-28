@@ -430,3 +430,131 @@ fn run(host: &Host, cmd: &str, work: Option<Work>) -> impl Future<Output = Answe
     let task = work.map(|work| host.runtime.spawn(work)).ok_or_else(|| Value::from(format!("Command {cmd} not found")));
     async move { task?.await.unwrap_or_else(|_| Err(NO_ANSWER.into())) }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::host::empty;
+
+    fn json_of(answer: Answer) -> Value {
+        match answer {
+            Ok(Reply::Json(text)) => serde_json::from_str(&text).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_command_is_listed_once() {
+        let mut names: Vec<&str> = COMMANDS.iter().chain(STREAMS).copied().collect();
+        let all = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), all);
+    }
+
+    #[test]
+    fn arguments_go_by_the_names_the_page_uses() {
+        for (name, key) in [("id", "id"), ("run_group", "runGroup"), ("acp_session_id", "acpSessionId")] {
+            assert_eq!(camel_case(name), key);
+        }
+    }
+
+    #[tokio::test]
+    async fn takes_camel_case_names_only() {
+        let (host, _dir) = empty().await;
+        assert_eq!(dispatch(&host, "delete_comparison", json!({ "runGroup": "g" })).await, Ok(Reply::Json("null".into())));
+        assert_eq!(
+            dispatch(&host, "delete_comparison", json!({ "run_group": "g" })).await,
+            Err("invalid args `runGroup` for command `delete_comparison`: command delete_comparison missing required key runGroup".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn an_optional_argument_may_be_left_out() {
+        let (host, _dir) = empty().await;
+        for args in [json!({}), Value::Null, json!({ "days": null }), json!({ "days": 7 }), json!({ "days": 7, "unknown": 1 })] {
+            assert_eq!(json_of(dispatch(&host, "usage_summary", args).await), json!([]));
+        }
+        let error = dispatch(&host, "usage_summary", json!({ "days": "x" })).await.unwrap_err();
+        assert!(error.as_str().unwrap().starts_with("invalid args `days` for command `usage_summary`: "), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_file_is_answered_as_bytes() {
+        let (host, dir) = empty().await;
+        let path = dir.path().join("a.bin");
+        std::fs::write(&path, [0u8, 255, 1]).unwrap();
+        assert_eq!(dispatch(&host, "read_file_bytes", json!({ "path": path, "max": 3 })).await, Ok(Reply::Bytes(vec![0, 255, 1])));
+        // What goes wrong is a string, for the page to show
+        assert!(dispatch(&host, "read_file_bytes", json!({ "path": path, "max": 2 })).await.unwrap_err().is_string());
+    }
+
+    #[tokio::test]
+    async fn an_unknown_command_is_refused() {
+        let (host, _dir) = empty().await;
+        assert_eq!(dispatch(&host, "nothing", json!({})).await, Err("Command nothing not found".into()));
+        // Each way in runs its own commands only
+        assert_eq!(dispatch(&host, "start_shell", json!({})).await, Err("Command start_shell not found".into()));
+        let quiet = Sink::new(|_| true);
+        assert_eq!(stream(&host, "list_sessions", json!({}), quiet).await, Err("Command list_sessions not found".into()));
+    }
+
+    #[tokio::test]
+    async fn calls_made_in_a_row_take_effect_in_that_order() {
+        let (host, _dir) = empty().await;
+        let task = |title: String| json!({ "id": "t", "profile": "p", "repo": "/r", "worktree": false, "prompt": "x", "title": title, "created_at": 1 });
+        // None is waited for before the next is made
+        let saves: Vec<_> = (0..20).map(|n| dispatch(&host, "save_tasks", json!({ "tasks": [task(n.to_string())] }))).collect();
+        let read = dispatch(&host, "list_tasks", json!({}));
+        assert_eq!(json_of(read.await), json!([task("19".into())]));
+        for save in saves {
+            assert_eq!(save.await, Ok(Reply::Json("null".into())));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_async_command_starts_after_those_called_before_it() {
+        let line = Line::default();
+        let (first, turn) = line.join();
+        assert!(first.is_none());
+        let after = tokio::spawn(wait(line.end()));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!after.is_finished());
+        drop(turn);
+        after.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_command_that_reports_is_found_and_reads_its_arguments() {
+        let (host, _dir) = empty().await;
+        for cmd in STREAMS {
+            let error = stream(&host, cmd, json!({}), Sink::new(|_| true)).await.unwrap_err();
+            assert!(error.as_str().unwrap().contains(&format!("command {cmd} missing required key")), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_shell_reports_while_it_runs_and_answers_with_its_number() {
+        let (host, dir) = empty().await;
+        let new = plyfold_store::NewSession { title: "t".into(), profile: "p".into(), repo_path: Some(dir.path().display().to_string()), ..Default::default() };
+        let session = host.engine.store().create_session(new).unwrap().id;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let sink = Sink::new(move |reply| tx.send(reply).is_ok());
+        assert!(json_of(stream(&host, "start_shell", json!({ "session": session, "command": "echo hello" }), sink).await).is_u64());
+        let mut said = String::new();
+        let end = loop {
+            let next = tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.unwrap().unwrap();
+            let event = json_of(Ok(next));
+            match event["data"].as_str() {
+                Some(text) => said.push_str(text),
+                None => break event,
+            }
+        };
+        assert_eq!((said.trim(), &end["code"]), ("hello", &json!(0)));
+    }
+}

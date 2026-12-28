@@ -6,7 +6,7 @@ use plyfold_host::{Reply, Sink, Window, dispatch, stream};
 use serde::Deserialize as _;
 use serde_json::Value;
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeError, JavaScriptChannelId, Response};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::{AppState, window_theme};
 
@@ -40,7 +40,7 @@ const HOST: &str = "host";
 
 /// Handle `host` here and leave the rest to `commands`. Not a `#[tauri::command]`: an async one gets to its arguments on
 /// another thread, where calls made in a row are no longer in order
-pub(crate) fn with_host(commands: impl Fn(Invoke) -> bool + Send + Sync + 'static) -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
+pub(crate) fn with_host<R: Runtime>(commands: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
         if invoke.message.command() != HOST {
             return commands(invoke);
@@ -92,4 +92,169 @@ fn response(reply: Reply) -> Response {
 
 fn sink(channel: Channel<Response>) -> Sink {
     Sink::new(move |reply| channel.send(response(reply)).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use plyfold_host::{COMMANDS, Host, HostOptions, NoWindow, STREAMS};
+    use plyfold_profile::MemoryStore;
+    use serde_json::json;
+    use tauri::ipc::{CallbackFn, InvokeResponseBody};
+    use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
+    use tauri::webview::InvokeRequest;
+
+    use super::*;
+
+    /// The commands registered in lib.rs
+    fn registered() -> BTreeSet<&'static str> {
+        let list = include_str!("lib.rs").split_once("generate_handler![").unwrap().1.split_once(']').unwrap().0;
+        list.split(',').filter_map(|entry| entry.trim().rsplit("::").next()).filter(|name| !name.is_empty()).collect()
+    }
+
+    /// The names in one of ipc.ts's sets
+    fn names_in(set: &str) -> BTreeSet<&'static str> {
+        let ipc = include_str!("../../src/lib/ipc.ts");
+        let list = ipc.split_once(&format!("const {set} = new Set([")).unwrap().1.split_once(']').unwrap().0;
+        list.split('"').skip(1).step_by(2).collect()
+    }
+
+    fn sources(dir: &Path, found: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.display().to_string();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if (name.ends_with(".ts") || name.ends_with(".tsx")) && !name.contains(".test.") {
+                found.push((name, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+
+    /// The commands a file of the page calls: what is quoted in `invoke<…>("name"`, `invokeOn(pc, "name"`, … before the
+    /// arguments. A call that names none gives ""
+    fn calls(source: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for (at, _) in source.match_indices("invoke") {
+            let word = |c: char| c.is_alphanumeric() || c == '_' || c == '"';
+            if source[..at].ends_with(word) {
+                continue;
+            }
+            let mut rest = &source[at + "invoke".len()..];
+            rest = ["On", "Each"].iter().find_map(|end| rest.strip_prefix(end)).unwrap_or(rest);
+            if rest.starts_with('<') {
+                let mut depth = 0;
+                let end = rest.char_indices().find(|(at, c)| {
+                    depth += match c {
+                        '<' => 1,
+                        // Not the arrow of a function's type
+                        '>' if !rest[..*at].ends_with('=') => -1,
+                        _ => 0,
+                    };
+                    depth == 0
+                });
+                rest = &rest[end.unwrap().0 + 1..];
+            }
+            let Some(rest) = rest.strip_prefix('(') else { continue };
+            let head = &rest[..rest.find(['{', ';', ')']).unwrap_or(rest.len())];
+            let mut names: Vec<String> = head.split('"').skip(1).step_by(2).map(String::from).collect();
+            if names.is_empty() {
+                names.push(String::new());
+            }
+            found.append(&mut names);
+        }
+        found
+    }
+
+    #[test]
+    fn finds_what_the_page_calls() {
+        let source = r#"invoke("a"); invoke<Record<string, () => void>>("b", { x: "no" }); invokeOn<T>(pc, "c"); invokeEach("d", ids);
+            invoke(on ? "e" : "f", {}); import { invoke } from "x"; reinvoke("no"); invoke(cmd, args)"#;
+        assert_eq!(calls(source), ["a", "b", "c", "d", "e", "f", ""]);
+    }
+
+    #[test]
+    fn every_command_the_page_calls_is_there() {
+        let (registered, desktop) = (registered(), names_in("DESKTOP"));
+        let host: BTreeSet<&str> = COMMANDS.iter().chain(STREAMS).copied().collect();
+        assert_eq!(registered.intersection(&host).collect::<Vec<_>>(), Vec::<&&str>::new());
+
+        let mut files = Vec::new();
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../src"), &mut files);
+        let (mut called, mut direct) = (BTreeSet::new(), BTreeSet::new());
+        for (file, source) in &files {
+            // The one that passes them on, by whatever name it is given
+            if file.ends_with("ipc.ts") {
+                continue;
+            }
+            // Past ipc.ts, only what lib.rs registers answers
+            let past = source.contains("@tauri-apps/api/core");
+            for name in calls(source) {
+                assert!(!name.is_empty(), "{file}: a call that names no command cannot be checked");
+                let known = if past { registered.contains(name.as_str()) } else { desktop.contains(name.as_str()) || host.contains(name.as_str()) };
+                assert!(known, "{file}: {name}");
+                if past {
+                    direct.insert(name)
+                } else {
+                    called.insert(name)
+                };
+            }
+        }
+        assert!(called.len() > 150, "found only {}", called.len());
+        // ipc.ts knows each command of the app that goes through it
+        let through: BTreeSet<&str> = registered.iter().copied().filter(|name| !direct.contains(*name)).collect();
+        assert_eq!(through, desktop);
+        // It calls this one itself, for the others
+        let streams: BTreeSet<&str> = STREAMS.iter().copied().filter(|name| *name != "link_stream").collect();
+        assert_eq!(names_in("STREAMS"), streams);
+    }
+
+    #[test]
+    fn the_host_answers_the_main_webview_only() {
+        assert!(std::env::var_os("PLYFOLD_DATA_DIR").is_none(), "PLYFOLD_DATA_DIR would have the tests write to real sessions");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.bin");
+        std::fs::write(&file, [0u8, 255]).unwrap();
+        let options =
+            HostOptions { state_dir: dir.path().to_path_buf(), secrets: Arc::new(MemoryStore::default()), window: Arc::new(NoWindow), tauri: tauri::VERSION };
+        let host = tauri::async_runtime::block_on(Host::open(options)).unwrap();
+        let app = mock_builder()
+            .manage(AppState { host, artifact: None })
+            .invoke_handler(with_host(|invoke| {
+                invoke.resolver.resolve("the app's own");
+                true
+            }))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let ask = |label: &str, cmd: &str, body: Value| {
+            let window = app.get_webview_window(label).unwrap_or_else(|| tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap());
+            let request = InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+                body: InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            };
+            get_ipc_response(&window, request).map(|body| match body {
+                InvokeResponseBody::Json(text) => json!(text),
+                InvokeResponseBody::Raw(bytes) => json!(bytes),
+            })
+        };
+        let list = json!({ "cmd": "list_sessions", "args": {} });
+        assert_eq!(ask("main", "host", list.clone()), Ok(json!("[]")));
+        assert_eq!(ask("browser-1", "host", list), Err(json!("The host can only be called from the main window")));
+        assert_eq!(ask("main", "host", json!({ "cmd": "read_file_bytes", "args": { "path": file, "max": 9 } })), Ok(json!([0, 255])));
+        assert_eq!(ask("main", "host", json!({ "cmd": "quit_now", "args": {} })), Err(json!("Command quit_now not found")));
+        assert_eq!(ask("main", "host", json!({})), Err(json!("No command was named")));
+        // With a channel, it is one of the commands that report
+        let shell = json!({ "cmd": "start_shell", "args": { "session": "none", "command": "true" }, "output": "__CHANNEL__:7" });
+        assert!(ask("main", "host", shell).unwrap_err().as_str().is_some_and(|error| !error.contains("not found: start_shell")));
+        assert_eq!(ask("main", "host", json!({ "cmd": "list_sessions", "args": {}, "output": "x" })).map_err(|e| e.is_string()), Err(true));
+        assert_eq!(ask("main", "quit_now", json!({})), Ok(json!("\"the app's own\"")));
+    }
 }
