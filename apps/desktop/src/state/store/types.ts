@@ -21,6 +21,7 @@ import type {
   QueuedTask,
 } from "@/lib/types";
 import type { Attached } from "@/lib/attachments";
+import type { UltraForm } from "@/components/pane/ultraForm";
 import type { SessionRecipient } from "@/lib/sessionAddress";
 import type { ArtifactEvent } from "@/lib/api";
 import type { Transcript, PendingPermission, TranscriptItem } from "../transcript";
@@ -73,6 +74,8 @@ export interface SessionView {
   sendingFirstPrompt?: boolean;
   /** The first prompt, shown while the agent starts, until the engine has recorded it */
   startingPrompt?: TranscriptItem;
+  /** The Ultra Workflow this session is started for: its screen shows until the request is recorded */
+  startingUltra?: UltraRequest;
   /** A stopped session is being reopened to take a prompt */
   reopening?: boolean;
   /** model / effort / mode chosen while the agent wasn't running (applied right after the next start) */
@@ -103,6 +106,10 @@ export interface Draft {
   retryInput?: { text: string; attachments: Attached[]; recipients?: SessionRecipient[] };
   /** The first prompt, shown in place of the draft while the session starts */
   startingPrompt?: TranscriptItem;
+  /** The same for an Ultra Workflow, whose screen shows instead of a conversation */
+  startingUltra?: UltraRequest;
+  /** What was filled in for an Ultra Workflow that could not start, to try again */
+  ultraForm?: UltraForm;
   busy: boolean;
   error: string | null;
 }
@@ -301,7 +308,7 @@ export interface State extends PaneTabs {
   /** Start the draft's session (with a first prompt, if any); the new session's id, or null when it did not start */
   startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[], title?: string) => Promise<string | null>;
   /** Start the draft's session without a prompt and ask it for an Ultra Workflow, whose tab takes the draft's place */
-  startUltraDraft: (id: string, request: UltraRequest) => Promise<void>;
+  startUltraDraft: (id: string, request: UltraRequest, form: UltraForm) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen. With `file`, that file's diff is shown in it */
   openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;

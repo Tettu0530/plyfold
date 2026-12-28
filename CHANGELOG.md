@@ -19,6 +19,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Before a delegated session starts with full access, Plyfold asks you once for each call, on the computer and on a linked phone. It does not ask when the session already runs commands without asking, or when the repository's settings allow commands. If you decline or do not answer in time, nothing starts and the agent is told.
 - Codex's `agent-full-access` mode now also allows the requests that were already waiting when you switch to it, as other modes that never ask do.
 
+### Fixed
+
+- The orchestrator of an Ultra Workflow has its tools with agents that list tools while they start, such as Claude Code. Without them it could not plan or finish. Sessions of other workflows get their shared-state tools the same way.
+- While an Ultra Workflow starts, its tab shows the goal and limits instead of an empty conversation. If it cannot start, the goal and settings are kept.
+
 ### Security
 
 - Git in a session's worktree uses the Git directory that was checked, whatever the worktree's `.git` says afterwards.

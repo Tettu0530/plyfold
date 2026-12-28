@@ -39,6 +39,7 @@ import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
 import { WorkflowQuestions } from "./WorkflowQuestion";
 import { Transcript } from "./Transcript";
+import { UltraStarting } from "./UltraStarting";
 import { PaneMenu } from "./PaneMenu";
 import { useKeys } from "@/state/keys";
 import { PlyfoldMark } from "../Logo";
@@ -290,6 +291,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   );
 
   if (!view) return null;
+  if (view.startingUltra) return <UltraStarting index={index} request={view.startingUltra} />;
   const r = view.record;
   // As the engine allows: a coding session in a repository, not started by another session or a workflow
   const canRunWorkflow = !!r.repo_path && !r.chat && !r.side_of && !r.delegate_of && !r.trashed_at;

@@ -30,6 +30,7 @@ import { isSendKey } from "@/lib/keys";
 import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
 import { COMPOSER_PRIMARY_BUTTON, COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP } from "./chip";
+import { UltraStarting } from "./UltraStarting";
 import { checkUltraForm, defaultUltraForm, type UltraForm } from "./ultraForm";
 import { ultraErrorText, UltraRows } from "./UltraWorkflowStart";
 import { CliSessionList } from "./CliSessionList";
@@ -103,9 +104,9 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     textRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
-  const [startKind, setStartKind] = useState<StartKind>(draft?.chat ? "conversation" : "coding");
+  const [startKind, setStartKind] = useState<StartKind>(draft?.ultraForm ? "ultra" : draft?.chat ? "conversation" : "coding");
   // An Ultra Workflow's limits; the goal is the text, the orchestrator the chosen profile
-  const [ultraSettings, setUltraSettings] = useState<UltraForm>(() => defaultUltraForm(""));
+  const [ultraSettings, setUltraSettings] = useState<UltraForm>(() => draft?.ultraForm ?? defaultUltraForm(""));
   const [ultraChecked, setUltraChecked] = useState(false);
   const listed = useStore((s) => listedRecords(s.records));
   const sessionChoices = useMemo(() => listed.filter((r) => computerOf(r.id) === pc), [listed, pc]);
@@ -252,7 +253,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     if (!canStart || continueMode) return;
     if (ultraMode) {
       setUltraChecked(true);
-      if (ultraCheck?.request) void useStore.getState().startUltraDraft(id, ultraCheck.request);
+      if (ultraCheck?.request) void useStore.getState().startUltraDraft(id, ultraCheck.request, ultraForm);
       return;
     }
     void (activePicks ? startCompare(id, text, att.items) : startDraft(id, text, att.items, range ? recipients : undefined));
@@ -260,6 +261,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
 
   // While the session starts, the first prompt and "Starting" take the place of the draft
   if (draft.busy) {
+    if (draft.startingUltra) return <UltraStarting index={index} request={draft.startingUltra} />;
     return (
       <section data-drop-scope aria-label={t("draft.paneLabel", { n: index + 1 })} onMouseDown={() => focusPane(index)} className="flex min-w-0 flex-col">
         <Transcript
@@ -282,6 +284,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
       setRecipients([]);
     }
     setStartKind(next);
+    if (next !== "ultra" && draft.ultraForm) updateDraft(id, { ultraForm: undefined });
     updateDraft(id, {
       chat: next === "conversation",
       compare: next === "parallel" ? (picks ?? (draft.profile ? [draft.profile] : [])) : null,

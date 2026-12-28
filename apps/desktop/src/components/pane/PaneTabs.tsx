@@ -118,6 +118,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   const draftProfile = useStore((s) => s.drafts[id]?.profile);
   const draftAgent = useProfilesOf(draftProfile).find((p) => p.name === draftProfile)?.agent;
   const agent = record?.agent ?? draftAgent;
+  const startingUltra = useStore((s) => !!(s.drafts[id]?.startingUltra ?? s.sessions[id]?.startingUltra));
   const [editing, setEditing] = useState(false);
   const selectedTab = useRef<HTMLButtonElement>(null);
   const cancelledRename = useRef(false);
@@ -258,9 +259,9 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
               }}
               className="pane-tab-label max-w-40 cursor-grab"
             >
-              {agent && <ProviderLogo agent={agent} className="size-3.5 shrink-0" />}
-              {isUltra(id) &&
-                (ultra?.status === "running" ? (
+              {agent && !startingUltra && <ProviderLogo agent={agent} className="size-3.5 shrink-0" />}
+              {(isUltra(id) || startingUltra) &&
+                (startingUltra || ultra?.status === "running" ? (
                   <Spinner className="size-3.5 shrink-0 text-working" aria-hidden />
                 ) : (
                   <Workflow className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -277,7 +278,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
                     className="size-3"
                   />
                 )}
-              {record && status && status !== "idle" && status !== "suspended" && status !== "closed" && (
+              {record && status && !startingUltra && status !== "idle" && status !== "suspended" && status !== "closed" && (
                 <StatusIcon status={status} chat={record.chat} asking={asking} resting={resting} />
               )}
               <span className="truncate">{title}</span>
