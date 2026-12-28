@@ -137,6 +137,32 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// URL of the main remote (origin when there is one, else the only remote), read in one git call
+fn main_remote_url(dir: &Path) -> Option<String> {
+    // The address as it is written in the settings; asking git for it runs nothing
+    let out = git(dir, &["config", "--get-regexp", r"^remote\..*\.url$"]).ok()?;
+    let mut origin: Option<&str> = None;
+    let mut single: Option<(&str, &str)> = None;
+    let mut count = 0usize;
+    for line in out.lines() {
+        let Some((key, url)) = line.split_once(' ') else { continue };
+        let Some(name) = key.strip_prefix("remote.").and_then(|k| k.strip_suffix(".url")) else { continue };
+        if name == "origin" {
+            origin = Some(url);
+            continue;
+        }
+        match single {
+            Some((prev, _)) if prev == name => single = Some((name, url)),
+            Some(_) => count += 1,
+            None => {
+                count = 1;
+                single = Some((name, url));
+            }
+        }
+    }
+    origin.or_else(|| (count == 1).then(|| single.unwrap().1)).map(str::to_string)
+}
+
 impl Link {
     fn page(&self) -> String {
         format!("https://github.com/{}/{}", self.owner, self.repo)
@@ -144,12 +170,7 @@ impl Link {
 
     /// Whether the folder is a clone of this repository: its main remote leads there
     pub fn is_cloned_at(&self, dir: &Path) -> bool {
-        let Some(remote) = crate::start::main_remote(dir) else { return false };
-        // The address as it is written in the settings; asking git for it runs nothing
-        git(dir, &["config", "--get", &format!("remote.{remote}.url")])
-            .ok()
-            .and_then(|url| crate::remote::web_url(&url))
-            .is_some_and(|url| url.eq_ignore_ascii_case(&self.page()))
+        main_remote_url(dir).and_then(|url| crate::remote::web_url(&url)).is_some_and(|url| url.eq_ignore_ascii_case(&self.page()))
     }
 }
 
@@ -254,8 +275,7 @@ fn parse_repos(json: &str) -> Option<Vec<RepoEntry>> {
 
 /// `owner/name` of the repository a folder's main remote leads to, when that is on github.com
 pub fn repo_of(dir: &Path) -> Option<String> {
-    let remote = crate::start::main_remote(dir)?;
-    let url = git(dir, &["config", "--get", &format!("remote.{remote}.url")]).ok()?;
+    let url = main_remote_url(dir)?;
     let link = parse_link(&crate::remote::web_url(&url)?)?;
     Some(format!("{}/{}", link.owner, link.repo))
 }
@@ -789,8 +809,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         run(dir.path(), &["init", "-q"]);
         assert!(!link(Target::Repo).is_cloned_at(dir.path()));
+        assert_eq!(repo_of(dir.path()), None);
+        // Single non-origin remote counts as the main remote
+        run(dir.path(), &["remote", "add", "upstream", "git@github.com:Octo/Hello.js.git"]);
+        assert!(link(Target::Repo).is_cloned_at(dir.path()));
+        assert_eq!(repo_of(dir.path()).as_deref(), Some("Octo/Hello.js"));
+        // Two non-origin remotes: ambiguous, neither counts as main
+        run(dir.path(), &["remote", "add", "fork", "git@github.com:Other/Hello.js.git"]);
+        assert!(!link(Target::Repo).is_cloned_at(dir.path()));
+        assert_eq!(repo_of(dir.path()), None);
+        // Adding origin takes precedence over other remotes
         run(dir.path(), &["remote", "add", "origin", "git@github.com:Octo/Hello.js.git"]);
         assert!(link(Target::Repo).is_cloned_at(dir.path()));
+        assert_eq!(repo_of(dir.path()).as_deref(), Some("Octo/Hello.js"));
         assert!(!link(Target::Repo).is_cloned_at(&dir.path().join("missing")));
     }
 }

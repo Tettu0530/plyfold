@@ -71,14 +71,14 @@ pub(crate) async fn github_link(state: State<'_, AppState>, link: String, folder
     let dest = github::destination(&clone_folder(&state.settings.read().unwrap().clone_dir), &link);
     blocking(&state, move |e| {
         let own = folder.filter(|f| link.is_cloned_at(&dirs::expand(f, &home())));
-        let known = e.known_repos()?.into_iter().map(|p| dirs::expand(&p, &home()));
-        let existing = known.chain([dest.clone()]).find(|dir| dir.is_dir() && link.is_cloned_at(dir));
-        Ok(GithubLink {
-            existing: own.or_else(|| existing.map(|p| p.to_string_lossy().into_owned())),
-            dest_label: dirs::shorten(&dest, &home()),
-            dest: dest.to_string_lossy().into_owned(),
-            link,
-        })
+        let existing = match own {
+            Some(found) => Some(found),
+            None => {
+                let known = e.known_repos()?.into_iter().map(|p| dirs::expand(&p, &home()));
+                known.chain([dest.clone()]).find(|dir| dir.is_dir() && link.is_cloned_at(dir)).map(|p| p.to_string_lossy().into_owned())
+            }
+        };
+        Ok(GithubLink { existing, dest_label: dirs::shorten(&dest, &home()), dest: dest.to_string_lossy().into_owned(), link })
     })
     .await
 }
