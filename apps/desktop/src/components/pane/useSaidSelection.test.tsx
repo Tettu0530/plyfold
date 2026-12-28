@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PaneVisibleContext } from "@/lib/visibility";
 import type { TranscriptItem } from "@/state/transcript";
 import { Transcript } from "./Transcript";
+import { useSaidSelection } from "./useSaidSelection";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -104,4 +105,33 @@ it("detaches selectionchange listeners when a transcript tab is hidden", () => {
     );
   });
   expect(selectionListeners).toBe(1);
+});
+
+it("finds what is still selected when the tab is shown again", () => {
+  vi.useFakeTimers();
+  const said = document.createElement("div");
+  said.innerHTML = "<p data-said>Hello there</p>";
+  document.body.appendChild(said);
+  const seen: (string | undefined)[] = [];
+  function Reader({ on }: { on: boolean }) {
+    seen.push(useSaidSelection(said, on)?.text);
+    return null;
+  }
+  container = document.createElement("div");
+  mounted = createRoot(container);
+  const show = (on: boolean) => {
+    act(() => mounted!.render(<Reader on={on} />));
+    act(() => void vi.advanceTimersByTime(200));
+    return seen.at(-1);
+  };
+  try {
+    document.getSelection()!.selectAllChildren(said.firstElementChild!);
+    expect(show(true)).toBe("Hello there");
+    expect(show(false)).toBeUndefined();
+    expect(show(true)).toBe("Hello there");
+  } finally {
+    document.getSelection()!.removeAllRanges();
+    said.remove();
+    vi.useRealTimers();
+  }
 });

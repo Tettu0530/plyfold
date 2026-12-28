@@ -45,6 +45,8 @@ export function useSaidSelection(root: HTMLElement | null, on: boolean): SaidSel
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
     root.addEventListener("scroll", onScroll, { passive: true });
+    // Something may be selected already, when a hidden tab is shown again
+    settle();
     return () => {
       clearTimeout(timer);
       cancelAnimationFrame(frame);
