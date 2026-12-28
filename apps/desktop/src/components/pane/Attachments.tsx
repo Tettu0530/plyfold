@@ -161,8 +161,8 @@ function Chip({ a, onRemove }: { a: Attached; onRemove: () => void }) {
 
 const MENU_ITEM = "flex h-8 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none select-none data-[highlighted]:bg-accent";
 
-/** The + left of the input: attachment menu */
-function AddMenu({ att }: { att: AttachmentsState }) {
+/** The + beside an input: attachment menu */
+export function AddMenu({ att }: { att: AttachmentsState }) {
   const t = useT();
   const attachKeys = useKeys("attach");
   // Where the keys sit in the sentence depends on the language, so split around {keys} and put Keys in between

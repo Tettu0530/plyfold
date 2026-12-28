@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { profileTitle, ProviderLogo } from "../icons";
 import { Keys } from "../Keys";
-import { AttachedChips } from "./Attachments";
+import { AddMenu, AttachedChips } from "./Attachments";
 import { MentionMenu } from "./Mention";
 import { useFileInput } from "./useFileInput";
 import {
@@ -365,7 +365,10 @@ export function UltraWorkflowStart({
             />
             <FieldError field="goal" errors={errors} />
           </label>
-          <AttachedChips att={att} />
+          <div className="flex items-start gap-2">
+            <AddMenu att={att} />
+            <AttachedChips att={att} />
+          </div>
         </div>
         <SetupRows>
           <UltraRows form={form} onChange={change} errors={errors} profiles={profiles} pc={computerOf(sessionId)} />

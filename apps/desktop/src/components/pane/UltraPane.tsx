@@ -20,7 +20,7 @@ import { useAutoGrow } from "./autoGrow";
 import { useWidth } from "./columnLayout";
 import { DelegatedSessionView } from "./DelegatedSession";
 import { Markdown } from "./Markdown";
-import { AttachedChips } from "./Attachments";
+import { AddMenu, AttachedChips } from "./Attachments";
 import { MentionMenu } from "./Mention";
 import { useFileInput } from "./useFileInput";
 import { Asked, RequestBody, RequestSide, ULTRA_COLUMN, UltraFacts, UltraFrame, useUltraLayout } from "./UltraFrame";
@@ -386,7 +386,8 @@ function CarryOn({ paneId, workflow }: { paneId: string; workflow: WorkflowRecor
         className={cn("flex flex-col gap-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring", att.over && "border-ring bg-accent")}
       >
         <AttachedChips att={att} className="px-1.5 pt-1.5" />
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-1">
+          <AddMenu att={att} />
           <textarea
             ref={box}
             rows={1}
