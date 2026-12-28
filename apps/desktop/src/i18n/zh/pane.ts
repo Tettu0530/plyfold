@@ -337,6 +337,10 @@ export const pane: Record<keyof typeof source, string> = {
   gitNotNow: "暂不",
   setupAskTitle: "此仓库的 .plyfold.yaml 请求运行准备命令",
   setupAsk: "它们会在代理启动前于此 worktree 中运行。允许后，在列表变化之前，此仓库的新 worktree 会直接运行，不再询问。",
+  setupPullTitle: "要对拉取请求 #{number} 的文件运行准备命令吗？",
+  setupPull:
+    "此拉取请求来自复刻仓库，作者可能是任何人。这些命令会在你的计算机上运行其中的文件，例如 package.json 里的脚本。请先查看它的更改。此回答仅用于本次会话。",
+  setupPullAllow: "仅本次运行",
   setupCommands: "准备命令",
   setupAllow: "运行并记住",
   setupSkip: "跳过",

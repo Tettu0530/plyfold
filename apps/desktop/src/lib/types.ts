@@ -1004,9 +1004,10 @@ export interface RepoSettings {
   checks: string[];
 }
 
-/** Where a session's repository setup (the setup commands of .plyfold.yaml) stands */
+/** Where a session's repository setup (the setup commands of .plyfold.yaml) stands. `pull`: the pull request from a fork
+ * whose files the commands would run on; the answer is then for this session only */
 export type SetupProgress =
-  | { state: "asking"; commands: string[] }
+  | { state: "asking"; commands: string[]; pull?: number }
   | { state: "running"; commands: string[]; current: number }
   | { state: "done"; commands: string[]; seconds: number }
   | { state: "failed"; commands: string[]; failed: number; output: string; timed_out: boolean }

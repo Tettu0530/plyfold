@@ -44,15 +44,17 @@ export function SetupBar({ sessionId }: { sessionId: string }) {
   };
 
   if (progress.state === "asking") {
+    const { pull } = progress;
+    const title = pull ? t("pane.setupPullTitle", { number: pull }) : t("pane.setupAskTitle");
     return (
-      <div className="w-full" role="alertdialog" aria-label={t("pane.setupAskTitle")}>
+      <div className="w-full" role="alertdialog" aria-label={title}>
         <div className="flex flex-col gap-2.5 nested-surface-3 border border-permission/35 bg-card/80 shadow-[0_8px_24px_var(--shadow-color),inset_0_1px_0_rgba(255,255,255,.06)] backdrop-blur-xl backdrop-saturate-150">
           <div className="flex max-h-[min(16rem,35dvh)] min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain">
             <div className="flex shrink-0 items-start gap-2">
               <TerminalSquare className="mt-0.5 size-4 shrink-0 text-permission" aria-hidden />
-              <span className="min-w-0 font-medium">{t("pane.setupAskTitle")}</span>
+              <span className="min-w-0 font-medium">{title}</span>
             </div>
-            <p className="m-0 text-xs text-muted-foreground">{t("pane.setupAsk")}</p>
+            <p className="m-0 text-xs text-muted-foreground">{t(pull ? "pane.setupPull" : "pane.setupAsk")}</p>
             <ol className="m-0 flex shrink-0 list-none flex-col gap-1 rounded-lg bg-background px-2.5 py-1.5 p-0" aria-label={t("pane.setupCommands")}>
               {progress.commands.map((command, i) => (
                 <li key={i} className="font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
@@ -64,7 +66,7 @@ export function SetupBar({ sessionId }: { sessionId: string }) {
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="sm" ref={focusAllow} disabled={busy} onClick={() => run(api.answerSetup(sessionId, true))} className="h-7 px-2.5">
-              {t("pane.setupAllow")}
+              {t(pull ? "pane.setupPullAllow" : "pane.setupAllow")}
             </Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => run(api.answerSetup(sessionId, false))} className="h-7 px-2.5">
               {t("pane.setupSkip")}

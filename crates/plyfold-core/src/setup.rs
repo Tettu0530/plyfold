@@ -23,6 +23,10 @@ pub enum SetupProgress {
     /// Waiting for the person to allow the commands of `.plyfold.yaml` for this repository
     Asking {
         commands: Vec<String>,
+        /// The pull request the worktree has the files of, when its author may not write to the repository. The answer
+        /// is for this session only
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<u64>,
     },
     /// Running `commands[current]`
     Running {
@@ -95,6 +99,8 @@ impl Approvals {
 pub(crate) struct PendingSetup {
     repo: String,
     fingerprint: String,
+    /// The commit of a pull request the commands would run on
+    pull: Option<String>,
     answer: tokio::sync::oneshot::Sender<bool>,
 }
 
@@ -122,6 +128,24 @@ impl Inner {
             };
         }
         self.emit(EngineEvent::Setup { session_id: id.to_string(), progress });
+    }
+
+    /// Show the commands in the session and wait for the person's answer. `pull`: the number and the commit of the pull
+    /// request they would run on
+    async fn ask_setup(&self, id: &str, repo: &Path, commands: &[String], pull: Option<(u64, String)>) -> bool {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (pull, commit) = pull.unzip();
+        let pending = PendingSetup { repo: repo_key(repo), fingerprint: fingerprint(commands), pull: commit, answer: tx };
+        self.setup_answers.lock().unwrap().insert(id.to_string(), pending);
+        self.set_setup(id, Some(SetupProgress::Asking { commands: commands.to_vec(), pull }));
+        rx.await.unwrap_or(false)
+    }
+
+    /// The pull request from a fork whose files the session's worktree has, and the commit it started from
+    fn pull_of(&self, id: &str) -> Option<(u64, String)> {
+        let rec = self.store.get_session(id).ok()?;
+        let number = plyfold_worktree::github::pull_number(Path::new(rec.repo_path.as_ref()?), rec.base_branch.as_ref()?)?;
+        Some((number, rec.base_ref.unwrap_or_default()))
     }
 
     /// Copy the untracked files `.worktreeinclude` lists from the repository folder into the new worktree
@@ -220,9 +244,50 @@ impl Inner {
 }
 
 impl Engine {
+    /// Prepare a new worktree with the commands saved in Plyfold's settings (`script`), then the repository's own. They
+    /// run what the worktree holds, so on a pull request from a fork all of them wait for the person each time, also
+    /// those allowed for the repository
+    pub(crate) async fn set_up_worktree(&self, id: &str, repo: &Path, worktree: &Path, script: &str) {
+        let inner = &self.inner;
+        let Some(pull) = inner.pull_of(id) else {
+            self.run_settings_script(id, repo, worktree, script).await;
+            return self.run_repo_setup(id, repo, worktree).await;
+        };
+        let own = inner.setup_commands(id, repo);
+        let commands: Vec<String> = (!script.is_empty()).then(|| script.to_string()).into_iter().chain(own.iter().cloned()).collect();
+        if commands.is_empty() {
+            return;
+        }
+        let number = pull.0;
+        // A workflow's or a delegated session has nobody watching it
+        let watched = !inner.workflow_access.lock().unwrap().contains_key(id);
+        if !watched || !inner.ask_setup(id, repo, &commands, Some(pull)).await {
+            inner.set_setup(id, watched.then_some(SetupProgress::Skipped { commands }));
+            inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "プルリクエスト #{number} のファイルに対する準備コマンドは実行していません。",
+                    "The setup commands did not run on the files of pull request #{number}.",
+                    "未对拉取请求 #{number} 的文件运行准备命令。",
+                    "Los comandos de preparación no se ejecutaron con los archivos del pull request #{number}.",
+                    "Os comandos de preparação não foram executados com os arquivos do pull request #{number}.",
+                    "Les commandes de préparation n'ont pas été lancées sur les fichiers de la pull request #{number}.",
+                    "풀 리퀘스트 #{number}의 파일에 대해 준비 명령을 실행하지 않았습니다.",
+                    "Команды подготовки не запускались с файлами запроса на слияние #{number}."
+                ),
+            );
+            return;
+        }
+        inner.set_setup(id, None);
+        self.run_settings_script(id, repo, worktree, script).await;
+        if !own.is_empty() {
+            self.run_setup_commands(id, repo, worktree, own).await;
+        }
+    }
+
     /// Run the setup commands of the repository's `.plyfold.yaml` in the session's worktree, asking the person first
     /// when this list has not been allowed for the repository. Returns once they ran, failed or were skipped
-    pub(crate) async fn run_repo_setup(&self, id: &str, repo: &Path, worktree: &Path) {
+    async fn run_repo_setup(&self, id: &str, repo: &Path, worktree: &Path) {
         let inner = &self.inner;
         let commands = inner.setup_commands(id, repo);
         if commands.is_empty() {
@@ -246,10 +311,7 @@ impl Engine {
                 );
                 return;
             }
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            inner.setup_answers.lock().unwrap().insert(id.to_string(), PendingSetup { repo: repo_key(repo), fingerprint: fingerprint(&commands), answer: tx });
-            inner.set_setup(id, Some(SetupProgress::Asking { commands: commands.clone() }));
-            if !rx.await.unwrap_or(false) {
+            if !inner.ask_setup(id, repo, &commands, None).await {
                 inner.set_setup(id, Some(SetupProgress::Skipped { commands }));
                 inner.notice(
                     id,
@@ -347,7 +409,7 @@ impl Engine {
     }
 
     /// Answer a session's question about its repository's setup commands. Allowing remembers the list for the
-    /// repository and lets every other session waiting on the same list go ahead too
+    /// repository (not on a pull request) and lets every other session waiting on the same question go ahead too
     pub fn answer_setup(&self, id: &str, allow: bool) -> Result<(), CoreError> {
         let inner = &self.inner;
         let mut pending = inner.setup_answers.lock().unwrap();
@@ -369,13 +431,14 @@ impl Engine {
         }
         // The list is remembered only when the file still says what the person was shown; this run goes ahead either way
         let remembered = match inner.store.get_session(id).ok().and_then(|s| s.repo_path) {
-            Some(repo) => match plyfold_worktree::config::load(Path::new(&repo)) {
+            Some(repo) if asked.pull.is_none() => match plyfold_worktree::config::load(Path::new(&repo)) {
                 Some(Ok(parsed)) if fingerprint(&parsed.config.setup) == asked.fingerprint => inner.approvals.allow(Path::new(&repo), &parsed.config.setup),
                 _ => Ok(()),
             },
-            None => Ok(()),
+            _ => Ok(()),
         };
-        let same: Vec<String> = pending.iter().filter(|(_, p)| p.repo == asked.repo && p.fingerprint == asked.fingerprint).map(|(k, _)| k.clone()).collect();
+        let same = |p: &PendingSetup| p.repo == asked.repo && p.fingerprint == asked.fingerprint && p.pull == asked.pull;
+        let same: Vec<String> = pending.iter().filter(|(_, p)| same(p)).map(|(k, _)| k.clone()).collect();
         let _ = asked.answer.send(true);
         for other in same {
             if let Some(p) = pending.remove(&other) {
@@ -425,7 +488,9 @@ impl Engine {
         }
         let engine = self.clone();
         let id = id.to_string();
-        tokio::spawn(async move { engine.run_repo_setup(&id, Path::new(&repo), Path::new(&worktree)).await });
+        // A pull request's asks for all of its commands again
+        let script = if inner.pull_of(&id).is_some() { inner.repos.get(&repo).setup } else { String::new() };
+        tokio::spawn(async move { engine.set_up_worktree(&id, Path::new(&repo), Path::new(&worktree), script.trim()).await });
         Ok(())
     }
 }

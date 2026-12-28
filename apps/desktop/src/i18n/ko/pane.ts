@@ -340,6 +340,10 @@ export const pane: Record<keyof typeof source, string> = {
   gitNotNow: "나중에",
   setupAskTitle: "이 저장소의 .plyfold.yaml이 준비 명령 실행을 요청합니다",
   setupAsk: "에이전트가 시작되기 전에 이 worktree에서 실행됩니다. 허용하면 목록이 바뀔 때까지 이 저장소의 새 worktree에서 묻지 않고 실행됩니다.",
+  setupPullTitle: "풀 리퀘스트 #{number}의 파일로 준비 명령을 실행할까요?",
+  setupPull:
+    "포크에서 온 풀 리퀘스트라 작성자가 누구든 될 수 있습니다. 명령은 package.json의 스크립트처럼 그 안의 파일을 이 컴퓨터에서 실행합니다. 먼저 변경 사항을 확인하세요. 답은 이 세션에만 적용됩니다.",
+  setupPullAllow: "이번만 실행",
   setupCommands: "준비 명령",
   setupAllow: "실행하고 기억",
   setupSkip: "건너뛰기",

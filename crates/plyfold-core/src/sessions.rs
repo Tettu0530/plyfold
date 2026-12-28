@@ -171,12 +171,11 @@ impl Engine {
             }
         }
         inner.copy_included(id, repo, worktree);
-        self.run_settings_script(id, repo, worktree, settings.setup.trim()).await;
-        self.run_repo_setup(id, repo, worktree).await;
+        self.set_up_worktree(id, repo, worktree, settings.setup.trim()).await;
     }
 
     /// The setup script saved in Plyfold's settings for the repository (the Repositories screen)
-    async fn run_settings_script(&self, id: &str, repo: &Path, worktree: &Path, script: &str) {
+    pub(crate) async fn run_settings_script(&self, id: &str, repo: &Path, worktree: &Path, script: &str) {
         let inner = &self.inner;
         if script.is_empty() {
             return;

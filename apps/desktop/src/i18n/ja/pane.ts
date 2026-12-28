@@ -337,6 +337,10 @@ export const pane = {
   gitNotNow: "今はしない",
   setupAskTitle: "このリポジトリの .plyfold.yaml が準備コマンドの実行を求めています",
   setupAsk: "この worktree で、エージェントが始まる前に実行します。許可すると、リストが変わるまでこのリポジトリの新しい worktree では確認なしで実行します。",
+  setupPullTitle: "プルリクエスト #{number} のファイルで準備コマンドを実行しますか？",
+  setupPull:
+    "フォークからのプルリクエストなので、誰が書いたものか分かりません。コマンドは package.json のスクリプトなど、その中のファイルをこのコンピューターで実行します。先に変更を確認してください。答えはこのセッションにだけ使います。",
+  setupPullAllow: "今回だけ実行",
   setupCommands: "準備コマンド",
   setupAllow: "実行して記憶",
   setupSkip: "スキップ",

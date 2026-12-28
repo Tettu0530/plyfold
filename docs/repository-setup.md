@@ -61,6 +61,11 @@ agent starts after that choice.
 
 Approvals are kept in `setup-approvals.json` in Plyfold's state directory.
 
+A pull request from a fork is different: its author may be anyone, and commands such as `npm ci` run what its files say.
+A session that starts from one (`pull/<number>`) shows all the commands that would run, the setup script of the
+Repositories screen included, and asks "Run this time" or "Skip", also when they are allowed for the repository. The
+answer is not remembered. Sessions started by a workflow or by delegation skip them.
+
 ### Progress and failures
 
 While the commands run, a bar above the message box shows which one is running. When one fails (or runs past the

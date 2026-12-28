@@ -339,6 +339,10 @@ export const pane: Record<keyof typeof source, string> = {
   setupAskTitle: "O .plyfold.yaml deste repositório pede para executar comandos de preparação",
   setupAsk:
     "Eles rodam neste worktree antes de o agente começar. Depois de permitidos, rodam sem perguntar nos novos worktrees deste repositório até a lista mudar.",
+  setupPullTitle: "Executar os comandos de preparação no pull request #{number}?",
+  setupPull:
+    "Este pull request vem de um fork, então o autor pode ser qualquer pessoa. Os comandos executam os arquivos dele no seu computador, como os scripts do package.json. Veja as alterações antes. A resposta vale só para esta sessão.",
+  setupPullAllow: "Executar desta vez",
   setupCommands: "Comandos de preparação",
   setupAllow: "Executar e lembrar",
   setupSkip: "Ignorar",

@@ -560,8 +560,14 @@ fn pull_name(number: u64) -> String {
 
 /// Whether a session's start branch is a pull request brought in by its number, which is no branch to merge into
 pub(crate) fn is_pull(repo: &Path, base: &str) -> bool {
-    base.strip_prefix("pull/").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        && git(repo, &["remote"]).is_ok_and(|r| r.lines().all(|l| l.trim() != "pull"))
+    pull_number(repo, base).is_some()
+}
+
+/// The number of the pull request a start branch was brought in for (see [`start_from`]): one from a fork, whose author
+/// may be anyone
+pub fn pull_number(repo: &Path, base: &str) -> Option<u64> {
+    let number = base.strip_prefix("pull/").filter(|n| n.bytes().all(|b| b.is_ascii_digit()))?.parse().ok()?;
+    git(repo, &["remote"]).is_ok_and(|r| r.lines().all(|l| l.trim() != "pull")).then_some(number)
 }
 
 fn remote_branches(dir: &Path, remote: &str) -> Vec<String> {

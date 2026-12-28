@@ -340,6 +340,10 @@ export const pane: Record<keyof typeof source, string> = {
   setupAskTitle: "This repository's .plyfold.yaml asks to run setup commands",
   setupAsk:
     "They run in this worktree before the agent starts. Once allowed, they run in this repository's new worktrees without asking until the list changes.",
+  setupPullTitle: "Run the setup commands on pull request #{number}?",
+  setupPull:
+    "This pull request comes from a fork, so its author may be anyone. The commands run its files, such as the scripts in its package.json, on your computer. Look at its changes first. The answer is for this session only.",
+  setupPullAllow: "Run this time",
   setupCommands: "Setup commands",
   setupAllow: "Run and remember",
   setupSkip: "Skip",
