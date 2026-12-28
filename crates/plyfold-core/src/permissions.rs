@@ -445,22 +445,30 @@ fn is_workflow_mailbox_tool(v: &Value) -> bool {
     is_mailbox_tool(v, |tool| crate::workflow::ORCHESTRATOR_TOOLS.contains(&tool) || matches!(tool, "workflow_state_get" | "workflow_state_set"))
 }
 
-/// Agents sometimes send the target only in the read tool's input, omitting toolCall.locations.
+/// The inputs that name files or folders, one or several, in lowercase and without `_`
+const PATH_INPUTS: [&str; 14] =
+    ["filepath", "path", "absolutepath", "notebookpath", "dirpath", "directory", "dir", "folder", "root", "cwd", "paths", "filepaths", "files", "include"];
+
+/// The paths a tool's input names. A pattern is one when it picks files by name (Glob) rather than by what is in them
+fn input_paths(v: &Value) -> impl Iterator<Item = &str> {
+    let by_name = tool_name(v).is_some_and(|name| name.eq_ignore_ascii_case("glob"));
+    let names_paths = move |key: &str| {
+        let key = key.replace('_', "").to_ascii_lowercase();
+        PATH_INPUTS.contains(&key.as_str()) || (by_name && key == "pattern")
+    };
+    let fields = v["toolCall"]["rawInput"].as_object().into_iter().flatten().filter(move |(key, _)| names_paths(key));
+    fields.flat_map(|(_, value)| value.as_array().map_or_else(|| std::slice::from_ref(value), Vec::as_slice)).filter_map(Value::as_str)
+}
+
+/// Agents sometimes send the target only in the tool's input, omitting toolCall.locations, or name only one of two
+/// there. None when one cannot be told
 fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
-    let paths = locations(v);
-    if !paths.is_empty() {
-        return Some(paths);
-    }
-    let input = &v["toolCall"]["rawInput"];
-    ["file_path", "filePath", "path"]
-        .iter()
-        .filter_map(|key| input[*key].as_str())
-        .map(|raw| {
-            let path = Path::new(raw);
-            let relative = !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)));
-            (!raw.is_empty() && !raw.starts_with('~') && (path.is_absolute() || relative)).then(|| cwd.join(path))
-        })
-        .collect()
+    let named = input_paths(v).map(|raw| {
+        let path = Path::new(raw);
+        let relative = !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)));
+        (!raw.is_empty() && !raw.starts_with('~') && (path.is_absolute() || relative)).then(|| cwd.join(path))
+    });
+    locations(v).into_iter().map(Some).chain(named).collect()
 }
 
 /// The files an edit, delete or move is about. Like a read, Claude Code may name the file only in its input
@@ -965,6 +973,38 @@ mod policy_tests {
             assert!(!workflow_allows(Access::FullAccess, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
             assert!(workflow_allows(Access::Unrestricted, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_read_is_judged_by_every_path_its_input_names() {
+        use plyfold_store::Access;
+        let base = std::env::temp_dir().join(format!("plyfold-read-inputs-{}", std::process::id()));
+        let root = base.join("work");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let (roots, none) = ([root.clone()], base.join("none"));
+        let out = base.join("elsewhere").display().to_string();
+        let allowed = |call: Value| {
+            let by_level = workflow_allows(Access::ReadOnly, &call, &roots, &none);
+            assert_eq!(by_level, side_chat_auto_allows(&call, &roots, &none), "{call}");
+            by_level
+        };
+        let read = |input: Value| json!({ "toolCall": { "kind": "read", "rawInput": input } });
+        for key in ["file_path", "notebook_path", "absolute_path", "dir_path", "directory"] {
+            assert!(!allowed(read(json!({ (key): out }))), "{key}");
+            assert!(!allowed(read(json!({ (key): "../elsewhere/a" }))), "{key}");
+            assert!(allowed(read(json!({ (key): "src/a.rs" }))), "{key}");
+        }
+        assert!(!allowed(read(json!({ "paths": ["src/a.rs", out] }))));
+        assert!(allowed(read(json!({ "paths": ["src/a.rs", "src/*.rs"] }))));
+        // A pattern of file names is a path; one of text is not
+        let search = |name: &str, input: Value| json!({ "toolCall": { "kind": "search", "name": name, "rawInput": input } });
+        assert!(!allowed(search("Glob", json!({ "pattern": format!("{out}/*") }))));
+        let mut placed = search("Glob", json!({ "path": root.display().to_string(), "pattern": format!("{out}/*") }));
+        placed["toolCall"]["locations"] = json!([{ "path": root.display().to_string() }]);
+        assert!(!allowed(placed));
+        assert!(allowed(search("Glob", json!({ "pattern": "**/*.rs" }))));
+        assert!(allowed(search("Grep", json!({ "pattern": "/api/../users", "glob": "*.rs" }))));
         let _ = std::fs::remove_dir_all(&base);
     }
 
