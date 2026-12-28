@@ -1,5 +1,5 @@
 // What a phone allowed to operate can ask of the computer
-import type { FormAnswer, QuotaReport, StartBranches, WorkflowAccess } from "@/lib/types";
+import type { FormAnswer, GitInfo, PullRequest, QuotaReport, StartBranches, SyncOutcome, WorkflowAccess, WtStatus } from "@/lib/types";
 
 export interface Failure {
   /** answered: someone was first. unreachable: no reply came, so it may or may not have been done */
@@ -96,6 +96,29 @@ export interface Trashed {
 
 export type Branches = Pick<StartBranches, "default" | "current" | "local" | "remote">;
 
+/** A session's branch, for a phone with full access */
+export interface BranchState {
+  info: GitInfo;
+  /** Null: it works in the folder itself, without a worktree */
+  worktree: WtStatus | null;
+  /** The session's own branch, which may not be the one checked out */
+  branch: string | null;
+  /** The branch it was started from by choice, which a merge goes into */
+  started_from: string | null;
+  /** Settings has the worktree deleted after a merge */
+  cleans: boolean;
+}
+
+export type GitAct =
+  | { act: "commit"; message: string }
+  | { act: "fetch" | "pull" | "push" | "sync" | "abort" }
+  | { act: "pr"; title: string }
+  /** `target`: the branch the person was shown, so a merge never goes into another */
+  | { act: "merge"; target: string };
+
+/** What came of it: each act fills in its own */
+export type GitDone = Partial<SyncOutcome> & { hash?: string; upstream?: string; url?: string; target?: string; cleaned?: boolean };
+
 /** Read an answer, or fail with why there is none */
 async function get<T>(computer: string, path: string, query: Record<string, string> = {}): Promise<T> {
   const answer = await read(computer, `${path}?${new URLSearchParams(query).toString()}`);
@@ -108,6 +131,10 @@ export const readTrash = (computer: string) => get<Trashed[]>(computer, "/api/tr
 /** `fetch`: after asking the repository's remote for its latest */
 export const readBranches = (computer: string, folder: string, fetch: boolean) => get<Branches>(computer, "/api/branches", { folder, fetch: String(fetch) });
 export const readUsage = (computer: string, profile: string) => get<QuotaReport>(computer, "/api/usage", { profile });
+
+/** Null: the session's folder is no repository */
+export const readBranch = (computer: string, session: string) => get<BranchState | null>(computer, "/api/git", { session });
+export const readPullRequest = (computer: string, session: string) => get<PullRequest | null>(computer, "/api/git/pr", { session });
 
 export async function choices(computer: string): Promise<Choices> {
   const answer = await read(computer, "/api/new");
@@ -129,6 +156,15 @@ export const sender = (computer: string) => ({
   prompt: (session: string, message: Message) => post(computer, "/api/prompt", { session, ...message }),
   workflow: (id: string, act: WorkflowAct) => post(computer, "/api/workflow", { id, ...act }),
   session: (session: string, act: SessionAct) => post(computer, "/api/session", { session, ...act }),
+  git: async (session: string, act: GitAct): Promise<GitDone | Failure> => {
+    const answer = await ask(computer, "/api/git", { session, ...act });
+    return answer instanceof Response ? ((await answer.json()) as GitDone) : answer;
+  },
+  /** A commit message, written by the session's agent */
+  commitMessage: async (session: string): Promise<{ message: string } | Failure> => {
+    const answer = await ask(computer, "/api/git/message", { session });
+    return answer instanceof Response ? ((await answer.json()) as { message: string }) : answer;
+  },
   stop: (session: string) => post(computer, "/api/stop", { session }),
   permission: (session: string, id: string, option: string) => post(computer, "/api/permission", { session, id, option }),
   form: (session: string, id: string, answer: FormAnswer) => post(computer, "/api/form", { session, id, answer }),

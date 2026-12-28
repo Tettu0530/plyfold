@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 import { CHAT_GROUP, groupsOf, pinnedOf } from "@/state/sidebarOrder";
 import { Ask } from "./Asks";
 import { computerName, show, useGo, type Computer } from "./computers";
-import type { Feed, RemoteSession } from "./feed";
+import { type Feed, operates, type RemoteSession } from "./feed";
 import { About, ManageSheet, useManage, useManages, type Managing } from "./manage";
 import { go } from "./nav";
 import type { usePush } from "./push";
@@ -97,7 +97,7 @@ export function HomeScreen(props: HomeProps) {
             )}
           </div>
         ))}
-        {tab !== "settings" && feed?.access === "operate" && !feed.stale && (
+        {tab !== "settings" && operates(feed?.access) && !feed?.stale && (
           <Button
             aria-label={t("remote.newSession")}
             onClick={() => go({ page: "new", computer: shown })}
@@ -290,7 +290,7 @@ function OverviewPart({ feed, sessions, selected, name }: { feed: Feed; sessions
   const t = useT();
   const { waiting, asking, access } = feed;
   const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
-  const answering = { operate: access === "operate" };
+  const answering = { operate: operates(access) };
   const asks = [
     ...waiting.map((w) => ({ id: w.id, from: w.session_id, question: w.kind === "question", w })),
     ...asking.map((flow) => ({ id: flow.id, from: flow.session_id, question: !!flow.question, flow })),
@@ -354,7 +354,7 @@ function AllSessions({ computers, feeds, shown, selected, feed }: HomeProps & { 
   return (
     <>
       <Title text={several ? computerName(current) : t("remote.sessions")} busy={busy} on={several ? () => setOpen(true) : undefined}>
-        {feed?.access === "operate" && feed.version !== null && (
+        {operates(feed?.access) && feed?.version != null && (
           <IconButton Icon={Gauge} label={t("quota.title")} onClick={() => go({ page: "usage", computer: shown })} iconClassName="size-5" />
         )}
       </Title>

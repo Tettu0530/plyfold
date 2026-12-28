@@ -138,7 +138,8 @@ pub(crate) enum Access {
     #[default]
     View,
     Operate,
-    /// Work here as if sitting at this computer, terminals included (link_host.rs)
+    /// A phone also commits, pushes and merges (remote_git.rs). A linked computer works here as if sitting at this one,
+    /// terminals included (link_host.rs)
     Full,
 }
 
@@ -337,7 +338,7 @@ impl Remote {
 
     /// Whether it still has it
     pub(crate) fn in_control(&self, id: &str) -> bool {
-        self.access(id) == Some(Access::Full)
+        self.devices.in_control(id)
     }
 
     pub(crate) fn app(&self) -> &AppHandle {
@@ -372,6 +373,12 @@ impl Remote {
             return Err(StatusCode::NOT_FOUND);
         }
         Ok(device)
+    }
+
+    /// The same, for something that takes full access
+    pub(crate) fn full(&self, headers: &HeaderMap, session: &str) -> Result<(), StatusCode> {
+        self.devices.full(headers)?;
+        self.reads(headers, session)
     }
 
     pub(crate) fn seen(&self, id: &str) {
@@ -441,13 +448,23 @@ impl Devices {
         Ok(device.id)
     }
 
-    /// The linked computer behind a request, if it was given full control
-    pub(crate) fn controls(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+    /// The device behind a request, if it was given full access
+    fn full(&self, headers: &HeaderMap) -> Result<Device, StatusCode> {
         let device = self.behind(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-        if !device.approved || !device.computer || device.access != Access::Full {
+        if !device.approved || device.access != Access::Full {
             return Err(StatusCode::FORBIDDEN);
         }
-        Ok(device.id)
+        Ok(device)
+    }
+
+    /// The linked computer behind a request, if it may work here. A phone never may, whatever its access: its page has no
+    /// use for a terminal, and a browser keeps its cookie less well
+    pub(crate) fn controls(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+        self.full(headers).and_then(|d| if d.computer { Ok(d.id) } else { Err(StatusCode::FORBIDDEN) })
+    }
+
+    fn in_control(&self, id: &str) -> bool {
+        self.list.lock().unwrap().iter().any(|d| d.id == id && d.approved && d.computer && d.access == Access::Full)
     }
 
     /// The computer that asks to be unlinked. Also one that refuses while this computer is still linking with it: all it
@@ -638,6 +655,7 @@ fn router(remote: Arc<Remote>) -> axum::Router {
         .route("/api/form", post(form).layer(DefaultBodyLimit::max(MAX_BODY)))
         .merge(crate::link_host::routes())
         .merge(crate::remote_manage::routes())
+        .merge(crate::remote_git::routes())
         .fallback(page)
         .layer(DefaultBodyLimit::max(1024))
         .layer(middleware::from_fn_with_state(remote.clone(), guard))
@@ -1955,13 +1973,15 @@ fn state_data(remote: &Remote, access: Access) -> Option<Value> {
         .filter(|w| shown.contains(w.session_id.as_str()) && (w.status == WorkflowStatus::Pending || w.question.is_some()))
         .map(workflow_view)
         .collect();
+    // A page from before there was a third level (0.33) knows only the first two
+    let (access, full) = if access == Access::Full { (Access::Operate, true) } else { (access, false) };
     let settings = state.settings.read().unwrap();
     let list = json!({
         "sort": settings.sidebar_sort, "chat_name": settings.chat_group_name,
         "order": settings.sidebar_group_order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
     });
     Some(
-        json!({ "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "computer": remote.name.get(), "access": access, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }),
+        json!({ "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "computer": remote.name.get(), "access": access, "full": full, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }),
     )
 }
 
@@ -2193,13 +2213,17 @@ pub(crate) fn remote_rename(state: State<'_, AppState>, id: String, name: String
     state.remote.devices.change(&id, |d| d.name = name).map_err(err)
 }
 
+/// A linked computer has no use for less than all of it, and one still being linked with gets in by that alone
+fn may_be_given(computer: bool, linking: bool, access: Access) -> bool {
+    !linking && (!computer || access == Access::Full)
+}
+
 /// Let a device in, or change what it may do. A connection it has open follows at once
 #[tauri::command]
 pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: Access) -> CmdResult<()> {
     let remote = &state.remote;
     let (computer, linking) = remote.devices.list.lock().unwrap().iter().find(|d| d.id == id).map_or((false, false), |d| (d.computer, d.linking));
-    // A phone's page is never let that far, and a computer has no use for less. One being linked with gets in by that alone
-    if linking || computer != (access == Access::Full) {
+    if !may_be_given(computer, linking, access) {
         return Err("This device cannot be given that access".into());
     }
     remote.devices.change(&id, |d| (d.approved, d.access) = (true, access)).map_err(err)?;
@@ -2399,6 +2423,46 @@ mod tests {
         let d: Device = serde_json::from_value(json!({ "id": "a", "name": "iPhone", "token_hash": "x", "created_at": 1, "last_seen": 1 })).unwrap();
         assert!(!d.approved);
         assert_eq!(d.access, Access::View);
+    }
+
+    #[test]
+    fn a_phone_can_be_given_every_level_and_a_computer_only_the_last() {
+        for access in [Access::View, Access::Operate, Access::Full] {
+            assert!(may_be_given(false, false, access), "{access:?}");
+            assert_eq!(may_be_given(true, false, access), access == Access::Full, "{access:?}");
+            assert!(!may_be_given(true, true, access), "{access:?}");
+        }
+    }
+
+    #[test]
+    fn full_access_lets_a_phone_use_git_and_no_more() {
+        let device = |id: &str, computer: bool, approved: bool, access: Access| -> Device {
+            let seen = json!({ "id": id, "name": id, "token_hash": hash(id), "created_at": 1, "last_seen": 1, "approved": approved, "access": access, "computer": computer });
+            serde_json::from_value(seen).unwrap()
+        };
+        let list = vec![
+            device("viewer", false, true, Access::View),
+            device("operator", false, true, Access::Operate),
+            device("full", false, true, Access::Full),
+            device("waiting", false, false, Access::Full),
+            device("computer", true, true, Access::Full),
+        ];
+        let devices = Devices { path: PathBuf::new(), list: Mutex::new(list) };
+        let from = |token: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::COOKIE, format!("{}={token}", *OWN_COOKIE).parse().unwrap());
+            headers
+        };
+        let may = |token: &str| {
+            let headers = from(token);
+            (devices.operates(&headers).is_ok(), devices.full(&headers).is_ok(), devices.controls(&headers).is_ok(), devices.in_control(token))
+        };
+        assert_eq!(may("viewer"), (false, false, false, false));
+        assert_eq!(may("operator"), (true, false, false, false));
+        assert_eq!(may("full"), (true, true, false, false), "no terminal and no commands of the window");
+        assert_eq!(may("waiting"), (false, false, false, false));
+        assert_eq!(may("computer"), (true, true, true, true));
+        assert_eq!(devices.full(&from("nobody")).err(), Some(StatusCode::UNAUTHORIZED));
     }
 
     #[tokio::test]

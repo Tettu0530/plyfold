@@ -231,6 +231,8 @@ export async function followLinks() {
     }),
     listen("links", () => void reloadLinks().catch(console.error)),
     listen("devices", () => void readWaiting().catch(console.error)),
+    // A phone committed, pushed or merged here
+    listen("git", () => useStore.getState().bumpDiff()),
   ]);
   void readWaiting().catch(console.error);
   await api.linkFollow();

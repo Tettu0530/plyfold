@@ -53,7 +53,9 @@ export interface Waiting {
 }
 
 /** What this phone may do */
-export type Access = "view" | "operate";
+export type Access = "view" | "operate" | "full";
+/** More than reading */
+export const operates = (access: Access | undefined) => access === "operate" || access === "full";
 
 export interface Log {
   events: EventRecord[];
@@ -170,7 +172,9 @@ export function useFeed(computer: string, session: string | null) {
         protocol: number;
         version?: string;
         computer: string | null;
-        access: Access;
+        access: "view" | "operate";
+        /** Git too. Said apart, for a page from before there was a third level */
+        full?: boolean;
         sessions: RemoteSession[];
         waiting: Waiting[];
         workflows: RemoteWorkflow[];
@@ -181,10 +185,11 @@ export function useFeed(computer: string, session: string | null) {
         setPhase("outdated");
         return;
       }
+      const access = state.full ? "full" : state.access;
       const first = !latest.current;
       latest.current = {
         name: state.computer,
-        access: state.access,
+        access,
         version: state.version ?? null,
         sessions: state.sessions,
         arrangement: state.list,
@@ -192,7 +197,7 @@ export function useFeed(computer: string, session: string | null) {
       if (first) keepLast(computer, latest.current);
       setStale(false);
       setName(state.computer);
-      setAccess(state.access);
+      setAccess(access);
       setVersion(state.version ?? null);
       setSessions(state.sessions);
       setWaiting(state.waiting);

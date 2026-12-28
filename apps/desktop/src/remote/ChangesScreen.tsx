@@ -10,7 +10,8 @@ import { parsePatch, type FilePatch } from "@/lib/patch";
 import { cn } from "@/lib/utils";
 import { useComputer, useSend } from "./computers";
 import { DiffLines } from "./DiffLines";
-import type { RemoteSession } from "./feed";
+import { type Access, operates, type RemoteSession } from "./feed";
+import { BranchBar, BranchPanel, useBranch } from "./Git";
 import { goBack } from "./nav";
 import { note, tell } from "./notes";
 import { read } from "./send";
@@ -29,8 +30,9 @@ const OPEN_LINES = 160;
 /** What is being written about a line: a new comment, or one from before */
 type Writing = { anchor: DiffAnchor; id: string | null; text: string };
 
-export function ChangesScreen({ session, sessionId, operate }: { session: RemoteSession | null; sessionId: string; operate: boolean }) {
+export function ChangesScreen({ session, sessionId, access }: { session: RemoteSession | null; sessionId: string; access: Access }) {
   const t = useT();
+  const operate = operates(access);
   const computer = useComputer();
   const send = useSend();
   const [changes, setChanges] = useState<{ files: FileStat[]; patch: string } | null>(null);
@@ -44,6 +46,8 @@ export function ChangesScreen({ session, sessionId, operate }: { session: Remote
   const [sending, setSending] = useState(false);
   const refresh = useCallback(() => setAsked((n) => n + 1), []);
   const status = session?.status;
+  const branch = useBranch(session, sessionId, access === "full", asked);
+  const bar = (operate && comments.length > 0) || (!!session && !!branch?.git);
   useEffect(() => {
     let gone = false;
     setReading(true);
@@ -143,7 +147,8 @@ export function ChangesScreen({ session, sessionId, operate }: { session: Remote
           <IconButton Icon={RotateCw} label={t("remote.refresh")} onClick={refresh} />
         )}
       </TopBar>
-      <Scroll className={comments.length ? "pb-4" : "pb-[calc(var(--home)+1rem)]"}>
+      <Scroll className={bar ? "pb-4" : "pb-[calc(var(--home)+1rem)]"}>
+        <BranchPanel branch={branch} />
         {error !== null ? (
           <Empty text={t("remote.failed", { error })} />
         ) : !changes ? (
@@ -169,13 +174,15 @@ export function ChangesScreen({ session, sessionId, operate }: { session: Remote
           ))
         )}
       </Scroll>
-      {operate && comments.length > 0 && (
+      {operate && comments.length > 0 ? (
         <div className="shrink-0 border-t bg-card px-4 pt-3 pb-[calc(var(--home)+0.75rem)]">
           <Button type="button" disabled={sending} onClick={() => void submit()} className="h-12 w-full text-sm">
             {sending ? <Spinner className="size-4" aria-hidden /> : <Send className="size-4" aria-hidden />}
             {t("diff.commentSend", { count: comments.length })}
           </Button>
         </div>
+      ) : (
+        session && <BranchBar branch={branch} session={session} onDone={refresh} />
       )}
       <Comment
         writing={writing}

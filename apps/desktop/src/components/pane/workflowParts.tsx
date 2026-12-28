@@ -17,15 +17,13 @@ import {
   ShieldQuestion,
   Square,
   SquareTerminal,
-  TriangleAlert,
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { WarningDialog } from "@/components/WarningDialog";
 import { useT, type MessageKey } from "@/i18n";
 import { seconds, tokens } from "@/lib/format";
 import type { UltraTask, WorkflowAccess, WorkflowAgent, WorkflowQuestion, WorkflowRecord, WorkflowStatus } from "@/lib/types";
@@ -177,47 +175,6 @@ const CAPABILITIES = [
   { label: "subagent.wfCapOutside", Icon: FolderOutput, from: 3 },
 ] as const;
 
-/** What the person reads before the level without limits is chosen */
-function UnrestrictedDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
-  const t = useT();
-  const cancel = useRef<HTMLButtonElement>(null);
-  return (
-    <Dialog open onOpenChange={(open) => !open && onCancel()}>
-      {/* Above the popover the picker may be in (z-58) */}
-      <DialogContent
-        role="alertdialog"
-        className="z-[60] sm:max-w-md"
-        overlayClassName="z-[60]"
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          cancel.current?.focus();
-        }}
-      >
-        <DialogHeader className="text-left">
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <TriangleAlert className="size-4 shrink-0 text-permission" aria-hidden />
-            {t("subagent.wfUnrestrictedTitle")}
-          </DialogTitle>
-          <DialogDescription className="text-xs leading-relaxed">{t("subagent.wfUnrestrictedBody")}</DialogDescription>
-        </DialogHeader>
-        <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-xs">
-          <li>{t("subagent.wfUnrestrictedFiles")}</li>
-          <li>{t("subagent.wfUnrestrictedHidden")}</li>
-        </ul>
-        <DialogFooter>
-          <Button ref={cancel} type="button" size="sm" variant="ghost" onClick={onCancel}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="button" size="sm" variant="destructive" onClick={onConfirm}>
-            <ShieldOff className="size-3.5" aria-hidden />
-            {t("subagent.wfUnrestrictedUse")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 /** `unrestricted`: whether the level without limits is offered. The phone offers it only when the computer chose it */
 export function AccessPicker({
   value,
@@ -257,7 +214,12 @@ export function AccessPicker({
         })}
       </ul>
       {asking && (
-        <UnrestrictedDialog
+        <WarningDialog
+          title={t("subagent.wfUnrestrictedTitle")}
+          body={t("subagent.wfUnrestrictedBody")}
+          points={[t("subagent.wfUnrestrictedFiles"), t("subagent.wfUnrestrictedHidden")]}
+          action={t("subagent.wfUnrestrictedUse")}
+          Icon={ShieldOff}
           onCancel={() => setAsking(false)}
           onConfirm={() => {
             setAsking(false);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { nextGitStep, type NextStepInput } from "./gitNextStep";
-import type { PullRequest } from "./types";
+import { gitAllows, nextGitStep, type NextStepInput } from "./gitNextStep";
+import type { GitInfo, PullRequest, WtStatus } from "./types";
 
 const info: NextStepInput["info"] = {
   branch: "plyfold/s1",
@@ -83,5 +83,36 @@ describe("nextGitStep", () => {
     expect(step({ ...repo, pr: undefined }, { ahead: 1 })).toEqual({ kind: "push" });
     expect(step({ ...repo }, { ahead: 1 })).toEqual({ kind: "push" });
     expect(step({ ...repo })).toEqual({ kind: "none", reason: "upToDate" });
+  });
+});
+
+describe("gitAllows", () => {
+  const worktree: WtStatus = { dirty: false, commits: 2, target: "main", checked_out: "main", merged: false, on_session_branch: true };
+  const allows = (over: Partial<GitInfo> = {}, rest: Partial<Parameters<typeof gitAllows>[0]> = {}) => {
+    const can = gitAllows({ info: { ...info, commits: [], ...over } as GitInfo, onSessionBranch: true, worktree, pr: null, ...rest });
+    return Object.entries(can)
+      .filter(([, yes]) => yes)
+      .map(([name]) => name);
+  };
+
+  it("offers a PR and a merge for a clean branch, and a commit first for changed files", () => {
+    expect(allows()).toEqual(["createPr", "merge"]);
+    expect(allows({ changed: 1 }, { worktree: { ...worktree, dirty: true } })).toEqual(["commit"]);
+    expect(allows({}, { pr: pr() })).toEqual(["merge"]);
+    expect(allows({}, { pr: undefined })).toEqual(["merge"]);
+    expect(allows({}, { pr: pr({ state: "MERGED" }) })).toEqual([]);
+  });
+
+  it("pushes, pulls or syncs by which side has new commits", () => {
+    const folder = { worktree: null };
+    expect(allows({ ahead: 1 }, folder)).toEqual(["push"]);
+    expect(allows({ behind: 1 }, folder)).toEqual(["pull", "sync"]);
+    expect(allows({ ahead: 1, behind: 1 }, folder)).toEqual(["sync"]);
+    expect(allows({ ahead: 1, remote_url: null }, folder)).toEqual([]);
+  });
+
+  it("allows nothing on another branch or while a conflict is open", () => {
+    expect(allows({ changed: 1, ahead: 1 }, { onSessionBranch: false })).toEqual([]);
+    expect(allows({ changed: 1, ahead: 1, conflict: { operation: "merge", files: ["a"] } })).toEqual([]);
   });
 });

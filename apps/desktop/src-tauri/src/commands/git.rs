@@ -27,12 +27,12 @@ static DIFF_SNAPSHOTS: LazyLock<single_flight::SingleFlight<(String, Diff)>> = L
 /// The Git pane and the pane header both read a session's git info on focus and on each change
 static GIT_INFOS: LazyLock<single_flight::SingleFlight<plyfold_worktree::remote::GitInfo>> = LazyLock::new(single_flight::SingleFlight::new);
 
-/// Counts the git changes made from the window (commit, push, pull…), so a git info read that starts after one
+/// Counts the git changes made from the window or a phone (commit, push, pull…), so a git info read that starts after one
 /// never joins a read that started before it
 static GIT_WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// Run a command that changes a checkout or its remote, then move GIT_WRITES on
-async fn git_write<T>(work: impl std::future::Future<Output = T>) -> T {
+pub(crate) async fn git_write<T>(work: impl std::future::Future<Output = T>) -> T {
     let out = work.await;
     GIT_WRITES.fetch_add(1, Ordering::SeqCst);
     out
@@ -132,7 +132,7 @@ pub(crate) async fn merge_session(state: State<'_, AppState>, id: String, compar
     git_write(merge(&state, id, comparison)).await
 }
 
-async fn merge(state: &AppState, id: String, comparison: Option<plyfold_store::ComparisonRecord>) -> CmdResult<MergeResult> {
+pub(crate) async fn merge(state: &AppState, id: String, comparison: Option<plyfold_store::ComparisonRecord>) -> CmdResult<MergeResult> {
     if let Some(record) = &comparison {
         let session = state.engine.store().get_session(&id).map_err(err)?;
         if record.taken_session.as_deref() != Some(id.as_str()) || session.run_group.as_deref() != Some(record.run_group.as_str()) {

@@ -18,7 +18,7 @@ Remote is off until you turn it on.
 2. Choose **Add a device**, which shows a QR code. On the phone, turn on Tailscale and scan it.
 3. Add the page to the Home Screen from the browser's share button, and open Plyfold from the new icon. Do this before pairing: on iPhone, the icon does not share its sign-in with the browser.
 4. Enter the 6 digits shown in the last step on the computer. A code works once, for 10 minutes, and ends after five wrong tries.
-5. The screen on the computer then asks you to approve the phone, and lists what it may do. Leave it at viewing, or let it operate too, and approve it.
+5. The screen on the computer then asks you to approve the phone, and lists what it may do. Leave it at read-only or allow more, and approve it.
 6. To change that later, pick the phone from the list. Its page also shows when it last connected and whether it gets notifications.
 
 To stop sharing, turn Remote off under **This computer**. That also takes back what Plyfold set up in Tailscale.
@@ -27,25 +27,28 @@ Plyfold uses port 443 of your computer's Tailscale name, or 8443 or 10443 when y
 
 ## What a phone can do
 
-| | View | Operate |
-|---|---|---|
-| Read sessions, their conversations and photos | Yes | Yes |
-| See changed files and diffs | Yes | Yes |
-| See the progress of workflows | Yes | Yes |
-| Get notifications | Yes | Yes |
-| Start a session in a folder you have worked in before, or without one, and choose the branch it starts from | | Yes |
-| Rename and pin sessions, move them to the trash and back | | Yes |
-| Comment on lines of a diff and send the comments to the agent | | Yes |
-| See how much of a plan's limits is used | | Yes |
-| Send messages and photos, name files, sessions and profiles with `@`, use slash commands | | Yes |
-| Switch the mode, model and effort | | Yes |
-| Stop the agent | | Yes |
-| Answer permissions and questions | | Yes |
-| Allow, refuse, answer and stop workflows | | Yes |
+| | Read-only | Read and write | Full access |
+|---|---|---|---|
+| Read sessions, their conversations and photos | Yes | Yes | Yes |
+| See changed files and diffs | Yes | Yes | Yes |
+| See the progress of workflows | Yes | Yes | Yes |
+| Get notifications | Yes | Yes | Yes |
+| Start a session in a folder you have worked in before, or without one, and choose the branch it starts from | | Yes | Yes |
+| Rename and pin sessions, move them to the trash and back | | Yes | Yes |
+| Comment on lines of a diff and send the comments to the agent | | Yes | Yes |
+| See how much of a plan's limits is used | | Yes | Yes |
+| Send messages and photos, name files, sessions and profiles with `@`, use slash commands | | Yes | Yes |
+| Switch the mode, model and effort | | Yes | Yes |
+| Stop the agent | | Yes | Yes |
+| Answer permissions and questions | | Yes | Yes |
+| Allow, refuse, answer and stop workflows | | Yes | Yes |
+| Commit, push, pull, create a pull request and merge | | | Yes |
 
-**Operating is as good as running commands on your computer**, because the agent does what it is told. Allow it only for your own devices.
+**Read and write is as good as running commands on your computer**, because the agent does what it is told. Allow it only for your own devices.
 
-No phone can use a terminal, edit files directly, change settings, profiles or keys, install plugins, merge or push from the Git pane, or delete sessions for good. Those have no route in the server. An agent that is told to push can still do so, within the permissions it is given.
+**Full access** adds what the Git pane does. Plyfold warns you before you give it, since a push or a merge also reaches the people you share the repository with. The phone asks before each of them, says what will happen, and does nothing while the agent is working. A merge goes only into the branch the phone showed you: if that changed in the meantime, it is refused.
+
+No phone can use a terminal, edit files directly, change settings, profiles or keys, install plugins, or delete sessions for good, whatever its access. A phone without full access cannot use Git itself, but an agent that is told to push can still do so, within the permissions it is given.
 
 A permission or workflow too long to show in full can only be refused from a phone. Allow it on the computer, where all of it can be read. When the phone and the computer both answer, the first answer counts.
 
@@ -53,6 +56,8 @@ A permission or workflow too long to show in full can only be refused from a pho
 
 - **Home** has what waits for you, what is working and what you last worked on. **Sessions** has all of them, with search. Touch the open tab again to go to the top.
 - Pull a session to the left to pin it or move it to the trash, or hold it for its menu. The same is in the menu of an open session. Moving to the trash can be undone.
+- With full access, the changes page shows the branch and the next step for it, such as **Commit** or **Push and create PR**. The rest is behind the button beside it.
+- The message box is one line until you touch it. What you wrote stays in it.
 - Touch a line of a diff to comment on it. The comments stay on the phone until you send them together.
 - Touch a photo to open it: pinch or tap twice to zoom, pull down to close.
 - Hold a message of yours to copy it or put it back in the message box.
@@ -122,7 +127,7 @@ Your computer sends them straight to the push service of the phone's browser mak
 - A computer answers the page of another one only within the same tailnet, and only for a phone that paired with it from that page. Each computer has its own cookie, and the page has no token to give away.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 
-Lost your phone? Open it in Plyfold Remote, choose **Unpair**, and remove it from your tailnet.
+Whoever can unlock your phone can do what the phone may do, so keep a screen lock on it. Lost it? Pick it in Plyfold Remote, choose **Unpair**, and remove it from your tailnet.
 
 ## Troubleshooting
 

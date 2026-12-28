@@ -6,18 +6,20 @@ import { Switch } from "@/components/ui/switch";
 import { LANGS, useT, type MessageKey } from "@/i18n";
 import type { ThemeSetting } from "@/lib/theme";
 import { computerName, type Computer } from "./computers";
-import type { Feed } from "./feed";
+import type { Access, Feed } from "./feed";
 import { useInstall } from "./install";
 import { changeLang, changeTheme, savedLang, savedTheme } from "./look";
 import { go } from "./nav";
 import type { usePush } from "./push";
 import { Row, Rows, Scroll, SheetRow, TopBar } from "./ui";
 
+const STATE: Record<Access, MessageKey> = { view: "remote.stateView", operate: "remote.stateOperate", full: "remote.stateFull" };
+
 /** How things are with a computer, in a few words */
 export function stateOf(feed: Feed | undefined): MessageKey {
   switch (feed?.phase) {
     case "live":
-      return feed.access === "operate" ? "remote.stateOperate" : "remote.stateView";
+      return STATE[feed.access];
     case "offline":
       return "remote.stateOffline";
     case "outdated":

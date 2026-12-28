@@ -14,7 +14,7 @@ import { useDeviceName } from "@/state/store/links";
 import { Spinner } from "./agentLogo";
 import { CopyButton } from "./pane/MessageActions";
 import { AddDevice, type Adding } from "./RemoteAdd";
-import { ComputerStateIcon, DevicePage, type Device, useComputerState } from "./RemoteDevice";
+import { accessLabel, ComputerStateIcon, DevicePage, type Device, useComputerState } from "./RemoteDevice";
 import { LIST_ITEM, Part, Row, SaveError, Screen, useChangeSetting } from "./Screen";
 import { SetupStep, type StepState } from "./SetupStep";
 
@@ -239,11 +239,7 @@ function DeviceRow({ device, on, onPick }: { device: Device; on: boolean; onPick
   const t = useT();
   const name = useDeviceName(device);
   const link = useComputerState(device.id);
-  const state = !device.approved
-    ? t("remote.awaitingApproval")
-    : device.computer
-      ? link.text
-      : t(device.access === "operate" ? "remote.stateOperate" : "remote.stateView");
+  const state = !device.approved ? t("remote.awaitingApproval") : device.computer ? link.text : t(accessLabel(device.access));
   return (
     <ListRow
       Icon={device.computer ? Monitor : Smartphone}

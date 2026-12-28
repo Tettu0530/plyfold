@@ -10,6 +10,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Clones go to `~/Plyfold/<owner>/<repository>`. Repositories → All repositories changes the folder. When a lock file tells how dependencies are installed, Plyfold offers the command for each new worktree, and runs it only if you add it. See [docs/repository-setup.md](docs/repository-setup.md#starting-from-a-github-link).
 - Attach files and images to an Ultra Workflow, with its goal or when you carry it on: paste them, drop them or name them with `@`. Plyfold keeps a copy as they were at that moment, and the orchestrator passes them to the tasks that need them.
 - An access level above full access for workflows: Unrestricted. Sessions then also edit files outside their worktree without asking. Only you can choose it, after a warning; an agent that asks for it is refused, and a phone cannot raise a workflow to it.
+- A third access level for phones: Full access. The changes page then also commits, pushes, pulls, creates pull requests and merges, and asks before each. Plyfold warns you before you give it. The other two are now called Read-only and Read and write, and phones you paired keep what they had.
 
 ### Changed
 
@@ -19,6 +20,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
   - Start without a folder, or choose the workspace and the branch to start from.
   - Comment on lines of a diff and send the comments to the agent together. Diffs have syntax colors.
   - Open photos full screen and zoom, share text, and reuse a message you sent.
+  - The message box is one line until you touch it, which leaves more room for the conversation.
   - See the usage of each profile, choose the language, and have the text follow the size set on an iPhone.
 - Repositories and Plyfold Remote are screens of their own, opened from the icons at the left edge or from search, and no longer sections of Settings. Repositories lists them beside the settings of the one you pick. What goes for all of them, the folder for clones and the worktrees to clean up, is under All repositories. The shared MCP servers stay in Settings, under MCP.
 - The main screen, with the sidebar and the panes, is now Home, the first icon at the left edge. The icons switch between Home, repositories, Plyfold Remote, plugins, profiles and settings, so those screens no longer have a Back button. Esc still goes Home, now in full screen too. Picking a view in the title bar, or anything that opens in a pane, goes Home as well. Shortcuts for the panes, such as ⌘W, no longer act on them while another screen is open.

@@ -1,7 +1,6 @@
 import {
   ArrowDown,
   ArrowDownUp,
-  ArrowRight,
   ArrowUp,
   Bot,
   CircleAlert,
@@ -31,10 +30,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { type MessageKey, useT } from "@/i18n";
 import { api } from "@/lib/api";
-import { nextGitStep, type NoStepReason } from "@/lib/gitNextStep";
+import { gitAllows, nextGitStep, NO_STEP } from "@/lib/gitNextStep";
 import { dismissMergedOffer, mergedOfferDismissed } from "@/lib/mergedOffer";
 import { fixChecksPrompt, resolvePrompt } from "@/lib/gitPrompts";
-import type { BranchStatus, FileStat, GitInfo, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
+import type { BranchStatus, FileStat, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { notePullRequest } from "@/state/gitStatus";
 import { gitSessionOf, loadSession, useIsGitFolder, useStore } from "@/state/store";
@@ -43,6 +42,7 @@ import { Keys } from "../Keys";
 import { Segmented } from "../Segmented";
 import { useUnmerged } from "../useUnmerged";
 import { GitHistoryView } from "./GitHistory";
+import { BaseStatus, UpstreamStatus } from "./gitParts";
 import { PrRow, unpushed, useGitInfo } from "./GitMenu";
 import { InitGitButton } from "./InitGit";
 
@@ -147,22 +147,6 @@ type Action =
   | "cleanUp";
 type Confirmation = "discard" | "cleanUp" | "rename";
 type ActionItem = { id: Action; label: string; Icon: LucideIcon; disabled?: boolean; hint?: string };
-
-/** The one line said when no next step applies */
-const WHY: Record<NoStepReason, MessageKey> = {
-  busy: "diff.busyDuringTurn",
-  detached: "pane.gitWhyDetached",
-  otherBranch: "diff.branchChanged",
-  noRemote: "pane.gitWhyNoRemote",
-  noCommits: "pane.gitWhyNoCommits",
-  prLoading: "pane.gitWhyPrLoading",
-  prFailed: "pane.gitWhyPrFailed",
-  checksPending: "pane.gitWhyChecksPending",
-  prOpen: "pane.gitWhyPrOpen",
-  prClosed: "pane.gitWhyPrClosed",
-  merged: "pane.gitWhyMerged",
-  upToDate: "pane.gitWhyUpToDate",
-};
 
 function CheckoutOverview({
   r,
@@ -313,16 +297,7 @@ function CheckoutOverview({
   const target = worktree?.target;
   const conflict = info.conflict;
   const onSessionBranch = !managed || (!!worktree?.on_session_branch && branch === r.branch);
-  const canCommit = !!branch && info.changed > 0 && onSessionBranch && !conflict;
-  // On the session's branch with a remote and no merge or rebase stopped part way
-  const settled = onSessionBranch && !conflict && !!branch && hasRemote;
-  const canPush = settled && !info.upstream_gone && info.behind === 0 && (unpushed(info) > 0 || (!info.upstream && info.commits.length > 0));
-  const canPull = settled && info.behind > 0 && info.ahead === 0;
-  const canSync = settled && !!info.upstream && info.behind > 0 && info.changed === 0;
-  const cleanCandidate = onSessionBranch && !conflict && info.changed === 0 && !!worktree && !worktree.dirty && worktree.commits > 0 && !worktree.merged;
-  // Creating a PR pushes the branch first, so one whose remote branch was deleted is pushed again
-  const canCreatePr = cleanCandidate && hasRemote && prKnown && !pr && info.behind === 0;
-  const canMerge = cleanCandidate && !!target && pr?.state !== "MERGED";
+  const can = gitAllows({ info, onSessionBranch, worktree, pr: prKnown ? prResult.pr : undefined });
   // A session that started from a branch merges into it only while the original folder has it checked out
   const mergeElsewhere = !!r.base_branch && !!worktree && !!target && worktree.checked_out !== target;
   // Renamed only while the branch is on this machine alone: not pushed, so no pull request either
@@ -341,14 +316,14 @@ function CheckoutOverview({
   const step: typeof offered = offered.kind === "cleanUp" && offerDismissed ? { kind: "none", reason: "merged" } : offered;
   const prMerged = pr?.state === "MERGED";
 
-  const push: ActionItem = { id: "push", label: t("pane.gitPush"), Icon: ArrowUp, disabled: !canPush || busy, hint: t("pane.gitPushHint") };
-  const pull: ActionItem = { id: "pull", label: t("pane.gitPull"), Icon: ArrowDown, disabled: !canPull || busy, hint: t("pane.gitPullHint") };
-  const sync: ActionItem = { id: "sync", label: t("pane.gitSync"), Icon: ArrowDownUp, disabled: !canSync || busy, hint: t("pane.gitSyncHint") };
+  const push: ActionItem = { id: "push", label: t("pane.gitPush"), Icon: ArrowUp, disabled: !can.push || busy, hint: t("pane.gitPushHint") };
+  const pull: ActionItem = { id: "pull", label: t("pane.gitPull"), Icon: ArrowDown, disabled: !can.pull || busy, hint: t("pane.gitPullHint") };
+  const sync: ActionItem = { id: "sync", label: t("pane.gitSync"), Icon: ArrowDownUp, disabled: !can.sync || busy, hint: t("pane.gitSyncHint") };
   const createPr: ActionItem = {
     id: "pr",
     label: t(unpushed(info) > 0 || !info.upstream ? "pane.gitPushAndCreatePr" : "pane.gitCreatePr"),
     Icon: GitPullRequest,
-    disabled: !canCreatePr || busy,
+    disabled: !can.createPr || busy,
   };
   const primary: ActionItem | null =
     step.kind === "createPr"
@@ -376,7 +351,7 @@ function CheckoutOverview({
             id: "merge",
             label: t("diff.mergeInto", { target }),
             Icon: GitMerge,
-            disabled: !canMerge || busy,
+            disabled: !can.merge || busy,
             hint: mergeElsewhere ? t("pane.gitMergeOtherBranch", { current: worktree?.checked_out ?? "HEAD", target }) : undefined,
           } as const,
         ]
@@ -516,7 +491,7 @@ function CheckoutOverview({
     else void execute(action);
   }
 
-  const commitDisabled = !canCommit || busy || !!running || !message.trim() || (changed !== null && picked.length === 0);
+  const commitDisabled = !can.commit || busy || !!running || !message.trim() || (changed !== null && picked.length === 0);
   const commitFirst = step.kind === "commit";
   const path = managed ? r.worktree_path : r.repo_path;
   return (
@@ -587,7 +562,7 @@ function CheckoutOverview({
                   type="button"
                   className={BUTTON}
                   title={t("pane.gitGenerateHint")}
-                  disabled={!canCommit || busy || inTurn || !!running}
+                  disabled={!can.commit || busy || inTurn || !!running}
                   onClick={() => void execute("generate")}
                 >
                   {running === "generate" ? <Spinner className="size-3.5" aria-hidden /> : <PenLine className="size-3.5" aria-hidden />}
@@ -745,7 +720,7 @@ function CheckoutOverview({
                   ) : (
                     step.kind === "none" && (
                       <p className="min-w-0 grow text-xs text-muted-foreground">
-                        {step.reason === "merged" && !prMerged && worktree?.merged && target ? t("diff.alreadyMerged", { target }) : t(WHY[step.reason])}
+                        {step.reason === "merged" && !prMerged && worktree?.merged && target ? t("diff.alreadyMerged", { target }) : t(NO_STEP[step.reason])}
                       </p>
                     )
                   )}
@@ -831,58 +806,6 @@ function CheckoutOverview({
         </dl>
       </div>
     </div>
-  );
-}
-
-/** "→ base ↑ahead ↓behind": the branch it will be merged into, and how far apart the two are */
-function BaseStatus({ info, base }: { info: GitInfo; base: string }) {
-  const t = useT();
-  return (
-    <span className="flex min-w-0 shrink items-center gap-2 text-xs text-muted-foreground">
-      <ArrowRight className="size-3.5 shrink-0" aria-hidden />
-      <span className="sr-only">{t("pane.gitBaseLabel")}</span>
-      <span className="min-w-0 truncate font-mono" title={t("pane.gitBaseTitle", { base })}>
-        {base}
-      </span>
-      <span className="flex shrink-0 items-center gap-1 font-mono tabular" aria-label={t("pane.gitAheadBase", { count: info.ahead_base, base })}>
-        <ArrowUp className="size-3" aria-hidden />
-        {info.ahead_base}
-      </span>
-      <span className="flex shrink-0 items-center gap-1 font-mono tabular" aria-label={t("pane.gitBehindBase", { count: info.behind_base, base })}>
-        <ArrowDown className="size-3" aria-hidden />
-        {info.behind_base}
-      </span>
-    </span>
-  );
-}
-
-function UpstreamStatus({ info }: { info: GitInfo }) {
-  const t = useT();
-  if (info.upstream_gone) return t("pane.gitUpstreamGone", { upstream: info.upstream_gone });
-  if (!info.upstream) return t(info.remote_url ? "pane.gitNotPushed" : "pane.gitNoRemote");
-  if (info.ahead === 0 && info.behind === 0) return t("pane.gitUpToDate", { upstream: info.upstream });
-  return (
-    <span className="flex flex-wrap items-center gap-2">
-      <span className="min-w-0 truncate font-mono" title={info.upstream}>
-        {info.upstream}
-      </span>
-      {info.ahead > 0 && (
-        <span className="flex items-center gap-1 font-mono tabular" title={t("pane.gitAheadTitle")} aria-label={t("pane.gitAheadCount", { count: info.ahead })}>
-          <ArrowUp className="size-3" aria-hidden />
-          {info.ahead}
-        </span>
-      )}
-      {info.behind > 0 && (
-        <span
-          className="flex items-center gap-1 font-mono tabular"
-          title={t("pane.gitBehindTitle")}
-          aria-label={t("pane.gitBehindCount", { count: info.behind })}
-        >
-          <ArrowDown className="size-3" aria-hidden />
-          {info.behind}
-        </span>
-      )}
-    </span>
   );
 }
 

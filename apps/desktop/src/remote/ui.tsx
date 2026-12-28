@@ -202,6 +202,8 @@ export function Sheet({ title, open, onClose, children }: { title: string; open:
   const t = useT();
   const sheet = useRef<HTMLDivElement>(null);
   const from = useRef<{ y: number; at: number } | null>(null);
+  /** What had the focus: a message being written goes on once the sheet is gone */
+  const before = useRef<Element | null>(null);
   const pull = (by: number) => {
     if (sheet.current) sheet.current.style.transform = by > 0 ? `translateY(${by}px)` : "";
   };
@@ -212,6 +214,12 @@ export function Sheet({ title, open, onClose, children }: { title: string; open:
         <Dialog.Content
           ref={sheet}
           aria-describedby={undefined}
+          onOpenAutoFocus={() => (before.current = document.activeElement)}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (before.current instanceof HTMLElement && before.current.isConnected) before.current.focus({ preventScroll: true });
+            before.current = null;
+          }}
           className="remote-sheet fixed inset-x-0 z-50 mx-auto flex max-w-xl flex-col rounded-t-2xl border-t bg-popover text-sm text-popover-foreground shadow-md outline-none"
         >
           <div

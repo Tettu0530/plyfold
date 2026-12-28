@@ -1,5 +1,5 @@
 // One paired phone or linked computer on the Plyfold Remote screen: what it may do, how it is, and letting it go
-import { Check, CircleArrowUp, CircleCheck, CircleSlash, Hourglass, Minus, Monitor, Pencil, Plus, Smartphone } from "lucide-react";
+import { Check, CircleArrowUp, CircleCheck, CircleSlash, Hourglass, Minus, Monitor, Pencil, Plus, ShieldOff, Smartphone } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { linkDropped, type LinkStanding, reloadLinks, renameDevice, useDeviceNam
 import { RenameField } from "./RenameField";
 import { Part } from "./Screen";
 import { Segmented } from "./Segmented";
+import { WarningDialog } from "./WarningDialog";
 
 export type Device = RemoteStatus["devices"][number];
 
@@ -132,12 +133,23 @@ const ABILITIES: { text: MessageKey; from: RemoteAccess | null }[] = [
   { text: "remote.canSend", from: "operate" },
   { text: "remote.canAnswer", from: "operate" },
   { text: "remote.canManage", from: "operate" },
+  { text: "remote.canGit", from: "full" },
   { text: "remote.cannot", from: null },
 ];
 
-/** What a phone may do: the choice, and what it comes to */
+const LEVELS: { value: RemoteAccess; label: MessageKey }[] = [
+  { value: "view", label: "remote.stateView" },
+  { value: "operate", label: "remote.stateOperate" },
+  { value: "full", label: "remote.stateFull" },
+];
+const levelOf = (access: RemoteAccess) => LEVELS.findIndex((l) => l.value === access);
+/** What a phone's access is called */
+export const accessLabel = (access: RemoteAccess) => LEVELS[levelOf(access)].label;
+
+/** What a phone may do: the choice, and what it comes to. Full access is given only after a warning */
 function Access({ value, disabled, onChange }: { value: RemoteAccess; disabled?: boolean; onChange: (access: RemoteAccess) => void }) {
   const t = useT();
+  const [asking, setAsking] = useState(false);
   return (
     <section aria-label={t("remote.accessTitle")} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -145,16 +157,13 @@ function Access({ value, disabled, onChange }: { value: RemoteAccess; disabled?:
         <Segmented<RemoteAccess>
           label={t("remote.accessTitle")}
           value={value}
-          onChange={(v) => v !== value && onChange(v)}
-          options={[
-            { value: "view", label: <span className="px-1.5">{t("remote.stateView")}</span>, disabled },
-            { value: "operate", label: <span className="px-1.5">{t("remote.stateOperate")}</span>, disabled },
-          ]}
+          onChange={(v) => v !== value && (v === "full" ? setAsking(true) : onChange(v))}
+          options={LEVELS.map((l) => ({ value: l.value, label: <span className="px-1.5">{t(l.label)}</span>, disabled }))}
         />
       </div>
       <ul className="m-0 flex list-none flex-col gap-2 p-0 text-xs">
         {ABILITIES.map(({ text, from }) => {
-          const can = from === "view" || (from === "operate" && value === "operate");
+          const can = from !== null && levelOf(value) >= levelOf(from);
           const Icon = can ? Check : Minus;
           return (
             <li key={text} className={cn("flex items-start gap-2", !can && "text-muted-foreground")}>
@@ -164,7 +173,21 @@ function Access({ value, disabled, onChange }: { value: RemoteAccess; disabled?:
           );
         })}
       </ul>
-      {value === "operate" && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.operateRisk")}</p>}
+      {value !== "view" && <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.operateRisk")}</p>}
+      {asking && (
+        <WarningDialog
+          title={t("remote.fullTitle")}
+          body={t("remote.fullBody")}
+          points={[t("remote.fullOthers"), t("remote.fullLost")]}
+          action={t("remote.fullAllow")}
+          Icon={ShieldOff}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            onChange("full");
+          }}
+        />
+      )}
     </section>
   );
 }

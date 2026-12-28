@@ -7,7 +7,7 @@ import { ChangesScreen } from "./ChangesScreen";
 import { ComputerPage } from "./ComputerPage";
 import { computerName, nameComputer, useComputers, useShown, type Computer } from "./computers";
 import { Conversation } from "./Conversation";
-import { attentionOf, useFeed, type Feed } from "./feed";
+import { attentionOf, operates, useFeed, type Feed } from "./feed";
 import { HomeScreen } from "./HomeScreen";
 import { About } from "./manage";
 import { go, replace, useRoute, useWide, type Route } from "./nav";
@@ -97,7 +97,7 @@ function Screens({ route, computers, feeds }: { route: Route; computers: Compute
   if (computers.length === 1 && phase === "unpaired") return <Pair onPaired={feeds[""].reconnect} />;
   if (computers.length === 1 && phase === "unapproved") return <AwaitingApproval />;
 
-  const operate = access === "operate";
+  const operate = operates(access);
   const page = (): React.ReactNode => {
     switch (route.page) {
       case "home":
@@ -143,7 +143,7 @@ function Screens({ route, computers, feeds }: { route: Route; computers: Compute
           </>
         );
       case "changes":
-        return <ChangesScreen key={open} session={current} sessionId={route.session} operate={operate} />;
+        return <ChangesScreen key={open} session={current} sessionId={route.session} access={access} />;
       case "session":
         if (current)
           return (

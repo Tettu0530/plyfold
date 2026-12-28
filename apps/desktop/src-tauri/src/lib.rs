@@ -16,6 +16,7 @@ mod plugin_registry;
 mod quit;
 mod registry;
 mod remote;
+mod remote_git;
 mod remote_manage;
 mod remote_push;
 mod remote_serve;
