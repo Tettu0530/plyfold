@@ -2002,6 +2002,33 @@ async fn full_access_for_a_delegated_session_needs_the_persons_agreement_for_eac
     eng.close_session(&parent.id).await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delegate_without_a_question_runs_nothing_even_if_the_first_commit_comes_meanwhile() {
+    let root = tmp("delegate-first-commit");
+    let eng = engine(&root.join("state"), 60_000);
+    // Somewhere in these moments the commit falls between the look at the repository and the start of the session
+    for ms in [6, 9, 12, 15, 18, 24] {
+        let repo = root.join(format!("repo-{ms}"));
+        std::fs::create_dir_all(&repo).unwrap();
+        assert!(Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(&repo).status().unwrap().success());
+        let parent = eng
+            .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+            .await
+            .unwrap();
+        let call = tokio::spawn({
+            let (eng, parent) = (eng.clone(), parent.id.clone());
+            async move { eng.delegate(&parent, full_access_request()).await }
+        });
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        git_repo(&repo);
+        if let Ok(run) = call.await.unwrap() {
+            assert!(run.answer.as_deref().unwrap_or_default().contains("permission rejected"), "{ms} ms: {:?}", run.answer);
+            eng.close_session(&run.session).await.unwrap();
+        }
+        eng.close_session(&parent.id).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn an_agents_own_card_for_a_full_access_delegate_counts_once() {
     let root = tmp("delegate-agree-own");

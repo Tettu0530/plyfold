@@ -179,6 +179,9 @@ impl Engine {
             if plyfold_worktree::head(std::path::Path::new(&repo)).is_some() {
                 self.agree_on_access(parent, &repo, &req).await?;
                 self.room_to_delegate(parent)?;
+            } else {
+                // Said now, as the repository may get its first commit before the session starts
+                req.access = Access::ReadOnly;
             }
         }
 
