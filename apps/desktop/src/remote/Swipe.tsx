@@ -154,7 +154,7 @@ export function Swipe({
             className={cn("flex flex-col items-center justify-center gap-1 bg-accent px-1 text-xs", danger && "bg-error/15 text-error")}
           >
             <Icon className="size-[18px]" aria-hidden />
-            <span className="max-w-full truncate">{short ?? label}</span>
+            <span className="line-clamp-2 max-w-full leading-tight">{short ?? label}</span>
           </button>
         ))}
       </div>
