@@ -1,6 +1,7 @@
 //! Relays messages between Plyfold sessions: one the person addressed with @, or one an agent addressed itself. Any
-//! running session may message any other open one, with no grant or approval; the recipient can always answer.
-use std::collections::{HashMap, VecDeque};
+//! running session may message any other open one, with no grant or approval; the recipient can always answer. Only one
+//! held to an access that runs no commands is limited to those it works with (see may_write_to).
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::PathBuf;
@@ -46,6 +47,8 @@ pub struct Mailbox {
     /// (who owes an answer, to whom): a request makes the next message back its reply, delivered as information, so
     /// two agents do not keep answering each other
     owed: Mutex<HashMap<(String, String), Instant>>,
+    /// (session, whom the person had it write to with @)
+    named: Mutex<HashSet<(String, String)>>,
     /// Each recipient's messages in the order they were sent: only the first is delivered, so they arrive in order
     order: Mutex<HashMap<String, VecDeque<String>>>,
 }
@@ -248,6 +251,7 @@ impl Engine {
             clients: Mutex::default(),
             waiting: Mutex::default(),
             owed: Mutex::default(),
+            named: Mutex::default(),
             order: Mutex::default(),
         });
         let engine = std::sync::Arc::downgrade(&self.inner);
@@ -276,6 +280,9 @@ impl Engine {
         let recipient = self.store().get_session(to)?;
         if from == to || !available(&sender) || !available(&recipient) || instruction.len() > MAX_MESSAGE {
             return Err(unavailable());
+        }
+        if let Some(mailbox) = self.inner.mailbox.read().unwrap().as_ref() {
+            mailbox.named.lock().unwrap().insert((from.into(), to.into()));
         }
         Ok(format!(
             "Plyfold session handoff. The user selected this recipient: {}. Use the send_message tool from plyfold-mailbox with session {:?}. Compose and send a message to that session based on the user's instruction below, then finish this turn. If the tool succeeds, confirm briefly using the recipient's title. Keep session IDs and tool status out of user-facing text. The recipient can reply to this session.\n\nUser instruction:\n{}",
@@ -317,7 +324,9 @@ impl Engine {
 
     /// The sessions `from` may message: open ones other than itself, most recently active first
     pub(crate) fn message_recipients(&self, from: &str) -> Result<Vec<Value>, CoreError> {
-        let mut sessions: Vec<SessionRecord> = self.store().list_sessions()?.into_iter().filter(|r| r.id != from && available(r)).collect();
+        let sender = self.store().get_session(from)?;
+        let mut sessions: Vec<SessionRecord> =
+            self.store().list_sessions()?.into_iter().filter(|r| r.id != from && available(r) && self.may_write_to(&sender, r)).collect();
         sessions.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
         Ok(sessions
             .into_iter()
@@ -329,6 +338,25 @@ impl Engine {
             .collect())
     }
 
+    /// Whether a session may send another one a message. One held to an access that runs no commands could have any other
+    /// session run them for it, so it writes only to the one it works for, those started for the same one that run none
+    /// either, one that waits for its answer, and one the person named to it
+    fn may_write_to(&self, from: &SessionRecord, to: &SessionRecord) -> bool {
+        let runs_nothing = |id: &str| self.inner.workflow_access.lock().unwrap().get(id).is_some_and(|(access, _)| !access.runs_commands());
+        if !runs_nothing(&from.id) {
+            return true;
+        }
+        let same_lead = || from.delegate_of.is_some() && from.delegate_of == to.delegate_of;
+        if from.delegate_of.as_deref() == Some(to.id.as_str()) || (same_lead() && runs_nothing(&to.id)) {
+            return true;
+        }
+        self.inner.mailbox.read().unwrap().as_ref().is_some_and(|mailbox| {
+            let pair = (from.id.clone(), to.id.clone());
+            let owes = mailbox.owed.lock().unwrap().get(&pair).is_some_and(|since| since.elapsed() < OWED_FOR);
+            owes || mailbox.named.lock().unwrap().contains(&pair)
+        })
+    }
+
     /// A message to a session the agent chose: sent at once. It answers a request that session sent this one, or is a
     /// new request the recipient answers
     pub(crate) fn send_chosen_message(&self, from: &str, to: &str, text: &str) -> Result<Value, CoreError> {
@@ -336,6 +364,11 @@ impl Engine {
         let recipient = self.store().get_session(to).map_err(|_| unavailable())?;
         if from == to || text.trim().is_empty() || text.len() > MAX_MESSAGE {
             return Err(unavailable());
+        }
+        if !self.may_write_to(&sender, &recipient) {
+            return Err(CoreError::SessionMessage(
+                "This session may run no commands, so it can write only to the session it works for, to those started for the same one that run none either, and to one that wrote to it. Say what you need in your answer instead.".into(),
+            ));
         }
         self.send_now(sender, recipient, text.to_string())?;
         Ok(json!({"status":"queued","session_id":to}))
@@ -991,6 +1024,7 @@ mod tests {
             clients: Mutex::default(),
             waiting: Mutex::default(),
             owed: Mutex::default(),
+            named: Mutex::default(),
             order: Mutex::default(),
         };
         let (server, old) = mailbox.server("s", Policy::Coding).unwrap();
@@ -1022,6 +1056,7 @@ mod order_tests {
             clients: Mutex::default(),
             waiting: Mutex::default(),
             owed: Mutex::default(),
+            named: Mutex::default(),
             order: Mutex::default(),
         };
         mailbox.enqueue("b", "1");

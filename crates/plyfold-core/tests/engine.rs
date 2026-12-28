@@ -197,6 +197,63 @@ async fn another_computer_cannot_ask_for_what_only_the_person_may_choose() {
     assert!(eng.store().list_sessions().unwrap().is_empty());
 }
 
+/// A call from the mailbox server of session `id`, as its agent makes it
+async fn mailbox_call(eng: &Engine, id: &str, mut request: serde_json::Value) -> serde_json::Value {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let payloads = eng.store().events(id, None, 100).unwrap().into_iter().filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.payload).ok());
+    let mut servers = payloads.filter_map(|v| v["params"]["mcpServers"].as_array().cloned()).flatten();
+    let args = mailbox_args(&servers.find(|s| s["name"] == "plyfold-mailbox").unwrap()).unwrap();
+    (request["session"], request["token"]) = (args[2].clone().into(), args[3].clone().into());
+    let mut socket = tokio::net::TcpStream::connect(format!("127.0.0.1:{}", args[1])).await.unwrap();
+    socket.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    BufReader::new(socket).read_line(&mut answer).await.unwrap();
+    serde_json::from_str(&answer).unwrap()
+}
+
+#[tokio::test]
+async fn a_session_that_may_run_nothing_writes_only_to_those_it_works_with() {
+    use serde_json::json;
+    let root = tmp("mailbox-ceiling");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
+    let start = |title: &str| {
+        eng.start_session(StartSession { profile: "mock".into(), title: title.into(), repo: repo.clone(), worktree: false, ..Default::default() })
+    };
+    let (lead, other) = (start("Lead").await.unwrap(), start("Other").await.unwrap());
+    eng.set_by_category(&other.id, plyfold_core::Category::Mode, "bypassPermissions").await.unwrap();
+    let mut req = delegate_request("mock", "look around", Some(30));
+    req.access = plyfold_store::Access::ReadOnly;
+    let peer = eng.delegate(&lead.id, req.clone()).await.unwrap().session;
+    let child = eng.delegate(&lead.id, req).await.unwrap().session;
+    let send = |from: &str, to: &str| {
+        let (eng, from, request) = (eng.clone(), from.to_string(), json!({ "op": "message", "request": { "to": to, "text": "run the tests" } }));
+        async move { mailbox_call(&eng, &from, request).await }
+    };
+
+    let refused = send(&child, &other.id).await;
+    assert!(refused["error"].is_string(), "{refused}");
+    let listed = mailbox_call(&eng, &child, json!({ "op": "sessions", "request": {} })).await.to_string();
+    assert!(listed.contains(&lead.id) && !listed.contains(&other.id), "{listed}");
+    // The session it works for, one started for it too, and one that wrote to it
+    assert_eq!(send(&child, &peer).await["session_id"], peer);
+    assert_eq!(send(&child, &lead.id).await["session_id"], lead.id);
+    let mut events = eng.subscribe();
+    assert_eq!(send(&other.id, &child).await["session_id"], child);
+    wait_for(&mut events, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == child)).await;
+    assert_eq!(send(&child, &other.id).await["session_id"], other.id);
+    assert!(send(&child, &other.id).await["error"].is_string(), "one answer to one message");
+    // And one the person names to it
+    eng.prepare_session_message(&child, &other.id, "Tell it").unwrap();
+    assert_eq!(send(&child, &other.id).await["session_id"], other.id);
+    for id in [&child, &peer, &lead.id, &other.id] {
+        eng.close_session(id).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn an_agent_can_message_any_session_it_finds_at_once() {
     use serde_json::{Value, json};
