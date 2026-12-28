@@ -198,6 +198,10 @@ pub(crate) fn copy_files(repo: &Path, worktree: &Path, list: &[String]) -> (Vec<
         if !from.exists() || to.exists() {
             continue;
         }
+        if !plyfold_worktree::stays_inside(worktree, &to) {
+            problems.push(format!("{rel}: a link leads out of the worktree"));
+            continue;
+        }
         match copy_tree(&from, &to) {
             Ok(()) => done.push(rel.trim().to_string()),
             Err(e) => problems.push(format!("{rel}: {e}")),
@@ -276,6 +280,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_branch_does_not_lead_a_copy_elsewhere() {
+        use std::os::unix::fs::symlink;
+        let d = tmp("copy-links");
+        let (repo, wt, outside) = (d.join("repo"), d.join("wt"), d.join("outside"));
+        for dir in [&repo.join("web"), &repo.join("app"), &wt.join("packages/app"), &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for file in [".env", "web/.env", "app/.env"] {
+            std::fs::write(repo.join(file), "SECRET=1").unwrap();
+        }
+        symlink(outside.join("new"), wt.join(".env")).unwrap();
+        symlink(&outside, wt.join("web")).unwrap();
+        // One that stays in the worktree is followed as before
+        symlink("packages/app", wt.join("app")).unwrap();
+        let (done, problems) = copy_files(&repo, &wt, &[".env".into(), "web/.env".into(), "app/.env".into()]);
+        assert_eq!(done, ["app/.env"]);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(wt.join("packages/app/.env").is_file());
     }
 
     #[test]

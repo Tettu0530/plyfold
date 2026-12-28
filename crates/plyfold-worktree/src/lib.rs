@@ -83,6 +83,16 @@ pub fn plain_canonical(p: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Whether a file made at `path` ends up inside `root`: the branch checked out there may hold a link that leads out of
+/// it, on the way or at the path itself (also one to nothing yet)
+pub fn stays_inside(root: &Path, path: &Path) -> bool {
+    let Ok(root) = std::fs::canonicalize(root) else { return false };
+    path.ancestors()
+        .find(|p| std::fs::symlink_metadata(p).is_ok())
+        .and_then(|there| std::fs::canonicalize(there).ok())
+        .is_some_and(|real| real.starts_with(root))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum WorktreeError {
     #[error("{}", plyfold_i18n::tr!("git {} に失敗しました: {}", "git {} failed: {}", "git {} 失败：{}", "git {} falló: {}", "git {} falhou: {}", "Échec de git {} : {}", "git {0} 실패: {1}", "git {0} не удалось: {1}", .args, .stderr))]

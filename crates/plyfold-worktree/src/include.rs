@@ -209,6 +209,10 @@ pub fn copy_included(source: &Path, worktree: &Path) -> Result<Copied, WorktreeE
             result.skipped.push(rel);
             continue;
         }
+        if !crate::stays_inside(worktree, &to) {
+            result.failed.push(format!("{rel}: a link leads out of the worktree"));
+            continue;
+        }
         match copy_one(&from, &to) {
             Ok(()) => result.copied.push(rel),
             Err(e) => result.failed.push(format!("{rel}: {e}")),
@@ -338,6 +342,21 @@ mod tests {
         assert!(done.failed.is_empty());
         assert_eq!(std::fs::read_to_string(worktree.path().join("apps/web/.env.local")).unwrap(), "B=2");
         assert_eq!(std::fs::read_to_string(worktree.path().join(".env.local")).unwrap(), "mine");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_of_the_branch_does_not_lead_a_copy_elsewhere() {
+        let source = repo();
+        let root = source.path();
+        std::fs::write(root.join(FILE_NAME), ".env.local\n").unwrap();
+        std::fs::create_dir_all(root.join("apps/web")).unwrap();
+        std::fs::write(root.join("apps/web/.env.local"), "B=2").unwrap();
+        let (worktree, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::os::unix::fs::symlink(outside.path(), worktree.path().join("apps")).unwrap();
+        let done = copy_included(root, worktree.path()).unwrap();
+        assert_eq!((done.copied.len(), done.failed.len()), (0, 1), "{done:?}");
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
     #[test]

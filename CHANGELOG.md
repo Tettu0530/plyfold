@@ -48,6 +48,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - A session that starts from a pull request of a fork shows the setup commands and asks before it runs them on that pull request's files, each time and also when they are allowed for the repository. Such a pull request can come from anyone, and commands like `npm ci` run what its files say. See [docs/repository-setup.md](docs/repository-setup.md#allowing-the-setup-commands).
 - A workflow's session that goes on from the work of another one is set up only when one of the two may run commands. The setup commands run what the files say, and a session limited to editing could have changed them.
+- Files copied into a new worktree, and long prompts written there, stay in it: a link in the branch that leads elsewhere is not followed, and the session says which file was not copied.
 - Git in a session's worktree uses the Git directory that was checked, whatever the worktree's `.git` says afterwards.
 - A saved workflow whose limits cannot be read is treated as read-only.
 - Building the app checks the bundled Node.js and Open Artifact files by their contents every time, and reads Open Artifact's texts as data.

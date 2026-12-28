@@ -119,11 +119,20 @@ pub(crate) fn write_text(place: &Place, text: &str) -> io::Result<PathBuf> {
     write(place, text)
 }
 
+/// Make the folder `dir` in the worktree `root`. The repository may hold a link of that name, which would lead what is
+/// written there elsewhere
+fn folder_inside(root: &Path, dir: &Path) -> io::Result<()> {
+    if !plyfold_worktree::stays_inside(root, dir) {
+        return Err(io::Error::other(format!("{} leads out of the worktree", dir.display())));
+    }
+    std::fs::create_dir_all(dir)
+}
+
 /// Write `prompt` to the next free `<n>.md` of the place's folder; the file's absolute path
 fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
     let dir = place.dir();
     match place {
-        Place::Worktree(_) => std::fs::create_dir_all(&dir)?,
+        Place::Worktree(root) => folder_inside(root, &dir)?,
         Place::Folder(_) | Place::State(_) => crate::mailbox::private_dir(&dir)?,
     }
     if let Place::Worktree(root) = place {
@@ -153,12 +162,7 @@ pub(crate) fn put_file(place: &Place, source: &Path, name: &str) -> io::Result<P
     let dir = place.files_dir();
     match place {
         Place::Worktree(root) => {
-            std::fs::create_dir_all(&dir)?;
-            // The repository may hold a link of that name, which would lead the copy elsewhere
-            let real = plain_canonical(&dir).zip(plain_canonical(root));
-            if !real.is_some_and(|(dir, root)| dir.starts_with(root)) {
-                return Err(io::Error::other(format!("{} leads out of the worktree", dir.display())));
-            }
+            folder_inside(root, &dir)?;
             plyfold_worktree::exclude(root, EXCLUDE_FILES).map_err(io::Error::other)?;
         }
         Place::Folder(_) | Place::State(_) => crate::mailbox::private_dir(&dir)?,
@@ -257,6 +261,28 @@ mod tests {
         let put = put_file(&place, &source, "spec.md").unwrap();
         assert_eq!(std::fs::read_to_string(put).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(outside.join("keep")).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_is_not_written_through_a_link_in_the_repository() {
+        use std::os::unix::fs::symlink;
+        let root = tmp("write-link");
+        let outside = root.join("outside");
+        for (name, link, target) in [("a", ".plyfold", ""), ("b", ".plyfold/prompts", ""), ("c", ".plyfold", "missing")] {
+            let wt = root.join(name);
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::create_dir_all(wt.join(link).parent().unwrap()).unwrap();
+            git(&wt, &["init", "-q"]);
+            symlink(outside.join(target), wt.join(link)).unwrap();
+            let source = root.join("spec.md");
+            std::fs::write(&source, "new").unwrap();
+            let place = Place::Worktree(wt);
+            assert!(write_text(&place, "text").is_err(), "{name}");
+            // Not even a folder is made there
+            assert_eq!(put_file(&place, &source, "spec.md").is_err(), link == ".plyfold", "{name}");
+            assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{name}");
+        }
     }
 
     fn tmp(name: &str) -> PathBuf {
