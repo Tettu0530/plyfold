@@ -314,3 +314,76 @@ async fn programs_in_less_usual_places_do_not_run_either() {
     refused(e.start_session(start(&place.repo, false)).await, &place.repo);
     assert!(!place.ran());
 }
+
+#[tokio::test]
+async fn what_an_agent_writes_in_its_worktree_runs_nothing_when_plyfold_uses_git_there() {
+    let place = plain();
+    let e = engine(&place.root.join("state"));
+    let origin = place.root.join("origin.git");
+    git(&place.root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(&place.repo, &["remote", "add", "origin", &origin.display().to_string()]);
+    git(&place.repo, &["push", "-q", "-u", "origin", "main"]);
+    let session = e.start_session(start(&place.repo, true)).await.unwrap();
+    let (id, wt) = (session.id.as_str(), PathBuf::from(session.worktree_path.as_ref().unwrap()));
+
+    // A repository in the worktree with programs in its settings and hooks, which the branch names as a submodule
+    let sub = wt.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    git(&sub, &["init", "-q", "-b", "main"]);
+    std::fs::write(sub.join("b.txt"), "one\n").unwrap();
+    git(&sub, &["add", "-A"]);
+    git(&sub, &["commit", "-q", "-m", "init"]);
+    git(&wt, &["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
+    std::fs::write(wt.join(".gitmodules"), "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tupdate = !touch ran\n\tignore = none\n").unwrap();
+    let script = place.root.join("program.sh");
+    std::fs::write(&script, format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\nexit 0\n", place.marker.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = script.display().to_string();
+    let keys = ["core.fsmonitor", "filter.f.clean", "filter.f.process", "diff.f.command", "diff.f.textconv", "diff.external", "core.sshCommand", "gpg.program"];
+    for key in keys {
+        git(&sub, &["config", key, &program]);
+    }
+    std::fs::create_dir_all(sub.join(".git/hooks")).unwrap();
+    for hook in ["pre-commit", "post-commit", "pre-push", "post-index-change", "post-checkout", "reference-transaction"] {
+        std::fs::copy(&script, sub.join(".git/hooks").join(hook)).unwrap();
+    }
+    for dir in [&wt, &sub] {
+        std::fs::write(dir.join(".gitattributes"), "* filter=f diff=f merge=f\n").unwrap();
+    }
+    std::fs::write(sub.join("b.txt"), "two\n").unwrap();
+    // Names that read as options, or hold what a line or a page is made of
+    for name in ["--output=x", "-rf", "a\nb", "<img src=x onerror=alert(1)>", "\u{202e}txt.exe"] {
+        std::fs::write(wt.join(name), "x\n").unwrap();
+    }
+    std::os::unix::fs::symlink("/etc/hosts", wt.join("link")).unwrap();
+    let _ = place.ran();
+
+    // Nothing is asked of git while that repository is there
+    assert!(e.diff(id).is_err() && e.git_info(id).is_err() && e.worktree_status(id).is_err() && e.commit(id, "x").is_err());
+    assert!(e.git_push(id).is_err() && e.git_sync(id, None).is_err() && e.merge(id, None).is_err());
+    let _ = (e.file_states(&wt), e.list_dir(&wt, ""), e.file_patch(&wt, "sub/b.txt"));
+    assert!(!place.ran());
+
+    // Another repository in place of the worktree's
+    let own = std::fs::read(wt.join(".git")).unwrap();
+    std::fs::remove_file(wt.join(".git")).unwrap();
+    std::fs::rename(sub.join(".git"), wt.join(".git")).unwrap();
+    assert!(e.diff(id).is_err() && e.git_info(id).is_err() && e.commit(id, "x").is_err() && e.git_push(id).is_err());
+    let _ = (e.file_states(&wt), e.list_dir(&wt, ""), e.file_patch(&wt, "a.txt"));
+    assert!(!place.ran());
+
+    // Without it, the odd names are files like any other
+    std::fs::remove_dir_all(wt.join(".git")).unwrap();
+    std::fs::write(wt.join(".git"), own).unwrap();
+    std::fs::remove_dir_all(&sub).unwrap();
+    std::fs::remove_file(wt.join(".gitmodules")).unwrap();
+    git(&wt, &["rm", "-q", "--cached", "sub"]);
+    let diff = e.diff(id).unwrap();
+    assert!(!diff.patch.contains("localhost"), "a link's target is not read");
+    assert_eq!(diff.files.len(), 7, "{:?}", diff.files);
+    let branch = e.git_info(id).unwrap().branch.unwrap();
+    e.commit(id, "work").unwrap();
+    e.git_push_shown(id, &branch).unwrap();
+    e.merge(id, Some("main")).unwrap();
+    assert!(!wt.join("x").exists() && !place.ran());
+}

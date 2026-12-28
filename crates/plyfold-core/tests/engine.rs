@@ -198,17 +198,61 @@ async fn another_computer_cannot_ask_for_what_only_the_person_may_choose() {
 }
 
 /// A call from the mailbox server of session `id`, as its agent makes it
-async fn mailbox_call(eng: &Engine, id: &str, mut request: serde_json::Value) -> serde_json::Value {
+async fn mailbox_call(eng: &Engine, id: &str, request: serde_json::Value) -> serde_json::Value {
+    mailbox_call_as(eng, id, id, request).await
+}
+
+/// The same, naming another session than the one whose token it shows
+async fn mailbox_call_as(eng: &Engine, id: &str, named: &str, mut request: serde_json::Value) -> serde_json::Value {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let payloads = eng.store().events(id, None, 100).unwrap().into_iter().filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.payload).ok());
     let mut servers = payloads.filter_map(|v| v["params"]["mcpServers"].as_array().cloned()).flatten();
     let args = mailbox_args(&servers.find(|s| s["name"] == "plyfold-mailbox").unwrap()).unwrap();
-    (request["session"], request["token"]) = (args[2].clone().into(), args[3].clone().into());
+    (request["session"], request["token"]) = (named.into(), args[3].clone().into());
     let mut socket = tokio::net::TcpStream::connect(format!("127.0.0.1:{}", args[1])).await.unwrap();
     socket.write_all(format!("{request}\n").as_bytes()).await.unwrap();
     let mut answer = String::new();
     BufReader::new(socket).read_line(&mut answer).await.unwrap();
     serde_json::from_str(&answer).unwrap()
+}
+
+#[tokio::test]
+async fn a_sessions_tools_work_with_its_own_token_and_within_what_agents_may_ask() {
+    use serde_json::json;
+    let root = tmp("mailbox-token");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
+    let start = || eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: repo.clone(), worktree: false, ..Default::default() });
+    let (one, two) = (start().await.unwrap().id, start().await.unwrap().id);
+    let script = r#"await plyfold.agent({ prompt: "hi" })"#;
+    let calls = |access: &str| {
+        [
+            ("message", json!({ "to": two, "text": "hi" })),
+            ("read", json!({ "id": two })),
+            ("delegate", json!({ "profile": "mock", "prompt": "hi", "access": access })),
+            ("ultra_tool", json!({ "tool": "finish", "args": { "summary": "done" } })),
+            ("state", json!({ "op": "get", "key": "a" })),
+            ("workflow", json!({ "script": script, "title": "t", "access": access })),
+            ("ultra_workflow", json!({ "goal": "g", "title": "t", "access": access })),
+        ]
+    };
+    let count = || (eng.store().list_sessions().unwrap().len(), eng.store().unfinished_workflows().unwrap().len());
+    let before = count();
+    for (op, request) in calls("full_access").into_iter().chain([("role", json!({})), ("sessions", json!({})), ("profiles", json!({}))]) {
+        let answer = mailbox_call_as(&eng, &one, &two, json!({ "op": op, "request": request })).await;
+        assert!(answer["error"].is_string(), "{op}: {answer}");
+    }
+    // With its own, the tools of an orchestrator and of a workflow's sessions are not there, and nobody asks for more
+    // than an agent may
+    for (op, request) in calls("unrestricted").into_iter().skip(1) {
+        let answer = mailbox_call(&eng, &one, json!({ "op": op, "request": request })).await;
+        assert!(answer["error"].is_string(), "{op}: {answer}");
+    }
+    assert_eq!(count(), before);
+    assert!(eng.waiting_mail().is_empty());
 }
 
 #[tokio::test]
