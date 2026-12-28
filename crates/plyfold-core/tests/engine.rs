@@ -186,6 +186,18 @@ async fn sessions_write_back_and_forth_without_a_grant() {
 }
 
 #[tokio::test]
+async fn another_computer_cannot_ask_for_what_only_the_person_may_choose() {
+    let root = tmp("errand-unrestricted");
+    git_repo(&root);
+    let eng = engine(&root.join("state"), 60_000);
+    let mut request = delegate_request("mock", "x", None);
+    request.access = plyfold_store::Access::Unrestricted;
+    let errand = plyfold_core::errand::Errand { asker: "a".into(), repo: root.display().to_string(), request };
+    assert!(eng.start_errand(errand).await.unwrap_err().to_string().contains("Only the person"));
+    assert!(eng.store().list_sessions().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn an_agent_can_message_any_session_it_finds_at_once() {
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

@@ -233,6 +233,9 @@ impl Engine {
     /// Start work another computer's session asked for
     pub async fn start_errand(&self, errand: Errand) -> Result<DelegateResult, CoreError> {
         let Errand { asker, repo, request } = errand;
+        if !request.access.agents_may_ask() {
+            return Err(refused(crate::workflow::PERSON_ONLY));
+        }
         let (child, mut events, notes) = self.start_delegated(&format!("{ASKED_FROM}{asker}"), &repo, &request).await?;
         let id = child.id.clone();
         {
