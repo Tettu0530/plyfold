@@ -28,8 +28,9 @@ import { seconds, tokens } from "@/lib/format";
 import { compactQuote, findQuoted, quotable, splitQuote } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { recipientMentions, sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
-import { delegatedSession, groupTools } from "@/state/toolGroups";
-import { fromHistory, INTERRUPTED, type TranscriptItem } from "@/state/transcript";
+import type { EventRecord } from "@/lib/types";
+import { delegatedSession, groupTools, updateSegments, type SegmentsCache } from "@/state/toolGroups";
+import { historyReader, INTERRUPTED, type TranscriptItem } from "@/state/transcript";
 import { Asks } from "./Asks";
 import { Composer, draftKey, quoteKey } from "./Composer";
 import type { Info, Log, RemoteSession, RemoteWorkflow, Waiting } from "./feed";
@@ -48,6 +49,40 @@ import { Sessions, WorkflowRow, WorkflowSheet } from "./Workflows";
 
 type Block = ReturnType<typeof groupTools>[number];
 type Stats = Extract<TranscriptItem, { kind: "stats" }>;
+
+/** Incrementally fold appended SSE log events into transcript items and tool-grouped blocks, resetting on log replacement */
+export function createLogProjector() {
+  let reader = historyReader();
+  let processed = 0;
+  let firstEvent: EventRecord | null = null;
+  let lastEvent: EventRecord | null = null;
+  let segCache: SegmentsCache | null = null;
+  let cachedItems: TranscriptItem[] = [];
+  let cachedBlocks: Block[] = [];
+
+  return (events: EventRecord[] | undefined): { items: TranscriptItem[]; blocks: Block[] } | null => {
+    if (!events) return null;
+    const canAppend = processed > 0 && events.length >= processed && events[0] === firstEvent && events[processed - 1] === lastEvent;
+    if (canAppend && events.length === processed) {
+      return { items: cachedItems, blocks: cachedBlocks };
+    }
+    if (!canAppend) {
+      reader = historyReader();
+      processed = 0;
+      segCache = null;
+    }
+    if (events.length > processed) {
+      reader.add(events.slice(processed));
+      processed = events.length;
+      firstEvent = events[0] ?? null;
+      lastEvent = events[events.length - 1] ?? null;
+    }
+    cachedItems = reader.finish().transcript.items.slice();
+    segCache = updateSegments(segCache, cachedItems);
+    cachedBlocks = segCache.segments.flatMap((s) => s.blocks);
+    return { items: cachedItems, blocks: cachedBlocks };
+  };
+}
 
 /** The last answer of each finished turn, with how the turn went; the stats shown there are not shown again */
 export function turnEnds(blocks: Block[], live: boolean): { ends: Map<number, Stats | null>; attached: Set<number> } {
@@ -107,6 +142,7 @@ export function Conversation(props: Props) {
     setDetails(false);
     setFlow(id);
   }, []);
+  const openDetails = useCallback(() => setDetails(true), []);
   return (
     <>
       <TopBar
@@ -149,7 +185,7 @@ export function Conversation(props: Props) {
       />
       <ManageSheet managing={managing} onChange={setManaging} onGone={gone} />
       <WorkflowSheet workflow={workflows.find((w) => w.id === flow) ?? null} onClose={() => setFlow(null)} operate={operate} />
-      <Body {...props} onDetails={() => setDetails(true)} onWorkflow={openFlow} />
+      <Body {...props} onDetails={openDetails} onWorkflow={openFlow} />
     </>
   );
 }
@@ -161,8 +197,12 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
   const profiles = useProfiles();
   const go = useGo();
   const events = log?.events;
-  const items = useMemo(() => (events ? fromHistory(events).items : null), [events]);
-  const blocks = useMemo(() => (items ? groupTools(items) : null), [items]);
+  const projector = useRef<ReturnType<typeof createLogProjector> | null>(null);
+  projector.current ??= createLogProjector();
+  const projected = useMemo(() => projector.current!(events), [events]);
+  const items = projected?.items ?? null;
+  const blocks = projected?.blocks ?? null;
+  const sessionsList = useMemo(() => [...sessions.values()], [sessions]);
   /** The first block drawn, once the person has gone up from the end. Until then: the last ones */
   const [first, setFirst] = useState<number | null>(null);
   /** How far the top of the screen was from the end, before earlier blocks were added above it */
@@ -177,16 +217,24 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
   const [following, setFollowing] = useState(true);
   const [quote, setQuote] = useState(() => localStorage.getItem(quoteKey(session.id)));
   const [replies, setReplies] = useState(0);
-  const changeQuote = (next: string | null) => {
-    setQuote(next);
-    if (next) localStorage.setItem(quoteKey(session.id), next);
-    else localStorage.removeItem(quoteKey(session.id));
-  };
+  const changeQuote = useCallback(
+    (next: string | null) => {
+      setQuote(next);
+      if (next) localStorage.setItem(quoteKey(session.id), next);
+      else localStorage.removeItem(quoteKey(session.id));
+    },
+    [session.id],
+  );
+  const onSent = useCallback(() => setFollowing(true), []);
   const reply = (text: string) => {
     changeQuote(text);
     setReplies((n) => n + 1);
   };
   const [area, setArea] = useState<HTMLDivElement | null>(null);
+  const setScroller = useCallback((el: HTMLDivElement | null) => {
+    scroller.current = el;
+    setArea(el);
+  }, []);
   const selection = useSaidSelection(area, operate);
   /** The message a quote was taken from, to scroll to once it is drawn */
   const [quoted, setQuoted] = useState<{ index: number; n: number } | null>(null);
@@ -359,10 +407,7 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
       <ToolText value={TOOL_TEXT}>
         <TurnChangesContext value={openChanges}>
           <div
-            ref={(el) => {
-              scroller.current = el;
-              setArea(el);
-            }}
+            ref={setScroller}
             onScroll={(e) => {
               const el = e.currentTarget;
               const end = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
@@ -440,13 +485,13 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
         <Composer
           key={refills}
           session={session}
-          sessions={[...sessions.values()]}
+          sessions={sessionsList}
           asking={waiting.some((w) => w.kind === "question")}
           info={info}
           quote={quote}
           replies={replies}
           onQuote={changeQuote}
-          onSent={() => setFollowing(true)}
+          onSent={onSent}
           onDetails={onDetails}
         />
       ) : (

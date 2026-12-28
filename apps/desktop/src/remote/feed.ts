@@ -85,11 +85,46 @@ export interface Info {
   started: number | null;
 }
 
+/** Maximum number of session logs kept in memory on the phone */
+const MAX_LOGS = 6;
+
 /** Add what arrived to what the phone has. Events it already has are ignored */
 export function mergeLog(log: Log | undefined, message: LogMessage): Log {
   if (message.reset || !log) return { events: message.events, upto: message.upto, cut: message.cut ?? false };
   if (message.upto <= log.upto) return log;
   return { ...log, events: [...log.events, ...message.events.filter((e) => e.id > log.upto)], upto: message.upto };
+}
+
+/** Update a session's log and evict the oldest inactive logs above `limit`, returning evicted session ids */
+export function keepLog(
+  all: Record<string, Log>,
+  message: LogMessage,
+  activeSession: string | null,
+  limit = MAX_LOGS,
+): { logs: Record<string, Log>; evicted: string[] } {
+  const merged = mergeLog(all[message.session], message);
+  const keys = Object.keys(all);
+  if (merged === all[message.session] && keys.length <= limit && keys[keys.length - 1] === message.session) {
+    return { logs: all, evicted: [] };
+  }
+  const next: Record<string, Log> = {};
+  for (const [id, log] of Object.entries(all)) {
+    if (id !== message.session) next[id] = log;
+  }
+  next[message.session] = merged;
+  const evicted: string[] = [];
+  const nextKeys = Object.keys(next);
+  if (nextKeys.length > limit) {
+    let drop = nextKeys.length - limit;
+    for (const id of nextKeys) {
+      if (drop <= 0) break;
+      if (id === message.session || id === activeSession) continue;
+      delete next[id];
+      evicted.push(id);
+      drop--;
+    }
+  }
+  return { logs: next, evicted };
 }
 
 const lastKey = (computer: string) => `plyfold.remote.last${computer && `.${computer}`}`;
@@ -135,6 +170,20 @@ const SILENT_MS = 8000;
 
 const RETRY_MS = 3000;
 const NO_WORKFLOWS: RemoteWorkflow[] = [];
+
+export interface FeedSummary {
+  phase: Phase;
+  name: string | null;
+  access: Access;
+  version: string | null;
+  sessions: RemoteSession[] | null;
+  stale: boolean;
+  waiting: Waiting[];
+  /** Workflows that wait for the person, of every session */
+  asking: RemoteWorkflow[];
+  arrangement: Arrangement;
+  reconnect: () => void;
+}
 
 export type Feed = ReturnType<typeof useFeed>;
 
@@ -210,7 +259,11 @@ export function useFeed(computer: string, session: string | null) {
     source.addEventListener("log", (e: MessageEvent<string>) => {
       const message = JSON.parse(e.data) as LogMessage;
       upto.current.set(message.session, message.upto);
-      setLogs((all) => ({ ...all, [message.session]: mergeLog(all[message.session], message) }));
+      setLogs((all) => {
+        const { logs: next, evicted } = keepLog(all, message, session);
+        for (const id of evicted) upto.current.delete(id);
+        return next;
+      });
     });
     // The browser would reconnect with the address it has, asking for the same events again: connect anew instead
     source.onerror = () => {
@@ -230,6 +283,7 @@ export function useFeed(computer: string, session: string | null) {
             latest.current = null;
             forgetLast(computer);
             setSessions(null);
+            upto.current.clear();
             setLogs({});
           }
           if (next !== "unpaired") retry = setTimeout(reconnect, RETRY_MS);
@@ -257,30 +311,26 @@ export function useFeed(computer: string, session: string | null) {
     };
   }, [computer, reconnect]);
 
+  const summary: FeedSummary = useMemo(
+    () => ({ phase, name, access, version, sessions, stale, waiting, asking, arrangement, reconnect }),
+    [phase, name, access, version, sessions, stale, waiting, asking, arrangement, reconnect],
+  );
+
   return useMemo(
     () => ({
-      phase,
-      name,
-      access,
-      version,
-      sessions,
-      stale,
-      waiting,
-      /** Workflows that wait for the person, of every session */
-      asking,
-      arrangement,
+      ...summary,
+      summary,
       log: session ? logs[session] : undefined,
       info: info && info.session === session ? info : null,
       /** Those of the open session, oldest first */
       workflows: flows && flows.session === session ? flows.workflows : NO_WORKFLOWS,
-      reconnect,
     }),
-    [phase, name, access, version, sessions, stale, waiting, asking, arrangement, logs, info, flows, session, reconnect],
+    [summary, logs, info, flows, session],
   );
 }
 
 /** Sessions that cannot go on without the person */
-export function attentionOf({ sessions, waiting, asking }: Pick<Feed, "sessions" | "waiting" | "asking">): number {
+export function attentionOf({ sessions, waiting, asking }: Pick<FeedSummary, "sessions" | "waiting" | "asking">): number {
   const asked = new Set([...waiting.map((w) => w.session_id), ...asking.map((w) => w.session_id)]);
   return (sessions ?? []).filter((s) => asked.has(s.id) || s.status === "error" || s.status === "stalled").length;
 }

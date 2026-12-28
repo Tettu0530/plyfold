@@ -1,6 +1,6 @@
 // Notifications on this phone. Each computer sends its own through the phone maker's delivery service, encrypted for this
 // phone. On an iPhone they exist only for the page on the Home Screen, and only after a tap asked for them
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { read, write } from "./send";
 
@@ -125,7 +125,7 @@ export function usePush(live: string[]) {
     setBusy(false);
   }, [key]);
 
-  return { push, busy, failed, toggle };
+  return useMemo(() => ({ push, busy, failed, toggle }), [push, busy, failed, toggle]);
 }
 
 /** This page's own computer has an empty id, which a joined list would lose */

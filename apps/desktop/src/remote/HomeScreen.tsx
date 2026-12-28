@@ -14,7 +14,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { createContext, useContext, useMemo, useRef, useState } from "react";
+import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 
 import { AgentLogo, Spinner } from "@/components/agentLogo";
 import { StatusIcon } from "@/components/status";
@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 import { CHAT_GROUP, groupsOf, pinnedOf } from "@/state/sidebarOrder";
 import { Ask } from "./Asks";
 import { computerName, show, useGo, type Computer } from "./computers";
-import { type Feed, operates, type RemoteSession } from "./feed";
+import { type FeedSummary, operates, type RemoteSession } from "./feed";
 import { About, ManageSheet, useManage, useManages, type Managing } from "./manage";
 import { go } from "./nav";
 import type { usePush } from "./push";
@@ -49,7 +49,7 @@ const savedTab = () => TABS.find((x) => x.id === sessionStorage.getItem(TAB))?.i
 export interface HomeProps {
   computers: Computer[];
   /** What each computer sent, by its id */
-  feeds: Record<string, Feed>;
+  feeds: Record<string, FeedSummary>;
   /** The computer whose sessions are listed */
   shown: string;
   /** The session open beside the list */
@@ -58,7 +58,7 @@ export interface HomeProps {
   notifications: ReturnType<typeof usePush>;
 }
 
-export function HomeScreen(props: HomeProps) {
+export const HomeScreen = memo(function HomeScreen(props: HomeProps) {
   const t = useT();
   const [tab, setTab] = useState(savedTab);
   // Each stays where it was scrolled to once it has been open
@@ -134,7 +134,7 @@ export function HomeScreen(props: HomeProps) {
       </nav>
     </>
   );
-}
+});
 
 /** The top of a tab. `on`: what its name opens */
 function Title({ text, busy = false, on, children }: { text: string; busy?: boolean; on?: () => void; children?: React.ReactNode }) {
@@ -164,7 +164,7 @@ function Title({ text, busy = false, on, children }: { text: string; busy?: bool
 }
 
 /** Why a computer's sessions are not here */
-function NotYet({ computer, feed }: { computer: string; feed: Feed | undefined }) {
+function NotYet({ computer, feed }: { computer: string; feed: FeedSummary | undefined }) {
   const t = useT();
   const phase = feed?.phase ?? "connecting";
   if (phase === "connecting" || phase === "live") return <Loading />;
@@ -182,7 +182,7 @@ function NotYet({ computer, feed }: { computer: string; feed: Feed | undefined }
 const Manage = createContext<(next: Managing) => void>(() => {});
 
 /** A part of a list about one computer. The rows in it can be pulled and held */
-function Part({ computer, feed, children }: { computer: string; feed: Feed | undefined; children: React.ReactNode }) {
+function Part({ computer, feed, children }: { computer: string; feed: FeedSummary | undefined; children: React.ReactNode }) {
   const [managing, setManaging] = useState<Managing | null>(null);
   return (
     <About computer={computer} feed={feed}>
@@ -286,7 +286,7 @@ function Overview({ computers, feeds, selected, attention, notifications }: Home
 const RECENT = 5;
 
 /** `name`: only when there are several computers */
-function OverviewPart({ feed, sessions, selected, name }: { feed: Feed; sessions: RemoteSession[]; selected: string | null; name: string | null }) {
+function OverviewPart({ feed, sessions, selected, name }: { feed: FeedSummary; sessions: RemoteSession[]; selected: string | null; name: string | null }) {
   const t = useT();
   const { waiting, asking, access } = feed;
   const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
@@ -345,7 +345,7 @@ function OverviewPart({ feed, sessions, selected, name }: { feed: Feed; sessions
   );
 }
 
-function AllSessions({ computers, feeds, shown, selected, feed }: HomeProps & { feed: Feed | undefined }) {
+function AllSessions({ computers, feeds, shown, selected, feed }: HomeProps & { feed: FeedSummary | undefined }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const several = computers.length > 1;
@@ -403,7 +403,7 @@ export function listed(sessions: RemoteSession[]): RemoteSession[] {
   return sessions.filter((s) => !s.delegate_of || !ids.has(s.delegate_of));
 }
 
-function SessionList({ feed, sessions, selected }: { feed: Feed; sessions: RemoteSession[]; selected: string | null }) {
+function SessionList({ feed, sessions, selected }: { feed: FeedSummary; sessions: RemoteSession[]; selected: string | null }) {
   const t = useT();
   const go = useGo();
   const manages = useManages();

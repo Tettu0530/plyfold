@@ -7,7 +7,7 @@ import { ChangesScreen } from "./ChangesScreen";
 import { ComputerPage } from "./ComputerPage";
 import { computerName, nameComputer, useComputers, useShown, type Computer } from "./computers";
 import { Conversation } from "./Conversation";
-import { attentionOf, operates, useFeed, type Feed } from "./feed";
+import { attentionOf, operates, useFeed, type Feed, type FeedSummary } from "./feed";
 import { HomeScreen } from "./HomeScreen";
 import { About } from "./manage";
 import { go, replace, useRoute, useWide, type Route } from "./nav";
@@ -21,7 +21,7 @@ import { Empty, Loading, TopBar } from "./ui";
 import { UsagePage } from "./UsagePage";
 import { Sessions } from "./Workflows";
 
-const NO_FEED: Feed = {
+const NO_SUMMARY: FeedSummary = {
   phase: "connecting",
   name: null,
   access: "view",
@@ -31,10 +31,15 @@ const NO_FEED: Feed = {
   waiting: [],
   asking: [],
   arrangement: { sort: "recent", chat_name: "", order: [] },
+  reconnect: () => {},
+};
+
+const NO_FEED: Feed = {
+  ...NO_SUMMARY,
+  summary: NO_SUMMARY,
   log: undefined,
   info: null,
   workflows: [],
-  reconnect: () => {},
 };
 
 /** The connection to one computer, kept while it is on the list */
@@ -52,19 +57,33 @@ export function RemoteApp() {
   const route = useRoute();
   const computers = useComputers();
   const [feeds, setFeeds] = useState<Record<string, Feed>>({});
-  const onFeed = useCallback((computer: string, feed: Feed) => setFeeds((all) => ({ ...all, [computer]: feed })), []);
+  const [summaries, setSummaries] = useState<Record<string, FeedSummary>>({});
+  const onFeed = useCallback((computer: string, feed: Feed) => {
+    setFeeds((all) => (all[computer] === feed ? all : { ...all, [computer]: feed }));
+    setSummaries((all) => (all[computer] === feed.summary ? all : { ...all, [computer]: feed.summary }));
+  }, []);
   const open = route.page === "session" || route.page === "changes" ? route : null;
   return (
     <>
       {computers.map((c) => (
         <Connection key={c.id} computer={c.id} session={open?.computer === c.id ? open.session : null} onFeed={onFeed} />
       ))}
-      <Screens route={route} computers={computers} feeds={feeds} />
+      <Screens route={route} computers={computers} feeds={feeds} summaries={summaries} />
     </>
   );
 }
 
-function Screens({ route, computers, feeds }: { route: Route; computers: Computer[]; feeds: Record<string, Feed> }) {
+function Screens({
+  route,
+  computers,
+  feeds,
+  summaries,
+}: {
+  route: Route;
+  computers: Computer[];
+  feeds: Record<string, Feed>;
+  summaries: Record<string, FeedSummary>;
+}) {
   const t = useT();
   const wide = useWide();
   const shown = useShown();
@@ -72,10 +91,13 @@ function Screens({ route, computers, feeds }: { route: Route; computers: Compute
   // The list may not have it yet when its page opens
   const [started, setStarted] = useState<string | null>(null);
   const counts = useMemo(
-    () => Object.fromEntries(computers.flatMap((c) => (feeds[c.id]?.stale === false ? [[c.id, attentionOf(feeds[c.id])]] : []))) as Record<string, number>,
-    [computers, feeds],
+    () =>
+      Object.fromEntries(computers.flatMap((c) => (summaries[c.id]?.stale === false ? [[c.id, attentionOf(summaries[c.id])]] : []))) as Record<string, number>,
+    [computers, summaries],
   );
-  const notifications = usePush(computers.filter((c) => feeds[c.id]?.phase === "live").map((c) => toKey(c.id)));
+  const liveKeys = useMemo(() => computers.filter((c) => summaries[c.id]?.phase === "live").map((c) => toKey(c.id)), [computers, summaries]);
+  const notifications = usePush(liveKeys);
+  const totalAttention = useMemo(() => Object.values(counts).reduce((sum, n) => sum + n, 0), [counts]);
   useBadge(counts);
   useEffect(() => {
     // A tapped notification, when the page was already open
@@ -187,10 +209,10 @@ function Screens({ route, computers, feeds }: { route: Route; computers: Compute
         >
           <HomeScreen
             computers={computers}
-            feeds={feeds}
+            feeds={summaries}
             shown={shown}
             selected={wide ? open : null}
-            attention={Object.values(counts).reduce((sum, n) => sum + n, 0)}
+            attention={totalAttention}
             notifications={notifications}
           />
         </div>

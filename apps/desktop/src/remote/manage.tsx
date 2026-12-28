@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useRef, useState } from "react"
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { OnComputer, useSend } from "./computers";
-import { type Feed, operates, type RemoteSession } from "./feed";
+import { type FeedSummary, operates, type RemoteSession } from "./feed";
 import { note, tell } from "./notes";
 import { isRunning } from "./status";
 import { Sheet, SheetButtons, SheetRow } from "./ui";
@@ -16,7 +16,7 @@ const Manages = createContext(false);
 export const useManages = () => useContext(Manages);
 
 /** What is inside is about this computer */
-export function About({ computer, feed, children }: { computer: string; feed: Feed | undefined; children: React.ReactNode }) {
+export function About({ computer, feed, children }: { computer: string; feed: FeedSummary | undefined; children: React.ReactNode }) {
   return (
     <OnComputer value={computer}>
       <Manages value={operates(feed?.access) && feed?.version != null}>{children}</Manages>
