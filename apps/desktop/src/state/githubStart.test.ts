@@ -18,6 +18,7 @@ import {
   acceptSetup,
   cancelGithubClone,
   clearGithubLink,
+  forgetGithubStart,
   isGithubLink,
   openGithub,
   pickGithub,
@@ -161,5 +162,12 @@ describe("starting from a GitHub link", () => {
     expect(api.saveRepoSettings).not.toHaveBeenCalled();
     await acceptSetup("d1");
     expect(api.saveRepoSettings).toHaveBeenCalledWith(LINK.dest, expect.objectContaining({ setup: "npm ci" }));
+  });
+
+  it("releases draft state when forgetGithubStart is called", () => {
+    setGithubText("d1", ITEM.url);
+    expect("d1" in useGithubStarts.getState()).toBe(true);
+    forgetGithubStart("d1");
+    expect("d1" in useGithubStarts.getState()).toBe(false);
   });
 });

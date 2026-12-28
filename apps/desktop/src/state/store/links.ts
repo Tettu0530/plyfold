@@ -4,6 +4,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useMemo } from "react";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 
 import { api } from "@/lib/api";
 import { t, useT } from "@/i18n";
@@ -77,7 +78,7 @@ export function useProfilesOf(of: string | null | undefined): ProfileSummary[] {
  * the linked computers that answer */
 export function useProfilesToAsk(of: string | null | undefined): ProfileSummary[] {
   const own = useProfilesOf(of);
-  const { computers, connected, profiles } = useLinks();
+  const { computers, connected, profiles } = useLinks(useShallow((l) => ({ computers: l.computers, connected: l.connected, profiles: l.profiles })));
   const here = computerOf(of) === null;
   return useMemo(
     () => (here && computers.length ? [...own, ...computers.flatMap((c) => (connected[c.id] ? (profiles[c.id] ?? NONE) : NONE))] : own),

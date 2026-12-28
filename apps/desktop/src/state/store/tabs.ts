@@ -6,6 +6,7 @@ import { type PaneTabs, replaceTab, tabsAt } from "../paneTabs";
 import { replaceInViews } from "../viewTabs";
 import { isArtifact, isDraft, isFile, isPreview } from "../paneIds";
 import { dropComposerDrafts } from "../composerDrafts";
+import { forgetGithubStart } from "../githubStart";
 
 /**
  * Where the focus goes when a pane closes: it stays where it was, unless it was on the closed pane. Then it goes to the
@@ -31,6 +32,7 @@ export function withoutTabResources(s: State, ids: readonly string[]) {
     if (isDraft(id)) {
       delete drafts[id];
       dropComposerDrafts([id]);
+      forgetGithubStart(id);
     }
     if (isPreview(id)) delete previews[id];
     if (isArtifact(id)) delete artifacts[id];

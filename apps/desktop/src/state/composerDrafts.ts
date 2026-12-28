@@ -32,13 +32,22 @@ function load(): Map<string, ComposerDraft> {
 }
 
 const drafts = load();
+const attachmentFitsCache = new WeakMap<Attached, boolean>();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function attachmentFits(a: Attached): boolean {
+  const cached = attachmentFitsCache.get(a);
+  if (cached !== undefined) return cached;
+  const fits = JSON.stringify(a).length <= MAX_STORED_ATTACHMENT;
+  attachmentFitsCache.set(a, fits);
+  return fits;
+}
 
 function persist() {
   const out: Record<string, ComposerDraft> = {};
   for (const [scope, d] of drafts) {
     if (scope.startsWith("draft:")) continue;
-    const attachments = d.attachments?.filter((a) => JSON.stringify(a).length <= MAX_STORED_ATTACHMENT);
+    const attachments = d.attachments?.filter(attachmentFits);
     out[scope] = {
       text: d.text,
       ...(d.recipients?.length ? { recipients: d.recipients } : {}),
@@ -87,6 +96,22 @@ export function saveComposerDraft(scope: string, draft: ComposerDraft) {
 export function dropComposerDrafts(scopes: Iterable<string>) {
   let changed = false;
   for (const scope of scopes) changed = drafts.delete(scope) || changed;
+  if (changed) schedule();
+}
+
+/** Forget Ultra Workflow follow-up inputs (`ultra:<sessionId>:<workflowId>`) belonging to deleted sessions */
+export function dropUltraDraftsOf(sessionIds: ReadonlySet<string>) {
+  if (sessionIds.size === 0) return;
+  let changed = false;
+  for (const scope of [...drafts.keys()]) {
+    if (!scope.startsWith("ultra:")) continue;
+    const rest = scope.slice("ultra:".length);
+    const sep = rest.indexOf(":");
+    if (sep > 0 && sessionIds.has(rest.slice(0, sep))) {
+      drafts.delete(scope);
+      changed = true;
+    }
+  }
   if (changed) schedule();
 }
 

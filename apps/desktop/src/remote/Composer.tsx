@@ -1,5 +1,5 @@
 import { ArrowUp, AtSign, ImagePlus, ListPlus, Plus, Square, SquareSlash } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { QuoteCard } from "@/components/pane/QuoteCard";
 import { ContextRing } from "@/components/pane/composerParts";
@@ -60,14 +60,29 @@ function useShape(resting: boolean, text: React.RefObject<HTMLElement | null>) {
   const frame = useRef<HTMLDivElement>(null);
   const before = useRef({ resting, height: 0 });
   const moving = useRef<Animation>(undefined);
-  // After every render, to know the height it leaves from
+  // Track the parent's height passively via ResizeObserver instead of forcing layout on every render
+  useEffect(() => {
+    const parent = frame.current?.parentElement;
+    if (!parent) return;
+    before.current.height = parent.offsetHeight;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const box = entry.borderBoxSize?.[0]?.blockSize;
+      before.current.height = box ?? entry.contentRect.height;
+    });
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const el = frame.current;
     if (!el?.parentElement) return;
-    const height = el.parentElement.offsetHeight;
     const was = before.current;
+    if (was.resting === resting) return;
+    const height = el.parentElement.offsetHeight;
     before.current = { resting, height };
-    if (was.resting === resting || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     // Turned around half way, it goes on from there
     const from = moving.current?.playState === "running" ? el.getBoundingClientRect().height : was.height;
     moving.current?.cancel();
@@ -79,7 +94,7 @@ function useShape(resting: boolean, text: React.RefObject<HTMLElement | null>) {
       fill: "backwards",
       easing: "ease-out",
     });
-  });
+  }, [resting, text]);
   return frame;
 }
 
@@ -126,7 +141,7 @@ export function MessageText({
   );
 }
 
-export function Composer({
+export const Composer = memo(function Composer({
   session,
   sessions,
   asking,
@@ -423,6 +438,6 @@ export function Composer({
       </Sheet>
     </form>
   );
-}
+});
 
 const CommandName = ({ name }: { name: string }) => <span className="font-mono text-xs text-command">/{name}</span>;

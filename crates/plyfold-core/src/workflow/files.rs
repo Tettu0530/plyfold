@@ -53,11 +53,15 @@ fn copy_one(dir: &Path, attachment: &Attachment, taken: &[String]) -> Result<Ult
     };
     match attachment {
         Attachment::Image { data, mime, name } => {
-            let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| format!("A pasted image cannot be read: {e}"))?;
             let mut name = name.clone().unwrap_or_else(|| "image".into());
             if Path::new(&name).extension().is_none() {
                 name = format!("{name}.{}", crate::attach::ext_of(mime));
             }
+            // Reject clearly oversized base64 before allocating the decoded buffer
+            if (data.len() as u64 / 4) * 3 > MAX_FILE_BYTES + 3 {
+                return Err(too_big(&name));
+            }
+            let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| format!("A pasted image cannot be read: {e}"))?;
             if bytes.len() as u64 > MAX_FILE_BYTES {
                 return Err(too_big(&name));
             }
@@ -168,7 +172,7 @@ impl Engine {
         let from = self.ultra_files(&running.record.lock().unwrap().id);
         let place = crate::prompt_file::place_of(&self.inner.state_dir, &self.store().get_session(id)?);
         let names = names.to_vec();
-        tokio::task::spawn_blocking(move || names.iter().map(|name| crate::prompt_file::put_file(&place, &from.join(name), name)).collect::<io::Result<_>>())
+        tokio::task::spawn_blocking(move || crate::prompt_file::put_files(&place, &from, &names))
             .await
             .map_err(io::Error::other)?
             .map_err(|e| crate::CoreError::Attachment(format!("Cannot hand over the attached files: {e}")))

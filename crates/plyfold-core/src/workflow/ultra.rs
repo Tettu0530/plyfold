@@ -851,7 +851,14 @@ impl Engine {
             if let Some(data) = &t.data {
                 v["data"] = data.clone();
             }
-            if let Some(answer) = t.session.as_deref().and_then(|s| crate::delegate::full_answer(self, s)) {
+            let answer = match t.session.clone() {
+                Some(session) => {
+                    let engine = self.clone();
+                    tokio::task::spawn_blocking(move || crate::delegate::full_answer(&engine, &session)).await.ok().flatten()
+                }
+                None => None,
+            };
+            if let Some(answer) = answer {
                 if answer.len() <= crate::delegate::MAX_ANSWER {
                     v["answer"] = json!(answer);
                 } else if let Some(place) = place.clone() {

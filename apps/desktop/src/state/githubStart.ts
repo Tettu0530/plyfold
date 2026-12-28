@@ -5,7 +5,7 @@ import { create } from "zustand";
 import { api, onGithubClone } from "@/lib/api";
 import type { GithubCloneProgress, GithubItem, GithubLink } from "@/lib/types";
 import { askTrust } from "@/state/repoTrust";
-import { useStore } from "@/state/store";
+import { storeApi } from "./store/access";
 
 export interface GithubStart {
   /** The folder picker shows GitHub in place of folders */
@@ -84,7 +84,7 @@ export async function readGithubLink(id: string) {
   const current = () => of(id).text === text && !of(id).busy;
   patch(id, { reading: true, error: null });
   try {
-    const link = await api.githubLink(text, useStore.getState().drafts[id]?.repo || null);
+    const link = await api.githubLink(text, storeApi.getState().drafts[id]?.repo || null);
     if (!current()) return;
     const needsItem = link.target.kind === "issue" || link.target.kind === "pull";
     patch(id, { link, reading: needsItem });
@@ -131,7 +131,7 @@ export async function startFromGithub(id: string): Promise<boolean> {
       return false;
     }
     const { base, setup } = await api.githubStart(path, text, item?.head ?? null);
-    const store = useStore.getState();
+    const store = storeApi.getState();
     // The draft may have been closed or started meanwhile; the clone stays
     if (!store.drafts[id] || store.drafts[id].busy) {
       useGithubStarts.setState({ [id]: EMPTY });
@@ -155,6 +155,17 @@ const stopped = new Set<string>();
 export function cancelGithubClone(id: string) {
   stopped.add(id);
   void api.githubCancelClone(id);
+}
+
+/** Release state held for a draft that was closed or started */
+export function forgetGithubStart(id: string) {
+  stopped.delete(id);
+  useGithubStarts.setState((s) => {
+    if (!(id in s)) return s;
+    const next = { ...s };
+    delete next[id];
+    return next;
+  }, true);
 }
 
 export const dismissSetup = (id: string) => patch(id, { suggest: null, error: null });

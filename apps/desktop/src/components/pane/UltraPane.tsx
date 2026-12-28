@@ -1,7 +1,7 @@
 // An Ultra Workflow as a tab of its own. The main column is what the person follows: a question or the request to allow,
 // the goal, what came of it, and the plan as a map of its tasks in the order they can run. Beside it, and closable, are
 // the limits, usage and records, or the conversation of the task or orchestrator that is selected
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowUp, GitBranch, Play, RotateCcw, Square, Workflow } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { ultraTargetOf } from "@/state/paneIds";
 import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
 import { isSendKey } from "@/lib/keys";
+import { useHeldSelector } from "@/lib/visibility";
 import { isBusyStatus, useStore } from "@/state/store";
 import { NODE_HEIGHT, NODE_WIDTH, ultraMap } from "@/state/ultraMap";
 import { Spinner, StatusIcon, statusLabelKey } from "../icons";
@@ -44,7 +45,17 @@ function useNeedsPerson(session: string | null): boolean {
 const NODE = "flex flex-col rounded-[10px] border bg-card text-left text-xs hover:bg-accent";
 const CHOSEN = "border-foreground/50 bg-accent";
 
-function TaskNode({ task, workflow, selected, onSelect }: { task: UltraTask; workflow: WorkflowRecord; selected: boolean; onSelect: () => void }) {
+const TaskNode = memo(function TaskNode({
+  task,
+  workflow,
+  selected,
+  onSelect,
+}: {
+  task: UltraTask;
+  workflow: WorkflowRecord;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const t = useT();
   const running = workflow.status === "running";
   const tasks = workflow.ultra?.tasks ?? [];
@@ -86,9 +97,17 @@ function TaskNode({ task, workflow, selected, onSelect }: { task: UltraTask; wor
       </span>
     </button>
   );
-}
+});
 
-function OrchestratorNode({ workflow, selected, onSelect }: { workflow: WorkflowRecord; selected: boolean; onSelect: () => void }) {
+const OrchestratorNode = memo(function OrchestratorNode({
+  workflow,
+  selected,
+  onSelect,
+}: {
+  workflow: WorkflowRecord;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const t = useT();
   const ultra = workflow.ultra!;
   const running = workflow.status === "running";
@@ -115,20 +134,27 @@ function OrchestratorNode({ workflow, selected, onSelect }: { workflow: Workflow
       <ProfileChip profile={ultra.orchestrator_profile} bare />
     </button>
   );
-}
+});
 
 function PlanMap({ workflow, selected, onSelect }: { workflow: WorkflowRecord; selected: Selection | null; onSelect: (s: Selection) => void }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
+  const flooredWidth = Math.floor(width);
   const tasks = workflow.ultra!.tasks;
-  const map = useMemo(() => ultraMap(tasks, width), [tasks, width]);
+  // Recompute map geometry only when task topology or available pixel width changes, not on status/token/audit ticks
+  const topologyKey = tasks.map((x) => `${x.id}:${x.depends_on.join(",")}`).join("|");
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+  const map = useMemo(() => ultraMap(tasksRef.current, flooredWidth), [topologyKey, flooredWidth]); // eslint-disable-line react-hooks/exhaustive-deps
+  const taskById = useMemo(() => new Map(tasks.map((x) => [x.id, x])), [tasks]);
   const done = useMemo(() => new Set(tasks.filter((x) => x.status === "done").map((x) => x.id)), [tasks]);
   const chosen = selected?.startsWith("task:") ? selected.slice("task:".length) : null;
+  const selectOrchestrator = useCallback(() => onSelect("orchestrator"), [onSelect]);
   return (
     <div>
       <div ref={box} className="flex flex-col gap-4">
-        <OrchestratorNode workflow={workflow} selected={selected === "orchestrator"} onSelect={() => onSelect("orchestrator")} />
+        <OrchestratorNode workflow={workflow} selected={selected === "orchestrator"} onSelect={selectOrchestrator} />
         {tasks.length === 0 && workflow.status === "running" && <p className="m-0 text-xs text-muted-foreground">{t("subagent.wfPlanEmpty")}</p>}
         <div className="relative" style={{ width: map.width, height: map.height }}>
           <svg width={map.width} height={map.height} className="absolute inset-0 overflow-visible" aria-hidden>
@@ -148,11 +174,14 @@ function PlanMap({ workflow, selected, onSelect }: { workflow: WorkflowRecord; s
             })}
           </svg>
           <ol aria-label={t("subagent.ultraPlan")} className="m-0 list-none p-0">
-            {map.nodes.map(({ task, x, y }) => (
-              <li key={task.id} className="absolute" style={{ left: x, top: y }}>
-                <TaskNode task={task} workflow={workflow} selected={chosen === task.id} onSelect={() => onSelect(`task:${task.id}`)} />
-              </li>
-            ))}
+            {map.nodes.map(({ task, x, y }) => {
+              const latest = taskById.get(task.id) ?? task;
+              return (
+                <li key={task.id} className="absolute" style={{ left: x, top: y }}>
+                  <TaskNode task={latest} workflow={workflow} selected={chosen === task.id} onSelect={() => onSelect(`task:${task.id}`)} />
+                </li>
+              );
+            })}
           </ol>
         </div>
       </div>
@@ -593,7 +622,8 @@ export function UltraPane({ index, id }: { index: number; id: string }) {
   const t = useT();
   const target = ultraTargetOf(id);
   const sessionId = target?.sessionId ?? "";
-  const workflow = useStore((s) => (target ? s.workflows[target.workflowId] : undefined));
+  // Held while the tab is hidden so background workflow progress saves do not redraw an off-screen pane
+  const workflow = useStore(useHeldSelector((s) => (target ? s.workflows[target.workflowId] : undefined)));
   const asked = useStore((s) => !!s.sessions[sessionId]);
   const [read, setRead] = useState(false);
   // Read when the tab is shown first, and again if the record was dropped to save memory

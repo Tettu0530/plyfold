@@ -87,6 +87,8 @@ const SERVED_CHECK: Duration = Duration::from_secs(60);
 const REACH_CHECK: Duration = Duration::from_secs(30);
 /// Changes are gathered this long before they are sent
 const GATHER: Duration = Duration::from_millis(200);
+/// How long a built `state` payload may be reused across phones when nothing newer arrived
+const STATE_CACHE_TTL: Duration = Duration::from_secs(2);
 /// How the phone's page and this server talk. A page kept from one computer may meet a newer or older one: raise it when
 /// a page would misread what the other sends
 const PROTOCOL: u32 = 1;
@@ -149,6 +151,43 @@ struct Pairing {
     tries: u8,
 }
 
+#[derive(PartialEq, Eq)]
+struct StateMeta {
+    computer: Option<String>,
+    labels: Vec<(String, String)>,
+    sort: String,
+    chat_name: String,
+    order: Vec<String>,
+}
+
+struct CachedState {
+    built_at: Instant,
+    meta: StateMeta,
+    base: Value,
+    rendered: [Option<Arc<String>>; 3],
+}
+
+impl CachedState {
+    fn render(&mut self, access: Access) -> Arc<String> {
+        let index = match access {
+            Access::View => 0,
+            Access::Operate => 1,
+            Access::Full => 2,
+        };
+        if let Some(json) = &self.rendered[index] {
+            return json.clone();
+        }
+        // A page from before there was a third level (0.33) knows only the first two
+        let (shown_access, full) = if access == Access::Full { (Access::Operate, true) } else { (access, false) };
+        let mut data = self.base.clone();
+        data["access"] = json!(shown_access);
+        data["full"] = json!(full);
+        let json = Arc::new(serde_json::to_string(&data).unwrap_or_default());
+        self.rendered[index] = Some(json.clone());
+        json
+    }
+}
+
 pub(crate) struct Remote {
     engine: Engine,
     app: AppHandle,
@@ -171,6 +210,8 @@ pub(crate) struct Remote {
     /// The first request to the address is on its way, which gets the certificate
     warming: AtomicBool,
     look_again: Notify,
+    /// Shared `state` SSE payload across connected phones
+    state_cache: Mutex<Option<CachedState>>,
 }
 
 /// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once.
@@ -228,6 +269,7 @@ impl Remote {
             reach: watch::Sender::new(Reach::Trying),
             warming: AtomicBool::new(false),
             look_again: Notify::new(),
+            state_cache: Mutex::new(None),
         });
         tauri::async_runtime::spawn(remote.clone().run());
         tauri::async_runtime::spawn(remote.clone().announce());
@@ -1064,21 +1106,125 @@ fn raises_to_unrestricted(access: Option<plyfold_store::Access>, asked: plyfold_
 /// Whether a phone gets only a part of what the person is asked to allow
 fn too_long(w: &WorkflowRecord) -> bool {
     let long = |t: &str| t.chars().count() > MAX_DETAIL;
-    long(&w.script) || long(&w.inputs.to_string()) || w.ultra.as_ref().is_some_and(|u| long(&u.goal)) || long(&w.governance.commands.join("\n"))
+    let pending = w.status == WorkflowStatus::Pending;
+    (pending && (long(&w.script) || (!w.inputs.is_null() && long(&w.inputs.to_string()))))
+        || w.ultra.as_ref().is_some_and(|u| long(&u.goal))
+        || long(&w.governance.commands.join("\n"))
+}
+
+struct EmptyObject;
+
+impl Serialize for EmptyObject {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        serializer.serialize_map(Some(0))?.end()
+    }
+}
+
+/// Serialize `value` pretty-printed, stopping as soon as `limit` characters have been written
+fn pretty_cut(value: &Value, limit: usize) -> String {
+    struct Bounded {
+        buf: Vec<u8>,
+        chars: usize,
+        limit: usize,
+        cut: bool,
+    }
+    impl std::io::Write for Bounded {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if data.is_ascii() {
+                let rem = self.limit - self.chars;
+                if data.len() > rem {
+                    self.buf.extend_from_slice(&data[..rem]);
+                    self.chars = self.limit;
+                    self.cut = true;
+                    return Err(std::io::Error::other("limit"));
+                }
+                self.buf.extend_from_slice(data);
+                self.chars += data.len();
+                return Ok(data.len());
+            }
+            for &b in data {
+                if (b & 0xC0) != 0x80 {
+                    if self.chars == self.limit {
+                        self.cut = true;
+                        return Err(std::io::Error::other("limit"));
+                    }
+                    self.chars += 1;
+                }
+                self.buf.push(b);
+            }
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Bounded { buf: Vec::with_capacity(1024), chars: 0, limit, cut: false };
+    match serde_json::to_writer_pretty(&mut out, value) {
+        Ok(()) => String::from_utf8(out.buf).unwrap_or_default(),
+        Err(_) if out.cut => {
+            let mut s = String::from_utf8(out.buf).unwrap_or_default();
+            s.push('…');
+            s
+        }
+        Err(_) => String::new(),
+    }
+}
+
+#[derive(Serialize)]
+struct RemoteWorkflowView<'a> {
+    id: &'a str,
+    session_id: &'a str,
+    title: &'a str,
+    script: &'a str,
+    inputs: &'a Value,
+    profile: &'a Option<String>,
+    concurrency: u32,
+    status: WorkflowStatus,
+    phase: &'a Option<String>,
+    log: &'a [String],
+    agents: &'a [plyfold_store::WorkflowAgent],
+    result: Option<String>,
+    error: &'a Option<String>,
+    created_at: i64,
+    finished_at: Option<i64>,
+    governance: &'a plyfold_store::WorkflowGovernance,
+    audit: [(); 0],
+    tokens: u64,
+    question: &'a Option<plyfold_store::WorkflowQuestion>,
+    state: EmptyObject,
+    ultra: &'a Option<plyfold_store::UltraState>,
+    cut: bool,
 }
 
 /// A workflow as a phone shows it: what is asked in full, and of the rest what fits on its screen
 fn workflow_view(w: &WorkflowRecord) -> Value {
-    let mut v = serde_json::to_value(w).unwrap_or_default();
-    v["cut"] = json!(too_long(w));
-    v["audit"] = json!([]);
-    v["state"] = json!({});
-    v["log"] = json!(w.log[w.log.len().saturating_sub(40)..]);
-    if w.status != WorkflowStatus::Pending {
-        v["script"] = json!("");
-        v["inputs"] = Value::Null;
-    }
-    v["result"] = w.result.as_ref().map_or(Value::Null, |r| json!(cut(&serde_json::to_string_pretty(r).unwrap_or_default(), MAX_DETAIL)));
+    let pending = w.status == WorkflowStatus::Pending;
+    let view = RemoteWorkflowView {
+        id: &w.id,
+        session_id: &w.session_id,
+        title: &w.title,
+        script: if pending { &w.script } else { "" },
+        inputs: if pending { &w.inputs } else { &Value::Null },
+        profile: &w.profile,
+        concurrency: w.concurrency,
+        status: w.status,
+        phase: &w.phase,
+        log: &w.log[w.log.len().saturating_sub(40)..],
+        agents: &w.agents,
+        result: w.result.as_ref().map(|r| pretty_cut(r, MAX_DETAIL)),
+        error: &w.error,
+        created_at: w.created_at,
+        finished_at: w.finished_at,
+        governance: &w.governance,
+        audit: [],
+        tokens: w.tokens,
+        question: &w.question,
+        state: EmptyObject,
+        ultra: &w.ultra,
+        cut: too_long(w),
+    };
+    let mut v = serde_json::to_value(view).unwrap_or_default();
     trim(&mut v, MAX_DETAIL);
     if let Some(agents) = v["agents"].as_array_mut() {
         agents.iter_mut().for_each(|a| trim(a, 600));
@@ -1872,7 +2018,8 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
     let (mut list, mut log) = (true, query.session.is_some());
     let (mut info, mut last_info) = (query.session.is_some(), None);
     let (mut flows, mut last_flows) = (query.session.is_some(), None);
-    let mut last_state = Value::Null;
+    let mut last_state: Option<Arc<String>> = None;
+    let mut list_dirty_at = Instant::now();
     let mut after = query.after;
     let mut due = tokio::time::Instant::now();
     // The first of everything goes at once
@@ -1886,6 +2033,7 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 }
                 // What the device may do can have changed
                 list = true;
+                list_dirty_at = Instant::now();
             }
             event = engine_events.recv() => {
                 if let Ok(EngineEvent::Info { session_id, .. } | EngineEvent::Status { session_id, .. }) = &event {
@@ -1906,6 +2054,9 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 if (l || g || info || flows) && !gathering {
                     due = tokio::time::Instant::now() + GATHER;
                 }
+                if l {
+                    list_dirty_at = Instant::now();
+                }
                 list |= l;
                 log |= g;
                 gathering = list || log || info || flows;
@@ -1913,16 +2064,17 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
             () = tokio::time::sleep_until(due), if list || log || info || flows => {
                 gathering = false;
                 if std::mem::take(&mut list) {
+                    let dirty_at = list_dirty_at;
                     let source = remote.clone();
                     let Some(access) = remote.access(&device) else { return };
-                    let Ok(Some(data)) = tauri::async_runtime::spawn_blocking(move || state_data(&source, access)).await else { return };
+                    let Ok(Some(data)) = tauri::async_runtime::spawn_blocking(move || state_json(&source, access, dirty_at)).await else { return };
                     // A workflow tells every step it takes, and few of them change the list
-                    if data != last_state {
-                        let Ok(event) = Event::default().event("state").json_data(&data) else { return };
+                    if !last_state.as_ref().is_some_and(|prev| Arc::ptr_eq(prev, &data) || *prev == data) {
+                        let event = Event::default().event("state").data(data.as_str());
                         if tx.send(event).await.is_err() {
                             return;
                         }
-                        last_state = data;
+                        last_state = Some(data);
                     }
                 }
                 if std::mem::take(&mut flows) && let Some(session) = query.session.clone() {
@@ -1963,14 +2115,36 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
     }
 }
 
-/// The session list as the window's sidebar has it, with only what the phone shows (folders by name, not by path)
-fn state_data(remote: &Remote, access: Access) -> Option<Value> {
-    let engine = &remote.engine;
+/// The session list as the window's sidebar has it, shared across connected phones while fresh
+fn state_json(remote: &Remote, access: Access, dirty_at: Instant) -> Option<Arc<String>> {
     let state = remote.app.try_state::<AppState>()?;
-    let labels: HashMap<String, String> = state.config.read().unwrap().profiles.iter().filter_map(|(name, p)| Some((name.clone(), p.label.clone()?))).collect();
+    let mut labels: Vec<(String, String)> =
+        state.config.read().unwrap().profiles.iter().filter_map(|(name, p)| Some((name.clone(), p.label.clone()?))).collect();
+    labels.sort();
+    let (sort, chat_name, order) = {
+        let settings = state.settings.read().unwrap();
+        (settings.sidebar_sort.clone(), settings.chat_group_name.clone(), settings.sidebar_group_order.clone())
+    };
+    let meta = StateMeta { computer: remote.name.get().cloned(), labels, sort, chat_name, order };
+    let mut cache = remote.state_cache.lock().unwrap();
+    if let Some(cached) = cache.as_mut()
+        && cached.built_at >= dirty_at
+        && cached.built_at.elapsed() < STATE_CACHE_TTL
+        && cached.meta == meta
+    {
+        return Some(cached.render(access));
+    }
+    let started = Instant::now();
+    let base = build_state_base(&remote.engine, &meta)?;
+    let cached = cache.insert(CachedState { built_at: started, meta, base, rendered: [None, None, None] });
+    Some(cached.render(access))
+}
+
+fn build_state_base(engine: &Engine, meta: &StateMeta) -> Option<Value> {
+    let labels: HashMap<&str, &str> = meta.labels.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let mut names: HashMap<String, String> = HashMap::new();
     // Sessions that are there for an Ultra Workflow, which the window lists in their place
-    let runs: HashSet<String> = engine.ultra_runs().unwrap_or_default().into_iter().filter(|r| r.own).map(|r| r.session_id).collect();
+    let runs = engine.store().ultra_own_sessions().unwrap_or_default();
     let sessions: Vec<Value> = engine
         .store()
         .list_sessions()
@@ -1984,7 +2158,7 @@ fn state_data(remote: &Remote, access: Access) -> Option<Value> {
                 names.entry(path.into()).or_insert_with(|| Some(engine.repo_settings(path).name).filter(|n| !n.is_empty()).unwrap_or_else(last)).clone()
             });
             json!({
-                "id": s.id, "title": s.title, "agent": s.agent, "profile": s.profile, "label": labels.get(&s.profile), "status": s.status, "chat": s.chat,
+                "id": s.id, "title": s.title, "agent": s.agent, "profile": s.profile, "label": labels.get(s.profile.as_str()), "status": s.status, "chat": s.chat,
                 "branch": s.branch, "folder": folder, "repo_path": repo.map(folder_id), "updated_at": s.updated_at,
                 "pinned_at": s.pinned_at, "sort_rank": s.sort_rank, "delegate_of": s.delegate_of, "ultra": runs.contains(&s.id),
             })
@@ -1992,24 +2166,16 @@ fn state_data(remote: &Remote, access: Access) -> Option<Value> {
         .collect();
     let shown: HashSet<&str> = sessions.iter().filter_map(|s| s["id"].as_str()).collect();
     let waiting: Vec<_> = engine.waiting().iter().filter(|w| shown.contains(w.session_id.as_str())).map(Asked::new).collect();
-    let workflows: Vec<_> = engine
-        .store()
-        .unfinished_workflows()
-        .unwrap_or_default()
-        .iter()
-        .filter(|w| shown.contains(w.session_id.as_str()) && (w.status == WorkflowStatus::Pending || w.question.is_some()))
-        .map(workflow_view)
-        .collect();
-    // A page from before there was a third level (0.33) knows only the first two
-    let (access, full) = if access == Access::Full { (Access::Operate, true) } else { (access, false) };
-    let settings = state.settings.read().unwrap();
+    let workflows: Vec<_> =
+        engine.store().asking_workflows().unwrap_or_default().iter().filter(|w| shown.contains(w.session_id.as_str())).map(workflow_view).collect();
     let list = json!({
-        "sort": settings.sidebar_sort, "chat_name": settings.chat_group_name,
-        "order": settings.sidebar_group_order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
+        "sort": meta.sort, "chat_name": meta.chat_name,
+        "order": meta.order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
     });
-    Some(
-        json!({ "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "computer": remote.name.get(), "access": access, "full": full, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }),
-    )
+    Some(json!({
+        "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "computer": meta.computer,
+        "access": Value::Null, "full": false, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list,
+    }))
 }
 
 /// The workflows the open session asked for, oldest first
@@ -2017,8 +2183,7 @@ fn workflows_data(engine: &Engine, session: &str) -> Option<Value> {
     if !engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
         return None;
     }
-    let all = engine.workflows(session).ok()?;
-    let latest = &all[all.len().saturating_sub(MAX_WORKFLOWS)..];
+    let latest = engine.store().recent_workflows_of(session, MAX_WORKFLOWS).ok()?;
     Some(json!({ "session": session, "workflows": latest.iter().map(workflow_view).collect::<Vec<_>>() }))
 }
 
@@ -2033,15 +2198,14 @@ fn log_event(engine: &Engine, session: &str, after: i64) -> Option<(Event, i64)>
     if !store.get_session(session).is_ok_and(|s| visible(&s)) {
         return None;
     }
-    if after > 0 {
-        let history = store.history_since(session, after, 5000, shrink).ok()?;
-        if history.events.iter().map(|e| e.payload.len()).sum::<usize>() <= LOG_BUDGET {
-            if history.upto == after {
-                return None;
-            }
-            let data = json!({ "session": session, "reset": false, "events": history.events, "upto": history.upto });
-            return Some((Event::default().event("log").json_data(data).ok()?, history.upto));
+    if after > 0
+        && let Some(history) = store.history_since_within(session, after, 5000, LOG_BUDGET, shrink).ok()?
+    {
+        if history.upto == after {
+            return None;
         }
+        let data = json!({ "session": session, "reset": false, "events": history.events, "upto": history.upto });
+        return Some((Event::default().event("log").json_data(data).ok()?, history.upto));
     }
     let (history, cut) = store.history_tail(session, LOG_BUDGET, shrink).ok()?;
     let data = json!({ "session": session, "reset": true, "cut": cut, "events": history.events, "upto": history.upto });
@@ -2635,5 +2799,59 @@ mod tests {
         assert!(shrink(&mut image));
         assert!(image.payload.len() < 200);
         assert!(!shrink(&mut event(r#"{"params":{"update":{"sessionUpdate":"available_commands_update"}}}"#.into())));
+    }
+
+    #[test]
+    fn workflow_view_omits_audit_state_and_cuts_long_result() {
+        let mut w: WorkflowRecord = serde_json::from_value(json!({
+            "id": "w1",
+            "session_id": "s1",
+            "title": "Build",
+            "script": "run()",
+            "inputs": { "a": 1 },
+            "concurrency": 2,
+            "status": "done",
+            "log": (0..60).map(|i| format!("line {i}")).collect::<Vec<_>>(),
+            "agents": [{ "session": "c1", "prompt": "p".repeat(1000) }],
+            "result": { "text": "あ".repeat(MAX_DETAIL + 100) },
+            "created_at": 1,
+            "audit": [{ "at": 1, "kind": "step", "session": null, "text": "a" }],
+            "state": { "big": "x".repeat(500) }
+        }))
+        .unwrap();
+        let v = workflow_view(&w);
+        assert_eq!(v["audit"], json!([]));
+        assert_eq!(v["state"], json!({}));
+        assert_eq!(v["script"], json!(""));
+        assert_eq!(v["inputs"], Value::Null);
+        assert_eq!(v["log"].as_array().unwrap().len(), 40);
+        assert_eq!(v["log"][0], json!("line 20"));
+        assert_eq!(v["cut"], json!(false));
+        assert_eq!(v["agents"][0]["prompt"].as_str().unwrap().chars().count(), 601);
+        let expected_result = cut(&serde_json::to_string_pretty(w.result.as_ref().unwrap()).unwrap(), MAX_DETAIL);
+        assert_eq!(v["result"].as_str().unwrap(), expected_result);
+
+        w.status = WorkflowStatus::Pending;
+        let pending = workflow_view(&w);
+        assert_eq!(pending["script"], json!("run()"));
+        assert_eq!(pending["inputs"], json!({ "a": 1 }));
+    }
+
+    #[test]
+    fn cached_state_reuses_rendered_json_per_access() {
+        let meta = StateMeta { computer: Some("Mac".into()), labels: vec![], sort: "recent".into(), chat_name: String::new(), order: vec![] };
+        let mut cached = CachedState {
+            built_at: Instant::now(),
+            meta,
+            base: json!({ "protocol": PROTOCOL, "access": Value::Null, "full": false, "sessions": [] }),
+            rendered: [None, None, None],
+        };
+        let a = cached.render(Access::Operate);
+        let b = cached.render(Access::Operate);
+        let full = cached.render(Access::Full);
+        assert!(Arc::ptr_eq(&a, &b));
+        let full_v: Value = serde_json::from_str(&full).unwrap();
+        assert_eq!(full_v["access"], json!("operate"));
+        assert_eq!(full_v["full"], json!(true));
     }
 }

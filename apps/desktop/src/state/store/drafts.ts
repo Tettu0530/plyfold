@@ -13,6 +13,7 @@ import { profilesOn } from "./links";
 import { addNotice, promptItem, type TranscriptItem } from "../transcript";
 import { isListed, isListedRecord, newView } from "./sessions";
 import { dropComposerDrafts, saveComposerDraft } from "../composerDrafts";
+import { forgetGithubStart } from "../githubStart";
 import { openTabs, swapTab } from "./tabs";
 import { paneOf, placeTab, tabsAt } from "../paneTabs";
 import { besideInViews } from "../viewTabs";
@@ -118,6 +119,7 @@ export const draftActions = (set: SetState, get: GetState) =>
             const drafts = { ...s.drafts };
             delete drafts[id];
             dropComposerDrafts([id]);
+            forgetGithubStart(id);
             return { sessions, drafts, ...swapTab(s, id, rec.id) };
           });
           if (placed.length > 0) {
@@ -323,6 +325,7 @@ export const draftActions = (set: SetState, get: GetState) =>
           const drafts = { ...s.drafts };
           delete drafts[id];
           dropComposerDrafts([id]);
+          forgetGithubStart(id);
           // The view may already be there from SessionCreated, made before the workspace was set: keep it, with this record
           const cur = s.sessions[rec.id];
           const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
@@ -390,6 +393,7 @@ export const draftActions = (set: SetState, get: GetState) =>
           const drafts = { ...s.drafts };
           delete drafts[draftId];
           dropComposerDrafts([draftId]);
+          forgetGithubStart(draftId);
           return { drafts, sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
         });
         if (createdId) await loadSession(rec.id);

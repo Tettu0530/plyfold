@@ -93,19 +93,21 @@ export function Sidebar() {
     [records, ultraRuns],
   );
   const viewTabs = useStore((s) => s.viewTabs);
-  const open = new Set(openTabs({ panes, paneTabs, layout }));
-  const busyUltra = listed.flatMap((r) => (ultraRunsOf(ultraRuns, r.id).some((u) => u.status === "running" || u.status === "pending") ? [r.id] : []));
+  const open = useMemo(() => new Set(openTabs({ panes, paneTabs, layout })), [panes, paneTabs, layout]);
   // Sessions in a view put away count as open: their rows stay
-  const hidden = hideSuspended
-    ? hiddenBySuspendFilter(
-        listed,
-        new Set([...[...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))].map((id) => ultraTargetOf(id)?.sessionId ?? id), ...busyUltra]),
-      )
-    : null;
+  const hidden = useMemo(() => {
+    if (!hideSuspended) return null;
+    const busyUltra = listed.flatMap((r) => (ultraRunsOf(ultraRuns, r.id).some((u) => u.status === "running" || u.status === "pending") ? [r.id] : []));
+    return hiddenBySuspendFilter(
+      listed,
+      new Set([...[...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))].map((id) => ultraTargetOf(id)?.sessionId ?? id), ...busyUltra]),
+    );
+  }, [hideSuspended, listed, ultraRuns, open, viewTabs]);
   const hiddenKey = hidden ? [...hidden].join("\0") : "";
   const computers = useLinks((l) => l.computers);
   const { pinned, groups, linked } = useMemo(() => {
-    const shown = hiddenKey ? listed.filter((r) => !hiddenKey.split("\0").includes(r.id)) : listed;
+    const hiddenSet = hiddenKey ? new Set(hiddenKey.split("\0")) : null;
+    const shown = hiddenSet ? listed.filter((r) => !hiddenSet.has(r.id)) : listed;
     return {
       pinned: pinnedOf(shown),
       groups: groupsOf(

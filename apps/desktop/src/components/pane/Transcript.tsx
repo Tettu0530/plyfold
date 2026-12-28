@@ -16,7 +16,7 @@ import { Working, workingLabel } from "./MessageActions";
 import { WindowToolText } from "./ToolCall";
 import { ToolText } from "./ToolCalls";
 import { type State, useStore } from "@/state/store";
-import { useHeldSelector } from "@/lib/visibility";
+import { useHeldSelector, useVisible } from "@/lib/visibility";
 import { dayOf } from "./TranscriptTime";
 import { updateSegments, type SegmentsCache } from "@/state/toolGroups";
 import { ToBottomButton, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
@@ -177,15 +177,25 @@ export function Transcript({
     lastInput.current = performance.now();
     if (e.deltaY < 0) leave();
   };
+  const clearPointer = useRef<(() => void) | null>(null);
+  useEffect(() => () => clearPointer.current?.(), []);
   const onPointerDown = () => {
     pointerDown.current = true;
     lastInput.current = performance.now();
+    clearPointer.current?.();
     const up = () => {
       pointerDown.current = false;
       lastInput.current = performance.now();
+      clearPointer.current?.();
     };
-    window.addEventListener("pointerup", up, { once: true });
-    window.addEventListener("pointercancel", up, { once: true });
+    const cleanup = () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (clearPointer.current === cleanup) clearPointer.current = null;
+    };
+    clearPointer.current = cleanup;
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
   const onTouchMove = () => {
     lastInput.current = performance.now();
@@ -352,9 +362,10 @@ export function Transcript({
   );
   const canReply = !!onReply;
   const reply = useMemo(() => (canReply ? (text: string) => handlers.current.onReply?.(text) : undefined), [canReply]);
-  const selection = useSaidSelection(root, canReply);
+  const visible = useVisible();
+  const selection = useSaidSelection(root, canReply && visible);
   const area = selection && root?.parentElement?.getBoundingClientRect();
-  const scrolled = root?.getBoundingClientRect();
+  const scrolled = selection && root?.getBoundingClientRect();
   // Gone once the text is scrolled out of view
   const replyAt =
     selection && area && scrolled && selection.bottom > scrolled.top && selection.y < scrolled.bottom

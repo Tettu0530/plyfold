@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventRecord } from "@/lib/types";
-import { mergeLog, readLast } from "./feed";
+import { keepLog, mergeLog, readLast, type Log } from "./feed";
 
 const event = (id: number): EventRecord => ({ id, session_id: "s", ts: 0, kind: "note", payload: String(id) });
 const ids = (events: EventRecord[]) => events.map((e) => e.id);
@@ -23,6 +23,18 @@ describe("the phone's copy of a conversation", () => {
 
   it("starts over when the computer says so", () => {
     expect(ids(mergeLog(first, { session: "s", reset: true, events: [event(9)], upto: 9 }).events)).toEqual([9]);
+  });
+
+  it("evicts oldest inactive session logs above the LRU limit", () => {
+    let logs: Record<string, Log> = {};
+    let evictedAll: string[] = [];
+    for (let i = 1; i <= 8; i++) {
+      const res = keepLog(logs, { session: `s${i}`, reset: true, events: [event(i)], upto: i }, "s1", 4);
+      logs = res.logs;
+      evictedAll = [...evictedAll, ...res.evicted];
+    }
+    expect(Object.keys(logs)).toEqual(["s1", "s6", "s7", "s8"]);
+    expect(evictedAll).toEqual(["s2", "s3", "s4", "s5"]);
   });
 });
 

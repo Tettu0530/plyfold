@@ -482,6 +482,17 @@ impl Store {
 
     /// Every Ultra Workflow, oldest first, as the list of sessions shows it
     pub fn ultra_runs(&self) -> Result<Vec<UltraRun>, StoreError> {
+        #[derive(Default, Deserialize)]
+        struct TaskStatusOnly {
+            #[serde(default)]
+            status: UltraTaskStatus,
+        }
+        #[derive(Default, Deserialize)]
+        struct UltraTaskCounts {
+            #[serde(default)]
+            tasks: Vec<TaskStatusOnly>,
+        }
+
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached(
             "SELECT id, session_id, title, status, question IS NOT NULL, created_at, finished_at, ultra,
@@ -489,7 +500,7 @@ impl Store {
              FROM workflows w WHERE ultra IS NOT NULL ORDER BY created_at, id",
         )?;
         let runs = stmt.query_map([], |r| {
-            let tasks = serde_json::from_str::<UltraState>(&r.get::<_, String>(7)?).unwrap_or_default().tasks;
+            let tasks = serde_json::from_str::<UltraTaskCounts>(&r.get::<_, String>(7)?).unwrap_or_default().tasks;
             Ok(UltraRun {
                 id: r.get(0)?,
                 session_id: r.get(1)?,
@@ -506,6 +517,20 @@ impl Store {
         Ok(runs.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Sessions that exist solely for an Ultra Workflow (nothing was prompted before the workflow was created),
+    /// read without parsing any `ultra` JSON
+    pub fn ultra_own_sessions(&self) -> Result<std::collections::HashSet<String>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT DISTINCT w.session_id
+             FROM workflows w
+             WHERE w.ultra IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = w.session_id AND e.usage_kind = 'prompt' AND e.ts < w.created_at)",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn rename_workflow(&self, id: &str, title: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         let n = conn.prepare_cached("UPDATE workflows SET title = ?2 WHERE id = ?1")?.execute(params![id, title])?;
@@ -519,10 +544,27 @@ impl Store {
         Ok(stmt.query_map([session_id], workflow_row)?.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Up to `limit` most recent workflows a session asked for, oldest first
+    pub fn recent_workflows_of(&self, session_id: &str, limit: usize) -> Result<Vec<WorkflowRecord>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(&format!("{WORKFLOW_COLUMNS} WHERE session_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2"))?;
+        let mut rows = stmt.query_map(params![session_id, limit as i64], workflow_row)?.collect::<Result<Vec<_>, _>>()?;
+        rows.reverse();
+        Ok(rows)
+    }
+
     /// Workflows of any session waiting to be allowed or running, oldest first
     pub fn unfinished_workflows(&self) -> Result<Vec<WorkflowRecord>, StoreError> {
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached(&format!("{WORKFLOW_COLUMNS} WHERE status IN ('pending', 'running') ORDER BY created_at, id"))?;
+        Ok(stmt.query_map([], workflow_row)?.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Workflows waiting for the person to allow them or answer a question, oldest first
+    pub fn asking_workflows(&self) -> Result<Vec<WorkflowRecord>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn
+            .prepare_cached(&format!("{WORKFLOW_COLUMNS} WHERE status = 'pending' OR (status = 'running' AND question IS NOT NULL) ORDER BY created_at, id"))?;
         Ok(stmt.query_map([], workflow_row)?.collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -580,5 +622,99 @@ mod tests {
         assert_eq!(Access::FullAccess.at_most(Access::WorkspaceWrite), Access::WorkspaceWrite);
         assert_eq!(Access::Unrestricted.at_most(Access::FullAccess), Access::FullAccess);
         assert_eq!(Access::FullAccess.at_most(Access::Unrestricted), Access::FullAccess);
+    }
+
+    #[test]
+    fn ultra_and_asking_queries_use_partial_indexes_and_return_expected_rows() {
+        use super::*;
+        use crate::{EventKind, NewSession, Store};
+
+        let store = Store::open_in_memory().unwrap();
+        let s_own = store.create_session(NewSession { title: "own".into(), profile: "p".into(), agent: "a".into(), ..Default::default() }).unwrap();
+        let s_chat = store.create_session(NewSession { title: "chat".into(), profile: "p".into(), agent: "a".into(), ..Default::default() }).unwrap();
+        store.append_event(&s_chat.id, EventKind::FrameOut, r#"{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"prompt":[]}}"#).unwrap();
+
+        let make =
+            |id: &str, sid: &str, status: WorkflowStatus, question: Option<WorkflowQuestion>, ultra: Option<UltraState>, created_at: i64| WorkflowRecord {
+                id: id.into(),
+                session_id: sid.into(),
+                title: id.into(),
+                script: String::new(),
+                inputs: serde_json::Value::Null,
+                profile: None,
+                concurrency: 2,
+                status,
+                phase: None,
+                log: Vec::new(),
+                agents: Vec::new(),
+                result: None,
+                error: None,
+                created_at,
+                finished_at: None,
+                governance: WorkflowGovernance::default(),
+                audit: Vec::new(),
+                tokens: 0,
+                question,
+                state: Default::default(),
+                ultra,
+            };
+        let now = now_ms() + 10_000;
+        let ultra = |done: usize, total: usize| {
+            Some(UltraState {
+                goal: "g".into(),
+                orchestrator_profile: "p".into(),
+                tasks: (0..total)
+                    .map(|i| UltraTask {
+                        id: format!("t{i}"),
+                        status: if i < done { UltraTaskStatus::Done } else { UltraTaskStatus::Planned },
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        };
+        store.insert_workflow(&make("w_own", &s_own.id, WorkflowStatus::Running, None, ultra(2, 5), now)).unwrap();
+        store
+            .insert_workflow(&make(
+                "w_ask",
+                &s_chat.id,
+                WorkflowStatus::Running,
+                Some(WorkflowQuestion { question: "pick?".into(), ..Default::default() }),
+                ultra(1, 3),
+                now + 1,
+            ))
+            .unwrap();
+        store.insert_workflow(&make("w_pend", &s_chat.id, WorkflowStatus::Pending, None, None, now + 2)).unwrap();
+        store.insert_workflow(&make("w_done", &s_chat.id, WorkflowStatus::Done, None, None, now + 3)).unwrap();
+
+        let runs = store.ultra_runs().unwrap();
+        assert_eq!(runs.len(), 2);
+        assert_eq!((runs[0].id.as_str(), runs[0].done, runs[0].total, runs[0].own), ("w_own", 2, 5, true));
+        assert_eq!((runs[1].id.as_str(), runs[1].done, runs[1].total, runs[1].own), ("w_ask", 1, 3, false));
+
+        let own = store.ultra_own_sessions().unwrap();
+        assert!(own.contains(&s_own.id) && !own.contains(&s_chat.id));
+
+        let asking: Vec<String> = store.asking_workflows().unwrap().into_iter().map(|w| w.id).collect();
+        assert_eq!(asking, vec!["w_ask", "w_pend"]);
+
+        let recent: Vec<String> = store.recent_workflows_of(&s_chat.id, 2).unwrap().into_iter().map(|w| w.id).collect();
+        assert_eq!(recent, vec!["w_pend", "w_done"]);
+
+        // Verify SQLite uses the partial indexes for all three queries
+        let plan = |sql: &str| -> String {
+            let conn = store.read_conn();
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+        let ultra_plan = plan(
+            "SELECT id, session_id, title, status, question IS NOT NULL, created_at, finished_at, ultra,
+                    NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = w.session_id AND e.usage_kind = 'prompt' AND e.ts < w.created_at)
+             FROM workflows w WHERE ultra IS NOT NULL ORDER BY created_at, id",
+        );
+        assert!(ultra_plan.contains("workflows_ultra"), "{ultra_plan}");
+        assert!(ultra_plan.contains("events_prompt_by_session"), "{ultra_plan}");
+        let asking_plan = plan("SELECT id FROM workflows WHERE status = 'pending' OR (status = 'running' AND question IS NOT NULL) ORDER BY created_at, id");
+        assert!(asking_plan.contains("workflows_asking"), "{asking_plan}");
     }
 }

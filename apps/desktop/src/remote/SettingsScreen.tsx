@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { LANGS, useT, type MessageKey } from "@/i18n";
 import type { ThemeSetting } from "@/lib/theme";
 import { computerName, type Computer } from "./computers";
-import type { Access, Feed } from "./feed";
+import type { Access, FeedSummary } from "./feed";
 import { useInstall } from "./install";
 import { changeLang, changeTheme, savedLang, savedTheme } from "./look";
 import { go } from "./nav";
@@ -16,7 +16,7 @@ import { Row, Rows, Scroll, SheetRow, TopBar } from "./ui";
 const STATE: Record<Access, MessageKey> = { view: "remote.stateView", operate: "remote.stateOperate", full: "remote.stateFull" };
 
 /** How things are with a computer, in a few words */
-export function stateOf(feed: Feed | undefined): MessageKey {
+export function stateOf(feed: FeedSummary | undefined): MessageKey {
   switch (feed?.phase) {
     case "live":
       return STATE[feed.access];
@@ -41,7 +41,7 @@ export function SettingsScreen({
   notifications,
 }: {
   computers: Computer[];
-  feeds: Record<string, Feed>;
+  feeds: Record<string, FeedSummary>;
   notifications: ReturnType<typeof usePush>;
 }) {
   const t = useT();

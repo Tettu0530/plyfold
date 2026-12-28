@@ -173,6 +173,20 @@ impl Store {
         self.events_flushed(session_id, after, limit)
     }
 
+    /// Stream `(kind, payload)` of up to `limit` events after `after`, avoiding allocating rows that the caller skips
+    pub fn visit_events_after(&self, session_id: &str, after: i64, limit: usize, mut visit: impl FnMut(EventKind, &str)) -> Result<(), StoreError> {
+        self.flush();
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached("SELECT kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3")?;
+        let mut rows = stmt.query(params![session_id, after, limit as i64])?;
+        while let Some(row) = rows.next()? {
+            let kind = EventKind::parse(row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?);
+            let payload = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            visit(kind, payload);
+        }
+        Ok(())
+    }
+
     /// `events` without waiting for queued events; the caller has flushed
     pub(crate) fn events_flushed(&self, session_id: &str, after: Option<i64>, limit: usize) -> Result<Vec<EventRecord>, StoreError> {
         let conn = self.read_conn();

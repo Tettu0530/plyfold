@@ -174,7 +174,7 @@ impl Engine {
     /// What git thinks of each changed or new file. A worktree whose .git was changed shows no marks
     pub fn file_states(&self, root: &Path) -> Result<Vec<FileState>, CoreError> {
         self.check_repo(root)?;
-        Ok(self.verify_folder(root).map(|()| plyfold_worktree::explore::file_states(root)).unwrap_or_default())
+        Ok(crate::git::verify_worktree_folder(&self.inner, root).map(|()| plyfold_worktree::explore::file_states(root)).unwrap_or_default())
     }
 
     /// One file's change against the last commit

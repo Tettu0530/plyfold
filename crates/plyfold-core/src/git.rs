@@ -751,12 +751,17 @@ impl Engine {
     }
 }
 
-pub(crate) fn verify_folder(inner: &Inner, dir: &Path) -> Result<(), CoreError> {
-    let sessions = inner.store.list_sessions()?;
+pub(crate) fn verify_worktree_folder(inner: &Inner, dir: &Path) -> Result<(), CoreError> {
+    let sessions = inner.store.list_worktree_sessions()?;
     let owner = sessions.iter().find(|r| r.worktree_path.as_deref().is_some_and(|path| dir.starts_with(path)));
     if let Some(wt) = owner.and_then(worktree_of) {
         plyfold_worktree::verify(&wt)?;
     }
+    Ok(())
+}
+
+pub(crate) fn verify_folder(inner: &Inner, dir: &Path) -> Result<(), CoreError> {
+    verify_worktree_folder(inner, dir)?;
     inner.check_repo(dir)
 }
 

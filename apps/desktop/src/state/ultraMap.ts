@@ -44,17 +44,31 @@ export function stagesOf(tasks: readonly UltraTask[]): UltraTask[][] {
 }
 
 /** Where a line leaving at `from` can run down past the nodes between: straight on if nothing is in its way, else the
- * nearest gap beside one of them */
-function passage(from: number, to: number, between: readonly MapNode[]): number {
-  const beside = between.flatMap((n) => [n.x + NODE_WIDTH + GAP_X / 2, n.x - GAP_X / 2]);
-  const clear = [from, ...beside].filter(
-    (x) =>
-      between.every((n) => x <= n.x - GAP_X / 2 || x >= n.x + NODE_WIDTH + GAP_X / 2) &&
-      // Room for the two bends of a sidestep
-      (x === from || Math.abs(x - from) >= GAP_ROW),
-  );
-  const cost = (x: number) => Math.abs(x - from) + Math.abs(x - to);
-  return clear.reduce((best, x) => (cost(x) < cost(best) ? x : best), clear[0] ?? from);
+ * nearest gap beside one of them. `xs` holds unique column left positions of intermediate nodes */
+function passage(from: number, to: number, xs: readonly number[]): number {
+  const isClear = (x: number) => {
+    if (x !== from && Math.abs(x - from) < GAP_ROW) return false;
+    for (let i = 0; i < xs.length; i++) {
+      if (x > xs[i] - GAP_X / 2 && x < xs[i] + NODE_WIDTH + GAP_X / 2) return false;
+    }
+    return true;
+  };
+  let best = from;
+  let bestCost = Infinity;
+  const consider = (x: number) => {
+    if (!isClear(x)) return;
+    const cost = Math.abs(x - from) + Math.abs(x - to);
+    if (cost < bestCost) {
+      best = x;
+      bestCost = cost;
+    }
+  };
+  consider(from);
+  for (let i = 0; i < xs.length; i++) {
+    consider(xs[i] + NODE_WIDTH + GAP_X / 2);
+    consider(xs[i] - GAP_X / 2);
+  }
+  return best;
 }
 
 export function ultraMap(tasks: readonly UltraTask[], available: number): UltraMap {
@@ -75,21 +89,36 @@ export function ultraMap(tasks: readonly UltraTask[], available: number): UltraM
     y += rows * NODE_HEIGHT + (rows - 1) * GAP_ROW + GAP_STAGE;
   }
   const at = new Map(nodes.map((n) => [n.task.id, n]));
+  const rowYs = new Set(nodes.map((n) => n.y));
+  // Unique column x positions per row y (nodes are already in non-decreasing y order)
+  const rowXs: { y: number; xs: number[] }[] = [];
+  for (const n of nodes) {
+    const last = rowXs[rowXs.length - 1];
+    if (last && last.y === n.y) last.xs.push(n.x);
+    else rowXs.push({ y: n.y, xs: [n.x] });
+  }
   const edges = nodes.flatMap((to) =>
     [...new Set(to.task.depends_on)].flatMap((id) => {
       const from = at.get(id);
       if (!from || from.y >= to.y) return [];
       const [x1, y1, x2, y2] = [from.x + NODE_WIDTH / 2, from.y + NODE_HEIGHT, to.x + NODE_WIDTH / 2, to.y];
       const bend = GAP_STAGE / 2;
-      const between = nodes.filter((n) => n.y > from.y && n.y < to.y);
-      if (between.length === 0) return [{ from: id, to: to.task.id, path: `M${x1} ${y1}C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}` }];
+      const betweenXs: number[] = [];
+      for (const row of rowXs) {
+        if (row.y <= from.y) continue;
+        if (row.y >= to.y) break;
+        for (const x of row.xs) {
+          if (!betweenXs.includes(x)) betweenXs.push(x);
+        }
+      }
+      if (betweenXs.length === 0) return [{ from: id, to: to.task.id, path: `M${x1} ${y1}C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}` }];
       // Rows in between: past them, so the line does not run behind a task it has nothing to do with
-      const gap = passage(x1, x2, between);
+      const gap = passage(x1, x2, betweenXs);
       const r = GAP_ROW / 2;
       const turn = gap < x1 ? -r : r;
       const out = gap === x1 ? `M${x1} ${y1}` : `M${x1} ${y1}Q${x1} ${y1 + r} ${x1 + turn} ${y1 + r}H${gap - turn}Q${gap} ${y1 + r} ${gap} ${y1 + 2 * r}`;
       // A stage's own further rows leave only the small gap above them: turn into it square, not in a wide curve
-      const tight = nodes.some((n) => n.y === to.y - NODE_HEIGHT - GAP_ROW);
+      const tight = rowYs.has(to.y - NODE_HEIGHT - GAP_ROW);
       const side = x2 < gap ? -r : r;
       const into = !tight
         ? `V${y2 - GAP_STAGE}C${gap} ${y2 - bend} ${x2} ${y2 - bend} ${x2} ${y2}`

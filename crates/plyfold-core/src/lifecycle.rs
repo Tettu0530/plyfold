@@ -486,6 +486,7 @@ impl Engine {
         inner.approval_modes.lock().unwrap().remove(id);
         inner.reviews.lock().unwrap().remove(id);
         inner.tool_tallies.lock().unwrap().remove(id);
+        inner.finished_activity.lock().unwrap().remove(id);
         inner.answers.lock().unwrap().remove(id);
         inner.workflow_access.lock().unwrap().remove(id);
         inner.hook_prompts.lock().unwrap().remove(id);
