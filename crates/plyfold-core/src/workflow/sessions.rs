@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::calls::{AgentCall, Workspace, agent_call, prompt_with_schema, reply_call};
 use super::{MAX_SESSIONS, PROMPT_SHOWN, Running, clip, push_audit, ultra};
 use crate::delegate::{TurnEnd, turn_end};
+use crate::sessions::StartCommit;
 use crate::{Category, Engine, StartSession};
 
 /// Times a session is asked again for an answer that does not match the schema
@@ -137,7 +138,11 @@ impl Engine {
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
                 let base = match found {
-                    Ok(base) => base,
+                    Ok(commit) => {
+                        let theirs = req.from.as_ref().and_then(|from| self.inner.workflow_access.lock().unwrap().get(from).map(|(a, _)| *a));
+                        let set_up = access.runs_commands() || theirs.is_some_and(plyfold_store::Access::runs_commands);
+                        commit.map(|commit| StartCommit { commit, set_up })
+                    }
                     Err(e) => {
                         unplace(None);
                         return Err(e);

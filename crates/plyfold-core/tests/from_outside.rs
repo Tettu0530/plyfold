@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use plyfold_core::repos::RepoSettings;
 use plyfold_core::setup::SetupProgress;
-use plyfold_core::{Engine, EngineOptions, StartSession};
+use plyfold_core::{Engine, EngineEvent, EngineOptions, StartSession};
 use plyfold_profile::{Config, MemoryStore};
 use plyfold_store::SessionRecord;
 
@@ -114,4 +114,48 @@ async fn setup_runs_in_a_forks_pull_request_only_once_the_person_allows_it_there
         assert_eq!(prepared(&session).as_deref(), allow.then_some("theirs"));
         eng.close_session(&session.id).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn setup_does_not_run_on_the_work_of_a_session_that_may_run_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    // What the setup makes is not part of a session's work
+    std::fs::write(repo.join(".gitignore"), "prepared.txt\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "first"]);
+    let eng = engine(&root.path().join("state"));
+    let settings = RepoSettings { setup: "echo ours > prepared.txt".into(), ..Default::default() };
+    eng.set_repo_settings(&repo.canonicalize().unwrap().display().to_string(), settings).unwrap();
+    let lead = start(&eng, &repo, None).await.unwrap();
+    let script = r#"
+        const first = await plyfold.agent({ prompt: "permission edit" });
+        const next = await plyfold.agent({ prompt: "hi", from: first.session });
+        return [first.session, next.session];
+    "#;
+    for (access, runs) in [("workspace_write", false), ("full_access", true)] {
+        let mut rx = eng.subscribe();
+        let req = serde_json::from_value(serde_json::json!({ "script": script, "title": "t", "profile": "mock", "access": access })).unwrap();
+        let w = eng.request_workflow(&lead.id, req).await.unwrap();
+        eng.approve_workflow(&w.id, None).unwrap();
+        let done = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                if let Ok(EngineEvent::Workflow { workflow }) = rx.recv().await
+                    && workflow.id == w.id
+                    && workflow.status.finished()
+                {
+                    break workflow;
+                }
+            }
+        })
+        .await
+        .expect("the workflow did not finish");
+        let ids: Vec<String> = serde_json::from_value(done.result.clone().unwrap()).unwrap();
+        let [first, next] = [0, 1].map(|i| prepared(&eng.store().get_session(&ids[i]).unwrap()));
+        assert_eq!(first.as_deref(), Some("ours"), "the repository's own files");
+        assert_eq!(next.is_some(), runs, "{access}");
+    }
+    eng.close_session(&lead.id).await.unwrap();
 }
