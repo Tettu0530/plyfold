@@ -157,6 +157,17 @@ export function cancelGithubClone(id: string) {
   void api.githubCancelClone(id);
 }
 
+/** Release state held for a draft that was closed or started */
+export function forgetGithubStart(id: string) {
+  stopped.delete(id);
+  useGithubStarts.setState((s) => {
+    if (!(id in s)) return s;
+    const next = { ...s };
+    delete next[id];
+    return next;
+  }, true);
+}
+
 export const dismissSetup = (id: string) => patch(id, { suggest: null, error: null });
 
 /** Keep the suggested command as the repository's setup: it runs in each new worktree from now on */

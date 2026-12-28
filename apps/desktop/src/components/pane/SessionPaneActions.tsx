@@ -236,7 +236,14 @@ function SubagentsButton({ parentId }: { parentId: string }) {
 function CompareButton({ group, from }: { group: string; from: string }) {
   const t = useT();
   const open = useStore((s) => leavesShowing(s, comparePaneOf(group)));
-  const count = useStore((s) => Object.values(s.records).filter((r) => isListedRecord(r) && r.run_group === group).length);
+  const count = useStore((s) => {
+    let n = 0;
+    for (const key in s.records) {
+      const r = s.records[key];
+      if (isListedRecord(r) && r.run_group === group) n++;
+    }
+    return n;
+  });
   return (
     <button
       type="button"

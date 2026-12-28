@@ -1651,6 +1651,38 @@ describe("session side panels", () => {
     }
   });
 
+  it("keeps finished workflow records pinned while an Ultra Workflow tab is open", () => {
+    const original = useStore.getState();
+    const makeLoaded = (id: string): SessionView => ({
+      ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],
+      historyLoaded: true,
+      transcript: { items: [{ kind: "agent", text: `hello ${id}` }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
+    });
+    const wf = (id: string, session_id: string, status: string) => ({ id, session_id, status }) as unknown as WorkflowRecord;
+    useStore.setState({
+      layout: preset(1),
+      panes: ["ultra:a:w1"],
+      paneTabs: { 0: ["ultra:a:w1"] },
+      focusedPane: 0,
+      paneCount: 1,
+      sessions: { a: makeLoaded("a") },
+      sideChats: {},
+      sidePanels: {},
+      queues: {},
+      find: null,
+      workflows: { w1: wf("w1", "a", "done") },
+      workflowsBySession: { a: ["w1"] },
+    });
+    try {
+      evictInactiveTranscripts(0);
+      const st = useStore.getState();
+      expect(st.sessions.a.historyLoaded).toBe(true);
+      expect(Object.keys(st.workflows)).toEqual(["w1"]);
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
   it("releases transcripts on trash and cleans up auxiliary maps on delete", async () => {
     const original = useStore.getState();
     const s1View: SessionView = {

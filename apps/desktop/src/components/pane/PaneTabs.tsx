@@ -85,7 +85,8 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   });
   const ultra = useStore((s) => {
     const target = ultraTargetOf(id);
-    return target ? (s.workflows[target.workflowId] ?? s.ultraRuns[target.workflowId]) : undefined;
+    // Prefer the lightweight UltraRun summary so log/audit/token ticks do not redraw the tab label
+    return target ? (target.workflowId in s.ultraRuns ? s.ultraRuns[target.workflowId] : s.workflows[target.workflowId]) : undefined;
   });
   const asking = useStore((s) => isAsking(s.pending[id]));
   const resting = useStore((s) => isResting(s.sessions[id]));

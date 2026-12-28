@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import type { KeptBranch } from "@/lib/types";
 import type { EffortPreferences, GetState, SetState, State } from "./types";
 import { withoutKeys } from "./sessions";
-import { dropComposerDrafts } from "../composerDrafts";
+import { dropComposerDrafts, dropUltraDraftsOf } from "../composerDrafts";
 import { withoutTabs } from "../viewTabs";
 import { storeApi } from "./access";
 import { loadedSessionOrder } from "./eviction";
@@ -38,13 +38,16 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     }
   }
   let workflows = s.workflows;
+  const lostWorkflows = new Set<string>();
   for (const id of removed) {
     for (const wid of s.workflowsBySession[id] ?? []) {
+      lostWorkflows.add(wid);
       if (workflows === s.workflows) workflows = { ...s.workflows };
       delete workflows[wid];
     }
   }
   const lostRuns = Object.values(s.ultraRuns).filter((r) => removed.has(r.session_id));
+  for (const r of lostRuns) lostWorkflows.add(r.id);
   let sideChats = withoutKeys(s.sideChats, removed);
   for (const [mainId, side] of Object.entries(sideChats)) {
     if (!side.id || !removed.has(side.id)) continue;
@@ -52,12 +55,14 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     delete sideChats[mainId];
   }
   dropComposerDrafts(removed);
+  dropUltraDraftsOf(removed);
   const patch: Partial<State> = {
     sessions: withoutKeys(s.sessions, removed),
     subagents,
     subagentsByParent: withoutKeys(s.subagentsByParent, removed),
     workflows,
     workflowsBySession: withoutKeys(s.workflowsBySession, removed),
+    failedWorkflows: withoutKeys(s.failedWorkflows, lostWorkflows),
     ultraRuns: withoutKeys(s.ultraRuns, new Set(lostRuns.map((r) => r.id))),
     sideChats,
     quotes: withoutKeys(s.quotes, removed),

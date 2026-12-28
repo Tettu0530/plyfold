@@ -3,10 +3,13 @@ import { isStopped } from "@/lib/types";
 // A session another session's agent started with the delegate tool, shown in the starting session's side panel the way
 // a subagent is: its transcript, its state and a Stop control. Unlike a subagent it is a full Plyfold session, so it
 // has a composer for follow-ups too, and can be opened in a tab of its own
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 
 import { useT } from "@/i18n";
+import type { Attached } from "@/lib/attachments";
+import type { Category } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useHeldSelector } from "@/lib/visibility";
 import { CHILD_LIST, delegatedPaneId, isBusyStatus, loadSession, useStore } from "@/state/store";
 import type { ToolCall } from "@/state/transcript";
 import { seconds } from "@/lib/format";
@@ -65,10 +68,16 @@ export function DelegatedSessionView({
 }) {
   const t = useT();
   const record = useStore((s) => s.records[sessionId]);
-  const view = useStore((s) => s.sessions[sessionId]);
+  const view = useStore(useHeldSelector((s) => s.sessions[sessionId]));
   const queue = useStore((s) => s.queues[sessionId]);
   const line = useProfileLine(sessionId);
   const { openSidePanel, submitPrompt, cancel, respondPermission, setCategory, unqueue, sendQueuedNow, replyTo } = useStore.getState();
+
+  const onSend = useCallback((text: string, attachments: Attached[]) => submitPrompt(sessionId, text, attachments), [sessionId, submitPrompt]);
+  const onStop = useCallback(() => void cancel(sessionId), [sessionId, cancel]);
+  const onUnqueue = useCallback((k: string) => unqueue(sessionId, k), [sessionId, unqueue]);
+  const onSendQueued = useCallback((key: string) => sendQueuedNow(sessionId, key), [sessionId, sendQueuedNow]);
+  const onSet = useCallback((c: Category, v: string) => void setCategory(sessionId, c, v), [sessionId, setCategory]);
 
   useEffect(() => {
     void loadSession(sessionId);
@@ -128,14 +137,14 @@ export function DelegatedSessionView({
                   ? t("pane.placeholderWorking")
                   : t("pane.placeholder")
         }
-        onSend={(text, attachments) => submitPrompt(sessionId, text, attachments)}
-        onStop={() => void cancel(sessionId)}
+        onSend={onSend}
+        onStop={onStop}
         queue={queue ?? EMPTY}
-        onUnqueue={(k) => unqueue(sessionId, k)}
-        onSendQueued={(key) => sendQueuedNow(sessionId, key)}
+        onUnqueue={onUnqueue}
+        onSendQueued={onSendQueued}
         root={record.worktree_path ?? record.repo_path}
         commands={view.info?.commands ?? EMPTY}
-        onSet={(c, v) => void setCategory(sessionId, c, v)}
+        onSet={onSet}
       />
     </div>
   );
