@@ -15,6 +15,7 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 ## Motion
 
 - Panes, menus and popovers open and close without spring or morph effects (the earlier liquid-glass motion was removed)
+- The one thing that changes its shape is the phone's message box: a one-line pill until it is touched, then the full box
 - With macOS "Reduce motion" enabled, remaining animations become a 150ms fade
 - The glass texture (background blur) is only for floating layers (popovers, dialogs, permission requests)
 

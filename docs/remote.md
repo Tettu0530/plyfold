@@ -57,7 +57,7 @@ A permission or workflow too long to show in full can only be refused from a pho
 - **Home** has what waits for you, what is working and what you last worked on. **Sessions** has all of them, with search. Touch the open tab again to go to the top.
 - Pull a session to the left to pin it or move it to the trash, or hold it for its menu. The same is in the menu of an open session. Moving to the trash can be undone.
 - With full access, the changes page shows the branch and the next step for it, such as **Commit** or **Push and create PR**. The rest is behind the button beside it.
-- The message box is one line until you touch it. What you wrote stays in it.
+- The message box is one line until you touch it, with buttons to add something and to send. What you wrote stays in it.
 - Touch a line of a diff to comment on it. The comments stay on the phone until you send them together.
 - Touch a photo to open it: pinch or tap twice to zoom, pull down to close.
 - Hold a message of yours to copy it or put it back in the message box.

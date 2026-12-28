@@ -1,7 +1,7 @@
 import { ArrowUp, AtSign, ImagePlus, ListPlus, Plus, Square, SquareSlash } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { COMPOSER_FRAME, ContextRing } from "@/components/pane/composerParts";
+import { ContextRing } from "@/components/pane/composerParts";
 import { COMPOSER_PRIMARY_BUTTON } from "@/components/pane/chip";
 import { useT, type MessageKey } from "@/i18n";
 import { activeMention, insertMention, placeRecipient } from "@/lib/mention";
@@ -43,6 +43,49 @@ const placeholder = (status: SessionStatus, asking: boolean): MessageKey =>
 /** How long after the focus went it counts as gone */
 const LEFT_MS = 60;
 
+/** How long the box takes to change its shape */
+const SHAPE_MS = 260;
+const TEXT_AFTER_MS = 90;
+const SHAPE_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
+
+/**
+ * The box between its one line and all of it. Everything has its new place at once, and only the frame behind it grows
+ * or shrinks to it, before what is written fades in: moving the text field would leave an iPhone's caret where it was.
+ * `frame` is drawn from the bottom of its parent up, and the buttons at the bottom stay where they are
+ */
+function useShape(resting: boolean, text: React.RefObject<HTMLElement | null>) {
+  const frame = useRef<HTMLDivElement>(null);
+  const before = useRef({ resting, height: 0 });
+  const moving = useRef<Animation>(undefined);
+  // After every render, to know the height it leaves from
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el?.parentElement) return;
+    const height = el.parentElement.offsetHeight;
+    const was = before.current;
+    before.current = { resting, height };
+    if (was.resting === resting || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // Turned around half way, it goes on from there
+    const from = moving.current?.playState === "running" ? el.getBoundingClientRect().height : was.height;
+    moving.current?.cancel();
+    moving.current = el.animate([{ height: `${from}px` }, { height: `${height}px` }], { duration: SHAPE_MS, easing: SHAPE_EASING });
+    // Once there is a frame around it, and what was in its place is gone
+    text.current?.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: SHAPE_MS - TEXT_AFTER_MS,
+      delay: TEXT_AFTER_MS,
+      fill: "backwards",
+      easing: "ease-out",
+    });
+  });
+  return frame;
+}
+
+/** For what changes with the shape in its own place */
+const SHAPED = "duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none";
+
+/** Pressing a button leaves the focus, and with it the keyboard, at the text */
+const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+
 /** A keyboard on a tablet, or one connected to the phone: Return alone starts a new line, as on the screen's keyboard */
 export const sendsIt = (e: React.KeyboardEvent) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing;
 
@@ -71,7 +114,7 @@ export function MessageText({
         "min-w-0 resize-none bg-transparent leading-6 outline-none placeholder:text-muted-foreground",
         // What does not fit fades out at the end, since a text field cannot end in "…"
         line
-          ? "h-10 grow basis-0 overflow-hidden mask-r-from-[calc(100%-1.5rem)] px-2.5 py-2 whitespace-pre"
+          ? "h-10 overflow-hidden mask-r-from-[calc(100%-1.5rem)] px-2.5 py-2 whitespace-pre"
           : "max-h-40 w-full shrink-0 overflow-y-auto overscroll-contain px-1.5 py-1",
         className,
       )}
@@ -115,6 +158,7 @@ export function Composer({
   const files = useRef<HTMLInputElement>(null);
   /** One line that leaves the screen to the conversation, until it is pressed */
   const resting = !writing && !photos.reading && photos.photos.length === 0;
+  const frame = useShape(resting, box);
   const profiles = useProfiles();
   const send = useSend();
   const commands = info?.commands ?? [];
@@ -197,7 +241,9 @@ export function Composer({
     setStopping(false);
   };
   const used = info?.used && info.size ? Math.round((info.used / info.size) * 100) : null;
-  const button = cn(COMPOSER_PRIMARY_BUTTON, "size-10", resting && "rounded-full!");
+  // A circle of 20px, not `rounded-full`, whose radius has no length to change from
+  const round = cn("size-10", SHAPED, resting ? "row-start-1 rounded-[20px]" : "row-start-2 rounded-lg");
+  const button = cn(COMPOSER_PRIMARY_BUTTON, "col-start-3 transition-[border-radius,opacity]", round);
   return (
     <form
       ref={form}
@@ -225,35 +271,60 @@ export function Composer({
           ))}
         </div>
       )}
-      <div className={cn(COMPOSER_FRAME, "mx-3 shrink-0", resting ? "flex-row items-center gap-2 rounded-full! p-1 pl-2" : "p-1.5")}>
+      <div className="group @container relative isolate mx-3 shrink-0 p-[5px]">
+        <div
+          ref={frame}
+          aria-hidden
+          className={cn(
+            "absolute inset-x-0 bottom-0 -z-10 h-full border border-input bg-card transition-[border-radius,border-color] group-focus-within:border-ring",
+            SHAPED,
+            resting ? "rounded-[25px]" : "rounded-[calc(var(--radius-lg)+5px)]",
+          )}
+        />
         <div className="px-1.5 pt-1.5 pb-1 empty:hidden">
           <PhotoRow photos={photos} disabled={busy} />
         </div>
         {!resting && <Mentioned named={named} profiles={profiles} sessions={sessions} />}
-        <MessageText
-          ref={box}
-          value={text}
-          line={resting}
-          onFocus={() => setWriting(true)}
-          readOnly={busy}
-          aria-label={t("remote.message")}
-          placeholder={t(placeholder(session.status, asking))}
-          onChange={(e) => {
-            change(e.target.value);
-            setCaret(e.target.selectionStart);
-          }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onKeyDown={(e) => {
-            if (!sendsIt(e)) return;
-            e.preventDefault();
-            void submit();
-          }}
-        />
-        {/* Pressing a button here leaves the focus, and with it the keyboard, at the text */}
-        <div className="flex min-w-0 shrink-0 items-center gap-0.5" onMouseDown={(e) => e.preventDefault()}>
+        {/* One row while it rests, with the text between the buttons. Else the text has the row above them */}
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-0.5">
+          <MessageText
+            ref={box}
+            value={text}
+            line={resting}
+            className={cn("row-start-1", resting ? "col-start-2" : "col-span-3 px-2 pt-1.5")}
+            onFocus={() => setWriting(true)}
+            readOnly={busy}
+            aria-label={t("remote.message")}
+            placeholder={t(placeholder(session.status, asking))}
+            onChange={(e) => {
+              change(e.target.value);
+              setCaret(e.target.selectionStart);
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onKeyDown={(e) => {
+              if (!sendsIt(e)) return;
+              e.preventDefault();
+              void submit();
+            }}
+          />
+          <IconButton
+            Icon={Plus}
+            label={t("remote.add")}
+            disabled={busy}
+            onMouseDown={keepFocus}
+            onClick={() => setSheet("add")}
+            className={cn("col-start-1 transition-[border-radius,background-color,color]", round, resting && "bg-accent text-foreground")}
+            iconClassName="size-5"
+          />
           {/* Hidden rather than gone: a sheet of theirs may still be open */}
-          <div className={cn("flex min-w-0 grow items-center gap-0.5", resting && "hidden")}>
-            <IconButton Icon={Plus} label={t("remote.add")} disabled={busy} onClick={() => setSheet("add")} className="size-10" iconClassName="size-5" />
+          <div
+            onMouseDown={keepFocus}
+            className={cn(
+              "col-start-2 flex min-w-0 items-center gap-0.5 transition-[opacity,visibility]",
+              SHAPED,
+              resting ? "invisible row-start-1 opacity-0 duration-75" : "row-start-2",
+            )}
+          >
             {info && <ModeChip info={info} />}
             <span className="grow" />
             {used !== null && (
@@ -265,7 +336,7 @@ export function Composer({
             {info && <ModelChip agent={session.agent} info={info} />}
           </div>
           {running && !written ? (
-            <button type="button" aria-label={t("remote.stop")} disabled={stopping} onClick={() => void stop()} className={button}>
+            <button type="button" aria-label={t("remote.stop")} disabled={stopping} onMouseDown={keepFocus} onClick={() => void stop()} className={button}>
               <Square className="size-3.5 fill-current" aria-hidden />
             </button>
           ) : (
@@ -273,7 +344,8 @@ export function Composer({
               type="submit"
               aria-label={t(running ? "composer.addToQueue" : "composer.send")}
               disabled={!ready}
-              className={cn(button, resting && !written && "hidden")}
+              onMouseDown={keepFocus}
+              className={button}
             >
               {running ? <ListPlus className="size-5" aria-hidden /> : <ArrowUp className="size-5" aria-hidden />}
             </button>

@@ -20,7 +20,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
   - Start without a folder, or choose the workspace and the branch to start from.
   - Comment on lines of a diff and send the comments to the agent together. Diffs have syntax colors.
   - Open photos full screen and zoom, share text, and reuse a message you sent.
-  - The message box is one line until you touch it, which leaves more room for the conversation.
+  - The message box is one line until you touch it, with a button to add something and one to send. It then grows into the full box.
   - See the usage of each profile, choose the language, and have the text follow the size set on an iPhone.
 - Repositories and Plyfold Remote are screens of their own, opened from the icons at the left edge or from search, and no longer sections of Settings. Repositories lists them beside the settings of the one you pick. What goes for all of them, the folder for clones and the worktrees to clean up, is under All repositories. The shared MCP servers stay in Settings, under MCP.
 - The main screen, with the sidebar and the panes, is now Home, the first icon at the left edge. The icons switch between Home, repositories, Plyfold Remote, plugins, profiles and settings, so those screens no longer have a Back button. Esc still goes Home, now in full screen too. Picking a view in the title bar, or anything that opens in a pane, goes Home as well. Shortcuts for the panes, such as ⌘W, no longer act on them while another screen is open.
