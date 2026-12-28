@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-28
+
 ### Added
 
 - Start a session from GitHub. The GitHub button in a new session's folder picker lists your repositories and the open issues, pull requests and branches of the one you choose, starting with the repository you are in. Or paste a link to any of them in the picker. Plyfold clones the repository (or uses the clone that is already on this computer), and sets the session to start from it. An issue's text goes into the message box, for you to read before sending.
@@ -1219,6 +1221,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.33.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.0
 [0.32.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.1
 [0.32.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.0
 [0.31.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.31.0
