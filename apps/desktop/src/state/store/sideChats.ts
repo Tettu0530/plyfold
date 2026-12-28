@@ -52,20 +52,23 @@ export const sideChatActions = (set: SetState, get: GetState) =>
       }
     },
 
-    sideQuotes: {},
-    setSideQuote: (sideId, text) =>
+    quotes: {},
+    setQuote: (id, text) =>
       set((s) => {
-        const rest = { ...s.sideQuotes };
-        if (text) rest[sideId] = text;
-        else delete rest[sideId];
-        return { sideQuotes: rest };
+        const rest = { ...s.quotes };
+        if (text) rest[id] = text;
+        else delete rest[id];
+        return { quotes: rest };
       }),
+    replyTo: (id, text) => {
+      get().setQuote(id, text.trim());
+      get().insertIntoComposer(id, "");
+    },
     askSideChat: async (mainId, answer) => {
       await get().openSideChat(mainId);
       const sideId = get().sideChats[mainId]?.id;
       if (!sideId) return;
-      get().setSideQuote(sideId, answer.trim());
-      get().insertIntoComposer(sideId, "");
+      get().replyTo(sideId, answer);
     },
 
     closeSideChat: async (mainId) => {

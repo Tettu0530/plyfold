@@ -2,6 +2,8 @@
 export const message = {
   copy: "コピー",
   copied: "コピーしました",
+  reply: "返信",
+  replySelection: "選択部分に返信",
   editAndSend: "編集して送信",
   editAndSendHint: "編集して送信（新しいターンとして実行）",
   resend: "再送信",

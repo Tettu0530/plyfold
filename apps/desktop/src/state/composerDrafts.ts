@@ -8,6 +8,8 @@ export interface ComposerDraft {
   text: string;
   recipients?: SessionRecipient[];
   attachments?: Attached[];
+  /** What the message replies to */
+  quote?: string;
 }
 
 const KEY = "plyfold.composerDrafts";
@@ -16,7 +18,7 @@ const MAX_STORED = 2_000_000;
 /** An attachment larger than this (a pasted image) is not stored */
 const MAX_STORED_ATTACHMENT = 64_000;
 
-const empty = (d: ComposerDraft) => !d.text.trim() && !d.recipients?.length && !d.attachments?.length;
+const empty = (d: ComposerDraft) => !d.text.trim() && !d.recipients?.length && !d.attachments?.length && !d.quote;
 
 function load(): Map<string, ComposerDraft> {
   try {
@@ -37,10 +39,16 @@ function persist() {
   for (const [scope, d] of drafts) {
     if (scope.startsWith("draft:")) continue;
     const attachments = d.attachments?.filter((a) => JSON.stringify(a).length <= MAX_STORED_ATTACHMENT);
-    out[scope] = { text: d.text, ...(d.recipients?.length ? { recipients: d.recipients } : {}), ...(attachments?.length ? { attachments } : {}) };
+    out[scope] = {
+      text: d.text,
+      ...(d.recipients?.length ? { recipients: d.recipients } : {}),
+      ...(attachments?.length ? { attachments } : {}),
+      ...(d.quote ? { quote: d.quote } : {}),
+    };
   }
   let json = JSON.stringify(out);
-  if (json.length > MAX_STORED) json = JSON.stringify(Object.fromEntries(Object.entries(out).map(([k, d]) => [k, { text: d.text, recipients: d.recipients }])));
+  if (json.length > MAX_STORED)
+    json = JSON.stringify(Object.fromEntries(Object.entries(out).map(([k, d]) => [k, { text: d.text, recipients: d.recipients, quote: d.quote }])));
   try {
     localStorage.setItem(KEY, json);
   } catch {

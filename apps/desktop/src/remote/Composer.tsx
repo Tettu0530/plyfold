@@ -1,10 +1,12 @@
 import { ArrowUp, AtSign, ImagePlus, ListPlus, Plus, Square, SquareSlash } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { QuoteCard } from "@/components/pane/QuoteCard";
 import { ContextRing } from "@/components/pane/composerParts";
 import { COMPOSER_PRIMARY_BUTTON } from "@/components/pane/chip";
 import { useT, type MessageKey } from "@/i18n";
 import { activeMention, insertMention, placeRecipient } from "@/lib/mention";
+import { quoteBlock } from "@/lib/quote";
 import type { SessionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useSend } from "./computers";
@@ -19,6 +21,7 @@ import { IconButton, Sheet, SheetRow } from "./ui";
 
 // A phone drops a page it has not shown for a while, and the draft with it
 export const draftKey = (session: string) => `plyfold.draft.${session}`;
+export const quoteKey = (session: string) => `plyfold.quote.${session}`;
 const namedKey = (session: string) => `plyfold.named.${session}`;
 
 function savedNamed(session: string): Named {
@@ -128,6 +131,9 @@ export function Composer({
   sessions,
   asking,
   info,
+  quote,
+  replies,
+  onQuote,
   onSent,
   onDetails,
 }: {
@@ -135,6 +141,11 @@ export function Composer({
   sessions: RemoteSession[];
   asking: boolean;
   info: Info | null;
+  /** What the message replies to */
+  quote: string | null;
+  /** How many times a reply was begun: each puts the caret in the box */
+  replies: number;
+  onQuote: (quote: string | null) => void;
   onSent: () => void;
   onDetails: () => void;
 }) {
@@ -157,12 +168,21 @@ export function Composer({
   const box = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   /** One line that leaves the screen to the conversation, until it is pressed */
-  const resting = !writing && !photos.reading && photos.photos.length === 0;
+  const resting = !writing && !photos.reading && photos.photos.length === 0 && !quote;
   const frame = useShape(resting, box);
   const profiles = useProfiles();
   const send = useSend();
   const commands = info?.commands ?? [];
   const named = stillNamed(text, picked);
+
+  // Another quote makes another message
+  useEffect(() => {
+    id.current = null;
+  }, [quote]);
+  // Within the tap that began the reply, or an iPhone keeps its keyboard down
+  useLayoutEffect(() => {
+    if (replies > 0) box.current?.focus();
+  }, [replies]);
 
   const change = (next: string, nextPicked = picked) => {
     id.current = null;
@@ -222,12 +242,16 @@ export function Composer({
   const submit = async () => {
     if (!ready) return;
     setBusy(true);
+    // A command has to start the message, so the quote waits for the next one
+    const name = /^\/(\S+)/.exec(message.text)?.[1];
+    const lead = quote && !commands.some((c) => c.name === name) ? quoteBlock(quote) : "";
     id.current ??= crypto.randomUUID();
-    const failure = await send.prompt(session.id, { id: id.current, ...message, images: photos.images });
+    const failure = await send.prompt(session.id, { id: id.current, ...message, text: lead + message.text, images: photos.images });
     setBusy(false);
     tell(failure);
     if (failure) return;
     change("", NOTHING);
+    if (lead) onQuote(null);
     setCaret(null);
     photos.clear();
     unsent.delete(session.id);
@@ -281,6 +305,7 @@ export function Composer({
             resting ? "rounded-[25px]" : "rounded-[calc(var(--radius-lg)+5px)]",
           )}
         />
+        {quote && <QuoteCard quote={quote} onRemove={() => onQuote(null)} className="m-1" />}
         <div className="px-1.5 pt-1.5 pb-1 empty:hidden">
           <PhotoRow photos={photos} disabled={busy} />
         </div>

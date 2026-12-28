@@ -1710,7 +1710,7 @@ describe("session side panels", () => {
       workflows: { w1: workflow("w1", "s1"), w2: workflow("w2", "s2") },
       workflowsBySession: { s1: ["w1"], s2: ["w2"] },
       sideChats: { s1: { id: "side" } as never, s2: { id: null } as never },
-      sideQuotes: { side: "quote", s2: "quote" },
+      quotes: { side: "quote", s2: "quote" },
       sidePanels: each({ tab: "files" } as const),
       unread: each({ at: 1, error: false }),
       readAttention: each({ status: "closed" as const, at: 1 }),
@@ -1732,7 +1732,7 @@ describe("session side panels", () => {
     expect(Object.keys(st.workflows)).toEqual(["w2"]);
     expect(st.workflowsBySession).toEqual({ s2: ["w2"] });
     expect(Object.keys(st.sideChats)).toEqual(["s2"]);
-    for (const map of [st.sideQuotes, st.sidePanels, st.unread, st.readAttention, st.approvalModes, st.queues, st.resumes, st.mail, st.effort.sessions]) {
+    for (const map of [st.quotes, st.sidePanels, st.unread, st.readAttention, st.approvalModes, st.queues, st.resumes, st.mail, st.effort.sessions]) {
       expect(Object.keys(map)).toEqual(["s2"]);
     }
     expect(st.backgroundNotices.map((n) => n.sessionId)).toEqual(["s2"]);

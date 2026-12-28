@@ -4,6 +4,8 @@ import type { message as source } from "../ja/message";
 export const message: Record<keyof typeof source, string> = {
   copy: "Копировать",
   copied: "Скопировано",
+  reply: "Ответить",
+  replySelection: "Ответить на выделенное",
   editAndSend: "Редактировать и отправить",
   editAndSendHint: "Изменить и отправить (начинается новый сеанс)",
   resend: "Отправить снова",

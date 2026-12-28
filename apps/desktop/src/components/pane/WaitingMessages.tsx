@@ -6,6 +6,7 @@ import { type Queued, useStore } from "@/state/store";
 import { useT } from "@/i18n";
 import { ArrowUp, ChevronRight, ListOrdered, Mail, Paperclip, Pencil, Reply, X } from "lucide-react";
 import { mailboxPrompt, profilePrompt, recipientMentions, sessionAddress, type SessionRecipient, writtenMessage } from "@/lib/sessionAddress";
+import { splitQuote } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Attached, fromPath } from "@/lib/attachments";
@@ -88,7 +89,9 @@ function QueueRow({
   const handoff = q.ownTurn ? mailboxPrompt(q.text) : null;
   const task = q.ownTurn ? profilePrompt(q.text) : null;
   const body = handoff?.text ?? task?.text ?? q.text;
-  const line = body.split("\n", 1)[0] || q.attachments.map((a) => a.preview.name).join(" ");
+  // A reply is told by what it says, not by what it quotes
+  const replied = splitQuote(body);
+  const line = (replied?.rest.trim() || body).split("\n", 1)[0] || q.attachments.map((a) => a.preview.name).join(" ");
   const sendLabel = busy ? t("composer.sendNowInterrupt") : t("composer.sendNow");
   if (q.editing) {
     return (
@@ -112,6 +115,7 @@ function QueueRow({
             aria-hidden
           />
           {handoff && <span className={cn(SESSION_MENTION, "max-w-[40%] shrink-0 truncate")}>@{sessionAddress(handoff.peer)}</span>}
+          {replied && <Reply className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
           <span className="min-w-0 truncate">{task ? <ProfileText text={line} profiles={task.profiles} /> : line}</span>
           {q.attachments.length > 0 && (
             <span

@@ -259,10 +259,10 @@ describe("side chats", () => {
     vi.spyOn(api, "getApprovalMode").mockResolvedValue("ask");
     await get().askSideChat("a", " An answer ");
     expect(get().sideChats.a).toMatchObject({ id: "side1", error: null });
-    expect(get().sideQuotes).toEqual({ side1: "An answer" });
+    expect(get().quotes).toEqual({ side1: "An answer" });
     expect(get().composerInsert).toMatchObject({ scope: "side1", text: "" });
-    get().setSideQuote("side1", null);
-    expect(get().sideQuotes).toEqual({});
+    get().setQuote("side1", null);
+    expect(get().quotes).toEqual({});
     await get().refreshSideChat("a");
     expect(close).toHaveBeenCalledWith("side1");
     expect(open).toHaveBeenCalledTimes(2);

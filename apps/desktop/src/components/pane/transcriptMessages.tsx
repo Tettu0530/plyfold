@@ -3,10 +3,10 @@
 import { plainOf } from "@/lib/computerMark";
 import type { SlashCommand } from "@/lib/types";
 import { recipientMentions, recipientProfile, sessionAddress, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
-import { splitQuote } from "@/lib/quote";
+import { compactQuote, splitQuote } from "@/lib/quote";
 import { useState } from "react";
 import { contentLang, useT } from "@/i18n";
-import { ChevronRight, Mail, Quote, Reply } from "lucide-react";
+import { ChevronRight, Mail, Reply } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isListedRecord, useStore } from "@/state/store";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -74,6 +74,7 @@ export function UserPrompt({
   active,
   expanded,
   setExpanded,
+  toQuoted,
 }: {
   text: string;
   recipient?: SessionPeer;
@@ -83,9 +84,11 @@ export function UserPrompt({
   active: number | null;
   expanded: boolean;
   setExpanded: (expanded: boolean) => void;
+  /** Go to what is quoted; false when it is not in this conversation, and the quote opens here instead */
+  toQuoted?: (quote: string) => boolean;
 }) {
   const revealingMatch = active !== null;
-  // A side-chat question carries the answer it is about: shown as a card (not while finding, so matches line up with the text)
+  // A reply carries what it is about, and a side-chat question the answer: shown as a card (not while finding, so matches line up with the text)
   const split = query ? null : splitQuote(text);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const mentioned = !!recipient && !!recipientMentions(text, [{ id: recipient.id, address: sessionAddress(recipient) }]);
@@ -102,20 +105,24 @@ export function UserPrompt({
         <button
           type="button"
           aria-expanded={quoteOpen}
-          onClick={() => setQuoteOpen(!quoteOpen)}
-          className="mb-1.5 flex w-full items-start gap-2 rounded-md border-l-2 bg-background/60 px-2 py-1 text-left text-xs text-muted-foreground"
+          onClick={() => {
+            if (quoteOpen || !toQuoted?.(split.quote)) setQuoteOpen(!quoteOpen);
+          }}
+          className="mb-1.5 flex w-full items-start gap-2 rounded-md bg-background/60 px-2 py-1 text-left text-xs text-muted-foreground"
         >
-          <Quote className="mt-0.5 size-3 shrink-0" aria-hidden />
-          <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{split.quote}</span>
+          <Reply className="mt-0.5 size-3 shrink-0" aria-hidden />
+          <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{quoteOpen ? split.quote : compactQuote(split.quote)}</span>
         </button>
       )}
-      {query ? (
-        <Marked text={text} query={query} active={active} />
-      ) : mentioned || profiles ? (
-        <MentionText text={split ? split.rest : text} recipient={recipient} profiles={profiles} commands={commands} />
-      ) : (
-        <CommandText text={split ? split.rest : text} commands={commands} />
-      )}
+      <span data-said>
+        {query ? (
+          <Marked text={text} query={query} active={active} />
+        ) : mentioned || profiles ? (
+          <MentionText text={split ? split.rest : text} recipient={recipient} profiles={profiles} commands={commands} />
+        ) : (
+          <CommandText text={split ? split.rest : text} commands={commands} />
+        )}
+      </span>
     </PromptBubble>
   );
 }

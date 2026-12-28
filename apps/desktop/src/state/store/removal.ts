@@ -60,7 +60,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     workflowsBySession: withoutKeys(s.workflowsBySession, removed),
     ultraRuns: withoutKeys(s.ultraRuns, new Set(lostRuns.map((r) => r.id))),
     sideChats,
-    sideQuotes: withoutKeys(s.sideQuotes, removed),
+    quotes: withoutKeys(s.quotes, removed),
     sidePanels: withoutKeys(s.sidePanels, removed),
     fileTargets: withoutKeys(s.fileTargets, removed),
     sessionLayouts: withoutKeys(s.sessionLayouts, removed),

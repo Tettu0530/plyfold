@@ -12,6 +12,7 @@ import {
   MessageCircleQuestionMark,
   MessagesSquare,
   Pencil,
+  Reply,
   RotateCcw,
   SendHorizontal,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { useEffect, useRef, useState } from "react";
 import { POPOVER_FIT, Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { Keys } from "../Keys";
 import { isSendKey, sendKeys } from "@/lib/keys";
+import { quotable } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { COMPARE_MAX, useStore } from "@/state/store";
 import { useT } from "@/i18n";
@@ -31,6 +33,16 @@ export function QuoteButton({ text, label, onQuote }: { text: string; label: str
   return (
     <button type="button" aria-label={label} title={label} onClick={() => onQuote(text)} className={ICON_BUTTON}>
       <ArrowLeftToLine className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
+/** Quote this message in the session's own input */
+export function ReplyButton({ text, onReply }: { text: string; onReply: (text: string) => void }) {
+  const t = useT();
+  return (
+    <button type="button" aria-label={t("message.reply")} title={t("message.reply")} onClick={() => onReply(quotable(text))} className={ICON_BUTTON}>
+      <Reply className="size-3.5" aria-hidden />
     </button>
   );
 }
@@ -206,18 +218,21 @@ export function UserActions({
   busy,
   onEdit,
   onResend,
+  onReply,
   rewind,
 }: {
   text: string;
   busy: boolean;
   onEdit: () => void;
   onResend: () => void;
+  onReply?: (text: string) => void;
   rewind?: RewindOptions;
 }) {
   const t = useT();
   return (
     <ActionRow align="end">
       <CopyButton text={text} />
+      {onReply && <ReplyButton text={text} onReply={onReply} />}
       {rewind && <RewindButton busy={busy} {...rewind} />}
       <button type="button" aria-label={t("message.editAndSend")} title={t("message.editAndSendHint")} disabled={busy} onClick={onEdit} className={ICON_BUTTON}>
         <Pencil className="size-3.5" aria-hidden />

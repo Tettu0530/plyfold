@@ -60,7 +60,8 @@ A permission or workflow too long to show in full can only be refused from a pho
 - The message box is one line until you touch it, with buttons to add something and to send. What you wrote stays in it.
 - Touch a line of a diff to comment on it. The comments stay on the phone until you send them together.
 - Touch a photo to open it: pinch or tap twice to zoom, pull down to close.
-- Hold a message of yours to copy it or put it back in the message box.
+- To reply to a part of an answer, select it and touch **Reply to selection**. The reply button below an answer quotes all of it.
+- Hold a message of yours to reply to it, copy it or put it back in the message box.
 - The theme, the language and the text size are the phone's own. On iPhone the text follows the size set in iOS.
 
 ## One phone, several computers

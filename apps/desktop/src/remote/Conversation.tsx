@@ -5,6 +5,7 @@ import { AgentLogo } from "@/components/agentLogo";
 import { ChildCard, sessionAsChild } from "@/components/pane/ChildCard";
 import { SESSION_MENTION } from "@/components/pane/chip";
 import { Working, workingLabel } from "@/components/pane/messageParts";
+import { useSaidSelection } from "@/components/pane/useSaidSelection";
 import { QuestionCall } from "@/components/pane/QuestionCall";
 import { BackgroundTaskCall, TOOL_FRAME, ToolCalls, ToolDisclosure, ToolText } from "@/components/pane/ToolCalls";
 import {
@@ -24,12 +25,13 @@ import { StatusIcon } from "@/components/status";
 import { contentLang, useT } from "@/i18n";
 import type { AttachmentPreview } from "@/lib/attachments";
 import { seconds, tokens } from "@/lib/format";
+import { compactQuote, findQuoted, quotable, splitQuote } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { recipientMentions, sessionAddress, type SessionPeer } from "@/lib/sessionAddress";
 import { delegatedSession, groupTools } from "@/state/toolGroups";
 import { fromHistory, INTERRUPTED, type TranscriptItem } from "@/state/transcript";
 import { Asks } from "./Asks";
-import { Composer, draftKey } from "./Composer";
+import { Composer, draftKey, quoteKey } from "./Composer";
 import type { Info, Log, RemoteSession, RemoteWorkflow, Waiting } from "./feed";
 import { Held } from "./Held";
 import { ManageRows, ManageSheet, useManages, type Managing } from "./manage";
@@ -173,6 +175,21 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
   if (picked !== null) lastPicked.current = picked;
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
+  const [quote, setQuote] = useState(() => localStorage.getItem(quoteKey(session.id)));
+  const [replies, setReplies] = useState(0);
+  const changeQuote = (next: string | null) => {
+    setQuote(next);
+    if (next) localStorage.setItem(quoteKey(session.id), next);
+    else localStorage.removeItem(quoteKey(session.id));
+  };
+  const reply = (text: string) => {
+    changeQuote(text);
+    setReplies((n) => n + 1);
+  };
+  const [area, setArea] = useState<HTMLDivElement | null>(null);
+  const selection = useSaidSelection(area, operate);
+  /** The message a quote was taken from, to scroll to once it is drawn */
+  const [quoted, setQuoted] = useState<{ index: number; n: number } | null>(null);
   const [seen, setSeen] = useState(0);
   const working = session.status === "working" || session.status === "starting";
   const count = events?.length ?? 0;
@@ -186,6 +203,12 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
     if (el && kept.current !== null) el.scrollTop = el.scrollHeight - kept.current;
     kept.current = null;
   }, [first]);
+  useLayoutEffect(() => {
+    const item = quoted && scroller.current?.querySelector<HTMLElement>(`[data-item="${quoted.index}"]`);
+    if (!item) return;
+    item.scrollIntoView({ block: item.offsetHeight > (scroller.current?.clientHeight ?? 0) ? "start" : "center" });
+    item.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 600, easing: "ease-out" });
+  }, [quoted]);
   // The keyboard, a question or a longer draft takes room from the conversation: its end stays in view
   useEffect(() => {
     const el = scroller.current;
@@ -215,6 +238,15 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
     kept.current = el.scrollHeight - el.scrollTop;
     setFirst(Math.max(0, start - PAGE));
   };
+  const toQuoted = (text: string, before: number) => {
+    const index = findQuoted(items, text, before);
+    if (index === null) return false;
+    const at = blocks.findIndex((b) => b.itemIndex === index);
+    setFollowing(false);
+    setFirst(Math.min(start, Math.max(0, at - 5)));
+    setQuoted((cur) => ({ index, n: (cur?.n ?? 0) + 1 }));
+    return true;
+  };
   /** Back into the message box, after what is there */
   const reuse = (text: string) => {
     const before = localStorage.getItem(draftKey(session.id))?.trimEnd();
@@ -225,17 +257,28 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
   const draw = (b: Block, i: number): React.ReactNode => {
     switch (b.kind) {
       case "user":
-        return <Said item={b} session={session.id} commands={info?.commands ?? []} profiles={profiles} onHold={setPicked} />;
+        return (
+          <Said
+            item={b}
+            session={session.id}
+            commands={info?.commands ?? []}
+            profiles={profiles}
+            onHold={setPicked}
+            toQuoted={(text) => toQuoted(text, b.itemIndex)}
+          />
+        );
       case "session_received": {
         const flow = b.reply && isWorkflowSender(b.sender) ? workflows.find((w) => w.id === b.sender.id) : undefined;
         return flow ? <WorkflowRow workflow={flow} onOpen={onWorkflow} /> : <Received item={b} />;
       }
       case "agent": {
-        const actions = <Taking text={b.text} />;
+        const actions = <Taking text={b.text} onReply={operate ? () => reply(quotable(b.text)) : undefined} />;
         const end = ends.get(i);
         return (
           <div className="group flex min-w-0 flex-col gap-0.5">
-            <Markdown text={b.text} />
+            <div data-said className="min-w-0">
+              <Markdown text={b.text} />
+            </div>
             {end === undefined ? null : end && saysSomething(end) ? (
               <TurnStatsRow stats={end.stats} stopReason={end.stopReason} actions={actions} endedAt={end.endedAt} changes={end.changes} />
             ) : (
@@ -316,7 +359,10 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
       <ToolText value={TOOL_TEXT}>
         <TurnChangesContext value={openChanges}>
           <div
-            ref={scroller}
+            ref={(el) => {
+              scroller.current = el;
+              setArea(el);
+            }}
             onScroll={(e) => {
               const el = e.currentTarget;
               const end = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
@@ -341,7 +387,7 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
               const day = days.get(i);
               return (
                 node && (
-                  <div key={b.itemIndex} className="flex min-w-0 shrink-0 flex-col gap-4">
+                  <div key={b.itemIndex} data-item={b.itemIndex} className="flex min-w-0 shrink-0 flex-col gap-4">
                     {day !== undefined && <TimeDivider at={day} />}
                     {node}
                   </div>
@@ -360,7 +406,25 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
         </TurnChangesContext>
       </ToolText>
       <div className="relative">
-        {!following && (
+        {selection && (
+          <div className="absolute inset-x-0 bottom-3 z-10 flex justify-center">
+            {/* Down here, since a phone puts its own menu at the selection */}
+            <button
+              type="button"
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                document.getSelection()?.removeAllRanges();
+                reply(selection.text);
+              }}
+              className="flex h-10 items-center gap-2 rounded-lg border bg-popover px-3.5 text-popover-foreground shadow-md active:bg-accent"
+            >
+              <Reply className="size-4" aria-hidden />
+              {t("message.replySelection")}
+            </button>
+          </div>
+        )}
+        {!following && !selection && (
           <div className="absolute inset-x-0 bottom-3 flex justify-center [&>button]:size-10">
             <ToBottomButton
               unseen={seen !== count}
@@ -379,6 +443,9 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
           sessions={[...sessions.values()]}
           asking={waiting.some((w) => w.kind === "question")}
           info={info}
+          quote={quote}
+          replies={replies}
+          onQuote={changeQuote}
           onSent={() => setFollowing(true)}
           onDetails={onDetails}
         />
@@ -394,6 +461,18 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
             setPicked(null);
           }}
         />
+        {operate && (
+          <SheetRow
+            icon={<Reply className={ICON} aria-hidden />}
+            label={t("message.reply")}
+            onClick={() => {
+              const text = quotable(picked!);
+              setPicked(null);
+              // The sheet gives the focus back as it goes
+              setTimeout(() => reply(text), 200);
+            }}
+          />
+        )}
         {operate && (
           <SheetRow
             icon={<TextCursorInput className={ICON} aria-hidden />}
@@ -420,7 +499,7 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
 }
 
 /** What can be done with an answer */
-function Taking({ text }: { text: string }) {
+function Taking({ text, onReply }: { text: string; onReply?: () => void }) {
   const t = useT();
   const [done, setDone] = useState(false);
   useEffect(() => {
@@ -437,6 +516,7 @@ function Taking({ text }: { text: string }) {
         className="size-10"
         iconClassName={done ? "size-4 text-working" : "size-4"}
       />
+      {onReply && <IconButton Icon={Reply} label={t("message.reply")} onClick={onReply} className="size-10" iconClassName="size-4" />}
       {shares() && <IconButton Icon={Share} label={t("remote.share")} onClick={() => void shareText(text)} className="size-10" iconClassName="size-4" />}
     </div>
   );
@@ -488,6 +568,7 @@ function Said({
   commands,
   profiles,
   onHold,
+  toQuoted,
 }: {
   item: Extract<TranscriptItem, { kind: "user" }>;
   session: string;
@@ -495,12 +576,16 @@ function Said({
   profiles: Profile[];
   /** Its text was held */
   onHold: (text: string) => void;
+  /** Go to what is quoted; false when it is not in this conversation */
+  toQuoted: (quote: string) => boolean;
 }) {
   const t = useT();
   const computer = useComputer();
   const [open, setOpen] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const { text, recipient, attachments = [] } = item;
+  const split = splitQuote(text);
+  const [quoteOpen, setQuoteOpen] = useState(false);
   const recipients = recipient ? [{ id: recipient.id, address: sessionAddress(recipient) }] : (item.profiles ?? []);
   const images = attachments.filter((f) => f.kind === "image" && f.ref);
   const others = attachments.filter((f) => !images.includes(f));
@@ -547,7 +632,20 @@ function Said({
                   <Peer peer={recipient} />{" "}
                 </>
               )}
-              <MarkedText text={text} recipients={recipients} commands={commands} profiles={profiles} />
+              {split && (
+                <button
+                  type="button"
+                  aria-expanded={quoteOpen}
+                  onClick={() => {
+                    if (quoteOpen || !toQuoted(split.quote)) setQuoteOpen(!quoteOpen);
+                  }}
+                  className="mb-1.5 flex w-full items-start gap-2 rounded-md bg-background/60 px-2 py-1.5 text-left text-xs text-muted-foreground"
+                >
+                  <Reply className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{quoteOpen ? split.quote : compactQuote(split.quote)}</span>
+                </button>
+              )}
+              <MarkedText text={split ? split.rest : text} recipients={recipients} commands={commands} profiles={profiles} />
             </PromptBubble>
           </Held>
         </div>

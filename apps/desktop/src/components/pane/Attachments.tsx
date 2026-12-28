@@ -227,12 +227,15 @@ export function AttachedChips({ att, className }: { att: AttachmentsState; class
  */
 export function AttachBox({
   att,
+  head,
   lead,
   tools,
   actions,
   children,
 }: {
   att: AttachmentsState;
+  /** Above everything in the box */
+  head?: React.ReactNode;
   /** Replaces the add button (shell mode puts its own marker there) */
   lead?: React.ReactNode;
   /** Beside the add button, at the start of the row */
@@ -243,6 +246,7 @@ export function AttachBox({
 }) {
   return (
     <div ref={att.boxRef} onPaste={att.onPaste} className={cn(COMPOSER_FRAME, att.over && "border-ring bg-accent")}>
+      {head}
       <AttachedChips att={att} className="px-2 pt-2.5" />
 
       <div className="flex flex-col gap-1 p-(--nested-padding)">

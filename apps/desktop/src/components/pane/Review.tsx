@@ -26,7 +26,7 @@ export function ReviewBody({ mainId, embedded = false }: { mainId: string; embed
   const queue = useStore((s) => (view ? s.queues[view.record.id] : undefined));
   const profiles = useProfilesOf(mainId);
   const profile = profiles.find((p) => p.name === reviewer);
-  const { submitPrompt, cancel, setCategory, unqueue, sendQueuedNow, insertIntoComposer } = useStore.getState();
+  const { submitPrompt, cancel, setCategory, unqueue, sendQueuedNow, insertIntoComposer, replyTo } = useStore.getState();
   const [error, setError] = useState<string | null>(null);
   const r = view?.record;
   // The prompts that carry the diff are long; the answers are what matters here
@@ -144,6 +144,7 @@ export function ReviewBody({ mainId, embedded = false }: { mainId: string; embed
             compact
             commands={view.info?.commands ?? []}
             base={r.worktree_path ?? r.repo_path ?? undefined}
+            onReply={(text) => replyTo(r.id, text)}
             onQuote={{ label: t("side.quote"), run: (text) => insertIntoComposer(mainId, text) }}
             onSendBack={{ label: t("side.sendBack"), run: sendBack }}
           />

@@ -410,9 +410,11 @@ export interface State extends PaneTabs {
   refreshProfileOptions: (profile: string) => void;
   /** Open the side chat and put a quote of an answer in its input, ready for a question about it */
   askSideChat: (mainId: string, answer: string) => Promise<void>;
-  /** The answer the next side-chat question is about, by side chat session id */
-  sideQuotes: Record<string, string>;
-  setSideQuote: (sideId: string, text: string | null) => void;
+  /** What the next message of a session replies to (in a side chat, the answer the question is about), by session id */
+  quotes: Record<string, string>;
+  setQuote: (id: string, text: string | null) => void;
+  /** Quote a message, or a part of it, in the session's input */
+  replyTo: (id: string, text: string) => void;
   /** Hide the side chat while keeping its conversation */
   closeSideChat: (mainId: string) => Promise<void>;
   /** Clear the side conversation and fork again from the main conversation */

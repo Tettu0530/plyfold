@@ -68,7 +68,7 @@ export function DelegatedSessionView({
   const view = useStore((s) => s.sessions[sessionId]);
   const queue = useStore((s) => s.queues[sessionId]);
   const line = useProfileLine(sessionId);
-  const { openSidePanel, submitPrompt, cancel, respondPermission, setCategory, unqueue, sendQueuedNow } = useStore.getState();
+  const { openSidePanel, submitPrompt, cancel, respondPermission, setCategory, unqueue, sendQueuedNow, replyTo } = useStore.getState();
 
   useEffect(() => {
     void loadSession(sessionId);
@@ -98,6 +98,7 @@ export function DelegatedSessionView({
         compact
         base={record.worktree_path ?? record.repo_path ?? undefined}
         sessionId={sessionId}
+        onReply={(text) => replyTo(sessionId, text)}
       />
       <div className={cn("px-3", view.permissions.length === 0 && view.forms.length === 0 && "hidden")}>
         {view.permissions.slice(0, 1).map((permission) => (

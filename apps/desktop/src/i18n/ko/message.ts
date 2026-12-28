@@ -4,6 +4,8 @@ import type { message as source } from "../ja/message";
 export const message: Record<keyof typeof source, string> = {
   copy: "복사",
   copied: "복사됨",
+  reply: "답장",
+  replySelection: "선택한 부분에 답장",
   editAndSend: "편집 및 전송",
   editAndSendHint: "편집 및 전송 (새로운 턴 시작)",
   resend: "다시 보내기",

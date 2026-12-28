@@ -22,6 +22,8 @@ import { currentMode, modeChoices, ModelSelect, ModeSelect, option } from "./Ses
 import { ContextMeter, contextShare } from "./ContextMeter";
 import { MailList, QueueList } from "./WaitingMessages";
 import { CommandLayer } from "./CommandLayer";
+import { QuoteCard } from "./QuoteCard";
+import { quoteBlock } from "@/lib/quote";
 
 const EMPTY_QUEUE: Queued[] = [];
 const EMPTY_COMMANDS: SlashCommand[] = [];
@@ -142,7 +144,14 @@ export const Composer = memo(function Composer({
   });
   const attRef = useRef(att);
   attRef.current = att;
-  useEffect(() => saveComposerDraft(scope, { text, recipients, attachments: att.items }), [scope, text, recipients, att.items]);
+  // What the message replies to. Set from the conversation, so it is in the store; kept with what is typed
+  const quote = useStore((s) => s.quotes[scope]);
+  const { setQuote } = useStore.getState();
+  useEffect(() => {
+    if (saved?.quote && !useStore.getState().quotes[scope]) setQuote(scope, saved.quote);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => saveComposerDraft(scope, { text, recipients, attachments: att.items, quote }), [scope, text, recipients, att.items, quote]);
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const steer = useStore((s) => s.settings.steer_while_working !== false) && !!info?.supports_steering;
   const textRef = useAutoGrow(text);
@@ -304,10 +313,15 @@ export const Composer = memo(function Composer({
         return;
       }
     }
+    // A command has to start the message, so the quote waits for the next one
+    const lead = quote && (plugin || !command) ? quoteBlock(quote) : "";
     if (recipients.length && range?.all && onSendTo) {
       setSendingToSession(true);
       try {
-        const error = await onSendTo(recipients, text, att.items, body);
+        const error = await (lead
+          ? // The addresses stay in the message: after the quote, they do not lead it
+            onSendTo(recipients, lead + text.trim(), att.items, lead + (body === typed ? text.trim() : body))
+          : onSendTo(recipients, text, att.items, body));
         if (error) {
           setRecipientError(error);
           return;
@@ -318,7 +332,8 @@ export const Composer = memo(function Composer({
       } finally {
         setSendingToSession(false);
       }
-    } else onSend(body, att.items);
+    } else onSend(lead + body, att.items);
+    if (lead) setQuote(scope, null);
     updateText("");
     att.clear();
   };
@@ -351,6 +366,7 @@ export const Composer = memo(function Composer({
       )}
       <AttachBox
         att={att}
+        head={quote && !shellMode && <QuoteCard quote={quote} onRemove={() => setQuote(scope, null)} className="mx-2 mt-2" />}
         lead={
           shellMode ? (
             <button

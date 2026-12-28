@@ -213,6 +213,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
     setApprovalMode,
     unqueue,
     sendQueuedNow,
+    replyTo,
     runShell,
   } = useStore.getState();
   const queue = useStore((s) => (id ? s.queues[id] : undefined));
@@ -319,6 +320,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             startingPrompt={view.startingPrompt}
             busy={view.transcript.inTurn || !!startup}
             onResend={(t, a) => void sendPrompt(id, t, a)}
+            onReply={(t) => replyTo(id, t)}
             base={r.worktree_path ?? r.repo_path ?? undefined}
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
             sessionId={id}
