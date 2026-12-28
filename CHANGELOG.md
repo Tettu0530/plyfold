@@ -36,6 +36,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - An Ultra Workflow opens in a tab of its own, built around its plan. The tasks stand in a map in the order they can run, with lines for what each waits on. Questions to you, the goal and the result are above the map. A side column, which you can close, has the limits and usage, or the conversation of the task or orchestrator you select.
 - A session started with `delegate` edits files in its own worktree but runs no commands unless the agent asks for full access. Tests and builds need full access.
 - Before a delegated session starts with full access, Plyfold asks you once for each call, on the computer and on a linked phone. It does not ask when the session already runs commands without asking, or when the repository's settings allow commands. If you decline or do not answer in time, nothing starts and the agent is told.
+- Long conversations, Ultra Workflow tabs and the phone page respond faster, and the phone page has less to load when it opens.
 - Codex's `agent-full-access` mode now also allows the requests that were already waiting when you switch to it, as other modes that never ask do.
 
 ### Fixed
@@ -43,7 +44,6 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - The orchestrator of an Ultra Workflow has its tools with agents that list tools while they start, such as Claude Code. Without them it could not plan or finish. Sessions of other workflows get their shared-state tools the same way.
 - In the folder, GitHub, profile and branch pickers, and in the notification lists, only the list scrolls: the heading and the search field stay in view. Where little room is left below, they open upward.
 - While an Ultra Workflow starts, its tab shows the goal and limits instead of an empty conversation. If it cannot start, the goal and settings are kept.
-- Faster streaming and switching in long conversations, Ultra Workflow tabs, and on the phone page (smaller initial phone bundle, incremental log updates, shared Remote state updates, and fewer database and Git lookups).
 
 ### Security
 
