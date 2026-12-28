@@ -35,7 +35,7 @@ impl IncludeRules {
 
     /// Read `.worktreeinclude` at `root`. None when there is no such file (or it has no patterns)
     pub fn load(root: &Path) -> Option<Self> {
-        let text = std::fs::read_to_string(root.join(FILE_NAME)).ok()?;
+        let text = crate::read_settings(&root.join(FILE_NAME)).ok()?;
         let rules = Self::parse(&text);
         (!rules.is_empty()).then_some(rules)
     }

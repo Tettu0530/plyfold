@@ -134,6 +134,15 @@ pub struct Worktree {
     pub base_branch: Option<String>,
 }
 
+/// Read a small text file that a repository brings. A link in it may lead to a pipe or a device, which has no end
+fn read_settings(path: &Path) -> std::io::Result<String> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() || meta.len() > 1024 * 1024 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a file of at most 1 MB"));
+    }
+    std::fs::read_to_string(path)
+}
+
 fn bytes_to_string(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
