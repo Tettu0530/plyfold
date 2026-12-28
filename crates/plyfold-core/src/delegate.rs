@@ -405,25 +405,33 @@ pub(crate) fn full_answer(engine: &Engine, child: &str) -> Option<String> {
 
 fn read_full_answer(engine: &Engine, child: &str) -> Option<String> {
     let start = engine.store().last_prompt_id(child).ok()??;
-    let events = engine.store().events(child, Some(start - 1), 100_000).ok()?;
-    let prompt: Value = serde_json::from_str(&events.first()?.payload).ok()?;
+    let prompt_ev = engine.store().event(start).ok()??;
+    let prompt: Value = serde_json::from_str(&prompt_ev.payload).ok()?;
     let sid = prompt["params"]["sessionId"].as_str().unwrap_or_default().to_string();
     let mut answer = String::new();
-    for e in &events[1..] {
-        if e.kind != EventKind::FrameIn || !e.payload.contains("\"session/update\"") {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(&e.payload) else { continue };
-        if !sid.is_empty() && v["params"]["sessionId"].as_str() != Some(sid.as_str()) {
-            continue;
-        }
-        let update = &v["params"]["update"];
-        match update["sessionUpdate"].as_str() {
-            Some("tool_call") => answer.clear(),
-            Some("agent_message_chunk") => answer.push_str(update["content"]["text"].as_str().unwrap_or("")),
-            _ => {}
-        }
-    }
+    engine
+        .store()
+        .visit_events_after(child, start, 100_000, |kind, payload| {
+            if kind != EventKind::FrameIn {
+                return;
+            }
+            let is_chunk = payload.contains("\"agent_message_chunk\"");
+            let is_tool = !is_chunk && payload.contains("\"tool_call\"");
+            if !is_chunk && !is_tool {
+                return;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(payload) else { return };
+            if !sid.is_empty() && v["params"]["sessionId"].as_str() != Some(sid.as_str()) {
+                return;
+            }
+            let update = &v["params"]["update"];
+            match update["sessionUpdate"].as_str() {
+                Some("tool_call") => answer.clear(),
+                Some("agent_message_chunk") => answer.push_str(update["content"]["text"].as_str().unwrap_or("")),
+                _ => {}
+            }
+        })
+        .ok()?;
     let answer = answer.trim();
     if answer.is_empty() {
         return None;
