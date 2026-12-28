@@ -4,11 +4,8 @@ import { useCallback, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { PendingPermission } from "@/state/transcript";
 import { Keys } from "../Keys";
-import { ASK_FRAME, askDetails, AskText } from "./askParts";
+import { ASK_FRAME, askDetails, AskText, rejectEndsTurn } from "./askParts";
 import { useT } from "@/i18n";
-
-/** Whether "reject" ends the turn differs by agent (docs/probe-findings.md) */
-const REJECT_ENDS_TURN = new Set(["codex"]);
 
 export function PermissionCard({
   permission,
@@ -71,7 +68,7 @@ export function PermissionCard({
           )}
           {reject && (
             <Button size="sm" variant="outline" onClick={() => onRespond(reject.option_id)} className="h-7 px-2.5">
-              {REJECT_ENDS_TURN.has(agent) ? t("permission.denyAndEndTurn") : t("permission.deny")}
+              {rejectEndsTurn(agent, permission.permissionId) ? t("permission.denyAndEndTurn") : t("permission.deny")}
             </Button>
           )}
           {once && always && (

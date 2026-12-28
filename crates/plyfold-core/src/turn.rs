@@ -311,6 +311,7 @@ impl Engine {
                 attachments.extend(files);
             }
             live.permissions.lock().unwrap().clear();
+            live.agreed_delegates.lock().unwrap().clear();
             elicitation::cancel_forms(&inner, &id, &live).await;
             let after = if before.is_some() { turn_tree(&inner, turn_dir.clone()).await } else { None };
             let limit_text = match &r {

@@ -232,7 +232,11 @@ every level. Where the agent has a mode that asks before acting
 (Claude Code's `default`, Codex's `read-only`, Antigravity's `default`), Plyfold switches the session to it, so every
 action comes to Plyfold to answer, and keeps it there: while the workflow runs, the session's mode cannot be changed
 (a mode that never asks, such as `yolo`, would skip Plyfold's answers). Sessions started with `delegate` work the same
-way, with the sandbox the caller gives (`full_access` by default).
+way, with the sandbox the caller gives: `workspace_write` by default, so a task that runs tests or builds needs
+`full_access`. A caller that has a ceiling of its own gives at most that. `full_access` needs the person's agreement,
+once for each call, on a permission card in the session that asks; there is no card when that session's mode already
+runs commands without asking (`bypassPermissions`, `agent-full-access`, `yolo`) or the repository's settings allow
+commands. When the person declines or does not answer in time, nothing starts and the agent is told so.
 
 Each workflow keeps a record (up to 1,000 lines): when it was allowed and with which limits, each session started and
 ended, each re-ask and retry, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the
