@@ -242,4 +242,8 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesTrashed: "휴지통에 있음",
   worktreesMerged: "{against}에 병합됨",
   worktreesUnmerged: "{against}에 없는 커밋 {count}개",
+  sectionClones: "GitHub 클론",
+  cloneDir: "클론 폴더",
+  cloneDirChange: "변경",
+  cloneDirReset: "기본값 사용",
 };

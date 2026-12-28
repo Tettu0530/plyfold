@@ -241,4 +241,8 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesTrashed: "在回收站中",
   worktreesMerged: "已合并到 {against}",
   worktreesUnmerged: "{count} 个提交不在 {against} 中",
+  sectionClones: "从 GitHub 克隆",
+  cloneDir: "克隆目标文件夹",
+  cloneDirChange: "更改",
+  cloneDirReset: "恢复默认",
 };

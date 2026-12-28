@@ -1,3 +1,4 @@
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Cable,
   ChevronLeft,
@@ -385,6 +386,32 @@ export function SettingsView() {
 
               <Section id="repos" title={t("settings.sectionRepos")}>
                 <RepoSettings open={repo} onOpen={setRepo} onError={setError} />
+                {repo === null && (
+                  <Part title={t("settings.sectionClones")}>
+                    <Row label={t("settings.cloneDir")} detail={<span className="font-mono break-all">{settings.clone_dir || "~/Plyfold"}</span>}>
+                      <div className="flex gap-2">
+                        {settings.clone_dir && (
+                          <button type="button" onClick={() => change({ clone_dir: "" })} className="h-8 rounded-lg px-3 text-muted-foreground hover:bg-accent">
+                            {t("settings.cloneDirReset")}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openDialog({ directory: true, multiple: false, title: t("settings.cloneDir") }).then(
+                              (dir) => typeof dir === "string" && dir && change({ clone_dir: dir }),
+                              () => {},
+                            )
+                          }
+                          className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent"
+                        >
+                          <FolderOpen className="size-3.5" aria-hidden />
+                          {t("settings.cloneDirChange")}
+                        </button>
+                      </div>
+                    </Row>
+                  </Part>
+                )}
                 {repo === null && (
                   <Part title={t("settings.sectionWorktrees")}>
                     <Row label={t("settings.cleanup")} htmlFor="st-cleanup" detail={t("settings.cleanupDetail")}>

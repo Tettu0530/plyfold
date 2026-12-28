@@ -244,4 +244,8 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesTrashed: "Dans la corbeille",
   worktreesMerged: "Fusionné dans {against}",
   worktreesUnmerged: "{count, plural, one {# commit absent} other {# commits absents}} de {against}",
+  sectionClones: "Clones depuis GitHub",
+  cloneDir: "Dossier des clones",
+  cloneDirChange: "Changer",
+  cloneDirReset: "Rétablir",
 };

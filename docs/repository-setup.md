@@ -106,3 +106,21 @@ apps/*/.env.local
 
 Only files git does not track are copied (tracked files are already in the worktree). A file the worktree already has
 is left alone. The copied files are listed in the session.
+
+## Starting from a GitHub link
+
+In a new session, choose "GitHub link" beside the folder picker and paste a link.
+
+| Link | The session starts from |
+|---|---|
+| Repository | The default branch |
+| Branch (or a file in it) | That branch |
+| Pull request | The pull request's changes. Work on one from a fork is merged into the default branch, as its own branch is not in the repository |
+| Issue | The default branch, with the issue's title, text and link in the message box |
+
+- A repository you already have is used as it is when its `origin` leads to the same place and it is in the folder for clones or has been used in Plyfold. Otherwise it is cloned to `~/Plyfold/<owner>/<repository>`; Settings → Repositories changes the folder.
+- Nothing is sent to an agent until you send it. Text from an issue may be written by anyone, so read it first.
+- Private repositories use the Git sign-in or SSH key already on this computer, and Plyfold keeps none. If a clone is refused, run `gh auth login` and `gh auth setup-git` in a terminal.
+- Issues and pull requests are read with `gh` when it is signed in, else from GitHub's public API.
+- A lock file such as `package-lock.json` or `uv.lock` makes Plyfold suggest a setup command. It is saved, and run in each new worktree, only when you choose "Add to setup".
+- Links work for github.com, and clones are made on the computer you are using, not on a linked one.

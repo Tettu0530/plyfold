@@ -242,4 +242,8 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesTrashed: "En la papelera",
   worktreesMerged: "Fusionado en {against}",
   worktreesUnmerged: "{count, plural, one {# commit} other {# commits}} fuera de {against}",
+  sectionClones: "Clones de GitHub",
+  cloneDir: "Carpeta de clones",
+  cloneDirChange: "Cambiar",
+  cloneDirReset: "Usar la predeterminada",
 };

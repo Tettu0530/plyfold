@@ -76,6 +76,8 @@ pub(crate) struct AppSettings {
     pub(crate) markdown_mode: String,
     /// Plyfold Remote: let paired phones view the sessions
     pub(crate) remote: bool,
+    /// The folder repositories are cloned into from a GitHub link, by owner ("" = ~/Plyfold)
+    pub(crate) clone_dir: String,
 }
 
 impl Default for AppSettings {
@@ -112,6 +114,7 @@ impl Default for AppSettings {
             suspend_after_minutes: 15,
             markdown_mode: "preview".into(),
             remote: false,
+            clone_dir: String::new(),
         }
     }
 }
@@ -202,6 +205,11 @@ pub(crate) fn set_ui_lang(app: tauri::AppHandle, lang: String) {
     let _ = app;
 }
 
+/// Empty, or a full path: a relative one would depend on where the app was started
+fn valid_clone_dir(dir: &str) -> bool {
+    dir.is_empty() || (dir.len() <= 1024 && (dir.starts_with("~/") || std::path::Path::new(dir).is_absolute()))
+}
+
 #[tauri::command]
 pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppState>, settings: AppSettings) -> CmdResult<()> {
     if !["auto", "zed", "cursor", "code", "finder"].contains(&settings.editor.as_str()) {
@@ -248,6 +256,7 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppSt
         || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
         || !(1..=99).contains(&settings.max_parallel)
         || settings.suspend_after_minutes > 24 * 60
+        || !valid_clone_dir(&settings.clone_dir)
     {
         return Err(plyfold_i18n::tr!(
             "設定の値が正しくありません",

@@ -243,4 +243,8 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesTrashed: "В корзине",
   worktreesMerged: "Слито в {against}",
   worktreesUnmerged: "Коммитов нет в {against}: {count}",
+  sectionClones: "Клоны с GitHub",
+  cloneDir: "Папка для клонов",
+  cloneDirChange: "Изменить",
+  cloneDirReset: "По умолчанию",
 };

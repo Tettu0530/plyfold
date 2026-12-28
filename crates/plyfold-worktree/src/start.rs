@@ -140,8 +140,14 @@ fn resolve_branch(repo: &Path, name: &str) -> Option<String> {
 }
 
 /// The local branch a session's work is merged into: its base, without the remote's name for a remote-tracking
-/// branch ("origin/main" → "main")
+/// branch ("origin/main" → "main"). Work on a pull request from a fork goes to the default branch
 pub fn merge_target(repo: &Path, base: &str) -> String {
+    if crate::github::is_pull(repo, base)
+        && !ref_exists(repo, &format!("refs/heads/{base}"))
+        && let Some(default) = default_base(repo).filter(|d| d != base)
+    {
+        return merge_target(repo, &default);
+    }
     if ref_exists(repo, &format!("refs/heads/{base}")) || !ref_exists(repo, &format!("refs/remotes/{base}")) {
         return base.to_string();
     }

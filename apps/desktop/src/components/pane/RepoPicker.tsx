@@ -11,6 +11,7 @@ import { api, inTauri } from "@/lib/api";
 import { baseName } from "@/lib/paths";
 import type { DirCandidate } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { isGithubLink } from "@/state/githubStart";
 import { useStore, isListedRecord } from "@/state/store";
 import { Keys } from "../Keys";
 import { isImeKey } from "@/lib/keys";
@@ -39,7 +40,7 @@ function useRecent(current: string): DirCandidate[] {
   }, [records, current, pc]);
 }
 
-export function RepoPicker({ value, onPick }: { value: string; onPick: (path: string) => void }) {
+export function RepoPicker({ value, onPick, onLink }: { value: string; onPick: (path: string) => void; onLink?: (link: string) => void }) {
   const t = useT();
   // What is typed and shown is the path as its own computer knows it
   const pc = computerOf(value);
@@ -137,6 +138,7 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
           spellCheck={false}
           value={query}
           onChange={(e) => {
+            if (onLink && isGithubLink(e.target.value)) return onLink(e.target.value);
             setDescended(false);
             setQuery(e.target.value);
           }}

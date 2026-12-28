@@ -18,7 +18,7 @@ pub struct DirCandidate {
     pub git: bool,
 }
 
-fn expand(input: &str, home: &Path) -> PathBuf {
+pub(crate) fn expand(input: &str, home: &Path) -> PathBuf {
     if input == "~" {
         return home.to_path_buf();
     }
@@ -28,7 +28,7 @@ fn expand(input: &str, home: &Path) -> PathBuf {
     }
 }
 
-fn shorten(path: &Path, home: &Path) -> String {
+pub(crate) fn shorten(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
         Ok(rest) => format!("~/{}", rest.to_string_lossy()),

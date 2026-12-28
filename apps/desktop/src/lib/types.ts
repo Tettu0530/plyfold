@@ -535,6 +535,8 @@ export type EditorChoice = "auto" | "zed" | "cursor" | "code" | "finder";
 export interface AppSettings {
   /** Plyfold Remote: let paired phones view the sessions */
   remote: boolean;
+  /** The folder repositories are cloned into from a GitHub link ("" = ~/Plyfold) */
+  clone_dir?: string;
   editor: EditorChoice;
   cleanup_after_merge: boolean;
   stall_seconds: number;
@@ -625,6 +627,34 @@ export interface WtStatus {
 }
 
 /** The branches a new session can start from (crates/plyfold-worktree/src/start.rs) */
+/** What a GitHub link points at, and where its repository is or would go on this computer */
+export interface GithubLink {
+  owner: string;
+  repo: string;
+  target: { kind: "repo" } | { kind: "branch"; path: string } | { kind: "pull" | "issue"; number: number };
+  /** A clone that is already here */
+  existing: string | null;
+  dest: string;
+  /** `dest`, written with ~ */
+  dest_label: string;
+}
+
+/** An issue or a pull request */
+export interface GithubItem {
+  title: string;
+  body: string;
+  url: string;
+  /** A pull request's branch, when it is in the repository itself */
+  head: string | null;
+}
+
+export interface GithubCloneProgress {
+  /** The draft that asked for the clone */
+  id: string;
+  stage: "receiving" | "resolving" | "checking_out";
+  percent: number;
+}
+
 export interface StartBranches {
   /** Picked unless another is: the remote's default branch, else the branch checked out in the folder */
   default: string | null;

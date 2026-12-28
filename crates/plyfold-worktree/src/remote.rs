@@ -224,7 +224,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
 }
 
 /// Run a command that may talk to the network: no prompts, and killed after the time limit
-fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
+pub(crate) fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     let (status, out, err) = run_network_raw(program, dir, args)?;
     if !status.success() {
         return Err(WorktreeError::Git { args: format!("{program} {}", args.join(" ")), stderr: redact(String::from_utf8_lossy(&err).trim()) });

@@ -64,6 +64,9 @@ import type {
   SettingsView,
   WtStatus,
   StartBranches,
+  GithubCloneProgress,
+  GithubItem,
+  GithubLink,
   TextFile,
   WriteOutcome,
   RepoEntry,
@@ -112,6 +115,11 @@ export const api = {
     created?: (record: SessionRecord) => void,
   ) => invoke<SessionRecord>("start_session", { ...args, created: new Channel(created) }),
   /** The branches a new session in this folder can start from; with `fetch`, the remote is fetched first (briefly) */
+  githubLink: (link: string) => invoke<GithubLink>("github_link", { link }),
+  githubItem: (link: string) => invoke<GithubItem | null>("github_item", { link }),
+  githubClone: (id: string, link: string) => invoke<string>("github_clone", { id, link }),
+  githubCancelClone: (id: string) => invoke<void>("github_cancel_clone", { id }),
+  githubStart: (path: string, link: string, head: string | null) => invoke<{ base: string | null; setup: string | null }>("github_start", { path, link, head }),
   startBranches: (path: string, fetch: boolean) => invoke<StartBranches>("start_branches", { path, fetch }),
   startChat: (profile: string, title: string, created?: (record: SessionRecord) => void) =>
     invoke<SessionRecord>("start_chat", { profile, title, created: new Channel(created) }),
@@ -359,6 +367,10 @@ export interface BrowserRect {
   y: number;
   width: number;
   height: number;
+}
+
+export function onGithubClone(handler: (e: GithubCloneProgress) => void): Promise<UnlistenFn> {
+  return listen<GithubCloneProgress>("github-clone", (msg) => handler(msg.payload));
 }
 
 export function onBrowserEvent(handler: (e: BrowserEvent) => void): Promise<UnlistenFn> {

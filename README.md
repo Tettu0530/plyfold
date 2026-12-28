@@ -33,6 +33,7 @@ Turn on Compare on the new session screen and pick 2 to 4 profiles. Each gets th
 
 ### Sessions and panes
 
+- Start from a GitHub link: a repository, a branch, a pull request or an issue
 - Sessions grouped by repository in the sidebar, with their status (Working, Waiting for permission, Stalled, Idle, Stopped, Error)
 - Split any pane in any direction (⌘\ right, ⌘⇧\ down), drag sessions and panes to rearrange them, and resize by dragging the boundaries
 - The transcript shows messages, thoughts, tool calls, inline diffs, the agent's plan and running subagents

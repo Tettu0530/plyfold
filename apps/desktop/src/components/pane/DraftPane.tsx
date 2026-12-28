@@ -35,10 +35,12 @@ import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
+import { GithubPicker, GithubSetupRow } from "./GithubPicker";
 import { RepoPicker } from "./RepoPicker";
 import { SourcePicker } from "./SourcePicker";
 import { StartBranchPicker } from "./StartBranchPicker";
 import { chosenBase, useStartBranches } from "@/lib/startBranch";
+import { setGithubText } from "@/state/githubStart";
 import { askTrust } from "@/state/repoTrust";
 import { withChoices } from "@/state/infoCache";
 import type { Category, ProfileSummary, ProfileUsage, SessionDetails, SlashCommand } from "@/lib/types";
@@ -529,6 +531,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                     </button>
                   </PopoverTrigger>
                 )}
+                {/* Clones go to this computer */}
+                {startKind !== "conversation" && !continueMode && !pc && <GithubPicker id={id} disabled={draft.busy} />}
                 {(startKind === "coding" || startKind === "parallel" || ultraMode) && (
                   <SourcePicker
                     repo={draft.repo}
@@ -552,6 +556,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                   />
                 )}
               </div>
+              {startKind !== "conversation" && <GithubSetupRow id={id} repo={draft.repo} />}
               {/* Comparing: each profile's own model, effort and mode (every one runs the same prompt) */}
               {activePicks && activePicks.length > 0 && (
                 <ul aria-label={t("draft.compareChoices")} className="m-0 flex list-none flex-col gap-0.5 border-b p-1.5">
@@ -700,7 +705,19 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
         </PopoverAnchor>
         <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className={cn("z-[58] w-[min(32rem,var(--radix-popper-anchor-width))]")}>
           <div className="flex flex-col gap-1">
-            <RepoPicker key={pc} value={draft.repo} onPick={(repo) => void askTrust(repo).then((ok) => ok && updateDraft(id, { repo, base: null }))} />
+            <RepoPicker
+              key={pc}
+              value={draft.repo}
+              onPick={(repo) => void askTrust(repo).then((ok) => ok && updateDraft(id, { repo, base: null }))}
+              onLink={
+                pc || continueMode
+                  ? undefined
+                  : (link) => {
+                      setRepoOpen(false);
+                      setGithubText(id, link);
+                    }
+              }
+            />
             {!isGit && (
               <div className="flex flex-col gap-2 border-t border-border px-2 py-1">
                 <p className="text-xs text-muted-foreground">{t("draft.notGit")}</p>

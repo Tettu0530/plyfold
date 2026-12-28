@@ -303,6 +303,11 @@ pub fn run() {
             commands::git::init_git,
             commands::git::start_branches,
             commands::git::untrusted_repo,
+            commands::github::github_link,
+            commands::github::github_item,
+            commands::github::github_clone,
+            commands::github::github_cancel_clone,
+            commands::github::github_start,
             commands::git::trust_repo,
             commands::repos::list_tasks,
             commands::sessions::scheduled_resumes,
@@ -434,6 +439,7 @@ pub fn run() {
         .run(|app, event| match event {
             // Quitting (Cmd+Q, the menu, or closing the window): ask the window first, which confirms when sessions
             // are still working. Plyfold's own exit (code set) goes through
+            tauri::RunEvent::Exit => commands::github::stop_clones(),
             tauri::RunEvent::ExitRequested { api, code: None, .. } => {
                 if quit::ask(app) {
                     api.prevent_exit();

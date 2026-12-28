@@ -240,4 +240,8 @@ export const settings = {
   worktreesTrashed: "ゴミ箱にあります",
   worktreesMerged: "{against} にマージ済み",
   worktreesUnmerged: "{against} にないコミット {count} 件",
+  sectionClones: "GitHub からのクローン",
+  cloneDir: "クローン先のフォルダ",
+  cloneDirChange: "変更",
+  cloneDirReset: "初期値に戻す",
 } satisfies Record<string, string>;

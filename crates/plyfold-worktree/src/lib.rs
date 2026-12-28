@@ -8,6 +8,7 @@ pub mod config;
 mod diff;
 pub mod edit;
 pub mod explore;
+pub mod github;
 pub mod history;
 pub mod include;
 mod manage;
