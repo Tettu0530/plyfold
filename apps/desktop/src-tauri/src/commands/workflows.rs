@@ -29,7 +29,7 @@ pub(crate) async fn request_ultra_workflow(
     session: String,
     request: plyfold_core::workflow::UltraRequest,
 ) -> CmdResult<plyfold_store::WorkflowRecord> {
-    state.engine.request_ultra_workflow(&session, request).await.map_err(err)
+    state.engine.request_ultra_workflow_by_person(&session, request).await.map_err(err)
 }
 
 #[tauri::command]

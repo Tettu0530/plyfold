@@ -337,6 +337,15 @@ fn brief(tool: &str, args: &Value) -> String {
 impl Engine {
     /// Record an agent's request for an Ultra Workflow; nothing runs until the person allows it
     pub async fn request_ultra_workflow(&self, parent: &str, req: UltraRequest) -> Result<WorkflowRecord, CoreError> {
+        self.record_ultra_request(parent, req, false).await
+    }
+
+    /// The same from the person, who may also choose unrestricted access
+    pub async fn request_ultra_workflow_by_person(&self, parent: &str, req: UltraRequest) -> Result<WorkflowRecord, CoreError> {
+        self.record_ultra_request(parent, req, true).await
+    }
+
+    async fn record_ultra_request(&self, parent: &str, req: UltraRequest, by_person: bool) -> Result<WorkflowRecord, CoreError> {
         let asking = self.store().get_session(parent)?;
         self.check_asking(&asking)?;
         let goal = req.goal.trim();
@@ -352,6 +361,7 @@ impl Engine {
             max_sessions: req.max_sessions,
             budget_tokens: req.budget_tokens,
             commands: req.commands.clone(),
+            by_person,
         };
         let governance = self.proposed_governance(parent, proposed)?;
         let record = WorkflowRecord {

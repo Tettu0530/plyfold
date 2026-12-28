@@ -1925,6 +1925,11 @@ async fn a_delegated_session_is_answered_by_its_access_and_keeps_its_mode() {
     assert_eq!(edit.status, DelegateStatus::Done);
     assert!(edit.answer.as_deref().unwrap_or_default().contains("permission rejected"), "{:?}", edit.answer);
 
+    // The level above full access is the person's to choose: refused even where the mode never asks
+    let mut above = delegate_request("mock", "permission run-test", Some(30));
+    above.access = plyfold_store::Access::Unrestricted;
+    assert!(eng.delegate(&parent.id, above).await.unwrap_err().to_string().contains("Only the person"));
+
     // An everyday session's mode is still the person's
     assert!(!eng.session_info(&parent.id).unwrap().mode_locked);
     for id in [&default.session, &run.session, &edit.session, &parent.id] {
@@ -3469,6 +3474,32 @@ async fn running_ultra(
     .await
     .expect("the orchestrator did not start");
     (w, orchestrator)
+}
+
+#[tokio::test]
+async fn only_the_person_asks_for_unrestricted_access() {
+    use plyfold_store::Access;
+    let root = tmp("unrestricted");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let extra = serde_json::json!({ "access": "unrestricted" });
+    let refused = eng.request_ultra_workflow(&parent.id, ultra_request("Ship it", extra.clone())).await.unwrap_err().to_string();
+    assert!(refused.contains("Only the person"), "{refused}");
+    let mut script = workflow_request("await plyfold.agent({ prompt: \"x\" }); return 1;");
+    script.access = Some(Access::Unrestricted);
+    assert!(eng.request_workflow(&parent.id, script).await.unwrap_err().to_string().contains("Only the person"));
+    assert!(eng.workflows(&parent.id).unwrap().is_empty(), "nothing waits for the person");
+
+    let w = eng.request_ultra_workflow_by_person(&parent.id, ultra_request("Ship it", extra)).await.unwrap();
+    assert_eq!(w.governance.access, Access::Unrestricted);
+    eng.deny_workflow(&w.id).await.unwrap();
+    eng.close_session(&parent.id).await.unwrap();
 }
 
 async fn ultra_finished(eng: &Engine, id: &str) -> plyfold_store::WorkflowRecord {

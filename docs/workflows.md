@@ -220,7 +220,7 @@ A workflow runs under limits the agent proposes in `run_workflow` and the person
 
 | Argument | What it limits | Default |
 | --- | --- | --- |
-| `access` | The sandbox its sessions run in, without asking: `read_only` (read and search files), `workspace_write` (also edit inside their own worktree) or `full_access` (also run commands). Only `full_access` reads files outside the worktree and the repository, and no level lets the edit tools change anything outside the worktree. The approval card shows what each level allows and lets the person pick another. The old names `read`, `edit` and `commands` are still accepted | `full_access` |
+| `access` | The sandbox its sessions run in, without asking: `read_only` (read and search files), `workspace_write` (also edit inside their own worktree) or `full_access` (also run commands). Only `full_access` reads files outside the worktree and the repository, and none of the three lets the edit tools change anything outside the worktree. A fourth level, `unrestricted`, is the person's to choose (see below). The approval card shows what each level allows and lets the person pick another. The old names `read`, `edit` and `commands` are still accepted | `full_access` |
 | `profiles` | The only profiles `plyfold.agent` may use | any |
 | `max_sessions` | Sessions it may start in all | 50 |
 | `budget_tokens` | Tokens its sessions may use in all, counted from their usage after each turn; past it nothing more starts and the workflow fails with the reason | none |
@@ -228,7 +228,7 @@ A workflow runs under limits the agent proposes in `run_workflow` and the person
 A workflow's sessions never ask the person for permission. Plyfold answers each request by the access level and
 declines the rest, which the agent sees as a refusal. Reading outside the session's worktree and the repository
 needs `full_access`, whose commands can read there anyway. Editing outside the worktree with the edit tools is declined at
-every level. Where the agent has a mode that asks before acting
+these three levels. Where the agent has a mode that asks before acting
 (Claude Code's `default`, Codex's `read-only`, Antigravity's `default`), Plyfold switches the session to it, so every
 action comes to Plyfold to answer, and keeps it there: while the workflow runs, the session's mode cannot be changed
 (a mode that never asks, such as `yolo`, would skip Plyfold's answers). Sessions started with `delegate` work the same
@@ -237,6 +237,11 @@ way, with the sandbox the caller gives: `workspace_write` by default, so a task 
 once for each call, on a permission card in the session that asks; there is no card when that session's mode already
 runs commands without asking (`bypassPermissions`, `agent-full-access`, `yolo`) or the repository's settings allow
 commands. When the person declines or does not answer in time, nothing starts and the agent is told so.
+
+Above `full_access` is `unrestricted`: every request is allowed, edits outside the worktree included. Only the person can
+choose it, in the window, after a warning: changes outside a worktree appear in no diff, and Rewind cannot undo them. An
+agent that asks for it with `run_workflow`, `run_ultra_workflow` or `delegate` is refused, and a linked phone can allow it
+only when it was chosen on the computer.
 
 Each workflow keeps a record (up to 1,000 lines): when it was allowed and with which limits, each session started and
 ended, each re-ask and retry, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the

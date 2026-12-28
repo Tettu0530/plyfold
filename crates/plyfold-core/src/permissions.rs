@@ -504,22 +504,25 @@ fn access_label(access: plyfold_store::Access) -> String {
         Access::FullAccess => {
             plyfold_i18n::tr!("フルアクセス", "Full access", "完全访问", "Acceso completo", "Acesso total", "Accès complet", "전체 액세스", "Полный доступ")
         }
+        Access::Unrestricted => {
+            plyfold_i18n::tr!("無制限", "Unrestricted", "无限制", "Sin restricciones", "Sem restrições", "Sans restriction", "제한 없음", "Без ограничений")
+        }
     }
 }
 
 /// What a workflow's session may do without the person: reading inside its folders always, and anywhere with
-/// `FullAccess` (its commands can read there already, so declining the read tool only got in the way); editing from
+/// `FullAccess` up (its commands can read there already, so declining the read tool only got in the way); editing from
 /// `WorkspaceWrite`, only in the first of them (its own worktree; the repository after it is the person's) and not in its
-/// `.git`; commands and other tools only with `FullAccess`. `prompts` is the folder Plyfold writes its long prompts to
+/// `.git`; commands and other tools only from `FullAccess`; everything with `Unrestricted`. `prompts` is the folder Plyfold writes its long prompts to
 /// when its own folder is the person's (see prompt_file): read at every level, never edited
 fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], prompts: &Path) -> bool {
     use plyfold_store::Access;
-    if is_artifact_tool(v) {
+    if access == Access::Unrestricted || is_artifact_tool(v) {
         return true;
     }
     match effective_kind(v) {
         Some("fetch" | "think") => true,
-        Some("read" | "search") if access == Access::FullAccess => true,
+        Some("read" | "search") if access.runs_commands() => true,
         Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| {
             let readable: Vec<PathBuf> = roots.iter().cloned().chain([prompts.to_path_buf()]).collect();
             paths.is_empty() || inside(&paths, &readable)
@@ -528,10 +531,10 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
             access != Access::ReadOnly
                 && roots.first().is_some_and(|own| {
                     let paths = edit_locations(v, own);
-                    inside(&paths, std::slice::from_ref(own)) && (access == Access::FullAccess || !in_git_dir(&paths))
+                    inside(&paths, std::slice::from_ref(own)) && (access.runs_commands() || !in_git_dir(&paths))
                 })
         }
-        _ => access == Access::FullAccess,
+        _ => access.runs_commands(),
     }
 }
 
@@ -951,14 +954,17 @@ mod policy_tests {
         }
         // Reading the repository stays allowed
         assert!(workflow_allows(Access::ReadOnly, &call("read", repo.join("a.rs")), &roots, &base.join("none")));
-        // Reading elsewhere needs the level that could do it with a command; editing there is never allowed
+        // Reading elsewhere needs the level that could do it with a command; editing there, the level above it
         let elsewhere = base.join("elsewhere/a.rs");
         for kind in ["read", "search"] {
             assert!(!workflow_allows(Access::ReadOnly, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
             assert!(!workflow_allows(Access::WorkspaceWrite, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
             assert!(workflow_allows(Access::FullAccess, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
         }
-        assert!(!workflow_allows(Access::FullAccess, &call("edit", elsewhere), &roots, &base.join("none")));
+        for kind in ["edit", "delete", "move"] {
+            assert!(!workflow_allows(Access::FullAccess, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
+            assert!(workflow_allows(Access::Unrestricted, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 

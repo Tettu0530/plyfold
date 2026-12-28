@@ -95,7 +95,12 @@ struct Proposed {
     max_sessions: Option<u32>,
     budget_tokens: Option<u64>,
     commands: Option<Vec<String>>,
+    /// The person filled in the request themselves, rather than an agent
+    by_person: bool,
 }
+
+/// What an agent is told when it asks for the level only the person can choose
+pub(crate) const PERSON_ONLY: &str = "Only the person can choose unrestricted access, so nothing was started. Ask for full_access at most.";
 
 /// A workflow that was allowed and has not finished
 pub(crate) struct Running {
@@ -157,6 +162,7 @@ impl Engine {
             max_sessions: req.max_sessions,
             budget_tokens: req.budget_tokens,
             commands: req.commands.clone(),
+            by_person: false,
         };
         let asking = self.store().get_session(parent)?;
         self.check_asking(&asking)?;
@@ -226,6 +232,9 @@ impl Engine {
     /// The limits an agent proposed, checked: known profiles, a bounded list of one-line commands, and no other
     /// request of the session waiting for the person
     fn proposed_governance(&self, parent: &str, p: Proposed) -> Result<WorkflowGovernance, CoreError> {
+        if !p.by_person && p.access.is_some_and(|a| !a.agents_may_ask()) {
+            return Err(refused(PERSON_ONLY));
+        }
         if let Some(profile) = &p.default_profile {
             self.workflow_profile_exists(profile)?;
         }

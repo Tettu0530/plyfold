@@ -85,7 +85,7 @@ export function WorkflowAsk({ workflow, operate, onFailure }: AskProps & { workf
           <span className="font-mono text-xs text-muted-foreground tabular">{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
           <Limits workflow={workflow} profiles={workflow.governance.profiles} />
           <CommandList workflow={workflow} wrap />
-          {operate && !workflow.cut && <AccessPicker value={access} onChange={setAccess} />}
+          {operate && !workflow.cut && <AccessPicker value={access} onChange={setAccess} unrestricted={workflow.governance.access === "unrestricted"} />}
           {!ultra && (
             <div className="-mx-3">
               <Fold label={t("subagent.wfScript")}>{() => <Code text={workflow.script || "—"} />}</Fold>

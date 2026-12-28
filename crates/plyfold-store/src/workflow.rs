@@ -191,7 +191,8 @@ pub struct WorkflowOption {
 }
 
 /// What a workflow's or delegated session may do without asking, as a sandbox level. Plyfold answers their tool
-/// requests by it; nothing outside it reaches the person, and nothing outside their worktree is ever allowed.
+/// requests by it; nothing outside it reaches the person. The edit tools stay inside the worktree at every level but the
+/// last, which only the person can choose (see `agents_may_ask`).
 /// The old names (read, edit, commands) are still read, from records saved before the rename and from older agents
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,6 +207,8 @@ pub enum Access {
     #[default]
     #[serde(alias = "commands")]
     FullAccess,
+    /// Everything, edits outside the worktree included
+    Unrestricted,
 }
 
 impl Access {
@@ -214,6 +217,7 @@ impl Access {
             Access::ReadOnly => "read_only",
             Access::WorkspaceWrite => "workspace_write",
             Access::FullAccess => "full_access",
+            Access::Unrestricted => "unrestricted",
         }
     }
 
@@ -222,7 +226,18 @@ impl Access {
             Access::ReadOnly => 0,
             Access::WorkspaceWrite => 1,
             Access::FullAccess => 2,
+            Access::Unrestricted => 3,
         }
+    }
+
+    /// Commands and other tools run without asking
+    pub fn runs_commands(self) -> bool {
+        self.rank() >= Access::FullAccess.rank()
+    }
+
+    /// Whether an agent may ask for this level; the one above is the person's to choose
+    pub fn agents_may_ask(self) -> bool {
+        self != Access::Unrestricted
     }
 
     /// This level, or `ceiling` when this one allows more
@@ -471,6 +486,8 @@ mod tests {
             assert_eq!(serde_json::to_value(access).unwrap(), serde_json::json!(new));
             assert_eq!(access.as_str(), new);
         }
+        assert_eq!(serde_json::from_value::<Access>(serde_json::json!("unrestricted")).unwrap(), Access::Unrestricted);
+        assert_eq!(serde_json::to_value(Access::Unrestricted).unwrap(), serde_json::json!(Access::Unrestricted.as_str()));
         assert_eq!(Access::default(), Access::FullAccess);
     }
 
@@ -480,5 +497,7 @@ mod tests {
         assert_eq!(Access::WorkspaceWrite.at_most(Access::FullAccess), Access::WorkspaceWrite);
         assert_eq!(Access::ReadOnly.at_most(Access::WorkspaceWrite), Access::ReadOnly);
         assert_eq!(Access::FullAccess.at_most(Access::WorkspaceWrite), Access::WorkspaceWrite);
+        assert_eq!(Access::Unrestricted.at_most(Access::FullAccess), Access::FullAccess);
+        assert_eq!(Access::FullAccess.at_most(Access::Unrestricted), Access::FullAccess);
     }
 }

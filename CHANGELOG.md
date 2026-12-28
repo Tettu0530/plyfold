@@ -8,6 +8,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Start a session from GitHub. The GitHub button in a new session's folder picker lists your repositories and the open issues, pull requests and branches of the one you choose, starting with the repository you are in. Or paste a link to any of them in the picker. Plyfold clones the repository (or uses the clone that is already on this computer), and sets the session to start from it. An issue's text goes into the message box, for you to read before sending.
 - Clones go to `~/Plyfold/<owner>/<repository>`. Settings → Repositories changes the folder. When a lock file tells how dependencies are installed, Plyfold offers the command for each new worktree, and runs it only if you add it. See [docs/repository-setup.md](docs/repository-setup.md#starting-from-a-github-link).
+- An access level above full access for workflows: Unrestricted. Sessions then also edit files outside their worktree without asking. Only you can choose it, after a warning; an agent that asks for it is refused, and a phone cannot raise a workflow to it.
 
 ### Changed
 

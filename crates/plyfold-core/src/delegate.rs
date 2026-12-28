@@ -148,6 +148,9 @@ impl Engine {
     /// Start `req` as a child of `parent` and wait a little for its answer (see the module notes)
     pub async fn delegate(&self, parent: &str, mut req: DelegateRequest) -> Result<DelegateResult, CoreError> {
         let started = std::time::Instant::now();
+        if !req.access.agents_may_ask() {
+            return Err(refused(crate::workflow::PERSON_ONLY));
+        }
         let store = self.store();
         let asking = store.get_session(parent)?;
         if asking.side_of.is_some() || asking.trashed_at.is_some() || asking.chat {

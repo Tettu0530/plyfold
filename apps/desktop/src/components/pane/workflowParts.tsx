@@ -11,16 +11,20 @@ import {
   Clock,
   FilePen,
   FileSearch,
-  FolderX,
+  FolderOutput,
   Network,
+  ShieldOff,
   ShieldQuestion,
   Square,
   SquareTerminal,
+  TriangleAlert,
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useT, type MessageKey } from "@/i18n";
 import { seconds, tokens } from "@/lib/format";
@@ -157,33 +161,90 @@ export function workflowOutcome(text: string): { id: string | null; status: Work
 export const WORKFLOW_SENDER = /^(?:Workflow|Superweave): /;
 export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && WORKFLOW_SENDER.test(peer.title);
 
-const ACCESS: WorkflowAccess[] = ["read_only", "workspace_write", "full_access"];
+const ACCESS: WorkflowAccess[] = ["read_only", "workspace_write", "full_access", "unrestricted"];
 /** The most a level allows */
-export const ACCESS_ICON: Record<WorkflowAccess, LucideIcon> = { read_only: FileSearch, workspace_write: FilePen, full_access: SquareTerminal };
+export const ACCESS_ICON: Record<WorkflowAccess, LucideIcon> = {
+  read_only: FileSearch,
+  workspace_write: FilePen,
+  full_access: SquareTerminal,
+  unrestricted: ShieldOff,
+};
 export const ACCESS_LABEL = {
   read_only: "subagent.wfAccessReadOnly",
   workspace_write: "subagent.wfAccessWorkspaceWrite",
   full_access: "subagent.wfAccessFullAccess",
+  unrestricted: "subagent.wfAccessUnrestricted",
 } as const;
-/** What a sandbox level allows: each row from the level at `from` up (anything outside the worktree, never) */
+/** What a sandbox level allows: each row from the level at `from` up */
 const CAPABILITIES = [
   { label: "subagent.wfCapRead", Icon: FileSearch, from: 0 },
   { label: "subagent.wfCapEdit", Icon: FilePen, from: 1 },
   { label: "subagent.wfCapRun", Icon: SquareTerminal, from: 2 },
-  { label: "subagent.wfCapOutside", Icon: FolderX, from: ACCESS.length },
+  { label: "subagent.wfCapOutside", Icon: FolderOutput, from: 3 },
 ] as const;
 
-export function AccessPicker({ value, onChange }: { value: WorkflowAccess; onChange: (v: WorkflowAccess) => void }) {
+/** What the person reads before the level without limits is chosen */
+function UnrestrictedDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
   const t = useT();
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onCancel()}>
+      {/* Above the popover the picker may be in (z-58) */}
+      <DialogContent
+        role="alertdialog"
+        className="z-[60] sm:max-w-md"
+        overlayClassName="z-[60]"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          cancel.current?.focus();
+        }}
+      >
+        <DialogHeader className="text-left">
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <TriangleAlert className="size-4 shrink-0 text-permission" aria-hidden />
+            {t("subagent.wfUnrestrictedTitle")}
+          </DialogTitle>
+          <DialogDescription className="text-xs leading-relaxed">{t("subagent.wfUnrestrictedBody")}</DialogDescription>
+        </DialogHeader>
+        <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-xs">
+          <li>{t("subagent.wfUnrestrictedFiles")}</li>
+          <li>{t("subagent.wfUnrestrictedHidden")}</li>
+        </ul>
+        <DialogFooter>
+          <Button ref={cancel} type="button" size="sm" variant="ghost" onClick={onCancel}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="button" size="sm" variant="destructive" onClick={onConfirm}>
+            <ShieldOff className="size-3.5" aria-hidden />
+            {t("subagent.wfUnrestrictedUse")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** `unrestricted`: whether the level without limits is offered. The phone offers it only when the computer chose it */
+export function AccessPicker({
+  value,
+  onChange,
+  unrestricted = true,
+}: {
+  value: WorkflowAccess;
+  onChange: (v: WorkflowAccess) => void;
+  unrestricted?: boolean;
+}) {
+  const t = useT();
+  const [asking, setAsking] = useState(false);
   const level = ACCESS.indexOf(value);
   return (
     <div className="flex flex-col gap-2">
       <Segmented
         label={t("subagent.wfAccess")}
         value={value}
-        onChange={onChange}
-        className="w-fit"
-        options={ACCESS.map((a) => ({ value: a, label: t(ACCESS_LABEL[a]) }))}
+        onChange={(a) => (a === "unrestricted" && value !== a ? setAsking(true) : onChange(a))}
+        className="w-fit max-w-full flex-wrap"
+        options={ACCESS.filter((a) => unrestricted || a !== "unrestricted").map((a) => ({ value: a, label: t(ACCESS_LABEL[a]) }))}
       />
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {CAPABILITIES.map(({ label, Icon, from }) => {
@@ -201,6 +262,15 @@ export function AccessPicker({ value, onChange }: { value: WorkflowAccess; onCha
           );
         })}
       </ul>
+      {asking && (
+        <UnrestrictedDialog
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            onChange("unrestricted");
+          }}
+        />
+      )}
     </div>
   );
 }

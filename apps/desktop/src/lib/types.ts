@@ -480,7 +480,7 @@ export interface WorkflowQuestion {
 }
 
 /** What a workflow's sessions may do without asking */
-export type WorkflowAccess = "read_only" | "workspace_write" | "full_access";
+export type WorkflowAccess = "read_only" | "workspace_write" | "full_access" | "unrestricted";
 
 export interface WorkflowGovernance {
   access: WorkflowAccess;

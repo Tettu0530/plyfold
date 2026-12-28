@@ -1010,7 +1010,12 @@ async fn workflow(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(
         return status.into_response();
     }
     // What was not shown whole is allowed on the computer
-    if matches!(body.act, WorkflowAct::Allow { .. }) && known.is_none_or(|w| too_long(&w)) {
+    if matches!(body.act, WorkflowAct::Allow { .. }) && known.as_ref().is_none_or(too_long) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if let (WorkflowAct::Allow { access }, Some(w)) = (&body.act, &known)
+        && raises_to_unrestricted(*access, w.governance.access)
+    {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let engine = remote.engine.clone();
@@ -1023,6 +1028,12 @@ async fn workflow(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(
         }
     })
     .await
+}
+
+/// Unrestricted access is chosen on the computer, where its warning is shown; a phone allows it only when it was
+fn raises_to_unrestricted(access: Option<plyfold_store::Access>, asked: plyfold_store::Access) -> bool {
+    use plyfold_store::Access;
+    access == Some(Access::Unrestricted) && asked != Access::Unrestricted
 }
 
 /// Whether a phone gets only a part of what the person is asked to allow
@@ -2300,6 +2311,16 @@ mod tests {
             assert_eq!(inside(&root, other), None, "{other}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_phone_does_not_raise_a_workflow_to_unrestricted() {
+        use plyfold_store::Access;
+        for access in [None, Some(Access::ReadOnly), Some(Access::FullAccess)] {
+            assert!(!raises_to_unrestricted(access, Access::FullAccess), "{access:?}");
+        }
+        assert!(raises_to_unrestricted(Some(Access::Unrestricted), Access::FullAccess));
+        assert!(!raises_to_unrestricted(Some(Access::Unrestricted), Access::Unrestricted), "chosen on the computer");
     }
 
     #[test]
