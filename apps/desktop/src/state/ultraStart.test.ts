@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defaultUltraForm } from "@/components/pane/ultraForm";
 import { api } from "@/lib/api";
+import { fromPath } from "@/lib/attachments";
 import type { SessionRecord, WorkflowRecord } from "@/lib/types";
+import { readComposerDraft } from "./composerDrafts";
 import { useStore } from "./store";
 
 const ID = "draft:u";
@@ -57,6 +59,20 @@ describe("starting an Ultra Workflow", () => {
     expect(drafts[ID].error).toContain("no agent");
     expect(drafts[ID].startingUltra).toBeUndefined();
     expect(sessions.s1.startingUltra).toBeUndefined();
+  });
+
+  it("sends the attached files with the goal, and gives both back when either step fails", async () => {
+    const file = fromPath("/r/spec.md");
+    const ask = vi.spyOn(api, "requestUltraWorkflow").mockRejectedValue(new Error("spec.md is not a file"));
+    startsWith(Promise.resolve());
+    await useStore.getState().startUltraDraft(ID, request, form, [file]);
+    expect(ask).toHaveBeenCalledWith("s1", request, [{ kind: "file", path: "/r/spec.md" }]);
+    expect(readComposerDraft("s1")).toMatchObject({ text: GOAL, attachments: [file] });
+
+    useStore.setState({ drafts: { [ID]: { profile: "claude", repo: "/r", worktree: false, chat: false, choices: {}, busy: false, error: null } } });
+    startsWith(Promise.reject(new Error("no agent")));
+    await useStore.getState().startUltraDraft(ID, request, form, [file]);
+    expect(useStore.getState().drafts[ID].retryInput).toMatchObject({ text: GOAL, attachments: [file] });
   });
 
   it("shows the session itself when the workflow cannot be asked for", async () => {

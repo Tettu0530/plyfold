@@ -26,6 +26,9 @@ const PREVIEW_CHARS: usize = 2_000;
 /// Where prompt files go inside a session's own folder, and the line that keeps them out of git
 const PROMPTS_DIR: [&str; 2] = [".plyfold", "prompts"];
 const EXCLUDE_PATTERN: &str = "/.plyfold/prompts/";
+/// The same for files handed to a session (see [`put_file`])
+const FILES_DIR: [&str; 2] = [".plyfold", "files"];
+const EXCLUDE_FILES: &str = "/.plyfold/files/";
 
 /// The checks on a prompt that need nothing written: shared by the real calls and the workflow dry run
 pub(crate) fn check_prompt(prompt: &str) -> Result<(), String> {
@@ -58,6 +61,14 @@ impl Place {
         match self {
             Place::Worktree(root) | Place::Folder(root) => PROMPTS_DIR.iter().fold(root.clone(), |p, c| p.join(c)),
             Place::State(dir) => dir.clone(),
+        }
+    }
+
+    fn files_dir(&self) -> PathBuf {
+        match self {
+            Place::Worktree(root) | Place::Folder(root) => FILES_DIR.iter().fold(root.clone(), |p, c| p.join(c)),
+            // Inside the folder of its prompts, which it may read
+            Place::State(dir) => dir.join("files"),
         }
     }
 }
@@ -136,6 +147,41 @@ fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
     }
 }
 
+/// Put a copy of `source` where the session can read it, as `name` (one plain component), and out of git as a long
+/// prompt is; its absolute path. A copy that is there already is kept if it is the same, else replaced. Blocking
+pub(crate) fn put_file(place: &Place, source: &Path, name: &str) -> io::Result<PathBuf> {
+    let dir = place.files_dir();
+    match place {
+        Place::Worktree(root) => {
+            std::fs::create_dir_all(&dir)?;
+            // The repository may hold a link of that name, which would lead the copy elsewhere
+            let real = plain_canonical(&dir).zip(plain_canonical(root));
+            if !real.is_some_and(|(dir, root)| dir.starts_with(root)) {
+                return Err(io::Error::other(format!("{} leads out of the worktree", dir.display())));
+            }
+            plyfold_worktree::exclude(root, EXCLUDE_FILES).map_err(io::Error::other)?;
+        }
+        Place::Folder(_) | Place::State(_) => crate::mailbox::private_dir(&dir)?,
+    }
+    let path = plain_canonical(&dir).unwrap_or(dir).join(name);
+    let bytes = std::fs::read(source)?;
+    if let Ok(there) = std::fs::symlink_metadata(&path) {
+        if there.is_file() && there.len() == bytes.len() as u64 && std::fs::read(&path)? == bytes {
+            return Ok(path);
+        }
+        std::fs::remove_file(&path)?;
+    }
+    // Created, never opened: nothing put at the path meanwhile is written through
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(file) => file,
+        // Sessions sharing an empty folder may be handed the same file at once
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && matches!(place, Place::Folder(_)) => return Ok(path),
+        Err(e) => return Err(e),
+    };
+    io::Write::write_all(&mut file, &bytes)?;
+    Ok(path)
+}
+
 fn next_number(dir: &Path) -> io::Result<u64> {
     let mut highest = 0;
     for entry in std::fs::read_dir(dir)? {
@@ -183,13 +229,35 @@ pub(crate) fn forget(state_dir: &Path, session: &str) {
 
 /// Remove the prompt files of a workflow's empty folder
 pub(crate) fn forget_workflow(state_dir: &Path, workflow: &str) {
-    let dir = PROMPTS_DIR.iter().fold(empty_folder(state_dir, workflow), |p, c| p.join(c));
-    let _ = std::fs::remove_dir_all(dir);
+    for dir in [PROMPTS_DIR, FILES_DIR] {
+        let _ = std::fs::remove_dir_all(dir.iter().fold(empty_folder(state_dir, workflow), |p, c| p.join(c)));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_not_put_through_a_link_in_the_repository() {
+        let root = tmp("put-file");
+        let (wt, outside, source) = (root.join("wt"), root.join("outside"), root.join("spec.md"));
+        std::fs::create_dir_all(wt.join(".plyfold")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(&source, "new").unwrap();
+        std::os::unix::fs::symlink(&outside, wt.join(".plyfold/files")).unwrap();
+        assert!(put_file(&Place::Worktree(wt), &source, "spec.md").is_err());
+        assert!(!outside.join("spec.md").exists());
+        // A link at the file's own name is replaced, and what it points at stays
+        let place = Place::State(root.join("state"));
+        std::fs::create_dir_all(place.files_dir()).unwrap();
+        std::fs::write(outside.join("keep"), "keep").unwrap();
+        std::os::unix::fs::symlink(outside.join("keep"), place.files_dir().join("spec.md")).unwrap();
+        let put = put_file(&place, &source, "spec.md").unwrap();
+        assert_eq!(std::fs::read_to_string(put).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(outside.join("keep")).unwrap(), "keep");
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("plyfold-prompt-file-{name}-{}", std::process::id()));

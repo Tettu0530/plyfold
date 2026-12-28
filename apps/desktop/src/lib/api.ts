@@ -272,9 +272,11 @@ export const api = {
   renameWorkflow: (id: string, title: string) => invoke<void>("rename_workflow", { id, title }),
   workflowScript: (id: string) => invoke<string>("workflow_script", { id }),
   workflowActivity: (id: string) => invoke<Record<string, ToolActivity>>("workflow_activity", { id }),
-  requestUltraWorkflow: (session: string, request: UltraRequest) => invoke<WorkflowRecord>("request_ultra_workflow", { session, request }),
+  requestUltraWorkflow: (session: string, request: UltraRequest, attachments: AttachmentWire[] = []) =>
+    invoke<WorkflowRecord>("request_ultra_workflow", { session, request, attachments }),
   /** Carry an ended Ultra Workflow on; an empty prompt goes on from where it failed or was stopped */
-  continueUltraWorkflow: (id: string, prompt: string) => invoke<void>("continue_ultra_workflow", { id, prompt }),
+  continueUltraWorkflow: (id: string, prompt: string, attachments: AttachmentWire[] = []) =>
+    invoke<void>("continue_ultra_workflow", { id, prompt, attachments }),
   approveWorkflow: (id: string, access?: WorkflowAccess) => invoke<void>("approve_workflow", { id, access: access ?? null }),
   denyWorkflow: (id: string) => invoke<void>("deny_workflow", { id }),
   answerWorkflow: (id: string, answer: string | string[]) => invoke<void>("answer_workflow", { id, answer }),

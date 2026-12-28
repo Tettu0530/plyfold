@@ -11,7 +11,7 @@ import { storeApi } from "./access";
 import { profilesOn } from "./links";
 import { addNotice, promptItem, type TranscriptItem } from "../transcript";
 import { isListed, isListedRecord, newView } from "./sessions";
-import { dropComposerDrafts } from "../composerDrafts";
+import { dropComposerDrafts, saveComposerDraft } from "../composerDrafts";
 import { openTabs, swapTab } from "./tabs";
 import { paneOf, placeTab, tabsAt } from "../paneTabs";
 import { besideInViews } from "../viewTabs";
@@ -203,8 +203,8 @@ export const draftActions = (set: SetState, get: GetState) =>
 
     updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
-    startUltraDraft: async (id, request, form) => {
-      get().updateDraft(id, { startingUltra: request, ultraForm: form });
+    startUltraDraft: async (id, request, form, attachments = []) => {
+      get().updateDraft(id, { startingUltra: attachments.length ? { ...request, attached: attachments } : request, ultraForm: form });
       // Titled by the goal's first line, as a first prompt would title it
       const session = await get().startDraft(id, "", [], [], ultraTitleOf(request));
       if (!session) {
@@ -212,7 +212,11 @@ export const draftActions = (set: SetState, get: GetState) =>
         return;
       }
       try {
-        const workflow = await api.requestUltraWorkflow(session, request);
+        const workflow = await api.requestUltraWorkflow(
+          session,
+          request,
+          attachments.map((a) => a.wire),
+        );
         // The workflow's own tab takes the place of its session's, which has nothing to show yet
         set((s) => ({
           ...swapTab(s, session, ultraPaneOf(session, workflow.id)),
@@ -222,7 +226,8 @@ export const draftActions = (set: SetState, get: GetState) =>
           ultraRuns: withRun(s.ultraRuns, workflow, true),
         }));
       } catch (e) {
-        // The session is there: say why nothing runs, where the person now looks
+        // The session is there: say why nothing runs, where the person now looks, with the goal ready to send again
+        saveComposerDraft(session, { text: request.goal, recipients: [], attachments });
         set((s) => {
           const view = s.sessions[session];
           return view
@@ -336,7 +341,12 @@ export const draftActions = (set: SetState, get: GetState) =>
               sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false, startingPrompt: undefined, startingUltra: undefined } },
               drafts: {
                 ...s.drafts,
-                [id]: { ...d, busy: false, error: String(e), retryInput: { text: d.startingUltra?.goal ?? prompt, attachments, recipients } },
+                [id]: {
+                  ...d,
+                  busy: false,
+                  error: String(e),
+                  retryInput: { text: d.startingUltra?.goal ?? prompt, attachments: d.startingUltra?.attached ?? attachments, recipients },
+                },
               },
             };
           });

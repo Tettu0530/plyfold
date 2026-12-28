@@ -1,13 +1,14 @@
 // Starting an Ultra Workflow from the window: the goal, and a row each for the orchestrator, the tasks and the checks,
 // which together are the limits it runs under. It starts at once: the person has just set them
 import { useProfilesOf } from "@/state/store/links";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, Play, SlidersHorizontal, SquareTerminal, Users, Workflow, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
+import type { Attached } from "@/lib/attachments";
 import { computerOf } from "@/lib/computerMark";
 import { PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
@@ -16,6 +17,9 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { profileTitle, ProviderLogo } from "../icons";
 import { Keys } from "../Keys";
+import { AttachedChips } from "./Attachments";
+import { MentionMenu } from "./Mention";
+import { useFileInput } from "./useFileInput";
 import {
   checkUltraForm,
   commandLines,
@@ -250,7 +254,18 @@ export function ultraErrorText(t: ReturnType<typeof useT>, errors: Partial<Recor
 }
 
 /** The form above a session's composer, opened from its "/" menu */
-export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: string; goal: string; onClose: () => void }) {
+export function UltraWorkflowStart({
+  sessionId,
+  goal,
+  attachments,
+  onClose,
+}: {
+  sessionId: string;
+  goal: string;
+  /** What was attached in the composer when the form was opened */
+  attachments: Attached[];
+  onClose: () => void;
+}) {
   const t = useT();
   const profiles = useProfilesOf(sessionId);
   const own = useStore((s) => s.records[sessionId]?.profile ?? "");
@@ -264,6 +279,9 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
   );
   const errors = ultraErrorText(t, checked ? check.errors : null);
   const change = (next: Partial<UltraForm>) => setForm((f) => ({ ...f, ...next }));
+  const goalRef = useRef<HTMLTextAreaElement>(null);
+  const root = useStore((s) => s.records[sessionId]?.worktree_path ?? s.records[sessionId]?.repo_path ?? null);
+  const { att, mention } = useFileInput({ root, text: form.goal, setText: (goal) => change({ goal }), textRef: goalRef, initialItems: attachments });
 
   const submit = () => {
     setChecked(true);
@@ -271,7 +289,11 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
     setBusy(true);
     setError(null);
     api
-      .requestUltraWorkflow(sessionId, check.request)
+      .requestUltraWorkflow(
+        sessionId,
+        check.request,
+        att.items.map((a) => a.wire),
+      )
       .then((workflow) => {
         onClose();
         useStore.getState().openUltra(sessionId, workflow.id);
@@ -282,7 +304,9 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
 
   return (
     <form
-      className="flex w-full flex-col gap-2.5 nested-surface-3 border bg-card"
+      // Files dropped on the form are its own, not the composer's below
+      data-drop-scope
+      className={cn("flex w-full flex-col gap-2.5 nested-surface-3 border bg-card", att.over && "border-ring")}
       aria-label={t("subagent.ultraTitle")}
       onSubmit={(e) => {
         e.preventDefault();
@@ -309,26 +333,40 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
             <X className="size-3.5" aria-hidden />
           </button>
         </div>
-        <label className="flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">{t("subagent.wfGoal")}</span>
-          <textarea
-            {...PLAIN_TEXT}
-            autoFocus
-            rows={3}
-            value={form.goal}
-            placeholder={t("subagent.ultraGoalPlaceholder")}
-            aria-invalid={!!errors?.goal}
-            onChange={(e) => change({ goal: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeKey(e)) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            className="max-h-48 min-h-16 w-full resize-y rounded-md border border-input bg-transparent px-2 py-1.5 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:border-ring aria-invalid:border-error"
-          />
-          <FieldError field="goal" errors={errors} />
-        </label>
+        <MentionMenu m={mention} boxRef={att.boxRef} />
+        <div ref={att.boxRef} onPaste={att.onPaste} className="flex flex-col gap-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{t("subagent.wfGoal")}</span>
+            <textarea
+              {...PLAIN_TEXT}
+              ref={goalRef}
+              autoFocus
+              rows={3}
+              value={form.goal}
+              placeholder={t("subagent.ultraGoalPlaceholder")}
+              aria-invalid={!!errors?.goal}
+              onChange={(e) => {
+                change({ goal: e.target.value });
+                mention.syncCaret();
+              }}
+              onSelect={mention.syncCaret}
+              onKeyDown={(e) => {
+                if (mention.onKeyDown(e)) {
+                  // Esc closes the list, not the form
+                  e.stopPropagation();
+                  return;
+                }
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeKey(e)) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              className="max-h-48 min-h-16 w-full resize-y rounded-md border border-input bg-transparent px-2 py-1.5 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:border-ring aria-invalid:border-error"
+            />
+            <FieldError field="goal" errors={errors} />
+          </label>
+          <AttachedChips att={att} />
+        </div>
         <SetupRows>
           <UltraRows form={form} onChange={change} errors={errors} profiles={profiles} pc={computerOf(sessionId)} />
         </SetupRows>

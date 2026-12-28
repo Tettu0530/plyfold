@@ -95,6 +95,8 @@ pub struct WorkflowRecord {
 pub struct UltraState {
     /// What the person (or the asking agent) wants done
     pub goal: String,
+    /// Files the person attached to it
+    pub files: Vec<UltraFile>,
     /// The profile the orchestrator runs on
     pub orchestrator_profile: String,
     /// The orchestrator's session, once it started
@@ -130,12 +132,22 @@ pub struct UltraRun {
     pub own: bool,
 }
 
+/// A file the person attached to an Ultra Workflow; Plyfold keeps a copy under this name, which no other of its files has
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UltraFile {
+    pub name: String,
+    pub bytes: u64,
+}
+
 /// The person carried an Ultra Workflow on after it had ended: what they asked for, and what it had come to by then
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UltraFollowUp {
     /// Empty: to go on from where it stopped
     pub prompt: String,
+    /// Files the person attached to it
+    pub files: Vec<UltraFile>,
     pub at: i64,
     /// How it had ended ("done", "failed" or "stopped"), and with what
     pub before: String,

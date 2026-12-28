@@ -455,11 +455,12 @@ impl Engine {
         // Long prompts Plyfold wrote under its state directory (see prompt_file): this session's, and those of the
         // workflows it asked for, whose records go with it
         let workflows = self.inner.store.workflows_of(id).unwrap_or_default();
-        let (state_dir, session) = (self.inner.state_dir.clone(), id.to_string());
+        let (state_dir, data_dir, session) = (self.inner.state_dir.clone(), self.inner.data_dir.clone(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || {
             crate::prompt_file::forget(&state_dir, &session);
             for workflow in workflows {
                 crate::prompt_file::forget_workflow(&state_dir, &workflow.id);
+                let _ = std::fs::remove_dir_all(crate::workflow::files::folder(&data_dir, &workflow.id));
                 for agent in workflow.agents.iter().filter(|a| !a.queued()) {
                     crate::prompt_file::forget(&state_dir, &agent.session);
                 }

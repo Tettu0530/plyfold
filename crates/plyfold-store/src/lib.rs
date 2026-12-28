@@ -35,8 +35,8 @@ pub use tool_activity::{ToolActivity, ToolTally};
 pub(crate) use usage::usage_kind;
 pub use usage::{ResultCursor, UsageEvent};
 pub use workflow::{
-    Access, AuditEntry, UltraFollowUp, UltraRun, UltraState, UltraTask, UltraTaskStatus, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion,
-    WorkflowRecord, WorkflowStatus,
+    Access, AuditEntry, UltraFile, UltraFollowUp, UltraRun, UltraState, UltraTask, UltraTaskStatus, WorkflowAgent, WorkflowGovernance, WorkflowOption,
+    WorkflowQuestion, WorkflowRecord, WorkflowStatus,
 };
 
 /// Notes around the updates sent to rebuild a session's existing transcript.

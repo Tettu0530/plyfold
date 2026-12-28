@@ -20,6 +20,9 @@ import { useAutoGrow } from "./autoGrow";
 import { useWidth } from "./columnLayout";
 import { DelegatedSessionView } from "./DelegatedSession";
 import { Markdown } from "./Markdown";
+import { AttachedChips } from "./Attachments";
+import { MentionMenu } from "./Mention";
+import { useFileInput } from "./useFileInput";
 import { Asked, RequestBody, RequestSide, ULTRA_COLUMN, UltraFacts, UltraFrame, useUltraLayout } from "./UltraFrame";
 import { AgentRow, useActivity } from "./WorkflowCard";
 import { AuditList, StateList } from "./WorkflowGovernance";
@@ -337,23 +340,33 @@ function Overview({ workflow, onOpen, onBack }: { workflow: WorkflowRecord; onOp
 function CarryOn({ paneId, workflow }: { paneId: string; workflow: WorkflowRecord }) {
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const t = useT();
-  const [text, setText] = useState(() => readComposerDraft(paneId)?.text ?? "");
+  const [saved] = useState(() => readComposerDraft(paneId));
+  const [text, setText] = useState(saved?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const box = useAutoGrow(text, 160);
-  useEffect(() => saveComposerDraft(paneId, { text, recipients: [], attachments: [] }), [paneId, text]);
-  const resumes = workflow.status !== "done" && !text.trim();
-  const ready = !busy && (resumes || !!text.trim());
+  // @ looks where the session that asked works
+  const root = useStore((s) => s.records[workflow.session_id]?.worktree_path ?? s.records[workflow.session_id]?.repo_path ?? null);
+  const { att, mention } = useFileInput({ scope: paneId, root, text, setText, textRef: box, initialItems: saved?.attachments });
+  useEffect(() => saveComposerDraft(paneId, { text, recipients: [], attachments: att.items }), [paneId, text, att.items]);
+  const empty = !text.trim() && att.items.length === 0;
+  const resumes = workflow.status !== "done" && empty;
+  const ready = !busy && (resumes || !empty);
   const send = () => {
     if (!ready) return;
     setBusy(true);
     setError(null);
     api
-      .continueUltraWorkflow(workflow.id, text)
+      .continueUltraWorkflow(
+        workflow.id,
+        text,
+        att.items.map((a) => a.wire),
+      )
       // The box goes away as the workflow runs again; what was sent is not offered again when it is back
       .then(() => {
         saveComposerDraft(paneId, { text: "", recipients: [], attachments: [] });
         setText("");
+        att.clear();
       })
       .catch((e: unknown) => setError(String(e)))
       .finally(() => setBusy(false));
@@ -366,35 +379,49 @@ function CarryOn({ paneId, workflow }: { paneId: string; workflow: WorkflowRecor
           {error}
         </p>
       )}
-      <div className="flex items-end gap-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring">
-        <textarea
-          ref={box}
-          rows={1}
-          value={text}
-          aria-label={t("subagent.ultraFollowUp")}
-          placeholder={t(workflow.status === "done" ? "subagent.ultraContinuePlaceholder" : "subagent.ultraResumePlaceholder")}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (!isSendKey(e, sendKey)) return;
-            e.preventDefault();
-            send();
-          }}
-          className="max-h-40 min-w-0 grow resize-none bg-transparent px-1.5 py-1 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
-        />
-        <Button size="sm" disabled={!ready} onClick={send} className="h-7 shrink-0 gap-1.5 px-2.5">
-          {busy ? (
-            <Spinner className="size-3.5" aria-hidden />
-          ) : resumes ? (
-            <Play className="size-3.5" aria-hidden />
-          ) : (
-            <ArrowUp className="size-3.5" aria-hidden />
-          )}
-          {label}
-        </Button>
+      <MentionMenu m={mention} boxRef={att.boxRef} />
+      <div
+        ref={att.boxRef}
+        onPaste={att.onPaste}
+        className={cn("flex flex-col gap-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring", att.over && "border-ring bg-accent")}
+      >
+        <AttachedChips att={att} className="px-1.5 pt-1.5" />
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={box}
+            rows={1}
+            value={text}
+            aria-label={t("subagent.ultraFollowUp")}
+            placeholder={t(workflow.status === "done" ? "subagent.ultraContinuePlaceholder" : "subagent.ultraResumePlaceholder")}
+            onChange={(e) => {
+              setText(e.target.value);
+              mention.syncCaret();
+            }}
+            onSelect={mention.syncCaret}
+            onKeyDown={(e) => {
+              if (mention.onKeyDown(e) || !isSendKey(e, sendKey)) return;
+              e.preventDefault();
+              send();
+            }}
+            className="max-h-40 min-w-0 grow resize-none bg-transparent px-1.5 py-1 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+          />
+          <Button size="sm" disabled={!ready} onClick={send} className="h-7 shrink-0 gap-1.5 px-2.5">
+            {busy ? (
+              <Spinner className="size-3.5" aria-hidden />
+            ) : resumes ? (
+              <Play className="size-3.5" aria-hidden />
+            ) : (
+              <ArrowUp className="size-3.5" aria-hidden />
+            )}
+            {label}
+          </Button>
+        </div>
       </div>
     </div>
   );
 }
+
+const askedIn = (f: UltraFollowUp) => f.prompt || (f.files ?? []).map((x) => x.name).join(", ");
 
 /** What it had come to each time the person carried it on, latest first */
 function EarlierResults({ followUps }: { followUps: readonly UltraFollowUp[] }) {
@@ -402,7 +429,7 @@ function EarlierResults({ followUps }: { followUps: readonly UltraFollowUp[] }) 
   return (
     <ol className="m-0 flex list-none flex-col gap-4 p-0">
       {followUps
-        .map((f, i) => ({ f, asked: i > 0 ? followUps[i - 1].prompt || t("subagent.ultraWentOn") : t("subagent.wfGoal") }))
+        .map((f, i) => ({ f, asked: i > 0 ? askedIn(followUps[i - 1]) || t("subagent.ultraWentOn") : t("subagent.wfGoal") }))
         .reverse()
         .map(({ f, asked }) => (
           <li key={f.at} className="flex flex-col gap-1.5">
@@ -648,8 +675,15 @@ export function UltraPane({ index, id }: { index: number; id: string }) {
           />
         )}
         <Outcome workflow={workflow} />
-        <Asked label={t("subagent.wfGoal")} text={workflow.ultra.goal} />
-        {last && <Asked key={last.at} label={t("subagent.ultraFollowUp")} text={last.prompt || t("subagent.ultraWentOn")} />}
+        <Asked label={t("subagent.wfGoal")} text={workflow.ultra.goal} files={workflow.ultra.files} />
+        {last && (
+          <Asked
+            key={last.at}
+            label={t("subagent.ultraFollowUp")}
+            text={last.prompt || (last.files?.length ? "" : t("subagent.ultraWentOn"))}
+            files={last.files}
+          />
+        )}
         <PlanMap workflow={workflow} selected={open ? shown : null} onSelect={pick} />
       </div>
     </UltraFrame>

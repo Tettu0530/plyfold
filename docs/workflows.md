@@ -301,9 +301,9 @@ sessions get). Each call is noted in the workflow's record as a `tool` line, a r
 | Tool | What it does |
 | --- | --- |
 | `plan_set({ tasks: [{ id, title, detail, depends_on, profile?, access?, workspace? }] })` | Replaces the plan the person sees. A task keeps its state by id. A task that was started (running, ended or done) cannot be removed. Dependencies must name tasks of the same plan, without a cycle; profiles must be allowed. Returns the plan and the tasks ready to start |
-| `task_start({ id, prompt, profile?, model?, effort?, access?, workspace?, from_task?, schema?, retries? })` | Starts a session for a planned task (or one whose run ended, again) once every task it depends on is done; otherwise it refuses and names the tasks that are not. The plan's `profile`, `access` and `workspace` apply unless the call gives others. `from_task` starts its worktree from a task's finished work (as `from` does). Beyond the concurrency the task waits for a free place (status `queued`). Returns at once |
+| `task_start({ id, prompt, profile?, model?, effort?, access?, workspace?, from_task?, files?, schema?, retries? })` | Starts a session for a planned task (or one whose run ended, again) once every task it depends on is done; otherwise it refuses and names the tasks that are not. The plan's `profile`, `access` and `workspace` apply unless the call gives others. `from_task` starts its worktree from a task's finished work (as `from` does). `files` names attached files the session gets. Beyond the concurrency the task waits for a free place (status `queued`). Returns at once |
 | `task_wait({ ids?, any?, timeout_seconds })` | Waits for started tasks to end: by default every running task and the ended ones not yet reported; with `any: true` until the first ends. Returns `{ tasks, running, timed_out }`, each task with its status, `outcome` (`done`, `failed` or `stopped`), `answer`, `data` (with a schema), `branch`, `changes` and `error`. An answer over 20,000 bytes is written to a file where the orchestrator can read it, as long prompts are, and comes as `answer_file` with its size and start. The wait is at most what the orchestrator's agent waits for a tool (10 minutes for Claude Code, 50 seconds for others) |
-| `task_reply({ id, prompt, schema? })` | A follow-up in a task's session once its run ended and before it was judged |
+| `task_reply({ id, prompt, files?, schema? })` | A follow-up in a task's session once its run ended and before it was judged |
 | `task_done({ id, outcome: "done" \| "skipped", note })` | The orchestrator's judgment. Only done tasks count as met dependencies |
 | `run_check({ command, task? })` | Runs a declared command in a task's worktree once its run ended, or in the orchestrator's own; the result is `plyfold.run`'s |
 | `state_get({ key? })`, `state_set({ key, value })` | The workflow's shared state, as `plyfold.state` |
@@ -363,6 +363,15 @@ range) before sending. Starting it asks nothing more, since the person chose the
 confirmed when it is chosen). It runs under that session (the draft starts its session first, without a prompt), in the
 workflow's own tab. From a draft, the tab takes the draft's place. A request from an agent is shown in the tab in full,
 and nothing runs until the person allows it there or on the card above the asking session's composer. The result comes back to the asking session as a message, as for any workflow.
+
+**Attached files.** The person can attach files and images to the goal and when carrying the workflow on (paste, drop, the
+attach key or `@`): at most 20 at once, 32 MB each, no folders. Plyfold copies each as it is at that moment to
+`ultra-files/<workflow>/` in its data folder (`workflow/files.rs`), since the work happens in other worktrees, where a
+file that was never committed does not exist. The orchestrator gets them with its prompt and is told their names. Task
+sessions do not see them unless the orchestrator names them in `files`. Each session gets its own copy, in
+`.plyfold/files/` of its worktree, kept out of git like long prompts. Two files of one name are told apart (`spec-2.md`).
+The copies are deleted with the session that asked for the workflow. An agent that asks for an Ultra Workflow cannot
+attach files.
 
 **Following.** An Ultra Workflow has a tab of its own (`ultra:<session>:<workflow>`, `UltraPane.tsx`), which comes back
 after a restart. It opens from the strip on top of the asking session while the workflow waits or runs, from its card

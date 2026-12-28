@@ -3500,7 +3500,7 @@ async fn only_the_person_asks_for_unrestricted_access() {
     assert!(eng.request_workflow(&parent.id, script).await.unwrap_err().to_string().contains("Only the person"));
     assert!(eng.workflows(&parent.id).unwrap().is_empty(), "nothing waits for the person");
 
-    let w = eng.request_ultra_workflow_by_person(&parent.id, ultra_request("Ship it", extra)).await.unwrap();
+    let w = eng.request_ultra_workflow_by_person(&parent.id, ultra_request("Ship it", extra), Vec::new()).await.unwrap();
     assert_eq!(w.governance.access, Access::Unrestricted);
     assert_eq!(w.status, plyfold_store::WorkflowStatus::Running, "the person who starts it is not asked again");
     assert!(eng.ultra_runs().unwrap()[0].own);
@@ -3747,7 +3747,7 @@ async fn an_ended_ultra_workflow_is_carried_on_by_the_same_orchestrator() {
         .await
         .unwrap();
     let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "max_sessions": 1 }), None).await;
-    assert!(eng.continue_ultra_workflow(&w.id, "More").is_err(), "it still runs");
+    assert!(eng.continue_ultra_workflow(&w.id, "More", &[]).is_err(), "it still runs");
     eng.rename_workflow(&w.id, " A better name ").unwrap();
     assert!(eng.rename_workflow(&w.id, " ").is_err());
     eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "First" }] })).await.unwrap();
@@ -3759,10 +3759,10 @@ async fn an_ended_ultra_workflow_is_carried_on_by_the_same_orchestrator() {
     assert!(!eng.is_orchestrator(&orch));
     // The record says it ended a moment before the run is put away
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(eng.continue_ultra_workflow(&w.id, " ").unwrap_err().to_string().contains("what to do next"));
+    assert!(eng.continue_ultra_workflow(&w.id, " ", &[]).unwrap_err().to_string().contains("what to do next"));
 
-    eng.continue_ultra_workflow(&w.id, "hang on, add a second part").unwrap();
-    assert!(eng.continue_ultra_workflow(&w.id, "Twice").is_err(), "only once at a time");
+    eng.continue_ultra_workflow(&w.id, "hang on, add a second part", &[]).unwrap();
+    assert!(eng.continue_ultra_workflow(&w.id, "Twice", &[]).is_err(), "only once at a time");
     let now = eng.store().get_workflow(&w.id).unwrap();
     assert_eq!((now.status, now.finished_at, now.result.clone()), (WorkflowStatus::Running, None, None));
     let u = now.ultra.unwrap();
@@ -3789,6 +3789,83 @@ async fn an_ended_ultra_workflow_is_carried_on_by_the_same_orchestrator() {
 }
 
 #[tokio::test]
+async fn files_attached_to_an_ultra_workflow_reach_the_orchestrator_and_the_tasks_it_names() {
+    use plyfold_core::Attachment;
+    use serde_json::json;
+    let root = tmp("ultra-files");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    // Not committed, and changed after it was sent: the sessions still get it as it was
+    let spec = repo.join("spec.md");
+    std::fs::write(&spec, "as it was").unwrap();
+    let file = |path: &std::path::Path| Attachment::File { path: path.to_string_lossy().into_owned() };
+    let refused = eng.request_ultra_workflow_by_person(&parent.id, ultra_request("hang", json!({})), vec![file(&repo)]).await.unwrap_err().to_string();
+    assert!(refused.contains("not a file"), "{refused}");
+    let w = eng.request_ultra_workflow_by_person(&parent.id, ultra_request("hang", json!({})), vec![file(&spec)]).await.unwrap();
+    std::fs::write(&spec, "changed").unwrap();
+    assert_eq!(w.ultra.as_ref().unwrap().files[0].name, "spec.md");
+    let orch = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(id) = eng.store().get_workflow(&w.id).unwrap().ultra.unwrap().orchestrator
+                && eng.store().get_session(&id).unwrap().status == plyfold_store::SessionStatus::Working
+            {
+                break id;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the orchestrator did not start");
+    let copy = |session: &str, name: &str| {
+        let wt = eng.store().get_session(session).unwrap().worktree_path.unwrap();
+        std::fs::read_to_string(std::path::Path::new(&wt).join(".plyfold/files").join(name))
+    };
+    assert_eq!(copy(&orch, "spec.md").unwrap(), "as it was");
+    assert!(log_holds(&eng, &orch, &["The person attached files", "resource_link", "spec.md"]).await);
+
+    let plan = json!({ "tasks": [{ "id": "a", "title": "With" }, { "id": "b", "title": "Without" }] });
+    eng.orchestrator_call(&orch, "plan_set", plan).await.unwrap();
+    let unknown = eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hi", "files": ["../spec.md"] })).await.unwrap_err();
+    assert!(unknown.to_string().contains("no attached file"), "{unknown}");
+    eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hi", "files": ["spec.md"] })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_start", json!({ "id": "b", "prompt": "hi" })).await.unwrap();
+    eng.orchestrator_call(&orch, "task_wait", json!({ "timeout_seconds": 50 })).await.unwrap();
+    let session = |id: &str| {
+        let u = eng.store().get_workflow(&w.id).unwrap().ultra.unwrap();
+        u.tasks.into_iter().find(|t| t.id == id).unwrap().session.unwrap()
+    };
+    assert_eq!(copy(&session("a"), "spec.md").unwrap(), "as it was");
+    assert!(copy(&session("b"), "spec.md").is_err());
+    // Never part of the work itself
+    let wt = eng.store().get_session(&session("a")).unwrap().worktree_path.unwrap();
+    let status = std::process::Command::new("git").args(["status", "--porcelain"]).current_dir(&wt).output().unwrap();
+    assert!(!String::from_utf8_lossy(&status.stdout).contains(".plyfold/"), "{status:?}");
+    eng.orchestrator_call(&orch, "finish", json!({ "summary": "First part" })).await.unwrap();
+    ultra_finished(&eng, &w.id).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Carried on with a file and no words: a name of its own, and only the new one is sent again
+    eng.continue_ultra_workflow(&w.id, "", &[file(&spec)]).unwrap();
+    assert!(log_holds(&eng, &orch, &["What the attached files call for", "spec-2.md"]).await);
+    assert_eq!(copy(&orch, "spec-2.md").unwrap(), "changed");
+    assert_eq!(copy(&orch, "spec.md").unwrap(), "as it was");
+    eng.stop_workflow(&w.id).await.unwrap();
+    ultra_finished(&eng, &w.id).await;
+    eng.close_session(&parent.id).await.unwrap();
+    let kept = root.join("state/ultra-files").join(&w.id);
+    assert!(kept.is_dir());
+    eng.trash_session(&parent.id).await.unwrap();
+    eng.delete_session(&parent.id, true).await.unwrap();
+    assert!(!kept.exists());
+}
+
+#[tokio::test]
 async fn a_stopped_ultra_workflow_goes_on_even_without_its_orchestrator() {
     use plyfold_store::{UltraTaskStatus, WorkflowStatus};
     use serde_json::json;
@@ -3804,7 +3881,7 @@ async fn a_stopped_ultra_workflow_goes_on_even_without_its_orchestrator() {
     // One that was never allowed has no limits the person agreed to
     let asked = eng.request_ultra_workflow(&parent.id, ultra_request("hang", json!({}))).await.unwrap();
     eng.store().fail_unfinished_workflows("closed").unwrap();
-    assert!(eng.continue_ultra_workflow(&asked.id, "").unwrap_err().to_string().contains("never allowed"));
+    assert!(eng.continue_ultra_workflow(&asked.id, "", &[]).unwrap_err().to_string().contains("never allowed"));
 
     let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({}), None).await;
     eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "First" }] })).await.unwrap();
@@ -3821,7 +3898,7 @@ async fn a_stopped_ultra_workflow_goes_on_even_without_its_orchestrator() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     eng.trash_session(&orch).await.unwrap();
 
-    eng.continue_ultra_workflow(&w.id, "").unwrap();
+    eng.continue_ultra_workflow(&w.id, "", &[]).unwrap();
     let next = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let Some(id) = eng.store().get_workflow(&w.id).unwrap().ultra.unwrap().orchestrator

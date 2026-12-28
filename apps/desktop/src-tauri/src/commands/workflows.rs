@@ -37,8 +37,9 @@ pub(crate) async fn request_ultra_workflow(
     state: State<'_, AppState>,
     session: String,
     request: plyfold_core::workflow::UltraRequest,
+    attachments: Option<Vec<plyfold_core::Attachment>>,
 ) -> CmdResult<plyfold_store::WorkflowRecord> {
-    state.engine.request_ultra_workflow_by_person(&session, request).await.map_err(err)
+    state.engine.request_ultra_workflow_by_person(&session, request, attachments.unwrap_or_default()).await.map_err(err)
 }
 
 #[tauri::command]
@@ -59,8 +60,13 @@ pub(crate) async fn answer_workflow(state: State<'_, AppState>, id: String, answ
 
 /// The person carries on an Ultra Workflow that ended, with something more to do or from where it stopped
 #[tauri::command]
-pub(crate) async fn continue_ultra_workflow(state: State<'_, AppState>, id: String, prompt: String) -> CmdResult<()> {
-    blocking(&state, move |e| e.continue_ultra_workflow(&id, &prompt)).await
+pub(crate) async fn continue_ultra_workflow(
+    state: State<'_, AppState>,
+    id: String,
+    prompt: String,
+    attachments: Option<Vec<plyfold_core::Attachment>>,
+) -> CmdResult<()> {
+    blocking(&state, move |e| e.continue_ultra_workflow(&id, &prompt, &attachments.unwrap_or_default())).await
 }
 
 #[tauri::command]

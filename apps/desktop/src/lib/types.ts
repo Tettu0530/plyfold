@@ -430,6 +430,8 @@ export interface UltraRequest {
 /** What an Ultra Workflow keeps besides a workflow's record */
 export interface UltraState {
   goal: string;
+  /** Files the person attached to it */
+  files?: UltraFile[];
   /** The profile the orchestrator runs on */
   orchestrator_profile: string;
   /** The orchestrator's session, once it started */
@@ -462,9 +464,16 @@ export interface UltraRun {
   own: boolean;
 }
 
+/** A file the person attached; the engine keeps a copy of it */
+export interface UltraFile {
+  name: string;
+  bytes: number;
+}
+
 export interface UltraFollowUp {
-  /** Empty: to go on from where it stopped */
+  /** Empty: to go on from where it stopped, or what the files say */
   prompt: string;
+  files?: UltraFile[];
   at: number;
   /** How it had ended, and with what */
   before: "done" | "failed" | "stopped";

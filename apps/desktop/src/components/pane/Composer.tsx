@@ -1,5 +1,5 @@
 import { ArrowUp, ListPlus, Square, Terminal } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApprovalMode, Category, ProfileSummary, SessionDetails, SessionRecord, SlashCommand } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -88,7 +88,7 @@ export const Composer = memo(function Composer({
   /** `/cd folder` moves the session to another folder (only for a session working in a folder directly); the error, if any */
   onCd?: (path: string) => Promise<string | null>;
   /** /ultra-workflow opens the form that starts an Ultra Workflow from this session, with what was typed after it */
-  onUltraWorkflow?: (goal: string) => void;
+  onUltraWorkflow?: (goal: string, attachments: Attached[]) => void;
   /** /clear: the agent starts over with an empty context. Resolves to why it could not, or null */
   onReset?: () => Promise<string | null>;
   /** /handoff: the same after the agent has written a note to carry over */
@@ -140,6 +140,8 @@ export const Composer = memo(function Composer({
         return cur.slice(0, lead) + removeMention(cur.slice(lead), path);
       }),
   });
+  const attRef = useRef(att);
+  attRef.current = att;
   useEffect(() => saveComposerDraft(scope, { text, recipients, attachments: att.items }), [scope, text, recipients, att.items]);
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const steer = useStore((s) => s.settings.steer_while_working !== false) && !!info?.supports_steering;
@@ -226,7 +228,8 @@ export const Composer = memo(function Composer({
   const runLocal = useCallback(
     (c: SlashCommand, rest: string) => {
       if (!c.local || c.name !== ULTRA_COMMAND || !onUltraWorkflow) return false;
-      onUltraWorkflow(rest);
+      onUltraWorkflow(rest, attRef.current.items);
+      attRef.current.clear();
       return true;
     },
     [onUltraWorkflow],
@@ -285,7 +288,7 @@ export const Composer = memo(function Composer({
     // /ultra-workflow opens its form with the goal typed after it; nothing is sent to the agent
     const ultra = ultraCommand ? ULTRA_LINE.exec(typed) : null;
     if (ultra && onUltraWorkflow) {
-      onUltraWorkflow((ultra[1] ?? "").trim());
+      onUltraWorkflow((ultra[1] ?? "").trim(), att.items);
       updateText("");
       att.clear();
       return;

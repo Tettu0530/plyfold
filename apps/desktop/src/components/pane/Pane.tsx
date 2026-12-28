@@ -264,10 +264,10 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(id, mode), [setApprovalMode, id]);
   const onSet = useCallback((c: Category, v: string) => void setCategory(id, c, v), [setCategory, id]);
   // The form that starts an Ultra Workflow, with the goal typed after /ultra-workflow; a new key each time it opens
-  const [ultraGoal, setUltraGoal] = useState<string | null>(null);
+  const [ultraGoal, setUltraGoal] = useState<{ goal: string; attachments: Attached[] } | null>(null);
   const [ultraKey, setUltraKey] = useState(0);
-  const openUltra = useCallback((goal: string) => {
-    setUltraGoal(goal);
+  const openUltra = useCallback((goal: string, attachments: Attached[]) => {
+    setUltraGoal({ goal, attachments });
     setUltraKey((k) => k + 1);
   }, []);
 
@@ -354,7 +354,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             <WorkflowQuestions sessionId={id} />
             <SetupBar sessionId={id} />
             <HandoffCard sessionId={id} />
-            {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} goal={ultraGoal} onClose={() => setUltraGoal(null)} />}
+            {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} {...ultraGoal} onClose={() => setUltraGoal(null)} />}
           </div>
 
           <ResumeBar id={id} />

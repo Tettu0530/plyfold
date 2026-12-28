@@ -148,7 +148,7 @@ impl Host for EngineHost {
 
     fn reply(&self, session: String, prompt: String, options: Value) -> Answer {
         let (engine, running) = (self.engine.clone(), self.running.clone());
-        let task = self.handle.spawn(async move { engine.workflow_reply(&running, session, prompt, options).await });
+        let task = self.handle.spawn(async move { engine.workflow_reply(&running, session, prompt, options, Vec::new()).await });
         Box::pin(async move { task.await.map_err(|e| e.to_string())? })
     }
 

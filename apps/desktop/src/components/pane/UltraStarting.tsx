@@ -2,13 +2,14 @@
 // so where the choice will be, so nothing moves when the request takes its place
 import { useT } from "@/i18n";
 import { ultraTitleOf } from "@/lib/ultraTitle";
-import type { UltraRequest, WorkflowRecord } from "@/lib/types";
+import type { WorkflowRecord } from "@/lib/types";
+import type { StartingUltra } from "@/state/store/types";
 import { Spinner } from "../icons";
 import { RequestBody, RequestSide, UltraFrame, useUltraLayout } from "./UltraFrame";
 import { DEFAULT_CONCURRENCY, MAX_SESSIONS } from "./ultraForm";
 
 /** What was asked for, as the record it is about to become; the engine's defaults where nothing was set */
-function recordOf(request: UltraRequest): WorkflowRecord {
+function recordOf(request: StartingUltra): WorkflowRecord {
   return {
     id: "",
     session_id: "",
@@ -36,6 +37,7 @@ function recordOf(request: UltraRequest): WorkflowRecord {
     tokens: 0,
     ultra: {
       goal: request.goal,
+      files: request.attached?.map((a) => ({ name: a.preview.name, bytes: 0 })),
       orchestrator_profile: request.profile ?? "",
       orchestrator: null,
       tasks: [],
@@ -47,7 +49,7 @@ function recordOf(request: UltraRequest): WorkflowRecord {
   };
 }
 
-export function UltraStarting({ index, request }: { index: number; request: UltraRequest }) {
+export function UltraStarting({ index, request }: { index: number; request: StartingUltra }) {
   const t = useT();
   const layout = useUltraLayout();
   const workflow = recordOf(request);

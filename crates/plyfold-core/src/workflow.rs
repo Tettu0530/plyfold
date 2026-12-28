@@ -18,6 +18,7 @@ use crate::{CoreError, Engine, EngineEvent, Inner, StartSession};
 
 mod calls;
 mod dry_run;
+pub(crate) mod files;
 mod host;
 mod sessions;
 

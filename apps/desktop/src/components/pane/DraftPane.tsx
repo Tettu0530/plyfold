@@ -241,7 +241,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const ultraErrors = ultraErrorText(t, ultraChecked ? (ultraCheck?.errors ?? null) : null);
   const canStart =
     !draft.busy &&
-    (!ultraMode || (!!text.trim() && !range && att.items.length === 0)) &&
+    (!ultraMode || (!!text.trim() && !range)) &&
     (activePicks ? activePicks.length >= 2 : !!draft.profile) &&
     (!continueMode || canList(current?.agent)) &&
     (!range || !!text.slice(range.leadEnd).trim() || att.items.length > 0);
@@ -253,7 +253,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     if (!canStart || continueMode) return;
     if (ultraMode) {
       setUltraChecked(true);
-      if (ultraCheck?.request) void useStore.getState().startUltraDraft(id, ultraCheck.request, ultraForm);
+      if (ultraCheck?.request) void useStore.getState().startUltraDraft(id, ultraCheck.request, ultraForm, att.items);
       return;
     }
     void (activePicks ? startCompare(id, text, att.items) : startDraft(id, text, att.items, range ? recipients : undefined));

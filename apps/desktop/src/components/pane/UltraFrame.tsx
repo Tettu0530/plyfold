@@ -5,7 +5,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { PanelRight, PanelRightClose, Workflow } from "lucide-react";
 
 import { useT } from "@/i18n";
-import type { WorkflowRecord } from "@/lib/types";
+import type { WorkflowRecord, UltraFile } from "@/lib/types";
+import { AttachedNames } from "./Attachments";
 import { tokens } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
@@ -107,7 +108,7 @@ export function UltraFrame({
 }
 
 /** What was asked for (the goal, or what the person added): whole while it is being allowed, else its first lines until pressed */
-export function Asked({ label, text, whole = false }: { label: string; text: string; whole?: boolean }) {
+export function Asked({ label, text, files = [], whole = false }: { label: string; text: string; files?: readonly UltraFile[]; whole?: boolean }) {
   const t = useT();
   const body = useRef<HTMLParagraphElement>(null);
   const width = useWidth(body);
@@ -121,13 +122,20 @@ export function Asked({ label, text, whole = false }: { label: string; text: str
   return (
     <div className="flex flex-col items-start gap-1 text-xs">
       <span className="text-muted-foreground">{label}</span>
-      <p ref={body} className={cn("m-0 w-full text-sm whitespace-pre-wrap wrap-anywhere text-foreground", clamped && "line-clamp-2")}>
-        {text}
-      </p>
+      {text && (
+        <p ref={body} className={cn("m-0 w-full text-sm whitespace-pre-wrap wrap-anywhere text-foreground", clamped && "line-clamp-2")}>
+          {text}
+        </p>
+      )}
       {!whole && cut && (
         <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="rounded-md text-muted-foreground hover:text-foreground">
           {t(open ? "subagent.ultraShowLess" : "subagent.ultraShowAll")}
         </button>
+      )}
+      {files.length > 0 && (
+        <div className="max-w-full pt-1">
+          <AttachedNames names={files.map((f) => f.name)} />
+        </div>
       )}
     </div>
   );
@@ -216,7 +224,7 @@ export function RequestBody({ workflow, narrow, children }: { workflow: Workflow
   return (
     <div className="px-4 py-6">
       <div className="mx-auto flex w-full max-w-xl flex-col gap-5 text-xs" role="group" aria-label={t("subagent.wfRequested")}>
-        <Asked label={t("subagent.wfGoal")} text={workflow.ultra!.goal} whole />
+        <Asked label={t("subagent.wfGoal")} text={workflow.ultra!.goal} files={workflow.ultra!.files} whole />
         {narrow && <RequestFacts workflow={workflow} />}
         <CommandList workflow={workflow} wrap />
         {children}

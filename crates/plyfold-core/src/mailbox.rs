@@ -692,6 +692,7 @@ const RUN_ULTRA_WORKFLOW_DESCRIPTION: &str = "Run an Ultra Workflow: give Plyfol
 fn orchestrator_tools() -> Vec<Value> {
     let access =
         json!({"type":"string","enum":["read_only","workspace_write","full_access"],"description":"At most the workflow's access; more is lowered to it"});
+    let files = json!({"type":"array","items":{"type":"string"},"description":"Names of files the person attached to this workflow, for this session to read"});
     let workspace = json!({"type":"string","enum":["worktree","shared","none"],"description":"worktree (default): its own git worktree; shared: your folder, read only; none: an empty folder, read only"});
     vec![
         json!({
@@ -709,7 +710,7 @@ fn orchestrator_tools() -> Vec<Value> {
         }),
         json!({
             "name":"task_start",
-            "description":"Start a session for a planned task whose dependencies are all done (it refuses with the ids that are not). Beyond the concurrency it waits for a free place (status \"queued\"). The session sees neither this conversation nor the plan: write a prompt that stands alone. from_task starts its worktree from a task's finished work. schema asks for a typed result (JSON Schema: type, properties, required, items, enum, additionalProperties: false, description); retries (0 to 3) continues after a failed turn. Returns at once; use task_wait for the result.",
+            "description":"Start a session for a planned task whose dependencies are all done (it refuses with the ids that are not). Beyond the concurrency it waits for a free place (status \"queued\"). The session sees neither this conversation nor the plan: write a prompt that stands alone. from_task starts its worktree from a task's finished work. files hands over files the person attached. schema asks for a typed result (JSON Schema: type, properties, required, items, enum, additionalProperties: false, description); retries (0 to 3) continues after a failed turn. Returns at once; use task_wait for the result.",
             "inputSchema":{"type":"object","properties":{
                 "id":{"type":"string"},
                 "prompt":{"type":"string"},
@@ -719,6 +720,7 @@ fn orchestrator_tools() -> Vec<Value> {
                 "access":access,
                 "workspace":workspace,
                 "from_task":{"type":"string","description":"A task whose run ended: the new worktree starts from its work"},
+                "files":files,
                 "schema":{"type":"object"},
                 "retries":{"type":"integer","minimum":0,"maximum":3}
             },"required":["id","prompt"]}
@@ -735,7 +737,7 @@ fn orchestrator_tools() -> Vec<Value> {
         json!({
             "name":"task_reply",
             "description":"Send a follow-up to a task's session once its run ended and before you judged it, for example what a check found missing. Returns at once; use task_wait for the result.",
-            "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"prompt":{"type":"string"},"schema":{"type":"object"}},"required":["id","prompt"]}
+            "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"prompt":{"type":"string"},"files":files,"schema":{"type":"object"}},"required":["id","prompt"]}
         }),
         json!({
             "name":"task_done",

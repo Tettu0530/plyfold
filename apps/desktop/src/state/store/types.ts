@@ -34,6 +34,9 @@ import type { RecentFile } from "../recentFiles";
 import type { Edge, LayoutNode } from "../layout";
 import type { InfoCache } from "../infoCache";
 
+/** An Ultra Workflow being asked for, with the files that go with its goal */
+export type StartingUltra = UltraRequest & { attached?: Attached[] };
+
 export interface BackgroundNotice {
   sessionId: string;
   taskId: string;
@@ -76,7 +79,7 @@ export interface SessionView {
   /** The first prompt, shown while the agent starts, until the engine has recorded it */
   startingPrompt?: TranscriptItem;
   /** The Ultra Workflow this session is started for: its screen shows until the request is recorded */
-  startingUltra?: UltraRequest;
+  startingUltra?: StartingUltra;
   /** A stopped session is being reopened to take a prompt */
   reopening?: boolean;
   /** model / effort / mode chosen while the agent wasn't running (applied right after the next start) */
@@ -108,7 +111,7 @@ export interface Draft {
   /** The first prompt, shown in place of the draft while the session starts */
   startingPrompt?: TranscriptItem;
   /** The same for an Ultra Workflow, whose screen shows instead of a conversation */
-  startingUltra?: UltraRequest;
+  startingUltra?: StartingUltra;
   /** What was filled in for an Ultra Workflow that could not start, to try again */
   ultraForm?: UltraForm;
   busy: boolean;
@@ -310,7 +313,7 @@ export interface State extends PaneTabs {
   /** Start the draft's session (with a first prompt, if any); the new session's id, or null when it did not start */
   startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[], title?: string) => Promise<string | null>;
   /** Start the draft's session without a prompt and ask it for an Ultra Workflow, whose tab takes the draft's place */
-  startUltraDraft: (id: string, request: UltraRequest, form: UltraForm) => Promise<void>;
+  startUltraDraft: (id: string, request: UltraRequest, form: UltraForm, attachments?: Attached[]) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen. With `file`, that file's diff is shown in it */
   openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;

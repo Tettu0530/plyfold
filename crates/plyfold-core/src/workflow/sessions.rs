@@ -25,6 +25,8 @@ pub(super) struct Deadline {
 /// What a `plyfold.agent` or `plyfold.reply` call sends and how it goes on after a turn ends
 struct Turns {
     prompt: String,
+    /// Files of the workflow that go with the first prompt, by name
+    files: Vec<String>,
     notes: Vec<String>,
     schema: Option<Value>,
     retries: u32,
@@ -34,6 +36,16 @@ struct Turns {
 /// The prompt that follows a failed turn when the call asked for retries
 fn continue_prompt(error: &str) -> String {
     format!("Your previous turn ended with an error: {}\n\nContinue the task from where you left off.", clip(error, 500))
+}
+
+/// A prompt with files: they are attached, and named in it, since an agent may show the model an image without its path
+fn with_files(prompt: String, paths: Vec<std::path::PathBuf>) -> (String, Vec<crate::Attachment>) {
+    if paths.is_empty() {
+        return (prompt, Vec::new());
+    }
+    let list: Vec<String> = paths.iter().map(|p| format!("- {}", p.display())).collect();
+    let attached = paths.iter().map(|p| crate::Attachment::File { path: p.to_string_lossy().into_owned() }).collect();
+    (format!("{prompt}\n\nAttached files (copies outside git, to read; do not commit them there):\n{}", list.join("\n")), attached)
 }
 
 impl Engine {
@@ -196,6 +208,7 @@ impl Engine {
         let deadline = req.timeout_minutes.map(|minutes| Deadline { at: tokio::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0), minutes });
         let turns = Turns {
             prompt: prompt_with_schema(&req.prompt, req.schema.as_ref()),
+            files: spawn.files,
             notes,
             schema: req.schema.clone(),
             retries: req.retries.unwrap_or(0),
@@ -226,7 +239,8 @@ impl Engine {
         plyfold_worktree::snapshot_commit(&wt).map_err(|e| e.to_string())
     }
 
-    pub(super) async fn workflow_reply(&self, running: &Running, session: String, prompt: String, options: Value) -> Result<Value, String> {
+    /// `files` are files of the workflow to hand over with the prompt, by name
+    pub(super) async fn workflow_reply(&self, running: &Running, session: String, prompt: String, options: Value, files: Vec<String>) -> Result<Value, String> {
         let started: Vec<String> = running.record.lock().unwrap().agents.iter().map(|a| a.session.clone()).collect();
         let schema = reply_call(&started, &session, &prompt, options)?;
         let Ok(_slot) = running.slots.clone().acquire_owned().await else { return Err("The workflow was stopped.".into()) };
@@ -249,7 +263,7 @@ impl Engine {
             return Ok(value);
         }
         self.enter_workflow_mode(&session).await;
-        let turns = Turns { prompt: prompt_with_schema(&prompt, schema.as_ref()), notes: Vec::new(), schema, retries: 0, deadline: None };
+        let turns = Turns { prompt: prompt_with_schema(&prompt, schema.as_ref()), files, notes: Vec::new(), schema, retries: 0, deadline: None };
         self.run_child_turns(running, &session, turns).await
     }
 
@@ -258,8 +272,8 @@ impl Engine {
     /// MAX_REASKS). Each is counted on the session's row and noted in the record. With a schema the value gets `data`:
     /// the answer's value, or null when there is none
     async fn run_child_turns(&self, running: &Running, id: &str, turns: Turns) -> Result<Value, String> {
-        let Turns { prompt, notes, schema, retries, deadline } = turns;
-        let mut value = self.run_child_turn(running, id, &prompt, notes.clone(), deadline).await?;
+        let Turns { prompt, files, notes, schema, retries, deadline } = turns;
+        let mut value = self.run_child_turn(running, id, &prompt, &files, notes.clone(), deadline).await?;
         let (mut retried, mut reasked) = (0, 0);
         loop {
             if running.stop.stopped() {
@@ -305,7 +319,7 @@ impl Engine {
                 );
                 continue;
             }
-            match self.run_child_turn(running, id, &next, notes.clone(), deadline).await {
+            match self.run_child_turn(running, id, &next, &[], notes.clone(), deadline).await {
                 Ok(next) => value = next,
                 // Stopped: the last turn's value stands
                 Err(_) => break,
@@ -332,12 +346,13 @@ impl Engine {
     }
 
     /// Send `prompt` and wait for the turn to end, or stop it at `deadline`: what one turn of `plyfold.agent` and
-    /// `plyfold.reply` resolves to
+    /// `plyfold.reply` resolves to. `files` are files of the workflow that go with the prompt, by name
     pub(super) async fn run_child_turn(
         &self,
         running: &Running,
         id: &str,
         prompt: &str,
+        files: &[String],
         notes: Vec<String>,
         deadline: Option<Deadline>,
     ) -> Result<Value, String> {
@@ -347,11 +362,15 @@ impl Engine {
         self.mark_agent(running, id, None);
         // A long prompt goes to a file where the session can read it (see prompt_file)
         let mut timed_out = None;
-        let end = match self.prompt_to_send(id, prompt).await {
-            Ok(prompt) => {
+        let sent = match self.hand_files(running, id, files).await {
+            Ok(paths) => self.prompt_to_send(id, prompt).await.map(|prompt| with_files(prompt, paths)),
+            Err(e) => Err(e),
+        };
+        let end = match sent {
+            Ok((prompt, attached)) => {
                 // Listen before sending, so a quick turn cannot end unseen
                 let mut events = self.subscribe();
-                match self.prompt(id, &prompt).await {
+                match self.prompt_with(id, &prompt, &attached).await {
                     Ok(()) => match deadline {
                         None => turn_end(self, &mut events, id).await,
                         Some(deadline) => match tokio::time::timeout_at(deadline.at, turn_end(self, &mut events, id)).await {
@@ -466,6 +485,8 @@ pub(super) struct Spawn {
     pub(super) access: Option<Access>,
     /// The task the session works on
     pub(super) task: Option<String>,
+    /// Files of the workflow that go with its first prompt, by name
+    pub(super) files: Vec<String>,
 }
 
 /// Sessions a workflow started for its work, and those waiting for a place: an Ultra Workflow's orchestrator does

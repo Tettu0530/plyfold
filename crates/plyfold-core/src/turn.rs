@@ -32,6 +32,11 @@ impl Engine {
         self.prompt_announced(id, text, &[], Announce::No).await
     }
 
+    /// [`Self::prompt`] with files
+    pub(crate) async fn prompt_with(&self, id: &str, text: &str, attachments: &[Attachment]) -> Result<(), CoreError> {
+        self.prompt_announced(id, text, attachments, Announce::No).await
+    }
+
     /// Start a turn from a window, which shows the prompt itself. `sender` is the window's name for itself: the session
     /// may be open on another computer too, and that one shows what it did not send
     pub async fn prompt_from_window(&self, id: &str, text: &str, attachments: &[Attachment], sender: String) -> Result<(), CoreError> {
