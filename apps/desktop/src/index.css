@@ -49,10 +49,11 @@
   --color-permission: var(--state-permission);
   --color-stalled: var(--state-stalled);
   --color-error: var(--state-error);
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 14px;
-  --text-lg: 16px;
+  /* The phone's page has larger ones (src/remote/remote.css) */
+  --text-xs: var(--size-xs, 12px);
+  --text-sm: var(--size-sm, 13px);
+  --text-base: var(--size-base, 14px);
+  --text-lg: var(--size-lg, 16px);
 }
 
 /* The two corner arcs share a center when their radii differ by the inset. */

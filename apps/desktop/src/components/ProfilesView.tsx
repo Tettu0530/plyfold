@@ -15,7 +15,8 @@ import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from ".
 import { Screen } from "./Screen";
 import { ProviderChoice, ProviderKeyLink, useProviderModels, useProviders, providerFamily } from "./ProviderPicker";
 import { Segmented } from "./Segmented";
-import { QuotaSection, supportsQuota } from "./QuotaSection";
+import { supportsQuota } from "./quotaParts";
+import { QuotaSection } from "./QuotaSection";
 import { RegistryList } from "./RegistryList";
 import { AgentSettings, hasUpdate } from "./AgentSettings";
 import { McpEditor } from "./McpEditor";

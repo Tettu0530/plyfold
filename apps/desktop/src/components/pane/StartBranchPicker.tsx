@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { useT } from "@/i18n";
 import { PLAIN_TEXT } from "@/lib/fields";
-import { chosenBase, filterBranches } from "@/lib/startBranch";
+import { chosenBase, filterBranches } from "@/lib/startBranchParts";
 import type { StartBranches } from "@/lib/types";
 import { cn } from "@/lib/utils";
 

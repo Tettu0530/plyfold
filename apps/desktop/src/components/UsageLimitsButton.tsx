@@ -9,7 +9,8 @@ import { cn } from "@/lib/utils";
 import { DEFAULT_QUOTA_SUMMARY_WINDOW, isUsageBased, planName, quotaSummary, sortQuotaProfiles, splitWindows } from "@/state/quotaSummary";
 import { openTabs, useStore } from "@/state/store";
 import { agentName, profileTitle, ProviderLogo, Spinner } from "./icons";
-import { elapsedShare, fetchQuota, QuotaUpdatedAt, remaining, supportsQuota, windowDuration } from "./QuotaSection";
+import { elapsedShare, QuotaUpdatedAt, remaining, supportsQuota, windowDuration } from "./quotaParts";
+import { fetchQuota } from "./QuotaSection";
 
 /** Opening the list reads a profile again only when what is shown is older than this */
 const FRESH_MS = 5 * 60_000;
