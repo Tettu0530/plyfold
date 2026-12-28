@@ -15,7 +15,7 @@ import { parseCommands } from "@/lib/checks";
 import type { AppSettings, RepoEntry, RepoSettings as Settings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ProfileOption } from "./icons";
-import { Part, Row, SaveError, Screen, useChangeSetting } from "./Screen";
+import { LIST_ITEM, Part, Row, SaveError, Screen, useChangeSetting } from "./Screen";
 import { WorktreeCleanup } from "./WorktreeCleanup";
 
 const KINDS: { value: string; label: MessageKey }[] = [
@@ -28,7 +28,6 @@ const KINDS: { value: string; label: MessageKey }[] = [
 const NO_REVIEWER = "__none__";
 /** Fewer than this are seen at once: no search */
 const SEARCH_FROM = 8;
-const ITEM = "flex w-full gap-2 rounded-md px-2 text-left hover:bg-accent";
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 /** Something other than the defaults is set for it */
@@ -86,7 +85,7 @@ export function ReposView() {
           )}
           <ul className="m-0 flex min-h-0 list-none flex-col gap-0.5 overflow-y-auto px-2 py-0.5">
             <li>
-              <button type="button" aria-current={!current} onClick={() => pick()} className={cn(ITEM, "h-8 items-center", !current && "bg-accent")}>
+              <button type="button" aria-current={!current} onClick={() => pick()} className={cn(LIST_ITEM, "h-8 items-center", !current && "bg-accent")}>
                 <Folders className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="min-w-0 truncate">{t("settings.reposAll")}</span>
               </button>
@@ -98,7 +97,7 @@ export function ReposView() {
                   aria-current={r === current}
                   onClick={() => pick(r.path)}
                   title={r.path}
-                  className={cn(ITEM, "items-start py-1.5", r === current && "bg-accent")}
+                  className={cn(LIST_ITEM, "items-start py-1.5", r === current && "bg-accent")}
                 >
                   <FolderGit2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
                   <span className="flex min-w-0 grow flex-col">

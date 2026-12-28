@@ -2039,6 +2039,8 @@ pub(crate) struct RemoteDevice {
     approved: bool,
     access: Access,
     computer: bool,
+    /// It gets notifications
+    notifies: bool,
 }
 
 #[derive(Serialize)]
@@ -2106,6 +2108,7 @@ pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<Remot
             approved: d.approved,
             access: d.access,
             computer: d.computer,
+            notifies: d.push.is_some(),
         })
         .collect();
     let warming = remote.warming.load(Ordering::Relaxed);

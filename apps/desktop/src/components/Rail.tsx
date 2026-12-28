@@ -10,6 +10,7 @@ import { keysOf } from "@/lib/keymap";
 import { cn } from "@/lib/utils";
 import { useBindings } from "@/state/keys";
 import { COMPARISON_HISTORY_PANE, isTrashedRecord, openTabs, useStore } from "@/state/store";
+import { useLinks } from "@/state/store/links";
 import { Keys } from "./Keys";
 import { TrashList } from "./TrashList";
 
@@ -51,6 +52,7 @@ export function Rail() {
   const pluginsOpen = useStore((s) => s.pluginsView);
   const reposOpen = useStore((s) => !!s.reposView);
   const remoteOpen = useStore((s) => s.remoteView);
+  const asking = useLinks((l) => l.waiting.length > 0);
   const covered = profilesOpen || settingsOpen || pluginsOpen || reposOpen || remoteOpen;
   const { setSearchOpen, openInPane, openProfiles, openSettings, openPlugins, openRepos, openRemote, closeScreens } = useStore.getState();
   return (
@@ -79,8 +81,15 @@ export function Rail() {
         </RailButton>
       </Tip>
       <Tip label={t("remote.title")}>
-        <RailButton label={t("remote.title")} on={remoteOpen} aria-pressed={remoteOpen} onClick={remoteOpen ? closeScreens : openRemote}>
+        <RailButton
+          label={asking ? `${t("remote.title")}, ${t("remote.awaitingApproval")}` : t("remote.title")}
+          on={remoteOpen}
+          aria-pressed={remoteOpen}
+          onClick={remoteOpen ? closeScreens : openRemote}
+          className="relative"
+        >
           <MonitorSmartphone className="size-4" aria-hidden />
+          {asking && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-permission" aria-hidden />}
         </RailButton>
       </Tip>
       <Tip label={t("settings.sectionPlugins")}>

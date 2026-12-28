@@ -6,7 +6,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 
 import { api } from "@/lib/api";
-import { t } from "@/i18n";
+import { t, useT } from "@/i18n";
 import { notify } from "@/lib/notify";
 import { computerOf } from "@/lib/computerMark";
 import { useStore } from "../store";
@@ -44,6 +44,24 @@ interface Links {
 }
 
 export const useLinks = create<Links>(() => ({ computers: [], connected: {}, states: {}, profiles: {}, usage: {}, waiting: [], outcomes: [] }));
+
+/** `away`: it does not answer. `version`: the two are not the same */
+export type LinkStanding = "connected" | "waiting" | "version" | "away";
+
+/** How the link with a computer is, and that in words */
+export function useLinkStanding(pc: string | undefined): { at: LinkStanding; text: string } {
+  const t = useT();
+  const connected = useLinks((l) => !!pc && !!l.connected[pc]);
+  const state = useLinks((l) => (pc ? l.states[pc] : undefined));
+  if (connected) return { at: "connected", text: t("remote.pcConnected") };
+  if (state === "waiting") return { at: "waiting", text: t("remote.pcWaitingThere") };
+  if (typeof state === "object")
+    return { at: "version", text: t(state.version.update_here ? "remote.pcUpdateHere" : "remote.pcUpdateThere", { version: state.version.theirs || "—" }) };
+  return { at: "away", text: t("remote.pcNotConnected") };
+}
+
+/** What a device is called: a computer goes by the name it has in the sidebar */
+export const useDeviceName = (d: { id: string; name: string }) => useLinks((l) => l.computers.find((c) => c.device === d.id)?.name ?? d.name);
 
 const NONE: ProfileSummary[] = [];
 

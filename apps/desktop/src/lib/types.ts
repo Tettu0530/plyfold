@@ -1331,5 +1331,14 @@ export interface RemoteStatus {
   consent: string | null;
   /** What Tailscale said when it refused */
   refused: string | null;
-  devices: { id: string; name: string; created_at: number; last_seen: number; approved: boolean; access: RemoteAccess; computer: boolean }[];
+  devices: {
+    id: string;
+    name: string;
+    created_at: number;
+    last_seen: number;
+    approved: boolean;
+    access: RemoteAccess;
+    computer: boolean;
+    /** It gets notifications */ notifies: boolean;
+  }[];
 }

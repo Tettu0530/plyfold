@@ -12,16 +12,16 @@ Remote is off until you turn it on.
 
 ## Set up
 
-1. On the computer, open Plyfold Remote from the icons at the left edge and turn Remote on. Plyfold has Tailscale pass your own devices on to it (`tailscale serve`), and shows a QR code. From then on it does so by itself whenever Plyfold starts.
+1. On the computer, open Plyfold Remote from the icons at the left edge and turn Remote on. Plyfold has Tailscale pass your own devices on to it (`tailscale serve`), and does so by itself from then on whenever Plyfold starts. **This computer** lists the steps and shows which one still needs you.
 
    The first time, Tailscale may ask you to allow this for your tailnet: choose **Allow in Tailscale**, and the rest continues. On Linux, Tailscale may first want `sudo tailscale set --operator=$USER`.
-2. On the phone, turn on Tailscale and scan the QR code.
+2. Choose **Add a device**, which shows a QR code. On the phone, turn on Tailscale and scan it.
 3. Add the page to the Home Screen from the browser's share button, and open Plyfold from the new icon. Do this before pairing: on iPhone, the icon does not share its sign-in with the browser.
-4. Enter the 6 digits shown beside the QR code. For more devices, choose **Get a code**. A code works once, for 10 minutes, and ends after five wrong tries.
-5. Approve the phone in the list of devices. It can now view.
-6. To send and answer from the phone, turn on **Allow operating** for it.
+4. Enter the 6 digits shown in the last step on the computer. A code works once, for 10 minutes, and ends after five wrong tries.
+5. The screen on the computer then asks you to approve the phone, and lists what it may do. Leave it at viewing, or let it operate too, and approve it.
+6. To change that later, pick the phone from the list. Its page also shows when it last connected and whether it gets notifications.
 
-To stop sharing, turn Remote off in Settings. That also takes back what Plyfold set up in Tailscale.
+To stop sharing, turn Remote off under **This computer**. That also takes back what Plyfold set up in Tailscale.
 
 Plyfold uses port 443 of your computer's Tailscale name, or 8443 or 10443 when you already serve something else there. It leaves everything else you serve alone, and never uses an address opened to the internet with `tailscale funnel`.
 
@@ -50,7 +50,7 @@ A permission or workflow too long to show in full can only be refused from a pho
 
 The page on your phone can hold all your computers. You add it to the Home Screen once, from the first one.
 
-1. On the computer to add, turn Remote on in Plyfold Remote and choose **Get a code**.
+1. On the computer to add, turn Remote on in Plyfold Remote and choose **Add a device**. It shows a code.
 2. On the phone, open Settings → **Add computer**. Pick it from the list, which has the computers in your tailnet that are on, or enter its address. Then enter the code.
 3. Approve the phone on that computer. What the phone may do is set on each computer.
 
@@ -63,13 +63,13 @@ The phone connects to each computer directly, and none passes on what another on
 Link two computers, and each shows the other's sessions in its sidebar, under the computer's name. They open in the same panes as your own, with the conversation, files, Git and terminals.
 
 1. On both, turn on Remote in Plyfold Remote. Both need the same version of Plyfold, 0.32 or later.
-2. On one, choose **Add computer** and pick the other from the list of computers in your tailnet. If it is not there, enter the address the other one shows.
-3. On the other, choose **Get a code**, and enter its 6 digits on the first.
-4. Approve the request on the computer that showed the code, in Settings or in its notifications. That links both ways, and removing it on either one unlinks both. If the other one is off, remove it there too.
+2. On one, choose **Add a device** → **Computer** and pick the other from the list of computers in your tailnet. If it is not there, enter the address the other one shows.
+3. On the other, open the same page, choose **Get a code**, and enter its 6 digits on the first.
+4. Approve the request on the computer that showed the code, in Plyfold Remote or in its notifications. That links both ways, and removing it on either one unlinks both. If the other one is off, remove it there too.
 
 **Linked computers can do everything on each other**, terminals included. Link only computers that are yours alone. Profiles, keys, plugins, settings, pairing and updates stay with each computer: the other one cannot change them.
 
-To call the other computer something else, right-click its name in the sidebar, or use the pencil in Settings. The name is only for this computer, and `@` uses it too.
+To call the other computer something else, right-click its name in the sidebar, or use the pencil on its page in Plyfold Remote. The name is only for this computer, and `@` uses it too.
 
 To start a session on the other computer, use the **+** beside its name, or choose it in the Computer row of a new session.
 
@@ -110,13 +110,13 @@ Your computer sends them straight to the push service of the phone's browser mak
 - A computer answers the page of another one only within the same tailnet, and only for a phone that paired with it from that page. Each computer has its own cookie, and the page has no token to give away.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 
-Lost your phone? Choose **Unpair** for it in Plyfold Remote, and remove it from your tailnet.
+Lost your phone? Open it in Plyfold Remote, choose **Unpair**, and remove it from your tailnet.
 
 ## Troubleshooting
 
 | Problem | What to do |
 |---|---|
-| Settings says Tailscale was not found | Install it in its usual place and choose **Check again** |
+| Plyfold says Tailscale was not found | Install it in its usual place and choose **Check again** |
 | "Tailscale refused the setup" | The message below it says why. Plyfold tries again every half minute |
 | The phone cannot open the address | Check that Tailscale is on, on both devices, and that Plyfold is running and the computer awake |
 | "Cannot reach the computer. Reconnecting" | The page reconnects by itself and picks up what it missed |

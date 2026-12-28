@@ -9,6 +9,9 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { Keys } from "./Keys";
 
+/** A row in the list at a screen's left */
+export const LIST_ITEM = "flex w-full gap-2 rounded-md px-2 text-left hover:bg-accent";
+
 /** A screen over the panes, with the way back at the top. Esc goes back too */
 export function Screen({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const t = useT();

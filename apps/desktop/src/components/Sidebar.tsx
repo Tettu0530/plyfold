@@ -22,7 +22,7 @@ import { Fragment, memo, useMemo, useRef, useState } from "react";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { computerOf, plainOf } from "@/lib/computerMark";
-import { renameDevice, useLinks } from "@/state/store/links";
+import { renameDevice, useLinks, useLinkStanding } from "@/state/store/links";
 import { cn } from "@/lib/utils";
 import { shownTabs } from "@/state/sessionLayouts";
 import {
@@ -264,17 +264,10 @@ const HERE = "\0here";
 /** The top level of the list when other computers are linked */
 function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: string; closed: boolean; onToggle: () => void }) {
   const t = useT();
-  const connected = useLinks((l) => !pc || l.connected[pc]);
-  const state = useLinks((l) => (pc ? l.states[pc] : undefined));
+  const link = useLinkStanding(pc);
   const device = useLinks((l) => l.computers.find((c) => c.id === pc)?.device);
   const [renaming, setRenaming] = useState(false);
-  const why = connected
-    ? null
-    : state === "waiting"
-      ? t("remote.pcWaitingThere")
-      : typeof state === "object"
-        ? t(state.version.update_here ? "remote.pcUpdateHere" : "remote.pcUpdateThere", { version: state.version.theirs || "—" })
-        : t("remote.pcNotConnected");
+  const why = pc && link.at !== "connected" ? link.text : null;
   if (renaming && device)
     return (
       <div className="mt-2 pr-1 pl-1">
