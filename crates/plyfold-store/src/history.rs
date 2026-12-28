@@ -115,17 +115,8 @@ impl Store {
         Ok((History { events: coalesce_chunks(kept), upto }, cut))
     }
 
-    /// The events after `after`, at most `limit` of them, shrunk as in `history_tail`
-    pub fn history_since(&self, session_id: &str, after: i64, limit: usize, shrink: impl Fn(&mut EventRecord) -> bool) -> Result<History, StoreError> {
-        self.flush();
-        let mut events = self.events_flushed(session_id, Some(after), limit)?;
-        let upto = events.last().map_or(after, |e| e.id);
-        events.retain_mut(|e| shrink(e));
-        Ok(History { events: coalesce_chunks(events), upto })
-    }
-
-    /// The events after `after` (at most `limit`) when their shrunk size fits in `budget`, else `None`.
-    /// Streams row by row so an oversized gap aborts before reading and shrinking all `limit` events
+    /// The events after `after`, at most `limit` of them, shrunk as in `history_tail`. None when they come to more than
+    /// `budget` bytes with their text chunks merged; a gap that large is not read to its end
     pub fn history_since_within(
         &self,
         session_id: &str,
@@ -135,8 +126,10 @@ impl Store {
         shrink: impl Fn(&mut EventRecord) -> bool,
     ) -> Result<Option<History>, StoreError> {
         self.flush();
+        let size_of = |events: &[EventRecord]| events.iter().map(|e| e.payload.len()).sum::<usize>();
         let mut kept: Vec<EventRecord> = Vec::new();
-        let (mut upto, mut size) = (after, 0usize);
+        // `unmerged`: the bytes added since the chunks were last merged
+        let (mut upto, mut unmerged) = (after, 0usize);
         {
             let conn = self.read_conn();
             let mut stmt =
@@ -147,14 +140,19 @@ impl Store {
                 if !shrink(&mut ev) {
                     continue;
                 }
-                size += ev.payload.len();
-                if size > budget {
-                    return Ok(None);
-                }
+                unmerged += ev.payload.len();
                 kept.push(ev);
+                if unmerged > budget {
+                    kept = coalesce_chunks(kept);
+                    if size_of(&kept) > budget {
+                        return Ok(None);
+                    }
+                    unmerged = 0;
+                }
             }
         }
-        Ok(Some(History { events: coalesce_chunks(kept), upto }))
+        let events = coalesce_chunks(kept);
+        Ok((size_of(&events) <= budget).then_some(History { events, upto }))
     }
 
     /// A saved transcript, when it was saved in this `format` and the log has not grown since. The pages in order:
@@ -493,6 +491,20 @@ mod tests {
         let fits = store.history_since_within(&s.id, 47, 50, 350, |_| true).unwrap().unwrap();
         assert_eq!(fits.events.len(), 3);
         assert_eq!(fits.upto, 50);
+    }
+
+    #[test]
+    fn a_long_answer_missed_in_small_pieces_fits_as_the_text_it_is() {
+        let store = Store::open_in_memory().unwrap();
+        let s = store.create_session(NewSession { title: "s".into(), profile: "p".into(), agent: "a".into(), ..Default::default() }).unwrap();
+        let chunk = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"word "}}}}"#;
+        for _ in 0..1000 {
+            store.append_event(&s.id, EventKind::FrameIn, chunk).unwrap();
+        }
+        let since = store.history_since_within(&s.id, 0, 5000, 10_000, |_| true).unwrap().expect("5 KB of text");
+        assert_eq!((since.events.len(), since.upto), (1, 1000));
+        assert!(since.events[0].payload.contains(&"word ".repeat(1000)));
+        assert!(store.history_since_within(&s.id, 0, 5000, 4_000, |_| true).unwrap().is_none());
     }
 
     #[test]

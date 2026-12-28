@@ -771,10 +771,10 @@ fn history_tail_starts_at_a_prompt_and_the_rest_follows_by_id() {
     // A dropped event still counts as read
     let next = store.append_event(&s.id, EventKind::Note, "next").unwrap();
     let last = store.append_event(&s.id, EventKind::Note, "dropped").unwrap();
-    let since = store.history_since(&s.id, tail.upto, 100, |e| e.payload != "dropped").unwrap();
+    let since = store.history_since_within(&s.id, tail.upto, 100, usize::MAX, |e| e.payload != "dropped").unwrap().unwrap();
     assert_eq!(since.events.iter().map(|e| e.id).collect::<Vec<_>>(), [next]);
     assert_eq!(since.upto, last);
-    assert!(store.history_since(&s.id, last, 100, keep).unwrap().events.is_empty());
+    assert!(store.history_since_within(&s.id, last, 100, usize::MAX, keep).unwrap().unwrap().events.is_empty());
 }
 
 #[test]
