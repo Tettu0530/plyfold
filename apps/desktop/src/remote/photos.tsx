@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { useState } from "react";
 
 import { useT } from "@/i18n";
+import { PhotoViewer } from "./PhotoViewer";
 
 export const MAX_PHOTOS = 4;
 const LONGEST = 1600;
@@ -79,6 +80,7 @@ export function PhotoInput({ photos, ref }: { photos: Photos; ref: React.Ref<HTM
 
 export function PhotoRow({ photos, disabled }: { photos: Photos; disabled: boolean }) {
   const t = useT();
+  const [open, setOpen] = useState<number | null>(null);
   if (!photos.photos.length && !photos.failed) return null;
   return (
     <div className="flex flex-col gap-2">
@@ -86,7 +88,9 @@ export function PhotoRow({ photos, disabled }: { photos: Photos; disabled: boole
         <ul className="flex gap-2">
           {photos.photos.map((photo, i) => (
             <li key={i} className="relative">
-              <img src={photo} alt={t("remote.photo", { n: i + 1 })} className="size-16 rounded-md border object-cover" />
+              <button type="button" onClick={() => setOpen(i)} className="block size-16 overflow-hidden rounded-lg border">
+                <img src={photo} alt={t("remote.photo", { n: i + 1 })} className="size-full object-cover" />
+              </button>
               <button
                 type="button"
                 aria-label={t("remote.removePhoto", { n: i + 1 })}
@@ -102,6 +106,7 @@ export function PhotoRow({ photos, disabled }: { photos: Photos; disabled: boole
           ))}
         </ul>
       )}
+      <PhotoViewer photos={photos.photos.map((src) => ({ src, own: true }))} at={open} onAt={setOpen} />
       {photos.failed && (
         <p role="alert" className="text-xs text-error">
           {t("remote.photoFailed")}

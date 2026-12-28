@@ -1,5 +1,5 @@
 // What a phone allowed to operate can ask of the computer
-import type { FormAnswer, WorkflowAccess } from "@/lib/types";
+import type { FormAnswer, QuotaReport, StartBranches, WorkflowAccess } from "@/lib/types";
 
 export interface Failure {
   /** answered: someone was first. unreachable: no reply came, so it may or may not have been done */
@@ -51,9 +51,12 @@ export const unsent = new Map<string, { photos: string[] }>();
 
 export interface NewSession {
   id: string;
-  folder: string;
+  /** Null: a conversation without one */
+  folder: string | null;
   profile: string;
   worktree: boolean;
+  /** Where the worktree starts from, when not the usual branch */
+  base: string | null;
   text: string;
   images: string[];
 }
@@ -80,6 +83,32 @@ export interface Message {
 
 export type WorkflowAct = { act: "allow"; access: WorkflowAccess } | { act: "deny" | "stop" } | { act: "answer"; answer: string | string[] };
 
+/** What can be done with a session from the list */
+export type SessionAct = { act: "rename"; title: string } | { act: "pin"; on: boolean } | { act: "trash" | "restore" };
+
+export interface Trashed {
+  id: string;
+  title: string;
+  agent: string;
+  folder: string | null;
+  trashed_at: number;
+}
+
+export type Branches = Pick<StartBranches, "default" | "current" | "local" | "remote">;
+
+/** Read an answer, or fail with why there is none */
+async function get<T>(computer: string, path: string, query: Record<string, string> = {}): Promise<T> {
+  const answer = await read(computer, `${path}?${new URLSearchParams(query).toString()}`);
+  if (answer.ok) return (await answer.json()) as T;
+  const said = (await answer.json().catch(() => null)) as { message?: string } | null;
+  throw new Error(said?.message ?? String(answer.status));
+}
+
+export const readTrash = (computer: string) => get<Trashed[]>(computer, "/api/trash");
+/** `fetch`: after asking the repository's remote for its latest */
+export const readBranches = (computer: string, folder: string, fetch: boolean) => get<Branches>(computer, "/api/branches", { folder, fetch: String(fetch) });
+export const readUsage = (computer: string, profile: string) => get<QuotaReport>(computer, "/api/usage", { profile });
+
 export async function choices(computer: string): Promise<Choices> {
   const answer = await read(computer, "/api/new");
   if (!answer.ok) throw new Error(String(answer.status));
@@ -99,6 +128,7 @@ export const sender = (computer: string) => ({
   option: (session: string, option: string, value: string) => post(computer, "/api/option", { session, option, value }),
   prompt: (session: string, message: Message) => post(computer, "/api/prompt", { session, ...message }),
   workflow: (id: string, act: WorkflowAct) => post(computer, "/api/workflow", { id, ...act }),
+  session: (session: string, act: SessionAct) => post(computer, "/api/session", { session, ...act }),
   stop: (session: string) => post(computer, "/api/stop", { session }),
   permission: (session: string, id: string, option: string) => post(computer, "/api/permission", { session, id, option }),
   form: (session: string, id: string, answer: FormAnswer) => post(computer, "/api/form", { session, id, answer }),

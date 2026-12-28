@@ -131,6 +131,7 @@ const ABILITIES: { text: MessageKey; from: RemoteAccess | null }[] = [
   { text: "remote.canNotify", from: "view" },
   { text: "remote.canSend", from: "operate" },
   { text: "remote.canAnswer", from: "operate" },
+  { text: "remote.canManage", from: "operate" },
   { text: "remote.cannot", from: null },
 ];
 

@@ -1,28 +1,33 @@
-import { WifiOff, X } from "lucide-react";
+import { WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useT } from "@/i18n";
 import { AddComputer } from "./AddComputer";
 import { ChangesScreen } from "./ChangesScreen";
-import { computerName, nameComputer, OnComputer, useComputers, useShown, type Computer } from "./computers";
+import { ComputerPage } from "./ComputerPage";
+import { computerName, nameComputer, useComputers, useShown, type Computer } from "./computers";
 import { Conversation } from "./Conversation";
 import { attentionOf, useFeed, type Feed } from "./feed";
 import { HomeScreen } from "./HomeScreen";
+import { About } from "./manage";
 import { go, replace, useRoute, useWide, type Route } from "./nav";
 import { NewSession } from "./NewSession";
-import { Pair } from "./Pair";
+import { Notes, tell } from "./notes";
+import { AwaitingApproval, Pair } from "./Pair";
 import { toKey, useBadge, useOnScreen, usePush } from "./push";
-import type { Failure } from "./send";
-import { Empty, IconButton, TopBar } from "./ui";
+import { LanguagePage, ThemePage } from "./SettingsScreen";
+import { TrashPage } from "./TrashPage";
+import { Empty, Loading, TopBar } from "./ui";
+import { UsagePage } from "./UsagePage";
 import { Sessions } from "./Workflows";
-
-const NOTE_MS = 8000;
 
 const NO_FEED: Feed = {
   phase: "connecting",
   name: null,
   access: "view",
+  version: null,
   sessions: null,
+  stale: true,
   waiting: [],
   asking: [],
   arrangement: { sort: "recent", chat_name: "", order: [] },
@@ -66,10 +71,8 @@ function Screens({ route, computers, feeds }: { route: Route; computers: Compute
   const open = route.page === "session" || route.page === "changes" ? route.session : null;
   // The list may not have it yet when its page opens
   const [started, setStarted] = useState<string | null>(null);
-  // Kept here, not in the card it is about: a card already answered elsewhere is gone by the time this is read
-  const [failure, setFailure] = useState<Failure | null>(null);
   const counts = useMemo(
-    () => Object.fromEntries(computers.flatMap((c) => (feeds[c.id]?.sessions ? [[c.id, attentionOf(feeds[c.id])]] : []))) as Record<string, number>,
+    () => Object.fromEntries(computers.flatMap((c) => (feeds[c.id]?.stale === false ? [[c.id, attentionOf(feeds[c.id])]] : []))) as Record<string, number>,
     [computers, feeds],
   );
   const notifications = usePush(computers.filter((c) => feeds[c.id]?.phase === "live").map((c) => toKey(c.id)));
@@ -82,133 +85,135 @@ function Screens({ route, computers, feeds }: { route: Route; computers: Compute
     navigator.serviceWorker?.addEventListener("message", told);
     return () => navigator.serviceWorker?.removeEventListener("message", told);
   }, []);
-  useEffect(() => {
-    if (!failure) return;
-    const timer = setTimeout(() => setFailure(null), NOTE_MS);
-    return () => clearTimeout(timer);
-  }, [failure]);
 
   /** The computer what is open is on, or whose sessions are listed */
   const computer = "computer" in route ? route.computer : shown;
-  const { phase, access, sessions, waiting, asking, log, info, workflows } = feeds[computer] ?? NO_FEED;
+  const feed = feeds[computer] ?? NO_FEED;
+  const { phase, access, sessions, stale, waiting, asking, log, info, workflows } = feed;
   const byId = useMemo(() => new Map((sessions ?? []).map((s) => [s.id, s])), [sessions]);
   const current = byId.get(open ?? "") ?? null;
 
   // With one computer there is nothing else to show. With more, the settings say it
   if (computers.length === 1 && phase === "unpaired") return <Pair onPaired={feeds[""].reconnect} />;
-  if (computers.length === 1 && phase === "unapproved") return <Unapproved />;
+  if (computers.length === 1 && phase === "unapproved") return <AwaitingApproval />;
 
   const operate = access === "operate";
-  const detail =
-    route.page === "home" ? null : route.page === "add" || route.page === "pair" ? (
-      <AddComputer
-        key={route.page}
-        again={route.page === "pair" ? route.computer : null}
-        from={computers.find((c) => feeds[c.id]?.phase === "live")?.id ?? null}
-        onPaired={(id) => feeds[id]?.reconnect()}
-      />
-    ) : route.page === "new" ? (
-      operate ? (
-        <NewSession
-          key={computer}
-          onStarted={(id, failure) => {
-            setStarted(id);
-            setFailure(failure);
-            // Back from the new session goes to the list, not to this form
-            replace({ page: "session", computer, session: id });
-          }}
-        />
-      ) : (
-        <>
-          <TopBar title={t("remote.newSession")} parent={{ page: "home" }} />
-          <Empty text={t(sessions ? "remote.viewing" : "remote.connecting")} />
-        </>
-      )
-    ) : route.page === "changes" ? (
-      <ChangesScreen key={open} session={current} sessionId={route.session} />
-    ) : current ? (
-      <Conversation
-        key={open}
-        session={current}
-        log={log}
-        info={info}
-        waiting={waiting.filter((w) => w.session_id === open)}
-        asking={asking.filter((w) => w.session_id === open)}
-        workflows={workflows}
-        operate={operate}
-        onFailure={setFailure}
-      />
-    ) : (
-      <>
-        <TopBar title="" parent={{ page: "home" }} />
-        <Empty text={t(sessions && open !== started ? "remote.gone" : "remote.connecting")} />
-      </>
-    );
+  const page = (): React.ReactNode => {
+    switch (route.page) {
+      case "home":
+        return null;
+      case "add":
+      case "pair":
+        return (
+          <AddComputer
+            key={route.page}
+            again={route.page === "pair" ? route.computer : null}
+            from={computers.find((c) => feeds[c.id]?.phase === "live")?.id ?? null}
+            onPaired={(id) => feeds[id]?.reconnect()}
+          />
+        );
+      case "theme":
+        return <ThemePage />;
+      case "language":
+        return <LanguagePage />;
+      case "computer":
+        return <ComputerPage key={computer} computer={computers.find((c) => c.id === computer)} feed={feed} />;
+      case "usage":
+        return <UsagePage key={computer} />;
+      case "trash":
+        return <TrashPage key={computer} />;
+      case "new":
+        if (operate)
+          return (
+            <NewSession
+              key={computer}
+              version={feed.version}
+              onStarted={(id, failure) => {
+                setStarted(id);
+                tell(failure);
+                // Back from the new session goes to the list, not to this form
+                replace({ page: "session", computer, session: id }, "push");
+              }}
+            />
+          );
+        return (
+          <>
+            <TopBar title={t("remote.newSession")} parent={{ page: "home" }} />
+            {sessions ? <Empty text={t("remote.viewing")} /> : <Loading />}
+          </>
+        );
+      case "changes":
+        return <ChangesScreen key={open} session={current} sessionId={route.session} operate={operate} />;
+      case "session":
+        if (current)
+          return (
+            <Conversation
+              key={open}
+              session={current}
+              log={log}
+              info={info}
+              waiting={waiting.filter((w) => w.session_id === open)}
+              asking={asking.filter((w) => w.session_id === open)}
+              workflows={workflows}
+              operate={operate}
+            />
+          );
+        return (
+          <>
+            <TopBar title="" parent={{ page: "home" }} />
+            {stale || open === started ? <Loading /> : <Empty text={t("remote.gone")} />}
+          </>
+        );
+    }
+  };
+  const detail = page();
 
   return (
-    <>
-      <div className="remote-screen flex flex-col bg-sidebar pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
-        {phase === "offline" && (
-          <p role="status" className="flex shrink-0 items-center justify-center gap-2 bg-muted px-4 py-2 text-xs">
-            <WifiOff className="size-4" aria-hidden />
-            {t("remote.offline")}
-            {computers.length > 1 && <span className="min-w-0 truncate text-muted-foreground">{nameOf(computers, computer)}</span>}
-          </p>
-        )}
-        <div className="relative flex min-h-0 grow">
-          {/* Stays under what is open, so it is where it was on the way back */}
-          <div
-            className={wide ? "flex w-80 shrink-0 flex-col border-r bg-sidebar" : "absolute inset-0 flex flex-col bg-sidebar"}
-            inert={!wide && detail !== null}
-          >
-            <HomeScreen
-              computers={computers}
-              feeds={feeds}
-              shown={shown}
-              selected={wide ? open : null}
-              attention={Object.values(counts).reduce((sum, n) => sum + n, 0)}
-              notifications={notifications}
-              onFailure={setFailure}
-            />
-          </div>
-          {detail ? (
-            <div className={wide ? "flex min-w-0 grow flex-col bg-background" : "absolute inset-0 flex flex-col bg-background"}>
-              <OnComputer value={computer}>
-                <Sessions value={byId}>{detail}</Sessions>
-              </OnComputer>
-            </div>
-          ) : (
-            wide && (
-              <div className="grow bg-background">
-                <Empty text={t("remote.chooseSession")} />
-              </div>
-            )
-          )}
-          {failure && (
-            <div role="alert" className="absolute inset-x-3 top-14 z-40 mx-auto flex max-w-md items-start rounded-lg border bg-popover pl-3 text-xs shadow-md">
-              <p className="min-w-0 grow py-3 leading-relaxed break-words">{t(`remote.${failure.reason}`, { error: failure.message })}</p>
-              <IconButton Icon={X} label={t("remote.close")} onClick={() => setFailure(null)} />
-            </div>
-          )}
+    <div className="remote-screen flex flex-col bg-sidebar pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-sm text-foreground">
+      {phase === "offline" && (
+        <div role="status" className="flex min-h-11 shrink-0 items-center gap-2 border-b bg-muted pl-4 text-xs">
+          <WifiOff className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 grow truncate">{t("remote.offlineNamed", { name: nameOf(computers, computer) })}</span>
+          <button type="button" onClick={feed.reconnect} className="h-11 shrink-0 px-4 font-medium active:bg-accent">
+            {t("remote.retry")}
+          </button>
         </div>
+      )}
+      <div className="relative flex min-h-0 grow">
+        {/* Stays under what is open, so it is where it was on the way back */}
+        <div
+          className={wide ? "relative flex w-88 shrink-0 flex-col border-r bg-sidebar" : "absolute inset-0 flex flex-col bg-sidebar"}
+          inert={!wide && detail !== null}
+        >
+          <HomeScreen
+            computers={computers}
+            feeds={feeds}
+            shown={shown}
+            selected={wide ? open : null}
+            attention={Object.values(counts).reduce((sum, n) => sum + n, 0)}
+            notifications={notifications}
+          />
+        </div>
+        {detail ? (
+          <div className={wide ? "relative flex min-w-0 grow flex-col bg-background" : "absolute inset-0 flex flex-col bg-background"}>
+            <About computer={computer} feed={feed}>
+              <Sessions value={byId}>{detail}</Sessions>
+            </About>
+          </div>
+        ) : (
+          wide && (
+            <div className="grow bg-background">
+              <Empty text={t("remote.chooseSession")} />
+            </div>
+          )
+        )}
+        <Notes at={route.page === "session" || route.page === "new" ? "top" : detail && route.page !== "changes" ? "bottom" : "bar"} />
       </div>
-    </>
+    </div>
   );
 }
 
 const nameOf = (computers: Computer[], id: string) => {
   const computer = computers.find((c) => c.id === id);
-  return computer && computerName(computer);
+  return computer ? computerName(computer) : "";
 };
-
-function Unapproved() {
-  const t = useT();
-  return (
-    <div className="remote-screen flex flex-col gap-4 bg-background px-6 text-sm text-foreground">
-      <h1 className="pt-8 text-base font-medium">{t("remote.unapproved")}</h1>
-      <p role="status" className="leading-relaxed text-muted-foreground">
-        {t("remote.unapprovedHint")}
-      </p>
-    </div>
-  );
-}

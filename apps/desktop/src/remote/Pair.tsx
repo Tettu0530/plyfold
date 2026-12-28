@@ -1,19 +1,24 @@
-import { Share } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { Spinner } from "@/components/agentLogo";
+import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { write } from "./send";
 
 /** Added to the Home Screen (which keeps its own cookies, so pairing belongs there), or not on an iPhone at all */
 const standalone = () => window.matchMedia("(display-mode: standalone)").matches || !/iPhone|iPad/.test(navigator.userAgent);
 
-/** The box for the code a computer shows. `computer`: null while none is chosen */
-export function CodeForm({ computer, onPaired }: { computer: string | null; onPaired: () => void }) {
+const DIGITS = 6;
+
+/** The code a computer shows. It is sent once whole */
+export function CodeForm({ computer, onPaired }: { computer: string; onPaired: () => void }) {
   const t = useT();
   const [code, setCode] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "refused" | "failed">("idle");
-  const send = async () => {
-    if (computer === null) return;
+  const [focused, setFocused] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  const send = async (code: string) => {
     setState("sending");
     try {
       const r = await write(computer, "/api/pair", { code });
@@ -32,50 +37,111 @@ export function CodeForm({ computer, onPaired }: { computer: string | null; onPa
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        void send();
+        void send(code);
       }}
     >
-      {/* 16px text: iOS zooms into smaller inputs */}
-      <input
-        aria-label={t("remote.code")}
-        value={code}
-        onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        className="h-12 rounded-md border border-input bg-transparent px-4 font-mono text-base tracking-widest"
-      />
+      {/* The boxes are only drawn. The field over them, which cannot be seen, is what is typed and pasted into */}
+      <div className="relative">
+        <div className="flex gap-2" aria-hidden>
+          {Array.from({ length: DIGITS }, (_, i) => (
+            <span
+              key={i}
+              className={cn(
+                "grid h-14 min-w-0 grow basis-0 place-items-center rounded-lg border border-input bg-card font-mono text-lg tabular",
+                focused && i === Math.min(code.length, DIGITS - 1) && "border-ring ring-1 ring-ring",
+              )}
+            >
+              {code[i]}
+            </span>
+          ))}
+        </div>
+        <input
+          ref={box}
+          autoFocus
+          aria-label={t("remote.code")}
+          value={code}
+          readOnly={state === "sending"}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onChange={(e) => {
+            const next = e.target.value.replace(/\D/g, "").slice(0, DIGITS);
+            setCode(next);
+            if (next.length === DIGITS && next !== code) void send(next);
+            else setState("idle");
+          }}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          className="absolute inset-0 size-full opacity-0"
+        />
+      </div>
       {(state === "refused" || state === "failed") && (
-        <p role="alert" className="text-xs leading-relaxed text-error">
+        <p role="alert" className="leading-relaxed text-error">
           {t(state === "refused" ? "remote.codeRefused" : computer ? "remote.addFailed" : "remote.pairFailed")}
         </p>
       )}
-      <button
-        type="submit"
-        disabled={computer === null || code.length !== 6 || state === "sending"}
-        className="h-12 rounded-md bg-primary font-medium text-primary-foreground disabled:opacity-50"
-      >
+      <Button type="submit" disabled={code.length !== DIGITS || state === "sending"} className="h-12 text-sm">
+        {state === "sending" && <Spinner className="size-4" aria-hidden />}
         {t("remote.pair")}
-      </button>
+      </Button>
     </form>
+  );
+}
+
+/** What to do, in order */
+export function Steps({ steps }: { steps: string[] }) {
+  return (
+    <ol className="flex flex-col gap-4">
+      {steps.map((step, i) => (
+        <li key={i} className="flex gap-3 leading-relaxed">
+          <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted font-mono text-xs tabular" aria-hidden>
+            {i + 1}
+          </span>
+          {step}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Page({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <main className="remote-screen flex flex-col overflow-y-auto bg-background text-sm text-foreground">
+      <div className="mx-auto flex w-full max-w-md flex-col gap-6 px-6 pt-10 pb-[calc(var(--home)+1.5rem)]">
+        <img src="/remote/icon.png" alt="" className="size-14 rounded-xl border" />
+        <h1 className="text-lg font-semibold">{title}</h1>
+        {children}
+      </div>
+    </main>
   );
 }
 
 export function Pair({ onPaired }: { onPaired: () => void }) {
   const t = useT();
+  if (!standalone())
+    return (
+      <Page title={t("remote.installTitle")}>
+        <p className="leading-relaxed text-muted-foreground">{t("remote.installWhy")}</p>
+        <Steps steps={[t("remote.installShare"), t("remote.installAdd"), t("remote.installOpen")]} />
+      </Page>
+    );
   return (
-    <div className="remote-screen flex flex-col gap-6 overflow-y-auto bg-background px-6 pb-[env(safe-area-inset-bottom)] text-sm text-foreground">
-      <h1 className="pt-8 text-base font-medium">{t("remote.pairTitle")}</h1>
-      {!standalone() ? (
-        <p className="flex gap-3 leading-relaxed">
-          <Share className="mt-0.5 size-4 shrink-0" aria-hidden />
-          {t("remote.addToHome")}
-        </p>
-      ) : (
-        <div className="flex flex-col gap-4">
-          <p className="leading-relaxed text-muted-foreground">{t("remote.pairHint")}</p>
-          <CodeForm computer="" onPaired={onPaired} />
-        </div>
-      )}
-    </div>
+    <Page title={t("remote.pairTitle")}>
+      <Steps steps={[t("remote.openOnComputer"), t("remote.pairCode")]} />
+      <CodeForm computer="" onPaired={onPaired} />
+    </Page>
+  );
+}
+
+/** Paired, but nobody has let the phone in yet. The page goes on by itself once someone does */
+export function AwaitingApproval() {
+  const t = useT();
+  return (
+    <Page title={t("remote.unapproved")}>
+      <Steps steps={[t("remote.openOnComputer"), t("remote.approveHere")]} />
+      <p role="status" className="flex items-center gap-2.5 text-muted-foreground">
+        <Spinner className="size-4" aria-hidden />
+        {t("remote.awaitingApproval")}
+      </p>
+    </Page>
   );
 }

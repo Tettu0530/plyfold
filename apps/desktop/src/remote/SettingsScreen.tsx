@@ -1,17 +1,17 @@
-import { Monitor, Plus, X } from "lucide-react";
+import { Download, Languages, Monitor, Palette, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { ThemePicker } from "@/components/ThemePicker";
-import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { useT, type MessageKey } from "@/i18n";
+import { LANGS, useT, type MessageKey } from "@/i18n";
 import type { ThemeSetting } from "@/lib/theme";
-import { computerName, removeComputer, type Computer } from "./computers";
+import { computerName, type Computer } from "./computers";
 import type { Feed } from "./feed";
-import { changeTheme, savedTheme } from "./look";
+import { useInstall } from "./install";
+import { changeLang, changeTheme, savedLang, savedTheme } from "./look";
 import { go } from "./nav";
-import { leave, type usePush } from "./push";
-import { IconButton, Scroll } from "./ui";
+import type { usePush } from "./push";
+import { Row, Rows, Scroll, SheetRow, TopBar } from "./ui";
 
 /** How things are with a computer, in a few words */
 export function stateOf(feed: Feed | undefined): MessageKey {
@@ -31,6 +31,8 @@ export function stateOf(feed: Feed | undefined): MessageKey {
   }
 }
 
+const ICON = "size-[18px] shrink-0 text-muted-foreground";
+
 export function SettingsScreen({
   computers,
   feeds,
@@ -41,62 +43,63 @@ export function SettingsScreen({
   notifications: ReturnType<typeof usePush>;
 }) {
   const t = useT();
-  const [theme, setTheme] = useState(savedTheme);
+  const install = useInstall();
   const { push, busy, failed, toggle } = notifications;
+  const lang = savedLang();
   return (
-    <Scroll className="flex flex-col gap-7 px-4 pt-2 pb-6">
-      <Section title={t("remote.ownComputers")}>
-        <ul className="-mx-2">
-          {computers.map((c) => (
-            <li key={c.id} className="flex min-h-11 items-center gap-2 pl-2">
-              <Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="flex min-w-0 grow flex-col">
-                <span className="truncate">{computerName(c)}</span>
-                <span className="text-xs leading-relaxed text-muted-foreground">{t(stateOf(feeds[c.id]))}</span>
-              </span>
-              {feeds[c.id]?.phase === "unpaired" && (
-                <Button variant="outline" className="h-9" onClick={() => go({ page: "pair", computer: c.id })}>
-                  {t("remote.pair")}
-                </Button>
-              )}
-              {/* The page itself is from the first one */}
-              {c.id && (
-                <IconButton
-                  Icon={X}
-                  label={t("remote.removeComputer", { name: computerName(c) })}
-                  onClick={() => {
-                    if (!confirm(t("remote.removeComputer", { name: computerName(c) }))) return;
-                    removeComputer(c.id);
-                    void leave(c.id);
-                  }}
-                />
-              )}
-            </li>
-          ))}
-        </ul>
-        <Button variant="outline" className="h-10 self-start" onClick={() => go({ page: "add" })}>
-          <Plus aria-hidden />
-          {t("remote.addComputer")}
-        </Button>
-        <p className="text-xs leading-relaxed text-muted-foreground">{t("remote.accessHint")}</p>
-      </Section>
-      <Section title={t("remote.notifications")}>
-        {push === "unavailable" ? (
-          <p className="leading-relaxed">{t("remote.addToHome")}</p>
-        ) : (
-          <label className="flex min-h-9 items-center justify-between gap-4 font-medium">
-            {t("remote.notifyThis")}
-            <Switch checked={push === "on"} disabled={busy || push === "blocked"} onCheckedChange={() => void toggle()} />
-          </label>
+    <Scroll className="flex flex-col gap-7 px-4 pt-1 pb-8">
+      <Rows title={t("remote.ownComputers")}>
+        {computers.map((c) => (
+          <Row
+            key={c.id}
+            icon={<Monitor className={ICON} aria-hidden />}
+            label={computerName(c)}
+            detail={t(stateOf(feeds[c.id]))}
+            leads
+            onClick={() => go({ page: "computer", computer: c.id })}
+          />
+        ))}
+        <Row icon={<Plus className={ICON} aria-hidden />} label={t("remote.addComputer")} leads onClick={() => go({ page: "add" })} />
+      </Rows>
+      <Rows
+        title={t("remote.notifications")}
+        note={t(
+          push === "unavailable" ? "remote.addToHome" : push === "blocked" ? "remote.notifyBlocked" : failed ? "remote.notifyFailed" : "remote.notifyHint",
         )}
-        <p className="text-xs leading-relaxed text-muted-foreground">{t(push === "blocked" ? "remote.notifyBlocked" : "remote.notifyHint")}</p>
-        {failed && (
-          <p role="alert" className="text-xs text-error">
-            {t("remote.notifyFailed")}
-          </p>
-        )}
-      </Section>
-      <Section title={t("settings.theme")}>
+      >
+        <label className="flex min-h-12 items-center justify-between gap-4 px-3.5">
+          {t("remote.notifyThis")}
+          <Switch checked={push === "on"} disabled={busy || push === "blocked" || push === "unavailable"} onCheckedChange={() => void toggle()} />
+        </label>
+      </Rows>
+      <Rows title={t("remote.display")}>
+        <Row
+          icon={<Palette className={ICON} aria-hidden />}
+          label={t("settings.theme")}
+          value={t(`settings.theme_${savedTheme()}` as MessageKey)}
+          leads
+          onClick={() => go({ page: "theme" })}
+        />
+        <Row
+          icon={<Languages className={ICON} aria-hidden />}
+          label={t("settings.language")}
+          value={LANGS.find((l) => l.value === lang)?.label ?? t("remote.asPhone")}
+          leads
+          onClick={() => go({ page: "language" })}
+        />
+        {install && <Row icon={<Download className={ICON} aria-hidden />} label={t("remote.installTitle")} onClick={install} />}
+      </Rows>
+    </Scroll>
+  );
+}
+
+export function ThemePage() {
+  const t = useT();
+  const [theme, setTheme] = useState(savedTheme);
+  return (
+    <>
+      <TopBar title={t("settings.theme")} parent={{ page: "home" }} />
+      <Scroll className="px-4 pt-4 pb-[calc(var(--home)+1rem)]">
         <ThemePicker
           value={theme}
           onChange={(next: ThemeSetting) => {
@@ -104,16 +107,27 @@ export function SettingsScreen({
             changeTheme(next);
           }}
         />
-      </Section>
-    </Scroll>
+      </Scroll>
+    </>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+export function LanguagePage() {
+  const t = useT();
+  const [lang, setLang] = useState(savedLang);
+  const choose = (next: typeof lang) => {
+    setLang(next);
+    void changeLang(next);
+  };
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-base font-medium">{title}</h2>
-      {children}
-    </section>
+    <>
+      <TopBar title={t("settings.language")} parent={{ page: "home" }} />
+      <Scroll className="px-2 pt-2 pb-[calc(var(--home)+1rem)]">
+        <SheetRow label={t("remote.asPhone")} on={lang === "auto"} onClick={() => choose("auto")} />
+        {LANGS.map((l) => (
+          <SheetRow key={l.value} label={<span lang={l.value}>{l.label}</span>} on={lang === l.value} onClick={() => choose(l.value)} />
+        ))}
+      </Scroll>
+    </>
   );
 }

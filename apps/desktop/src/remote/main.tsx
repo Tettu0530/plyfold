@@ -6,10 +6,13 @@ import { createRoot } from "react-dom/client";
 import { initLang } from "@/i18n";
 import "@/index.css";
 import "./remote.css";
-import { startTheme } from "./look";
+import { watchInstall } from "./install";
+import { savedLang, startTheme, startType } from "./look";
 import { RemoteApp } from "./RemoteApp";
 
 startTheme();
+startType();
+watchInstall();
 
 // No pinch zoom. iOS ignores user-scalable=no, but not this. One finger, which scrolls, sends no gesture events
 for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
@@ -22,17 +25,17 @@ const fit = () => {
   const style = document.documentElement.style;
   if (window.innerHeight - viewport.height > 120) {
     style.setProperty("--screen", `${viewport.height}px`);
+    style.setProperty("--keyboard", `${window.innerHeight - viewport.height}px`);
     style.setProperty("--home", "0px");
     window.scrollTo(0, 0);
   } else {
-    style.removeProperty("--screen");
-    style.removeProperty("--home");
+    for (const name of ["--screen", "--keyboard", "--home"]) style.removeProperty(name);
   }
 };
 viewport?.addEventListener("resize", fit);
 
 const root = createRoot(document.getElementById("root")!);
-void initLang()
+void initLang(savedLang())
   .catch(() => {})
   .finally(() =>
     root.render(

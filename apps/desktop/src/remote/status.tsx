@@ -1,3 +1,4 @@
+import { Workflow } from "lucide-react";
 import { memo } from "react";
 
 import { AgentLogo, builtInAgentName } from "@/components/agentLogo";
@@ -35,10 +36,10 @@ export const SessionRow = memo(function SessionRow({
       type="button"
       aria-current={selected || undefined}
       onClick={() => go({ page: "session", session: session.id })}
-      className={cn(SESSION_ROW, "mb-1 w-full p-2 text-left active:bg-accent", selected && "bg-accent")}
+      className={cn(SESSION_ROW, "min-h-15 w-full justify-center px-2 py-2.5 text-left active:bg-accent", selected && "bg-accent")}
     >
       <SessionLines
-        logo={<AgentLogo agent={session.agent} />}
+        logo={session.ultra ? <Workflow className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : <AgentLogo agent={session.agent} />}
         title={session.title}
         status={session.status}
         chat={session.chat}

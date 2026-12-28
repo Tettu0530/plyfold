@@ -1,30 +1,50 @@
-import { Bell, ChevronRight, ChevronsUpDown, Inbox, MessagesSquare, Monitor, Pin, Plus as PlusIcon, Search, Settings, X, type LucideIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  Bell,
+  ChevronRight,
+  ChevronsUpDown,
+  Gauge,
+  House,
+  MessagesSquare,
+  Monitor,
+  Pin,
+  PinOff,
+  Plus as PlusIcon,
+  Settings,
+  Trash2,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { createContext, useContext, useMemo, useRef, useState } from "react";
 
-import { AgentLogo } from "@/components/agentLogo";
+import { AgentLogo, Spinner } from "@/components/agentLogo";
 import { StatusIcon } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { useT, type MessageKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { CHAT_GROUP, groupsOf, pinnedOf } from "@/state/sidebarOrder";
 import { Ask } from "./Asks";
-import { computerName, OnComputer, show, useGo, type Computer } from "./computers";
-import { attentionOf, type Feed, type Phase, type RemoteSession } from "./feed";
+import { computerName, show, useGo, type Computer } from "./computers";
+import type { Feed, RemoteSession } from "./feed";
+import { About, ManageSheet, useManage, useManages, type Managing } from "./manage";
 import { go } from "./nav";
 import type { usePush } from "./push";
-import type { Failure } from "./send";
 import { SettingsScreen, stateOf } from "./SettingsScreen";
-import { isAsking, SessionRow } from "./status";
-import { Heading, IconButton, Scroll, Sheet, SheetRow, TopBar } from "./ui";
+import { isAsking, isRunning, SessionRow } from "./status";
+import { Swipe } from "./Swipe";
+import { Empty, Heading, IconButton, Loading, Scroll, SearchField, Sheet, SheetRow } from "./ui";
 import { WorkflowAsk } from "./Workflows";
 
-type Tab = "waiting" | "sessions" | "settings";
+type Tab = "home" | "sessions" | "settings";
 
 const TABS: { id: Tab; Icon: LucideIcon; label: MessageKey }[] = [
-  { id: "waiting", Icon: Inbox, label: "remote.needsYou" },
+  { id: "home", Icon: House, label: "sidebar.home" },
   { id: "sessions", Icon: MessagesSquare, label: "remote.sessions" },
   { id: "settings", Icon: Settings, label: "remote.settings" },
 ];
+
+const TAB = "plyfold.remote.tab";
+/** The page may be loaded anew at any time: a phone drops one it has not shown for a while */
+const savedTab = () => TABS.find((x) => x.id === sessionStorage.getItem(TAB))?.id ?? "home";
 
 export interface HomeProps {
   computers: Computer[];
@@ -36,60 +56,79 @@ export interface HomeProps {
   selected: string | null;
   attention: number;
   notifications: ReturnType<typeof usePush>;
-  onFailure: (failure: Failure | null) => void;
-}
-
-/** A connected computer's part of a list */
-interface PartProps extends Pick<HomeProps, "selected" | "onFailure"> {
-  feed: Feed;
-  sessions: RemoteSession[];
 }
 
 export function HomeScreen(props: HomeProps) {
   const t = useT();
-  const [tab, setTab] = useState<Tab>("waiting");
-  const { computers, feeds, shown, attention } = props;
+  const [tab, setTab] = useState(savedTab);
+  // Each stays where it was scrolled to once it has been open
+  const [visited, setVisited] = useState<Tab[]>([tab]);
+  const pages = useRef<Partial<Record<Tab, HTMLDivElement | null>>>({});
+  const { computers, feeds, shown, attention, notifications } = props;
   const feed = feeds[shown];
+  const press = (id: Tab) => {
+    if (id === tab) {
+      pages.current[id]?.querySelector("main")?.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      return;
+    }
+    sessionStorage.setItem(TAB, id);
+    setTab(id);
+    setVisited((all) => (all.includes(id) ? all : [...all, id]));
+  };
   return (
     <>
-      <TopBar title={t(TABS.find((x) => x.id === tab)!.label)}>
-        {tab !== "settings" && feed?.access === "operate" && (
-          <IconButton Icon={PlusIcon} label={t("remote.newSession")} onClick={() => go({ page: "new", computer: shown })} />
+      <div className="relative min-h-0 grow">
+        {visited.map((id) => (
+          <div
+            key={id}
+            ref={(el) => void (pages.current[id] = el)}
+            className={cn("absolute inset-0 flex flex-col", id !== tab && "invisible")}
+            inert={id !== tab}
+          >
+            {id === "settings" ? (
+              <>
+                <Title text={t("remote.settings")} />
+                <SettingsScreen computers={computers} feeds={feeds} notifications={notifications} />
+              </>
+            ) : id === "home" ? (
+              <Overview {...props} />
+            ) : (
+              <AllSessions key={shown} {...props} feed={feed} />
+            )}
+          </div>
+        ))}
+        {tab !== "settings" && feed?.access === "operate" && !feed.stale && (
+          <Button
+            aria-label={t("remote.newSession")}
+            onClick={() => go({ page: "new", computer: shown })}
+            className="absolute right-4 bottom-4 size-13 rounded-xl shadow-md"
+          >
+            <PlusIcon className="size-6" aria-hidden />
+          </Button>
         )}
-      </TopBar>
-      {tab === "settings" ? (
-        <SettingsScreen computers={computers} feeds={feeds} notifications={props.notifications} />
-      ) : tab === "waiting" ? (
-        <WaitingList {...props} />
-      ) : (
-        <Scroll className="px-2 pb-4">
-          {computers.length > 1 && <Switcher computers={computers} feeds={feeds} shown={shown} />}
-          {feed?.sessions ? (
-            <OnComputer value={shown}>
-              <SessionList key={shown} {...props} feed={feed} sessions={feed.sessions} />
-            </OnComputer>
-          ) : (
-            <NotYet phase={feed?.phase} />
-          )}
-        </Scroll>
-      )}
-      <nav className="flex shrink-0 gap-1 border-t px-2 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.25rem)]">
+      </div>
+      <nav className="flex shrink-0 border-t bg-sidebar px-2 pb-[max(env(safe-area-inset-bottom),0.25rem)]">
         {TABS.map(({ id, Icon, label }) => (
           <button
             key={id}
             type="button"
             aria-current={tab === id ? "page" : undefined}
-            onClick={() => setTab(id)}
+            onClick={() => press(id)}
             className={cn(
-              "flex h-11 min-w-0 grow basis-0 flex-col items-center justify-center gap-0.5 rounded-lg text-xs",
-              tab === id ? "bg-accent text-foreground" : "text-muted-foreground",
+              "flex h-13 min-w-0 grow basis-0 flex-col items-center justify-center gap-1 text-[11px] leading-none",
+              tab === id ? "text-foreground" : "text-muted-foreground",
             )}
           >
-            <Icon className="size-4" aria-hidden />
-            <span className="flex max-w-full gap-1">
-              <span className="truncate">{t(label)}</span>
-              {id === "waiting" && attention > 0 && <span className="font-mono text-permission tabular">{attention}</span>}
+            <span className="relative">
+              <Icon className="size-[22px]" strokeWidth={tab === id ? 2.25 : 1.75} aria-hidden />
+              {id === "home" && attention > 0 && (
+                <span className="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center rounded-lg bg-permission px-1 font-mono text-[10px] font-semibold text-background tabular">
+                  {attention}
+                  <span className="sr-only"> {t("remote.needsYou")}</span>
+                </span>
+              )}
             </span>
+            <span className="max-w-full truncate">{t(label)}</span>
           </button>
         ))}
       </nav>
@@ -97,57 +136,88 @@ export function HomeScreen(props: HomeProps) {
   );
 }
 
-/** Why a computer's sessions are not here */
-function NotYet({ phase = "connecting" }: { phase?: Phase }) {
+/** The top of a tab. `on`: what its name opens */
+function Title({ text, busy = false, on, children }: { text: string; busy?: boolean; on?: () => void; children?: React.ReactNode }) {
   const t = useT();
   return (
-    <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">
-      {t(
-        phase === "unapproved"
-          ? "remote.unapprovedHint"
-          : phase === "unpaired"
-            ? "remote.pairAgain"
-            : phase === "offline" || phase === "outdated"
-              ? `remote.${phase}`
-              : "remote.connecting",
-      )}
-    </p>
+    <header className="flex h-14 shrink-0 items-center gap-2 pr-1.5 pl-4">
+      <h1 className="flex min-w-0 text-lg font-semibold">
+        {on ? (
+          <button
+            type="button"
+            aria-label={`${t("remote.switchComputer")}: ${text}`}
+            onClick={on}
+            className="-ml-1.5 flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 active:bg-accent"
+          >
+            <span className="truncate">{text}</span>
+            <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </button>
+        ) : (
+          <span className="truncate">{text}</span>
+        )}
+      </h1>
+      {busy && <Spinner className="size-4 shrink-0 text-muted-foreground" aria-label={t("remote.connecting")} />}
+      <span className="grow" />
+      {children}
+    </header>
   );
 }
 
-/** Which computer's sessions are listed */
-function Switcher({ computers, feeds, shown }: Pick<HomeProps, "computers" | "feeds" | "shown">) {
+/** Why a computer's sessions are not here */
+function NotYet({ computer, feed }: { computer: string; feed: Feed | undefined }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const current = computers.find((c) => c.id === shown)!;
+  const phase = feed?.phase ?? "connecting";
+  if (phase === "connecting" || phase === "live") return <Loading />;
   return (
-    <>
-      <button
-        type="button"
-        aria-label={`${t("remote.switchComputer")}: ${computerName(current)}`}
-        onClick={() => setOpen(true)}
-        className="mb-1 flex h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 text-left active:bg-accent"
-      >
-        <Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 truncate font-medium">{computerName(current)}</span>
-        <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-      </button>
-      <Sheet title={t("remote.switchComputer")} open={open} onClose={() => setOpen(false)}>
-        {computers.map((c) => (
-          <SheetRow
-            key={c.id}
-            icon={<Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-            label={computerName(c)}
-            detail={t(stateOf(feeds[c.id]))}
-            on={c.id === shown}
-            onClick={() => {
-              show(c.id);
-              setOpen(false);
-            }}
-          />
-        ))}
-      </Sheet>
-    </>
+    <Empty text={t(phase === "unapproved" ? "remote.unapprovedHint" : phase === "unpaired" ? "remote.pairAgain" : `remote.${phase}`)}>
+      {phase === "unpaired" && (
+        <Button variant="outline" className="h-11 px-4 text-sm" onClick={() => go({ page: "pair", computer })}>
+          {t("remote.pair")}
+        </Button>
+      )}
+    </Empty>
+  );
+}
+
+const Manage = createContext<(next: Managing) => void>(() => {});
+
+/** A part of a list about one computer. The rows in it can be pulled and held */
+function Part({ computer, feed, children }: { computer: string; feed: Feed | undefined; children: React.ReactNode }) {
+  const [managing, setManaging] = useState<Managing | null>(null);
+  return (
+    <About computer={computer} feed={feed}>
+      <Manage value={setManaging}>{children}</Manage>
+      <ManageSheet managing={managing} onChange={setManaging} />
+    </About>
+  );
+}
+
+function Item(props: { session: RemoteSession; asking: boolean; selected: boolean; repo?: boolean }) {
+  const t = useT();
+  const manage = useContext(Manage);
+  const { pin, trash } = useManage();
+  const { session } = props;
+  if (!useManages()) return <SessionRow {...props} />;
+  return (
+    <Swipe
+      onHold={() => manage({ session, step: "menu" })}
+      actions={[
+        {
+          Icon: session.pinned_at ? PinOff : Pin,
+          label: t(session.pinned_at ? "sessionMenu.unpin" : "sessionMenu.pin"),
+          run: () => pin(session),
+        },
+        {
+          Icon: Trash2,
+          label: t("sessionMenu.delete"),
+          short: t("sidebar.trash"),
+          danger: true,
+          run: () => (isRunning(session.status) ? manage({ session, step: "trash" }) : void trash(session)),
+        },
+      ]}
+    >
+      <SessionRow {...props} />
+    </Swipe>
   );
 }
 
@@ -160,70 +230,67 @@ function From({ session, asking }: { session: RemoteSession; asking: boolean }) 
     <button
       type="button"
       onClick={() => go({ page: "session", session: session.id })}
-      className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground active:bg-accent"
+      className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left active:bg-accent"
     >
-      <StatusIcon status="awaiting_permission" asking={asking} className="size-3 text-permission" />
-      <AgentLogo agent={session.agent} className="size-3" />
+      <StatusIcon status="awaiting_permission" asking={asking} className="size-3.5 text-permission" />
+      <AgentLogo agent={session.agent} />
       <span className="min-w-0 grow truncate">{session.title}</span>
-      <ChevronRight className="size-3.5 shrink-0" aria-hidden />
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
     </button>
   );
 }
 
-function WaitingList({ computers, feeds, selected, notifications, onFailure }: HomeProps) {
+/** What needs the person, what works, and what was last worked on, of every computer */
+function Overview({ computers, feeds, selected, attention, notifications }: HomeProps) {
   const t = useT();
   const [offered, setOffered] = useState(() => localStorage.getItem(OFFERED) === "1");
-  const known = computers.filter((c) => feeds[c.id]?.sessions);
-  const quiet = known.every((c) => attentionOf(feeds[c.id]) === 0);
+  const known = computers.filter((c) => feeds[c.id]?.sessions && feeds[c.id].phase !== "outdated");
+  const said = known.some((c) => !feeds[c.id].stale);
   return (
-    <Scroll className="px-2 pb-4">
-      {notifications.push === "off" && !offered && (
-        <section className="mb-2 flex items-center gap-1 rounded-lg border bg-card pl-2">
-          <Button
-            variant="ghost"
-            className="h-10 min-w-0 grow justify-start px-0 text-xs hover:bg-transparent"
-            disabled={notifications.busy}
-            onClick={() => void notifications.toggle()}
-          >
-            <Bell aria-hidden />
-            <span className="truncate">{t("remote.notifyTurnOn")}</span>
-          </Button>
-          <IconButton
-            Icon={X}
-            label={t("remote.close")}
-            onClick={() => {
-              localStorage.setItem(OFFERED, "1");
-              setOffered(true);
-            }}
-          />
-        </section>
-      )}
-      {!known.length ? (
-        <NotYet phase={feeds[computers[0].id]?.phase} />
-      ) : (
-        quiet && <p className="px-2 py-3 text-xs text-muted-foreground">{t("remote.nothingWaiting")}</p>
-      )}
-      {known.map((c) => (
-        <OnComputer key={c.id} value={c.id}>
-          <WaitingPart
-            feed={feeds[c.id]}
-            sessions={feeds[c.id].sessions!}
-            selected={selected}
-            onFailure={onFailure}
-            name={computers.length > 1 ? computerName(c) : null}
-          />
-        </OnComputer>
-      ))}
-    </Scroll>
+    <>
+      <Title text={t("sidebar.home")} busy={computers.some((c) => (feeds[c.id]?.phase ?? "connecting") === "connecting")} />
+      <Scroll className="px-2 pb-24">
+        {notifications.push === "off" && !offered && said && (
+          <section className="mb-3 flex items-center rounded-xl border bg-card pl-3">
+            <button
+              type="button"
+              disabled={notifications.busy}
+              onClick={() => void notifications.toggle()}
+              className="flex h-12 min-w-0 grow items-center gap-2.5 text-left disabled:opacity-50"
+            >
+              <Bell className="size-[18px] shrink-0" aria-hidden />
+              <span className="truncate">{t("remote.notifyTurnOn")}</span>
+            </button>
+            <IconButton
+              Icon={X}
+              label={t("remote.close")}
+              onClick={() => {
+                localStorage.setItem(OFFERED, "1");
+                setOffered(true);
+              }}
+            />
+          </section>
+        )}
+        {!known.length && <NotYet computer={computers[0].id} feed={feeds[computers[0].id]} />}
+        {said && attention === 0 && <p className="px-2 pt-1 pb-2 text-muted-foreground">{t("remote.nothingWaiting")}</p>}
+        {known.map((c) => (
+          <Part key={c.id} computer={c.id} feed={feeds[c.id]}>
+            <OverviewPart feed={feeds[c.id]} sessions={feeds[c.id].sessions!} selected={selected} name={computers.length > 1 ? computerName(c) : null} />
+          </Part>
+        ))}
+      </Scroll>
+    </>
   );
 }
 
-/** What waits and what works on one computer. `name`: only when there are several */
-function WaitingPart({ feed, sessions, selected, onFailure, name }: PartProps & { name: string | null }) {
+const RECENT = 5;
+
+/** `name`: only when there are several computers */
+function OverviewPart({ feed, sessions, selected, name }: { feed: Feed; sessions: RemoteSession[]; selected: string | null; name: string | null }) {
   const t = useT();
   const { waiting, asking, access } = feed;
   const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
-  const answering = { operate: access === "operate", onFailure };
+  const answering = { operate: access === "operate" };
   const asks = [
     ...waiting.map((w) => ({ id: w.id, from: w.session_id, question: w.kind === "question", w })),
     ...asking.map((flow) => ({ id: flow.id, from: flow.session_id, question: !!flow.question, flow })),
@@ -233,36 +300,88 @@ function WaitingPart({ feed, sessions, selected, onFailure, name }: PartProps & 
   });
   const stuck = sessions.filter((s) => s.status === "error" || s.status === "stalled");
   const working = sessions.filter((s) => s.status === "working" || s.status === "starting");
-  const row = (s: RemoteSession) => <SessionRow key={s.id} session={s} asking={isAsking(s, waiting)} selected={s.id === selected} repo />;
-  if (!asks.length && !stuck.length && !working.length) return null;
+  const above = new Set([...asks.map((a) => a.session), ...stuck, ...working]);
+  const recent = listed(sessions)
+    .filter((s) => !above.has(s))
+    .sort((a, b) => b.updated_at - a.updated_at)
+    .slice(0, RECENT);
+  const row = (s: RemoteSession) => <Item key={s.id} session={s} asking={isAsking(s, waiting)} selected={s.id === selected} repo />;
+  const parts: [MessageKey, RemoteSession[]][] = [
+    ["remote.stuck", stuck],
+    ["status.working", working],
+    ["remote.recent", recent],
+  ];
   return (
     <>
       {name && (
-        <h2 className="mt-2 flex h-8 min-w-0 items-center gap-2 px-2 font-medium">
+        <h2 className="mt-3 flex h-9 min-w-0 items-center gap-2 px-2 font-medium">
           <Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <span className="truncate">{name}</span>
         </h2>
       )}
-      <ul className="flex flex-col gap-3">
-        {asks.map((a) => (
-          <li key={a.id} className="remote-asks flex flex-col gap-1">
-            <From session={a.session} asking={a.question} />
-            {"w" in a ? <Ask agent={a.session.agent} asked={a.w} {...answering} /> : <WorkflowAsk workflow={a.flow} {...answering} />}
-          </li>
+      {asks.length > 0 && (
+        <section>
+          <Heading>{t("remote.needsYou")}</Heading>
+          <ul className="flex flex-col gap-3">
+            {asks.map((a) => (
+              <li key={a.id} className="remote-asks flex flex-col gap-1">
+                <From session={a.session} asking={a.question} />
+                {"w" in a ? <Ask agent={a.session.agent} asked={a.w} {...answering} /> : <WorkflowAsk workflow={a.flow} {...answering} />}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {parts.map(
+        ([label, inside]) =>
+          inside.length > 0 && (
+            <section key={label}>
+              <Heading>{t(label)}</Heading>
+              {inside.map(row)}
+            </section>
+          ),
+      )}
+    </>
+  );
+}
+
+function AllSessions({ computers, feeds, shown, selected, feed }: HomeProps & { feed: Feed | undefined }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const several = computers.length > 1;
+  const current = computers.find((c) => c.id === shown)!;
+  const busy = (feed?.phase ?? "connecting") === "connecting";
+  return (
+    <>
+      <Title text={several ? computerName(current) : t("remote.sessions")} busy={busy} on={several ? () => setOpen(true) : undefined}>
+        {feed?.access === "operate" && feed.version !== null && (
+          <IconButton Icon={Gauge} label={t("quota.title")} onClick={() => go({ page: "usage", computer: shown })} iconClassName="size-5" />
+        )}
+      </Title>
+      <Scroll className="px-2 pb-24">
+        {feed?.sessions && feed.phase !== "outdated" ? (
+          <Part computer={shown} feed={feed}>
+            <SessionList feed={feed} sessions={feed.sessions} selected={selected} />
+          </Part>
+        ) : (
+          <NotYet computer={shown} feed={feed} />
+        )}
+      </Scroll>
+      <Sheet title={t("remote.switchComputer")} open={open} onClose={() => setOpen(false)}>
+        {computers.map((c) => (
+          <SheetRow
+            key={c.id}
+            icon={<Monitor className="size-[18px] shrink-0 text-muted-foreground" aria-hidden />}
+            label={computerName(c)}
+            detail={t(stateOf(feeds[c.id]))}
+            on={c.id === shown}
+            onClick={() => {
+              show(c.id);
+              setOpen(false);
+            }}
+          />
         ))}
-      </ul>
-      {stuck.length > 0 && (
-        <section>
-          <Heading>{t("remote.stuck")}</Heading>
-          {stuck.map(row)}
-        </section>
-      )}
-      {working.length > 0 && (
-        <section>
-          <Heading>{t("status.working")}</Heading>
-          {working.map(row)}
-        </section>
-      )}
+      </Sheet>
     </>
   );
 }
@@ -284,8 +403,10 @@ export function listed(sessions: RemoteSession[]): RemoteSession[] {
   return sessions.filter((s) => !s.delegate_of || !ids.has(s.delegate_of));
 }
 
-function SessionList({ feed, sessions, selected }: PartProps) {
+function SessionList({ feed, sessions, selected }: { feed: Feed; sessions: RemoteSession[]; selected: string | null }) {
   const t = useT();
+  const go = useGo();
+  const manages = useManages();
   const { waiting, asking, arrangement } = feed;
   const [query, setQuery] = useState("");
   const [folded, setFolded] = useState(savedFolded);
@@ -306,7 +427,7 @@ function SessionList({ feed, sessions, selected }: PartProps) {
   };
   const allowing = useMemo(() => new Set(asking.map((w) => w.session_id)), [asking]);
   const row = (repo: boolean) => (s: RemoteSession) => (
-    <SessionRow
+    <Item
       key={s.id}
       session={allowing.has(s.id) ? { ...s, status: "awaiting_permission" } : s}
       asking={isAsking(s, waiting)}
@@ -316,22 +437,14 @@ function SessionList({ feed, sessions, selected }: PartProps) {
   );
   return (
     <>
-      <label className="mb-1 flex h-10 items-center gap-2 rounded-lg border border-input px-2.5 focus-within:border-ring">
-        <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          aria-label={t("remote.search")}
-          placeholder={t("remote.search")}
-          className="h-full min-w-0 grow appearance-none bg-transparent outline-none placeholder:text-muted-foreground"
-        />
-      </label>
-      {found.length === 0 && <p className="px-2 py-3 text-xs text-muted-foreground">{t(sessions.length ? "remote.noResults" : "remote.noSessions")}</p>}
+      <div className="px-1 pb-1">
+        <SearchField value={query} onChange={setQuery} label={t("remote.search")} />
+      </div>
+      {found.length === 0 && <p className="px-2 py-3 text-muted-foreground">{t(sessions.length ? "remote.noResults" : "remote.noSessions")}</p>}
       {pinned.length > 0 && (
         <section>
           <Heading>
-            <Pin className="mr-1.5 size-3" aria-hidden />
+            <Pin className="mr-1.5 size-3.5" aria-hidden />
             {t("sidebar.pinned")}
           </Heading>
           {pinned.map(row(true))}
@@ -349,6 +462,17 @@ function SessionList({ feed, sessions, selected }: PartProps) {
           row={row(false)}
         />
       ))}
+      {manages && !query.trim() && (
+        <button
+          type="button"
+          onClick={() => go({ page: "trash" })}
+          className="mt-3 flex h-12 w-full items-center gap-2.5 rounded-lg px-2 text-left text-muted-foreground active:bg-accent"
+        >
+          <Trash2 className="size-4 shrink-0" aria-hidden />
+          <span className="grow">{t("sidebar.trash")}</span>
+          <ChevronRight className="size-4 shrink-0" aria-hidden />
+        </button>
+      )}
     </>
   );
 }
@@ -377,16 +501,16 @@ function Group({
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs text-muted-foreground active:bg-accent"
+          className="flex h-10 w-full min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-xs text-muted-foreground active:bg-accent"
         >
-          <ChevronRight className={cn("size-3 shrink-0", open && "rotate-90")} aria-hidden />
+          <ChevronRight className={cn("size-3.5 shrink-0", open && "rotate-90")} aria-hidden />
           <span className="min-w-0 truncate">{name}</span>
           <span className="ml-auto font-mono tabular">{count}</span>
         </button>
       </h2>
       {open && sessions.slice(0, shown).map(row)}
       {open && sessions.length > shown && (
-        <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-10 w-full rounded-md text-xs text-muted-foreground active:bg-accent">
+        <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-11 w-full rounded-lg text-xs text-muted-foreground active:bg-accent">
           {t("remote.more")}
         </button>
       )}

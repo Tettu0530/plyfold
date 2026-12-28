@@ -1,10 +1,19 @@
 {
+  "id": "/",
   "name": "Plyfold",
   "short_name": "Plyfold",
+  "description": "Your Plyfold sessions, from your phone",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#0a0a0a",
   "theme_color": "#0a0a0a",
-  "icons": [{ "src": "/remote/icon.png", "sizes": "512x512", "type": "image/png" }]
+  "categories": ["developer", "productivity"],
+  "icons": [
+    { "src": "/remote/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/remote/icon.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/remote/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [{ "name": "New session", "url": "/#new", "icons": [{ "src": "/remote/icon-192.png", "sizes": "192x192" }] }]
 }

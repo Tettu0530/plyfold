@@ -20,6 +20,11 @@ it("reads the address it writes", () => {
     { page: "session", computer: "", session: "a/b c" },
     { page: "session", computer: box, session: "s1" },
     { page: "changes", computer: box, session: "s1" },
+    { page: "computer", computer: box },
+    { page: "usage", computer: "" },
+    { page: "trash", computer: box },
+    { page: "theme" },
+    { page: "language" },
   ] as const)
     expect(nav.parseRoute(nav.routeHash(route))).toEqual(route);
 });

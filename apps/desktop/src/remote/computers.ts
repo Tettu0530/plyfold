@@ -3,6 +3,7 @@
 // here can read; only their addresses are kept
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 
+import { forgetLast } from "./feed";
 import { go, type Route } from "./nav";
 import { sender } from "./send";
 
@@ -70,7 +71,10 @@ export function addComputer(id: string) {
   show(id);
 }
 
-export const removeComputer = (id: string) => keep(computers.filter((c) => c.id !== id));
+export function removeComputer(id: string) {
+  forgetLast(id);
+  keep(computers.filter((c) => c.id !== id));
+}
 
 export function nameComputer(id: string, name: string) {
   if (computers.some((c) => c.id === id && c.name !== name)) keep(computers.map((c) => (c.id === id ? { id, name } : c)));
@@ -89,7 +93,7 @@ export function useSend() {
   return useMemo(() => sender(computer), [computer]);
 }
 
-type Place = { page: "new" } | { page: "session" | "changes"; session: string };
+type Place = { page: "new" | "usage" | "trash" } | { page: "session" | "changes"; session: string };
 
 /** Open a page about the same computer */
 export function useGo() {

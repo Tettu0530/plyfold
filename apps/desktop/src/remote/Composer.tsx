@@ -11,8 +11,9 @@ import { useSend } from "./computers";
 import type { Info, RemoteSession } from "./feed";
 import { addressed, Mentioned, MentionList, NOTHING, stillNamed, useProfiles, type Named, type Pick } from "./mentions";
 import { CHIP, ModeChip, ModelChip } from "./Options";
+import { tell } from "./notes";
 import { MAX_PHOTOS, PhotoInput, PhotoRow, usePhotos } from "./photos";
-import { unsent, type Failure } from "./send";
+import { unsent } from "./send";
 import { isRunning } from "./status";
 import { IconButton, Sheet, SheetRow } from "./ui";
 
@@ -38,6 +39,9 @@ const placeholder = (status: SessionStatus, asking: boolean): MessageKey =>
         : isRunning(status)
           ? "pane.placeholderWorking"
           : "pane.placeholder";
+
+/** A keyboard on a tablet, or one connected to the phone: Return alone starts a new line, as on the screen's keyboard */
+export const sendsIt = (e: React.KeyboardEvent) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing;
 
 /** The text of a message box, as tall as what is written. The phone draws the letters itself: on an iPhone nothing laid
  * over a field lines up with them, so what the text names is shown above it (Mentioned) instead of colored in it */
@@ -72,7 +76,6 @@ export function Composer({
   sessions,
   asking,
   info,
-  onFailure,
   onSent,
   onDetails,
 }: {
@@ -80,7 +83,6 @@ export function Composer({
   sessions: RemoteSession[];
   asking: boolean;
   info: Info | null;
-  onFailure: (failure: Failure | null) => void;
   onSent: () => void;
   onDetails: () => void;
 }) {
@@ -163,7 +165,7 @@ export function Composer({
     id.current ??= crypto.randomUUID();
     const failure = await send.prompt(session.id, { id: id.current, ...message, images: photos.images });
     setBusy(false);
-    onFailure(failure);
+    tell(failure);
     if (failure) return;
     change("", NOTHING);
     setCaret(null);
@@ -173,11 +175,11 @@ export function Composer({
   };
   const stop = async () => {
     setStopping(true);
-    onFailure(await send.stop(session.id));
+    tell(await send.stop(session.id));
     setStopping(false);
   };
   const used = info?.used && info.size ? Math.round((info.used / info.size) * 100) : null;
-  const button = cn(COMPOSER_PRIMARY_BUTTON, "size-9");
+  const button = cn(COMPOSER_PRIMARY_BUTTON, "size-10");
   return (
     <form
       className="flex max-h-[70%] shrink-0 flex-col pb-[calc(var(--home)+0.5rem)]"
@@ -210,10 +212,15 @@ export function Composer({
             setCaret(e.target.selectionStart);
           }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onKeyDown={(e) => {
+            if (!sendsIt(e)) return;
+            e.preventDefault();
+            void submit();
+          }}
         />
         <div className="flex min-w-0 items-center gap-0.5">
-          <IconButton Icon={Plus} label={t("remote.add")} disabled={busy} onClick={() => setSheet("add")} className="size-9 rounded-md" />
-          {info && <ModeChip info={info} onFailure={onFailure} />}
+          <IconButton Icon={Plus} label={t("remote.add")} disabled={busy} onClick={() => setSheet("add")} className="size-10" iconClassName="size-5" />
+          {info && <ModeChip info={info} />}
           <span className="grow" />
           {used !== null && (
             <button type="button" aria-label={`${t("remote.context")}: ${used}%`} onClick={onDetails} className={cn(CHIP, "shrink-0 text-muted-foreground")}>
@@ -221,14 +228,14 @@ export function Composer({
               <span className="font-mono tabular">{used}%</span>
             </button>
           )}
-          {info && <ModelChip agent={session.agent} info={info} onFailure={onFailure} />}
+          {info && <ModelChip agent={session.agent} info={info} />}
           {running && !written ? (
             <button type="button" aria-label={t("remote.stop")} disabled={stopping} onClick={() => void stop()} className={button}>
-              <Square className="size-3 fill-current" aria-hidden />
+              <Square className="size-3.5 fill-current" aria-hidden />
             </button>
           ) : (
             <button type="submit" aria-label={t(running ? "composer.addToQueue" : "composer.send")} disabled={!ready} className={button}>
-              {running ? <ListPlus className="size-4" aria-hidden /> : <ArrowUp className="size-4" aria-hidden />}
+              {running ? <ListPlus className="size-5" aria-hidden /> : <ArrowUp className="size-5" aria-hidden />}
             </button>
           )}
         </div>
@@ -236,7 +243,7 @@ export function Composer({
       <PhotoInput ref={files} photos={photos} />
       <Sheet title={t("remote.add")} open={sheet === "add"} onClose={() => setSheet(null)}>
         <SheetRow
-          icon={<ImagePlus className="size-4 text-muted-foreground" aria-hidden />}
+          icon={<ImagePlus className="size-[18px] text-muted-foreground" aria-hidden />}
           label={t("remote.addPhoto")}
           disabled={photos.reading || photos.photos.length >= MAX_PHOTOS}
           onClick={() => {
@@ -246,7 +253,7 @@ export function Composer({
           }}
         />
         <SheetRow
-          icon={<AtSign className="size-4 text-muted-foreground" aria-hidden />}
+          icon={<AtSign className="size-[18px] text-muted-foreground" aria-hidden />}
           label={t("remote.mention")}
           onClick={() => {
             const next = `${text}${!text || /\s$/.test(text) ? "" : " "}@`;
@@ -258,7 +265,7 @@ export function Composer({
         />
         {commands.length > 0 && (
           <SheetRow
-            icon={<SquareSlash className="size-4 text-muted-foreground" aria-hidden />}
+            icon={<SquareSlash className="size-[18px] text-muted-foreground" aria-hidden />}
             label={t("remote.commands")}
             onClick={() => setSheet("commands")}
           />

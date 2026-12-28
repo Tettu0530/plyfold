@@ -7,12 +7,11 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { useSend } from "./computers";
 import type { RemoteSession, RemoteWorkflow, Waiting } from "./feed";
-import type { Failure } from "./send";
+import { tell } from "./notes";
 import { WorkflowAsk } from "./Workflows";
 
 export interface AskProps {
   operate: boolean;
-  onFailure: (failure: Failure | null) => void;
 }
 
 /** What the session waits for, above the message box. The buttons come after the whole command, so it is scrolled past
@@ -33,7 +32,7 @@ export function Asks({ session, waiting, asking, ...rest }: AskProps & { session
 
 /** One thing to answer. `agent`: whose session asks */
 export function Ask(props: AskProps & { agent: string; asked: Waiting }) {
-  const { asked, operate, onFailure } = props;
+  const { asked, operate } = props;
   const send = useSend();
   if (asked.kind !== "question" || !asked.schema || !operate) return <Permission {...props} />;
   return (
@@ -42,7 +41,7 @@ export function Ask(props: AskProps & { agent: string; asked: Waiting }) {
       className="max-h-none shrink-0"
       onAnswer={async (answer) => {
         const failure = await send.form(asked.session_id, asked.id, answer);
-        onFailure(failure);
+        tell(failure);
         // Lets the form be sent again. The reason is shown on the page
         if (failure) throw new Error();
       }}
@@ -50,14 +49,14 @@ export function Ask(props: AskProps & { agent: string; asked: Waiting }) {
   );
 }
 
-function Permission({ agent, asked, operate, onFailure }: AskProps & { agent: string; asked: Waiting }) {
+function Permission({ agent, asked, operate }: AskProps & { agent: string; asked: Waiting }) {
   const t = useT();
   const send = useSend();
   const [busy, setBusy] = useState(false);
   const answer = async (option: string) => {
     setBusy(true);
     const failure = await send.permission(asked.session_id, asked.id, option);
-    onFailure(failure);
+    tell(failure);
     // Once done, the card goes with the next update from the computer
     if (failure) setBusy(false);
   };

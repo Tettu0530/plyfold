@@ -23,6 +23,8 @@ export interface RemoteSession {
   /** The session that started it */
   delegate_of: string | null;
   updated_at: number;
+  /** It is there for an Ultra Workflow. Not said by a computer with an older version */
+  ultra?: boolean;
 }
 
 /** How the window's sidebar is arranged */
@@ -88,6 +90,39 @@ export function mergeLog(log: Log | undefined, message: LogMessage): Log {
   return { ...log, events: [...log.events, ...message.events.filter((e) => e.id > log.upto)], upto: message.upto };
 }
 
+const lastKey = (computer: string) => `plyfold.remote.last${computer && `.${computer}`}`;
+const MAX_KEPT = 200;
+
+/** The list as a computer last sent it, to have something to show while it is asked again */
+interface Last {
+  name: string | null;
+  access: Access;
+  version: string | null;
+  sessions: RemoteSession[];
+  arrangement: Arrangement;
+}
+
+/** What was going on then may be over: only that it is there is said of a session */
+export function readLast(computer: string): Last | null {
+  try {
+    const last = JSON.parse(localStorage.getItem(lastKey(computer)) ?? "null") as Last | null;
+    return last && { ...last, sessions: last.sessions.map((s) => ({ ...s, status: "suspended" as const })) };
+  } catch {
+    return null;
+  }
+}
+
+function keepLast(computer: string, last: Last) {
+  const sessions = [...last.sessions].sort((a, b) => b.updated_at - a.updated_at).slice(0, MAX_KEPT);
+  try {
+    localStorage.setItem(lastKey(computer), JSON.stringify({ ...last, sessions }));
+  } catch {
+    // No room: it is asked for anyway
+  }
+}
+
+export const forgetLast = (computer: string) => localStorage.removeItem(lastKey(computer));
+
 /** unapproved: paired, but nobody has let it in on the computer yet. outdated: its Plyfold and this page's cannot talk */
 export type Phase = "connecting" | "unpaired" | "unapproved" | "live" | "offline" | "outdated";
 
@@ -103,14 +138,20 @@ export type Feed = ReturnType<typeof useFeed>;
 
 export function useFeed(computer: string, session: string | null) {
   const [phase, setPhase] = useState<Phase>("connecting");
-  const [sessions, setSessions] = useState<RemoteSession[] | null>(null);
+  const [last] = useState(() => readLast(computer));
+  const [sessions, setSessions] = useState<RemoteSession[] | null>(last?.sessions ?? null);
+  /** They are from the last time, and nothing has come from the computer yet */
+  const [stale, setStale] = useState(true);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   const [asking, setAsking] = useState<RemoteWorkflow[]>([]);
-  const [arrangement, setArrangement] = useState<Arrangement>({ sort: "recent", chat_name: "", order: [] });
+  const [arrangement, setArrangement] = useState<Arrangement>(last?.arrangement ?? { sort: "recent", chat_name: "", order: [] });
   const [flows, setFlows] = useState<{ session: string; workflows: RemoteWorkflow[] } | null>(null);
   /** What the computer is called */
-  const [name, setName] = useState<string | null>(null);
-  const [access, setAccess] = useState<Access>("view");
+  const [name, setName] = useState<string | null>(last?.name ?? null);
+  const [access, setAccess] = useState<Access>(last?.access ?? "view");
+  /** Its Plyfold's version. Null: from before it was said (0.33) */
+  const [version, setVersion] = useState<string | null>(last?.version ?? null);
+  const latest = useRef<Last | null>(null);
   const [logs, setLogs] = useState<Record<string, Log>>({});
   const [info, setInfo] = useState<Info | null>(null);
   const upto = useRef(new Map<string, number>());
@@ -127,6 +168,7 @@ export function useFeed(computer: string, session: string | null) {
     source.addEventListener("state", (e: MessageEvent<string>) => {
       const state = JSON.parse(e.data) as {
         protocol: number;
+        version?: string;
         computer: string | null;
         access: Access;
         sessions: RemoteSession[];
@@ -139,8 +181,19 @@ export function useFeed(computer: string, session: string | null) {
         setPhase("outdated");
         return;
       }
+      const first = !latest.current;
+      latest.current = {
+        name: state.computer,
+        access: state.access,
+        version: state.version ?? null,
+        sessions: state.sessions,
+        arrangement: state.list,
+      };
+      if (first) keepLast(computer, latest.current);
+      setStale(false);
       setName(state.computer);
       setAccess(state.access);
+      setVersion(state.version ?? null);
       setSessions(state.sessions);
       setWaiting(state.waiting);
       setAsking(state.workflows);
@@ -167,6 +220,13 @@ export function useFeed(computer: string, session: string | null) {
         .then((next) => {
           if (ended) return;
           setPhase(next);
+          if (next === "unpaired" || next === "unapproved") {
+            // Not for whoever holds the phone any more
+            latest.current = null;
+            forgetLast(computer);
+            setSessions(null);
+            setLogs({});
+          }
           if (next !== "unpaired") retry = setTimeout(reconnect, RETRY_MS);
         });
     };
@@ -182,6 +242,7 @@ export function useFeed(computer: string, session: string | null) {
   useEffect(() => {
     const back = () => {
       if (document.visibilityState === "visible") reconnect();
+      else if (latest.current) keepLast(computer, latest.current);
     };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("online", back);
@@ -189,14 +250,16 @@ export function useFeed(computer: string, session: string | null) {
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("online", back);
     };
-  }, [reconnect]);
+  }, [computer, reconnect]);
 
   return useMemo(
     () => ({
       phase,
       name,
       access,
+      version,
       sessions,
+      stale,
       waiting,
       /** Workflows that wait for the person, of every session */
       asking,
@@ -207,7 +270,7 @@ export function useFeed(computer: string, session: string | null) {
       workflows: flows && flows.session === session ? flows.workflows : NO_WORKFLOWS,
       reconnect,
     }),
-    [phase, name, access, sessions, waiting, asking, arrangement, logs, info, flows, session, reconnect],
+    [phase, name, access, version, sessions, stale, waiting, asking, arrangement, logs, info, flows, session, reconnect],
   );
 }
 

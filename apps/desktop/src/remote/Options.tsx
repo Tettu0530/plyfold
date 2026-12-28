@@ -9,14 +9,13 @@ import type { Category, ConfigOption } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useSend } from "./computers";
 import type { Info } from "./feed";
-import type { Failure } from "./send";
+import { tell } from "./notes";
 import { Heading, Sheet, SheetRow } from "./ui";
 
-export const CHIP = "flex h-9 min-w-0 items-center gap-1 rounded-md px-1.5 text-xs hover:bg-accent active:bg-accent disabled:opacity-50";
+export const CHIP = "flex h-10 min-w-0 items-center gap-1 rounded-lg px-1.5 text-xs hover:bg-accent active:bg-accent disabled:opacity-50";
 
 interface Props {
   info: Info;
-  onFailure: (failure: Failure | null) => void;
 }
 
 const optionOf = (info: Info, category: Category) => {
@@ -25,13 +24,13 @@ const optionOf = (info: Info, category: Category) => {
 };
 const currentName = (option: ConfigOption | null) => option && (option.choices.find((c) => c.value === option.current)?.name ?? option.current);
 
-function useChoose({ info, onFailure }: Props) {
+function useChoose({ info }: Props) {
   const send = useSend();
   const [busy, setBusy] = useState(false);
   const choose = async (option: ConfigOption, value: string) => {
     if (value === option.current) return;
     setBusy(true);
-    onFailure(await send.option(info.session, option.id, value));
+    tell(await send.option(info.session, option.id, value));
     setBusy(false);
   };
   return { busy, choose };
@@ -52,15 +51,15 @@ export function ModeChip(props: Props) {
         aria-label={`${t("remote.mode")}: ${label}`}
         disabled={busy || props.info.locked}
         onClick={() => setOpen(true)}
-        className={cn(CHIP, "size-9 shrink-0 justify-center px-0", danger(option.current) || "text-muted-foreground")}
+        className={cn(CHIP, "size-10 shrink-0 justify-center px-0", danger(option.current) || "text-muted-foreground")}
       >
-        <ModeIcon mode={option.current} className="size-4" />
+        <ModeIcon mode={option.current} className="size-[18px]" />
       </button>
       <Sheet title={t("remote.mode")} open={open} onClose={() => setOpen(false)}>
         {option.choices.map((c) => (
           <SheetRow
             key={c.value}
-            icon={<ModeIcon mode={c.value} className={cn("size-3.5", danger(c.value) || "text-muted-foreground")} />}
+            icon={<ModeIcon mode={c.value} className={cn("size-[18px]", danger(c.value) || "text-muted-foreground")} />}
             label={modeLabel(c.value)}
             detail={c.description}
             on={c.value === option.current}
