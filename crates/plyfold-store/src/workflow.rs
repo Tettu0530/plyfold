@@ -329,7 +329,8 @@ fn workflow_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRecord> {
         error: r.get(12)?,
         created_at: r.get(13)?,
         finished_at: r.get(14)?,
-        governance: serde_json::from_str(&json(15)?).unwrap_or_default(),
+        // Limits that cannot be read are not taken for "no limits"
+        governance: serde_json::from_str(&json(15)?).unwrap_or_else(|_| WorkflowGovernance { access: Access::ReadOnly, ..Default::default() }),
         audit: serde_json::from_str(&json(16)?).unwrap_or_default(),
         tokens: r.get::<_, i64>(17)?.max(0) as u64,
         question: r.get::<_, Option<String>>(18)?.and_then(|s| serde_json::from_str(&s).ok()),

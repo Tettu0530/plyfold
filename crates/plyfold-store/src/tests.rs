@@ -142,6 +142,11 @@ fn workflows_are_saved_updated_and_failed_after_a_restart() {
     store.insert_workflow(&p).unwrap();
     assert!(store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Running).unwrap());
     assert!(!store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Denied).unwrap());
+    // Limits left out are the usual ones; limits that cannot be read are the narrowest
+    for (saved, access) in [("{}", Access::FullAccess), ("{\"access\":\"everything\"}", Access::ReadOnly), ("not json", Access::ReadOnly)] {
+        store.conn.lock().unwrap().execute("UPDATE workflows SET governance = ?1 WHERE id = 'w2'", [saved]).unwrap();
+        assert_eq!(store.get_workflow("w2").unwrap().governance.access, access, "{saved}");
+    }
 }
 
 #[test]

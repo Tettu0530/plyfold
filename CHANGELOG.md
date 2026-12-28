@@ -9,6 +9,19 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - Start a session from a GitHub link. "GitHub link" beside the folder picker takes a link to a repository, a branch, a pull request or an issue, clones the repository (or uses the clone that is already on this computer), and sets the session to start from it. An issue's text goes into the message box, for you to read before sending. The folder picker takes a pasted link too.
 - Clones go to `~/Plyfold/<owner>/<repository>`. Settings → Repositories changes the folder. When a lock file tells how dependencies are installed, Plyfold offers the command for each new worktree, and runs it only if you add it. See [docs/repository-setup.md](docs/repository-setup.md#starting-from-a-github-link).
 
+### Changed
+
+- A session started with `delegate` edits files in its own worktree but runs no commands unless the agent asks for full access. Tests and builds need full access.
+- Before a delegated session starts with full access, Plyfold asks you once for each call, on the computer and on a linked phone. It does not ask when the session already runs commands without asking, or when the repository's settings allow commands. If you decline or do not answer in time, nothing starts and the agent is told.
+- Codex's `agent-full-access` mode now also allows the requests that were already waiting when you switch to it, as other modes that never ask do.
+
+### Security
+
+- Git in a session's worktree uses the Git directory that was checked, whatever the worktree's `.git` says afterwards.
+- A saved workflow whose limits cannot be read is treated as read-only.
+- Building the app checks the bundled Node.js and Open Artifact files by their contents every time, and reads Open Artifact's texts as data.
+- `plyfold-probe` regrades only the folders of the run itself, and says which overlay file it uses.
+
 ## [0.32.1] - 2026-12-27
 
 ### Added
