@@ -10,9 +10,9 @@ use crate::{CmdResult, Host, err, platform};
 /// App settings (<state_dir>/settings.json). Profiles live in config.toml
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct AppSettings {
+pub struct AppSettings {
     /// "auto" / "zed" / "cursor" / "code" / "finder"
-    pub(crate) editor: String,
+    pub editor: String,
     /// After merging into main, stop the agent and delete the worktree and branch
     pub(crate) cleanup_after_merge: bool,
     /// Treat the agent as unresponsive if nothing arrives for this long during a turn
@@ -43,7 +43,7 @@ pub(crate) struct AppSettings {
     pub(crate) keybindings: std::collections::BTreeMap<String, String>,
     /// Color theme: "system" (Light or Dark, as the OS is set), one of THEMES, or a plugin's
     /// (`plugin:<plugin>/<theme>`)
-    pub(crate) theme: String,
+    pub theme: String,
     /// Size of the whole UI in percent (webview zoom)
     pub(crate) ui_scale: u32,
     /// Show the agent's thinking expanded instead of collapsed

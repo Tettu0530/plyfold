@@ -15,32 +15,22 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
-base64 = "0.23.1"
 plyfold-core = { version = "0.33.0", path = "../../../crates/plyfold-core" }
 plyfold-acp = { version = "0.33.0", path = "../../../crates/plyfold-acp" }
+plyfold-host = { version = "0.33.0", path = "../../../crates/plyfold-host" }
 plyfold-i18n = { version = "0.33.0", path = "../../../crates/plyfold-i18n" }
 plyfold-profile = { version = "0.33.0", path = "../../../crates/plyfold-profile" }
 plyfold-store = { version = "0.33.0", path = "../../../crates/plyfold-store" }
 plyfold-worktree = { version = "0.33.0", path = "../../../crates/plyfold-worktree" }
-futures-util = { version = "0.3.34", default-features = false }
-getrandom = "0.4.3"
-portable-pty = "0.9"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
-ring = "0.17.14"
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
-qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["raw_value"] }
-sha2 = "0.11"
+serde_json = "1.0.154"
 # unstable: a webview inside the main window (the browser pane)
 tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
-tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
-url = "2.5.9"
+tokio = { version = "1.54.1", features = ["io-util", "process", "rt", "sync", "time"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -51,6 +41,3 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 opener = { version = "0.9", features = ["reveal"] }
 tauri-plugin-single-instance = "2"
-
-[dev-dependencies]
-tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }

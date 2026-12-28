@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn lists_this_repository_through_git() {
         // The crate lives inside the Plyfold repository, so git ls-files works here (also in CI)
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let hits = FileIndex::default().search(&root, "composer", 10);
         // Exact name matches come first (the i18n composer.ts dictionaries tie with Composer.tsx)
         assert!(hits.iter().any(|h| h.path == "apps/desktop/src/components/pane/Composer.tsx"), "{hits:?}");
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn stops_reading_git_at_the_limit() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let all = git_files_up_to(&root, usize::MAX).unwrap();
         assert!(all.len() > 10);
         let some = git_files_up_to(&root, 10).unwrap();
@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn searches_that_miss_together_share_one_read() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let index = FileIndex::default();
         let lists: Vec<_> = std::thread::scope(|s| {
             let readers: Vec<_> = (0..4).map(|_| s.spawn(|| index.files(&root))).collect();

@@ -1,4 +1,4 @@
-//! The Tauri commands the window calls, grouped by what they work on. A command's name is its function's name, so
+//! The commands the window calls, grouped by what they work on. A command's name is its function's name, so
 //! moving one between these modules does not change what the window invokes
 
 pub(crate) mod comparisons;

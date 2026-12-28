@@ -2,10 +2,9 @@
 //! the page is drawn and at the edges while resizing) and whether the OS draws it light or dark
 
 use plyfold_core::themes::{Scheme, Theme as PluginTheme};
+use plyfold_host::SYSTEM_THEME;
 use tauri::window::Color;
 use tauri::{Theme, WebviewWindow};
-
-use crate::commands::settings::SYSTEM_THEME;
 
 /// Each theme's `--background` (apps/desktop/src/themes.css) and whether it is a light one
 const THEMES: [(&str, Color, Theme); 11] = [
@@ -62,6 +61,6 @@ mod tests {
             let background = block.split_once("--background: ").unwrap().1.split_once(';').unwrap().0;
             assert_eq!(background, format!("#{r:02x}{g:02x}{b:02x}"), "{id}");
         }
-        assert_eq!(THEMES.map(|(id, ..)| id), crate::commands::settings::THEMES);
+        assert_eq!(THEMES.map(|(id, ..)| id), plyfold_host::THEMES);
     }
 }

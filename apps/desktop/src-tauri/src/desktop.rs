@@ -4,11 +4,12 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use plyfold_host::expand_home;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
 #[cfg(target_os = "macos")]
 use crate::menu;
-use crate::{AppState, CmdResult, err, expand_home, notifications, platform, window_theme};
+use crate::{AppState, CmdResult, err, notifications, platform, window_theme};
 
 #[tauri::command]
 pub(crate) fn open_in_editor(state: State<'_, AppState>, id: String) -> CmdResult<String> {
@@ -127,7 +128,7 @@ pub(crate) async fn refresh_window_theme(state: State<'_, AppState>, window: Web
     let theme = state.host.settings.read().unwrap().theme.clone();
     if theme.starts_with("plugin:") {
         let name = theme.clone();
-        let plugin = crate::blocking(&state.host, move |e| Ok(e.plugin_theme(&name))).await?;
+        let plugin = plyfold_host::blocking(&state.host, move |e| Ok(e.plugin_theme(&name))).await?;
         window_theme::apply(&window, &theme, plugin);
     }
     Ok(())

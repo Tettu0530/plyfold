@@ -136,7 +136,7 @@ pub(crate) fn github_cancel_clone(_: &Host, id: String) -> CmdResult<()> {
 }
 
 /// Clones do not outlive the app: stop them, and give them a moment to remove what they had
-pub(crate) fn stop_clones() {
+pub fn stop_clones() {
     for _ in 0..20 {
         let clones = CLONES.lock().unwrap();
         if clones.is_empty() {

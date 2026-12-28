@@ -786,7 +786,7 @@ async fn page(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Response
     };
     // A development build has no bundled page: serve the last `npm run build`
     let bytes = if cfg!(debug_assertions) {
-        tokio::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist").join(file)).await.ok()
+        tokio::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/dist").join(file)).await.ok()
     } else {
         remote.window.page(file)
     };

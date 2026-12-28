@@ -32,6 +32,21 @@ pub trait Window: Send + Sync {
     fn session_renamed(&self, id: &str, title: &str);
 }
 
+/// Nobody is in front of the host
+pub struct NoWindow;
+
+impl Window for NoWindow {
+    fn emit(&self, _: &str, _: Value) {}
+
+    fn page(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn theme_changed(&self, _: &str, _: Option<Theme>) {}
+
+    fn session_renamed(&self, _: &str, _: &str) {}
+}
+
 pub struct HostOptions {
     /// Profiles, settings and plugins
     pub state_dir: PathBuf,

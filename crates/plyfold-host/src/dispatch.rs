@@ -147,6 +147,9 @@ type Work = Pin<Box<dyn Future<Output = Answer> + Send>>;
 
 macro_rules! commands {
     ($($kind:ident $module:ident::$name:ident($($arg:ident),*);)*) => {
+        /// Every command `dispatch` runs
+        pub const COMMANDS: &[&str] = &[$(stringify!($name)),*];
+
         fn find(host: Arc<Host>, cmd: &str, args: Value) -> Option<Work> {
             Some(match cmd {
                 $(stringify!($name) => commands!(@$kind host, args, $module::$name($($arg),*)),)*
@@ -181,6 +184,9 @@ macro_rules! commands {
 
 macro_rules! streams {
     ($($module:ident::$name:ident($($arg:ident),*);)*) => {
+        /// Every command `stream` runs
+        pub const STREAMS: &[&str] = &[$(stringify!($name)),*];
+
         fn find_stream(host: Arc<Host>, cmd: &str, args: Value, sink: Sink) -> Option<Work> {
             let before = host.line.end();
             Some(match cmd {

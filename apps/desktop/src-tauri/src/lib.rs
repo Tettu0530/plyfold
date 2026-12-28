@@ -1,42 +1,23 @@
-//! The Plyfold desktop app: the window in front of the host (host.rs), and what needs this computer's desktop
+//! The Plyfold desktop app: the window in front of the host (crates/plyfold-host), and what needs this computer's desktop
 
 mod browser;
-mod commands;
 mod desktop;
-mod dirs;
-mod dispatch;
 mod event_stream;
-mod files;
 mod front;
-mod host;
-mod link;
-mod link_host;
 #[cfg(target_os = "macos")]
 mod menu;
 mod notifications;
 mod open_artifact;
 mod platform;
-mod plugin_registry;
 mod quit;
-mod registry;
-mod remote;
-mod remote_git;
-mod remote_manage;
-mod remote_push;
-mod remote_serve;
-mod shell;
-mod shell_path;
-mod single_flight;
-mod tasks;
-mod terminal;
 mod window_theme;
 
-pub use shell_path::adopt_login_path;
+pub use plyfold_host::adopt_login_path;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use host::{CmdResult, Host, HostOptions, Window, blocking, err, expand_home, resolve_mock_agent};
+use plyfold_host::{CmdResult, Host, HostOptions, err};
 use plyfold_profile::{KeychainStore, MemoryStore, SecretStore, default_state_dir};
 use tauri::Manager;
 
@@ -48,7 +29,7 @@ struct AppState {
 }
 
 pub fn run() {
-    host::install_tls();
+    plyfold_host::install_tls();
     // The manual test launcher supplies a separate state directory and uses only mock profiles.
     let test_dir = if cfg!(debug_assertions) { std::env::var_os("PLYFOLD_TEST_STATE_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from) } else { None };
     let mut context = tauri::generate_context!();
@@ -139,7 +120,7 @@ pub fn run() {
         .run(|app, event| match event {
             // Quitting (Cmd+Q, the menu, or closing the window): ask the window first, which confirms when sessions
             // are still working. Plyfold's own exit (code set) goes through
-            tauri::RunEvent::Exit => commands::github::stop_clones(),
+            tauri::RunEvent::Exit => plyfold_host::stop_clones(),
             tauri::RunEvent::ExitRequested { api, code: None, .. } => {
                 if quit::ask(app) {
                     api.prevent_exit();
@@ -152,7 +133,7 @@ pub fn run() {
             }
             // Launched to open a package (Windows and Linux pass it as an argument)
             tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::ThemeChanged(theme), .. } if label == "main" => {
-                let follows = app.state::<AppState>().host.settings.read().unwrap().theme == "system";
+                let follows = app.state::<AppState>().host.settings.read().unwrap().theme == plyfold_host::SYSTEM_THEME;
                 if let Some(window) = app.get_webview_window("main").filter(|_| follows) {
                     window_theme::system_changed(&window, theme);
                 }

@@ -1,14 +1,14 @@
-//! The main window and the host behind it (host.rs): what the host tells the window, and the page's way to the host's
+//! The main window and the host behind it (crates/plyfold-host): what the host tells the window, and the page's way to the host's
 //! commands
 
 use plyfold_core::themes::Theme;
+use plyfold_host::{Reply, Sink, Window, dispatch, stream};
 use serde::Deserialize as _;
 use serde_json::Value;
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeError, JavaScriptChannelId, Response};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::dispatch::{Reply, Sink, dispatch, stream};
-use crate::{AppState, Window, window_theme};
+use crate::{AppState, window_theme};
 
 pub(crate) struct MainWindow(pub(crate) AppHandle);
 
