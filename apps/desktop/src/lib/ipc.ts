@@ -3,7 +3,7 @@
 // A linked computer's sessions are shown beside this one's. Their ids and paths are marked with the computer they belong
 // to ("pc-<link>!<id>") as they come in, so everything between here and the screen treats them like any other. A call that
 // carries a marked value goes to that computer, with the marks taken off (src-tauri/src/link.rs).
-import { Channel, invoke as call } from "@tauri-apps/api/core";
+import { Channel, invoke as tauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { t } from "@/i18n";
@@ -18,8 +18,39 @@ type Args = Record<string, unknown>;
 
 /** Commands about this computer whatever they carry: another one's screen, editor and browser are not at hand */
 const HERE_ONLY = new Set(["reveal_file", "open_file_in_editor", "open_in_editor", "open_file_default"]);
+/** The app's own commands, which need this computer's desktop (src-tauri/src/lib.rs). All others are the host's */
+const DESKTOP = new Set([
+  "browser_bounds",
+  "browser_close",
+  "browser_history",
+  "browser_navigate",
+  "browser_open",
+  "browser_reload",
+  "browser_show",
+  "list_artifacts",
+  "open_artifact_library",
+  "open_artifact_view",
+  "open_file_default",
+  "open_file_in_editor",
+  "open_in_editor",
+  "open_plugins_folder",
+  "open_url",
+  "refresh_window_theme",
+  "reveal_file",
+  "reveal_path",
+  "set_ui_lang",
+  "take_opened_packages",
+]);
 /** They report on a channel while they run */
 const STREAMS = new Set(["start_session", "start_chat", "adopt_cli_session", "start_shell", "start_terminal"]);
+
+/** Call this computer's app. A channel among the arguments goes beside them, for what a command reports while it runs */
+function call<T>(cmd: string, args: Args): Promise<T> {
+  if (DESKTOP.has(cmd)) return tauri<T>(cmd, args);
+  const output = Object.values(args).find((v) => v instanceof Channel);
+  if (!output) return tauri<T>("host", { cmd, args });
+  return tauri<T>("host", { cmd, args: Object.fromEntries(Object.entries(args).filter(([, v]) => v !== output)), output });
+}
 
 /** Take the marks off, and say which computers they named */
 function unmarked(value: unknown, found: Set<string>): unknown {

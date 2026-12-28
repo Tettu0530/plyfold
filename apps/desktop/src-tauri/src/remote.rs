@@ -15,7 +15,7 @@ use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
@@ -32,13 +32,12 @@ use plyfold_store::{EventKind, EventRecord, SessionStatus, WorkflowRecord, Workf
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager, State};
 use tokio::sync::{Notify, OnceCell, broadcast, mpsc, watch};
 
 use crate::remote_manage::{folder_of, known_branch};
 use crate::remote_push::{self, Sender, Subscription};
 use crate::remote_serve::{self, Network, Reach};
-use crate::{AppState, CmdResult, err, link, platform};
+use crate::{CmdResult, Host, Window, err, link, platform};
 
 /// Fixed, because `tailscale serve` is pointed at it once. A development build runs beside the installed app
 static PORT: LazyLock<u16> = LazyLock::new(|| {
@@ -190,7 +189,9 @@ impl CachedState {
 
 pub(crate) struct Remote {
     engine: Engine,
-    app: AppHandle,
+    window: Arc<dyn Window>,
+    /// The host it is part of, once that is there
+    host: OnceLock<Weak<Host>>,
     pub(crate) devices: Devices,
     pairing: Mutex<Option<Pairing>>,
     /// Names this computer may be reached by besides localhost (its tailnet name)
@@ -252,10 +253,11 @@ fn hash(token: &str) -> String {
 }
 
 impl Remote {
-    pub(crate) fn new(engine: Engine, app: AppHandle, data_dir: &Path) -> Arc<Self> {
+    pub(crate) fn new(engine: Engine, window: Arc<dyn Window>, data_dir: &Path) -> Arc<Self> {
         let remote = Arc::new(Self {
             engine,
-            app,
+            window,
+            host: OnceLock::new(),
             devices: Devices::open(data_dir),
             pairing: Mutex::new(None),
             hosts: RwLock::default(),
@@ -271,8 +273,8 @@ impl Remote {
             look_again: Notify::new(),
             state_cache: Mutex::new(None),
         });
-        tauri::async_runtime::spawn(remote.clone().run());
-        tauri::async_runtime::spawn(remote.clone().announce());
+        tokio::spawn(remote.clone().run());
+        tokio::spawn(remote.clone().announce());
         remote
     }
 
@@ -383,8 +385,17 @@ impl Remote {
         self.devices.in_control(id)
     }
 
-    pub(crate) fn app(&self) -> &AppHandle {
-        &self.app
+    pub(crate) fn belongs_to(&self, host: &Arc<Host>) {
+        let _ = self.host.set(Arc::downgrade(host));
+    }
+
+    /// None while the app starts or ends
+    pub(crate) fn host(&self) -> Option<Arc<Host>> {
+        self.host.get()?.upgrade()
+    }
+
+    pub(crate) fn window(&self) -> &dyn Window {
+        &*self.window
     }
 
     pub(crate) fn engine(&self) -> &Engine {
@@ -777,7 +788,7 @@ async fn page(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Response
     let bytes = if cfg!(debug_assertions) {
         tokio::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist").join(file)).await.ok()
     } else {
-        remote.app.asset_resolver().get(file.to_string()).map(|a| a.bytes)
+        remote.window.page(file)
     };
     let Some(bytes) = bytes else { return StatusCode::NOT_FOUND.into_response() };
     let kind = match file.rsplit('.').next() {
@@ -844,7 +855,7 @@ async fn pair(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body
     match remote.devices.add(name, page, computer.is_some(), false) {
         Ok((id, token)) => {
             if let Some(back) = &body.back
-                && link::offered(&remote.app, &id, back).is_err()
+                && remote.host().is_none_or(|host| link::offered(&host, &id, back).is_err())
             {
                 let _ = remote.forget(&id);
                 return StatusCode::BAD_REQUEST.into_response();
@@ -959,7 +970,7 @@ pub(crate) fn refused(error: &CoreError) -> Response {
 
 /// Do something in the engine to its end, even if the phone goes away meanwhile, and answer with how it went
 pub(crate) async fn act(work: impl Future<Output = Result<(), CoreError>> + Send + 'static) -> Response {
-    match tauri::async_runtime::spawn(work).await {
+    match tokio::spawn(work).await {
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         Ok(Err(error)) => refused(&error),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -1041,7 +1052,7 @@ async fn files(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(qu
         return status.into_response();
     }
     let engine = remote.engine.clone();
-    let found = tauri::async_runtime::spawn_blocking(move || match root_of(&engine, &query.session) {
+    let found = tokio::task::spawn_blocking(move || match root_of(&engine, &query.session) {
         Some(root) if root.is_dir() => {
             engine.check_repo(&root)?;
             Ok(crate::files::INDEX.search(&root, &query.q, 30).into_iter().filter(|h| !h.directory).map(|h| h.path).collect())
@@ -1261,9 +1272,9 @@ async fn choices(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Res
     if let Err(status) = remote.operates(&headers) {
         return status.into_response();
     }
-    let Some(state) = remote.app.try_state::<AppState>() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let Some(state) = remote.host() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     let engine = remote.engine.clone();
-    let Ok(paths) = tauri::async_runtime::spawn_blocking(move || folders(&engine)).await else {
+    let Ok(paths) = tokio::task::spawn_blocking(move || folders(&engine)).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let names = folder_names(&paths);
@@ -1288,7 +1299,7 @@ async fn start(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bod
         Err(status) => return status.into_response(),
     };
     let Some(images) = message(&body.id, &body.text, &body.images) else { return StatusCode::BAD_REQUEST.into_response() };
-    let Some(state) = remote.app.try_state::<AppState>() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let Some(state) = remote.host() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     if !state.config.read().unwrap().profiles.contains_key(&body.profile) {
         return StatusCode::BAD_REQUEST.into_response();
     }
@@ -1297,12 +1308,12 @@ async fn start(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bod
     let engine = remote.engine.clone();
     let folder_given = body.folder.is_some();
     // To its end, even if the phone goes away meanwhile. Asked again, it gives the session it made
-    let done = tauri::async_runtime::spawn(async move {
+    let done = tokio::spawn(async move {
         cell.get_or_try_init(async || {
             let title = title_of(&body.text);
             let id = if let Some(folder) = body.folder {
                 let from = engine.clone();
-                let place = tauri::async_runtime::spawn_blocking(move || {
+                let place = tokio::task::spawn_blocking(move || {
                     let repo = folder_of(&from, &folder).ok_or_else(|| CoreError::Io(std::io::ErrorKind::NotFound.into()))?;
                     let worktree = body.worktree && crate::dirs::is_git(Path::new(&repo));
                     let base = known_branch(&from, &repo, body.base.filter(|_| worktree))?;
@@ -1713,7 +1724,7 @@ impl Remote {
             if matches!(event, EngineEvent::Update { .. }) {
                 continue;
             }
-            let on = self.app.try_state::<AppState>().map(|state| {
+            let on = self.host().map(|state| {
                 let s = state.settings.read().unwrap();
                 Kinds {
                     permission: s.notify_permission,
@@ -1733,7 +1744,7 @@ impl Remote {
             let Some(title) = self.engine.store().get_session(&news.session).ok().filter(visible).map(|s| s.title) else { continue };
             let devices: Vec<String> = self.devices.list.lock().unwrap().iter().filter(|d| d.approved && d.push.is_some()).map(|d| d.id.clone()).collect();
             for device in devices {
-                tauri::async_runtime::spawn(self.clone().tell(device, title.clone(), news.clone()));
+                tokio::spawn(self.clone().tell(device, title.clone(), news.clone()));
             }
         }
     }
@@ -1793,7 +1804,7 @@ impl Remote {
 
     /// Tell the page that another device waits for approval, or one no longer does
     fn devices_changed(&self) {
-        let _ = tauri::Emitter::emit_to(&self.app, "main", "devices", ());
+        self.window.emit("devices", Value::Null);
     }
 }
 
@@ -1826,7 +1837,7 @@ async fn set_push(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(
     }
     if hello {
         let text = json!({ "title": "Plyfold", "body": plyfold_i18n::tr!("通知をオンにしました", "Notifications are on", "通知已开启", "Notificaciones activadas", "Notificações ativadas", "Notifications activées", "알림을 켰습니다", "Уведомления включены"), "session": null }).to_string();
-        tauri::async_runtime::spawn(async move { remote.push(&device.id, "plyfold", true, &text).await });
+        tokio::spawn(async move { remote.push(&device.id, "plyfold", true, &text).await });
     }
     StatusCode::NO_CONTENT
 }
@@ -1917,7 +1928,7 @@ async fn changes(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(
         return status.into_response();
     }
     let engine = remote.engine.clone();
-    match tauri::async_runtime::spawn_blocking(move || engine.diff(&query.session)).await {
+    match tokio::task::spawn_blocking(move || engine.diff(&query.session)).await {
         Ok(Ok(diff)) => Json(json!({ "files": diff.files, "patch": small_patches(&diff.patch) })).into_response(),
         Ok(Err(error)) => refused(&error),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -1965,7 +1976,7 @@ async fn image(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(qu
         let kind = plyfold_core::attach::sniff_image(&bytes)?;
         Some((kind, bytes))
     };
-    match tauri::async_runtime::spawn_blocking(read).await {
+    match tokio::task::spawn_blocking(read).await {
         Ok(Some((kind, bytes))) => ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "private, max-age=86400, immutable")], bytes).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -1988,7 +1999,7 @@ async fn events(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(q
     }
     remote.seen(&device.id);
     let (tx, rx) = mpsc::channel(4);
-    tauri::async_runtime::spawn(feed(remote, device.id, query, tx));
+    tokio::spawn(feed(remote, device.id, query, tx));
     let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|e| (Ok::<_, Infallible>(e), rx)) });
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response()
 }
@@ -2065,7 +2076,7 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                     let dirty_at = list_dirty_at;
                     let source = remote.clone();
                     let Some(access) = remote.access(&device) else { return };
-                    let Ok(Some(data)) = tauri::async_runtime::spawn_blocking(move || state_json(&source, access, dirty_at)).await else { return };
+                    let Ok(Some(data)) = tokio::task::spawn_blocking(move || state_json(&source, access, dirty_at)).await else { return };
                     // A workflow tells every step it takes, and few of them change the list
                     if !last_state.as_ref().is_some_and(|prev| Arc::ptr_eq(prev, &data) || *prev == data) {
                         let event = Event::default().event("state").data(data.as_str());
@@ -2077,7 +2088,7 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 }
                 if std::mem::take(&mut flows) && let Some(session) = query.session.clone() {
                     let engine = remote.engine.clone();
-                    let Ok(data) = tauri::async_runtime::spawn_blocking(move || workflows_data(&engine, &session)).await else { return };
+                    let Ok(data) = tokio::task::spawn_blocking(move || workflows_data(&engine, &session)).await else { return };
                     if data.is_some() && data != last_flows {
                         let Ok(event) = Event::default().event("workflows").json_data(&data) else { return };
                         if tx.send(event).await.is_err() {
@@ -2088,7 +2099,7 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 }
                 if std::mem::take(&mut info) && let Some(session) = query.session.clone() {
                     let engine = remote.engine.clone();
-                    let Ok(data) = tauri::async_runtime::spawn_blocking(move || info_data(&engine, &session)).await else { return };
+                    let Ok(data) = tokio::task::spawn_blocking(move || info_data(&engine, &session)).await else { return };
                     // Most changes to it are ones the phone does not show
                     if data.is_some() && data != last_info {
                         let Ok(event) = Event::default().event("info").json_data(&data) else { return };
@@ -2100,7 +2111,7 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 }
                 if std::mem::take(&mut log) && let Some(session) = query.session.clone() {
                     let engine = remote.engine.clone();
-                    let Ok(sent) = tauri::async_runtime::spawn_blocking(move || log_event(&engine, &session, after)).await else { return };
+                    let Ok(sent) = tokio::task::spawn_blocking(move || log_event(&engine, &session, after)).await else { return };
                     if let Some((event, upto)) = sent {
                         after = upto;
                         if tx.send(event).await.is_err() {
@@ -2115,7 +2126,7 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
 
 /// The session list as the window's sidebar has it, shared across connected phones while fresh
 fn state_json(remote: &Remote, access: Access, dirty_at: Instant) -> Option<Arc<String>> {
-    let state = remote.app.try_state::<AppState>()?;
+    let state = remote.host()?;
     let mut labels: Vec<(String, String)> =
         state.config.read().unwrap().profiles.iter().filter_map(|(name, p)| Some((name.clone(), p.label.clone()?))).collect();
     labels.sort();
@@ -2289,8 +2300,7 @@ pub(crate) struct RemoteStatus {
 }
 
 /// For the Plyfold Remote screen
-#[tauri::command]
-pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<RemoteStatus> {
+pub(crate) async fn remote_status(state: &Host) -> CmdResult<RemoteStatus> {
     let remote = state.remote.clone();
     let network = remote_serve::look(*PORT).await;
     let (tailscale, address) = match &network {
@@ -2347,8 +2357,7 @@ pub(crate) struct PairingCode {
 }
 
 /// A new code for one phone. An earlier code stops working
-#[tauri::command]
-pub(crate) fn remote_pair(state: State<'_, AppState>) -> CmdResult<PairingCode> {
+pub(crate) fn remote_pair(state: &Host) -> CmdResult<PairingCode> {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).map_err(err)?;
     let code = format!("{:06}", u64::from_le_bytes(bytes) % 1_000_000);
@@ -2357,8 +2366,7 @@ pub(crate) fn remote_pair(state: State<'_, AppState>) -> CmdResult<PairingCode> 
 }
 
 /// Remove a device; a connection it has open ends at once
-#[tauri::command]
-pub(crate) async fn remote_unpair(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+pub(crate) async fn remote_unpair(state: &Host, id: String) -> CmdResult<()> {
     match state.links.of_device(&id) {
         Some(linked) => link::link_remove(state, linked).await,
         None => state.remote.forget(&id).map_err(err),
@@ -2374,17 +2382,15 @@ pub(crate) struct WaitingDevice {
 }
 
 /// The devices that wait for someone here to approve them
-#[tauri::command]
-pub(crate) fn remote_waiting(state: State<'_, AppState>) -> Vec<WaitingDevice> {
+pub(crate) fn remote_waiting(state: &Host) -> CmdResult<Vec<WaitingDevice>> {
     let waiting = state.remote.devices.shown().into_iter().filter(|d| !d.approved);
-    waiting.map(|d| WaitingDevice { id: d.id, name: d.name, computer: d.computer, created_at: d.created_at }).collect()
+    Ok(waiting.map(|d| WaitingDevice { id: d.id, name: d.name, computer: d.computer, created_at: d.created_at }).collect())
 }
 
 const MAX_NAME: usize = 40;
 
 /// Call a device something else on this computer. It is not told
-#[tauri::command]
-pub(crate) fn remote_rename(state: State<'_, AppState>, id: String, name: String) -> CmdResult<()> {
+pub(crate) fn remote_rename(state: &Host, id: String, name: String) -> CmdResult<()> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
         return Err(plyfold_i18n::tr!(
@@ -2408,8 +2414,7 @@ fn may_be_given(computer: bool, linking: bool, access: Access) -> bool {
 }
 
 /// Let a device in, or change what it may do. A connection it has open follows at once
-#[tauri::command]
-pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: Access) -> CmdResult<()> {
+pub(crate) fn remote_set_access(state: &Arc<Host>, id: String, access: Access) -> CmdResult<()> {
     let remote = &state.remote;
     let (computer, linking) = remote.devices.list.lock().unwrap().iter().find(|d| d.id == id).map_or((false, false), |d| (d.computer, d.linking));
     if !may_be_given(computer, linking, access) {
@@ -2419,7 +2424,7 @@ pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: 
     remote.epoch.send_modify(|e| *e += 1);
     remote.devices_changed();
     if computer {
-        link::approved(&remote.app, &id)?;
+        link::approved(state, &id)?;
     }
     Ok(())
 }

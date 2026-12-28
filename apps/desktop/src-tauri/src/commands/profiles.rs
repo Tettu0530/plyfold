@@ -5,9 +5,8 @@ use plyfold_core::SessionInfo;
 use plyfold_profile::edit::{self, AuthKind, ProfileForm};
 use plyfold_profile::{DailyLimit, McpScope};
 use serde::Serialize;
-use tauri::State;
 
-use crate::{AppState, CmdResult, err, registry};
+use crate::{CmdResult, Host, err, registry};
 
 #[derive(Serialize)]
 pub(crate) struct ProfileSummary {
@@ -30,8 +29,7 @@ pub(crate) struct ProfileSummary {
     provider: Option<String>,
 }
 
-#[tauri::command]
-pub(crate) fn list_profiles(state: State<'_, AppState>) -> Vec<ProfileSummary> {
+pub(crate) fn list_profiles(state: &Host) -> CmdResult<Vec<ProfileSummary>> {
     let cfg = state.config.read().unwrap();
     let mut icon_cache: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::with_capacity(cfg.agents.len());
     let mut meta = |agent: &str| {
@@ -82,27 +80,24 @@ pub(crate) fn list_profiles(state: State<'_, AppState>) -> Vec<ProfileSummary> {
             provider: None,
         });
     }
-    out
+    Ok(out)
 }
 
 /// The agents in the ACP Registry, and which of them are built in or already added
-#[tauri::command]
-pub(crate) async fn registry_agents(state: State<'_, AppState>) -> CmdResult<Vec<registry::Listed>> {
+pub(crate) async fn registry_agents(state: &Host) -> CmdResult<Vec<registry::Listed>> {
     let dir = state.state_dir.clone();
     let agents = state.config.read().unwrap().agents.clone();
-    tauri::async_runtime::spawn_blocking(move || registry::list(&dir, &agents)).await.map_err(err)?
+    tokio::task::spawn_blocking(move || registry::list(&dir, &agents)).await.map_err(err)?
 }
 
 /// Add an agent from the ACP Registry (or update it to the registry's version)
-#[tauri::command]
-pub(crate) async fn add_registry_agent(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+pub(crate) async fn add_registry_agent(state: &Host, id: String) -> CmdResult<()> {
     let (dir, path) = (state.state_dir.clone(), state.config_path.clone());
-    tauri::async_runtime::spawn_blocking(move || registry::add(&dir, &path, &id)).await.map_err(err)??;
+    tokio::task::spawn_blocking(move || registry::add(&dir, &path, &id)).await.map_err(err)??;
     state.reload()
 }
 
-#[tauri::command]
-pub(crate) fn remove_registry_agent(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+pub(crate) fn remove_registry_agent(state: &Host, id: String) -> CmdResult<()> {
     let (agents, used_by) = {
         let cfg = state.config.read().unwrap();
         let used_by: Vec<String> = cfg.profiles.iter().filter(|(_, p)| p.agent == id).map(|(n, _)| n.clone()).collect();
@@ -113,39 +108,34 @@ pub(crate) fn remove_registry_agent(state: State<'_, AppState>, id: String) -> C
 }
 
 /// Every agent Plyfold can start, how it starts, and the ACP Registry's version of it (read when the screen opens)
-#[tauri::command]
-pub(crate) async fn agents(state: State<'_, AppState>) -> CmdResult<Vec<registry::AgentInfo>> {
+pub(crate) async fn agents(state: &Host) -> CmdResult<Vec<registry::AgentInfo>> {
     let (dir, path) = (state.state_dir.clone(), state.config_path.clone());
     let cfg = state.config.read().unwrap().clone();
-    tauri::async_runtime::spawn_blocking(move || registry::agents(&dir, &path, &cfg)).await.map_err(err)?
+    tokio::task::spawn_blocking(move || registry::agents(&dir, &path, &cfg)).await.map_err(err)?
 }
 
 /// Move an agent to the ACP Registry's version
-#[tauri::command]
-pub(crate) async fn update_agent(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+pub(crate) async fn update_agent(state: &Host, id: String) -> CmdResult<()> {
     let (dir, path) = (state.state_dir.clone(), state.config_path.clone());
-    tauri::async_runtime::spawn_blocking(move || registry::update(&dir, &path, &id)).await.map_err(err)??;
+    tokio::task::spawn_blocking(move || registry::update(&dir, &path, &id)).await.map_err(err)??;
     state.reload()
 }
 
 /// Put a built-in agent's launch back to Plyfold's own
-#[tauri::command]
-pub(crate) fn reset_agent(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+pub(crate) fn reset_agent(state: &Host, id: String) -> CmdResult<()> {
     registry::reset(&state.state_dir, &state.config_path, &id)?;
     state.reload()
 }
 
 /// Save how an agent starts (a new id adds an agent)
-#[tauri::command]
-pub(crate) fn save_agent(state: State<'_, AppState>, id: String, launch: registry::Launch) -> CmdResult<()> {
+pub(crate) fn save_agent(state: &Host, id: String, launch: registry::Launch) -> CmdResult<()> {
     let agents = state.config.read().unwrap().agents.clone();
     registry::save(&state.config_path, &agents, &id, launch)?;
     state.reload()
 }
 
 /// How much of the subscription's 5-hour and weekly windows a profile has used
-#[tauri::command]
-pub(crate) async fn profile_quota(state: State<'_, AppState>, profile: String) -> CmdResult<plyfold_core::quota::QuotaReport> {
+pub(crate) async fn profile_quota(state: &Host, profile: String) -> CmdResult<plyfold_core::quota::QuotaReport> {
     Ok(state.engine.profile_quota(&profile).await)
 }
 
@@ -179,8 +169,7 @@ pub(crate) struct ProfileDetail {
     config_dir_env: Option<String>,
 }
 
-#[tauri::command]
-pub(crate) async fn profile_detail(state: State<'_, AppState>, name: String) -> CmdResult<ProfileDetail> {
+pub(crate) async fn profile_detail(state: &Host, name: String) -> CmdResult<ProfileDetail> {
     let (supported, mut form, mcp_defs, account, shared_with, config_dir_env) = {
         let cfg = state.config.read().unwrap();
         let def = cfg.profiles.get(&name).ok_or_else(|| profile_not_found(&name))?;
@@ -200,7 +189,7 @@ pub(crate) async fn profile_detail(state: State<'_, AppState>, name: String) -> 
     let secrets = state.secrets.clone();
     let account_lookup = account.as_ref().map(|(_, a)| a.clone());
     let scope = McpScope::Profile(name);
-    let (value, hydrated_mcp) = tauri::async_runtime::spawn_blocking(move || {
+    let (value, hydrated_mcp) = tokio::task::spawn_blocking(move || {
         let value = account_lookup.and_then(|a| secrets.get(&a).ok());
         let mcp = mcp_defs.iter().map(|s| edit::mcp_form_with_secrets(s, &scope, secrets.as_ref())).collect();
         (value, mcp)
@@ -221,8 +210,7 @@ pub(crate) async fn profile_detail(state: State<'_, AppState>, name: String) -> 
 }
 
 /// Save. If the name differs from `original`, rename the profile (and move its keychain entry)
-#[tauri::command]
-pub(crate) async fn save_profile(state: State<'_, AppState>, form: ProfileForm, original: Option<String>) -> CmdResult<()> {
+pub(crate) async fn save_profile(state: &Host, form: ProfileForm, original: Option<String>) -> CmdResult<()> {
     let (def, old_account, old_mcp) = {
         let cfg = state.config.read().unwrap();
         let renaming = original.as_deref().is_some_and(|o| o != form.name);
@@ -279,7 +267,7 @@ pub(crate) async fn save_profile(state: State<'_, AppState>, form: ProfileForm, 
     };
     let secrets = state.secrets.clone();
     let config_path = state.config_path.clone();
-    tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || -> CmdResult<()> {
         let old_scope = McpScope::Profile(original.clone().unwrap_or_else(|| form.name.clone()));
         let new_scope = McpScope::Profile(form.name.clone());
         edit::sync_mcp_secrets(&old_scope, &new_scope, &old_mcp, &form.mcp, secrets.as_ref()).map_err(err)?;
@@ -300,8 +288,7 @@ pub(crate) async fn save_profile(state: State<'_, AppState>, form: ProfileForm, 
     state.reload()
 }
 
-#[tauri::command]
-pub(crate) fn save_daily_limit(state: State<'_, AppState>, name: String, limit: DailyLimit) -> CmdResult<()> {
+pub(crate) fn save_daily_limit(state: &Host, name: String, limit: DailyLimit) -> CmdResult<()> {
     let cfg = state.config.read().unwrap();
     if !cfg.agents.contains_key(&name) && !cfg.profiles.contains_key(&name) {
         return Err(profile_not_found(&name));
@@ -312,22 +299,18 @@ pub(crate) fn save_daily_limit(state: State<'_, AppState>, name: String, limit: 
 }
 
 /// MCP servers passed to every profile, as forms for the settings screen
-#[tauri::command]
-pub(crate) async fn shared_mcp(state: State<'_, AppState>) -> CmdResult<Vec<edit::McpForm>> {
+pub(crate) async fn shared_mcp(state: &Host) -> CmdResult<Vec<edit::McpForm>> {
     let defs = state.config.read().unwrap().mcp.clone();
     let secrets = state.secrets.clone();
-    tauri::async_runtime::spawn_blocking(move || defs.iter().map(|s| edit::mcp_form_with_secrets(s, &McpScope::Shared, secrets.as_ref())).collect())
-        .await
-        .map_err(err)
+    tokio::task::spawn_blocking(move || defs.iter().map(|s| edit::mcp_form_with_secrets(s, &McpScope::Shared, secrets.as_ref())).collect()).await.map_err(err)
 }
 
-#[tauri::command]
-pub(crate) async fn save_shared_mcp(state: State<'_, AppState>, servers: Vec<edit::McpForm>) -> CmdResult<()> {
+pub(crate) async fn save_shared_mcp(state: &Host, servers: Vec<edit::McpForm>) -> CmdResult<()> {
     let new_servers = edit::mcp_servers(&servers).map_err(err)?;
     let old_servers = state.config.read().unwrap().mcp.clone();
     let secrets = state.secrets.clone();
     let config_path = state.config_path.clone();
-    tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || -> CmdResult<()> {
         edit::sync_mcp_secrets(&McpScope::Shared, &McpScope::Shared, &old_servers, &servers, secrets.as_ref()).map_err(err)?;
         edit::set_shared_mcp(&config_path, &new_servers).map_err(err)
     })
@@ -337,8 +320,7 @@ pub(crate) async fn save_shared_mcp(state: State<'_, AppState>, servers: Vec<edi
 }
 
 /// Save a key to the keychain (the value is never logged or returned to the UI)
-#[tauri::command]
-pub(crate) async fn set_profile_key(state: State<'_, AppState>, name: String, value: String) -> CmdResult<()> {
+pub(crate) async fn set_profile_key(state: &Host, name: String, value: String) -> CmdResult<()> {
     let value = value.trim().to_string();
     if value.is_empty() {
         return Err(plyfold_i18n::tr!(
@@ -370,12 +352,11 @@ pub(crate) async fn set_profile_key(state: State<'_, AppState>, name: String, va
         account
     };
     let secrets = state.secrets.clone();
-    tauri::async_runtime::spawn_blocking(move || secrets.set(&account, &value).map_err(err)).await.map_err(err)?
+    tokio::task::spawn_blocking(move || secrets.set(&account, &value).map_err(err)).await.map_err(err)?
 }
 
 /// Delete. Also removes this profile's own key and MCP secrets from the keychain (shared keys are kept)
-#[tauri::command]
-pub(crate) async fn delete_profile(state: State<'_, AppState>, name: String) -> CmdResult<()> {
+pub(crate) async fn delete_profile(state: &Host, name: String) -> CmdResult<()> {
     let (own, old_mcp) = {
         let cfg = state.config.read().unwrap();
         let def = cfg.profiles.get(&name).ok_or_else(|| profile_not_found(&name))?;
@@ -383,7 +364,7 @@ pub(crate) async fn delete_profile(state: State<'_, AppState>, name: String) -> 
     };
     let secrets = state.secrets.clone();
     let config_path = state.config_path.clone();
-    tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || -> CmdResult<()> {
         edit::remove_profile(&config_path, &name).map_err(err)?;
         if let Some((_, a)) = own {
             let _ = secrets.delete(&a);
@@ -397,12 +378,10 @@ pub(crate) async fn delete_profile(state: State<'_, AppState>, name: String) -> 
 }
 
 /// What a profile's agent offers now (models, efforts, modes, commands), without starting a session the user sees
-#[tauri::command]
-pub(crate) async fn profile_options(state: State<'_, AppState>, name: String) -> CmdResult<SessionInfo> {
+pub(crate) async fn profile_options(state: &Host, name: String) -> CmdResult<SessionInfo> {
     state.engine.profile_options(&name).await.map_err(err)
 }
 
-#[tauri::command]
-pub(crate) async fn check_profile(state: State<'_, AppState>, name: String) -> CmdResult<plyfold_core::check::CheckResult> {
+pub(crate) async fn check_profile(state: &Host, name: String) -> CmdResult<plyfold_core::check::CheckResult> {
     Ok(state.engine.check_profile(&name).await)
 }

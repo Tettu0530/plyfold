@@ -2,12 +2,10 @@
 
 use std::time::Duration;
 
+use plyfold_core::plugins::valid_name;
 use serde::{Deserialize, Serialize};
-use tauri::State;
 
-#[cfg(target_os = "macos")]
-use crate::menu;
-use crate::{AppState, CmdResult, err, platform, window_theme};
+use crate::{CmdResult, Host, err, platform};
 
 /// App settings (<state_dir>/settings.json). Profiles live in config.toml
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,7 +41,7 @@ pub(crate) struct AppSettings {
     pub(crate) notify_stalled: bool,
     /// Changed keyboard shortcuts: action → combo ("cmd+shift+k"; "" unbinds). Defaults live in the UI (lib/keymap.ts)
     pub(crate) keybindings: std::collections::BTreeMap<String, String>,
-    /// Color theme: "system" (Light or Dark, as the OS is set), one of window_theme.rs, or a plugin's
+    /// Color theme: "system" (Light or Dark, as the OS is set), one of THEMES, or a plugin's
     /// (`plugin:<plugin>/<theme>`)
     pub(crate) theme: String,
     /// Size of the whole UI in percent (webview zoom)
@@ -119,6 +117,17 @@ impl Default for AppSettings {
     }
 }
 
+/// The app's own themes (apps/desktop/src/themes.css)
+pub const THEMES: [&str; 11] = ["dark", "black", "midnight", "espresso", "neon", "retro", "lagoon", "light", "paper", "bubblegum", "citrus"];
+/// Light or Dark, as the OS is set
+pub const SYSTEM_THEME: &str = "system";
+
+/// A theme of this app, or the name of a plugin's (`plugin:<plugin>/<theme>`), which may have been removed since
+fn is_theme(name: &str) -> bool {
+    let plugin = name.strip_prefix("plugin:").and_then(|n| n.split_once('/'));
+    name == SYSTEM_THEME || THEMES.contains(&name) || plugin.is_some_and(|(p, t)| valid_name(p) && valid_name(t))
+}
+
 /// How long a session may sit idle before its agent is stopped (None: never)
 pub(crate) fn suspend_after(settings: &AppSettings) -> Option<Duration> {
     (settings.suspend_after_minutes > 0).then(|| Duration::from_secs(u64::from(settings.suspend_after_minutes) * 60))
@@ -135,13 +144,12 @@ pub(crate) struct SettingsView {
     state_dir: String,
 }
 
-#[tauri::command]
-pub(crate) fn get_settings(state: State<'_, AppState>) -> SettingsView {
-    SettingsView {
+pub(crate) fn get_settings(state: &Host) -> CmdResult<SettingsView> {
+    Ok(SettingsView {
         settings: state.settings.read().unwrap().clone(),
         config_path: state.config_path.display().to_string(),
         state_dir: state.state_dir.display().to_string(),
-    }
+    })
 }
 
 #[derive(Serialize)]
@@ -158,31 +166,17 @@ pub(crate) struct AppInfo {
 }
 
 /// For Settings → Info
-#[tauri::command]
-pub(crate) fn app_info() -> AppInfo {
+pub(crate) fn app_info(state: &Host) -> CmdResult<AppInfo> {
     let (os_name, os) = platform::os_version();
-    AppInfo {
+    Ok(AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         license: env!("CARGO_PKG_LICENSE").into(),
         repository: env!("CARGO_PKG_REPOSITORY").into(),
-        tauri: tauri::VERSION.into(),
+        tauri: state.tauri.into(),
         os_name: os_name.into(),
         os,
         arch: std::env::consts::ARCH.into(),
-    }
-}
-
-/// Switch the language of engine messages (errors, notices) to match the UI language
-#[tauri::command]
-pub(crate) fn set_ui_lang(app: tauri::AppHandle, lang: String) {
-    plyfold_i18n::set_lang(&lang);
-    // The tab menu exists on macOS only
-    #[cfg(target_os = "macos")]
-    if let Err(error) = menu::refresh_titles(&app) {
-        eprintln!("Could not update the tab menu titles: {error}");
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
+    })
 }
 
 /// Empty, or a full path: a relative one would depend on where the app was started
@@ -190,8 +184,7 @@ fn valid_clone_dir(dir: &str) -> bool {
     dir.is_empty() || (dir.len() <= 1024 && (dir.starts_with("~/") || std::path::Path::new(dir).is_absolute()))
 }
 
-#[tauri::command]
-pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppState>, settings: AppSettings) -> CmdResult<()> {
+pub(crate) fn save_settings(state: &Host, settings: AppSettings) -> CmdResult<()> {
     if !["auto", "zed", "cursor", "code", "finder"].contains(&settings.editor.as_str()) {
         return Err(plyfold_i18n::tr!(
             "エディタ '{}' は選べません",
@@ -229,7 +222,7 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppSt
             "Масштаб должен быть от 80% до 150%"
         ));
     }
-    if !window_theme::is_known(&settings.theme)
+    if !is_theme(&settings.theme)
         || settings.default_profile.len() > 128
         || settings.default_mode.len() > 64
         || settings.chat_group_name.chars().count() > 80
@@ -275,29 +268,18 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppSt
     let theme = settings.theme.clone();
     let before = std::mem::replace(&mut *state.settings.write().unwrap(), settings).theme;
     if before != theme {
-        window_theme::apply(&window, &theme, state.engine.plugin_theme(&theme));
+        state.window.theme_changed(&theme, state.engine.plugin_theme(&theme));
     }
     Ok(())
 }
 
-/// Color the window again after the plugins changed, when its theme is a plugin's
-#[tauri::command]
-pub(crate) async fn refresh_window_theme(state: State<'_, AppState>, window: tauri::WebviewWindow) -> CmdResult<()> {
-    let theme = state.settings.read().unwrap().theme.clone();
-    if theme.starts_with("plugin:") {
-        let name = theme.clone();
-        let plugin = crate::blocking(&state, move |e| Ok(e.plugin_theme(&name))).await?;
-        window_theme::apply(&window, &theme, plugin);
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Reveal the config file (or the data folder if it does not exist) in Finder / File Explorer
-#[tauri::command]
-pub(crate) fn reveal_path(state: State<'_, AppState>, which: String) -> CmdResult<()> {
-    match which.as_str() {
-        "config" if state.config_path.exists() => platform::reveal(&state.config_path),
-        _ => platform::open(&state.state_dir.display().to_string()),
+    #[test]
+    fn a_theme_is_the_apps_own_or_named_after_a_plugin() {
+        assert!(is_theme("system") && is_theme("paper") && !is_theme("solar"));
+        assert!(is_theme("plugin:colors/dusk") && !is_theme("plugin:colors") && !is_theme("plugin:../x/dusk"));
     }
-    .map_err(err)
 }

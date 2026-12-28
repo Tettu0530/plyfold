@@ -17,16 +17,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine as _;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tauri::ipc::{CallbackFn, Channel, InvokeBody, InvokeResponse, InvokeResponseBody};
-use tauri::webview::InvokeRequest;
-use tauri::{AppHandle, Manager};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc};
 
+use crate::dispatch::{Reply, Sink, dispatch, stream as run_stream};
 use crate::link::VERSION;
 use crate::remote::Remote;
-use crate::{AppState, commands, shell, terminal};
+use crate::{Host, shell, terminal};
 
 /// A prompt may carry several photos
 const MAX_CALL: usize = 64 * 1024 * 1024;
@@ -184,6 +181,9 @@ const ALLOWED: &[&str] = &[
     "source_items",
 ];
 
+/// The same, of the commands that report while they run
+const ALLOWED_STREAMS: &[&str] = &["adopt_cli_session", "start_chat", "start_session", "start_shell", "start_terminal"];
+
 #[derive(Deserialize)]
 struct Call {
     cmd: String,
@@ -219,7 +219,8 @@ async fn hello(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Respo
 /// The other computer unlinked this one, or refused while this one was still linking with it
 async fn leave(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> StatusCode {
     let Some(device) = remote.devices.leaves(&headers) else { return StatusCode::NO_CONTENT };
-    crate::link::left(remote.app(), &remote, &device).map_or(StatusCode::INTERNAL_SERVER_ERROR, |()| StatusCode::NO_CONTENT)
+    let Some(host) = remote.host() else { return StatusCode::SERVICE_UNAVAILABLE };
+    crate::link::left(&host, &device).map_or(StatusCode::INTERNAL_SERVER_ERROR, |()| StatusCode::NO_CONTENT)
 }
 
 /// Read a call, once the sender is known to have full control
@@ -237,9 +238,10 @@ async fn invoke(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Respon
     if !ALLOWED.contains(&call.cmd.as_str()) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match run(remote.app(), call).await {
-        Ok(InvokeResponseBody::Json(text)) => ([(header::CONTENT_TYPE, "application/json")], text).into_response(),
-        Ok(InvokeResponseBody::Raw(bytes)) => ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
+    let Some(host) = remote.host() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    match dispatch(&host, &call.cmd, call.args).await {
+        Ok(Reply::Json(text)) => ([(header::CONTENT_TYPE, "application/json")], text).into_response(),
+        Ok(Reply::Bytes(bytes)) => ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
         Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, Json(error)).into_response(),
     }
 }
@@ -271,17 +273,17 @@ async fn errand(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Respon
     let to_json = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
     let answer = match call {
         // Asks git about each known repository
-        ErrandCall::Place { profile, origin, folder } => tauri::async_runtime::spawn_blocking(move || {
-            engine.errand_place(&profile, origin.as_deref(), &folder).map(|place| json!(place)).map_err(crate::err)
-        })
-        .await
-        .unwrap_or_else(|e| Err(e.to_string())),
+        ErrandCall::Place { profile, origin, folder } => {
+            tokio::task::spawn_blocking(move || engine.errand_place(&profile, origin.as_deref(), &folder).map(|place| json!(place)).map_err(crate::err))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+        }
         ErrandCall::Start(errand) => {
             // On its own, so a connection that ends does not leave it half started
-            let started = tauri::async_runtime::spawn(async move { engine.start_errand(errand).await.map_err(crate::err) });
+            let started = tokio::spawn(async move { engine.start_errand(errand).await.map_err(crate::err) });
             started.await.unwrap_or_else(|e| Err(e.to_string())).and_then(|r| to_json(serde_json::to_value(r)))
         }
-        ErrandCall::Ended { session } => tauri::async_runtime::spawn_blocking(move || engine.errand_ended(&session).map_err(crate::err))
+        ErrandCall::Ended { session } => tokio::task::spawn_blocking(move || engine.errand_ended(&session).map_err(crate::err))
             .await
             .unwrap_or_else(|e| Err(e.to_string()))
             .and_then(|r| to_json(serde_json::to_value(r))),
@@ -292,38 +294,6 @@ async fn errand(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Respon
     }
 }
 
-/// Run a command as this app's own window would
-async fn run(app: &AppHandle, call: Call) -> Result<InvokeResponseBody, Value> {
-    let window = app.get_webview("main").ok_or("The main window is closed")?;
-    let request = InvokeRequest {
-        cmd: call.cmd,
-        // Nothing in the window answers to these: the reply goes to the responder below
-        callback: CallbackFn(0),
-        error: CallbackFn(0),
-        url: window.url().map_err(|e| e.to_string())?,
-        body: InvokeBody::Json(call.args),
-        headers: HeaderMap::new(),
-        invoke_key: app.invoke_key().to_string(),
-    };
-    let (tx, rx) = oneshot::channel();
-    // A command that is not async runs on the thread that hands it over
-    tauri::async_runtime::spawn_blocking(move || {
-        window.on_message(
-            request,
-            Box::new(move |_, _, response, _, _| {
-                let _ = tx.send(response);
-            }),
-        );
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    match rx.await {
-        Ok(InvokeResponse::Ok(body)) => Ok(body),
-        Ok(InvokeResponse::Err(error)) => Err(error.0),
-        Err(_) => Err("The command did not answer".into()),
-    }
-}
-
 /// One line of a stream: what the command sent on its channel (`c`, or bytes as `b`), then what it returned (`r`/`e`)
 fn line(value: &Value) -> Vec<u8> {
     let mut line = value.to_string().into_bytes();
@@ -331,58 +301,16 @@ fn line(value: &Value) -> Vec<u8> {
     line
 }
 
-fn channel<T: tauri::ipc::IpcResponse>(tx: &mpsc::UnboundedSender<Vec<u8>>) -> Channel<T> {
+fn sink(tx: &mpsc::UnboundedSender<Vec<u8>>) -> Sink {
     let tx = tx.clone();
-    Channel::new(move |body| {
-        let sent = match body {
+    Sink::new(move |reply| {
+        let line = match reply {
             // Already JSON: put it in as it is
-            InvokeResponseBody::Json(text) => tx.send(format!("{{\"c\":{text}}}\n").into_bytes()),
-            InvokeResponseBody::Raw(bytes) => tx.send(line(&json!({ "b": base64::engine::general_purpose::STANDARD.encode(bytes) }))),
+            Reply::Json(text) => format!("{{\"c\":{text}}}\n").into_bytes(),
+            Reply::Bytes(bytes) => line(&json!({ "b": base64::engine::general_purpose::STANDARD.encode(bytes) })),
         };
-        sent.map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe).into())
+        tx.send(line).is_ok()
     })
-}
-
-fn args<T: DeserializeOwned>(args: Value) -> Result<T, String> {
-    serde_json::from_value(args).map_err(|e| e.to_string())
-}
-
-#[derive(Deserialize)]
-struct StartSessionArgs {
-    profile: String,
-    repo: String,
-    title: String,
-    worktree: bool,
-    branch: Option<commands::sessions::StartBranch>,
-}
-
-#[derive(Deserialize)]
-struct StartChatArgs {
-    profile: String,
-    title: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AdoptArgs {
-    profile: String,
-    repo: String,
-    acp_session_id: String,
-    title: String,
-    worktree: bool,
-}
-
-#[derive(Deserialize)]
-struct ShellArgs {
-    session: String,
-    command: String,
-}
-
-#[derive(Deserialize)]
-struct TerminalArgs {
-    session: String,
-    rows: u16,
-    cols: u16,
 }
 
 /// What a stream leaves running here if the other computer goes away
@@ -392,37 +320,22 @@ enum Left {
     Shell(u32),
 }
 
-/// The commands that report while they run. A channel made from the other window's arguments would write into this
-/// app's window, so these are called with one of ours
-async fn start(app: &AppHandle, call: Call, tx: &mpsc::UnboundedSender<Vec<u8>>) -> Result<(Value, Option<Left>), String> {
-    let state = app.state::<AppState>();
-    let window = || app.get_webview("main").ok_or("The main window is closed");
-    let record = |r| serde_json::to_value(r).map_err(|e| e.to_string());
-    Ok(match call.cmd.as_str() {
-        "start_session" => {
-            let a: StartSessionArgs = args(call.args)?;
-            (record(commands::sessions::start_session(state, a.profile, a.repo, a.title, a.worktree, a.branch, channel(tx)).await?)?, None)
-        }
-        "start_chat" => {
-            let a: StartChatArgs = args(call.args)?;
-            (record(commands::sessions::start_chat(state, a.profile, a.title, channel(tx)).await?)?, None)
-        }
-        "adopt_cli_session" => {
-            let a: AdoptArgs = args(call.args)?;
-            (record(commands::sessions::adopt_cli_session(state, a.profile, a.repo, a.acp_session_id, a.title, a.worktree, channel(tx)).await?)?, None)
-        }
-        "start_shell" => {
-            let a: ShellArgs = args(call.args)?;
-            let id = shell::start_shell(window()?, state, a.session, a.command, channel(tx)).await?;
-            (id.into(), Some(Left::Shell(id)))
-        }
-        "start_terminal" => {
-            let a: TerminalArgs = args(call.args)?;
-            let id = terminal::start_terminal(window()?, state, a.session, a.rows, a.cols, channel(tx)).await?;
-            (id.into(), Some(Left::Terminal(id)))
-        }
-        _ => return Err("Unknown command".into()),
-    })
+/// The commands that report while they run
+async fn start(host: &Arc<Host>, call: Call, tx: &mpsc::UnboundedSender<Vec<u8>>) -> Result<(Value, Option<Left>), Value> {
+    if !ALLOWED_STREAMS.contains(&call.cmd.as_str()) {
+        return Err("Unknown command".into());
+    }
+    let value: Value = match run_stream(host, &call.cmd, call.args, sink(tx)).await? {
+        Reply::Json(text) => serde_json::from_str(&text).map_err(|e| e.to_string())?,
+        Reply::Bytes(_) => return Err("Not an answer".into()),
+    };
+    let id = value.as_u64().and_then(|id| u32::try_from(id).ok());
+    let left = match call.cmd.as_str() {
+        "start_shell" => id.map(Left::Shell),
+        "start_terminal" => id.map(Left::Terminal),
+        _ => None,
+    };
+    Ok((value, left))
 }
 
 async fn stream(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Response {
@@ -430,10 +343,10 @@ async fn stream(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Respon
         Ok(call) => call,
         Err(status) => return status.into_response(),
     };
+    let Some(host) = remote.host() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     let (tx, rx) = mpsc::unbounded_channel();
-    tauri::async_runtime::spawn(async move {
-        let app = remote.app().clone();
-        let (reply, left) = match start(&app, call, &tx).await {
+    tokio::spawn(async move {
+        let (reply, left) = match start(&host, call, &tx).await {
             Ok((value, left)) => (json!({ "r": value }), left),
             Err(error) => (json!({ "e": error }), None),
         };
@@ -447,13 +360,10 @@ async fn stream(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Respon
                 changed = epoch.changed() => if changed.is_err() || !remote.in_control(&device) { break },
             }
         }
-        let state = app.state::<AppState>();
-        if let Some(window) = app.get_webview("main") {
-            let _ = match left {
-                Left::Terminal(id) => terminal::stop_terminal(window, state, id).await,
-                Left::Shell(id) => shell::stop_shell(window, state, id).await,
-            };
-        }
+        let _ = match left {
+            Left::Terminal(id) => terminal::stop_terminal(&host, id).await,
+            Left::Shell(id) => shell::stop_shell(&host, id).await,
+        };
     });
     lines(rx)
 }
@@ -474,7 +384,7 @@ async fn events(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Resp
     let (tx, rx) = mpsc::channel::<Vec<u8>>(256);
     let mut feed = remote.engine().subscribe();
     let mut epoch = remote.epoch();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         // At once, so the other side knows it is connected
         let mut next = b"\n".to_vec();
         loop {
@@ -548,7 +458,7 @@ mod tests {
         }
         // The person at the other computer works here as at this one, and may trust a repository
         assert!(ALLOWED.contains(&"untrusted_repo") && ALLOWED.contains(&"trust_repo"));
-        // These take a channel: through `invoke` it would write into this app's window
+        // These report while they run: they have a way in of their own, `stream`
         for cmd in ["start_session", "start_chat", "adopt_cli_session", "start_shell", "start_terminal"] {
             assert!(!ALLOWED.contains(&cmd), "{cmd}");
         }
@@ -566,13 +476,13 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_passes_json_and_bytes_on_as_lines() {
+    fn a_sink_passes_json_and_bytes_on_as_lines() {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        channel::<Value>(&tx).send(json!({ "a": "x\ny" })).unwrap();
-        channel::<tauri::ipc::Response>(&tx).send(tauri::ipc::Response::new(vec![0u8, 255])).unwrap();
+        assert!(sink(&tx).json(&json!({ "a": "x\ny" })));
+        assert!(sink(&tx).bytes(vec![0u8, 255]));
         assert_eq!(rx.try_recv().unwrap(), b"{\"c\":{\"a\":\"x\\ny\"}}\n");
         assert_eq!(rx.try_recv().unwrap(), b"{\"b\":\"AP8=\"}\n");
         drop(rx);
-        assert!(channel::<Value>(&tx).send(json!(1)).is_err());
+        assert!(!sink(&tx).json(&json!(1)));
     }
 }

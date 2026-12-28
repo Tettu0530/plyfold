@@ -13,9 +13,7 @@ use plyfold_core::{CoreError, Engine};
 use plyfold_store::SessionRecord;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::Manager;
 
-use crate::AppState;
 use crate::remote::{Remote, act, folder_id, folders, refused, visible};
 
 /// Long enough for any name worth reading in a list
@@ -72,12 +70,9 @@ async fn session(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(b
     match body.act {
         SessionAct::Rename { title } => {
             let Some(name) = name_of(&title) else { return StatusCode::BAD_REQUEST.into_response() };
-            let app = remote.app().clone();
             act(async move {
                 engine.rename_session(&record.id, &name)?;
-                if let Some(runtime) = app.try_state::<AppState>().and_then(|s| s.artifact.clone()) {
-                    runtime.sync_session_renamed(&record.id, &name);
-                }
+                remote.window().session_renamed(&record.id, &name);
                 Ok(())
             })
             .await
@@ -95,7 +90,7 @@ async fn trash(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Respo
         return status.into_response();
     }
     let engine = remote.engine().clone();
-    let found = tauri::async_runtime::spawn_blocking(move || trashed(&engine));
+    let found = tokio::task::spawn_blocking(move || trashed(&engine));
     match found.await {
         Ok(Ok(found)) => Json(found).into_response(),
         Ok(Err(error)) => refused(&error),
@@ -128,7 +123,7 @@ async fn branches(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query
         return status.into_response();
     }
     let engine = remote.engine().clone();
-    let found = tauri::async_runtime::spawn_blocking(move || {
+    let found = tokio::task::spawn_blocking(move || {
         let Some(path) = folder_of(&engine, &query.folder) else { return Ok(None) };
         engine.start_branches(Path::new(&path), query.fetch).map(Some)
     });
@@ -169,7 +164,7 @@ async fn usage(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(qu
     if let Err(status) = remote.operates(&headers) {
         return status.into_response();
     }
-    let Some(state) = remote.app().try_state::<AppState>() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let Some(state) = remote.host() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     if !state.config.read().unwrap().profiles.contains_key(&query.profile) {
         return StatusCode::NOT_FOUND.into_response();
     }

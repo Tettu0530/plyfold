@@ -1,15 +1,12 @@
-//! Files on this machine: images and text to show, path completion, and opening files and links outside the app
+//! Files on this machine: images and text to show, searches and path completion
 
 use std::path::PathBuf;
 
-use tauri::State;
-
-use crate::{AppState, CmdResult, blocking, dirs, err, expand_home, files, platform};
+use crate::{CmdResult, Host, blocking, dirs, dispatch::Reply, err, expand_home, files};
 
 /// An image file as a data: URL, for thumbnails and previews of attached images that were added by path
 /// (dropped or picked). Only common image types, up to 20 MB
-#[tauri::command]
-pub(crate) async fn read_image(path: String) -> CmdResult<String> {
+pub(crate) async fn read_image(_: &Host, path: String) -> CmdResult<String> {
     use base64::Engine as _;
     let p = std::path::PathBuf::from(expand_home(&path));
     let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
@@ -27,7 +24,7 @@ pub(crate) async fn read_image(path: String) -> CmdResult<String> {
     }
     // The name alone says nothing (a link named .png may point at any file): the bytes must be an image, and the
     // type shown is theirs. Base64-encode on the blocking pool as well for large images.
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let Some((bytes, mime)) = plyfold_core::attach::read_image_file(&p, 20 * 1024 * 1024).map_err(err)? else {
             return Err(plyfold_i18n::tr!(
                 "画像として読めません（画像でないか、20 MB を超えています）",
@@ -56,12 +53,11 @@ pub(crate) struct TextFile {
     hash: String,
 }
 
-#[tauri::command]
-pub(crate) async fn read_text_file(path: String) -> CmdResult<TextFile> {
+pub(crate) async fn read_text_file(_: &Host, path: String) -> CmdResult<TextFile> {
     use std::io::Read as _;
     const LIMIT: u64 = 1024 * 1024;
     let p = std::path::PathBuf::from(expand_home(&path));
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let size = std::fs::metadata(&p).map_err(err)?.len();
         let cap = usize::try_from(size.min(LIMIT)).unwrap_or(0);
         let mut bytes = Vec::with_capacity(cap);
@@ -91,17 +87,15 @@ pub(crate) async fn read_text_file(path: String) -> CmdResult<TextFile> {
 
 /// The hash of a file's contents now (None when it cannot be read): an open editor asks every second to notice outside
 /// changes
-#[tauri::command]
-pub(crate) async fn file_hash(path: String) -> Option<String> {
+pub(crate) async fn file_hash(_: &Host, path: String) -> CmdResult<Option<String>> {
     let p = std::path::PathBuf::from(expand_home(&path));
-    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::edit::file_hash(&p)).await.ok().flatten()
+    Ok(tokio::task::spawn_blocking(move || plyfold_worktree::edit::file_hash(&p)).await.ok().flatten())
 }
 
 /// Save a text file edited in a session's file view. Only inside that session's working folder (its worktree, or its
 /// repository), and only when the file still has the hash it was read with
-#[tauri::command]
 pub(crate) async fn write_text_file(
-    state: State<'_, AppState>,
+    state: &Host,
     session_id: String,
     path: String,
     text: String,
@@ -121,9 +115,7 @@ pub(crate) async fn write_text_file(
         ));
     };
     let p = PathBuf::from(expand_home(&path));
-    tauri::async_runtime::spawn_blocking(move || plyfold_worktree::edit::write_if_unchanged(&root, &p, &text, &expected_hash).map_err(err))
-        .await
-        .map_err(err)?
+    tokio::task::spawn_blocking(move || plyfold_worktree::edit::write_if_unchanged(&root, &p, &text, &expected_hash).map_err(err)).await.map_err(err)?
 }
 
 /// The most bytes a file viewer may read at once (PDF, media, SVG): larger files are opened in their own app
@@ -156,30 +148,10 @@ fn read_capped(path: &std::path::Path, max: u64) -> CmdResult<Vec<u8>> {
 
 /// A file's raw bytes for the viewers that need them (PDF, SVG, video, audio), up to `max` bytes. Sent as binary, not
 /// JSON, so large files do not pass through a string
-#[tauri::command]
-pub(crate) async fn read_file_bytes(path: String, max: u64) -> CmdResult<tauri::ipc::Response> {
+pub(crate) async fn read_file_bytes(_: &Host, path: String, max: u64) -> CmdResult<Reply> {
     let p = std::path::PathBuf::from(expand_home(&path));
-    let bytes = tauri::async_runtime::spawn_blocking(move || read_capped(&p, max)).await.map_err(err)??;
-    Ok(tauri::ipc::Response::new(bytes))
-}
-
-/// Open a file in the system's default app for its type (an Office document, an archive)
-#[tauri::command]
-pub(crate) fn open_file_default(path: String) -> CmdResult<()> {
-    let p = std::path::PathBuf::from(expand_home(&path));
-    if !p.is_absolute() || !p.is_file() {
-        return Err(plyfold_i18n::tr!(
-            "ファイルが見つかりません",
-            "File not found",
-            "找不到文件",
-            "Archivo no encontrado",
-            "Arquivo não encontrado",
-            "Fichier introuvable",
-            "파일을 찾을 수 없습니다",
-            "Файл не найден"
-        ));
-    }
-    platform::open(&p.to_string_lossy()).map_err(err)
+    let bytes = tokio::task::spawn_blocking(move || read_capped(&p, max)).await.map_err(err)??;
+    Ok(Reply::Bytes(bytes))
 }
 
 /// Content searches in flight, by the view that asked: a new search from the same view stops the one before it
@@ -188,8 +160,8 @@ static SEARCHES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<
 
 /// Lines in the files under `root` that match `query` (the file explorer's "Contents" search). `id` names the view
 /// searching, so its earlier search is stopped
-#[tauri::command]
 pub(crate) async fn search_contents(
+    _: &Host,
     id: String,
     root: String,
     query: String,
@@ -203,7 +175,7 @@ pub(crate) async fn search_contents(
         prev.store(true, Ordering::Relaxed);
     }
     let flag = cancel.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         let opts = plyfold_worktree::search::SearchOptions { regex, case_sensitive, max_matches: MAX_MATCHES };
         plyfold_worktree::search::search_contents(std::path::Path::new(&expand_home(&root)), &query, opts, &flag).map_err(err)
     })
@@ -216,30 +188,9 @@ pub(crate) async fn search_contents(
     result
 }
 
-/// Open one file in the editor chosen in Settings (or the system's app for it)
-#[tauri::command]
-pub(crate) fn open_file_in_editor(state: State<'_, AppState>, path: String) -> CmdResult<String> {
-    let editor = state.settings.read().unwrap().editor.clone();
-    let p = std::path::PathBuf::from(expand_home(&path));
-    if !p.exists() {
-        return Err(plyfold_i18n::tr!(
-            "ファイルが見つかりません",
-            "File not found",
-            "找不到文件",
-            "Archivo no encontrado",
-            "Arquivo não encontrado",
-            "Fichier introuvable",
-            "파일을 찾을 수 없습니다",
-            "Файл не найден"
-        ));
-    }
-    plyfold_worktree::ops::open_path_in_editor(&p, &editor).map_err(err)
-}
-
 /// Files for @-mentions in the composer (files.rs). `root` is the session's worktree or repository
-#[tauri::command]
-pub(crate) async fn search_files(state: State<'_, AppState>, root: Option<String>, query: String, exact: bool) -> CmdResult<Vec<files::FileHit>> {
-    blocking(&state, move |e| {
+pub(crate) async fn search_files(state: &Host, root: Option<String>, query: String, exact: bool) -> CmdResult<Vec<files::FileHit>> {
+    blocking(state, move |e| {
         let root = root.as_deref().map(expand_home).map(PathBuf::from);
         let path = PathBuf::from(expand_home(&query));
         let complete = exact || query.contains('/') || cfg!(windows) && query.contains('\\');
@@ -261,72 +212,28 @@ pub(crate) async fn search_files(state: State<'_, AppState>, root: Option<String
 }
 
 /// One folder's entries for the file explorer (`rel` relative to `root`, "" for the top)
-#[tauri::command]
-pub(crate) async fn list_dir(state: State<'_, AppState>, root: String, rel: String) -> CmdResult<Vec<plyfold_worktree::explore::DirEntry>> {
-    blocking(&state, move |e| e.list_dir(std::path::Path::new(&root), &rel)).await
+pub(crate) async fn list_dir(state: &Host, root: String, rel: String) -> CmdResult<Vec<plyfold_worktree::explore::DirEntry>> {
+    blocking(state, move |e| e.list_dir(std::path::Path::new(&root), &rel)).await
 }
 
 /// What git thinks of each changed or new file in `root`, for the file explorer's marks
-#[tauri::command]
-pub(crate) async fn file_states(state: State<'_, AppState>, root: String) -> CmdResult<Vec<plyfold_worktree::explore::FileState>> {
-    blocking(&state, move |e| e.file_states(std::path::Path::new(&root))).await
+pub(crate) async fn file_states(state: &Host, root: String) -> CmdResult<Vec<plyfold_worktree::explore::FileState>> {
+    blocking(state, move |e| e.file_states(std::path::Path::new(&root))).await
 }
 
 /// One file's change against the last commit, as a unified patch
-#[tauri::command]
-pub(crate) async fn file_patch(state: State<'_, AppState>, root: String, rel: String) -> CmdResult<String> {
-    blocking(&state, move |e| e.file_patch(std::path::Path::new(&root), &rel)).await
+pub(crate) async fn file_patch(state: &Host, root: String, rel: String) -> CmdResult<String> {
+    blocking(state, move |e| e.file_patch(std::path::Path::new(&root), &rel)).await
 }
 
 /// Completion for the repository picker (dirs.rs)
-#[tauri::command]
-pub(crate) async fn complete_dirs(input: String) -> Vec<dirs::DirCandidate> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub(crate) async fn complete_dirs(_: &Host, input: String) -> CmdResult<Vec<dirs::DirCandidate>> {
+    let found = tokio::task::spawn_blocking(move || {
         let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
         dirs::complete(&input, &home)
     })
-    .await
-    .unwrap_or_default()
-}
-
-/// Open a link from the conversation in the default browser (opening it in the WebView would navigate the app away).
-/// Only http / https / mailto are allowed
-#[tauri::command]
-pub(crate) fn open_url(url: String) -> CmdResult<()> {
-    let ok = ["http://", "https://", "mailto:"].iter().any(|p| url.starts_with(p));
-    if !ok || url.chars().any(char::is_control) {
-        return Err(plyfold_i18n::tr!(
-            "このリンクは開けません",
-            "This link cannot be opened",
-            "无法打开此链接",
-            "No se puede abrir este enlace",
-            "Não é possível abrir este link",
-            "Impossible d'ouvrir ce lien",
-            "이 링크는 열리지 않습니다",
-            "Этот ссылок нельзя открыть"
-        ));
-    }
-    platform::open(&url).map_err(err)?;
-    Ok(())
-}
-
-/// Reveal a file the agent touched in Finder (only if it exists)
-#[tauri::command]
-pub(crate) fn reveal_file(path: String) -> CmdResult<()> {
-    let p = std::path::Path::new(&path);
-    if !p.is_absolute() || !p.exists() {
-        return Err(plyfold_i18n::tr!(
-            "ファイルが見つかりません",
-            "File not found",
-            "找不到文件",
-            "Archivo no encontrado",
-            "Arquivo não encontrado",
-            "Fichier introuvable",
-            "파일을 찾을 수 없습니다",
-            "Файл не найден"
-        ));
-    }
-    platform::reveal(p).map_err(err)
+    .await;
+    Ok(found.unwrap_or_default())
 }
 
 #[cfg(test)]

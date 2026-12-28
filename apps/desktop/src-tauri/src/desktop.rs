@@ -1,0 +1,171 @@
+//! Commands that need this computer's desktop: opening and revealing files, notifications, and what surrounds the page.
+//! The rest are plyfold-host's
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
+
+#[cfg(target_os = "macos")]
+use crate::menu;
+use crate::{AppState, CmdResult, err, expand_home, notifications, platform, window_theme};
+
+#[tauri::command]
+pub(crate) fn open_in_editor(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    let editor = state.host.settings.read().unwrap().editor.clone();
+    state.host.engine.open_in_editor(&id, &editor).map_err(err)
+}
+
+/// Open a file in the system's default app for its type (an Office document, an archive)
+#[tauri::command]
+pub(crate) fn open_file_default(path: String) -> CmdResult<()> {
+    let p = PathBuf::from(expand_home(&path));
+    if !p.is_absolute() || !p.is_file() {
+        return Err(plyfold_i18n::tr!(
+            "ファイルが見つかりません",
+            "File not found",
+            "找不到文件",
+            "Archivo no encontrado",
+            "Arquivo não encontrado",
+            "Fichier introuvable",
+            "파일을 찾을 수 없습니다",
+            "Файл не найден"
+        ));
+    }
+    platform::open(&p.to_string_lossy()).map_err(err)
+}
+
+/// Open one file in the editor chosen in Settings (or the system's app for it)
+#[tauri::command]
+pub(crate) fn open_file_in_editor(state: State<'_, AppState>, path: String) -> CmdResult<String> {
+    let editor = state.host.settings.read().unwrap().editor.clone();
+    let p = PathBuf::from(expand_home(&path));
+    if !p.exists() {
+        return Err(plyfold_i18n::tr!(
+            "ファイルが見つかりません",
+            "File not found",
+            "找不到文件",
+            "Archivo no encontrado",
+            "Arquivo não encontrado",
+            "Fichier introuvable",
+            "파일을 찾을 수 없습니다",
+            "Файл не найден"
+        ));
+    }
+    plyfold_worktree::ops::open_path_in_editor(&p, &editor).map_err(err)
+}
+
+/// Open a link from the conversation in the default browser (opening it in the WebView would navigate the app away).
+/// Only http / https / mailto are allowed
+#[tauri::command]
+pub(crate) fn open_url(url: String) -> CmdResult<()> {
+    let ok = ["http://", "https://", "mailto:"].iter().any(|p| url.starts_with(p));
+    if !ok || url.chars().any(char::is_control) {
+        return Err(plyfold_i18n::tr!(
+            "このリンクは開けません",
+            "This link cannot be opened",
+            "无法打开此链接",
+            "No se puede abrir este enlace",
+            "Não é possível abrir este link",
+            "Impossible d'ouvrir ce lien",
+            "이 링크는 열리지 않습니다",
+            "Этот ссылок нельзя открыть"
+        ));
+    }
+    platform::open(&url).map_err(err)?;
+    Ok(())
+}
+
+/// Reveal a file the agent touched in Finder (only if it exists)
+#[tauri::command]
+pub(crate) fn reveal_file(path: String) -> CmdResult<()> {
+    let p = std::path::Path::new(&path);
+    if !p.is_absolute() || !p.exists() {
+        return Err(plyfold_i18n::tr!(
+            "ファイルが見つかりません",
+            "File not found",
+            "找不到文件",
+            "Archivo no encontrado",
+            "Arquivo não encontrado",
+            "Fichier introuvable",
+            "파일을 찾을 수 없습니다",
+            "Файл не найден"
+        ));
+    }
+    platform::reveal(p).map_err(err)
+}
+
+/// Open the user's plugin folder, creating it first
+#[tauri::command]
+pub(crate) fn open_plugins_folder(state: State<'_, AppState>) -> CmdResult<()> {
+    let dir = plyfold_core::plugins::user_dir(&state.host.state_dir);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    platform::open(&dir.display().to_string()).map_err(err)
+}
+
+/// Packages opened from the OS that the window has not shown yet
+#[tauri::command]
+pub(crate) fn take_opened_packages() -> Vec<String> {
+    std::mem::take(&mut *OPENED_PACKAGES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[tauri::command]
+pub(crate) fn notify(app: AppHandle, notice: notifications::Notice) {
+    notifications::post(&app, notice);
+}
+
+/// The number of things waiting on the person (permission requests, questions, workflow requests, errors), shown on
+/// the app's icon; 0 clears it
+#[tauri::command]
+pub(crate) fn set_attention_badge(app: AppHandle, count: u32) {
+    notifications::set_badge(&app, count);
+}
+
+/// Color the window again after the plugins changed, when its theme is a plugin's
+#[tauri::command]
+pub(crate) async fn refresh_window_theme(state: State<'_, AppState>, window: WebviewWindow) -> CmdResult<()> {
+    let theme = state.host.settings.read().unwrap().theme.clone();
+    if theme.starts_with("plugin:") {
+        let name = theme.clone();
+        let plugin = crate::blocking(&state.host, move |e| Ok(e.plugin_theme(&name))).await?;
+        window_theme::apply(&window, &theme, plugin);
+    }
+    Ok(())
+}
+
+/// Reveal the config file (or the data folder if it does not exist) in Finder / File Explorer
+#[tauri::command]
+pub(crate) fn reveal_path(state: State<'_, AppState>, which: String) -> CmdResult<()> {
+    match which.as_str() {
+        "config" if state.host.config_path.exists() => platform::reveal(&state.host.config_path),
+        _ => platform::open(&state.host.state_dir.display().to_string()),
+    }
+    .map_err(err)
+}
+
+/// Switch the language of engine messages (errors, notices) to match the UI language
+#[tauri::command]
+pub(crate) fn set_ui_lang(app: AppHandle, lang: String) {
+    plyfold_i18n::set_lang(&lang);
+    // The tab menu exists on macOS only
+    #[cfg(target_os = "macos")]
+    if let Err(error) = menu::refresh_titles(&app) {
+        eprintln!("Could not update the tab menu titles: {error}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// `.plyfold-plugin` files the OS asked the app to open, until the window takes them
+static OPENED_PACKAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Remember packages handed to the app (a double-click, or the launch arguments) and tell the window
+pub(crate) fn opened_packages(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
+    let ext = plyfold_core::plugins::PACKAGE_EXT;
+    let found: Vec<String> = paths.into_iter().filter(|p| p.extension().is_some_and(|e| e == ext)).map(|p| p.display().to_string()).collect();
+    if found.is_empty() {
+        return;
+    }
+    OPENED_PACKAGES.lock().unwrap_or_else(|e| e.into_inner()).extend(found);
+    let _ = app.emit("plugin-package-opened", ());
+}

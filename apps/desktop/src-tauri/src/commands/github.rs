@@ -8,9 +8,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use plyfold_worktree::github::{self, Entry, Item, Link, ListKind, Progress, RepoEntry};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter as _, State};
+use serde_json::json;
 
-use crate::{AppState, CmdResult, blocking, dirs, err};
+use crate::{CmdResult, Host, blocking, dirs, err};
 
 const EVENT: &str = "github-clone";
 
@@ -65,11 +65,10 @@ fn parse(link: &str) -> CmdResult<Link> {
 }
 
 /// `folder` is the one the draft is set to: when it is a clone of the link's repository, that one is used
-#[tauri::command]
-pub(crate) async fn github_link(state: State<'_, AppState>, link: String, folder: Option<String>) -> CmdResult<GithubLink> {
+pub(crate) async fn github_link(state: &Host, link: String, folder: Option<String>) -> CmdResult<GithubLink> {
     let link = parse(&link)?;
     let dest = github::destination(&clone_folder(&state.settings.read().unwrap().clone_dir), &link);
-    blocking(&state, move |e| {
+    blocking(state, move |e| {
         let own = folder.filter(|f| link.is_cloned_at(&dirs::expand(f, &home())));
         let existing = match own {
             Some(found) => Some(found),
@@ -84,44 +83,39 @@ pub(crate) async fn github_link(state: State<'_, AppState>, link: String, folder
 }
 
 /// The issue or pull request a link points at (None for a repository or a branch)
-#[tauri::command]
-pub(crate) async fn github_item(link: String) -> CmdResult<Option<Item>> {
+pub(crate) async fn github_item(_: &Host, link: String) -> CmdResult<Option<Item>> {
     let link = parse(&link)?;
-    tauri::async_runtime::spawn_blocking(move || github::read_item(&link)).await.map_err(err)?.map_err(err)
+    tokio::task::spawn_blocking(move || github::read_item(&link)).await.map_err(err)?.map_err(err)
 }
 
 /// The person's repositories, to choose one from
-#[tauri::command]
-pub(crate) async fn github_repos() -> CmdResult<Vec<RepoEntry>> {
-    tauri::async_runtime::spawn_blocking(github::list_repos).await.map_err(err)?.map_err(err)
+pub(crate) async fn github_repos(_: &Host) -> CmdResult<Vec<RepoEntry>> {
+    tokio::task::spawn_blocking(github::list_repos).await.map_err(err)?.map_err(err)
 }
 
 /// `owner/name` of the repository a folder is a clone of, when it is on GitHub
-#[tauri::command]
-pub(crate) async fn github_repo_of(path: String) -> CmdResult<Option<String>> {
-    tauri::async_runtime::spawn_blocking(move || github::repo_of(&dirs::expand(&path, &home()))).await.map_err(err)
+pub(crate) async fn github_repo_of(_: &Host, path: String) -> CmdResult<Option<String>> {
+    tokio::task::spawn_blocking(move || github::repo_of(&dirs::expand(&path, &home()))).await.map_err(err)
 }
 
 /// The issues, pull requests or branches of a repository (`owner/name`)
-#[tauri::command]
-pub(crate) async fn github_list(repo: String, kind: ListKind, query: String) -> CmdResult<Vec<Entry>> {
+pub(crate) async fn github_list(_: &Host, repo: String, kind: ListKind, query: String) -> CmdResult<Vec<Entry>> {
     let link = parse(&format!("https://github.com/{repo}"))?;
-    tauri::async_runtime::spawn_blocking(move || github::list(&link, kind, &query)).await.map_err(err)?.map_err(err)
+    tokio::task::spawn_blocking(move || github::list(&link, kind, &query)).await.map_err(err)?.map_err(err)
 }
 
 /// Clone the link's repository into the folder for clones. Returns where it is
-#[tauri::command]
-pub(crate) async fn github_clone(app: AppHandle, state: State<'_, AppState>, id: String, link: String) -> CmdResult<String> {
+pub(crate) async fn github_clone(state: &Host, id: String, link: String) -> CmdResult<String> {
     let link = parse(&link)?;
     let dest = github::destination(&clone_folder(&state.settings.read().unwrap().clone_dir), &link);
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(before) = CLONES.lock().unwrap().insert(id.clone(), stop.clone()) {
         before.store(true, Ordering::Relaxed);
     }
-    let (at, by, asked) = (dest.clone(), id.clone(), stop.clone());
-    let done = tauri::async_runtime::spawn_blocking(move || {
+    let (at, by, asked, window) = (dest.clone(), id.clone(), stop.clone(), state.window.clone());
+    let done = tokio::task::spawn_blocking(move || {
         github::clone(&link, &at, &asked, |progress| {
-            let _ = app.emit(EVENT, CloneProgress { id: by.clone(), progress });
+            window.emit(EVENT, json!(CloneProgress { id: by.clone(), progress }));
         })
     })
     .await;
@@ -134,11 +128,11 @@ pub(crate) async fn github_clone(app: AppHandle, state: State<'_, AppState>, id:
     Ok(dest.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
-pub(crate) fn github_cancel_clone(id: String) {
+pub(crate) fn github_cancel_clone(_: &Host, id: String) -> CmdResult<()> {
     if let Some(stop) = CLONES.lock().unwrap().get(&id) {
         stop.store(true, Ordering::Relaxed);
     }
+    Ok(())
 }
 
 /// Clones do not outlive the app: stop them, and give them a moment to remove what they had
@@ -164,10 +158,9 @@ pub(crate) struct GithubStart {
 }
 
 /// Bring in what the link names, in a clone the person may use
-#[tauri::command]
-pub(crate) async fn github_start(state: State<'_, AppState>, path: String, link: String, head: Option<String>) -> CmdResult<GithubStart> {
+pub(crate) async fn github_start(state: &Host, path: String, link: String, head: Option<String>) -> CmdResult<GithubStart> {
     let link = parse(&link)?;
-    blocking(&state, move |e| {
+    blocking(state, move |e| {
         let dir = Path::new(&path);
         e.check_repo(dir)?;
         let base = github::start_from(dir, &link, head.as_deref())?;

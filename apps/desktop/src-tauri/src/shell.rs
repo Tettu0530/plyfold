@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{State, Webview, ipc::Channel};
 
-use crate::{AppState, CmdResult, err};
+use crate::dispatch::Sink;
+use crate::{CmdResult, Host, err};
 
 /// Output beyond this is dropped (a runaway command should not fill the UI's memory)
 const OUTPUT_LIMIT: usize = 512 * 1024;
@@ -33,13 +33,6 @@ impl Shells {
 pub enum ShellEvent {
     Output { data: String },
     Exit { code: Option<i32>, truncated: bool },
-}
-
-fn require_main(window: &Webview) -> CmdResult<()> {
-    if window.label() != "main" {
-        return Err("Shell commands require the main window".into());
-    }
-    Ok(())
 }
 
 fn build(command: &str, cwd: &str) -> std::process::Command {
@@ -70,9 +63,7 @@ fn kill_tree(child: &mut Child) {
     let _ = child.kill();
 }
 
-#[tauri::command]
-pub async fn start_shell(window: Webview, state: State<'_, AppState>, session: String, command: String, output: Channel<ShellEvent>) -> CmdResult<u32> {
-    require_main(&window)?;
+pub async fn start_shell(state: &Host, session: String, command: String, output: Sink) -> CmdResult<u32> {
     let record = state.engine.store().get_session(&session).map_err(err)?;
     let cwd = record.worktree_path.or(record.repo_path).ok_or_else(|| "Session has no working directory".to_string())?;
     let mut child = build(&command, &cwd).spawn().map_err(err)?;
@@ -108,7 +99,7 @@ pub async fn start_shell(window: Webview, state: State<'_, AppState>, session: S
                         continue;
                     }
                     *total += chunk.len();
-                    if output.send(ShellEvent::Output { data: chunk }).is_err() {
+                    if !output.json(&ShellEvent::Output { data: chunk }) {
                         break;
                     }
                 }
@@ -132,14 +123,12 @@ pub async fn start_shell(window: Webview, state: State<'_, AppState>, session: S
         }
         shells.lock().unwrap().remove(&id);
         let truncated = *sent.lock().unwrap() >= OUTPUT_LIMIT;
-        let _ = output.send(ShellEvent::Exit { code, truncated });
+        output.json(&ShellEvent::Exit { code, truncated });
     });
     Ok(id)
 }
 
-#[tauri::command]
-pub async fn stop_shell(window: Webview, state: State<'_, AppState>, run: u32) -> CmdResult<()> {
-    require_main(&window)?;
+pub async fn stop_shell(state: &Host, run: u32) -> CmdResult<()> {
     let child = state.shells.running.lock().unwrap().get(&run).cloned();
     if let Some(child) = child {
         kill_tree(&mut child.lock().unwrap());

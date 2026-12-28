@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use axum::http::header;
@@ -17,13 +17,12 @@ use plyfold_core::errand::{Elsewhere, ElsewhereError, Errand, ErrandEnd, Place, 
 use plyfold_profile::SecretStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::ipc::{Channel, Response};
-use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 
+use crate::dispatch::{Reply as Answer, Sink};
 use crate::link_host::ErrandCall;
-use crate::remote::{COMPUTER, COOKIE, Devices, Remote, random_hex, write_private};
-use crate::{AppState, CmdResult, err};
+use crate::remote::{COMPUTER, COOKIE, Devices, random_hex, write_private};
+use crate::{CmdResult, Host, err};
 
 const MAX_LINKS: usize = 16;
 /// Says which version asks, and which refused: the two work together only as the same one (link_host.rs)
@@ -52,7 +51,7 @@ pub(crate) struct Links {
     /// False when links.json is there but could not be read: which devices are linked is then not known
     readable: bool,
     /// The engine feed of each linked computer, by the link's id
-    feeds: Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>,
+    feeds: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
     client: Option<reqwest::Client>,
 }
 
@@ -187,9 +186,8 @@ impl From<Link> for LinkInfo {
     }
 }
 
-#[tauri::command]
-pub(crate) fn link_list(state: State<'_, AppState>) -> Vec<LinkInfo> {
-    state.links.links.lock().unwrap().iter().cloned().map(LinkInfo::from).collect()
+pub(crate) fn link_list(state: &Host) -> CmdResult<Vec<LinkInfo>> {
+    Ok(state.links.links.lock().unwrap().iter().cloned().map(LinkInfo::from).collect())
 }
 
 #[derive(Serialize)]
@@ -201,8 +199,7 @@ pub(crate) struct Found {
 }
 
 /// The person's other computers that are on in their network and not linked yet, and whether Plyfold answers there
-#[tauri::command]
-pub(crate) async fn link_found(state: State<'_, AppState>) -> CmdResult<Vec<Found>> {
+pub(crate) async fn link_found(state: &Host) -> CmdResult<Vec<Found>> {
     let status = crate::remote_serve::json(&["status", "--json"]).await.unwrap_or_default();
     let known: Vec<String> = state.links.links.lock().unwrap().iter().map(|l| l.address.clone()).collect();
     let hosts = crate::remote::peers(&status).into_iter().filter_map(|p| Some(p["host"].as_str()?.to_string()));
@@ -248,8 +245,7 @@ async fn own_name() -> String {
 
 /// Link with another computer by the code it shows. Someone there still has to approve it. It may then work here too: that
 /// is what whoever adds it here agrees to
-#[tauri::command]
-pub(crate) async fn link_add(app: AppHandle, state: State<'_, AppState>, address: String, code: String) -> CmdResult<LinkInfo> {
+pub(crate) async fn link_add(state: &Arc<Host>, address: String, code: String) -> CmdResult<LinkInfo> {
     let links = &state.links;
     let address = self::address(&address).ok_or_else(|| {
         plyfold_i18n::tr!(
@@ -297,7 +293,7 @@ pub(crate) async fn link_add(app: AppHandle, state: State<'_, AppState>, address
     };
     let name = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(own_name().await);
     let link = links.join(&state.remote.devices, address.clone(), async |back| pair(links, &address, code.trim(), &name, &own, back).await).await?;
-    follow(&app, &link);
+    follow(state, &link);
     Ok(link.into())
 }
 
@@ -367,15 +363,13 @@ fn version_error(theirs: &str) -> String {
     )
 }
 
-#[tauri::command]
-pub(crate) async fn link_state(state: State<'_, AppState>, id: String) -> CmdResult<LinkState> {
+pub(crate) async fn link_state(state: &Host, id: String) -> CmdResult<LinkState> {
     let link = state.links.get(&id)?;
     Ok(hello(state.links.request(&link, reqwest::Method::GET, "/api/link/hello")?).await)
 }
 
 /// Unlink on both sides. A computer that does not answer finds out when it next asks
-#[tauri::command]
-pub(crate) async fn link_remove(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+pub(crate) async fn link_remove(state: &Host, id: String) -> CmdResult<()> {
     let link = state.links.get(&id)?;
     // Also when it is refused here before it was ever approved: the person there is waiting for an answer
     if let Ok(request) = state.links.signed(&link, reqwest::Method::POST, "/api/link/leave") {
@@ -386,8 +380,7 @@ pub(crate) async fn link_remove(state: State<'_, AppState>, id: String) -> CmdRe
 }
 
 /// Ask a linked computer to run a command, as the page would ask this app
-#[tauri::command]
-pub(crate) async fn link_invoke(state: State<'_, AppState>, pc: String, cmd: String, args: Value) -> Result<Response, Value> {
+pub(crate) async fn link_invoke(state: &Host, pc: String, cmd: String, args: Value) -> Result<Answer, Value> {
     let link = state.links.get(&pc)?;
     let reply = call(&state.links, &link, "/api/link/invoke", &cmd, &args).await?;
     let json = reply.headers().get(header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
@@ -395,8 +388,8 @@ pub(crate) async fn link_invoke(state: State<'_, AppState>, pc: String, cmd: Str
     let theirs = version_of(&reply);
     let body = reply.bytes().await.map_err(|_| unreachable_error())?;
     match status.as_u16() {
-        200 if json => Ok(Response::new(String::from_utf8_lossy(&body).into_owned())),
-        200 => Ok(Response::new(body.to_vec())),
+        200 if json => Ok(Answer::Json(String::from_utf8_lossy(&body).into_owned())),
+        200 => Ok(Answer::Bytes(body.to_vec())),
         422 => Err(serde_json::from_slice(&body).unwrap_or_else(|_| "Failed".into())),
         code => Err(refused(code, &theirs).into()),
     }
@@ -413,14 +406,13 @@ async fn call(links: &Links, link: &Link, path: &str, cmd: &str, args: &Value) -
 }
 
 /// Work sent to a linked computer by naming one of its profiles (plyfold_core::errand)
-pub(crate) struct Way(pub(crate) AppHandle);
+pub(crate) struct Way(pub(crate) Weak<Host>);
 
 const FIND_WAIT: Duration = Duration::from_secs(5);
 const ERRAND_WAIT: Duration = Duration::from_secs(120);
 
 /// Ask a linked computer about work sent there
-async fn errand<T: serde::de::DeserializeOwned>(app: &AppHandle, pc: &str, call: &ErrandCall) -> Result<T, ElsewhereError> {
-    let state = app.state::<AppState>();
+async fn errand<T: serde::de::DeserializeOwned>(state: &Host, pc: &str, call: &ErrandCall) -> Result<T, ElsewhereError> {
     let link = state.links.get(pc).map_err(ElsewhereError::Refused)?;
     let request = state.links.request(&link, reqwest::Method::POST, "/api/link/errand").map_err(ElsewhereError::Refused)?;
     let body = serde_json::to_string(call).map_err(|e| ElsewhereError::Refused(e.to_string()))?;
@@ -446,15 +438,21 @@ async fn errand<T: serde::de::DeserializeOwned>(app: &AppHandle, pc: &str, call:
     }
 }
 
+impl Way {
+    fn host(&self) -> Result<Arc<Host>, ElsewhereError> {
+        self.0.upgrade().ok_or_else(|| ElsewhereError::Refused("Plyfold is closing".into()))
+    }
+}
+
 impl Elsewhere for Way {
     fn start(&self, computer: &str, work: Errand) -> Reply<DelegateResult> {
-        let (app, pc) = (self.0.clone(), computer.to_string());
-        Box::pin(async move { errand(&app, &pc, &ErrandCall::Start(work)).await })
+        let (host, pc) = (self.host(), computer.to_string());
+        Box::pin(async move { errand(&*host?, &pc, &ErrandCall::Start(work)).await })
     }
 
     fn ended(&self, computer: &str, session: &str) -> Reply<Option<ErrandEnd>> {
-        let (app, pc, session) = (self.0.clone(), computer.to_string(), session.to_string());
-        Box::pin(async move { errand(&app, &pc, &ErrandCall::Ended { session }).await })
+        let (host, pc, session) = (self.host(), computer.to_string(), session.to_string());
+        Box::pin(async move { errand(&*host?, &pc, &ErrandCall::Ended { session }).await })
     }
 
     /// As the page marks it (lib/computerMark.ts)
@@ -465,13 +463,12 @@ impl Elsewhere for Way {
 
 /// The person named a linked computer's profile in a message of session `from`: find where the work can be done there, and
 /// give the handle its agent hands it over with
-pub(crate) async fn grant(app: &AppHandle, from: &str, pc: &str, profile: &str) -> CmdResult<String> {
-    let state = app.state::<AppState>();
+pub(crate) async fn grant(state: &Host, from: &str, pc: &str, profile: &str) -> CmdResult<String> {
     let link = state.links.get(pc)?;
     let repo = state.engine.store().get_session(from).map_err(err)?.repo_path.ok_or("Not in a repository")?;
     let folder = Path::new(&repo).file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let origin = tauri::async_runtime::spawn_blocking(move || plyfold_worktree::origin_key(Path::new(&repo))).await.map_err(err)?;
-    let (agent, repo): (String, String) = errand(app, pc, &ErrandCall::Place { profile: profile.into(), origin, folder }).await.map_err(|e| match e {
+    let origin = tokio::task::spawn_blocking(move || plyfold_worktree::origin_key(Path::new(&repo))).await.map_err(err)?;
+    let (agent, repo): (String, String) = errand(state, pc, &ErrandCall::Place { profile: profile.into(), origin, folder }).await.map_err(|e| match e {
         ElsewhereError::Unreachable(text) | ElsewhereError::Refused(text) => format!("{}: {text}", link.name),
     })?;
     let place = Place { computer: link.id, computer_name: link.name, profile: profile.into(), agent, repo };
@@ -536,22 +533,15 @@ impl Lines {
 
 /// A command that reports while it runs: `output` gets what it sends, and the call returns what it returned. What it
 /// left running there (a terminal) ends when this stream does
-#[tauri::command]
-pub(crate) async fn link_stream(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    pc: String,
-    cmd: String,
-    args: Value,
-    output: Channel<Response>,
-) -> Result<Value, Value> {
+pub(crate) async fn link_stream(state: &Arc<Host>, pc: String, cmd: String, args: Value, output: Sink) -> Result<Value, Value> {
     let link = state.links.get(&pc)?;
     let reply = call(&state.links, &link, "/api/link/stream", &cmd, &args).await?;
     if !reply.status().is_success() {
         return Err(refused(reply.status().as_u16(), &version_of(&reply)).into());
     }
     let (tx, rx) = oneshot::channel();
-    tauri::async_runtime::spawn(async move {
+    let host = Arc::downgrade(state);
+    tokio::spawn(async move {
         let mut lines = Lines { reply, rest: Vec::new() };
         let mut tx = Some(tx);
         let mut ended = false;
@@ -559,7 +549,7 @@ pub(crate) async fn link_stream(
         while let Some(line) = loop {
             match tokio::time::timeout(Duration::from_secs(5), lines.next(None)).await {
                 Ok(line) => break line,
-                Err(_) if app.state::<AppState>().links.get(&pc).is_ok() => {}
+                Err(_) if host.upgrade().is_some_and(|h| h.links.get(&pc).is_ok()) => {}
                 Err(_) => break None,
             }
         } {
@@ -567,9 +557,9 @@ pub(crate) async fn link_stream(
             // An empty piece ends a terminal, "exit" a command. Leaving then closes the stream there too
             ended |= value["b"] == "" || value["c"]["kind"] == "exit";
             let sent = if let Some(b) = value["b"].as_str() {
-                output.send(Response::new(base64::engine::general_purpose::STANDARD.decode(b).unwrap_or_default()))
+                output.bytes(base64::engine::general_purpose::STANDARD.decode(b).unwrap_or_default())
             } else if value.get("c").is_some() {
-                output.send(Response::new(value["c"].to_string()))
+                output.json(&value["c"])
             } else {
                 let result = if value.get("e").is_some() { Err(value["e"].take()) } else { Ok(value["r"].take()) };
                 if let Some(tx) = tx.take() {
@@ -580,7 +570,7 @@ pub(crate) async fn link_stream(
                 }
                 continue;
             };
-            if sent.is_err() {
+            if !sent {
                 return;
             }
             if ended && tx.is_none() {
@@ -599,78 +589,69 @@ pub(crate) async fn link_stream(
             "Завершено: соединение с другим компьютером потеряно"
         );
         if cmd == "start_terminal" {
-            let _ = output.send(Response::new(format!("\r\n{lost}\r\n").into_bytes()));
-            let _ = output.send(Response::new(Vec::new()));
+            output.bytes(format!("\r\n{lost}\r\n").into_bytes());
+            output.bytes(Vec::new());
         } else if cmd == "start_shell" {
-            let _ = output.send(Response::new(json!({ "kind": "output", "data": format!("\n{lost}\n") }).to_string()));
-            let _ = output.send(Response::new(json!({ "kind": "exit", "code": null, "truncated": false }).to_string()));
+            output.json(&json!({ "kind": "output", "data": format!("\n{lost}\n") }));
+            output.json(&json!({ "kind": "exit", "code": null, "truncated": false }));
         }
     });
     rx.await.unwrap_or_else(|_| Err(unreachable_error().into()))
 }
 
-#[derive(Clone, Serialize)]
-struct Connected {
-    pc: String,
-    connected: bool,
-}
-
-#[derive(Clone, Serialize)]
-struct Reported {
-    pc: String,
-    event: Value,
-}
-
 /// Follow every linked computer, from the start of the app
-#[tauri::command]
-pub(crate) fn link_follow(app: AppHandle, state: State<'_, AppState>) {
+pub(crate) fn link_follow(state: &Arc<Host>) -> CmdResult<()> {
     let links: Vec<Link> = state.links.links.lock().unwrap().iter().filter(|l| !l.pending).cloned().collect();
     for link in links {
-        follow(&app, &link);
+        follow(state, &link);
     }
+    Ok(())
 }
 
 /// Pass a linked computer's engine events on to the page for as long as it is linked. Each connection starts with "link"
 /// true and ends with "link" false; after a gap the page reads that computer's sessions anew
-fn follow(app: &AppHandle, link: &Link) {
-    let (id, app) = (link.id.clone(), app.clone());
-    let feed = tauri::async_runtime::spawn({
-        let (id, app) = (id.clone(), app.clone());
+fn follow(host: &Arc<Host>, link: &Link) {
+    let id = link.id.clone();
+    let feed = tokio::spawn({
+        let (id, window, host) = (id.clone(), host.window.clone(), Arc::downgrade(host));
         async move {
             loop {
-                let state = app.state::<AppState>();
-                let Ok(link) = state.links.get(&id) else { return };
-                let reply = match state.links.request(&link, reqwest::Method::GET, "/api/link/events") {
+                let request = {
+                    let Some(host) = host.upgrade() else { return };
+                    let Ok(link) = host.links.get(&id) else { return };
+                    host.links.request(&link, reqwest::Method::GET, "/api/link/events")
+                };
+                let reply = match request {
                     Ok(r) => tokio::time::timeout(SILENCE, r.send()).await.ok().and_then(Result::ok),
                     Err(_) => None,
                 };
                 if let Some(reply) = reply.filter(|r| r.status().is_success()) {
-                    let _ = app.emit_to("main", "link", Connected { pc: id.clone(), connected: true });
+                    window.emit("link", json!({ "pc": id, "connected": true }));
                     let mut lines = Lines { reply, rest: Vec::new() };
                     while let Some(line) = lines.next(Some(SILENCE)).await {
                         if let Ok(event) = serde_json::from_slice::<Value>(&line) {
-                            let _ = app.emit_to("main", "link-engine", Reported { pc: id.clone(), event });
+                            window.emit("link-engine", json!({ "pc": id, "event": event }));
                         }
                     }
                 }
-                let _ = app.emit_to("main", "link", Connected { pc: id.clone(), connected: false });
+                window.emit("link", json!({ "pc": id, "connected": false }));
                 tokio::time::sleep(RETRY).await;
             }
         }
     });
-    if let Some(old) = app.state::<AppState>().links.feeds.lock().unwrap().insert(id, feed) {
+    if let Some(old) = host.links.feeds.lock().unwrap().insert(id, feed) {
         old.abort();
     }
 }
 
 /// Tell the page that the list of linked computers is another one
-fn changed(app: &AppHandle) {
-    let _ = app.emit_to("main", "links", ());
+fn changed(host: &Host) {
+    host.window.emit("links", Value::Null);
 }
 
 /// Another computer paired and gave the way back. Nothing is asked of it until someone here approves
-pub(crate) fn offered(app: &AppHandle, device: &str, back: &Back) -> CmdResult<()> {
-    let links = &app.state::<AppState>().links;
+pub(crate) fn offered(host: &Host, device: &str, back: &Back) -> CmdResult<()> {
+    let links = &host.links;
     let address = address(&back.address).filter(|_| is_cookie(&back.cookie)).ok_or("Not an address of a computer")?;
     if links.links.lock().unwrap().len() >= MAX_LINKS {
         return Err("Too many computers".into());
@@ -678,27 +659,27 @@ pub(crate) fn offered(app: &AppHandle, device: &str, back: &Back) -> CmdResult<(
     let link = Link { id: random_hex(8).map_err(err)?, name: name_of(&address), address, device: device.into(), pending: true };
     links.secrets.set(&account(&link.id), &back.cookie).map_err(err)?;
     links.change(|all| all.push(link))?;
-    changed(app);
+    changed(host);
     Ok(())
 }
 
 /// Someone here let the computer in: from now on it goes both ways
-pub(crate) fn approved(app: &AppHandle, device: &str) -> CmdResult<()> {
-    let links = &app.state::<AppState>().links;
+pub(crate) fn approved(host: &Arc<Host>, device: &str) -> CmdResult<()> {
+    let links = &host.links;
     links.change(|all| all.iter_mut().filter(|l| l.device == device).for_each(|l| l.pending = false))?;
     let link = links.links.lock().unwrap().iter().find(|l| l.device == device).cloned();
     if let Some(link) = link {
-        follow(app, &link);
+        follow(host, &link);
     }
-    changed(app);
+    changed(host);
     Ok(())
 }
 
 /// The other computer unlinked this one
-pub(crate) fn left(app: &AppHandle, remote: &Remote, device: &str) -> CmdResult<()> {
-    app.state::<AppState>().links.drop_device(device)?;
-    remote.forget(device).map_err(err)?;
-    changed(app);
+pub(crate) fn left(host: &Host, device: &str) -> CmdResult<()> {
+    host.links.drop_device(device)?;
+    host.remote.forget(device).map_err(err)?;
+    changed(host);
     Ok(())
 }
 

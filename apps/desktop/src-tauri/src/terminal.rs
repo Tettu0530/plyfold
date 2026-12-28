@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
-use tauri::{State, Webview, ipc::Channel};
 
-use crate::{AppState, CmdResult, err};
+use crate::dispatch::Sink;
+use crate::{CmdResult, Host, err};
 
 #[derive(Default)]
 pub struct Terminals {
@@ -84,23 +84,7 @@ fn home_dir() -> CmdResult<String> {
     std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).map_err(|_| "The home folder is not known".to_string())
 }
 
-fn require_main(window: &Webview) -> CmdResult<()> {
-    if window.label() != "main" {
-        return Err("Terminal access requires the main window".into());
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn start_terminal(
-    window: Webview,
-    state: State<'_, AppState>,
-    session: String,
-    rows: u16,
-    cols: u16,
-    output: Channel<tauri::ipc::Response>,
-) -> CmdResult<u32> {
-    require_main(&window)?;
+pub async fn start_terminal(state: &Host, session: String, rows: u16, cols: u16, output: Sink) -> CmdResult<u32> {
     // A session's worktree, else its folder; with neither (an everyday conversation), the home folder
     let cwd = if session == HOME_TERMINAL {
         home_dir()?
@@ -130,7 +114,7 @@ pub async fn start_terminal(
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
         let forwarder = {
             let output = output.clone();
-            std::thread::spawn(move || coalesce(rx, |bytes| output.send(tauri::ipc::Response::new(bytes)).is_ok()))
+            std::thread::spawn(move || coalesce(rx, |bytes| output.bytes(bytes)))
         };
         let mut buffer = [0u8; 16384];
         loop {
@@ -155,33 +139,27 @@ pub async fn start_terminal(
         drop(reader);
         let _ = child.wait();
         // Empty binary frame signals EOF to the frontend terminal view
-        let _ = output.send(tauri::ipc::Response::new(Vec::new()));
+        output.bytes(Vec::new());
     });
     Ok(id)
 }
 
-#[tauri::command]
-pub async fn write_terminal(window: Webview, state: State<'_, AppState>, terminal: u32, data: Vec<u8>) -> CmdResult<()> {
-    require_main(&window)?;
+pub async fn write_terminal(state: &Host, terminal: u32, data: Vec<u8>) -> CmdResult<()> {
     let writer = state.terminals.sessions.lock().unwrap().get(&terminal).map(|session| Arc::clone(&session.writer));
     if let Some(writer) = writer {
-        tauri::async_runtime::spawn_blocking(move || writer.lock().unwrap().write_all(&data)).await.map_err(err)?.map_err(err)?;
+        tokio::task::spawn_blocking(move || writer.lock().unwrap().write_all(&data)).await.map_err(err)?.map_err(err)?;
     }
     Ok(())
 }
 
-#[tauri::command]
-pub async fn resize_terminal(window: Webview, state: State<'_, AppState>, terminal: u32, rows: u16, cols: u16) -> CmdResult<()> {
-    require_main(&window)?;
+pub async fn resize_terminal(state: &Host, terminal: u32, rows: u16, cols: u16) -> CmdResult<()> {
     if let Some(session) = state.terminals.sessions.lock().unwrap().get(&terminal) {
         session.master.resize(size(rows, cols)).map_err(err)?;
     }
     Ok(())
 }
 
-#[tauri::command]
-pub async fn stop_terminal(window: Webview, state: State<'_, AppState>, terminal: u32) -> CmdResult<()> {
-    require_main(&window)?;
+pub async fn stop_terminal(state: &Host, terminal: u32) -> CmdResult<()> {
     state.terminals.sessions.lock().unwrap().remove(&terminal);
     Ok(())
 }

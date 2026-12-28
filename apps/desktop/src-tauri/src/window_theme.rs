@@ -1,10 +1,11 @@
 //! The window around the web page, in the colors of the theme picked in Settings → Appearance: its background (seen before
 //! the page is drawn and at the edges while resizing) and whether the OS draws it light or dark
 
-use plyfold_core::plugins::valid_name;
 use plyfold_core::themes::{Scheme, Theme as PluginTheme};
 use tauri::window::Color;
 use tauri::{Theme, WebviewWindow};
+
+use crate::commands::settings::SYSTEM_THEME;
 
 /// Each theme's `--background` (apps/desktop/src/themes.css) and whether it is a light one
 const THEMES: [(&str, Color, Theme); 11] = [
@@ -20,14 +21,6 @@ const THEMES: [(&str, Color, Theme); 11] = [
     ("bubblegum", Color(0xff, 0xf0, 0xf8, 0xff), Theme::Light),
     ("citrus", Color(0xff, 0xf7, 0xc2, 0xff), Theme::Light),
 ];
-/// Light or Dark, as the OS is set
-const SYSTEM: &str = "system";
-
-/// A theme of this app, or the name of a plugin's (`plugin:<plugin>/<theme>`), which may have been removed since
-pub(crate) fn is_known(name: &str) -> bool {
-    let plugin = name.strip_prefix("plugin:").and_then(|n| n.split_once('/'));
-    name == SYSTEM || THEMES.iter().any(|(id, ..)| *id == name) || plugin.is_some_and(|(p, t)| valid_name(p) && valid_name(t))
-}
 
 fn colors(name: &str) -> (Color, Theme) {
     THEMES.iter().find(|(id, ..)| *id == name).map(|(_, color, theme)| (*color, *theme)).unwrap_or((THEMES[0].1, THEMES[0].2))
@@ -35,7 +28,7 @@ fn colors(name: &str) -> (Color, Theme) {
 
 /// `plugin` is the theme itself when `name` is a plugin's and the plugin has it; without it the default is used
 pub(crate) fn apply(window: &WebviewWindow, name: &str, plugin: Option<PluginTheme>) {
-    if name == SYSTEM {
+    if name == SYSTEM_THEME {
         let _ = window.set_theme(None);
         system_changed(window, window.theme().unwrap_or(Theme::Dark));
     } else {
@@ -69,7 +62,6 @@ mod tests {
             let background = block.split_once("--background: ").unwrap().1.split_once(';').unwrap().0;
             assert_eq!(background, format!("#{r:02x}{g:02x}{b:02x}"), "{id}");
         }
-        assert!(is_known("system") && is_known("paper") && !is_known("solar"));
-        assert!(is_known("plugin:colors/dusk") && !is_known("plugin:colors") && !is_known("plugin:../x/dusk"));
+        assert_eq!(THEMES.map(|(id, ..)| id), crate::commands::settings::THEMES);
     }
 }

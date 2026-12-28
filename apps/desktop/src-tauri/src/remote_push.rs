@@ -36,7 +36,7 @@ struct Keys {
 impl Subscription {
     /// Only a known push service: anything else would have this computer call an address a phone made up
     pub(crate) fn valid(&self) -> bool {
-        let Ok(url) = tauri::Url::parse(&self.endpoint) else { return false };
+        let Ok(url) = url::Url::parse(&self.endpoint) else { return false };
         let known = url.host_str().is_some_and(|h| {
             matches!(h, "fcm.googleapis.com" | "updates.push.services.mozilla.com") || h.ends_with(".push.apple.com") || h.ends_with(".notify.windows.com")
         });
@@ -72,7 +72,7 @@ impl Sender {
     }
 
     fn authorization(&self, endpoint: &str) -> Option<String> {
-        let audience = tauri::Url::parse(endpoint).ok()?.origin().ascii_serialization();
+        let audience = url::Url::parse(endpoint).ok()?.origin().ascii_serialization();
         let expires = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() + 12 * 60 * 60;
         let part = |v: serde_json::Value| B64.encode(v.to_string());
         let claims = format!("{}.{}", part(json!({ "typ": "JWT", "alg": "ES256" })), part(json!({ "aud": audience, "exp": expires, "sub": CONTACT })));
