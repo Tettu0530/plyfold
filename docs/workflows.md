@@ -365,20 +365,30 @@ draft's place. The result comes back to the asking session as a message, as for 
 
 **Following.** An Ultra Workflow has a tab of its own (`ultra:<session>:<workflow>`, `UltraPane.tsx`), which comes back
 after a restart. It opens from the strip on top of the asking session while the workflow waits or runs, from its card
-and result in the transcript, from the workflow side panel and from the inbox. It shows:
+and result in the transcript, from the workflow side panel and from the inbox.
 
+The main column holds what matters now, from the top:
+
+- **A question** the orchestrator asks the person.
+- **The result**, once it ended: why it failed, the summary, and the branches `finish` named (a branch opens the Git
+  tab of the session it belongs to).
+- **The goal**, its first lines until expanded.
+- **The orchestrator**: its state, its profile, and how often Plyfold restarted, woke or reminded it.
 - **The plan as a map**: one row per stage, each task after every task it depends on, with a line from each dependency
   (dashed until that task is done). A stage wraps to the width there is, and a line that passes other rows runs beside
   them (`state/ultraMap.ts`). A task shows its state as an icon (waiting on dependencies, ready, queued, working,
   waiting for permission, waiting for review, failed, stopped, done, skipped), its title, profile, time and the number
   of runs when it ran more than once.
-- **The orchestrator**, above the map: its state, its profile, and how often Plyfold restarted, woke or reminded it.
-- **What is selected**, beside the map (over it in a narrow pane): a task's detail, dependencies, note and error with
-  its session's conversation; the orchestrator's conversation (shown first while the workflow runs); or the overview
-  (shown first once it ended).
-- **The overview**: the summary and the branches `finish` named (a branch opens the Git tab of the session it belongs
-  to), the goal, the limits, every session it started (a task's earlier runs included), the shared state and the record.
-- **A question** the orchestrator asks the person, above the map.
+
+The side column holds the rest (over the main one in a narrow pane). It can be closed, and stays as it was left:
+
+- **The overview**, shown first: the limits and how much of them is used, the commands, every session it started (a
+  task's earlier runs included), any result data, the shared state and the record.
+- **What is selected** in the plan: a task's detail, dependencies, note and error with its session's conversation, or
+  the orchestrator's conversation. Pressing it again goes back to the overview.
+
+While it waits to be allowed, the main column has the goal, the commands and the access to choose, and the limits stay
+beside them. While its session starts, the same screen says so (`UltraStarting.tsx`; both use `UltraFrame.tsx`).
 
 The sidebar groups the orchestrator and the task sessions under the session that asked, as for a script workflow.
 
