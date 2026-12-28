@@ -8,7 +8,7 @@ import { askTrust } from "@/state/repoTrust";
 import { useStore } from "@/state/store";
 
 export interface GithubStart {
-  open: boolean;
+  /** The link in the folder picker's box; empty while it holds a folder */
   text: string;
   /** What the link points at; null until it is read, or when the text is no such link */
   link: GithubLink | null;
@@ -24,7 +24,6 @@ export interface GithubStart {
 }
 
 const EMPTY: GithubStart = {
-  open: false,
   text: "",
   link: null,
   item: null,
@@ -53,19 +52,15 @@ export function itemPrompt(link: GithubLink, item: GithubItem): string {
   return parts.filter(Boolean).join("\n\n");
 }
 
-export function openGithub(id: string, open: boolean) {
-  patch(id, { open });
-}
-
 export function setGithubText(id: string, text: string) {
   if (of(id).busy) return;
-  patch(id, { ...EMPTY, open: true, text, reading: isGithubLink(text) });
+  patch(id, { ...EMPTY, text, reading: isGithubLink(text) });
 }
 
 /** Read the link in the box. What arrives after the text changed is dropped */
 export async function readGithubLink(id: string) {
-  const { text } = of(id);
-  if (!isGithubLink(text)) return;
+  const { text, busy } = of(id);
+  if (busy || !isGithubLink(text)) return;
   const current = () => of(id).text === text && !of(id).busy;
   patch(id, { reading: true, error: null });
   try {
@@ -86,10 +81,16 @@ export async function readGithubLink(id: string) {
   }
 }
 
-/** Clone the repository unless it is here, and set the draft to start from the link */
-export async function startFromGithub(id: string) {
+/** The picker shows a folder again. A clone that is running keeps its link */
+export function clearGithubLink(id: string) {
+  const { busy, suggest } = of(id);
+  if (!busy) patch(id, { ...EMPTY, suggest });
+}
+
+/** Clone the repository unless it is here, and set the draft to start from the link. Whether the draft was set */
+export async function startFromGithub(id: string): Promise<boolean> {
   const { link, item, text, busy, reading } = of(id);
-  if (!link || busy || reading) return;
+  if (!link || busy || reading) return false;
   let path = link.existing;
   try {
     if (!path) {
@@ -105,16 +106,24 @@ export async function startFromGithub(id: string) {
       patch(id, { link: { ...link, existing: path } });
     }
     patch(id, { busy: "preparing", progress: null, error: null });
-    if (!(await askTrust(path))) return patch(id, { busy: null });
+    if (!(await askTrust(path))) {
+      patch(id, { busy: null });
+      return false;
+    }
     const { base, setup } = await api.githubStart(path, text, item?.head ?? null);
     const store = useStore.getState();
     // The draft may have been closed or started meanwhile; the clone stays
-    if (!store.drafts[id] || store.drafts[id].busy) return useGithubStarts.setState({ [id]: EMPTY });
+    if (!store.drafts[id] || store.drafts[id].busy) {
+      useGithubStarts.setState({ [id]: EMPTY });
+      return false;
+    }
     store.updateDraft(id, { repo: path, base, ...(base ? { worktree: true } : {}) });
     if (item) store.insertIntoComposer(id, itemPrompt(link, item));
     useGithubStarts.setState({ [id]: setup ? { ...EMPTY, suggest: { repo: path, command: setup } } : EMPTY });
+    return true;
   } catch (e) {
     patch(id, { busy: null, progress: null, error: stopped.has(id) ? null : String(e) });
+    return false;
   }
 }
 

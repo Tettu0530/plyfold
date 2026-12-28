@@ -14,7 +14,7 @@ vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), api, 
 vi.mock("@/state/repoTrust", () => trust);
 
 import type { GithubLink } from "@/lib/types";
-import { acceptSetup, cancelGithubClone, isGithubLink, readGithubLink, setGithubText, startFromGithub, useGithubStarts } from "./githubStart";
+import { acceptSetup, cancelGithubClone, clearGithubLink, isGithubLink, readGithubLink, setGithubText, startFromGithub, useGithubStarts } from "./githubStart";
 import { useStore } from "./store";
 
 const LINK: GithubLink = {
@@ -55,6 +55,25 @@ describe("starting from a GitHub link", () => {
     expect(trust.askTrust).toHaveBeenCalledWith(LINK.dest);
     expect(draft()).toMatchObject({ repo: LINK.dest, base: null, worktree: false });
     expect(useStore.getState().composerInsert).toMatchObject({ scope: "d1", text: `It breaks\n\nSteps\n\n${ITEM.url}` });
+  });
+
+  it("goes back to the folder, but not under a running clone", async () => {
+    setGithubText("d1", ITEM.url);
+    clearGithubLink("d1");
+    expect(useGithubStarts.getState().d1.text).toBe("");
+    let done = (_: string) => {};
+    api.githubClone.mockReturnValue(new Promise<string>((r) => (done = r)));
+    setGithubText("d1", ITEM.url);
+    await readGithubLink("d1");
+    const started = startFromGithub("d1");
+    clearGithubLink("d1");
+    // Opening the picker again reads the link, which must not leave it reading
+    await readGithubLink("d1");
+    expect(useGithubStarts.getState().d1).toMatchObject({ text: ITEM.url, busy: "cloning", reading: false });
+    await vi.waitFor(() => expect(api.githubClone).toHaveBeenCalled());
+    done(LINK.dest);
+    expect(await started).toBe(true);
+    expect(useGithubStarts.getState().d1.text).toBe("");
   });
 
   it("uses the clone that is here, and starts a branch in a worktree", async () => {

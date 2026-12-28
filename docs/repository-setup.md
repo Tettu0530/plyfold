@@ -109,7 +109,7 @@ is left alone. The copied files are listed in the session.
 
 ## Starting from a GitHub link
 
-In a new session, choose "GitHub link" beside the folder picker and paste a link.
+In a new session, open the folder picker and paste the link in place of a folder.
 
 | Link | The session starts from |
 |---|---|

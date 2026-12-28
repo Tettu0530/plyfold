@@ -6,7 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
-- Start a session from a GitHub link. "GitHub link" beside the folder picker takes a link to a repository, a branch, a pull request or an issue, clones the repository (or uses the clone that is already on this computer), and sets the session to start from it. An issue's text goes into the message box, for you to read before sending. The folder picker takes a pasted link too.
+- Start a session from a GitHub link. The folder picker of a new session now also takes a link to a repository, a branch, a pull request or an issue, clones the repository (or uses the clone that is already on this computer), and sets the session to start from it. An issue's text goes into the message box, for you to read before sending.
 - Clones go to `~/Plyfold/<owner>/<repository>`. Settings → Repositories changes the folder. When a lock file tells how dependencies are installed, Plyfold offers the command for each new worktree, and runs it only if you add it. See [docs/repository-setup.md](docs/repository-setup.md#starting-from-a-github-link).
 
 ### Changed

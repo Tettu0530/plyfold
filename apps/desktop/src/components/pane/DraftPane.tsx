@@ -35,12 +35,12 @@ import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
-import { GithubPicker, GithubSetupRow } from "./GithubPicker";
+import { GithubSetupRow, GithubTriggerState } from "./GithubPicker";
 import { RepoPicker } from "./RepoPicker";
 import { SourcePicker } from "./SourcePicker";
 import { StartBranchPicker } from "./StartBranchPicker";
 import { chosenBase, useStartBranches } from "@/lib/startBranch";
-import { setGithubText } from "@/state/githubStart";
+import { clearGithubLink, useGithubStart } from "@/state/githubStart";
 import { askTrust } from "@/state/repoTrust";
 import { withChoices } from "@/state/infoCache";
 import type { Category, ProfileSummary, ProfileUsage, SessionDetails, SlashCommand } from "@/lib/types";
@@ -240,7 +240,13 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGit, draft?.worktree, draft?.compare, startKind]);
 
+  // Clones go to this computer, and a session that is continued has its folder already
+  const linkFor = pc || startKind === "continue" ? undefined : id;
+  const github = useGithubStart(id);
+  const linkShown = !!linkFor && (!!github.busy || !!github.error);
   const toggleRepo = (o: boolean) => {
+    // A link that was left unused makes way for the folder; why one failed is there to read until the picker closes
+    if (!o || !github.error) clearGithubLink(id);
     setRepoOpen(o);
   };
   const cached = useStore((s) => (draft?.profile ? s.infoCache[draft.profile] : undefined));
@@ -520,19 +526,23 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                       title={base ? `${plainOf(draft.repo)}\n${t("draft.startBranchTitle", { branch: base })}` : plainOf(draft.repo)}
                       className="relative flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-accent data-[state=open]:bg-accent"
                     >
-                      <FolderOpen className="size-3 text-muted-foreground" aria-hidden />
-                      <span className="font-mono">{repoName(draft.repo)}</span>
-                      <GitBranch className="size-3 text-muted-foreground" aria-hidden />
-                      {base ? (
-                        <span className="max-w-48 truncate font-mono text-muted-foreground">{base}</span>
+                      {linkShown ? (
+                        <GithubTriggerState id={id} />
                       ) : (
-                        <span className="text-muted-foreground">{draft.worktree || activePicks ? t("draft.worktree") : t("draft.inPlace")}</span>
+                        <>
+                          <FolderOpen className="size-3 text-muted-foreground" aria-hidden />
+                          <span className="font-mono">{repoName(draft.repo)}</span>
+                          <GitBranch className="size-3 text-muted-foreground" aria-hidden />
+                          {base ? (
+                            <span className="max-w-48 truncate font-mono text-muted-foreground">{base}</span>
+                          ) : (
+                            <span className="text-muted-foreground">{draft.worktree || activePicks ? t("draft.worktree") : t("draft.inPlace")}</span>
+                          )}
+                        </>
                       )}
                     </button>
                   </PopoverTrigger>
                 )}
-                {/* Clones go to this computer */}
-                {startKind !== "conversation" && !continueMode && !pc && <GithubPicker id={id} disabled={draft.busy} />}
                 {(startKind === "coding" || startKind === "parallel" || ultraMode) && (
                   <SourcePicker
                     repo={draft.repo}
@@ -709,61 +719,59 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
               key={pc}
               value={draft.repo}
               onPick={(repo) => void askTrust(repo).then((ok) => ok && updateDraft(id, { repo, base: null }))}
-              onLink={
-                pc || continueMode
-                  ? undefined
-                  : (link) => {
-                      setRepoOpen(false);
-                      setGithubText(id, link);
-                    }
-              }
+              linkFor={linkFor}
+              onLinked={() => setRepoOpen(false)}
             />
-            {!isGit && (
-              <div className="flex flex-col gap-2 border-t border-border px-2 py-1">
-                <p className="text-xs text-muted-foreground">{t("draft.notGit")}</p>
-                {draft.repo && <InitGitButton path={draft.repo} />}
-              </div>
-            )}
-            {startKind === "parallel" && <p className="border-t border-border px-2 py-1 text-xs text-muted-foreground">{t("draft.compareWorktree")}</p>}
-            {(startKind === "coding" || continueMode) && isGit && (
-              <div className="flex flex-col gap-1.5 border-t border-border px-1 pt-2 pb-1">
-                <span id={`${id}-workspace`} className="px-1 text-xs text-muted-foreground">
-                  {t("draft.workspaceMode")}
-                </span>
-                <div role="radiogroup" aria-labelledby={`${id}-workspace`} className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      { value: true, icon: GitBranch, label: t("draft.worktree"), detail: t("draft.worktreeDetail") },
-                      { value: false, icon: FolderOpen, label: t("draft.inPlace"), detail: t("draft.inPlaceDetail") },
-                    ] as const
-                  ).map(({ value, icon: Icon, label, detail }) => {
-                    const on = draft.worktree === value;
-                    return (
-                      <button
-                        key={String(value)}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        onClick={() => updateDraft(id, { worktree: value })}
-                        className={cn(
-                          "flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
-                          on ? "border-input bg-accent text-foreground" : "border-border text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                        )}
-                      >
-                        <span className="flex items-center gap-1.5 text-xs font-medium">
-                          <Icon className="size-3.5" aria-hidden />
-                          {label}
-                          {on && <Check className="size-3.5" aria-hidden />}
-                        </span>
-                        <span className="text-xs text-muted-foreground">{detail}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            {isGit && inWorktree && (
-              <StartBranchPicker id={id} branches={startBranches} value={draft.base} onPick={(branch) => updateDraft(id, { base: branch })} />
+            {!(linkFor && github.text) && (
+              <>
+                {!isGit && (
+                  <div className="flex flex-col gap-2 border-t border-border px-2 py-1">
+                    <p className="text-xs text-muted-foreground">{t("draft.notGit")}</p>
+                    {draft.repo && <InitGitButton path={draft.repo} />}
+                  </div>
+                )}
+                {startKind === "parallel" && <p className="border-t border-border px-2 py-1 text-xs text-muted-foreground">{t("draft.compareWorktree")}</p>}
+                {(startKind === "coding" || continueMode) && isGit && (
+                  <div className="flex flex-col gap-1.5 border-t border-border px-1 pt-2 pb-1">
+                    <span id={`${id}-workspace`} className="px-1 text-xs text-muted-foreground">
+                      {t("draft.workspaceMode")}
+                    </span>
+                    <div role="radiogroup" aria-labelledby={`${id}-workspace`} className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { value: true, icon: GitBranch, label: t("draft.worktree"), detail: t("draft.worktreeDetail") },
+                          { value: false, icon: FolderOpen, label: t("draft.inPlace"), detail: t("draft.inPlaceDetail") },
+                        ] as const
+                      ).map(({ value, icon: Icon, label, detail }) => {
+                        const on = draft.worktree === value;
+                        return (
+                          <button
+                            key={String(value)}
+                            type="button"
+                            role="radio"
+                            aria-checked={on}
+                            onClick={() => updateDraft(id, { worktree: value })}
+                            className={cn(
+                              "flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                              on ? "border-input bg-accent text-foreground" : "border-border text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                            )}
+                          >
+                            <span className="flex items-center gap-1.5 text-xs font-medium">
+                              <Icon className="size-3.5" aria-hidden />
+                              {label}
+                              {on && <Check className="size-3.5" aria-hidden />}
+                            </span>
+                            <span className="text-xs text-muted-foreground">{detail}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {isGit && inWorktree && (
+                  <StartBranchPicker id={id} branches={startBranches} value={draft.base} onPick={(branch) => updateDraft(id, { base: branch })} />
+                )}
+              </>
             )}
           </div>
         </PopoverContent>
