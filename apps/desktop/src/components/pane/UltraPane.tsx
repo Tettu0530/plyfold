@@ -20,7 +20,7 @@ import { useAutoGrow } from "./autoGrow";
 import { useWidth } from "./columnLayout";
 import { DelegatedSessionView } from "./DelegatedSession";
 import { Markdown } from "./Markdown";
-import { Asked, RequestBody, RequestSide, UltraFacts, UltraFrame, useUltraLayout } from "./UltraFrame";
+import { Asked, RequestBody, RequestSide, ULTRA_COLUMN, UltraFacts, UltraFrame, useUltraLayout } from "./UltraFrame";
 import { AgentRow, useActivity } from "./WorkflowCard";
 import { AuditList, StateList } from "./WorkflowGovernance";
 import { ProfileChip, TaskDetails, taskHint, taskProfile } from "./WorkflowPlan";
@@ -128,7 +128,7 @@ function PlanMap({ workflow, selected, onSelect }: { workflow: WorkflowRecord; s
         <OrchestratorNode workflow={workflow} selected={selected === "orchestrator"} onSelect={() => onSelect("orchestrator")} />
         {tasks.length === 0 && workflow.status === "running" && <p className="m-0 text-xs text-muted-foreground">{t("subagent.wfPlanEmpty")}</p>}
         <div className="relative" style={{ width: map.width, height: map.height }}>
-          <svg width={map.width} height={map.height} className="absolute inset-0" aria-hidden>
+          <svg width={map.width} height={map.height} className="absolute inset-0 overflow-visible" aria-hidden>
             {map.edges.map((e) => {
               const lit = chosen !== null && (e.from === chosen || e.to === chosen);
               return (
@@ -277,7 +277,7 @@ function Outcome({ workflow }: { workflow: WorkflowRecord }) {
   const { summary, branches } = outcomeOf(workflow.result);
   if (!summary && !workflow.error && branches.length === 0) return null;
   return (
-    <section aria-label={t("subagent.wfResult")} className="flex max-w-3xl flex-col gap-3 text-xs">
+    <section aria-label={t("subagent.wfResult")} className="flex flex-col gap-3 text-xs">
       <span className="-mb-2 text-muted-foreground">{t("subagent.wfResult")}</span>
       {workflow.error && <p className="m-0 text-[13px] wrap-anywhere whitespace-pre-wrap text-error">{workflow.error}</p>}
       {summary && (
@@ -360,13 +360,13 @@ function CarryOn({ paneId, workflow }: { paneId: string; workflow: WorkflowRecor
   };
   const label = t(resumes ? "subagent.ultraResume" : "subagent.ultraContinue");
   return (
-    <div className="shrink-0 px-4 pt-2 pb-4">
+    <div className={cn(ULTRA_COLUMN, "shrink-0 pt-2 pb-4")}>
       {error && (
         <p role="alert" className="m-0 mb-2 text-xs wrap-anywhere text-error">
           {error}
         </p>
       )}
-      <div className="flex max-w-3xl items-end gap-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring">
+      <div className="flex items-end gap-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring">
         <textarea
           ref={box}
           rows={1}
@@ -631,7 +631,7 @@ export function UltraPane({ index, id }: { index: number; id: string }) {
       // One that ended before it was allowed has no limits to go on under
       footer={ended && workflow.ultra.deadline_at !== null && <CarryOn key={workflow.id} paneId={id} workflow={workflow} />}
     >
-      <div className="flex flex-col gap-6 p-4">
+      <div className={cn(ULTRA_COLUMN, "flex flex-col gap-6 py-4")}>
         {error && (
           <p role="alert" className="m-0 text-xs wrap-anywhere text-error">
             {error}
@@ -642,7 +642,7 @@ export function UltraPane({ index, id }: { index: number; id: string }) {
             key={workflow.question.question}
             title={workflow.title}
             question={workflow.question}
-            className="w-full max-w-3xl"
+            className="w-full"
             onAnswer={(answer) => api.answerWorkflow(workflow.id, answer)}
             onStop={() => api.stopWorkflow(workflow.id)}
           />

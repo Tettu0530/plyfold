@@ -37,6 +37,21 @@ describe("ultraMap", () => {
     expect(map.width).toBeGreaterThan(NODE_WIDTH);
   });
 
+  it("stands each stage in the middle", () => {
+    const map = ultraMap([task("a"), task("b"), task("c", "a", "b")], 900);
+    const middle = (...of: string[]) => {
+      const xs = map.nodes.filter((n) => of.includes(n.task.id)).map((n) => n.x);
+      return (Math.min(...xs) + Math.max(...xs) + NODE_WIDTH) / 2;
+    };
+    expect(middle("a", "b")).toBe(450);
+    expect(middle("c")).toBe(450);
+  });
+
+  it("goes straight down between the tasks of a stage where it can", () => {
+    const map = ultraMap([task("a"), task("b", "a"), task("c", "a"), task("d", "a", "b", "c")], 900);
+    expect(map.edges.find((e) => e.from === "a" && e.to === "d")!.path).not.toContain("H");
+  });
+
   it("is empty without a plan", () => {
     expect(ultraMap([], 500)).toEqual({ nodes: [], edges: [], width: 0, height: 0 });
   });

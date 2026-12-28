@@ -14,6 +14,9 @@ import { useSideColumnWidth } from "./sideColumn";
 import { ProfileChip } from "./WorkflowPlan";
 import { ACCESS_LABEL, CommandList, Elapsed } from "./workflowParts";
 
+/** The main column's content and what stays below it: the same edges, in the middle of a wide pane. Four tasks fit side by side */
+export const ULTRA_COLUMN = "mx-auto w-full max-w-[58rem] px-4";
+
 export function useUltraLayout() {
   const pane = useRef<HTMLElement>(null);
   const narrow = useWidth(pane) < NARROW_PX;
@@ -116,7 +119,7 @@ export function Asked({ label, text, whole = false }: { label: string; text: str
     if (el && clamped) setCut(el.scrollHeight > el.clientHeight + 1);
   }, [clamped, width, text]);
   return (
-    <div className="flex max-w-3xl flex-col items-start gap-1 text-xs">
+    <div className="flex flex-col items-start gap-1 text-xs">
       <span className="text-muted-foreground">{label}</span>
       <p ref={body} className={cn("m-0 w-full text-sm whitespace-pre-wrap wrap-anywhere text-foreground", clamped && "line-clamp-2")}>
         {text}

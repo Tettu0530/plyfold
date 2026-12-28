@@ -43,13 +43,33 @@ export function stagesOf(tasks: readonly UltraTask[]): UltraTask[][] {
   return stages;
 }
 
+/** Where a line leaving at `from` can run down past the nodes between: straight on if nothing is in its way, else the
+ * nearest gap beside one of them */
+function passage(from: number, to: number, between: readonly MapNode[]): number {
+  const beside = between.flatMap((n) => [n.x + NODE_WIDTH + GAP_X / 2, n.x - GAP_X / 2]);
+  const clear = [from, ...beside].filter(
+    (x) =>
+      between.every((n) => x <= n.x - GAP_X / 2 || x >= n.x + NODE_WIDTH + GAP_X / 2) &&
+      // Room for the two bends of a sidestep
+      (x === from || Math.abs(x - from) >= GAP_ROW),
+  );
+  const cost = (x: number) => Math.abs(x - from) + Math.abs(x - to);
+  return clear.reduce((best, x) => (cost(x) < cost(best) ? x : best), clear[0] ?? from);
+}
+
 export function ultraMap(tasks: readonly UltraTask[], available: number): UltraMap {
+  if (tasks.length === 0) return { nodes: [], edges: [], width: 0, height: 0 };
   const columns = Math.max(1, Math.floor(available / (NODE_WIDTH + GAP_X)));
+  // Half a gap stays free on either side, for a line beside the outer columns
+  const width = Math.max(Math.floor(available), columns * (NODE_WIDTH + GAP_X));
   const nodes: MapNode[] = [];
   let y = 0;
   for (const stage of stagesOf(tasks)) {
+    // Each stage stands in the middle; its own rows keep to the same columns
+    const across = Math.min(stage.length, columns) * (NODE_WIDTH + GAP_X) - GAP_X;
+    const left = Math.floor((width - across) / 2);
     stage.forEach((task, i) => {
-      nodes.push({ task, x: (i % columns) * (NODE_WIDTH + GAP_X), y: y + Math.floor(i / columns) * (NODE_HEIGHT + GAP_ROW) });
+      nodes.push({ task, x: left + (i % columns) * (NODE_WIDTH + GAP_X), y: y + Math.floor(i / columns) * (NODE_HEIGHT + GAP_ROW) });
     });
     const rows = Math.ceil(stage.length / columns);
     y += rows * NODE_HEIGHT + (rows - 1) * GAP_ROW + GAP_STAGE;
@@ -61,27 +81,23 @@ export function ultraMap(tasks: readonly UltraTask[], available: number): UltraM
       if (!from || from.y >= to.y) return [];
       const [x1, y1, x2, y2] = [from.x + NODE_WIDTH / 2, from.y + NODE_HEIGHT, to.x + NODE_WIDTH / 2, to.y];
       const bend = GAP_STAGE / 2;
-      // Rows in between: down the gap beside its column, so the line does not pass behind a task it has nothing to do with
-      const rowsBetween = nodes.some((n) => n.y > from.y && n.y < to.y);
-      if (!rowsBetween) return [{ from: id, to: to.task.id, path: `M${x1} ${y1}C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}` }];
-      const gap = from.x + NODE_WIDTH + GAP_X / 2;
+      const between = nodes.filter((n) => n.y > from.y && n.y < to.y);
+      if (between.length === 0) return [{ from: id, to: to.task.id, path: `M${x1} ${y1}C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}` }];
+      // Rows in between: past them, so the line does not run behind a task it has nothing to do with
+      const gap = passage(x1, x2, between);
       const r = GAP_ROW / 2;
-      const out = `M${x1} ${y1}Q${x1} ${y1 + r} ${x1 + r} ${y1 + r}H${gap - r}Q${gap} ${y1 + r} ${gap} ${y1 + 2 * r}`;
+      const turn = gap < x1 ? -r : r;
+      const out = gap === x1 ? `M${x1} ${y1}` : `M${x1} ${y1}Q${x1} ${y1 + r} ${x1 + turn} ${y1 + r}H${gap - turn}Q${gap} ${y1 + r} ${gap} ${y1 + 2 * r}`;
       // A stage's own further rows leave only the small gap above them: turn into it square, not in a wide curve
       const tight = nodes.some((n) => n.y === to.y - NODE_HEIGHT - GAP_ROW);
       const side = x2 < gap ? -r : r;
-      const into = tight
-        ? `V${y2 - 2 * r}Q${gap} ${y2 - r} ${gap + side} ${y2 - r}H${x2 - side}Q${x2} ${y2 - r} ${x2} ${y2}`
-        : `V${y2 - GAP_STAGE}C${gap} ${y2 - bend} ${x2} ${y2 - bend} ${x2} ${y2}`;
-      const path = out + into;
-      return [{ from: id, to: to.task.id, path }];
+      const into = !tight
+        ? `V${y2 - GAP_STAGE}C${gap} ${y2 - bend} ${x2} ${y2 - bend} ${x2} ${y2}`
+        : Math.abs(x2 - gap) < 2 * r
+          ? `V${y2 - 2 * r}C${gap} ${y2 - r} ${x2} ${y2 - r} ${x2} ${y2}`
+          : `V${y2 - 2 * r}Q${gap} ${y2 - r} ${gap + side} ${y2 - r}H${x2 - side}Q${x2} ${y2 - r} ${x2} ${y2}`;
+      return [{ from: id, to: to.task.id, path: out + into }];
     }),
   );
-  return {
-    nodes,
-    edges,
-    // With room for a line beside the last column
-    width: nodes.reduce((w, n) => Math.max(w, n.x + NODE_WIDTH + GAP_X / 2 + 1), 0),
-    height: Math.max(0, y - GAP_STAGE),
-  };
+  return { nodes, edges, width, height: y - GAP_STAGE };
 }
