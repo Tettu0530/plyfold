@@ -46,7 +46,7 @@ Plyfold uses port 443 of your computer's Tailscale name, or 8443 or 10443 when y
 
 **Read and write is as good as running commands on your computer**, because the agent does what it is told. Allow it only for your own devices.
 
-**Full access** adds what the Git pane does. Plyfold warns you before you give it, since a push or a merge also reaches the people you share the repository with. The phone asks before each of them, says what will happen, and does nothing while the agent is working. A merge goes only into the branch the phone showed you: if that changed in the meantime, it is refused.
+**Full access** adds what the Git pane does. Plyfold warns you before you give it, since a push or a merge also reaches the people you share the repository with. The phone asks before each of them, says what will happen, and does nothing while the agent is working. A commit, push, pull or merge is for the branch the phone showed you: if that changed in the meantime, it is refused.
 
 No phone can use a terminal, edit files directly, change settings, profiles or keys, install plugins, or delete sessions for good, whatever its access. A phone without full access cannot use Git itself, but an agent that is told to push can still do so, within the permissions it is given.
 

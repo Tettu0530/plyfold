@@ -253,9 +253,27 @@ impl Engine {
         Ok(plyfold_worktree::remote::gh_status(&dir))
     }
 
+    /// Fails unless the session's folder still has the branch checked out that the person was shown
+    pub fn git_still_on(&self, id: &str, shown: &str) -> Result<(), CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::remote::still_on(&dir, shown)?)
+    }
+
     pub fn git_push(&self, id: &str) -> Result<String, CoreError> {
         let (_, dir) = self.git_workspace(id)?;
         let upstream = plyfold_worktree::remote::push(&dir)?;
+        Ok(self.pushed(id, upstream))
+    }
+
+    /// Push for someone who sees the folder from afar: only the branch they were shown, and not mid-turn
+    pub fn git_push_shown(&self, id: &str, shown: &str) -> Result<String, CoreError> {
+        use plyfold_worktree::remote;
+        let (_, dir) = self.git_workspace(id)?;
+        let upstream = self.with_idle_git_workspace(id, &dir, || remote::still_on(&dir, shown).and_then(|()| remote::push(&dir)))?;
+        Ok(self.pushed(id, upstream))
+    }
+
+    fn pushed(&self, id: &str, upstream: String) -> String {
         self.inner.notice_at(
             NoticeLevel::Push,
             id,
@@ -270,7 +288,7 @@ impl Engine {
                 "Отправлено в {upstream}"
             ),
         );
-        Ok(upstream)
+        upstream
     }
 
     /// Pull (fast-forward only). Not mid-turn: it changes files under the agent
@@ -300,30 +318,40 @@ impl Engine {
 
     /// Sync a branch that both this checkout and the remote moved on: pull with rebase, then push. In a session's own
     /// worktree a conflict is left in place to be resolved (by the agent, or by hand) and returned; in the repository
-    /// folder itself, the person's own checkout, it is aborted so the folder is as it was. Not mid-turn
-    pub fn git_sync(&self, id: &str) -> Result<SyncOutcome, CoreError> {
+    /// folder itself, the person's own checkout, it is aborted so the folder is as it was. Not mid-turn,
+    /// and only on the branch `shown`, where the person was asked about one
+    pub fn git_sync(&self, id: &str, shown: Option<&str>) -> Result<SyncOutcome, CoreError> {
         use plyfold_worktree::remote::{self, OnConflict};
         let (rec, dir) = self.git_workspace(id)?;
         let on_conflict = if rec.worktree_path.is_some() { OnConflict::Keep } else { OnConflict::Abort };
-        let stopped = self.with_idle_git_workspace(id, &dir, || remote::pull_rebase(&dir, on_conflict))?;
-        if let Some(stopped) = stopped {
-            let count = stopped.conflict.files.len();
-            self.inner.notice_warn(
-                id,
-                plyfold_i18n::tr!(
-                    "リモートの変更とぶつかって、リベースが止まっています（{count} ファイル）",
-                    "The rebase stopped on conflicts with the remote's changes ({count} files)",
-                    "变基因与远程的更改冲突而停止（{count} 个文件）",
-                    "El rebase se detuvo por conflictos con los cambios del remoto ({count} archivos)",
-                    "O rebase parou por conflitos com as alterações do remoto ({count} arquivos)",
-                    "Le rebase s'est arrêté sur des conflits avec les modifications du dépôt distant ({count} fichiers)",
-                    "원격의 변경 사항과 충돌하여 리베이스가 멈췄습니다({count}개 파일)",
-                    "Перебазирование остановилось из-за конфликтов с удалёнными изменениями (файлов: {count})"
-                ),
-            );
-            return Ok(SyncOutcome { pushed: None, stopped: Some(stopped) });
-        }
-        let upstream = remote::push(&dir)?;
+        // The push too: a turn that starts in between could commit more
+        let done = self.with_idle_git_workspace(id, &dir, || {
+            shown.map_or(Ok(()), |shown| remote::still_on(&dir, shown))?;
+            Ok(match remote::pull_rebase(&dir, on_conflict)? {
+                Some(stopped) => Err(stopped),
+                None => Ok(remote::push(&dir)?),
+            })
+        })?;
+        let upstream = match done {
+            Ok(upstream) => upstream,
+            Err(stopped) => {
+                let count = stopped.conflict.files.len();
+                self.inner.notice_warn(
+                    id,
+                    plyfold_i18n::tr!(
+                        "リモートの変更とぶつかって、リベースが止まっています（{count} ファイル）",
+                        "The rebase stopped on conflicts with the remote's changes ({count} files)",
+                        "变基因与远程的更改冲突而停止（{count} 个文件）",
+                        "El rebase se detuvo por conflictos con los cambios del remoto ({count} archivos)",
+                        "O rebase parou por conflitos com as alterações do remoto ({count} arquivos)",
+                        "Le rebase s'est arrêté sur des conflits avec les modifications du dépôt distant ({count} fichiers)",
+                        "원격의 변경 사항과 충돌하여 리베이스가 멈췄습니다({count}개 파일)",
+                        "Перебазирование остановилось из-за конфликтов с удалёнными изменениями (файлов: {count})"
+                    ),
+                );
+                return Ok(SyncOutcome { pushed: None, stopped: Some(stopped) });
+            }
+        };
         self.inner.notice_at(
             NoticeLevel::Push,
             id,
@@ -493,9 +521,10 @@ impl Engine {
 
     /// Merge into the branch the session started from (or, for sessions from before that was kept, the branch checked out
     /// in the original repository). Refused when the original repository has another branch checked out
-    pub fn merge(&self, id: &str) -> Result<String, CoreError> {
+    /// (or is not `shown`, the target the person was asked about)
+    pub fn merge(&self, id: &str, shown: Option<&str>) -> Result<String, CoreError> {
         let wt = self.idle_worktree(id)?;
-        let target = plyfold_worktree::ops::merge(&wt)?;
+        let target = plyfold_worktree::ops::merge(&wt, shown)?;
         self.inner.notice_at(
             NoticeLevel::Merge,
             id,

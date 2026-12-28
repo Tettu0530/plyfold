@@ -396,10 +396,11 @@ function Step({
     abort: t("remote.gitAbortHint"),
   }[asking];
   const act = (): GitAct => {
-    if (asking === "commit") return { act: "commit", message: text };
+    if (asking === "commit") return { act: "commit", message: text, branch: info.branch };
     if (asking === "pr") return { act: "pr", title: text };
     if (asking === "merge") return { act: "merge", target };
-    return { act: asking };
+    if (asking === "abort") return { act: "abort" };
+    return { act: asking, branch };
   };
   const wrong = failure ?? unwritten;
   return (

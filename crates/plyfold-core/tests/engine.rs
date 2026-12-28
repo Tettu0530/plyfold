@@ -3190,7 +3190,7 @@ async fn plugin_hooks_prompt_after_a_turn_and_can_stop_a_merge() {
     assert!(events.iter().any(|e| e.payload.contains("hook saw ") && e.payload.contains(&format!("changed files after turn_end on {branch}"))), "{seen:?}");
 
     // before_merge stops the merge with the plugin's reason, and turning the hooks off lets it through
-    let err = eng.merge_checked(&s.id).await.unwrap_err().to_string();
+    let err = eng.merge_checked(&s.id, None).await.unwrap_err().to_string();
     assert!(err.contains("Guard") && err.contains(&format!("checks have not passed on {branch}")), "{err}");
     eng.set_plugin_hooks(&dir.display().to_string(), false).unwrap();
     assert!(eng.before_merge(&s.id).await.is_ok());

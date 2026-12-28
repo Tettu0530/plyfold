@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use plyfold_core::repos::RepoSettings;
 use plyfold_core::setup::SetupProgress;
-use plyfold_core::{Engine, EngineEvent, EngineOptions, StartSession};
+use plyfold_core::{CoreError, Engine, EngineEvent, EngineOptions, StartSession};
 use plyfold_profile::{Config, MemoryStore};
 use plyfold_store::SessionRecord;
 
@@ -158,4 +158,55 @@ async fn setup_does_not_run_on_the_work_of_a_session_that_may_run_nothing() {
         assert_eq!(next.is_some(), runs, "{access}");
     }
     eng.close_session(&lead.id).await.unwrap();
+}
+
+/// A repository with a bare origin that has its first commit on main
+fn repo_with_origin(root: &Path) -> (PathBuf, PathBuf) {
+    let (origin, repo) = (root.join("origin.git"), root.join("repo"));
+    std::fs::create_dir_all(&repo).unwrap();
+    git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "first"]);
+    git(&repo, &["remote", "add", "origin", &origin.display().to_string()]);
+    git(&repo, &["push", "-q", "-u", "origin", "main"]);
+    (origin, repo.canonicalize().unwrap())
+}
+
+fn refs(origin: &Path) -> String {
+    let out = Command::new("git").args(["for-each-ref", "--format=%(refname:short) %(contents:subject)"]).current_dir(origin).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[tokio::test]
+async fn a_push_asked_for_from_a_phone_is_of_the_branch_it_showed_and_not_mid_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let (origin, repo) = repo_with_origin(root.path());
+    let eng = engine(&root.path().join("state"));
+    let s = eng.start_session(StartSession { profile: "mock".into(), repo: repo.clone(), title: "t".into(), ..Default::default() }).await.unwrap();
+    git(&repo, &["checkout", "-qb", "other"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "second"]);
+    assert!(eng.git_push_shown(&s.id, "main").unwrap_err().to_string().contains("other"));
+    assert!(eng.git_sync(&s.id, Some("main")).is_err());
+    eng.prompt(&s.id, "hang").await.unwrap();
+    assert!(matches!(eng.git_push_shown(&s.id, "other"), Err(CoreError::Busy(_))));
+    assert!(matches!(eng.git_sync(&s.id, Some("other")), Err(CoreError::Busy(_))));
+    assert_eq!(refs(&origin), "main first\n");
+    eng.close_session(&s.id).await.unwrap();
+    assert_eq!(eng.git_push_shown(&s.id, "other").unwrap(), "origin/other");
+    assert_eq!(refs(&origin), "main first\nother second\n");
+}
+
+#[tokio::test]
+async fn a_branch_is_pushed_under_its_own_name_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (origin, repo) = repo_with_origin(root.path());
+    let eng = engine(&root.path().join("state"));
+    let s = eng.start_session(StartSession { profile: "mock".into(), repo: repo.clone(), title: "t".into(), ..Default::default() }).await.unwrap();
+    git(&repo, &["commit", "-q", "--amend", "-m", "rewritten"]);
+    git(&repo, &["checkout", "-qb", "+main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "second"]);
+    assert_eq!(eng.git_push(&s.id).unwrap(), "origin/+main");
+    assert_eq!(refs(&origin), "+main second\nmain first\n");
 }

@@ -43,13 +43,21 @@ struct ChangeBody {
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 enum GitAct {
+    /// `branch` here and below: the one the person was shown. None: not on a branch
     Commit {
         message: String,
+        branch: Option<String>,
     },
     Fetch,
-    Pull,
-    Push,
-    Sync,
+    Pull {
+        branch: String,
+    },
+    Push {
+        branch: String,
+    },
+    Sync {
+        branch: String,
+    },
     Pr {
         title: String,
     },
@@ -149,7 +157,7 @@ async fn change(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bo
     }
     let ChangeBody { session, act } = body;
     match &act {
-        GitAct::Commit { message } if message.trim().is_empty() || message.chars().count() > MAX_MESSAGE => return StatusCode::BAD_REQUEST.into_response(),
+        GitAct::Commit { message, .. } if message.trim().is_empty() || message.chars().count() > MAX_MESSAGE => return StatusCode::BAD_REQUEST.into_response(),
         GitAct::Pr { title } if title.trim().is_empty() => return StatusCode::BAD_REQUEST.into_response(),
         _ => {}
     }
@@ -165,41 +173,35 @@ async fn change(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bo
 
 async fn run(engine: &Engine, app: &tauri::AppHandle, id: String, act: GitAct) -> Result<Value, Problem> {
     match act {
-        GitAct::Commit { message } => blocking(engine, move |e| Ok(json!({ "hash": e.commit(&id, message.trim())? }))).await,
+        GitAct::Commit { message, branch } => {
+            blocking(engine, move |e| {
+                if e.git_info(&id)?.branch != branch {
+                    e.git_still_on(&id, branch.as_deref().unwrap_or("HEAD"))?;
+                }
+                Ok(json!({ "hash": e.commit(&id, message.trim())? }))
+            })
+            .await
+        }
         GitAct::Fetch => blocking(engine, move |e| e.git_fetch(&id).map(|()| json!({}))).await,
-        GitAct::Pull => blocking(engine, move |e| e.git_pull(&id).map(|()| json!({}))).await,
-        GitAct::Push => blocking(engine, move |e| Ok(json!({ "upstream": e.git_push(&id)? }))).await,
-        GitAct::Sync => blocking(engine, move |e| Ok(json!(e.git_sync(&id)?))).await,
+        GitAct::Pull { branch } => {
+            blocking(engine, move |e| {
+                e.git_still_on(&id, &branch)?;
+                e.git_pull(&id).map(|()| json!({}))
+            })
+            .await
+        }
+        GitAct::Push { branch } => blocking(engine, move |e| Ok(json!({ "upstream": e.git_push_shown(&id, &branch)? }))).await,
+        GitAct::Sync { branch } => blocking(engine, move |e| Ok(json!(e.git_sync(&id, Some(&branch))?))).await,
         GitAct::Abort => blocking(engine, move |e| e.git_abort(&id).map(|()| json!({}))).await,
         GitAct::Pr { title } => {
             let draft = plyfold_core::hooks::PrDraft { title: Some(title.trim().into()), body: None };
             Ok(json!({ "url": engine.create_pr_checked(&id, draft).await? }))
         }
         GitAct::Merge { target } => {
-            let of = id.clone();
-            let now = blocking(engine, move |e| Ok(e.worktree_status(&of)?.target)).await?;
-            if now.as_deref() != Some(target.as_str()) {
-                return Err(Problem::Said(moved(&target, now.as_deref())));
-            }
             let Some(state) = app.try_state::<AppState>() else { return Err(Problem::Said("Plyfold is closing".into())) };
-            Ok(json!(merge(&state, id, None).await.map_err(Problem::Said)?))
+            Ok(json!(merge(&state, id, Some(target), None).await.map_err(Problem::Said)?))
         }
     }
-}
-
-/// The branch to merge into is another one than the phone showed
-fn moved(shown: &str, now: Option<&str>) -> String {
-    let now = now.unwrap_or("—");
-    plyfold_i18n::tr!(
-        "マージ先が {shown} から {now} に変わっています。確認してからもう一度マージしてください",
-        "The branch to merge into changed from {shown} to {now}. Check it, then merge again",
-        "合并目标已从 {shown} 变为 {now}。请确认后再次合并",
-        "La rama de destino cambió de {shown} a {now}. Compruébala y vuelve a fusionar",
-        "A branch de destino mudou de {shown} para {now}. Confira e faça o merge novamente",
-        "La branche cible est passée de {shown} à {now}. Vérifiez-la, puis fusionnez à nouveau",
-        "병합 대상이 {shown}에서 {now}(으)로 바뀌었습니다. 확인한 뒤 다시 병합하세요",
-        "Целевая ветка сменилась с {shown} на {now}. Проверьте её и выполните слияние ещё раз"
-    )
 }
 
 #[cfg(test)]
@@ -209,11 +211,20 @@ mod tests {
     #[test]
     fn what_a_phone_does_with_a_branch_is_understood() {
         let read = |text: &str| serde_json::from_str::<ChangeBody>(text).map(|b| b.act);
-        assert_eq!(read(r#"{"session":"a","act":"commit","message":"Fix"}"#).unwrap(), GitAct::Commit { message: "Fix".into() });
+        assert_eq!(read(r#"{"session":"a","act":"commit","message":"Fix"}"#).unwrap(), GitAct::Commit { message: "Fix".into(), branch: None });
         assert_eq!(read(r#"{"session":"a","act":"merge","target":"main"}"#).unwrap(), GitAct::Merge { target: "main".into() });
-        assert_eq!(read(r#"{"session":"a","act":"push"}"#).unwrap(), GitAct::Push);
-        // A merge says what it goes into, and throwing work away has no way in from a phone
-        for other in [r#""merge""#, r#""commit""#, r#""discard""#, r#""checkout","branch":"main""#, r#""rename","name":"x""#, r#""force_push""#] {
+        assert_eq!(read(r#"{"session":"a","act":"push","branch":"b"}"#).unwrap(), GitAct::Push { branch: "b".into() });
+        // A push says which branch and a merge what it goes into, and throwing work away has no way in from a phone
+        for other in [
+            r#""merge""#,
+            r#""push""#,
+            r#""sync""#,
+            r#""commit""#,
+            r#""discard""#,
+            r#""checkout","branch":"main""#,
+            r#""rename","name":"x""#,
+            r#""force_push""#,
+        ] {
             assert!(read(&format!(r#"{{"session":"a","act":{other}}}"#)).is_err(), "{other}");
         }
     }

@@ -115,7 +115,7 @@ async fn git_info_after_the_worktree_is_cleaned_up() {
     assert_eq!(session.changed, 1);
     eng.close_session(&s.id).await.unwrap();
     eng.commit(&s.id, "add b").unwrap();
-    eng.merge(&s.id).unwrap();
+    eng.merge(&s.id, None).unwrap();
     assert!(eng.cleanup_worktree(&s.id).await.unwrap());
     let rec = eng.store().get_session(&s.id).unwrap();
     println!("after cleanup: repo={:?} worktree={:?} branch={:?}", rec.repo_path, rec.worktree_path, rec.branch);

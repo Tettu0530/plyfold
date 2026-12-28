@@ -110,8 +110,10 @@ export interface BranchState {
 }
 
 export type GitAct =
-  | { act: "commit"; message: string }
-  | { act: "fetch" | "pull" | "push" | "sync" | "abort" }
+  /** `branch`: the one the person was shown, so nothing is done to another */
+  | { act: "commit"; message: string; branch: string | null }
+  | { act: "pull" | "push" | "sync"; branch: string }
+  | { act: "fetch" | "abort" }
   | { act: "pr"; title: string }
   /** `target`: the branch the person was shown, so a merge never goes into another */
   | { act: "merge"; target: string };

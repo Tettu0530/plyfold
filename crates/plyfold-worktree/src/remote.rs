@@ -513,6 +513,30 @@ pub fn fetch(dir: &Path) -> Result<(), WorktreeError> {
     run_network("git", dir, &["fetch", "--quiet", "--prune", "origin"]).map(|_| ())
 }
 
+/// What to push for a branch: its full name, since git reads "+main" as main with force
+pub(crate) fn branch_ref(branch: &str) -> String {
+    format!("refs/heads/{branch}")
+}
+
+/// Fails unless `shown`, the branch the person was asked about, is still checked out
+pub fn still_on(dir: &Path, shown: &str) -> Result<(), WorktreeError> {
+    let now = crate::current_branch(dir);
+    if now.as_deref() == Some(shown) {
+        return Ok(());
+    }
+    let now = now.unwrap_or_else(|| "HEAD".into());
+    Err(WorktreeError::Op(plyfold_i18n::tr!(
+        "ブランチが {shown} から {now} に変わっています。確認してからもう一度実行してください",
+        "The branch changed from {shown} to {now}. Check it, then try again",
+        "分支已从 {shown} 变为 {now}。请确认后重试",
+        "La rama cambió de {shown} a {now}. Compruébala y vuelve a intentarlo",
+        "A branch mudou de {shown} para {now}. Confira e tente novamente",
+        "La branche est passée de {shown} à {now}. Vérifiez-la, puis réessayez",
+        "브랜치가 {shown}에서 {now}(으)로 바뀌었습니다. 확인한 뒤 다시 시도하세요",
+        "Ветка сменилась с {shown} на {now}. Проверьте её и повторите попытку"
+    )))
+}
+
 /// Push the current branch to origin, setting it as the upstream the first time. Returns the upstream
 pub fn push(dir: &Path) -> Result<String, WorktreeError> {
     need_origin(dir)?;
@@ -541,7 +565,7 @@ pub fn push(dir: &Path) -> Result<String, WorktreeError> {
             "Ветка {branch} не отправлена, поскольку её имя начинается с -"
         )));
     }
-    run_network("git", dir, &["push", "--quiet", "--set-upstream", "origin", &branch])?;
+    run_network("git", dir, &["push", "--quiet", "--set-upstream", "origin", &branch_ref(&branch)])?;
     Ok(format!("origin/{branch}"))
 }
 

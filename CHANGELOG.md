@@ -50,6 +50,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - A workflow's session that goes on from the work of another one is set up only when one of the two may run commands. The setup commands run what the files say, and a session limited to editing could have changed them.
 - Files copied into a new worktree, and long prompts written there, stay in it: a link in the branch that leads elsewhere is not followed, and the session says which file was not copied.
 - A workflow's or delegated session that may run no commands writes messages only to the session it works for, to others started for the same one that run none either, and to one that wrote to it or that you name with `@`. Before, it could have any open session run them.
+- A push sends the current branch under its own name, also when git would read more into it: a branch called `+main` no longer replaces `main` on the remote.
 - Git in a session's worktree uses the Git directory that was checked, whatever the worktree's `.git` says afterwards.
 - A saved workflow whose limits cannot be read is treated as read-only.
 - Building the app checks the bundled Node.js and Open Artifact files by their contents every time, and reads Open Artifact's texts as data.
