@@ -22,6 +22,8 @@ pub(crate) struct Live {
     pub(crate) subagents: Mutex<HashMap<String, SubagentEntry>>,
     /// permission_id → the request waiting for an answer
     pub(crate) permissions: Mutex<HashMap<String, Pending>>,
+    /// Delegate calls with full access the person allowed this turn on the agent's own card, each for one call
+    pub(crate) agreed_delegates: Mutex<Vec<crate::delegate::DelegateRequest>>,
     pub(crate) forms: Mutex<HashMap<String, elicitation::PendingForm>>,
     pub(crate) last_activity: Mutex<Instant>,
     pub(crate) watchdog_changed: tokio::sync::Notify,

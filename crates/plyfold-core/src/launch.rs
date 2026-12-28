@@ -169,6 +169,7 @@ impl Engine {
                 acp_sid: Mutex::new(String::new()),
                 subagents: Mutex::new(HashMap::new()),
                 permissions: Mutex::new(HashMap::new()),
+                agreed_delegates: Mutex::new(Vec::new()),
                 forms: Mutex::new(HashMap::new()),
                 last_activity: Mutex::new(Instant::now()),
                 watchdog_changed: tokio::sync::Notify::new(),

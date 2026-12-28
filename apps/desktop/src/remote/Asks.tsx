@@ -1,7 +1,7 @@
 import { CircleQuestionMark, Shield } from "lucide-react";
 import { useState } from "react";
 
-import { ASK_FRAME, AskText } from "@/components/pane/askParts";
+import { ASK_FRAME, AskText, rejectEndsTurn } from "@/components/pane/askParts";
 import { QuestionForm } from "@/components/pane/QuestionForm";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
@@ -85,7 +85,7 @@ function Permission({ agent, asked, operate, onFailure }: AskProps & { agent: st
                   onClick={() => void answer(a.id)}
                   className="h-10 min-w-24 px-4"
                 >
-                  {t(allow ? "permission.allow" : agent === "codex" ? "permission.denyAndEndTurn" : "permission.deny")}
+                  {t(allow ? "permission.allow" : rejectEndsTurn(agent, asked.id) ? "permission.denyAndEndTurn" : "permission.deny")}
                 </Button>
               );
             })}

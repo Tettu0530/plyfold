@@ -5,7 +5,7 @@
 //! session that asked.
 use std::time::Duration;
 
-use plyfold_store::{EventKind, SessionStatus};
+use plyfold_store::{Access, EventKind, SessionStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -27,7 +27,7 @@ pub const MAX_PAGE: usize = 30_000;
 /// The longest answer kept whole (for a workflow's script and read_result)
 const MAX_FULL_ANSWER: usize = 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DelegateRequest {
     /// The handle of another computer the person named (see errand)
     #[serde(default)]
@@ -44,9 +44,14 @@ pub struct DelegateRequest {
     pub effort: Option<String>,
     #[serde(default)]
     pub wait_seconds: Option<u64>,
-    /// What the session may do without asking anyone; Plyfold answers its requests by it (default: commands)
-    #[serde(default)]
-    pub access: plyfold_store::Access,
+    /// What the session may do without asking anyone; Plyfold answers its requests by it. Without
+    /// it, the session edits files in its own worktree and runs no commands; a value that is not a level is refused
+    #[serde(default = "default_access")]
+    pub access: Access,
+}
+
+fn default_access() -> Access {
+    Access::WorkspaceWrite
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -141,7 +146,7 @@ impl Engine {
     }
 
     /// Start `req` as a child of `parent` and wait a little for its answer (see the module notes)
-    pub async fn delegate(&self, parent: &str, req: DelegateRequest) -> Result<DelegateResult, CoreError> {
+    pub async fn delegate(&self, parent: &str, mut req: DelegateRequest) -> Result<DelegateResult, CoreError> {
         let started = std::time::Instant::now();
         let store = self.store();
         let asking = store.get_session(parent)?;
@@ -152,20 +157,26 @@ impl Engine {
             return Err(refused("A delegated session cannot delegate further."));
         }
         let repo = asking.repo_path.clone().ok_or_else(|| refused("Delegating needs a repository."))?;
+        // A session with a ceiling of its own hands on no more than that
+        let ceiling = self.inner.workflow_access.lock().unwrap().get(parent).map(|(access, _)| *access);
+        req.access = within_ceiling(req.access, ceiling);
+        crate::prompt_file::check_prompt(&req.prompt).map_err(|e| refused(&e))?;
         if let Some(handle) = req.computer.clone().filter(|h| !h.is_empty()) {
-            crate::prompt_file::check_prompt(&req.prompt).map_err(|e| refused(&e))?;
+            // A handle that names no computer is refused below, without a question to the person
+            if self.errand_target(parent, &handle).is_some() {
+                self.agree_on_access(parent, &repo, &req).await?;
+            }
             return self.delegate_elsewhere(parent, &handle, req).await;
         }
-        let active = store
-            .list_sessions()?
-            .into_iter()
-            .filter(|r| {
-                r.delegate_of.as_deref() == Some(parent)
-                    && matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission)
-            })
-            .count();
-        if active >= MAX_ACTIVE {
-            return Err(refused(&format!("{MAX_ACTIVE} delegated sessions are already working. Wait for one to finish.")));
+        self.room_to_delegate(parent)?;
+        if req.access == Access::FullAccess {
+            // What would be refused anyway is not worth a question, and without a worktree the session only reads
+            self.known_profile(&req.profile)?;
+            self.check_repo_async(std::path::Path::new(&repo)).await?;
+            if plyfold_worktree::head(std::path::Path::new(&repo)).is_some() {
+                self.agree_on_access(parent, &repo, &req).await?;
+                self.room_to_delegate(parent)?;
+            }
         }
 
         let (child, mut events, notes) = self.start_delegated(parent, &repo, &req).await?;
@@ -187,6 +198,33 @@ impl Engine {
         }
     }
 
+    fn room_to_delegate(&self, parent: &str) -> Result<(), CoreError> {
+        let working = |r: &plyfold_store::SessionRecord| {
+            r.delegate_of.as_deref() == Some(parent) && matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission)
+        };
+        if self.store().list_sessions()?.iter().filter(|r| working(r)).count() >= MAX_ACTIVE {
+            return Err(refused(&format!("{MAX_ACTIVE} delegated sessions are already working. Wait for one to finish.")));
+        }
+        Ok(())
+    }
+
+    fn known_profile(&self, profile: &str) -> Result<(), CoreError> {
+        if self.inner.profile_exists(profile) {
+            return Ok(());
+        }
+        Err(refused(&format!("There is no profile named {profile}. Call list_profiles for the names.")))
+    }
+
+    /// Full access needs the person's agreement (see agrees_to_full_access); less does not
+    async fn agree_on_access(&self, parent: &str, repo: &str, req: &DelegateRequest) -> Result<(), CoreError> {
+        if req.access != Access::FullAccess || self.agrees_to_full_access(parent, repo, req).await {
+            return Ok(());
+        }
+        Err(refused(
+            "The person did not agree to a session with full_access, so nothing was started. Do not ask again for the same task: delegate it with workspace_write (it can edit files but runs no commands) and run the commands yourself, or tell the person what needs full_access and why.",
+        ))
+    }
+
     /// Start `req` in `repo` and send it its prompt. `asker` becomes its `delegate_of`. The events are listened to from
     /// before the prompt, so a quick turn cannot end unseen
     pub(crate) async fn start_delegated(
@@ -198,14 +236,12 @@ impl Engine {
         let store = self.store();
         // A long prompt is handed over as a file (see prompt_file); only one over the cap is refused
         crate::prompt_file::check_prompt(&req.prompt).map_err(|e| refused(&e))?;
-        if !self.inner.profile_exists(&req.profile) {
-            return Err(refused(&format!("There is no profile named {}. Call list_profiles for the names.", req.profile)));
-        }
+        self.known_profile(&req.profile)?;
         let title = req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title_of(&req.prompt));
         self.check_repo_async(std::path::Path::new(repo)).await?;
         let worktree = plyfold_worktree::head(std::path::Path::new(repo)).is_some();
         // Without a worktree it would work in the repository itself: then it only reads
-        let access = if worktree { req.access } else { plyfold_store::Access::ReadOnly };
+        let access = if worktree { req.access } else { Access::ReadOnly };
         let access_map = &self.inner.workflow_access;
         let child = self
             .start_session_from(
@@ -307,6 +343,11 @@ pub(crate) async fn turn_end(engine: &Engine, events: &mut tokio::sync::broadcas
     }
 }
 
+/// What a session asks for another one, at most its own ceiling when it has one
+fn within_ceiling(asked: Access, ceiling: Option<Access>) -> Access {
+    ceiling.map_or(asked, |ceiling| asked.at_most(ceiling))
+}
+
 /// A title from the start of the prompt
 pub(crate) fn title_of(prompt: &str) -> String {
     let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
@@ -394,7 +435,35 @@ fn read_full_answer(engine: &Engine, child: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut_for_context, page};
+    use super::{DelegateRequest, cut_for_context, page, within_ceiling};
+    use plyfold_store::Access;
+
+    #[test]
+    fn access_is_full_only_when_asked_for_by_name() {
+        let read = |access: serde_json::Value| {
+            let mut args = serde_json::json!({ "profile": "codex", "prompt": "x" });
+            if !access.is_null() {
+                args["access"] = access;
+            }
+            serde_json::from_value::<DelegateRequest>(args).map(|r| r.access)
+        };
+        assert_eq!(read(serde_json::Value::Null).unwrap(), Access::WorkspaceWrite);
+        assert_eq!(read("read_only".into()).unwrap(), Access::ReadOnly);
+        assert_eq!(read("full_access".into()).unwrap(), Access::FullAccess);
+        for unknown in [serde_json::json!("everything"), serde_json::json!(""), serde_json::json!(2), serde_json::json!({ "level": "full_access" })] {
+            assert!(read(unknown.clone()).is_err(), "{unknown}");
+        }
+        let null = serde_json::json!({ "profile": "codex", "prompt": "x", "access": null });
+        assert!(serde_json::from_value::<DelegateRequest>(null).is_err());
+    }
+
+    #[test]
+    fn a_session_hands_on_no_more_than_its_own_ceiling() {
+        assert_eq!(within_ceiling(Access::FullAccess, Some(Access::WorkspaceWrite)), Access::WorkspaceWrite);
+        assert_eq!(within_ceiling(Access::WorkspaceWrite, Some(Access::ReadOnly)), Access::ReadOnly);
+        assert_eq!(within_ceiling(Access::ReadOnly, Some(Access::FullAccess)), Access::ReadOnly);
+        assert_eq!(within_ceiling(Access::FullAccess, None), Access::FullAccess);
+    }
 
     #[test]
     fn pages_move_on_and_meet_the_cut_note() {

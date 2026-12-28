@@ -204,9 +204,8 @@ fn git_files(root: &Path) -> Option<Vec<String>> {
 /// The first `limit` paths git lists; past that, git is stopped rather than read to the end
 fn git_files_up_to(root: &Path, limit: usize) -> Option<Vec<String>> {
     use std::io::BufRead as _;
-    let mut child = plyfold_worktree::git_command()
+    let mut child = plyfold_worktree::git_in(root)
         .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
-        .current_dir(root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

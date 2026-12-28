@@ -1844,6 +1844,12 @@ fn delegate_request(profile: &str, prompt: &str, wait: Option<u64>) -> plyfold_c
     serde_json::from_value(serde_json::json!({ "profile": profile, "prompt": prompt, "wait_seconds": wait })).unwrap()
 }
 
+fn full_access_request() -> plyfold_core::delegate::DelegateRequest {
+    let mut req = delegate_request("mock", "permission run-test", Some(30));
+    req.access = plyfold_store::Access::FullAccess;
+    req
+}
+
 #[tokio::test]
 async fn delegate_starts_another_profile_in_its_own_worktree_and_returns_its_answer() {
     use plyfold_core::delegate::DelegateStatus;
@@ -1894,8 +1900,18 @@ async fn a_delegated_session_is_answered_by_its_access_and_keeps_its_mode() {
         .await
         .unwrap();
 
-    // By default it may run commands: Plyfold allows the request, and nothing waits for the person
-    let run = eng.delegate(&parent.id, delegate_request("mock", "permission run-test", Some(30))).await.unwrap();
+    // By default it only edits: a command is declined, and nothing waits for the person
+    let default = eng.delegate(&parent.id, delegate_request("mock", "permission run-test", Some(30))).await.unwrap();
+    assert_eq!(default.status, DelegateStatus::Done);
+    assert!(default.answer.as_deref().unwrap_or_default().contains("permission rejected"), "{:?}", default.answer);
+
+    // With full access, which the mode of the session that asks already has, Plyfold allows it
+    eng.set_by_category(&parent.id, plyfold_core::Category::Mode, "bypassPermissions").await.unwrap();
+    let mut rx = eng.subscribe();
+    let run = eng.delegate(&parent.id, full_access_request()).await.unwrap();
+    while let Ok(e) = rx.try_recv() {
+        assert!(!matches!(e, EngineEvent::PermissionRequested { .. }), "a card where the mode never asks");
+    }
     assert_eq!(run.status, DelegateStatus::Done);
     assert!(run.answer.as_deref().unwrap_or_default().contains("ran cargo test"), "{:?}", run.answer);
     // Its mode stays the one that asks, so the answers keep applying
@@ -1911,7 +1927,120 @@ async fn a_delegated_session_is_answered_by_its_access_and_keeps_its_mode() {
 
     // An everyday session's mode is still the person's
     assert!(!eng.session_info(&parent.id).unwrap().mode_locked);
-    for id in [&run.session, &edit.session, &parent.id] {
+    for id in [&default.session, &run.session, &edit.session, &parent.id] {
+        eng.close_session(id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn full_access_for_a_delegated_session_needs_the_persons_agreement_for_each_call() {
+    let root = tmp("delegate-agree");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let children = || eng.store().list_sessions().unwrap().into_iter().filter(|s| s.delegate_of.is_some()).count();
+    let ask = || {
+        let (eng, parent) = (eng.clone(), parent.id.clone());
+        tokio::spawn(async move { eng.delegate(&parent, full_access_request()).await })
+    };
+    let mut rx = eng.subscribe();
+    let asked = |e: &EngineEvent| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if *session_id == parent.id);
+
+    // Nobody to ask outside a turn
+    assert!(ask().await.unwrap().is_err());
+    eng.prompt(&parent.id, "hang").await.unwrap();
+
+    // What would be refused anyway is refused without a question
+    let mut unknown = full_access_request();
+    unknown.profile = "nope".into();
+    assert!(eng.delegate(&parent.id, unknown).await.is_err());
+    assert!(eng.waiting().is_empty());
+
+    // Declined: nothing starts, and the agent is told what it can do instead
+    let call = ask();
+    let EngineEvent::PermissionRequested { permission_id, title, options, .. } = wait_for(&mut rx, asked).await else { unreachable!() };
+    assert!(title.contains("mock") && title.contains("permission run-test"), "{title}");
+    assert_eq!(options.iter().map(|o| o.kind.as_str()).collect::<Vec<_>>(), ["allow_once", "reject_once"]);
+    assert_eq!(children(), 0, "nothing starts before the answer");
+    eng.respond_permission(&parent.id, &permission_id, Some("reject")).await.unwrap();
+    let refusal = call.await.unwrap().unwrap_err().to_string();
+    assert!(refusal.contains("workspace_write"), "{refusal}");
+    assert_eq!(children(), 0);
+
+    // Allowed: it runs commands. The next call asks again
+    for _ in 0..2 {
+        let call = ask();
+        let EngineEvent::PermissionRequested { permission_id, .. } = wait_for(&mut rx, asked).await else { unreachable!() };
+        eng.respond_permission(&parent.id, &permission_id, Some("allow")).await.unwrap();
+        let run = call.await.unwrap().unwrap();
+        assert!(run.answer.as_deref().unwrap_or_default().contains("ran cargo test"), "{:?}", run.answer);
+        eng.close_session(&run.session).await.unwrap();
+    }
+    assert_eq!(children(), 2);
+
+    // Stopping the turn is no agreement
+    let call = ask();
+    wait_for(&mut rx, asked).await;
+    eng.cancel(&parent.id).await.unwrap();
+    assert!(call.await.unwrap().is_err());
+    assert_eq!(children(), 2);
+    assert!(eng.waiting().is_empty());
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_agents_own_card_for_a_full_access_delegate_counts_once() {
+    let root = tmp("delegate-agree-own");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let mut rx = eng.subscribe();
+    let asked = |e: &EngineEvent| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if *session_id == parent.id);
+
+    // The agent asks before it calls the tool: its card says what the call means, not the tool's name
+    eng.prompt(&parent.id, "permission ask-delegate then hang").await.unwrap();
+    let EngineEvent::PermissionRequested { permission_id, title, .. } = wait_for(&mut rx, asked).await else { unreachable!() };
+    assert!(!title.contains("plyfold-mailbox") && title.contains("permission run-test"), "{title}");
+    eng.respond_permission(&parent.id, &permission_id, Some("allow")).await.unwrap();
+
+    // Another call than the one allowed asks for itself, and leaves the agreement alone
+    let mut other = full_access_request();
+    other.prompt = "permission run-test and more".into();
+    let call = tokio::spawn({
+        let (eng, parent) = (eng.clone(), parent.id.clone());
+        async move { eng.delegate(&parent, other).await }
+    });
+    let EngineEvent::PermissionRequested { permission_id, .. } = wait_for(&mut rx, asked).await else { unreachable!() };
+    eng.respond_permission(&parent.id, &permission_id, Some("reject")).await.unwrap();
+    assert!(call.await.unwrap().is_err());
+
+    // The call it allowed starts without a second card
+    let run = eng.delegate(&parent.id, full_access_request()).await.unwrap();
+    assert!(run.answer.as_deref().unwrap_or_default().contains("ran cargo test"), "{:?}", run.answer);
+    while let Ok(e) = rx.try_recv() {
+        assert!(!asked(&e), "asked twice for one call");
+    }
+
+    // Once: the same call again asks
+    let call = tokio::spawn({
+        let (eng, parent) = (eng.clone(), parent.id.clone());
+        async move { eng.delegate(&parent, full_access_request()).await }
+    });
+    wait_for(&mut rx, asked).await;
+    // Switching to a mode that never asks answers it, like any request that waits
+    eng.set_by_category(&parent.id, plyfold_core::Category::Mode, "bypassPermissions").await.unwrap();
+    let again = call.await.unwrap().unwrap();
+    for id in [&run.session, &again.session, &parent.id] {
         eng.close_session(id).await.unwrap();
     }
 }

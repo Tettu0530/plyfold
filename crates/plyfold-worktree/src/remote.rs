@@ -216,7 +216,7 @@ fn need_upstream(dir: &Path) -> Result<(), WorktreeError> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
-    let out = crate::git_command().args(args).current_dir(dir).stdin(Stdio::null()).output()?;
+    let out = crate::git_in(dir).args(args).stdin(Stdio::null()).output()?;
     if !out.status.success() {
         return Err(WorktreeError::Git { args: args.join(" "), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
     }
@@ -247,10 +247,9 @@ pub(crate) fn fetch_within(dir: &Path, remote: &str, limit: Duration) -> Result<
 }
 
 fn run_network_within(program: &str, dir: &Path, args: &[&str], limit: Duration) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
-    let mut cmd = if program == "git" { crate::git_command() } else { crate::command(program) };
+    let mut cmd = crate::pinned::command_in(program, dir);
     let mut child = cmd
         .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())

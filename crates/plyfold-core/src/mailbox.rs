@@ -28,9 +28,10 @@ const MAX_MESSAGE: usize = 12_000;
 /// delivery whose recipient never becomes free.
 const DELIVERY_WAIT: Duration = Duration::from_secs(24 * 3600);
 const SOCKET_WAIT: Duration = Duration::from_secs(3);
-/// A delegate call starts an agent and waits for part of its turn (see delegate::MAX_WAIT)
-const DELEGATE_WAIT: Duration = Duration::from_secs(120);
-/// A run_workflow call waits for the person to allow the workflow (see workflow::APPROVAL_WAIT_LONG)
+/// A call that only looks something up, with room for a busy computer
+const LOOKUP_WAIT: Duration = Duration::from_secs(120);
+/// A run_workflow call waits for the person to allow the workflow, and a delegate call for them to agree to full access
+/// (see workflow::APPROVAL_WAIT_LONG)
 const WORKFLOW_WAIT: Duration = Duration::from_secs(660);
 
 pub struct Mailbox {
@@ -307,7 +308,7 @@ impl Engine {
             ""
         };
         Ok(format!(
-            "Plyfold profile handoff. The user selected these profiles: {}. Use the delegate tool from plyfold-mailbox once for each of them, with its name as profile and wait_seconds 0. The instruction below names each by its address after @: give it the part meant for it, or the whole when it is not divided, and do any part meant for you yourself. Write each prompt so it stands alone: the new session sees neither this conversation nor uncommitted changes. Set access to read_only when it only has to read.{} Then finish this turn: each answer arrives later in this session as a message. Keep session IDs and tool status out of user-facing text.\n\nUser instruction:\n{}",
+            "Plyfold profile handoff. The user selected these profiles: {}. Use the delegate tool from plyfold-mailbox once for each of them, with its name as profile and wait_seconds 0. The instruction below names each by its address after @: give it the part meant for it, or the whole when it is not divided, and do any part meant for you yourself. Write each prompt so it stands alone: the new session sees neither this conversation nor uncommitted changes. Set access to read_only when it only has to read, and to full_access when it has to run commands, as tests and builds do; without access it can edit files but run no commands.{} Then finish this turn: each answer arrives later in this session as a message. Keep session IDs and tool status out of user-facing text.\n\nUser instruction:\n{}",
             json!(profiles),
             elsewhere,
             instruction,
@@ -828,7 +829,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                     "inputSchema":{"type":"object","properties":{}}
                 },{
                     "name":"delegate",
-                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. It never asks the person for permission: Plyfold answers by access and declines the rest. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation. A prompt longer than 60,000 bytes is delivered as a file: Plyfold writes it whole to a Markdown file the session can read and sends it a short prompt that points to the file (at most 4 MiB).",
+                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. The session never asks the person for permission: Plyfold answers by access and declines the rest. By default it can edit files in its worktree but run no commands: set access to full_access when the task needs commands, as tests and builds do. The person may be asked to agree to full_access first, once for each call; if they decline, nothing starts. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation. A prompt longer than 60,000 bytes is delivered as a file: Plyfold writes it whole to a Markdown file the session can read and sends it a short prompt that points to the file (at most 4 MiB).",
                     "inputSchema":{
                         "type":"object",
                         "properties":{
@@ -839,7 +840,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                             "effort":{"type":"string","description":"Optional: a reasoning effort the profile offers"},
                             "wait_seconds":{"type":"integer","minimum":0,"maximum":55},
                             "computer":{"type":"string","description":"Only when a Plyfold profile handoff gives one for the profile: that value, exactly. It works once. Leave it out otherwise; you cannot choose a computer yourself"},
-                            "access":{"type":"string","enum":["read_only","workspace_write","full_access"],"description":"The sandbox the session runs in, without asking anyone: read_only (read and search files), workspace_write (also edit files in its own worktree) or full_access (also run commands; default). Plyfold answers its requests by this and declines the rest"}
+                            "access":{"type":"string","enum":["read_only","workspace_write","full_access"],"description":"The sandbox the session runs in, without asking anyone: read_only (read and search files), workspace_write (also edit files in its own worktree, but run no commands; default) or full_access (also run commands). Tests, builds, git and package managers are commands: a task with them needs full_access, which the person may have to agree to. A session with a limit of its own hands on at most that. Plyfold answers its requests by this and declines the rest"}
                         },
                         "required":["profile","prompt"]
                     }
@@ -938,7 +939,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                     _ => "profiles",
                 };
                 let frame = json!({"op":op,"session":session,"token":token,"request":params["arguments"]});
-                let wait = if op == "workflow" || op == "ultra_workflow" { WORKFLOW_WAIT } else { DELEGATE_WAIT };
+                let wait = if matches!(op, "delegate" | "workflow" | "ultra_workflow") { WORKFLOW_WAIT } else { LOOKUP_WAIT };
                 let answer = relay(port, &frame, wait).unwrap_or_else(|_| json!({"error":"Plyfold did not answer the request."}));
                 json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
             }

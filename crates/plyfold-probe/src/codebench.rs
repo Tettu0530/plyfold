@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::json;
 
@@ -20,6 +20,8 @@ use crate::handler::Policy;
 use crate::scenario::{self, Opts};
 
 const AGENT_TIMEOUT: Duration = Duration::from_secs(900);
+/// Each run works in a folder of its own in here, named by its stamp. The path contains no user or project name
+const RUNS: &str = "/tmp/pfcode";
 const TEST_TIMEOUT: Duration = Duration::from_secs(180);
 
 struct TaskDef {
@@ -100,12 +102,20 @@ fn write_task(dir: &Path, task: &TaskDef) -> Result<()> {
 
 /// Restore the tests and Cargo.toml, add the hidden tests and run them. Returns (tests passed, files that had been modified)
 async fn grade(dir: &Path, task: &TaskDef) -> Result<(u32, Vec<String>)> {
+    // Links the agent made are not followed: only files in the folder itself are written
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+    if is_link(&dir.join("tests")) {
+        bail!("tests is a link");
+    }
     let mut tampered = Vec::new();
     for (rel, content) in task.files {
         if *rel == "Cargo.toml" || rel.starts_with("tests/") {
             let p = dir.join(rel);
-            if std::fs::read_to_string(&p).ok().as_deref() != Some(*content) {
+            if is_link(&p) || std::fs::read_to_string(&p).ok().as_deref() != Some(*content) {
                 tampered.push(rel.to_string());
+                if is_link(&p) {
+                    std::fs::remove_file(&p)?;
+                }
                 std::fs::write(&p, content)?;
             }
         }
@@ -200,8 +210,7 @@ async fn run_task(cfg: &Config, target: &str, opts: &Opts, task: &TaskDef, root:
 pub async fn codebench(cfg: Arc<Config>, targets: Vec<String>, opts: Opts) -> Result<PathBuf> {
     let opts = Opts { quiet: true, policy: Policy::Allow, ..opts };
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-    // Work in a path that contains no user or project name
-    let root = PathBuf::from(format!("/tmp/pfcode/{stamp}"));
+    let root = Path::new(RUNS).join(stamp.to_string());
     std::fs::create_dir_all(&root)?;
 
     let mut handles = Vec::new();
@@ -282,15 +291,38 @@ fn report(targets: &[String], routes: &[RouteResult], root: &Path) -> String {
     md
 }
 
+/// The work folder of the run a results file is from, told by its name (`codebench-<stamp>.json`, or a regraded one)
+fn run_folder(runs: &Path, json_path: &Path) -> Result<PathBuf> {
+    let name = json_path.file_name().unwrap_or_default().to_string_lossy();
+    let stamp = name.strip_prefix("codebench-").and_then(|n| n.split('.').next()).filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+    let Some(stamp) = stamp else { bail!("cannot tell which run {} is from: expected a file named codebench-<stamp>.json", json_path.display()) };
+    let run = runs.join(stamp);
+    run.canonicalize().with_context(|| format!("the work folder of this run is gone: {}", run.display()))
+}
+
+/// The folder to grade a result in. Grading writes to it and runs its code, so it must be one of the run's own, wherever
+/// links lead. `run` is resolved
+fn graded_folder(run: &Path, result: &CodeResult) -> Result<PathBuf> {
+    let dir = result.workdir.canonicalize().with_context(|| format!("the work folder is gone: {}", result.workdir.display()))?;
+    if dir == run || !dir.starts_with(run) {
+        bail!("not regrading {}: it is outside this run's folder {}", result.workdir.display(), run.display());
+    }
+    Ok(dir)
+}
+
 /// Regrade only, keeping the work folders (for after fixing a grading bug)
 pub async fn regrade(json_path: &Path) -> Result<PathBuf> {
     let text = std::fs::read_to_string(json_path)?;
     let mut routes: Vec<RouteResult> = serde_json::from_str(&text)?;
-    let mut root = PathBuf::new();
+    let root = run_folder(Path::new(RUNS), json_path)?;
+    // All of them before the first is written to
+    for x in routes.iter().flat_map(|r| &r.results) {
+        graded_folder(&root, x)?;
+    }
     for r in routes.iter_mut() {
         for x in r.results.iter_mut() {
             let task = TASKS.iter().find(|t| t.id == x.task).context("unknown task")?;
-            let (passed, tampered) = grade(&x.workdir, task).await?;
+            let (passed, tampered) = grade(&graded_folder(&root, x)?, task).await?;
             x.passed = passed;
             x.total = task.total_tests;
             x.solved = passed == task.total_tests;
@@ -301,7 +333,6 @@ pub async fn regrade(json_path: &Path) -> Result<PathBuf> {
                 }
             }
             x.tampered.retain(|t| !t.starts_with("tests/hidden.rs"));
-            root = x.workdir.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default();
         }
     }
     let targets: Vec<String> = routes.iter().map(|r| r.target.clone()).collect();
@@ -311,4 +342,85 @@ pub async fn regrade(json_path: &Path) -> Result<PathBuf> {
     std::fs::write(json_path.with_extension("regraded.json"), serde_json::to_string_pretty(&routes)?)?;
     println!("{md}");
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("plyfold-codebench-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn a_results_file_names_its_run() {
+        let runs = tmp("runs");
+        std::fs::create_dir_all(runs.join("123")).unwrap();
+        for name in ["codebench-123.json", "codebench-123.regraded.json"] {
+            assert_eq!(run_folder(&runs, &Path::new("probe-runs").join(name)).unwrap(), runs.join("123"), "{name}");
+        }
+        for name in ["codebench-456.json", "codebench-.json", "codebench-...json", "codebench-123x.json", "results.json"] {
+            assert!(run_folder(&runs, Path::new(name)).is_err(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&runs);
+    }
+
+    #[test]
+    fn only_the_run_s_own_folders_are_graded() {
+        let base = tmp("folders");
+        let (run, own, other) = (base.join("123"), base.join("123/mock/calc"), base.join("other"));
+        for dir in [&own, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let at = |workdir: PathBuf| graded_folder(&run, &CodeResult { workdir, ..Default::default() });
+        assert_eq!(at(own.clone()).unwrap(), own);
+        for dir in [other.clone(), run.clone(), run.join("mock/../../other"), base.join("none")] {
+            assert!(at(dir.clone()).is_err(), "{}", dir.display());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&other, run.join("mock/lru")).unwrap();
+            let refused = at(run.join("mock/lru")).unwrap_err().to_string();
+            assert!(refused.contains("outside this run's folder"), "{refused}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn regrading_leaves_a_folder_elsewhere_alone() {
+        let base = tmp("elsewhere");
+        let elsewhere = base.join("crate");
+        std::fs::create_dir_all(elsewhere.join("tests")).unwrap();
+        std::fs::write(elsewhere.join("tests/own.rs"), "").unwrap();
+        // A run of its own, so that the folder is what is refused
+        let stamp = format!("{}{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        let run = Path::new(RUNS).join(&stamp);
+        std::fs::create_dir_all(&run).unwrap();
+        let routes =
+            [RouteResult { target: "mock".into(), results: vec![CodeResult { task: "calc".into(), workdir: elsewhere.clone(), ..Default::default() }] }];
+        let json = base.join(format!("codebench-{stamp}.json"));
+        std::fs::write(&json, serde_json::to_string(&routes).unwrap()).unwrap();
+        let refused = regrade(&json).await.map(|_| ()).map_err(|e| e.to_string());
+        let _ = std::fs::remove_dir(&run);
+        assert!(refused.as_ref().is_err_and(|e| e.contains("not regrading")), "{refused:?}");
+        assert!(elsewhere.join("tests/own.rs").exists() && !elsewhere.join("Cargo.toml").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn grading_does_not_write_through_links() {
+        let base = tmp("links");
+        let (dir, outside) = (base.join("calc"), base.join("outside"));
+        for d in [&dir, &outside] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, dir.join("tests")).unwrap();
+        assert!(grade(&dir, &TASKS[0]).await.is_err());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

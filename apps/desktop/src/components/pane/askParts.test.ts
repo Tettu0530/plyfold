@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { askDetails } from "./askParts";
+import { askDetails, rejectEndsTurn } from "./askParts";
 
 describe("askDetails", () => {
   it("shows what goes with a command, without the agent's words about it", () => {
@@ -21,5 +21,13 @@ describe("askDetails", () => {
     expect(askDetails(input, null, "Write")).toEqual([["file_path", "/work/a.ts"]]);
     expect(askDetails(input, null, "Write /work/a.ts")).toEqual([]);
     expect(askDetails(undefined, null, "Write")).toEqual([]);
+  });
+});
+
+describe("rejectEndsTurn", () => {
+  it("is about the agent's own requests, not the cards Plyfold shows for itself", () => {
+    expect(rejectEndsTurn("codex", "perm-3")).toBe(true);
+    expect(rejectEndsTurn("codex", "plyfold-3")).toBe(false);
+    expect(rejectEndsTurn("claude-code", "perm-3")).toBe(false);
   });
 });

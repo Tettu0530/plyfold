@@ -41,7 +41,7 @@ pub fn target(wt: &Worktree) -> Option<String> {
 }
 
 fn is_ancestor(dir: &std::path::Path, commit: &str, of: &str) -> bool {
-    crate::git_command().args(["merge-base", "--is-ancestor", commit, of]).current_dir(dir).status().is_ok_and(|s| s.success())
+    crate::git_in(dir).args(["merge-base", "--is-ancestor", commit, of]).status().is_ok_and(|s| s.success())
 }
 
 pub fn status(wt: &Worktree) -> Result<WtStatus, WorktreeError> {
@@ -362,7 +362,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
     if let Some(t) = st.target.as_deref() {
         args.extend(["--base", t]);
     }
-    let out = crate::command("gh").args(&args).current_dir(&wt.path).output()?;
+    let out = crate::pinned::command_in("gh", &wt.path).args(&args).output()?;
     if !out.status.success() {
         return Err(fail(plyfold_i18n::tr!(
             "PR を作成できませんでした（ブランチは push 済みです）: {}",

@@ -14,6 +14,12 @@ export function askDetails(input: Record<string, unknown> | undefined, commandKe
   return entries.filter(([k, v]) => paths.includes(k) && typeof v === "string" && !title.includes(v)).map(([k, v]) => [k, text(v)]);
 }
 
+/**
+ * Whether declining ends the turn. It differs by agent (docs/probe-findings.md), and a card Plyfold shows for itself
+ * (its id starts with "plyfold-") never does
+ */
+export const rejectEndsTurn = (agent: string, permissionId: string) => agent === "codex" && !permissionId.startsWith("plyfold-");
+
 export function AskText({ Icon, title, command, details = [] }: { Icon: LucideIcon; title: string; command?: string | null; details?: [string, string][] }) {
   return (
     <>
