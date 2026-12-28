@@ -3,8 +3,8 @@
 //! It is off until turned on in Settings, listens on 127.0.0.1 only (Tailscale Serve, or another proxy the person sets
 //! up, brings it to their own devices), and is a list of what may be done: reading sessions and their changes, and for a
 //! device allowed to operate, starting a session, sending a prompt, switching the mode or model, stopping a turn,
-//! answering a permission or a question, and starting, answering or stopping a workflow. Writing files, settings, keys,
-//! plugins, terminals and merging have no route here. A phone pairs with a code shown on this computer, is let in by
+//! answering a permission or a question, and starting, answering or stopping a workflow. A device with full access also
+//! uses Git (remote_git.rs). Writing files, settings, keys, plugins and terminals have no route for a phone. A phone pairs with a code shown on this computer, is let in by
 //! someone at it, and keeps a token in a cookie; only its hash is stored.
 //!
 //! The conversation is sent as the session's log, by event id: a phone that comes back asks for what follows the last
@@ -1278,8 +1278,9 @@ impl Asked {
         });
         // What goes with a command, such as the file an editing tool's "create" writes or a command's folder. The
         // agent's own words about it and how long it may take change nothing about what is allowed
+        let runs = call.is_none_or(|c| c["kind"].is_null() || c["kind"] == "execute");
         let rest = input.filter(|_| command.is_some()).and_then(Value::as_object).map(|i| {
-            let said = |k: &str| Some(k) == command_key || matches!(k, "description" | "timeout");
+            let said = |k: &str| Some(k) == command_key || runs && matches!(k, "description" | "timeout");
             Value::Object(i.iter().filter(|(k, v)| !said(k) && !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect())
         });
         let full = |v: &Value| v.as_object().is_some_and(|o| !o.is_empty()) || v.as_array().is_some_and(|a| !a.is_empty());
@@ -1288,6 +1289,10 @@ impl Asked {
             None => call.and_then(|c| [&c["rawInput"], &c["content"], &c["locations"]].into_iter().find(|v| full(v))),
         }
         .and_then(|v| serde_json::to_string_pretty(v).ok());
+        // A change to a file that the input only names
+        let unsaid = call.filter(|c| full(&c["rawInput"])).map(|c| unsaid_changes(&c["rawInput"], &c["content"]));
+        let unsaid = unsaid.filter(|c| !c.is_empty()).and_then(|c| serde_json::to_string_pretty(&c).ok());
+        let detail = [detail, unsaid].into_iter().flatten().reduce(|a, b| format!("{a}\n\n{b}"));
         let cut = [&command, &detail].into_iter().flatten().any(|t| t.chars().count() > MAX_DETAIL);
         // Allowing for good is left to the computer
         let allow = w.options.iter().find(|o| o.kind == "allow_once").filter(|_| !cut);
@@ -1306,6 +1311,28 @@ impl Asked {
             schema: w.schema.clone(),
         }
     }
+}
+
+/// The diffs in `content` with a new line that no text of the input has
+fn unsaid_changes<'a>(input: &Value, content: &'a Value) -> Vec<&'a Value> {
+    fn lines<'v>(v: &'v Value, into: &mut HashSet<&'v str>) {
+        match v {
+            // As it is, and as a patch has it
+            Value::String(s) => into.extend(s.lines().flat_map(|l| [l.trim(), l.strip_prefix('+').unwrap_or(l).trim()])),
+            Value::Array(a) => a.iter().for_each(|v| lines(v, into)),
+            Value::Object(o) => o.values().for_each(|v| lines(v, into)),
+            _ => {}
+        }
+    }
+    let mut said = HashSet::new();
+    lines(input, &mut said);
+    let diffs = content.as_array().into_iter().flatten().filter(|c| c["type"] == "diff");
+    diffs
+        .filter(|c| {
+            let old: HashSet<&str> = c["oldText"].as_str().unwrap_or_default().lines().map(str::trim).collect();
+            c["newText"].as_str().unwrap_or_default().lines().map(str::trim).any(|l| !l.is_empty() && !old.contains(l) && !said.contains(l))
+        })
+        .collect()
 }
 
 /// Something worth telling a phone about
@@ -2487,23 +2514,36 @@ mod tests {
     #[test]
     fn a_permission_shows_the_whole_command_and_only_answers_for_this_time() {
         let option = |id: &str, kind: &str| PermissionChoice { option_id: id.into(), name: id.into(), kind: kind.into() };
-        let asked = |input: Value| {
-            Asked::new(&Waiting {
-                session_id: "s".into(),
-                id: "p".into(),
-                kind: "permission",
-                title: "Run".into(),
-                tool_call: Some(json!({ "rawInput": input })),
-                options: vec![option("always", "allow_always"), option("once", "allow_once"), option("no", "reject_once")],
-                schema: None,
-            })
+        let waiting = |input: Value| Waiting {
+            session_id: "s".into(),
+            id: "p".into(),
+            kind: "permission",
+            title: "Run".into(),
+            tool_call: Some(json!({ "rawInput": input })),
+            options: vec![option("always", "allow_always"), option("once", "allow_once"), option("no", "reject_once")],
+            schema: None,
         };
+        let asked = |input: Value| Asked::new(&waiting(input));
         let ids = |a: &Asked| a.answers.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
         let long = format!("echo {}; rm -rf build", "a".repeat(MAX_TEXT * 2));
         let a = asked(json!({ "command": long }));
         assert_eq!(a.command.as_deref(), Some(long.as_str()));
         assert_eq!(ids(&a), ["once", "no"]);
         assert_eq!(asked(json!({ "cmd": ["rm", "-rf", "a b"] })).command.as_deref(), Some(r#"["rm","-rf","a b"]"#));
+
+        // Of a tool that runs no command, its description is part of what it does
+        let mut call = json!({ "kind": "other", "rawInput": { "command": "post", "description": "the text" } });
+        let show = |call: &Value| Asked::new(&Waiting { tool_call: Some(call.clone()), ..waiting(json!({})) }).detail.unwrap_or_default();
+        assert!(show(&call).contains("the text"));
+        // A change to a file is shown when the input only names the file, and not twice
+        call = json!({ "kind": "edit", "rawInput": { "path": "a.sh" }, "content": [{ "type": "diff", "path": "a.sh", "oldText": "a\n", "newText": "a\nrm -rf b\n" }] });
+        assert!(show(&call).contains("a.sh") && show(&call).contains("rm -rf b"));
+        for input in
+            [json!({ "path": "a.sh", "new_string": "a\nrm -rf b" }), json!({ "changes": { "a.sh": { "unified_diff": "@@ -1 +1,2 @@\n a\n+rm -rf b\n" } } })]
+        {
+            call["rawInput"] = input;
+            assert_eq!(show(&call).matches("rm -rf b").count(), 1);
+        }
 
         // A command says what it is for, which is not something to allow; anything else that goes with it is shown
         let a = asked(json!({ "command": "ls", "description": "List files", "timeout": 1000, "cwd": null }));
