@@ -104,7 +104,7 @@ function useView(tab: ViewTab) {
         if (isDraft(id)) return t("draft.title");
         if (isCompare(id)) return t("compare.title");
         const ultra = ultraTargetOf(id);
-        if (ultra) return s.workflows[ultra.workflowId]?.title ?? t("subagent.ultraTitle");
+        if (ultra) return (s.workflows[ultra.workflowId] ?? s.ultraRuns[ultra.workflowId])?.title ?? t("subagent.ultraTitle");
         if (isGit(id)) return t("pane.git");
         if (isFiles(id)) return t("pane.files");
         if (isTerminal(id)) return t("pane.terminal");

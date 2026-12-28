@@ -19,6 +19,7 @@ import type {
   WorkflowRecord,
   PendingMail,
   QueuedTask,
+  UltraRun,
 } from "@/lib/types";
 import type { Attached } from "@/lib/attachments";
 import type { UltraForm } from "@/components/pane/ultraForm";
@@ -200,7 +201,8 @@ export interface State extends PaneTabs {
    * Open a session the way the sidebar does: as a tab of the active pane, or where it is open already, in this view or
    * another. An empty pane that was split off takes it from another view
    */
-  switchToSession: (id: string) => Promise<void>;
+  /** `itself`: its conversation, also when an Ultra Workflow is listed in its place */
+  switchToSession: (id: string, itself?: boolean) => Promise<void>;
   /** Put a session, with its companion tabs, in a view of its own */
   openInNewView: (id: string) => Promise<void>;
   /** The views open as tabs in the title bar (see state/viewTabs.ts); the one with `view: null` is on screen */
@@ -457,6 +459,11 @@ export interface State extends PaneTabs {
   failedWorkflows: Record<string, number>;
   dismissFailedWorkflow: (id: string) => void;
   loadWorkflows: (sessionId: string) => Promise<void>;
+  /** Every Ultra Workflow by id, as the sidebar lists it (see ultraRuns.ts) */
+  ultraRuns: Record<string, UltraRun>;
+  /** Read them again, from this computer or a linked one */
+  loadUltraRuns: (pc?: string | null) => Promise<void>;
+  renameUltra: (run: UltraRun, title: string) => Promise<void>;
   reopen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Stop the agent (the log and worktree remain) */

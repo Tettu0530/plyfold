@@ -66,7 +66,7 @@ export const draft = {
   startBranchNone: "一致するブランチがありません",
   startBranchTitle: "開始ブランチ: {branch}",
   modeUltra: "Ultra ワークフロー",
-  ultraDetail: "オーケストレーターが計画を立て、タスクに分けて進めます。始める前に承認の確認が出ます。",
+  ultraDetail: "オーケストレーターが計画を立て、下の制限の中でタスクに分けて進めます。",
   profile: "プロファイル",
   chooseProfile: "プロファイルを選択",
   computerRow: "パソコン",

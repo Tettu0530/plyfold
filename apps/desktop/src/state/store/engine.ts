@@ -22,6 +22,7 @@ import { applyLang, applyScale } from "./settings";
 import { leaves } from "../layout";
 import { changeView } from "./views";
 import { computerOf } from "@/lib/computerMark";
+import { standsForUltra, withRun } from "./ultraRuns";
 import { followLinks, rememberedSessions } from "./links";
 
 /** Engine event listener (only one per window, even if the store is reloaded during development) */
@@ -127,10 +128,12 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
             if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }), true);
             if (e.workflow.status === "failed") note(t("store.notifyWorkflowFailed", { title: e.workflow.title }));
           }
+          if (e.workflow.ultra && !get().ultraRuns[e.workflow.id]) void get().loadUltraRuns(computerOf(e.workflow.id));
           const failedNow = before?.status === "running" && e.workflow.status === "failed";
           set((s) => ({
             workflows: { ...s.workflows, [e.workflow.id]: mergeWorkflow(s.workflows[e.workflow.id], e.workflow) },
             workflowsBySession: indexWorkflows(s.workflowsBySession, [e.workflow]),
+            ultraRuns: withRun(s.ultraRuns, e.workflow),
             ...(failedNow ? { failedWorkflows: { ...s.failedWorkflows, [e.workflow.id]: e.workflow.finished_at ?? Date.now() } } : {}),
           }));
           return;
@@ -213,7 +216,10 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
           }
           // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)
           if (e.type === "turn_ended") {
-            const shown = visibleSessions(s).includes(e.session_id) && document.hasFocus();
+            // One that stands for an Ultra Workflow is seen in that workflow's tab
+            const inView = (id: string | null) =>
+              id === e.session_id || (!!id && ultraTargetOf(id)?.sessionId === e.session_id && standsForUltra(s.ultraRuns, e.session_id));
+            const shown = visibleSessions(s).some(inView) && document.hasFocus();
             if (!shown) patch.unread = { ...s.unread, [e.session_id]: { at: Date.now(), error: !!e.error } };
           }
           return Object.keys(patch).length ? patch : s;
@@ -267,6 +273,7 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
         if (openTabs({ ...get(), ...back }).length) set(back);
       }
       void get().loadRepoNames();
+      void get().loadUltraRuns();
       void api.scheduledResumes().then(
         (list) => set((s) => ({ resumes: { ...s.resumes, ...Object.fromEntries(list) } })),
         () => {},

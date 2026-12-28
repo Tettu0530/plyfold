@@ -7,6 +7,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   search: "Search",
   empty: "No sessions",
   renameLabel: "Session name",
+  renameUltra: "Workflow name",
   unread: "Has unread notifications",
   profiles: "Profiles",
   settings: "Settings",

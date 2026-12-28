@@ -44,6 +44,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
       delete workflows[wid];
     }
   }
+  const lostRuns = Object.values(s.ultraRuns).filter((r) => removed.has(r.session_id));
   let sideChats = withoutKeys(s.sideChats, removed);
   for (const [mainId, side] of Object.entries(sideChats)) {
     if (!side.id || !removed.has(side.id)) continue;
@@ -57,6 +58,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
     subagentsByParent: withoutKeys(s.subagentsByParent, removed),
     workflows,
     workflowsBySession: withoutKeys(s.workflowsBySession, removed),
+    ultraRuns: withoutKeys(s.ultraRuns, new Set(lostRuns.map((r) => r.id))),
     sideChats,
     sideQuotes: withoutKeys(s.sideQuotes, removed),
     sidePanels: withoutKeys(s.sidePanels, removed),

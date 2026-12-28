@@ -35,7 +35,7 @@ pub use tool_activity::{ToolActivity, ToolTally};
 pub(crate) use usage::usage_kind;
 pub use usage::{ResultCursor, UsageEvent};
 pub use workflow::{
-    Access, AuditEntry, UltraFollowUp, UltraState, UltraTask, UltraTaskStatus, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion,
+    Access, AuditEntry, UltraFollowUp, UltraRun, UltraState, UltraTask, UltraTaskStatus, WorkflowAgent, WorkflowGovernance, WorkflowOption, WorkflowQuestion,
     WorkflowRecord, WorkflowStatus,
 };
 

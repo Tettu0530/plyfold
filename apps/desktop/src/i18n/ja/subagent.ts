@@ -187,7 +187,7 @@ export const subagent = {
   ultraNoBudget: "上限なし",
   ultraGoalPlaceholder: "達成したい目標と、完了とみなす条件を入力",
   ultraOrchestratorProfile: "オーケストレーターのプロファイル",
-  ultraSend: "承認に回す",
+  ultraSend: "開始",
   ultraGoalMissing: "目標を書いてください。",
   ultraGoalTooLong: "目標は {bytes} バイトまでです。短くしてください。",
   ultraProfileMissing: "プロファイルが見つかりません。一覧から選び直してください。",

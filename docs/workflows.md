@@ -286,7 +286,8 @@ sessions it starts are a script workflow's. Use it for a large goal whose steps 
 | `max_sessions` | Sessions it may start besides the orchestrator | 50 |
 | `concurrency` | Task sessions working at once (the orchestrator takes no place) | 4, at most 8 |
 
-The person allows it on the same approval card as a workflow. Instead of a script, the card shows the goal and the
+One the person starts in the window runs at once: they set its limits there. One an agent asks for waits for the person
+on the same approval card as a workflow. Instead of a script, the card shows the goal and the
 orchestrator's profile, with the allowed profiles, the access ceiling (which the person can lower), the commands and
 the limits. Nothing is checked by a dry run, since there is no script. Once allowed, Plyfold starts the orchestrator
 in a worktree of its own, a child of the asking session like any workflow session, and sends it the instructions
@@ -358,10 +359,10 @@ their access, how many) and the commands its checks may run. Each row says what 
 with the engine's defaults: any profile for its tasks, `full_access` as the
 ceiling, no commands, 50 sessions, 4 at once, no budget. The form checks what `run_ultra_workflow` would refuse (an
 empty goal or one over 20,000 bytes, an unknown profile, more than 10 commands or one over 500 bytes, numbers out of
-range) before sending. Sending records the request as `run_ultra_workflow` does, from that session (the draft starts
-its session first, without a prompt) and opens the workflow's own tab, which shows the request in full; nothing runs
-until the person allows it there or on the card above the asking session's composer. From a draft, the tab takes the
-draft's place. The result comes back to the asking session as a message, as for any workflow.
+range) before sending. Starting it asks nothing more, since the person chose the limits (unrestricted access is
+confirmed when it is chosen). It runs under that session (the draft starts its session first, without a prompt), in the
+workflow's own tab. From a draft, the tab takes the draft's place. A request from an agent is shown in the tab in full,
+and nothing runs until the person allows it there or on the card above the asking session's composer. The result comes back to the asking session as a message, as for any workflow.
 
 **Following.** An Ultra Workflow has a tab of its own (`ultra:<session>:<workflow>`, `UltraPane.tsx`), which comes back
 after a restart. It opens from the strip on top of the asking session while the workflow waits or runs, from its card
@@ -389,6 +390,12 @@ The side column holds the rest (over the main one in a narrow pane). It can be c
 
 While it waits to be allowed, the main column has the goal, the commands and the access to choose, and the limits stay
 beside them. While its session starts, the same screen says so (`UltraStarting.tsx`; both use `UltraFrame.tsx`).
+
+**In the sidebar.** `ultra_runs` lists every Ultra Workflow in a few fields each, kept in the store as `ultraRuns`
+(`state/store/ultraRuns.ts`), since whole records are read per session and dropped again. A session in which nothing had
+been said before the workflow was asked for (`own`) is there only for it: `UltraRow.tsx` takes the place of its row, and
+opening the session from search or a notification opens the workflow, unless the session itself waits for an answer or
+failed. In other sessions the workflow gets a row below the session's.
 
 **Carrying it on.** Below an ended Ultra Workflow (done, failed or stopped, but not one that was never allowed) is a box
 for a change or more work; after a failure or a stop it may be sent empty, to go on from where it was. Only the person

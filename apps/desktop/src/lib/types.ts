@@ -445,6 +445,23 @@ export interface UltraState {
   follow_ups?: UltraFollowUp[];
 }
 
+/** An Ultra Workflow as one row of the list of sessions */
+export interface UltraRun {
+  id: string;
+  session_id: string;
+  title: string;
+  status: WorkflowStatus;
+  /** It has a question for the person */
+  asks: boolean;
+  created_at: number;
+  finished_at: number | null;
+  /** Tasks settled, of those in the plan */
+  done: number;
+  total: number;
+  /** Its session was started for it: nothing had been said there before */
+  own: boolean;
+}
+
 export interface UltraFollowUp {
   /** Empty: to go on from where it stopped */
   prompt: string;

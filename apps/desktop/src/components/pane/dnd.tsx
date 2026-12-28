@@ -17,7 +17,8 @@ import { sidebarTarget, type ReorderTarget } from "../sidebarDrop";
 
 type Zone = Edge | "center";
 export type DragItem =
-  | { kind: "session"; id: string; title: string; agent: string }
+  /** `tab`: what opens in its place (an Ultra Workflow's tab) */
+  | { kind: "session"; id: string; title: string; agent?: string; tab?: string }
   | { kind: "tab"; id: string; title: string; agent?: string }
   | { kind: "pane"; slot: number; title: string; agent?: string }
   /** A view's tab in the title bar, dragged to reorder the views */
@@ -111,11 +112,13 @@ function hitTest(x: number, y: number, item: DragItem): Target | null {
   const [edge, distance] = distances.reduce((nearest, current) => (current[1] < nearest[1] ? current : nearest));
   const sizeOK = edge === "left" || edge === "right" ? rect.width / 2 >= MIN_W : rect.height / 2 >= MIN_H;
   const zone = distance < EDGE && sizeOK ? edge : "center";
-  if (item.kind !== "pane" && paneOf(state, item.id) === slot) {
+  if (item.kind !== "pane" && paneOf(state, tabIdOf(item)) === slot) {
     if (zone === "center" || tabsAt(state, slot).length === 1) return null;
   }
   return { slot, zone, rect };
 }
+
+const tabIdOf = (item: Extract<DragItem, { id: string }>) => (item.kind === "session" && item.tab) || item.id;
 
 function drop(item: DragItem, target: Target) {
   if (target.zone === "reorder") return target.apply();
@@ -132,7 +135,7 @@ function drop(item: DragItem, target: Target) {
   }
   if (item.kind === "tab" && paneOf(s, item.id) === undefined) return;
   if (item.kind === "session" && !s.sessions[item.id]) return;
-  s.dropTab(item.id, slot, zone === "insert" ? target.index : zone === "center" ? undefined : zone);
+  s.dropTab(tabIdOf(item), slot, zone === "insert" ? target.index : zone === "center" ? undefined : zone);
 }
 
 /**

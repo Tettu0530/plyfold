@@ -3502,7 +3502,9 @@ async fn only_the_person_asks_for_unrestricted_access() {
 
     let w = eng.request_ultra_workflow_by_person(&parent.id, ultra_request("Ship it", extra)).await.unwrap();
     assert_eq!(w.governance.access, Access::Unrestricted);
-    eng.deny_workflow(&w.id).await.unwrap();
+    assert_eq!(w.status, plyfold_store::WorkflowStatus::Running, "the person who starts it is not asked again");
+    assert!(eng.ultra_runs().unwrap()[0].own);
+    eng.stop_workflow(&w.id).await.unwrap();
     eng.close_session(&parent.id).await.unwrap();
 }
 
@@ -3746,6 +3748,8 @@ async fn an_ended_ultra_workflow_is_carried_on_by_the_same_orchestrator() {
         .unwrap();
     let (w, orch) = running_ultra(&eng, &parent.id, "hang", json!({ "max_sessions": 1 }), None).await;
     assert!(eng.continue_ultra_workflow(&w.id, "More").is_err(), "it still runs");
+    eng.rename_workflow(&w.id, " A better name ").unwrap();
+    assert!(eng.rename_workflow(&w.id, " ").is_err());
     eng.orchestrator_call(&orch, "plan_set", json!({ "tasks": [{ "id": "a", "title": "First" }] })).await.unwrap();
     eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "hi" })).await.unwrap();
     eng.orchestrator_call(&orch, "task_wait", json!({ "ids": ["a"] })).await.unwrap();
@@ -3777,6 +3781,7 @@ async fn an_ended_ultra_workflow_is_carried_on_by_the_same_orchestrator() {
     let done = ultra_finished(&eng, &w.id).await;
     assert_eq!(done.status, WorkflowStatus::Done, "{:?}", done.error);
     assert_eq!(done.result.unwrap()["summary"], "Second part");
+    assert_eq!(done.title, "A better name", "kept as it runs and ends");
     let u = done.ultra.unwrap();
     assert_eq!(u.tasks.iter().map(|t| t.status).collect::<Vec<_>>(), [UltraTaskStatus::Done, UltraTaskStatus::Ended]);
     assert_eq!(done.agents.iter().filter(|a| a.session == orch).count(), 1, "no second orchestrator");

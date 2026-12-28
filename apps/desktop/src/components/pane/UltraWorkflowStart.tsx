@@ -1,9 +1,8 @@
 // Starting an Ultra Workflow from the window: the goal, and a row each for the orchestrator, the tasks and the checks,
-// which together are the limits the approval shows. Sending it asks for approval exactly as run_ultra_workflow does, so the card above
-// the composer follows
+// which together are the limits it runs under. It starts at once: the person has just set them
 import { useProfilesOf } from "@/state/store/links";
 import { useState } from "react";
-import { Check, Send, SlidersHorizontal, SquareTerminal, Users, Workflow, X } from "lucide-react";
+import { Check, Play, SlidersHorizontal, SquareTerminal, Users, Workflow, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -337,7 +336,7 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <Button type="submit" size="sm" disabled={busy} className="h-7 gap-1.5 px-2.5">
-          <Send className="size-3.5" aria-hidden />
+          <Play className="size-3.5" aria-hidden />
           {t("subagent.ultraSend")}
           <Keys keys={["cmd", "enter"]} onPrimary />
         </Button>

@@ -56,22 +56,16 @@ export const STATUS_KEY = {
   denied: "subagent.wfStatusDenied",
 } as const;
 
+export function StatusSign({ status, className = "size-3.5" }: { status: WorkflowStatus; className?: string }) {
+  if (status === "pending") return <ShieldQuestion className={cn(className, "text-permission")} aria-hidden />;
+  if (status === "running") return <Spinner className={cn(className, "text-working")} aria-hidden />;
+  if (status === "failed") return <CircleX className={cn(className, "text-error")} aria-hidden />;
+  const Icon = status === "done" ? CircleCheck : status === "stopped" ? Square : Circle;
+  return <Icon className={cn(className, status === "stopped" && "size-3", "text-muted-foreground")} aria-hidden />;
+}
+
 export function StatusMark({ status }: { status: WorkflowStatus }) {
   const t = useT();
-  const icon =
-    status === "pending" ? (
-      <ShieldQuestion className="size-3.5 text-permission" aria-hidden />
-    ) : status === "running" ? (
-      <Spinner className="size-3.5 text-working" aria-hidden />
-    ) : status === "failed" ? (
-      <CircleX className="size-3.5 text-error" aria-hidden />
-    ) : status === "done" ? (
-      <CircleCheck className="size-3.5 text-muted-foreground" aria-hidden />
-    ) : status === "stopped" ? (
-      <Square className="size-3 text-muted-foreground" aria-hidden />
-    ) : (
-      <Circle className="size-3.5 text-muted-foreground" aria-hidden />
-    );
   return (
     <span
       className={cn(
@@ -79,7 +73,7 @@ export function StatusMark({ status }: { status: WorkflowStatus }) {
         status === "failed" ? "text-error" : status === "pending" ? "text-permission" : "text-muted-foreground",
       )}
     >
-      {icon}
+      <StatusSign status={status} />
       {t(STATUS_KEY[status])}
     </span>
   );

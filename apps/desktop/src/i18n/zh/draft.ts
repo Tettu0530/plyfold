@@ -68,7 +68,7 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchNone: "没有匹配的分支",
   startBranchTitle: "起始分支：{branch}",
   modeUltra: "Ultra 工作流",
-  ultraDetail: "编排者制定计划并分配任务。运行前会先请求审批。",
+  ultraDetail: "编排者制定计划，并在下方的限制内分配任务。",
   profile: "配置文件",
   chooseProfile: "选择配置文件",
   computerRow: "电脑",

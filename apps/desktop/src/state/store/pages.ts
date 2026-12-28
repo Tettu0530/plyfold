@@ -21,11 +21,12 @@ import {
 } from "../paneIds";
 import { paneOf, tabsAt } from "../paneTabs";
 import { putAway, viewWith } from "../viewTabs";
-import { openTabs, swapTab } from "./tabs";
+import { markTabRead, openTabs, swapTab } from "./tabs";
 import { canonicalSubagentId } from "../transcript";
 import { leaves } from "../layout";
 import { shownTabs } from "../sessionLayouts";
 import { loadSession } from "./history";
+import { standsForUltra } from "./ultraRuns";
 
 function readRecentFiles(): RecentFile[] {
   try {
@@ -158,6 +159,7 @@ export const pageActions = (set: SetState, get: GetState) =>
       // Shown already, here or in another view: go there. Else a tab next to the session that asked, when it is on screen
       const known = paneOf(s, pane) !== undefined || !!viewWith(s.viewTabs, pane);
       void s.openInPane(pane, known ? undefined : paneOf(s, sessionId));
+      if (standsForUltra(s.ultraRuns, sessionId)) markTabRead(get(), sessionId);
     },
 
     openSidePanel: (sessionId, panel) => {

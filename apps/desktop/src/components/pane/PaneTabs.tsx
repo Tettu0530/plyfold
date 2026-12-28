@@ -85,7 +85,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
   });
   const ultra = useStore((s) => {
     const target = ultraTargetOf(id);
-    return target ? s.workflows[target.workflowId] : undefined;
+    return target ? (s.workflows[target.workflowId] ?? s.ultraRuns[target.workflowId]) : undefined;
   });
   const asking = useStore((s) => isAsking(s.pending[id]));
   const resting = useStore((s) => isResting(s.sessions[id]));
@@ -106,7 +106,8 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
       if (r.status === "awaiting_permission" || awaitsWorkflow(s, session)) return "permission";
       return null;
     };
-    if (ultra) return ultra.status === "pending" ? "permission" : ultra.status === "running" && ultra.question ? "question" : null;
+    if (ultra)
+      return ultra.status === "pending" ? "permission" : ultra.status === "running" && ("asks" in ultra ? ultra.asks : ultra.question) ? "question" : null;
     const main = kind(id);
     if (main === "permission") return "permission";
     const side = s.sideChats[id]?.id;

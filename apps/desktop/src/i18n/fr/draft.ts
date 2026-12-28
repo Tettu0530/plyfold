@@ -70,7 +70,7 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchNone: "Aucune branche ne correspond",
   startBranchTitle: "Branche de départ : {branch}",
   modeUltra: "Workflow Ultra",
-  ultraDetail: "L’orchestrateur établit un plan et répartit les tâches. Votre autorisation est demandée avant toute exécution.",
+  ultraDetail: "L’orchestrateur établit un plan et répartit les tâches, dans les limites ci-dessous.",
   profile: "Profil",
   chooseProfile: "Choisir un profil",
   computerRow: "Ordinateur",

@@ -14,6 +14,7 @@ import {
   Search,
   Settings,
   Square,
+  Workflow,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -25,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { MIN_QUERY, searchSessions, type SessionHit } from "@/state/find";
 import { comparisonMatches, comparisonsOf, fileMatches, sessionMatches } from "@/state/jump";
 import { restoreTranscript, useStore, isListedRecord, type SessionView } from "@/state/store";
+import { standsForUltra } from "@/state/store/ultraRuns";
 import type { TranscriptItem } from "@/state/transcript";
 import { ProviderLogo } from "./icons";
 import { Keys } from "./Keys";
@@ -151,7 +153,11 @@ function SearchCardContent() {
           label: r.title,
           hint: byBranch ? (r.branch ?? undefined) : repoLabel(r),
           mono: byBranch,
-          icon: <ProviderLogo agent={r.agent} className="text-muted-foreground" />,
+          icon: standsForUltra(useStore.getState().ultraRuns, r.id) ? (
+            <Workflow className="size-3.5 text-muted-foreground" />
+          ) : (
+            <ProviderLogo agent={r.agent} className="text-muted-foreground" />
+          ),
           run: () => void switchToSession(r.id),
         };
       });
@@ -198,7 +204,7 @@ function SearchCardContent() {
             icon: <MessageSquare className="size-3.5" />,
             run: () => {
               const query = q.trim();
-              void switchToSession(h.sessionId)
+              void switchToSession(h.sessionId, true)
                 .catch(() => {})
                 .then(() => useStore.getState().showFind(h.sessionId, query, h.matchIndex));
             },

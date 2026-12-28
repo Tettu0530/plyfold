@@ -4,6 +4,7 @@ import type { sessionMenu as source } from "../ja/sessionMenu";
 export const sessionMenu: Record<keyof typeof source, string> = {
   openInNewView: "새 화면에서 열기",
   rename: "이름 변경",
+  openConversation: "대화 열기",
   stop: "중지",
   fork: "분기…",
   forkTitle: "‘{title}’ 분기",

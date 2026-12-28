@@ -7,6 +7,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   search: "Поиск",
   empty: "Нет сеансов",
   renameLabel: "Название сеанса",
+  renameUltra: "Название рабочего процесса",
   unread: "Есть непрочитанные уведомления",
   profiles: "Профили",
   settings: "Настройки",

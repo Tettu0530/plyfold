@@ -7,6 +7,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   search: "搜索",
   empty: "没有会话",
   renameLabel: "会话名称",
+  renameUltra: "工作流名称",
   unread: "有未读通知",
   profiles: "配置文件",
   settings: "设置",

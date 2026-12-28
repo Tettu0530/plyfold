@@ -5,6 +5,7 @@ export const sidebar = {
   search: "検索",
   empty: "セッションはありません。",
   renameLabel: "セッションの名前",
+  renameUltra: "ワークフロー名",
   unread: "未読の通知があります",
   profiles: "プロファイル",
   settings: "設定",

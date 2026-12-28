@@ -4,6 +4,7 @@ import type { GetState, SetState, State } from "./types";
 import { captureView, filterView, type SessionLayout, shownTabs, tabOwner, trimSaved, viewOwnerOf, type ViewShape } from "../sessionLayouts";
 import { newViewId, placeView, singleView, viewSessions, type ViewTab, viewWith } from "../viewTabs";
 import { storeApi } from "./access";
+import { ultraInstead } from "./ultraRuns";
 import { leaves } from "../layout";
 import { paneOf, placeTab, setTabs, tabsAt } from "../paneTabs";
 import { isListed, withoutKeys } from "./sessions";
@@ -109,8 +110,10 @@ export const viewActions = (set: SetState, get: GetState) =>
     sessionLayouts: readSessionLayouts(),
     viewOwner: null,
 
-    switchToSession: async (id) => {
+    switchToSession: async (id, itself = false) => {
       const s = get();
+      const ultra = itself ? null : ultraInstead(s, id);
+      if (ultra) return s.openUltra(id, ultra.id);
       const shape = shapeOf(s);
       const here = shownTabs(shape);
       const listed = s.sessions[id] && isListed(s.sessions[id]);

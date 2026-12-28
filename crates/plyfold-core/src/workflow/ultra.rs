@@ -342,7 +342,8 @@ impl Engine {
         self.record_ultra_request(parent, req, false).await
     }
 
-    /// The same from the person, who may also choose unrestricted access
+    /// The person starts an Ultra Workflow from the window, with limits they set there: it runs at once, without the
+    /// question an agent's request waits for
     pub async fn request_ultra_workflow_by_person(&self, parent: &str, req: UltraRequest) -> Result<WorkflowRecord, CoreError> {
         self.record_ultra_request(parent, req, true).await
     }
@@ -390,6 +391,11 @@ impl Engine {
             ultra: Some(UltraState { goal: goal.to_string(), orchestrator_profile: req.profile.unwrap_or(asking.profile), ..Default::default() }),
         };
         self.store().insert_workflow(&record)?;
+        if by_person {
+            // Who set the limits has allowed them by starting it
+            self.approve_workflow(&record.id, None)?;
+            return Ok(shown(self.store().get_workflow(&record.id)?));
+        }
         self.inner.emit(EngineEvent::Workflow { workflow: Arc::new(shown(record.clone())) });
         Ok(record)
     }

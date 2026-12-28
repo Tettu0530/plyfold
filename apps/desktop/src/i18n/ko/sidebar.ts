@@ -7,6 +7,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   search: "검색",
   empty: "세션 없음",
   renameLabel: "세션 이름",
+  renameUltra: "워크플로 이름",
   unread: "읽지 않은 알림이 있음",
   profiles: "프로필",
   settings: "설정",

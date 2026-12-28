@@ -112,6 +112,24 @@ pub struct UltraState {
     pub follow_ups: Vec<UltraFollowUp>,
 }
 
+/// An Ultra Workflow as one row of the list of sessions
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UltraRun {
+    pub id: String,
+    pub session_id: String,
+    pub title: String,
+    pub status: WorkflowStatus,
+    /// It has a question for the person
+    pub asks: bool,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+    /// Tasks settled (done or skipped), of those in the plan
+    pub done: usize,
+    pub total: usize,
+    /// Its session was started for it: nothing had been said there before
+    pub own: bool,
+}
+
 /// The person carried an Ultra Workflow on after it had ended: what they asked for, and what it had come to by then
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -448,6 +466,38 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let n = conn.prepare_cached("UPDATE workflows SET status = ?3 WHERE id = ?1 AND status = ?2")?.execute(params![id, from.as_str(), to.as_str()])?;
         Ok(n == 1)
+    }
+
+    /// Every Ultra Workflow, oldest first, as the list of sessions shows it
+    pub fn ultra_runs(&self) -> Result<Vec<UltraRun>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, session_id, title, status, question IS NOT NULL, created_at, finished_at, ultra,
+                    NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = w.session_id AND e.usage_kind = 'prompt' AND e.ts < w.created_at)
+             FROM workflows w WHERE ultra IS NOT NULL ORDER BY created_at, id",
+        )?;
+        let runs = stmt.query_map([], |r| {
+            let tasks = serde_json::from_str::<UltraState>(&r.get::<_, String>(7)?).unwrap_or_default().tasks;
+            Ok(UltraRun {
+                id: r.get(0)?,
+                session_id: r.get(1)?,
+                title: r.get(2)?,
+                status: WorkflowStatus::parse(&r.get::<_, String>(3)?),
+                asks: r.get(4)?,
+                created_at: r.get(5)?,
+                finished_at: r.get(6)?,
+                done: tasks.iter().filter(|t| matches!(t.status, UltraTaskStatus::Done | UltraTaskStatus::Skipped)).count(),
+                total: tasks.len(),
+                own: r.get(8)?,
+            })
+        })?;
+        Ok(runs.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn rename_workflow(&self, id: &str, title: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.prepare_cached("UPDATE workflows SET title = ?2 WHERE id = ?1")?.execute(params![id, title])?;
+        if n == 0 { Err(StoreError::NotFound(id.to_string())) } else { Ok(()) }
     }
 
     /// Workflows a session asked for, oldest first

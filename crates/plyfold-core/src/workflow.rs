@@ -296,11 +296,29 @@ impl Engine {
     }
 
     /// The workflows a session asked for, oldest first
+    /// Every Ultra Workflow, for the list of sessions
+    pub fn ultra_runs(&self) -> Result<Vec<plyfold_store::UltraRun>, CoreError> {
+        Ok(self.store().ultra_runs()?)
+    }
+
+    pub fn rename_workflow(&self, id: &str, title: &str) -> Result<(), CoreError> {
+        let title: String = title.trim().chars().take(MAX_TITLE).collect();
+        if title.is_empty() {
+            return Err(refused("The name is empty."));
+        }
+        self.store().rename_workflow(id, &title)?;
+        let running = self.inner.workflows.lock().unwrap().get(id).cloned();
+        match running {
+            Some(running) => self.change_workflow(&running, |w| w.title = title),
+            None => self.inner.emit(EngineEvent::Workflow { workflow: Arc::new(shown(self.store().get_workflow(id)?)) }),
+        }
+        Ok(())
+    }
+
     pub fn workflows(&self, session: &str) -> Result<Vec<WorkflowRecord>, CoreError> {
         Ok(self.store().workflows_of(session)?.into_iter().map(shown).collect())
     }
 
-    /// The full record, script included
     /// How long a run_workflow call may wait for the person to allow it: as long as the asking agent waits for a tool
     /// (Claude Code waits long; Codex gives up after a minute, and others are assumed to be as strict)
     pub fn approval_wait(&self, parent: &str) -> Duration {

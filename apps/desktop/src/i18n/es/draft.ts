@@ -70,7 +70,7 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchNone: "Ninguna rama coincide",
   startBranchTitle: "Rama de inicio: {branch}",
   modeUltra: "Flujo de trabajo Ultra",
-  ultraDetail: "El orquestador hace un plan y reparte las tareas. Se pide tu aprobación antes de ejecutar nada.",
+  ultraDetail: "El orquestador hace un plan y reparte las tareas, dentro de los límites de abajo.",
   profile: "Perfil",
   chooseProfile: "Elegir un perfil",
   computerRow: "Equipo",

@@ -117,6 +117,7 @@ const RESULTS: Record<string, (m: Marker, r: unknown) => unknown> = {
   list_profiles: (m, r) => (r as { name: string }[]).map(m.profile),
   usage_summary: (m, r) => (r as { profile: string }[]).map((u) => ({ ...u, profile: m.one(u.profile) })),
   workflows: (m, r) => (r as WorkflowRecord[]).map(m.workflow),
+  ultra_runs: (m, r) => (r as { id: string; session_id: string }[]).map((v) => ({ ...v, id: m.one(v.id), session_id: m.one(v.session_id) })),
   request_ultra_workflow: (m, r) => m.workflow(r as WorkflowRecord),
   workflow_activity: (m, r) => Object.fromEntries(Object.entries(r as object).map(([id, v]) => [m.one(id), v])),
   scheduled_resumes: firstOfPair,

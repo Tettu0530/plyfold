@@ -68,7 +68,7 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchNone: "No branches match",
   startBranchTitle: "Start branch: {branch}",
   modeUltra: "Ultra Workflow",
-  ultraDetail: "The orchestrator makes a plan and hands out its tasks. You approve the request before anything runs.",
+  ultraDetail: "The orchestrator makes a plan and hands out its tasks, within the limits below.",
   profile: "Profile",
   chooseProfile: "Choose a profile",
   computerRow: "Computer",

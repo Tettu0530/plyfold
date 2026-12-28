@@ -132,6 +132,7 @@ async function refresh(pc: string) {
       return { sessions, mail, resumes: { ...kept, ...Object.fromEntries(resumes) } };
     });
     forgetSessions(gone);
+    void storeApi.getState().loadUltraRuns(pc);
     useLinks.setState((l) => ({ connected: { ...l.connected, [pc]: true }, profiles: { ...l.profiles, [pc]: profiles } }));
     remember();
     for (const id of visibleSessions(storeApi.getState()))

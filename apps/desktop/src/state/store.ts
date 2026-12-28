@@ -29,6 +29,7 @@ import { removalActions } from "./store/removal";
 import { taskActions } from "./store/tasks";
 import { settingsActions } from "./store/settings";
 import { manageActions } from "./store/manage";
+import { ultraRunActions } from "./store/ultraRuns";
 import { engineActions } from "./store/engine";
 
 // Re-exported so components get these from the same import as the store they read them with
@@ -216,6 +217,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
       }),
     ...forkActions(set, get),
     ...manageActions(set, get),
+    ...ultraRunActions(set, get),
 
     refreshProfiles: async () => {
       if (!inTauri) return;

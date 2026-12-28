@@ -189,7 +189,7 @@ export const subagent: Record<keyof typeof source, string> = {
   ultraNoBudget: "无上限",
   ultraGoalPlaceholder: "描述要达成的目标和完成的条件",
   ultraOrchestratorProfile: "编排者的配置",
-  ultraSend: "提交审批",
+  ultraSend: "开始",
   ultraGoalMissing: "请填写目标。",
   ultraGoalTooLong: "目标超过 {bytes} 字节，请缩短。",
   ultraProfileMissing: "找不到该配置，请从列表中重新选择。",

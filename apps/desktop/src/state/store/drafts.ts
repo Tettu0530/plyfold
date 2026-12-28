@@ -18,6 +18,7 @@ import { besideInViews } from "../viewTabs";
 import { applyStartingChoices, draftModelChoice, handoffPrompts, sendStartingPrompt } from "./starting";
 import { isDraft, ultraPaneOf } from "../paneIds";
 import { indexWorkflows, mergeWorkflow } from "./reduce";
+import { withRun } from "./ultraRuns";
 import { shownTabs } from "../sessionLayouts";
 import { loadSession } from "./history";
 import { askTrust, mayUse } from "../repoTrust";
@@ -218,9 +219,10 @@ export const draftActions = (set: SetState, get: GetState) =>
           ...withoutStartingUltra(s, session),
           workflows: { ...s.workflows, [workflow.id]: mergeWorkflow(s.workflows[workflow.id], workflow) },
           workflowsBySession: indexWorkflows(s.workflowsBySession, [workflow]),
+          ultraRuns: withRun(s.ultraRuns, workflow, true),
         }));
       } catch (e) {
-        // The session is there: say why nothing waits for approval, where the person now looks
+        // The session is there: say why nothing runs, where the person now looks
         set((s) => {
           const view = s.sessions[session];
           return view

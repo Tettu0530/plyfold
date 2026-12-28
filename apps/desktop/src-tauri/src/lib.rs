@@ -385,6 +385,8 @@ pub fn run() {
             commands::sessions::cancel,
             commands::sessions::cancel_subagent,
             commands::workflows::workflows,
+            commands::workflows::ultra_runs,
+            commands::workflows::rename_workflow,
             commands::workflows::workflow_script,
             commands::workflows::workflow_activity,
             commands::workflows::request_ultra_workflow,

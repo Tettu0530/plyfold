@@ -68,7 +68,7 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchNone: "일치하는 브랜치가 없습니다",
   startBranchTitle: "시작 브랜치: {branch}",
   modeUltra: "Ultra 워크플로",
-  ultraDetail: "오케스트레이터가 계획을 세우고 작업을 나누어 진행합니다. 실행하기 전에 승인을 요청합니다.",
+  ultraDetail: "오케스트레이터가 계획을 세우고 아래 제한 안에서 작업을 나누어 진행합니다.",
   profile: "프로필",
   chooseProfile: "프로필 선택",
   computerRow: "컴퓨터",

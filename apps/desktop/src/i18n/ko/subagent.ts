@@ -189,7 +189,7 @@ export const subagent: Record<keyof typeof source, string> = {
   ultraNoBudget: "제한 없음",
   ultraGoalPlaceholder: "이루려는 목표와 완료 조건 입력",
   ultraOrchestratorProfile: "오케스트레이터 프로필",
-  ultraSend: "승인 요청",
+  ultraSend: "시작",
   ultraGoalMissing: "목표를 적어 주세요.",
   ultraGoalTooLong: "목표가 {bytes}바이트를 넘습니다. 줄여 주세요.",
   ultraProfileMissing: "이 프로필이 없습니다. 목록에서 다시 선택해 주세요.",

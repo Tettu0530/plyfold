@@ -69,7 +69,7 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchNone: "Nenhuma branch corresponde",
   startBranchTitle: "Branch inicial: {branch}",
   modeUltra: "Fluxo de trabalho Ultra",
-  ultraDetail: "O orquestrador faz um plano e distribui as tarefas. Sua aprovação é pedida antes de executar qualquer coisa.",
+  ultraDetail: "O orquestrador faz um plano e distribui as tarefas, dentro dos limites abaixo.",
   profile: "Perfil",
   chooseProfile: "Escolher um perfil",
   computerRow: "Computador",

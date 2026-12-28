@@ -70,7 +70,7 @@ export const draft: Record<keyof typeof source, string> = {
   startBranchNone: "Нет подходящих веток",
   startBranchTitle: "Начальная ветка: {branch}",
   modeUltra: "Рабочий процесс Ultra",
-  ultraDetail: "Оркестратор составляет план и раздаёт задачи. Перед запуском запрашивается разрешение.",
+  ultraDetail: "Оркестратор составляет план и раздаёт задачи в рамках ограничений ниже.",
   profile: "Профиль",
   chooseProfile: "Выбрать профиль",
   computerRow: "Компьютер",
