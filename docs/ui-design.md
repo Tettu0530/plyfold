@@ -55,7 +55,7 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 - An inbox button in the status bar lists everything waiting on the person across sessions: permission requests, agent questions, workflows waiting to be allowed, workflow questions (`plyfold.ask`), sessions that stopped with an error and comparison candidates whose checks failed. The button shows the count only when it is not zero
 - Items are grouped by comparison or workflow, then by session. A simple choice is answered in place (allow once, always allow, deny; one option of a question; allow or decline a workflow); anything else opens the session at the request. "Allow all" answers a group's requests of one tool kind once each, after a confirmation that lists them
 - The macOS Dock badge shows the same number. A turn that finishes well never adds to it and posts its notification without a sound; it only marks the session unread
-- ⌘⇧I opens it (rebindable in Settings → Keyboard), ↑ ↓ move between items, ⏎ opens one
+- ⌘⇧I opens it (rebindable in Settings → Key bindings), ↑ ↓ move between items, ⏎ opens one
 - The inbox keeps no state of its own besides failed checks set aside: it reads the session views, the workflow records, the session records and the comparison checks (`apps/desktop/src/state/inbox.ts`)
 
 ## Diffs

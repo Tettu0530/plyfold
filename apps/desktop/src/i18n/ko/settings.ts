@@ -55,7 +55,7 @@ export const settings: Record<keyof typeof source, string> = {
   notifyDone: "작업이 끝났을 때",
   notifyNeeds: "확인이 필요할 때",
   sectionGeneral: "일반",
-  sectionKeyboard: "키보드",
+  sectionKeyboard: "키 바인딩",
   sectionNotifications: "알림",
   notifyWhen: "앱이 백그라운드에 있을 때 알립니다",
   shortcuts: "단축키",

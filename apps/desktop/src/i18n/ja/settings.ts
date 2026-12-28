@@ -55,7 +55,7 @@ export const settings = {
   notifyDone: "終わったとき",
   notifyNeeds: "対応が必要なとき",
   sectionGeneral: "一般",
-  sectionKeyboard: "キーボード",
+  sectionKeyboard: "キー割り当て",
   sectionNotifications: "通知",
   notifyWhen: "アプリがバックグラウンドのときに通知します",
   shortcuts: "ショートカット",

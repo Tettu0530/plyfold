@@ -57,7 +57,7 @@ export const settings: Record<keyof typeof source, string> = {
   notifyDone: "结束时",
   notifyNeeds: "需要你处理时",
   sectionGeneral: "通用",
-  sectionKeyboard: "键盘",
+  sectionKeyboard: "按键绑定",
   sectionNotifications: "通知",
   notifyWhen: "应用在后台时发送通知",
   shortcuts: "快捷键",

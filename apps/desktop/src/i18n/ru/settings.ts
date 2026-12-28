@@ -55,7 +55,7 @@ export const settings: Record<keyof typeof source, string> = {
   notifyDone: "Когда что-то завершено",
   notifyNeeds: "Когда нужно ваше участие",
   sectionGeneral: "Основные",
-  sectionKeyboard: "Клавиатура",
+  sectionKeyboard: "Назначение клавиш",
   sectionNotifications: "Уведомления",
   notifyWhen: "Приходят, когда приложение в фоне",
   shortcuts: "Горячие клавиши",

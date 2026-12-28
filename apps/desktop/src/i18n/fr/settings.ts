@@ -57,7 +57,7 @@ export const settings: Record<keyof typeof source, string> = {
   notifyDone: "Quand quelque chose se termine",
   notifyNeeds: "Quand on a besoin de vous",
   sectionGeneral: "Général",
-  sectionKeyboard: "Clavier",
+  sectionKeyboard: "Affectation des touches",
   sectionNotifications: "Notifications",
   notifyWhen: "Envoyées quand l'app est en arrière-plan",
   shortcuts: "Raccourcis",

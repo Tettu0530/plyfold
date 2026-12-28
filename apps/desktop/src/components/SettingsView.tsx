@@ -114,7 +114,7 @@ export function SettingsView() {
           aria-orientation="vertical"
           aria-label={t("settings.title")}
           onKeyDown={onTabKey}
-          className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2 py-4"
+          className="flex w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2 py-4"
         >
           {SECTIONS.map((sec) => (
             <button
