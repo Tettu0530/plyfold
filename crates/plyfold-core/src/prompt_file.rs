@@ -147,9 +147,7 @@ fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
     }
 }
 
-/// Put a copy of `source` where the session can read it, as `name` (one plain component), and out of git as a long
-/// prompt is; its absolute path. A copy that is there already is kept if it is the same, else replaced. Blocking
-pub(crate) fn put_file(place: &Place, source: &Path, name: &str) -> io::Result<PathBuf> {
+fn prepare_files_dir(place: &Place) -> io::Result<PathBuf> {
     let dir = place.files_dir();
     match place {
         Place::Worktree(root) => {
@@ -163,14 +161,49 @@ pub(crate) fn put_file(place: &Place, source: &Path, name: &str) -> io::Result<P
         }
         Place::Folder(_) | Place::State(_) => crate::mailbox::private_dir(&dir)?,
     }
-    let path = plain_canonical(&dir).unwrap_or(dir).join(name);
-    let bytes = std::fs::read(source)?;
+    Ok(plain_canonical(&dir).unwrap_or(dir))
+}
+
+fn read_chunk(file: &mut std::fs::File, buf: &mut [u8]) -> io::Result<usize> {
+    use std::io::Read as _;
+    let mut total = 0;
+    while total < buf.len() {
+        match file.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(total)
+}
+
+fn same_contents(a: &Path, b: &Path) -> io::Result<bool> {
+    const BUF: usize = 64 * 1024;
+    let (mut fa, mut fb) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut ba, mut bb) = (vec![0u8; BUF], vec![0u8; BUF]);
+    loop {
+        let na = read_chunk(&mut fa, &mut ba)?;
+        let nb = read_chunk(&mut fb, &mut bb)?;
+        if na != nb || ba[..na] != bb[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+fn put_file_into(dir: &Path, place: &Place, source: &Path, name: &str) -> io::Result<PathBuf> {
+    let path = dir.join(name);
+    let src_len = std::fs::metadata(source)?.len();
     if let Ok(there) = std::fs::symlink_metadata(&path) {
-        if there.is_file() && there.len() == bytes.len() as u64 && std::fs::read(&path)? == bytes {
+        if there.is_file() && there.len() == src_len && same_contents(source, &path)? {
             return Ok(path);
         }
         std::fs::remove_file(&path)?;
     }
+    let mut from = std::fs::File::open(source)?;
     // Created, never opened: nothing put at the path meanwhile is written through
     let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
         Ok(file) => file,
@@ -178,8 +211,26 @@ pub(crate) fn put_file(place: &Place, source: &Path, name: &str) -> io::Result<P
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists && matches!(place, Place::Folder(_)) => return Ok(path),
         Err(e) => return Err(e),
     };
-    io::Write::write_all(&mut file, &bytes)?;
+    io::copy(&mut from, &mut file)?;
     Ok(path)
+}
+
+/// Put a copy of `source` where the session can read it, as `name` (one plain component), and out of git as a long
+/// prompt is; its absolute path. A copy that is there already is kept if it is the same, else replaced. Blocking
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn put_file(place: &Place, source: &Path, name: &str) -> io::Result<PathBuf> {
+    let dir = prepare_files_dir(place)?;
+    put_file_into(&dir, place, source, name)
+}
+
+/// Put copies of several files from `from_dir` into `place`, preparing and excluding the folder once for the batch.
+/// Blocking
+pub(crate) fn put_files(place: &Place, from_dir: &Path, names: &[String]) -> io::Result<Vec<PathBuf>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = prepare_files_dir(place)?;
+    names.iter().map(|name| put_file_into(&dir, place, &from_dir.join(name), name)).collect()
 }
 
 fn next_number(dir: &Path) -> io::Result<u64> {
@@ -368,6 +419,35 @@ mod tests {
         forget_workflow(&state, "w1");
         assert!(!empty.join(".plyfold/prompts").exists());
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn put_files_streams_copies_and_skips_unchanged_destinations() {
+        let root = tmp("put-files-batch");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let big = vec![b'z'; 150_000];
+        std::fs::write(src.join("a.bin"), &big).unwrap();
+        std::fs::write(src.join("b.txt"), "hello").unwrap();
+
+        let place = Place::State(root.join("state"));
+        let names = vec!["a.bin".into(), "b.txt".into()];
+        let out = put_files(&place, &src, &names).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(std::fs::read(&out[0]).unwrap(), big);
+        assert_eq!(std::fs::read_to_string(&out[1]).unwrap(), "hello");
+
+        // Identical files are kept as-is; modified ones are replaced
+        let before_meta = std::fs::metadata(&out[0]).unwrap();
+        std::fs::write(src.join("b.txt"), "world").unwrap();
+        let out2 = put_files(&place, &src, &names).unwrap();
+        assert_eq!(std::fs::read_to_string(&out2[1]).unwrap(), "world");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            assert_eq!(std::fs::metadata(&out2[0]).unwrap().ino(), before_meta.ino());
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
