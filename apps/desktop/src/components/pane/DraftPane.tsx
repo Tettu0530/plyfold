@@ -35,12 +35,12 @@ import { AttachBox, useAttachments } from "./Attachments";
 import { MentionMenu, useMention } from "./Mention";
 import { SlashMenu, useSlash } from "./Slash";
 import { useAutoGrow } from "./autoGrow";
-import { GithubPicker, GithubSetupRow } from "./GithubPicker";
+import { GithubPanel, GithubSetupRow, GithubTriggerState } from "./GithubPicker";
 import { RepoPicker } from "./RepoPicker";
 import { SourcePicker } from "./SourcePicker";
 import { StartBranchPicker } from "./StartBranchPicker";
 import { chosenBase, useStartBranches } from "@/lib/startBranch";
-import { openGithub, pickGithub } from "@/state/githubStart";
+import { openGithub, pickGithub, useGithubStart } from "@/state/githubStart";
 import { askTrust } from "@/state/repoTrust";
 import { withChoices } from "@/state/infoCache";
 import type { Category, ProfileSummary, ProfileUsage, SessionDetails, SlashCommand } from "@/lib/types";
@@ -240,7 +240,13 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGit, draft?.worktree, draft?.compare, startKind]);
 
+  // Clones go to this computer, and a session that is continued has its folder already
+  const github = useGithubStart(id);
+  const withGithub = !pc && startKind !== "continue";
+  const githubState = withGithub && (!!github.busy || !!github.error);
   const toggleRepo = (o: boolean) => {
+    // A clone that runs or failed is what there is to see
+    openGithub(id, o && githubState);
     setRepoOpen(o);
   };
   const cached = useStore((s) => (draft?.profile ? s.infoCache[draft.profile] : undefined));
@@ -520,19 +526,23 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                       title={base ? `${plainOf(draft.repo)}\n${t("draft.startBranchTitle", { branch: base })}` : plainOf(draft.repo)}
                       className="relative flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-accent data-[state=open]:bg-accent"
                     >
-                      <FolderOpen className="size-3 text-muted-foreground" aria-hidden />
-                      <span className="font-mono">{repoName(draft.repo)}</span>
-                      <GitBranch className="size-3 text-muted-foreground" aria-hidden />
-                      {base ? (
-                        <span className="max-w-48 truncate font-mono text-muted-foreground">{base}</span>
+                      {githubState ? (
+                        <GithubTriggerState id={id} />
                       ) : (
-                        <span className="text-muted-foreground">{draft.worktree || activePicks ? t("draft.worktree") : t("draft.inPlace")}</span>
+                        <>
+                          <FolderOpen className="size-3 text-muted-foreground" aria-hidden />
+                          <span className="font-mono">{repoName(draft.repo)}</span>
+                          <GitBranch className="size-3 text-muted-foreground" aria-hidden />
+                          {base ? (
+                            <span className="max-w-48 truncate font-mono text-muted-foreground">{base}</span>
+                          ) : (
+                            <span className="text-muted-foreground">{draft.worktree || activePicks ? t("draft.worktree") : t("draft.inPlace")}</span>
+                          )}
+                        </>
                       )}
                     </button>
                   </PopoverTrigger>
                 )}
-                {/* Clones go to this computer */}
-                {startKind !== "conversation" && !continueMode && !pc && <GithubPicker id={id} repo={draft.repo} disabled={draft.busy} />}
                 {(startKind === "coding" || startKind === "parallel" || ultraMode) && (
                   <SourcePicker
                     repo={draft.repo}
@@ -703,70 +713,81 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
             </div>
           </div>
         </PopoverAnchor>
-        <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className={cn("z-[58] w-[min(32rem,var(--radix-popper-anchor-width))]")}>
-          <div className="flex flex-col gap-1">
-            <RepoPicker
-              key={pc}
-              value={draft.repo}
-              onPick={(repo) => void askTrust(repo).then((ok) => ok && updateDraft(id, { repo, base: null }))}
-              onLink={
-                pc || continueMode
-                  ? undefined
-                  : (link) => {
-                      setRepoOpen(false);
-                      openGithub(id, true);
-                      void pickGithub(id, link);
-                    }
-              }
-            />
-            {!isGit && (
-              <div className="flex flex-col gap-2 border-t border-border px-2 py-1">
-                <p className="text-xs text-muted-foreground">{t("draft.notGit")}</p>
-                {draft.repo && <InitGitButton path={draft.repo} />}
-              </div>
-            )}
-            {startKind === "parallel" && <p className="border-t border-border px-2 py-1 text-xs text-muted-foreground">{t("draft.compareWorktree")}</p>}
-            {(startKind === "coding" || continueMode) && isGit && (
-              <div className="flex flex-col gap-1.5 border-t border-border px-1 pt-2 pb-1">
-                <span id={`${id}-workspace`} className="px-1 text-xs text-muted-foreground">
-                  {t("draft.workspaceMode")}
-                </span>
-                <div role="radiogroup" aria-labelledby={`${id}-workspace`} className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      { value: true, icon: GitBranch, label: t("draft.worktree"), detail: t("draft.worktreeDetail") },
-                      { value: false, icon: FolderOpen, label: t("draft.inPlace"), detail: t("draft.inPlaceDetail") },
-                    ] as const
-                  ).map(({ value, icon: Icon, label, detail }) => {
-                    const on = draft.worktree === value;
-                    return (
-                      <button
-                        key={String(value)}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        onClick={() => updateDraft(id, { worktree: value })}
-                        className={cn(
-                          "flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
-                          on ? "border-input bg-accent text-foreground" : "border-border text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                        )}
-                      >
-                        <span className="flex items-center gap-1.5 text-xs font-medium">
-                          <Icon className="size-3.5" aria-hidden />
-                          {label}
-                          {on && <Check className="size-3.5" aria-hidden />}
-                        </span>
-                        <span className="text-xs text-muted-foreground">{detail}</span>
-                      </button>
-                    );
-                  })}
+        <PopoverContent
+          inset="compact"
+          side="top"
+          align="start"
+          sideOffset={6}
+          // An issue's text was just put in the message box, which is where the person goes on
+          onCloseAutoFocus={(e) => document.activeElement instanceof HTMLTextAreaElement && e.preventDefault()}
+          className={cn("z-[58] w-[min(32rem,var(--radix-popper-anchor-width))]")}
+        >
+          {withGithub && github.open ? (
+            <GithubPanel id={id} folder={draft.repo} onDone={() => setRepoOpen(false)} />
+          ) : (
+            <div className="flex flex-col gap-1">
+              <RepoPicker
+                key={pc}
+                value={draft.repo}
+                onPick={(repo) => void askTrust(repo).then((ok) => ok && updateDraft(id, { repo, base: null }))}
+                onGithub={
+                  withGithub
+                    ? (link) => {
+                        openGithub(id, true);
+                        if (link) void pickGithub(id, link);
+                      }
+                    : undefined
+                }
+              />
+              {!isGit && (
+                <div className="flex flex-col gap-2 border-t border-border px-2 py-1">
+                  <p className="text-xs text-muted-foreground">{t("draft.notGit")}</p>
+                  {draft.repo && <InitGitButton path={draft.repo} />}
                 </div>
-              </div>
-            )}
-            {isGit && inWorktree && (
-              <StartBranchPicker id={id} branches={startBranches} value={draft.base} onPick={(branch) => updateDraft(id, { base: branch })} />
-            )}
-          </div>
+              )}
+              {startKind === "parallel" && <p className="border-t border-border px-2 py-1 text-xs text-muted-foreground">{t("draft.compareWorktree")}</p>}
+              {(startKind === "coding" || continueMode) && isGit && (
+                <div className="flex flex-col gap-1.5 border-t border-border px-1 pt-2 pb-1">
+                  <span id={`${id}-workspace`} className="px-1 text-xs text-muted-foreground">
+                    {t("draft.workspaceMode")}
+                  </span>
+                  <div role="radiogroup" aria-labelledby={`${id}-workspace`} className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { value: true, icon: GitBranch, label: t("draft.worktree"), detail: t("draft.worktreeDetail") },
+                        { value: false, icon: FolderOpen, label: t("draft.inPlace"), detail: t("draft.inPlaceDetail") },
+                      ] as const
+                    ).map(({ value, icon: Icon, label, detail }) => {
+                      const on = draft.worktree === value;
+                      return (
+                        <button
+                          key={String(value)}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => updateDraft(id, { worktree: value })}
+                          className={cn(
+                            "flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                            on ? "border-input bg-accent text-foreground" : "border-border text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                          )}
+                        >
+                          <span className="flex items-center gap-1.5 text-xs font-medium">
+                            <Icon className="size-3.5" aria-hidden />
+                            {label}
+                            {on && <Check className="size-3.5" aria-hidden />}
+                          </span>
+                          <span className="text-xs text-muted-foreground">{detail}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {isGit && inWorktree && (
+                <StartBranchPicker id={id} branches={startBranches} value={draft.base} onPick={(branch) => updateDraft(id, { base: branch })} />
+              )}
+            </div>
+          )}
         </PopoverContent>
       </Popover>
     </section>

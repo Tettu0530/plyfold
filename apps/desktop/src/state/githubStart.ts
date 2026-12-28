@@ -8,6 +8,7 @@ import { askTrust } from "@/state/repoTrust";
 import { useStore } from "@/state/store";
 
 export interface GithubStart {
+  /** The folder picker shows GitHub in place of folders */
   open: boolean;
   /** The link that was picked or pasted; empty while the lists are shown */
   text: string;
@@ -65,13 +66,15 @@ export function openGithub(id: string, open: boolean) {
   patch(id, { open });
 }
 
-/** Show what a link points at. One picked from a list starts at once when its repository is here already */
-export async function pickGithub(id: string, text: string, fromList = false) {
-  if (of(id).busy) return;
+/** Show what a link points at. One picked from a list starts at once when its repository is here already.
+ *  Whether the draft was set */
+export async function pickGithub(id: string, text: string, fromList = false): Promise<boolean> {
+  if (of(id).busy) return false;
   setGithubText(id, text);
   await readGithubLink(id);
   const now = of(id);
-  if (fromList && now.text === text && now.link?.existing && !now.itemError) await startFromGithub(id);
+  if (fromList && now.text === text && now.link?.existing && !now.itemError) return startFromGithub(id);
+  return false;
 }
 
 /** Read the link. What arrives after the text changed is dropped */

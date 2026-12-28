@@ -81,6 +81,7 @@ export const draft: Record<keyof typeof source, string> = {
   trustFound: "Programmes trouvés",
   trustHook: "Hook",
   trust: "Faire confiance au dépôt",
+  githubChoose: "Choisir sur GitHub",
   githubSearchRepos: "Cherchez un dépôt ou collez un lien",
   githubSearch: "Rechercher",
   githubIssues: "Issues",

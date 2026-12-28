@@ -1,10 +1,9 @@
-// The GitHub button of a new session: choose a repository, then an issue, a pull request or a branch of it to start from.
+// GitHub in the folder picker of a new session: choose a repository, then an issue, a pull request or a branch of it to start from.
 // A pasted link goes straight to what it points at
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChevronLeft, CircleAlert, CircleDot, FolderOpen, FolderGit2, GitBranch, GitPullRequest, Lock, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { PLAIN_TEXT } from "@/lib/fields";
@@ -24,7 +23,7 @@ import {
   useGithubStart,
 } from "@/state/githubStart";
 import { useStore } from "@/state/store";
-import { GithubLogo, Spinner } from "../icons";
+import { Spinner } from "../icons";
 
 /** Wait this long after the last key before asking GitHub again */
 const QUERY_DELAY_MS = 300;
@@ -139,7 +138,9 @@ function SearchList({
 /** The person's repositories as they were last read: shown at once, while they are read again */
 let knownRepos: GithubRepo[] = [];
 
-function RepoList({ id, onPick }: { id: string; onPick: (repo: string) => void }) {
+type Pick = (link: string, fromList?: boolean) => void;
+
+function RepoList({ pick, onPick, onBack }: { pick: Pick; onPick: (repo: string) => void; onBack: () => void }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [repos, setRepos] = useState(knownRepos);
@@ -174,15 +175,18 @@ function RepoList({ id, onPick }: { id: string; onPick: (repo: string) => void }
     choose: () => onPick(r.name),
   }));
   return (
-    <SearchList
-      query={query}
-      onQuery={(text) => (isGithubLink(text) ? void pickGithub(id, text) : setQuery(text))}
-      placeholder={t("draft.githubSearchRepos")}
-      rows={rows}
-      // A list that is known can be chosen from while it is read again
-      loading={loading && repos.length === 0 && !other}
-      error={rows.length === 0 ? error : null}
-    />
+    <>
+      <Header label="GitHub" back={t("draft.githubBack")} onBack={onBack} />
+      <SearchList
+        query={query}
+        onQuery={(text) => (isGithubLink(text) ? pick(text) : setQuery(text))}
+        placeholder={t("draft.githubSearchRepos")}
+        rows={rows}
+        // A list that is known can be chosen from while it is read again
+        loading={loading && repos.length === 0 && !other}
+        error={rows.length === 0 ? error : null}
+      />
+    </>
   );
 }
 
@@ -192,7 +196,7 @@ const KINDS = [
   { kind: "branches", icon: GitBranch, label: "draft.githubBranches" },
 ] as const satisfies readonly { kind: GithubListKind; icon: typeof GitBranch; label: string }[];
 
-function RepoContents({ id, repo, current, onBack }: { id: string; repo: string; current: boolean; onBack: () => void }) {
+function RepoContents({ repo, current, pick, onBack }: { repo: string; current: boolean; pick: Pick; onBack: () => void }) {
   const t = useT();
   const [kind, setKind] = useState<GithubListKind>("issues");
   const [query, setQuery] = useState("");
@@ -221,7 +225,7 @@ function RepoContents({ id, repo, current, onBack }: { id: string; repo: string;
     <>
       <Header label={repo} back={t("draft.githubOtherRepo")} onBack={onBack}>
         {!current && (
-          <button type="button" onClick={() => void pickGithub(id, `https://github.com/${repo}`, true)} className={cn(SECONDARY, "ml-auto shrink-0")}>
+          <button type="button" onClick={() => pick(`https://github.com/${repo}`, true)} className={cn(SECONDARY, "ml-auto shrink-0")}>
             {t("draft.githubUse")}
           </button>
         )}
@@ -247,7 +251,7 @@ function RepoContents({ id, repo, current, onBack }: { id: string; repo: string;
       <SearchList
         key={kind}
         query={query}
-        onQuery={(text) => (isGithubLink(text) ? void pickGithub(id, text) : setQuery(text))}
+        onQuery={(text) => (isGithubLink(text) ? pick(text) : setQuery(text))}
         placeholder={t("draft.githubSearch")}
         rows={(here?.rows ?? []).map((e) => ({
           key: e.link,
@@ -255,7 +259,7 @@ function RepoContents({ id, repo, current, onBack }: { id: string; repo: string;
           number: e.number,
           label: e.title,
           mono: kind === "branches",
-          choose: () => void pickGithub(id, e.link, true),
+          choose: () => pick(e.link, true),
         }))}
         loading={here?.query !== asked}
         error={here?.error ? t("draft.sourceError", { error: here.error }) : null}
@@ -285,7 +289,7 @@ function Header({ label, back, onBack, children }: { label: string; back: string
 }
 
 /** What the link points at, where its clone goes, and the button that starts it */
-function LinkDetails({ id }: { id: string }) {
+function LinkDetails({ id, onStart }: { id: string; onStart: () => void }) {
   const t = useT();
   const { text, link, item, itemError, reading, busy, progress, error } = useGithubStart(id);
   const cloneDir = useStore((s) => s.settings.clone_dir ?? "");
@@ -360,7 +364,7 @@ function LinkDetails({ id }: { id: string }) {
                 {t("draft.githubCancel")}
               </button>
             ) : (
-              <button key="start" ref={startRef} type="button" onClick={() => void startFromGithub(id)} disabled={!!busy || reading} className={PRIMARY}>
+              <button key="start" ref={startRef} type="button" onClick={onStart} disabled={!!busy || reading} className={PRIMARY}>
                 {link?.existing ? t("draft.githubUse") : t("draft.githubClone")}
               </button>
             )}
@@ -371,9 +375,11 @@ function LinkDetails({ id }: { id: string }) {
   );
 }
 
-/** The lists open on the repository the draft's folder is a clone of, else on the person's repositories */
-function Browse({ id, folder }: { id: string; folder: string }) {
+/** GitHub in place of the folder picker's folders. The lists open on the repository the draft's folder is a clone of, else
+ *  on the person's repositories. `onDone` once the draft was set from what was chosen */
+export function GithubPanel({ id, folder, onDone }: { id: string; folder: string; onDone: () => void }) {
   const t = useT();
+  const { text } = useGithubStart(id);
   const [current, setCurrent] = useState<string | null | undefined>(undefined);
   const [repo, setRepo] = useState<string | null>(null);
   useEffect(() => {
@@ -388,39 +394,32 @@ function Browse({ id, folder }: { id: string; folder: string }) {
       alive = false;
     };
   }, [folder]);
-  if (current === undefined) return <p className="m-0 px-1 py-1 text-muted-foreground">{t("draft.sourceLoading")}</p>;
-  if (repo) return <RepoContents key={repo} id={id} repo={repo} current={repo === current} onBack={() => setRepo(null)} />;
-  return <RepoList id={id} onPick={setRepo} />;
+  const pick: Pick = (link, fromList) => void pickGithub(id, link, fromList).then((set) => set && onDone());
+  return (
+    <div className="flex flex-col gap-1.5 text-xs">
+      {text ? (
+        <LinkDetails id={id} onStart={() => void startFromGithub(id).then((set) => set && onDone())} />
+      ) : current === undefined ? (
+        <p className="m-0 px-1 py-1 text-muted-foreground">{t("draft.sourceLoading")}</p>
+      ) : repo ? (
+        <RepoContents key={repo} repo={repo} current={repo === current} pick={pick} onBack={() => setRepo(null)} />
+      ) : (
+        <RepoList pick={pick} onPick={setRepo} onBack={() => openGithub(id, false)} />
+      )}
+    </div>
+  );
 }
 
-export function GithubPicker({ id, repo, disabled }: { id: string; repo: string; disabled: boolean }) {
+/** On the folder picker's button, in place of the folder: a clone that is running, or one that failed */
+export function GithubTriggerState({ id }: { id: string }) {
   const t = useT();
-  const { open, text, busy, progress, error } = useGithubStart(id);
+  const { busy, progress } = useGithubStart(id);
   return (
-    <Popover open={open} onOpenChange={(o) => openGithub(id, o)}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          disabled={disabled}
-          className="relative flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 data-[state=open]:bg-accent"
-        >
-          {busy ? <Spinner className="size-3" /> : error ? <CircleAlert className="size-3 text-error" aria-hidden /> : <GithubLogo className="size-3" />}
-          {busy ? t(busy === "cloning" ? "draft.githubCloning" : "draft.githubPreparing") : error ? t("draft.githubFailed") : "GitHub"}
-          {progress?.stage === "receiving" && <span className="font-mono tabular">{progress.percent}%</span>}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        inset="compact"
-        side="top"
-        align="start"
-        sideOffset={6}
-        // An issue's text was just put in the message box, which is where the person goes on
-        onCloseAutoFocus={(e) => document.activeElement instanceof HTMLTextAreaElement && e.preventDefault()}
-        className="z-[58] w-[28rem] max-w-[calc(100vw-2rem)] text-xs"
-      >
-        <div className="flex flex-col gap-1.5">{text ? <LinkDetails id={id} /> : <Browse id={id} folder={repo} />}</div>
-      </PopoverContent>
-    </Popover>
+    <>
+      {busy ? <Spinner className="size-3" /> : <CircleAlert className="size-3 text-error" aria-hidden />}
+      <span>{t(busy === "cloning" ? "draft.githubCloning" : busy ? "draft.githubPreparing" : "draft.githubFailed")}</span>
+      {progress?.stage === "receiving" && <span className="font-mono tabular">{progress.percent}%</span>}
+    </>
   );
 }
 

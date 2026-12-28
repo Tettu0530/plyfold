@@ -77,6 +77,7 @@ export const draft = {
   trustFound: "見つかったプログラム",
   trustHook: "フック",
   trust: "リポジトリを信頼",
+  githubChoose: "GitHub から選ぶ",
   githubSearchRepos: "リポジトリを検索、またはリンクを貼り付け",
   githubSearch: "検索",
   githubIssues: "Issue",

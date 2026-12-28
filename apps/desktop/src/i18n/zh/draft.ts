@@ -79,6 +79,7 @@ export const draft: Record<keyof typeof source, string> = {
   trustFound: "找到的程序",
   trustHook: "钩子",
   trust: "信任仓库",
+  githubChoose: "从 GitHub 选择",
   githubSearchRepos: "搜索仓库或粘贴链接",
   githubSearch: "搜索",
   githubIssues: "Issue",

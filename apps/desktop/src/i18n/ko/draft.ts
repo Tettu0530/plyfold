@@ -79,6 +79,7 @@ export const draft: Record<keyof typeof source, string> = {
   trustFound: "찾은 프로그램",
   trustHook: "훅",
   trust: "저장소 신뢰",
+  githubChoose: "GitHub에서 선택",
   githubSearchRepos: "저장소 검색 또는 링크 붙여넣기",
   githubSearch: "검색",
   githubIssues: "이슈",

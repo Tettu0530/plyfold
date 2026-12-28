@@ -13,6 +13,7 @@ import type { DirCandidate } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isGithubLink } from "@/state/githubStart";
 import { useStore, isListedRecord } from "@/state/store";
+import { GithubLogo } from "../icons";
 import { Keys } from "../Keys";
 import { isImeKey } from "@/lib/keys";
 import { useT } from "@/i18n";
@@ -40,7 +41,8 @@ function useRecent(current: string): DirCandidate[] {
   }, [records, current, pc]);
 }
 
-export function RepoPicker({ value, onPick, onLink }: { value: string; onPick: (path: string) => void; onLink?: (link: string) => void }) {
+/** `onGithub` shows GitHub instead, at the link when one was pasted; without it, only folders are taken */
+export function RepoPicker({ value, onPick, onGithub }: { value: string; onPick: (path: string) => void; onGithub?: (link?: string) => void }) {
   const t = useT();
   // What is typed and shown is the path as its own computer knows it
   const pc = computerOf(value);
@@ -138,7 +140,7 @@ export function RepoPicker({ value, onPick, onLink }: { value: string; onPick: (
           spellCheck={false}
           value={query}
           onChange={(e) => {
-            if (onLink && isGithubLink(e.target.value)) return onLink(e.target.value);
+            if (onGithub && isGithubLink(e.target.value)) return onGithub(e.target.value);
             setDescended(false);
             setQuery(e.target.value);
           }}
@@ -156,6 +158,17 @@ export function RepoPicker({ value, onPick, onLink }: { value: string; onPick: (
             className="flex size-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <FolderOpen className="size-3.5" aria-hidden />
+          </button>
+        )}
+        {onGithub && (
+          <button
+            type="button"
+            aria-label={t("draft.githubChoose")}
+            title={t("draft.githubChoose")}
+            onClick={() => onGithub()}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <GithubLogo className="size-3.5" />
           </button>
         )}
       </div>
